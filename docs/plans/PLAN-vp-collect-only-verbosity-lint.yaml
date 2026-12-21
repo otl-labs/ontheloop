@@ -1,0 +1,285 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: vp-collect-only-verbosity-lint
+intent: >-
+  Refuse, on the plan PR, a verification step that runs pytest --collect-only at any net verbosity other than -1, the
+  only level that prints node ids under the repo's pyproject addopts (-v). A lost-id guard built on --collect-only -q
+  then reads empty id files and passes vacuously, the plan_critic miss on PR 2989 head 4fa07dd3 that DeepSeek let
+  through (rec-6282); a deterministic plan-time check replaces reliance on the critic catching it.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-vp-collect-only-verbosity-lint.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6282, a plan_critic-miss rec from the 2026-12-16 blind judge pass,
+  tagged plan-critic-miss). No tier_item is claimed, so the Tier Item Freshness Gate is skipped; closes_criteria is
+  empty.
+closes_criteria: []
+cites: [dec:128, dec:189]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/_vp_replay_rule_v.py
+    action: Modify
+    purpose: >-
+      Add the collect-only verbosity lint beside rule (v), reusing this module's quote-aware _segments, _cut_heredocs,
+      _find_marker, VALUE_OPTIONS and plan loop (rec-6282 names this file). Static and non-executing.
+      (1) Population: every verification_plan step of a plan, any phase, hermetic or not (the 4fa07dd3 step was
+      hermetic: false, which rule (v) never reads). Same plan population as rule (v): a diff-ADDED plan fails, a
+      resolved-not-added plan prints one counted ADVISORY line of its own, any other diff plan is skipped (counted).
+      (2) Detection: a segment is a collect-only run when an unquoted pytest marker (_find_marker) is followed by a
+      collect-only token (--collect-only, --co, or any abbreviation argparse accepts, a token of at least four
+      characters that --collect-only starts with). Rule (v)'s PLAIN gate is deliberately not reused, because the
+      4fa07dd3 segment ("$R/bin/venv-python" -m pytest) is not PLAIN; a looser prefix gate replaces it: every token
+      before the marker is "!", "(", a NAME=value assignment, env or timeout with their options, an interpreter whose
+      basename matches python[0-9.]* or venv-python (a $ inside that token is allowed), its flags, or -m. Any other
+      prefix (for example echo pytest --collect-only) counts the segment EXCLUDED, never refused. It is checked only
+      when its stdout is consumed: the segment is followed by a pipe (|), holds a stdout redirect (>, >>, 1>, &>, &>>)
+      whose target is not /dev/null, or sits inside a $( command substitution (a $ token directly before ( is read as
+      the opener, so a bare $(pytest ...) and an assignment's ids=$(pytest ...) both reach the check). A collect-only whose stdout nobody reads (exit code only) is never refused. To see the pipe,
+      _segments' splitter records the operator that ends each segment (a new _segments_with_ops returns
+      (segment, operator) pairs; _segments keeps its signature for rule (v)). Its net verbosity is the pyproject addopts verbosity plus each -v and minus each -q
+      the segment passes (-qq and -vv count each letter; --quiet and --verbose count one). The addopts verbosity is
+      read at check time, inside the check function and never at import, from root/pyproject.toml
+      [tool.pytest.ini_options].addopts with tomllib (never a hard-coded -v; a file with no addopts key reads 0; a
+      missing or unparseable file counts every collect-only segment of the plan EXCLUDED); an -o addopts=VALUE or --override-ini(=)addopts=VALUE in the segment
+      replaces it with VALUE's own verbosity (empty VALUE reads 0).
+      (3) Refusal: net verbosity other than -1 is a finding (measured on pytest 9.2: -1 prints one node id per line and
+      the "N tests collected" summary; 0 and above print a <Dir>/<Function> tree with no ids; -2 and below print
+      per-file counts only). The finding is prefixed "vp-collect-only-verbosity <plan>:<step>:", states the net
+      verbosity it computed, and gives the fix: -qq first (it keeps the other addopts such as --strict-markers), -q
+      -o addopts= also accepted, and a test -s on each collected id file so an empty collection fails (never a
+      "vp-replay", "vp-red-before-lint" or "vp-hermetic-rule-v" prefix).
+      (4) Fail-open, counted: a segment whose verbosity cannot be read is counted EXCLUDED, never refused. The lint
+      prints its own labelled lines, never folding into rule (v)'s: "EXCLUDED: N collect-only segment(s) --
+      vp-collect-only-verbosity lint did not examine them" and "ADVISORY: N resolved plan(s) carry a
+      vp-collect-only-verbosity finding". The EXCLUDED forms: a PYTEST_ADDOPTS assignment or export anywhere in the step (it may come from an earlier
+      segment); -c or --config-file (another config); --verbosity; an abbreviated --quiet, --verbose,
+      --override-ini or --config-file; a short-option cluster holding q or v with other letters (for example -xq); a
+      pyproject addopts value that is neither a list nor a string (a string is split with shlex); and any segment
+      whose text matches pytest or py\.test (so pytest.exe too) and holds a collect-only token but no marker _find_marker recognises (a
+      backtick substitution, py.test, pytest.exe). A quoted string naming pytest (sh -c, python -c) is already
+      counted EXCLUDED by the tokenizer rules. Named residuals, not seen: flags hidden in a $VAR token (read as a
+      positional), and ids collected other than through pytest --collect-only.
+      (5) Size: estimated 70-100 SLOC added (segment operators about 8, addopts read about 15, verbosity arithmetic
+      and fail-open forms about 35, consumption about 10, scan and pre-pass wiring about 15), so 447-477 of 500.
+      Relief if the measured count crosses 500: move the new lint into a sibling private module with its own mirror
+      test file, through a plan amendment (routing.plan_defect), never a budget raise (Decision 128).
+    new_imports: []
+  - file: tests/checks/verification/test__vp_replay_rule_v.py
+    action: Modify
+    purpose: >-
+      rec-6282's acceptance node test_collect_only_single_q_node_id_step_is_refused: an added tmp_path plan whose
+      step 2 command is the 4fa07dd3 step verbatim (hermetic false) under a tmp pyproject.toml with addopts ["-v"]
+      is refused with the vp-collect-only-verbosity prefix and step id. Plus test_collect_only_at_node_id_verbosity_passes
+      (the same command with -qq, and with -q -o addopts=, is not refused), test_collect_only_verbosity_forms
+      (--co and an abbreviated --collect-on, --quiet --quiet, -o addopts=-v with -q refused at net 0, a pyproject
+      lacking an addopts key reading 0 so a lone -q passes at net -1 and a collect-only step with no -q/-v flag is
+      refused at net 0, a string-valued addopts split, the
+      4fa07dd3 command in a phase: post-deploy step refused the same way, a
+      non-collect-only pytest -q never read, an echo pytest --collect-only prefix counted EXCLUDED), test_collect_only_stdout_consumption (piped, redirected to
+      a file, &> to a file, a bare $( ) and an assignment's ids=$( ) are checked; no consumer, > /dev/null and 2> file are not), test_collect_only_unreadable_forms_are_excluded
+      (PYTEST_ADDOPTS= in the segment, export PYTEST_ADDOPTS in an earlier segment, -c, --verbosity, --verb, -xq,
+      a backtick-wrapped pytest, py.test, a non-list non-string addopts, and a root with no pyproject.toml each
+      counted EXCLUDED and not refused), test_resolved_plan_collect_only_finding_is_advisory (a resolved-not-added plan prints ADVISORY and
+      never fails), and test_node_ids_print_only_at_net_verbosity_minus_one, which pins the pytest fact the lint
+      hard-codes: a subprocess pytest over a one-test tmp file with a tmp pytest.ini holding addopts = -v prints a
+      path::name line under --collect-only -qq and none under --collect-only -q (fails if a pytest upgrade moves the
+      level). And test_contract_names_the_collect_only_lint (read with yaml: the contract has a
+      collect_only_verbosity_lint key naming the vp-collect-only-verbosity prefix, contract.contract_version is at
+      least 11, and an amendment_log entry names PLAN-vp-collect-only-verbosity-lint). The file keeps its
+      module-level "from scripts.checks.verification import _vp_replay_rule_v as rv" style and imports no new name
+      from the module at module level, so against the base module the acceptance node fails on an assertion or
+      AttributeError inside the test (exit 1), never at collection (exit 2), which VP 4 relies on.
+    new_imports: []
+  - file: docs/contracts/vp-red-before.yaml
+    action: Modify
+    purpose: >-
+      Add key collect_only_verbosity_lint (population, the net-verbosity rule read from pyproject addopts, the -1
+      target and why, the fail-open EXCLUDED forms, the prefix, residuals: modified plans and merged unbuilt plans are
+      not refused, as rule_v_lint's rec-5602/rec-5601; the looser prefix gate and why rule (v)'s PLAIN gate is not
+      reused; the full EXCLUDED list and the two unseen residuals of scope row 1 (4)),
+      bump contract_version 10 -> 11 (this file's convention) and append one terse amendment_log row (date,
+      semantic_break false, change_class field_add, summary naming PLAN-vp-collect-only-verbosity-lint and rec-6282),
+      then compact as Decision 282 requires (amendment_compact --check reports compactable=3 on main 8aad3170): run
+      bin/venv-python -m scripts.checks.contracts.amendment_compact --rows 1 --write docs/contracts/vp-red-before.yaml
+      (--rows 2 if the new row is full) and leave whatever validate_contract_drift then accepts. Size: the file is
+      418 of 500 effective lines and 35581 of 49152 B on main; the new key's prose is no longer than rule_v_lint's
+      (about 21 lines), so the file lands near 427-435 lines and under 39 KB after compaction.
+    new_imports: []
+bundled_recommendations: [rec-6282]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    The 4fa07dd3 step (pytest --collect-only -q piped to grep '::' under addopts -v) in a diff-ADDED plan fails
+    validate_vp_replay with a vp-collect-only-verbosity finding naming the plan and step.
+  - The same step written with -qq, or with -q -o addopts=, passes.
+  - >-
+    The lint reads every verification_plan step whatever its phase and hermetic flag, and reads the addopts verbosity
+    from pyproject.toml, not from a literal in the check.
+  - A collect-only segment whose verbosity cannot be read is counted EXCLUDED, never refused.
+  - rec-6282 is closed by the build's squash-merge Resolves trailer once its acceptance holds (Decision 201).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6282's acceptance node passes.
+    command: bin/venv-python -m pytest tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused -q
+    expected: exit 0 with 1 passed; before the change the node does not exist and pytest exits non-zero
+    fix_if: the node fails; the lint misses the 4fa07dd3 step or the finding lacks the prefix or step id
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: vp-collect-only-single-q-node-id-refused
+  - step: 2
+    phase: pre-deploy
+    action: Run the other new unit nodes.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_at_node_id_verbosity_passes
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_verbosity_forms
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_stdout_consumption
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_unreadable_forms_are_excluded
+      tests/checks/verification/test__vp_replay_rule_v.py::test_resolved_plan_collect_only_finding_is_advisory
+      tests/checks/verification/test__vp_replay_rule_v.py::test_node_ids_print_only_at_net_verbosity_minus_one
+      tests/checks/verification/test__vp_replay_rule_v.py::test_contract_names_the_collect_only_lint -q
+    expected: Exit 0, seven nodes pass.
+    fix_if: A node fails or is not collected; fix the lint, never loosen the node.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      duplicate by design - the mirror file holding these nodes is selected by the fast tier on every PR touching the
+      module and re-run by the full tier on main; the rec's acceptance node is graduated in VP 1
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Real-tree check against the repo's own pyproject: a merged plan carrying the vacuous idiom is refused and the
+      fixed PR 2989 plan is not.
+    command: >-
+      bin/venv-python -c "from pathlib import Path; from scripts.checks.verification import _vp_replay_rule_v as rv;
+      r = Path('.'); bad = 'docs/plans/PLAN-sloc-convergence-health-tests.yaml'; good = 'docs/plans/PLAN-ops-schema-move-to-ops-verbs.yaml';
+      f = []; rv.rule_v_pre_pass([bad], r, {bad}, set(), f); g = []; rv.rule_v_pre_pass([good], r, {good}, set(), g);
+      b = sum(x.startswith('vp-collect-only-verbosity') for x in f); n = sum(x.startswith('vp-collect-only-verbosity') for x in g);
+      print('bad', b); print('good', n); assert b >= 1 and n == 0"
+    expected: Prints a bad count of at least 1 and a good count of 0, and exits 0 (the assert fails the command otherwise).
+    expected_literals: ["good 0"]
+    fix_if: bad 0 (the lint misses the idiom against the real addopts) or good above 0 (the -o addopts= form is refused).
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: reads two merged plan files whose text may change in later plan bookkeeping
+  - step: 4
+    phase: pre-deploy
+    action: Red-before by reversion - the acceptance node fails on the merge-base lint module.
+    command: >-
+      { git fetch origin main --quiet && B=$(git merge-base HEAD origin/main) && git show "$B":scripts/checks/verification/_vp_replay_rule_v.py
+      > /tmp/rv_base.py && cp scripts/checks/verification/_vp_replay_rule_v.py /tmp/rv_head.py && cp /tmp/rv_base.py
+      scripts/checks/verification/_vp_replay_rule_v.py; } || { echo revert_setup_failed; exit 1; }; bin/venv-python -m pytest
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused -q > /dev/null
+      2>&1; echo "rc=$?"; cp /tmp/rv_head.py scripts/checks/verification/_vp_replay_rule_v.py && cmp -s /tmp/rv_head.py
+      scripts/checks/verification/_vp_replay_rule_v.py && echo restored
+    expected: >-
+      Prints rc=1 (the node fails inside the test against the base module, the test file importing the module as rv
+      only), then restored.
+    fix_if: >-
+      revert_setup_failed (the fetch, merge-base or a copy failed, so nothing was tested against the base: fix and
+      rerun), rc=0 (the node does not discriminate), rc=2 (the test file gained a module-level import of a new name: move it
+      inside the test) or no restored line (the copy back failed: restore the module from /tmp/rv_head.py by hand).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Commit locally (no push) first, since --verify-head attests only a full run that started on a clean, committed
+      tree; then run the full tier and the HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 on the committed, clean tree and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/checks/verification/_vp_replay_rule_v.py
+    behavior: a collect-only pytest segment at net verbosity other than -1 in any step of an added plan is refused
+    verification_step: 1
+    test_selector: tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused
+    red_green_expectation: red before (no such lint), green after
+  - source: docs/contracts/vp-red-before.yaml
+    behavior: the contract carries the collect_only_verbosity_lint key, the version bump and its amendment_log row
+    verification_step: 2
+    test_selector: tests/checks/verification/test__vp_replay_rule_v.py::test_contract_names_the_collect_only_lint
+    red_green_expectation: red before (no such key), green after
+constraints:
+  - Static and non-executing; the lint never runs pytest.
+  - SLOC - _vp_replay_rule_v.py is 377 of 500 and unregistered; the change stays under 500 (Decision 128), no budget raise.
+  - validate_vp_replay.py (489 of 500) is not edited; the lint runs inside rule_v_pre_pass's existing plan loop.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - rec-6282; miss evidence PR 2989 head 4fa07dd3 step 2 (fixed at dd3dfbed with -o addopts= and test -s); judge rulings /mnt/project-files/plan-critic-calibration/judge-rulings-1216.md.
+  - Measured 2026-12-21 on pytest 9.2.0 with this repo's addopts, tests/checks/verification/test__vp_replay_rule_v.py - --collect-only -q prints 0 node ids, -qq 47, -q -o addopts= 47, -qqq 0.
+  - Related, not bundled (one plan, one rec) - rec-3669 (-p no:randomly without -o addopts= exits 4); -p no:cacheprovider under the same addopts exits 3 (seen in 33 merged plans).
+  - Residuals named in the contract - rec-5602 (modified plans) and rec-5601 (merged unbuilt plans) apply to this lint as to rule (v).
+  - "red_overlap at plan write (2026-12-21T13:5xZ, main 8aad3170): blocked by reds past their SLO, rec-6261, rec-6361, rec-6423 and rec-6424, and by overlap with rec-6426 and rec-6430 (mypy 2.5.0 ratchet; shared paths are fast-tier selection neighbours under tests/checks/_common and tests/checks/ci_guards, none in this scope). Deferral: this plan repairs none of them and touches none of their files; their repairs stay with their owners; the build re-runs red_overlap at start (Decision 254)."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 257 of 257; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.6 4/5. CITE: 189, 128. WARN 282 cl.1/cl.4 (adding an amendment_log row where amendment_compact selects rows needs a compaction): fixed, scope row 3 adds a terse row and runs amendment_compact. RELATED 148, 163, 170, 168, 275, 181/187/235 (tightening only), 244, 132, 48, 55, 247, 221/231, 279 (vp-red-before.yaml is notice class)."
+  - "Operator alignment: Benjamin said write the plan 2026-12-21 16:07Z on the approach as presented 13:42Z (no forks put to him; all settled with notice)."
+  - "Blind Fable consult 2026-12-21 (/mnt/project-files/collect-only-verbosity-lint/advisor-brief/ADVICE.md): static lint alone (no helper; dropping -v from addopts is its own question); refuse only when stdout is consumed; read addopts at check time and pin the pytest fact with one real-pytest test; every step whatever phase or hermetic; fix text leads with -qq plus test -s. All adopted."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:da1720c432538df91b400d93eb7a5bf53fbf4ebb6075c6fc0f9a2aea74ee6713
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156922941539
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: "12k:bundled_recommendations", anchor: "bundled_recommendations", severity: blocking, origin: mechanical, disposition: fixed, subject: "rec-6282 bundled with a Resolves-trailer acceptance criterion"}
+      - {id: "12c-1:scope[1]", anchor: "scope[1]", severity: nit, origin: judgement, disposition: fixed, subject: "no-addopts-key case and -o addopts=-v with -q (net 0) reworded"}
+      - {id: "12n:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: fixed, subject: "estimate 70-100 SLOC and sibling-module relief by amendment named in scope row 1 (5)"}
+      - {id: "10:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: fixed, subject: "abbreviations, &> redirects, backticks, py.test, cross-segment PYTEST_ADDOPTS, non-list addopts enumerated; looser prefix gate stated"}
+      - {id: "5d:verification_plan[3]", anchor: "verification_plan[3]", severity: nit, origin: judgement, disposition: fixed, subject: "test file keeps module import as rv; rc=2 named in fix_if"}
+      - {id: "12o:verification_plan[1]", anchor: "verification_plan[1]", severity: nit, origin: judgement, disposition: fixed, subject: "acceptance node split out as graduate VP 1; the rest waived as a deliberate duplicate"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156930433605
+    blocking: 2
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan[3]", anchor: "verification_plan[3]", severity: blocking, origin: judgement, disposition: fixed, subject: "restore check is cmp -s against the saved copy, not git diff HEAD; fix_if reworded"}
+      - {id: "5d:verification_plan[4]", anchor: "verification_plan[4]", severity: blocking, origin: judgement, disposition: fixed, subject: "VP 5 action and execution step commit locally (no push) before the full tier"}
+      - {id: "5d:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: applied-wording, subject: "unrecognised-marker mention matches pytest or py.test"}
+      - {id: "12c:verification_plan[2]", anchor: "verification_plan[2]", severity: nit, origin: judgement, disposition: fixed, subject: "VP 3 asserts bad >= 1 and good == 0 inside the command"}
+      - {id: "12c-1:acceptance_criteria[2]", anchor: "acceptance_criteria[2]", severity: nit, origin: judgement, disposition: fixed, subject: "a post-deploy step case added to test_collect_only_verbosity_forms"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156938585425
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: applied-wording, subject: "a $ token directly before ( is read as the opener, so bare and assignment $( ) both reach the check; scope row 2 names both"}
+      - {id: "5c:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: applied-wording, subject: "the lint prints its own labelled EXCLUDED and ADVISORY lines, never rule (v)'s"}
+      - {id: "5d:scope[1]", anchor: "scope[1]", severity: nit, origin: judgement, disposition: applied-wording, subject: "no-addopts case reads: lone -q passes at net -1, no -q/-v flag refused at net 0"}
+      - {id: "12n:scope[2]", anchor: "scope[2]", severity: nit, origin: judgement, disposition: applied-wording, subject: "contract size stated (418/500 lines, 35581 B on main; new key no longer than rule_v_lint; ~427-435 lines, < 39 KB)"}
+      - {id: "5d:verification_plan[3]", anchor: "verification_plan[3]", severity: nit, origin: judgement, disposition: applied-wording, subject: "VP 4 setup grouped with || echo revert_setup_failed; exit 1, named in fix_if"}
+      - {id: "5d:verification_plan[0]", anchor: "verification_plan[0]", severity: nit, origin: judgement, disposition: build-note, subject: "read rec-6282's acceptance and copy the node name verbatim; take the 4fa07dd3 step 2 command verbatim from PR 2989 at that head"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/checks/verification/_vp_replay_rule_v.py - add the collect-only verbosity lint per scope row 1 and run it inside rule_v_pre_pass's plan loop; update the module docstring.
+  - tests/checks/verification/test__vp_replay_rule_v.py - add the eight nodes per scope row 2.
+  - Add the graduated shard for VP 1 (graduation_check_id vp-collect-only-single-q-node-id-refused) through the graduation walk.
+  - docs/contracts/vp-red-before.yaml - add collect_only_verbosity_lint, the version bump, the terse amendment_log row and the Decision 282 compaction (amendment_compact --rows 1 --write).
+  - Execute Verification Plan - run each step; loop until pass; commit locally (no push) before VP 5; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
