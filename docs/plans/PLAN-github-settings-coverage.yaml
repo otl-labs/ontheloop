@@ -4,9 +4,10 @@ handoff_policy:
   timeout_disposition: blocked
 slug: github-settings-coverage
 intent: >-
-  One list says who sets each GitHub setting this repository depends on: config/github-settings-coverage.yaml has a row
+  One list says who sets each GitHub setting this repository depends on: config/change_surface/github/settings_coverage.yaml (change_surface's github adapter) has a row
   per repository-scope resource type and github_repository attribute of the pinned integrations/github provider, plus the
-  few organisation, App and account settings the repository relies on, each managed (its terraform/github address),
+  few organisation, App and account settings the repository relies on, each managed (its terraform/github address and
+  how a change to it applies: ci, ci_gate_change_named or admin_tier, per Decision 248 cl.3),
   by_hand (a reason class, a reason, the UI path, the check that proves it, and an open rec when a move to Terraform is
   wanted) or not_used (first use goes through Terraform). A fast-tier check keeps it honest offline (every declared
   resource and ignore_changes attribute is listed, every managed address exists, the surveyed provider version equals the
@@ -22,49 +23,68 @@ phase: >-
 cites:
 - dec:246
 - dec:248
+- dec:279
 - dec:283
 - dec:301
+- dec:307
 implementation_declared: true
 closes_criteria: []
 amends: []
 introduces: []
 scope:
-- file: config/github-settings-coverage.yaml
+- file: config/change_surface/github/settings_coverage.yaml
   action: Create
   purpose: >-
-    The list. Header keys schema_version and surveyed_provider_version (6.12.1, the terraform/github lock). One row per
-    repository-scope resource type of that provider (a type taking a repository argument, plus github_repository), per
-    github_repository attribute and block, per ruleset key the provider does not model (rec-4624), and per organisation,
-    App or account setting the repository relies on (the fork pull request approval policy, App registrations and
-    permissions, the agent account's invitation). Row keys: id, scope (repository, organization, app, account), setting,
-    state (managed, by_hand, not_used); managed rows add address; by_hand rows add reason_class (provider_gap,
-    secret_value, operator_choice, pending_move, not_a_setting), reason, ui_path, verify, and rec when pending_move.
-- file: scripts/checks/ci_guards/validate_github_settings_coverage.py
+    The list (change_surface's github adapter, Decision 301 cl.3). Header keys schema_version and
+    surveyed_provider_version (6.12.1, the terraform/github lock). One row per repository-scope resource type of that
+    provider (a type taking a repository argument, plus github_repository), per github_repository attribute and block,
+    per ruleset key the provider does not model (rec-4624), and per organisation, App or account setting the repository
+    relies on (the fork pull request approval policy, App registrations and permissions, the agent account accepting its
+    invitation). Row keys: id, scope (repository, organization, app, account), setting, state (managed, by_hand,
+    not_used); managed rows add address and apply_path (ci, ci_gate_change_named, admin_tier); by_hand rows add
+    reason_class (provider_gap, secret_value, operator_choice, pending_move, not_a_setting), reason, ui_path, verify,
+    rec when pending_move, and ref (a docs/contracts/project-configuration.yaml row id) where that registry already
+    holds the fact (Decision 301 cl.4), never a restated value.
+- file: scripts/checks/iam_tf/validate_github_settings_coverage.py
   action: Create
   purpose: >-
     The check and the lookup. Offline rules: surveyed_provider_version equals terraform/github/.terraform.lock.hcl's
     integrations/github version; every resource address declared under terraform/github has a managed row; every repo.tf
     ignore_changes attribute has a by_hand row; every managed address or attribute exists in the HCL (an attribute row
-    is set in repo.tf and not ignored); ids unique; required keys per state; pending_move names a rec id (format only, no
-    live read). --lookup <text> prints each matching row's id, state and address or ui_path.
-- file: scripts/checks/ci_guards/_manifest.py
+    is set in repo.tf and not ignored); each managed row's apply_path agrees with scripts/ci/terraform_github_apply_gate.py
+    (RULESET -> admin_tier, GATE_TYPES -> ci_gate_change_named, other NON_GATE_TYPES -> ci), read by AST as rule (l) of
+    validate_github_settings_apply does; ids unique; required keys per state; pending_move names a rec id (format only,
+    no live read). --lookup <text> prints each matching row's id, state and address and apply_path, or ui_path.
+- file: scripts/checks/iam_tf/_manifest.py
   action: Modify
-  purpose: Registers the check in the fast tier with pre_globs on the list, terraform/github/** and the check module.
-- file: tests/test_github_settings_coverage.py
+  purpose: Registers the check in the fast tier with pre_globs on the list, terraform/github/**, the apply gate script and
+    the check module.
+- file: ontheloop/ci_rca/taxonomy.yaml
+  action: Modify
+  purpose: function_to_category row for validate_github_settings_coverage (environment, as validate_github_settings_apply).
+- file: tests/checks/iam_tf/test_validate_github_settings_coverage.py
   action: Create
-  purpose: rec-6427's acceptance node test_every_terraform_github_type_and_ignored_attribute_is_listed plus red cases
-    per rule on synthetic input and a live-tree green node.
+  purpose: Mirror test. Holds rec-6427's acceptance node test_every_terraform_github_type_and_ignored_attribute_is_listed
+    (the rec's acceptance is updated to this path at write time) plus a red case per rule on synthetic input and a
+    live-tree green node.
 - file: docs/contracts/release-classification.yaml
   action: Modify
-  purpose: destinations.paths.stays gains config/github-settings-coverage.yaml (this repository's deployment file;
-    Decision 301 cl.2).
+  purpose: destinations.paths.stays gains config/change_surface/github/settings_coverage.yaml (this repository's
+    deployment file; Decision 301 cl.2), with a new amendment_log entry. NEAR_CAP (49,107 of 49,152 B on main
+    2267fd8b), so the build frees the bytes first by compacting older amendment_log rows to terse rows
+    (contract-population.yaml amendment_log_retention), never a raise.
 - file: AGENTS.md
   action: Modify
   purpose: One GitHub settings line under Role and environment (approved-text sidecar, Decision 246).
 - file: terraform/github/CLAUDE.md
   action: Modify
-  purpose: The fork pull request approval hand step moves into the list's by_hand row and the section becomes a pointer
-    to the list; the stale benjamin-blake/theseus name becomes otl-labs/ontheloop (approved-text sidecar).
+  purpose: The fork pull request approval section keeps the required value quoted (gated text, Decision 279) and points
+    at the list's by_hand row for the UI path and check; the stale benjamin-blake/theseus name becomes otl-labs/ontheloop
+    (Decision 218) (approved-text sidecar). At its 4,230 B prose budget, so the edit shrinks the file and its
+    config/prose_budgets.yaml entry is lowered to the measured bytes (ratchet-down).
+- file: config/prose_budgets.yaml
+  action: Modify
+  purpose: terraform/github/CLAUDE.md's entry lowered to its measured bytes (and AGENTS.md's, if it carries one).
 - file: docs/plans/approved/github-settings-coverage.yaml
   action: Create
   purpose: Approved-text sidecar for the AGENTS.md and terraform/github/CLAUDE.md blocks.
@@ -89,7 +109,12 @@ constraints:
 - The apply gate's GATE_TYPES and NON_GATE_TYPES stay code constants (security control; consult Q5).
 context:
 - Blind Fable consult /mnt/project-files/github-settings-coverage/advisor-brief/ADVICE.md.
-gate_rounds: []
+- "Decision-scout r1 FLAGS_FOUND: WARN 248 (folded: apply_path per managed row, checked against the apply gate), WARN
+  301 cl.3-4 (folded: file under config/change_surface/github/, ref to project-configuration rows), NOTE spirit 279
+  (folded: the fork pull request approval value stays quoted in gated CLAUDE.md). CITE 248, 283, 307, 246, 279, 301.
+  Decisions triaged: 257 of 257. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 4/5."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3da5ef1b7b4e72670899d5ef13b2d66bded272a152eee474184245e567a2bc98"}
 pre_implementation_checklist:
 - Branch confirmed not on main
 execution_steps:
