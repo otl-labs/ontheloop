@@ -1,0 +1,151 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dispatch-gate-agent-identity
+intent: >-
+  Make the persona dispatch gate admit a workflow_dispatch only from the identities Decision 205 cl.1 names, now that
+  threads act as their own write-role login (Decision 307 cl.3, rec-6352): an admin or maintainer, or the agent account
+  gates.agent_user.id names by numeric user id and role, through the same allowlist the persona-verdict job uses for PR
+  authors; any other user dispatch, or a re-run by a non-qualifying re-runner, is refused before an LLM step runs.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-dispatch-gate-agent-identity.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6352 (Medium, ws-agents-in-github, merge-gate-binding), the
+  workflow_dispatch half rec-6293's plan left to it (T4.2 c9 annotation of 2026-12-20). Related, not closed: T4.2 c10
+  (met 2026-11-12; dated annotation only), rec-5101 (configurable maintainer allowlist; partly overtaken, left open).
+closes_criteria: []
+cites: [dec:205, dec:307]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/persona_dispatch_gate.py
+    action: Modify
+    new_imports: [scripts.personas.resolve_pr]
+    purpose: >-
+      decide(): a workflow_dispatch whose sender.type is User and whose triggering actor is not a bot is admitted only
+      when the dispatcher (event sender.login, sender.id) passes resolve_pr.is_allowlisted with the token from GH_TOKEN
+      and the configuration root from a new --root argument (default "."), and, when GITHUB_TRIGGERING_ACTOR differs
+      from sender.login, the re-runner passes is_allowlisted too with author_id 0 (so only an admin or maintainer
+      re-runner qualifies); otherwise Refusal naming the login(s) and that neither is admin, maintain nor the configured
+      agent account. resolve_pr is imported inside the dispatch path so module scope stays stdlib; an ImportError (no
+      PyYAML), a missing token or any lookup error is a Refusal (exit 1, fail closed). The own-failure path is unchanged.
+  - file: scripts/personas/resolve_pr.py
+    action: Modify
+    purpose: >-
+      is_allowlisted gains a keyword argument root: Path | None = None passed to agent_user_id(root), so a caller whose
+      trusted checkout is not GITHUB_WORKSPACE/main (the dispatch gate) names it; every current caller is unchanged.
+  - file: .github/workflows/subagent-review-smoke.yml
+    action: Modify
+    purpose: >-
+      persona_gate step, one line each (terraform-apply-sandbox.yml has 4 effective lines of headroom, reconcile.yml
+      13): env {GH_TOKEN: github.token} as a flow mapping; run on one line installs PyYAML constrained by
+      requirements.txt (the persona-verdict.yml precedent) and then runs the gate:
+      pip install -q pyyaml -c requirements.txt && PYTHONPATH=. python3 scripts/ci/persona_dispatch_gate.py --root .
+      The step's if is unchanged.
+  - file: .github/workflows/terraform-apply-sandbox.yml
+    action: Modify
+    purpose: "Same persona_gate step change as subagent-review-smoke.yml (root is the job's main checkout); its if: is unchanged."
+  - file: .github/workflows/reconcile.yml
+    action: Modify
+    purpose: >-
+      Both gate steps (persona_gate, persona_gate_fresh): env GH_TOKEN github.token; PyYAML constrained by
+      .dispatch-tooling/requirements.txt; PYTHONPATH and --root are "$GITHUB_WORKSPACE/.dispatch-tooling" (the dispatch-ref
+      checkout the gate already runs from, never the red commit's tree); if: unchanged.
+  - file: .github/workflows/ci-rca.yml
+    action: Modify
+    purpose: >-
+      persona_gate step already holds GH_TOKEN and runs under bin/venv-python (PyYAML present); add --root . only.
+  - file: tests/ci/test_persona_dispatch_gate.py
+    action: Modify
+    purpose: >-
+      Add test_dispatch_admission_follows_the_decision_205_identity_rule (rec-6352 acceptance): a table over a stubbed
+      permission lookup and a tmp configuration row: admin and maintain dispatchers admitted; the configured agent id
+      with role write admitted; a write user with another id refused; the agent id with role read refused; null or
+      missing row refuses the agent but still admits an admin; a differing non-qualifying re-runner refused; an admin
+      re-runner of an agent dispatch admitted; lookup error, missing GH_TOKEN and missing sender.id refused.
+      test_user_dispatch_admitted stubs the lookup. test_push_and_user_dispatch_run_under_python_without_yaml keeps its
+      push half and its dispatch half now asserts a refusal (exit 1, refused=true): the dispatch path fails closed
+      without PyYAML.
+  - file: tests/personas/test_resolve_pr.py
+    action: Modify
+    purpose: is_allowlisted(..., root=tmp) reads the agent row under root, not GITHUB_WORKSPACE/main.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      One dated "> **Update (" note on Decision 205 recording that cl.1's maintainer's own identity covers the agent
+      account Decision 307 cl.3 gives the threads (gated wording: approved-text sidecar + approval run, Decision 246).
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: T4.2 c10 gains a dated [Amendment ...] pointing at the Decision 205 note and rec-6352; status stays met.
+bundled_recommendations: [rec-6352]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A workflow_dispatch by an admin or maintainer, or by the configured agent account with a write, maintain or admin role, is admitted; one by any other user, or re-run by a non-qualifying re-runner, is refused before the LLM step.
+  - Every lookup or configuration failure refuses (exit 1); the own-failure path and the non-dispatch path are unchanged.
+  - The persona trigger policy check stays green on the live workflows.
+  - After merge, a dispatch of subagent-review-smoke.yml on main by the agent login prints PERSONA_DISPATCH_ADMITTED.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Identity truth table (rec-6352 acceptance)
+    command: bin/venv-python -m pytest tests/ci/test_persona_dispatch_gate.py::test_dispatch_admission_follows_the_decision_205_identity_rule -q
+    expected: all parametrised cases pass
+    fix_if: any admission row differs from the Decision 205 note
+    hermetic: true
+  - step: 2
+    phase: pre-deploy
+    action: Gate, allowlist and trigger policy suites
+    command: bin/venv-python -m pytest tests/ci/test_persona_dispatch_gate.py tests/personas/test_resolve_pr.py tests/checks/ci_guards/test_validate_persona_trigger_policy.py -q
+    expected: all pass, including test_live_tree_is_green
+    fix_if: a gate step's if or run no longer matches the policy check
+    hermetic: true
+  - step: 3
+    phase: post-deploy
+    action: Live agent dispatch on main reaches the gate and is admitted
+    command: >-
+      gh api -X POST repos/otl-labs/ontheloop/actions/workflows/subagent-review-smoke.yml/dispatches -f ref=main, then
+      read the run's smoke job log for the PERSONA_DISPATCH_ADMITTED line naming the agent login
+    expected: persona_gate step success and the admitted marker
+    fix_if: refused -> read the refusal reason (token, PyYAML, root, row)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the gate change reaches a dispatch only from main's workflow definitions
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/ci/persona_dispatch_gate.py
+    behavior: dispatch admission follows the Decision 205 identity rule and fails closed
+    verification_step: 1
+    test_selector: tests/ci/test_persona_dispatch_gate.py::test_dispatch_admission_follows_the_decision_205_identity_rule
+    red_green_expectation: red before (any User admitted), green after
+  - source: scripts/personas/resolve_pr.py
+    behavior: is_allowlisted reads the agent row under the named root
+    verification_step: 2
+    test_selector: tests/personas/test_resolve_pr.py::test_agent_admission_needs_the_id_and_a_write_role
+    red_green_expectation: red before (no root argument), green after
+constraints:
+  - No rescue agents or workaround loops (Decision 55)
+  - Never loosen an existing assertion to get green (Decision 235); the yaml-free dispatch assertion tightens to a refusal
+context:
+  - "Decision-scout verdict + CITE list: pending round 1"
+  - Live fact (rec-6293 proof #3166, 2026-12-20/21) - threads act as otl-labs-agent, role write; the operator is the only admin.
+  - Same allowlist as the PR-author check (resolve_pr.is_allowlisted, T4.2 c9 amendment 2026-12-20); rec-6420 and rec-6421 touch agent_user_id and land in either order.
+  - Workflow files are CODEOWNERS paths - the build PR needs the operator's approval.
+  - Kept graduated shards (their tests stay and still pass) - persona-dispatch-gate, agent-login-author-allowlisted, persona-verdict-fixture-run-units.
+  - gates.agent_user.id readers row is not edited - the gate reads it only through scripts/personas/resolve_pr.py, already listed.
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Modify resolve_pr.is_allowlisted (root keyword) and its test.
+  - Modify persona_dispatch_gate.decide and its tests, red first.
+  - Modify the five gate steps in four workflows; run the trigger policy suite.
+  - Land the Decision 205 note from the approved sidecar and the T4.2 c10 annotation; add the reader to project-configuration.yaml.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
