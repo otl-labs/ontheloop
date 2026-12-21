@@ -1,0 +1,157 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: vp-collect-only-verbosity-lint
+intent: >-
+  Refuse, on the plan PR, a verification step that runs pytest --collect-only at any net verbosity other than -1, the
+  only level that prints node ids under the repo's pyproject addopts (-v). A lost-id guard built on --collect-only -q
+  then reads empty id files and passes vacuously, the plan_critic miss on PR 2989 head 4fa07dd3 that DeepSeek let
+  through (rec-6282); a deterministic plan-time check replaces reliance on the critic catching it.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-vp-collect-only-verbosity-lint.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6282, a plan_critic-miss rec from the 2026-12-16 blind judge pass,
+  tagged plan-critic-miss). No tier_item is claimed, so the Tier Item Freshness Gate is skipped; closes_criteria is
+  empty.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/_vp_replay_rule_v.py
+    action: Modify
+    purpose: >-
+      Add the collect-only verbosity lint beside rule (v), reusing this module's quote-aware _segments, _cut_heredocs,
+      _find_marker, VALUE_OPTIONS and plan loop (rec-6282 names this file). Static and non-executing.
+      (1) Population: every verification_plan step of a plan, any phase, hermetic or not (the 4fa07dd3 step was
+      hermetic: false, which rule (v) never reads). Same plan population as rule (v): a diff-ADDED plan fails, a
+      resolved-not-added plan prints one counted ADVISORY line, any other diff plan is skipped (counted).
+      (2) Detection: a segment is a collect-only run when an unquoted pytest marker (_find_marker) is followed by a
+      --collect-only or --co token. Its net verbosity is the pyproject addopts verbosity plus each -v and minus each -q
+      the segment passes (-qq and -vv count each letter; --quiet and --verbose count one). The addopts verbosity is
+      read at check time from root/pyproject.toml [tool.pytest.ini_options].addopts with tomllib (never a hard-coded
+      -v; a missing file or key reads 0); an -o addopts=VALUE or --override-ini(=)addopts=VALUE in the segment
+      replaces it with VALUE's own verbosity (empty VALUE reads 0).
+      (3) Refusal: net verbosity other than -1 is a finding (measured on pytest 9.2: -1 prints one node id per line and
+      the "N tests collected" summary; 0 and above print a <Dir>/<Function> tree with no ids; -2 and below print
+      per-file counts only). The finding is prefixed "vp-collect-only-verbosity <plan>:<step>:", states the net
+      verbosity it computed, and gives the fix: -qq, or -q -o addopts= (never a "vp-replay", "vp-red-before-lint" or
+      "vp-hermetic-rule-v" prefix).
+      (4) Fail-open, counted: a collect-only segment whose verbosity cannot be read is counted EXCLUDED on the
+      existing EXCLUDED line, never refused: a PYTEST_ADDOPTS= assignment anywhere in the segment, -c/--config-file
+      (another config), --verbosity, or a short-option cluster holding q or v with other letters (for example -xq). A
+      quoted string naming pytest (sh -c, python -c) is already counted EXCLUDED by the tokenizer rules. A $VAR token
+      is read as a positional (residual: flags hidden in a variable are not seen).
+    new_imports: []
+  - file: tests/checks/verification/test__vp_replay_rule_v.py
+    action: Modify
+    purpose: >-
+      rec-6282's acceptance node test_collect_only_single_q_node_id_step_is_refused: an added tmp_path plan whose
+      step 2 command is the 4fa07dd3 step verbatim (hermetic false) under a tmp pyproject.toml with addopts ["-v"]
+      is refused with the vp-collect-only-verbosity prefix and step id. Plus test_collect_only_at_node_id_verbosity_passes
+      (the same command with -qq, and with -q -o addopts=, is not refused), test_collect_only_verbosity_forms
+      (--co, --quiet --quiet, -o addopts=-v with -qq refused at net 0, a collect-only with no pyproject reading 0
+      so a single -q passes, a non-collect-only pytest -q never read), test_collect_only_unreadable_forms_are_excluded
+      (PYTEST_ADDOPTS=, -c, --verbosity, -xq each counted EXCLUDED and not refused) and
+      test_resolved_plan_collect_only_finding_is_advisory (a resolved-not-added plan prints ADVISORY and never fails).
+    new_imports: []
+  - file: docs/contracts/vp-red-before.yaml
+    action: Modify
+    purpose: >-
+      Add key collect_only_verbosity_lint (population, the net-verbosity rule read from pyproject addopts, the -1
+      target and why, the fail-open EXCLUDED forms, the prefix, residuals: modified plans and merged unbuilt plans are
+      not refused, as rule_v_lint's rec-5602/rec-5601; ids collected other than through --collect-only are not seen),
+      append an amendment_log entry naming it, and bump contract_version 10 -> 11 (this file's convention).
+    new_imports: []
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    The 4fa07dd3 step (pytest --collect-only -q piped to grep '::' under addopts -v) in a diff-ADDED plan fails
+    validate_vp_replay with a vp-collect-only-verbosity finding naming the plan and step.
+  - The same step written with -qq, or with -q -o addopts=, passes.
+  - >-
+    The lint reads every verification_plan step whatever its phase and hermetic flag, and reads the addopts verbosity
+    from pyproject.toml, not from a literal in the check.
+  - A collect-only segment whose verbosity cannot be read is counted EXCLUDED, never refused.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the new unit nodes, including rec-6282's acceptance node.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_at_node_id_verbosity_passes
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_verbosity_forms
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_unreadable_forms_are_excluded
+      tests/checks/verification/test__vp_replay_rule_v.py::test_resolved_plan_collect_only_finding_is_advisory -q
+    expected: Exit 0, five nodes pass.
+    fix_if: A node fails or is not collected; fix the lint, never loosen the node.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the nodes sit in the module's mirror test file, which pr-validate already selects for edits to it
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Real-tree check against the repo's own pyproject: a merged plan carrying the vacuous idiom is refused and the
+      fixed PR 2989 plan is not.
+    command: >-
+      bin/venv-python -c "from pathlib import Path; from scripts.checks.verification import _vp_replay_rule_v as rv;
+      r = Path('.'); bad = 'docs/plans/PLAN-sloc-convergence-health-tests.yaml'; good = 'docs/plans/PLAN-ops-schema-move-to-ops-verbs.yaml';
+      f = []; rv.rule_v_pre_pass([bad], r, {bad}, set(), f); g = []; rv.rule_v_pre_pass([good], r, {good}, set(), g);
+      print('bad', sum(x.startswith('vp-collect-only-verbosity') for x in f)); print('good', sum(x.startswith('vp-collect-only-verbosity') for x in g))"
+    expected: Prints a bad count of at least 1 and a good count of 0.
+    expected_literals: ["good 0"]
+    fix_if: bad 0 (the lint misses the idiom against the real addopts) or good above 0 (the -o addopts= form is refused).
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: reads two merged plan files whose text may change in later plan bookkeeping
+  - step: 3
+    phase: pre-deploy
+    action: Red-before by reversion - the acceptance node fails on the merge-base lint module.
+    command: >-
+      git fetch origin main --quiet && B=$(git merge-base HEAD origin/main) && git show "$B":scripts/checks/verification/_vp_replay_rule_v.py
+      > /tmp/rv_base.py && cp scripts/checks/verification/_vp_replay_rule_v.py /tmp/rv_head.py && cp /tmp/rv_base.py
+      scripts/checks/verification/_vp_replay_rule_v.py; bin/venv-python -m pytest
+      tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused -q > /dev/null
+      2>&1; echo "rc=$?"; cp /tmp/rv_head.py scripts/checks/verification/_vp_replay_rule_v.py && git diff --quiet HEAD --
+      scripts/checks/verification/_vp_replay_rule_v.py && echo restored
+    expected: Prints rc=1 (the node fails against the base module), then restored.
+    fix_if: rc=0 (the node does not discriminate) or no restored line (the checkout was left changed).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+test_obligations:
+  - source: scripts/checks/verification/_vp_replay_rule_v.py
+    behavior: a collect-only pytest segment at net verbosity other than -1 in any step of an added plan is refused
+    verification_step: 1
+    test_selector: tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused
+    red_green_expectation: red before (no such lint), green after
+constraints:
+  - Static and non-executing; the lint never runs pytest.
+  - SLOC - _vp_replay_rule_v.py is 377 of 500 and unregistered; the change stays under 500 (Decision 128), no budget raise.
+  - validate_vp_replay.py (489 of 500) is not edited; the lint runs inside rule_v_pre_pass's existing plan loop.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - rec-6282; miss evidence PR 2989 head 4fa07dd3 step 2 (fixed at dd3dfbed with -o addopts= and test -s); judge rulings /mnt/project-files/plan-critic-calibration/judge-rulings-1216.md.
+  - Measured 2026-12-21 on pytest 9.2.0 with this repo's addopts, tests/checks/verification/test__vp_replay_rule_v.py - --collect-only -q prints 0 node ids, -qq 47, -q -o addopts= 47, -qqq 0.
+  - Related, not bundled (one plan, one rec) - rec-3669 (-p no:randomly without -o addopts= exits 4); -p no:cacheprovider under the same addopts exits 3 (seen in 33 merged plans).
+  - Residuals named in the contract - rec-5602 (modified plans) and rec-5601 (merged unbuilt plans) apply to this lint as to rule (v).
+  - "red_overlap at plan write (2026-12-21T13:5xZ, main 8aad3170): blocked by reds past their SLO, rec-6261, rec-6361, rec-6423 and rec-6424, and by overlap with rec-6426 and rec-6430 (mypy 2.5.0 ratchet; shared paths are fast-tier selection neighbours under tests/checks/_common and tests/checks/ci_guards, none in this scope). Deferral: this plan repairs none of them and touches none of their files; their repairs stay with their owners; the build re-runs red_overlap at start (Decision 254)."
+  - "Decision-scout verdict + CITE list: pending"
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/checks/verification/_vp_replay_rule_v.py - add the collect-only verbosity lint per scope row 1 and run it inside rule_v_pre_pass's plan loop; update the module docstring.
+  - tests/checks/verification/test__vp_replay_rule_v.py - add the five nodes per scope row 2.
+  - docs/contracts/vp-red-before.yaml - add collect_only_verbosity_lint, the amendment_log entry and the version bump.
+  - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
