@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.personas import resolve_pr, route
+from scripts.personas import gate_check, resolve_pr, route
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,6 +76,23 @@ def test_plan_class_pr_routes_scout_and_critic_on_every_head(bound_root: Path, m
     files = [_f(PLAN)]
     assert _route(files, bound_root, draft=True) == ["decision_scout", "plan_critic"]
     assert _route(files, bound_root, draft=False) == ["decision_scout", "plan_critic"]
+
+
+def test_a_proof_only_diff_does_not_make_plan_critic_applicable(bound_root: Path) -> None:
+    proof = _f("docs/plans/proof/x.yaml", "added")
+    assert _route([proof], bound_root) == []
+    cfg = yaml.safe_dump(
+        {
+            "settings": [
+                {"id": f"gates.{p}.verdict_source", "defaults": {"local": "actions", "cloud": "actions"}}
+                for p in merge_checks.PERSONA_CLASSES
+            ]
+        }
+    )
+    paths = route.path_set([proof])
+    assert gate_check.inputs(cfg, cfg, paths, _route([proof], bound_root))["applicable"] == []
+    assert _route([_f("docs/plans/proof/X.txt", "added")], bound_root) == ["decision_scout", "plan_critic"]
+    assert _route([proof, _f(PLAN, "added")], bound_root) == ["decision_scout", "plan_critic"]
 
 
 def test_code_class_pr_routes_reviewer(bound_root: Path) -> None:

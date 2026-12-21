@@ -343,7 +343,7 @@ def _persona_leg_app(root: Path, head: str, merge_base: str, dl: _Deadline) -> t
                 ),
             )
     app = merge_checks.verdict_app_id(text) if text is not None else None
-    return merge_checks.persona_checks(sources, merge_checks.pr_class(changed)), app, None
+    return merge_checks.persona_checks(sources, merge_checks.persona_class(changed)), app, None
 
 
 @dataclass(frozen=True)

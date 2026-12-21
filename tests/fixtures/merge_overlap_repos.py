@@ -209,6 +209,17 @@ def install_project(project: Path) -> None:
     ci = project / "scripts" / "ci"
     ci.mkdir(parents=True, exist_ok=True)
     shutil.copy2(REAL_ROOT / "scripts/ci/push_scope.py", ci / "push_scope.py")
+    for rel in (
+        "scripts/ops_portal/__init__.py",
+        "scripts/ops_portal/trailer_closure_gate.py",
+        "scripts/paths/__init__.py",
+        "scripts/paths/contracts.py",
+        "scripts/paths/roles.py",
+        "scripts/paths/roots.py",
+    ):
+        dest = project / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REAL_ROOT / rel, dest)
     for pkg in ("scripts", "scripts/session"):
         (project / pkg / "__init__.py").touch()
     venv_bin = project / ".venv" / "bin"
