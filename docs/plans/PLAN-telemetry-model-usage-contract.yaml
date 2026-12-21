@@ -1,0 +1,225 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-model-usage-contract
+intent: >-
+  Give docs/contracts/telemetry_observations.yaml room for new field edits (rec-6102 needs it) by moving its second
+  subject, the usage and cost facts of one model_call (16 fields), verbatim into a new Class C contract
+  docs/contracts/telemetry-model-usage.yaml that telemetry_observations $refs field by field, as it already $refs the
+  shared envelope. Every column, rule and generated field semantic stays the same; every reader of the moved fields
+  reads them through the one $ref resolver.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-model-usage-contract.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6454 (Medium, ws-agents-in-github, tag agent-capture-completeness),
+  the prerequisite of rec-6102 that the operator chose on 2026-12-21 19:16Z ("split a sibling contract first") over
+  trimming pinned prose or a Decision-cited raise. Names no tier_item, so the Tier Item Freshness Gate is skipped; no
+  exit criterion closes. Contracts, one check module and tests only; no Lambda-packaged file, no table DDL change, no
+  deploy: V2.
+cites: []
+scope:
+  - file: docs/contracts/telemetry-model-usage.yaml
+    action: Create
+    purpose: >-
+      Class C concept contract (id telemetry-model-usage, contract_version 1, status ratified, ratified_via this plan's
+      merge) holding, moved verbatim with their field-level amendment_log rows, the 16 model_call usage and cost
+      fields: tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd_reported, cost_usd,
+      provider, billing_shape, reasoning_visibility, reasoning_tokens, usage_final, usage_source, requested_model,
+      reasoning_effort, cache_creation_1h_tokens, cache_creation_5m_tokens. A header comment and description say
+      telemetry_observations $refs every field once and that the subject is the usage and cost of one model API
+      response. Measured on a prototype: 173 effective lines, about 18.7 kB, under the contracts class caps.
+  - file: docs/contracts/telemetry_observations.yaml
+    action: Modify
+    purpose: >-
+      Each moved field becomes one line `<name>: {$ref: telemetry-model-usage.yaml#/contract/fields/<name>}` in its
+      current position; entity_ref, output_capture, parent_observation_id, sequence, name, outcome, realization and every
+      other field stay inline and unchanged (rec-6102 edits them). realization, governance and governance_notes are
+      unchanged. One new terse top-level amendment_log row (prose_improvement, semantic_break false) names rec-6454 and
+      the move. Prototype: 352 effective lines, 39417 bytes (target at most 480 lines and 45056 bytes).
+  - file: config/structural_size_budgets.yaml
+    action: Modify
+    purpose: The byte_budgets row for telemetry_observations.yaml is deleted (a decrease; the file is under max_bytes).
+  - file: scripts/checks/contracts/validate_telemetry_field_realization.py
+    action: Modify
+    purpose: >-
+      load_contracts reads each telemetry table contract with its fields resolved through scripts.contracts.resolve_refs
+      (the one $ref resolver), so a $ref field's derivation and populated_by are read where they are defined (today it
+      reads raw YAML, so the moved cost_usd would read as a stored field and fail R1, and R8 would skip 15 moved
+      fields). load_inputs also passes, per table, the target file of each $ref field. R8 applies to an inline field as
+      today and to a $ref field whose target file is referenced by exactly one telemetry table (the moved fields); a
+      target shared by several tables (telemetry-event-envelope.yaml, whose populated_by is generic) stays outside R8,
+      as today. The module docstring's R8 sentence says so. Pure realization_errors keeps its signature; an absent
+      refs input means no $ref fields.
+    new_imports: [scripts.contracts]
+  - file: scripts/checks/contracts/_manifest.py
+    action: Modify
+    purpose: >-
+      The validate_telemetry_field_realization and validate_telemetry_metadata_keys Entries' pre_globs add
+      docs/contracts/telemetry-model-usage.yaml, docs/contracts/telemetry-event-envelope.yaml (neither matches
+      telemetry_*.yaml; both are now read through the resolver), scripts/contracts.py and scripts/contract_rules.py
+      (the new import), so a PR editing the sibling alone still runs the realization check in the fast tier.
+  - file: tests/checks/contracts/test_validate_telemetry_field_realization.py
+    action: Modify
+    purpose: >-
+      New nodes: test_ref_field_derivation_is_read_from_its_target (a tmp root whose read-derived field is a $ref ->
+      no R1 error, and it is not counted as stored) and test_r8_covers_a_single_table_ref_target (an injected refs map:
+      a wrong populated_by on a one-table target fails R8, on a shared target does not). test_live_repository_passes
+      counts stored fields from the resolved fields (the counting line only; both assertions unchanged).
+  - file: tests/checks/contracts/test_telemetry_observations_headroom.py
+    action: Create
+    purpose: >-
+      rec-6454 acceptance node test_observations_contract_has_room_below_both_size_caps: reads the contracts class row
+      (limit, max_bytes) and byte_budgets from config/structural_size_budgets.yaml and measures the file with
+      scripts.checks.structural._classify.effective_lines; asserts no byte_budgets row for the file, bytes at most
+      max_bytes - 4096 and effective lines at most limit - 20.
+  - file: tests/checks/contracts/test_telemetry_event_journal_contracts.py
+    action: Modify
+    purpose: >-
+      Four tests read moved fields from telemetry_observations' raw fields; they read them from the table's resolved
+      fields instead (resolve_refs, or the raw telemetry-model-usage.yaml fields for the raw-dict reads), every
+      assertion text unchanged, except one: TestObservationsPersonaBackend asserts `spec.ref is None` for
+      persona_backend and billing_shape; billing_shape's becomes an exact equality with its new ref string (tighter).
+  - file: tests/telemetry/test_contract_amendments.py
+    action: Modify
+    purpose: >-
+      test_model_call_reasoning_fields_declared and test_claude_code_capture_billing_shape_source_declared read the moved
+      fields through the table's resolved fields; the table-level amendment_log read stays on telemetry_observations;
+      assertions unchanged.
+  - file: tests/telemetry/test_contract_lifecycle_friction.py
+    action: Modify
+    purpose: >-
+      test_cost_usd_inputs_are_effective_dated and the provider reads in test_no_stale_enforcement_premise read the
+      table's resolved fields; the raw banned-phrase sweep over _TABLES also walks telemetry-model-usage.yaml, so the
+      moved text stays swept. Assertions unchanged.
+  - file: tests/turn_capture/test_provenance.py
+    action: Modify
+    purpose: test_producer_patterns_equal_the_contract_rules reads reasoning_effort's pattern from its new home; assertion unchanged.
+  - file: tests/checks/contracts/test_validate_ops_rule_source.py
+    action: Modify
+    purpose: The fixture's _BASELINES tuple names telemetry-model-usage, so the copied tmp root holds the $ref target.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      files row `docs/contracts/telemetry-model-usage.yaml: {split: [release_schema_defaults, repository_only], rec:
+      rec-5589}` (the row its parent carries; docs/contracts/ is exact_only) and pins.split_max 69 -> 70. The file is at
+      49107 of 49152 bytes, so the row needs relief: the row_grammar parenthetical naming today's split recs (derivable
+      from the files rows) is dropped. No amendment_log row (none is required and none fits).
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6454's acceptance node passes (telemetry_observations.yaml at most 45056 bytes and 480 effective lines, no byte_budgets row).
+  - Every telemetry_observations field resolves to the same definition before and after (lossless move).
+  - The generated field semantics do not change.
+  - validate_telemetry_field_realization passes on the live repository and checks R8 on the moved fields.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: New nodes (red before - no headroom, no ref resolution in the realization check).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/contracts/test_telemetry_observations_headroom.py::test_observations_contract_has_room_below_both_size_caps
+      tests/checks/contracts/test_validate_telemetry_field_realization.py::test_ref_field_derivation_is_read_from_its_target
+      tests/checks/contracts/test_validate_telemetry_field_realization.py::test_r8_covers_a_single_table_ref_target -q
+    expected: exit 0, three passed
+    fix_if: a node fails (fix the contract or code, never the assertion)
+    hermetic: true
+    expected_literals: ["3 passed"]
+    graduation: graduate
+    graduation_check_id: telemetry-model-usage-contract
+  - step: 2
+    phase: pre-deploy
+    action: Lossless move - every telemetry_observations field resolves the same at the merge base and at HEAD.
+    command: |-
+      T=$(mktemp -d) && git archive "$(git merge-base HEAD origin/main)" docs/contracts | tar -x -C "$T" && bin/venv-python -c "
+      import sys
+      from pathlib import Path
+      from scripts.contracts import load_contract, resolve_refs
+      def r(d):
+          d = Path(d)
+          return {k: v.model_dump(by_alias=True) for k, v in resolve_refs(load_contract(d / 'telemetry_observations.yaml'), d).items()}
+      a, b = r(sys.argv[1] + '/docs/contracts'), r('docs/contracts')
+      print('FIELDS', len(a), len(b), 'DIFF', sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k)))
+      " "$T"
+    expected: one line, FIELDS N N DIFF [] with the two counts equal
+    fix_if: a field differs (restore its verbatim text in the new contract)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares against the merge base, a one-time read of the move; step 3 and the projection check guard it after.
+  - step: 3
+    phase: pre-deploy
+    action: Generated field semantics unchanged.
+    command: bin/venv-python -m scripts.schema_to_field_semantics --check
+    expected: exit 0, no drift
+    fix_if: drift (the move changed a resolved field; never regenerate to hide it)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Already a registered check on every PR.
+  - step: 4
+    phase: pre-deploy
+    action: Existing suites that read the moved fields, unchanged in assertion text.
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_telemetry_field_realization.py
+      tests/checks/contracts/test_telemetry_event_journal_contracts.py tests/telemetry/test_contract_amendments.py
+      tests/telemetry/test_contract_lifecycle_friction.py tests/turn_capture/test_provenance.py
+      tests/checks/contracts/test_validate_ops_rule_source.py tests/test_field_semantics_event_projection.py
+      tests/checks/contracts/test_validate_release_classification.py -q
+    expected: exit 0, no failures
+    fix_if: a node fails (fix the code or the read path, never the assertion, Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Re-runs standing suites; step 1 carries the new guard.
+  - step: 5
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the commit and rebase, before push (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure - fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/checks/contracts/validate_telemetry_field_realization.py
+    behavior: a $ref field's read derivation is read from its target, so it is not a stored field
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_telemetry_field_realization.py::test_ref_field_derivation_is_read_from_its_target
+    red_green_expectation: red before (raw read, R1 error), green after
+constraints:
+  - Decision 86 - one subject per file; the moved group is a whole subject (usage and cost of one model_call), never part of one.
+  - Decision 235 cl.1 - no assertion text is loosened; read paths move, assertions stay (the one billing_shape ref assertion tightens).
+  - Fields move verbatim - no description, semantics, rule or amendment row is reworded in the move.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout verdict + CITE list: pending (round 1)."
+  - "Size: main 2026-12-21 telemetry_observations.yaml 498/500 effective lines, 56223 B vs byte_budgets 56369 (class max_bytes 49152). Prototype of this move: 352 lines, 39417 B; sibling 173 lines, 18701 B; field semantics --check no drift."
+  - "Prototype test run (2026-12-21): 20 failures, all fixed by scope rows 4-11 except tests/turn_capture/test_real_transcript_conformance.py::test_output_reconciles_with_an_independent_raw_walk, which fails on clean main in this container too (not this change)."
+  - "rec-6102 (PLAN-litellm-tool-call-observations, draft #3178) depends on rec-6454; its build edits entity_ref, output_capture, parent_observation_id, sequence, name, outcome and realization, all left inline here."
+  - "Graduated shards kept (node ids and commands unchanged; each still passes): growth-safe-snapshot-pins, ops-row-rules-ratchet, ops-rule-source-parity, telemetry-contract-risk-amendments, telemetry-event-journal-contract-shape, telemetry-field-realization, telemetry-lifecycle-friction-amendment, telemetry-partition-calendar-day, telemetry-t3-20-c3-regrounded, turn-capture-hook-labels, turn-capture-late-hook-groups."
+  - "Unbuilt plans sharing files (whichever builds second rebases): release-classification.yaml - PLAN-ci-rca-taxonomy-split, PLAN-dual-run-repository-only, PLAN-folder-agents-md-prep, PLAN-github-settings-coverage; structural_size_budgets.yaml - PLAN-ratchet-rule-once. release-classification.yaml is 45 B under its byte cap, so each needs relief there too."
+  - "Registry entries telemetry-token-classes-contract and telemetry-capture-columns-declared name telemetry_observations.yaml as guard_target; guard_target is a label (graduated records re-run every full tier), so they stay."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create docs/contracts/telemetry-model-usage.yaml and replace the 16 fields in telemetry_observations.yaml with one-line $ref pointers by moving each field block verbatim (scope rows 1-2); add the terse amendment_log row.
+  - Delete the byte_budgets row (scope row 3).
+  - Resolve $ref fields in validate_telemetry_field_realization and extend R8 per scope row 4; add the realization nodes (row 5) and the headroom node (row 6).
+  - Repoint the moved-field reads in the four test files and the ops rule source fixture (rows 7-11), assertion text unchanged except the one billing_shape ref equality.
+  - Add the release-classification row, pin and relief (row 12).
+  - Write the graduated shard ontheloop/verification_registry/entries/telemetry-model-usage-contract.yaml for step 1 (sanctioned by graduated_registry_shard).
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Report: what was implemented, the step 2 FIELDS line, the measured lines and bytes, verification results.'
