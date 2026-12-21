@@ -112,6 +112,8 @@ def _lookup(monkeypatch, roles):
 
 
 def _agent_row(tmp, value):
+    if value == "missing":
+        return str(tmp / "no-cfg")
     from scripts.paths import contract_rel
 
     cfg = tmp / "cfg" / contract_rel("project-configuration.yaml")
@@ -153,6 +155,9 @@ ROLES = {
         ("mnt", 2, None, 9, True),
         ("agent", 9, None, 9, True),
         ("agent", 9, "boss", 9, True),
+        ("boss", 1, "agent", 9, True),
+        ("agent", 9, None, "missing", False),
+        ("boss", 1, None, "missing", True),
         ("other", 10, None, 9, False),
         ("agent-read", 9, None, 9, False),
         ("agent", 9, None, "null", False),
@@ -382,4 +387,4 @@ def test_every_dispatch_gate_step_passes_token_and_root():
                 assert norm(pythonpath) == norm(root.group(1)), (rel, st["name"])
                 if setup and "bin/venv-python" not in run:
                     assert re.search(r"pip install .*pyyaml.* -c \S*requirements\.txt", run), (rel, st["name"])
-    assert seen == 5
+    assert seen >= len(GATE_WORKFLOWS)

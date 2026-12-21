@@ -104,9 +104,9 @@ def _own_failure(args: argparse.Namespace, event: dict[str, Any]) -> str:
     if _run_workflow_name(run) not in watched:
         raise Refusal("run is of an unwatched workflow")
     if run.get("conclusion") == "failure":
-        return "own-failure"
+        return f"own-failure {os.environ.get('GITHUB_ACTOR', '')}"
     if run.get("status") == "in_progress" and _jobs_show_failure(_load_json(args.jobs_json, "jobs-json")):
-        return "own-failure"
+        return f"own-failure {os.environ.get('GITHUB_ACTOR', '')}"
     raise Refusal("run has not failed")
 
 
@@ -184,10 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     if kind is None:
         _emit(False, "persona dispatch gate: not a workflow_dispatch event")
     else:
-        _emit(
-            False,
-            f"{ADMITTED}: {kind}" if kind.startswith("user ") else f"{ADMITTED}: {kind} {os.environ.get('GITHUB_ACTOR', '')}",
-        )
+        _emit(False, f"{ADMITTED}: {kind}")
     return 0
 
 
