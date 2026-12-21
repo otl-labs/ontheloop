@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import yaml
 
-from scripts.checks import _common, registry
-from scripts.checks.iam_tf import _manifest
-from scripts.checks.iam_tf import validate_github_settings_coverage as mod
-from scripts.paths import use_project
-from tests.fixtures.project_root import project_file_rel
-
-ROOT = _common.ROOT
+_PKG = "scripts.checks.iam_tf."
+mod = importlib.import_module(_PKG + "validate_github_settings_coverage")
+ROOT = Path(__file__).resolve().parents[3]
+registry = mod.registry
 
 _REPO_TF = """
 resource "github_repository" "this" {
@@ -97,7 +96,6 @@ def _tree(tmp_path: Path, doc: Any = None, *, list_text: str | None = None) -> P
         (f"{mod.TF_DIR}/repo.tf", _REPO_TF),
         (mod.GATE_PATH, _GATE),
         (mod.PROJECT_CONFIG_PATH, yaml.safe_dump({"settings": [{"id": "a.b"}]})),
-        (project_file_rel(), "schema_version: 1\n"),
         (mod.LIST_PATH, list_text if list_text is not None else yaml.safe_dump(_doc() if doc is None else doc)),
     ):
         path = tmp_path / rel
@@ -324,18 +322,17 @@ class TestTreeFindings:
         assert _has(findings, "not a mapping with a rows list")
         assert examined == 0
 
-    def test_validate_declares_examined_and_fails_on_findings(self, tmp_path: Path) -> None:
+    def test_validate_declares_examined_and_fails_on_findings(self) -> None:
         registry.pop_declaration()
         failed: list[str] = []
-        with use_project(_tree(tmp_path)):
+        with patch.object(mod, "tree_findings", return_value=([], 5)):
             mod.validate_github_settings_coverage(failed)
         declaration = registry.pop_declaration()
         assert failed == []
         assert declaration is not None
         assert declaration.kind == "examined"
         assert declaration.count == 5
-        bad = _tree(tmp_path / "b", doc=_doc(version="1"))
-        with use_project(bad):
+        with patch.object(mod, "tree_findings", return_value=(["boom"], 1)):
             mod.validate_github_settings_coverage(failed)
         assert failed == ["GitHub settings coverage"]
 
@@ -377,12 +374,11 @@ class TestSurvey:
 
     def test_main_modes(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         root = _tree(tmp_path / "t")
-        with use_project(root):
-            assert mod.main(["--lookup", "collaborator"]) == 0
-            assert mod.main(["--survey", str(_schema(tmp_path))]) == 1
-            assert mod.main([]) == 0
-            (root / mod.LOCK_PATH).write_text(_LOCK.replace("6.12.1", "1.0.0"), encoding="utf-8")
-            assert mod.main([]) == 1
+        assert mod.main(["--lookup", "collaborator"], root) == 0
+        assert mod.main(["--survey", str(_schema(tmp_path))], root) == 1
+        assert mod.main([], root) == 0
+        (root / mod.LOCK_PATH).write_text(_LOCK.replace("6.12.1", "1.0.0"), encoding="utf-8")
+        assert mod.main([], root) == 1
         out = capsys.readouterr().out
         assert "survey_missing=" in out
         assert "address: github_repository_collaborator.agent" in out
@@ -404,12 +400,12 @@ class TestSurvey:
             _row(id="t1", scope="repository", setting="github_repository", state="not_used"),
             _row(id="a1", scope="repository", setting="github_repository.name", state="not_used"),
         ]
-        with use_project(_tree(tmp_path / "t", doc=_doc(rows))):
-            assert mod.main(["--survey", str(path)]) == 0
+        assert mod.main(["--survey", str(path)], _tree(tmp_path / "t", doc=_doc(rows))) == 0
 
 
 def test_check_is_registered_in_the_fast_tier() -> None:
-    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_github_settings_coverage")
+    manifest = importlib.import_module(_PKG + "_manifest")
+    entry = next(e for e in manifest.ENTRIES if e.name == "validate_github_settings_coverage")
     assert entry.pre is True
     assert entry.full_segment == "full_after_lint"
     assert "docs/contracts/project-configuration.yaml" in entry.pre_globs

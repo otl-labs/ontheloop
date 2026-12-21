@@ -399,19 +399,20 @@ def survey(root: Path, schema_path: Path) -> tuple[list[str], list[str]]:
     return missing, unknown
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], root: Path | None = None) -> int:
+    base = root if root is not None else _common.ROOT
     if len(argv) == 2 and argv[0] == "--lookup":
-        print("\n".join(lookup(_common.ROOT, argv[1])))
+        print("\n".join(lookup(base, argv[1])))
         return 0
     if len(argv) == 2 and argv[0] == "--survey":
-        missing, unknown = survey(_common.ROOT, Path(argv[1]))
+        missing, unknown = survey(base, Path(argv[1]))
         for line in missing + unknown:
             print(line)
         print(f"survey_missing={len(missing)} survey_unknown={len(unknown)}")
         return 1 if missing or unknown else 0
-    failed: list[str] = []
-    validate_github_settings_coverage(failed)
-    return 1 if failed else 0
+    findings, _ = tree_findings(base)
+    print("\n".join(f"- {f}" for f in findings) or "ok")
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":  # pragma: no cover
