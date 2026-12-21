@@ -21,13 +21,18 @@ scope:
   - file: scripts/roadmap/plan_lint/companions.py
     action: Modify
     purpose: >-
-      Two derivations. coverage_home_missing: a Create or Modify row on a source get_changed_source_files would select
-      (src/ or scripts/ .py, not __init__.py or conftest.py) whose map_source_to_test home is not None, does not exist
-      on disk (a package home: holds no test_*.py) and has no Create row in scope (a package home: no Create row under
-      it). coverage_home_unscoped: a test_obligations row whose source is such a row's source, whose test_selector or
+      Two derivations over governed sources. A Modify row's source is governed when
+      get_changed_source_files(files=[path], root=ROOT) selects it; a Create row's source is not on disk yet, which that
+      function drops (test_coverage_checker.py:516), so a Create row is governed by the same path shape it applies (first
+      segment src or scripts, .py suffix, name not __init__.py or conftest.py). coverage_home_missing: a governed source
+      whose map_source_to_test home is not None, does not exist on disk (a package home: holds no test_*.py) and has no
+      Create row in scope (a package home: no Create row under it). coverage_home_unscoped: a test_obligations row whose
+      source is a governed source, whose test_selector or
       command names at least one tests/**.py file and none of them is the home (or, for a package home, under it),
       while no scope row is the home (or under it) and the plan text does not hold the home path followed by
-      whitespace and the word kept; skipped for a */_manifest.py source with no module-level def. Each line names the
+      whitespace and the word kept; skipped for a */_manifest.py source on disk with no module-level def (a Create row's
+      source is not read, so it has no exemption). Malformed test_obligations (not a list, a row not a mapping, a
+      selector or command not a string) are skipped row by row, never raised. Each line names the
       source, the home and the remedy (put the home in scope, or write "<home> kept" when existing tests reach the new
       lines). Homes come from scripts.test_coverage_checker.map_source_to_test and the source filter from its
       get_changed_source_files(files=..., root=...); neither is re-implemented.
@@ -40,10 +45,10 @@ scope:
     purpose: >-
       derived_findings gains coverage_home_missing and coverage_home_unscoped, both gating: true, each with reads and
       finding (coverage_home_unscoped's finding says it gates on a pattern in the plan's own fields that predicts a
-      coverage shortfall, not on a certain failure, and names the "<home> kept" discharge); new amendment_log entry (field_add, semantic_break false) naming this plan and rec-6283; the same change
-      compacts the oldest full amendment_log row (2026-08-24) with bin/venv-python -m
-      scripts.checks.contracts.amendment_compact --write --rows 1 docs/contracts/plan-obligations.yaml (Decision 282
-      cl.1, keep_full 5).
+      coverage shortfall, not on a certain failure, and names the "<home> kept" discharge); one new amendment_log entry,
+      a terse four-key row (date, semantic_break false, change_class field_add, a summary of at most 160 characters
+      naming PLAN-coverage-home-scope-lint and rec-6283), which validate_contract_drift's new-row rule admits. No
+      compaction: four full rows sit under keep_full 5 (Decision 282 cl.1), so amendment_compact selects none.
   - file: scripts/checks/roadmap/_manifest.py
     action: Modify
     purpose: >-
@@ -56,19 +61,23 @@ scope:
       and plan_lint (validate_pre_glob_closure).
   - file: tests/fixtures/plan_lint_fixtures.py
     action: Modify
-    purpose: ROWS gains the two rows (True); a builder for a fixture source, its home and an obligation.
+    purpose: >-
+      ROWS gains the two rows (True); a builder for a fixture source, its home and an obligation. Exercised by the step
+      1 nodes, which build every fixture plan through it.
   - file: tests/roadmap/plan_lint/test_derivations.py
     action: Modify
     purpose: >-
       Module-level test_modified_source_without_mirror_test_in_scope_is_flagged (rec-6283 acceptance) plus a class
-      TestCoverageHome with nodes for each discharge (home in scope, package home with a row under it, "<home> kept", selector in the home, manifest
-      with no def, obligation with no test path) and for coverage_home_missing (missing home flagged, Create row or
-      existing home clears it), with test_coverage_checker.ROOT patched to the tmp repo.
+      TestCoverageHome with test_obligation_selector_outside_the_home_is_flagged (rec-4989 acceptance), nodes for each
+      discharge (home in scope, package home with a row under it, "<home> kept", selector in the home, manifest with no
+      def, obligation with no test path, malformed obligations skipped) and for coverage_home_missing (a Modify row's
+      missing home flagged; a Create row whose source is absent from the tmp repo and whose home is missing flagged; a
+      Create row for the home or an existing home clears it), with test_coverage_checker.ROOT patched to the tmp repo.
 bundled_recommendations: [rec-6283, rec-4989]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - The rec-6283 acceptance node passes, and each discharge and coverage_home_missing node passes.
+  - The rec-6283 and rec-4989 acceptance nodes pass, and each discharge and coverage_home_missing node passes (including a Create row on a source not yet on disk).
   - Replayed through plan_lint.derive, the PR 3003 plan at 09119a76 and the PLAN-serves-claim-verification plan at 4c5fc891 each give exactly one coverage_home_unscoped gating line naming the right source; their fixed heads 54242290 and 290bb265 give none.
   - The existing plan_lint, plan_obligations and validate_plan_scope_closure suites pass unchanged.
   - plan_obligations --plan on this plan reports no gating finding.
@@ -85,9 +94,12 @@ verification_plan:
     graduation_check_id: coverage-home-scope-lint
   - step: 2
     phase: pre-deploy
-    action: Replay the two known misses and their fixes through plan_lint.derive and print one labelled line per plan.
+    action: >-
+      Replay the two known misses and their fixes through plan_lint.derive and print one labelled line per plan. The
+      fetch names PR 3003 (09119a76, 54242290) and the serves-claim PRs 1901 (4c5fc891) and 1904 (290bb265); the cat-file
+      loop fails the step before the replay if any SHA is absent.
     command: |-
-      git fetch -q origin refs/pull/3003/head && bin/venv-python -c "
+      git fetch -q origin refs/pull/3003/head refs/pull/1901/head refs/pull/1904/head && for s in 09119a76 54242290 4c5fc891 290bb265; do git cat-file -e $s || exit 1; done && bin/venv-python -c "
       import subprocess, yaml
       from scripts.roadmap import plan_lint
       for ref, path in [('09119a76', 'PLAN-plan-amendment-loosening-gate'), ('54242290', 'PLAN-plan-amendment-loosening-gate'), ('4c5fc891', 'PLAN-serves-claim-verification'), ('290bb265', 'PLAN-serves-claim-verification')]:
@@ -144,6 +156,16 @@ test_obligations:
     verification_step: 1
     test_selector: tests/roadmap/plan_lint/test_derivations.py::test_modified_source_without_mirror_test_in_scope_is_flagged
     red_green_expectation: red before (derivation absent), green after
+  - source: scripts/roadmap/plan_lint/companions.py
+    behavior: coverage_home_unscoped flags an obligation selector outside the home (rec-4989 acceptance)
+    verification_step: 1
+    test_selector: tests/roadmap/plan_lint/test_derivations.py::TestCoverageHome::test_obligation_selector_outside_the_home_is_flagged
+    red_green_expectation: red before (derivation absent), green after
+  - source: scripts/roadmap/plan_lint/companions.py
+    behavior: coverage_home_missing flags a governed Modify or Create source whose home is absent and not created
+    verification_step: 1
+    test_selector: tests/roadmap/plan_lint/test_derivations.py::TestCoverageHome
+    red_green_expectation: red before (derivation absent), green after
   - source: scripts/roadmap/plan_lint/__init__.py
     behavior: the two rows dispatch and gate through derive
     verification_step: 1
@@ -170,16 +192,28 @@ constraints:
   - Gating rows judge net-new plans only (validate_plan_scope_closure); merged plans are never re-judged.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout r1 NO_FLAGS, CITE 131 282; Decisions triaged: 257 of 257; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.6 4/5. Decision 131 cl.1: map_source_to_test is the only home of the mirror rule, so both rows call it. Decision 282 cl.1: the new amendment_log row compacts the oldest full row."
+  - "Decision-scout r1 NO_FLAGS, CITE 131 282; Decisions triaged: 257 of 257; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.6 4/5. Decision 131 cl.1: map_source_to_test is the only home of the mirror rule, so both rows call it. Decision 282 cl.1: the new amendment_log row is terse and anchored; no compaction is owed at four full rows."
   - rec-6283 (12-16 plan_critic miss, PR 3003 head 09119a76, judge holds_blocking; judge-rulings-1216). rec-4989 is the same shape from a parked build (PLAN-serves-claim-verification, 91.1% coverage, amendment #1904).
   - Measured at planning over docs/plans on main (372 IMPLEMENTATION plans at schema_version >= 6) - coverage_home_unscoped flags 53, coverage_home_missing 1 (a since-deleted source); discharge cost is one scope row or one "<home> kept" line.
   - headroom-contract-bytes kept - the graduated shard names tests/roadmap/plan_lint/test_derivations.py; this plan adds nodes to that file and edits none the shard runs.
-  - rec-4989's acceptance names tests/roadmap/test_plan_lint_coverage_mapping.py; once approved, the planner re-points it to the step 1 node for coverage_home_unscoped through update_rec so the bundle closes on merge.
+  - "rec-4989's acceptance was re-pointed by the planner (update_rec 2026-12-21, read back) to bin/venv-python -m pytest tests/roadmap/plan_lint/test_derivations.py::TestCoverageHome::test_obligation_selector_outside_the_home_is_flagged -q, the node scope row 7 names; the build reads rec-4989 back before merge and confirms its acceptance still names that node."
   - Blind Fable consult /mnt/project-files/mirror-test-scope-rec-6283/advisor-brief/ADVICE.md advised coverage_home_unscoped advisory; operator chose gating on his decision card 2026-12-21 15:22Z (msg cmsg_013uUnYHc1Muc8Nd9vFP7qXyMpmYU1Cce3KVNebLDQAAKT).
   - Gating rows go from 4 to 6; plan-obligations.yaml's re_ratification_trigger already fired (days_since_authored_at >= 90), so this adds no new ratification debt.
   - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-21 13:5xZ): blocked. slo_breached rec-6261, rec-6361, rec-6423, rec-6424; overlap rec-6426, rec-6430, rec-6432 on shared selected tests only (tests/checks/_common, tests/checks/ci_guards), none a file this plan edits. Deferral rationale: plan tooling only, repairs none of them; the build re-runs red_overlap at its start and waits while any red is slo_breached (Decision 226 cl.4)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:23b1f3bc6389d8c4d069eaa1fb49f8647641a497ba9ec3773fb2d7352b630b9c"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156892010844
+    findings:
+      - {id: "5d:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "Create rows are governed by path shape, since get_changed_source_files drops paths not on disk; node for an absent Create source added", disposition: fixed}
+      - {id: "5c:verification_plan[step=2].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=2].command", subject: "step 2 fetches PRs 3003, 1901 and 1904 and checks all four SHAs with cat-file before the replay", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "compaction dropped (no row past keep_full 5); new row is terse and names the plan and rec-6283", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "obligations added for coverage_home_missing and the rec-4989 node; fixture row says the step 1 nodes exercise it; malformed obligations skipped row by row", disposition: fixed}
+      - {id: "12k:bundled_recommendations", severity: nit, origin: judgement, anchor: "bundled_recommendations", subject: "rec-4989 acceptance already re-pointed and read back; context and execution step 1 name the node and a pre-merge read-back", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -187,8 +221,9 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - Read rec-4989 back (ducklake reader rec_by_id) and confirm its acceptance names the step 1 node TestCoverageHome::test_obligation_selector_outside_the_home_is_flagged.
   - Add the two derivations to companions.py and their _DISPATCH entries per scope rows 1-2.
   - Add the two derived_findings rows and the amendment_log entry per scope row 3.
-  - Extend the fixtures and tests per scope rows 4-5.
+  - Extend the fixtures and tests per scope rows 6-7.
   - Execute the Verification Plan; loop until pass (Decision 55).
   - 'Report: what was implemented, the step 2 REPLAY lines, verification results.'
