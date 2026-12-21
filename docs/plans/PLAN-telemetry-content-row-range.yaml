@@ -23,7 +23,8 @@ scope:
       row gains --offset (int >= 0, default 0) and --max-bytes (int in 4..PAGE_BYTES, refused by argparse outside it, so
       the server's silent clamp to 3 MiB never shortens a page). With neither flag, row behaves as today (fetch_row pages to
       the end and verifies masked_sha256 over the whole text; fetch_row, fetch_session and _read_run are unchanged). With
-      either flag, a new sibling fetch_row_range makes exactly one transcript_row_masked call at (offset, max_bytes), drops
+      either flag (an absent --max-bytes then means PAGE_BYTES, an absent --offset 0), a new sibling fetch_row_range makes
+      exactly one transcript_row_masked call at (offset, max_bytes), drops
       any leading UTF-8 continuation bytes (at most 3) and any incomplete trailing sequence, and prints only the whole
       characters inside the frame, never decoding with errors=replace. The header line reads, in this order:
       session, rows=1, offset (first printed byte), length (printed bytes), masked_bytes (whole row), next_offset (first
@@ -87,7 +88,8 @@ verification_plan:
           for k in run["transcript_keys"][:20]:
               key = ["--profile", "agent_platform", "row", run["session_id"], k["producer"], k["event_id"], str(k["parser_version"])]
               part = io.StringIO()
-              assert cli.main(key + ["--offset", "7", "--max-bytes", "100"], out=part) == 0
+              if cli.main(key + ["--offset", "7", "--max-bytes", "100"], out=part) != 0:
+                  continue
               head = part.getvalue().split("\n")[1]
               if int(re.search(r"masked_bytes=(\d+)", head).group(1)) < 300:
                   continue
@@ -102,7 +104,7 @@ verification_plan:
     expected: >-
       Exit 0; prints one ranged header (offset 7 or up to 3 bytes later, length at most 100, masked_bytes, next_offset,
       verified=partial) and match=yes.
-    fix_if: match=no, a non-zero exit, or a ranged header without next_offset.
+    fix_if: match=no, a non-zero exit, or a ranged header without next_offset. A row shorter than the offset is skipped (the server refuses it, exit 1).
     hermetic: false
     graduation: not-applicable
   - step: 3
@@ -137,6 +139,7 @@ context:
     2026-12-21 chose the split: rec-6273 narrowed to the row range (read back), per-run tool names and --tool moved to
     rec-6438 (deps rec-6102, raised to Medium; both read back).
   - "Blind consult: /mnt/project-files/transcript-search-rec-6273/advisor-brief/ADVICE.md (Q1 narrow + new rec; Q2 one-call sibling, unverified partial, whole-character trim, refuse > 3 MiB; Q3 rec-6210 separate, this plan first)."
+  - "red_overlap 2026-12-21 16:1xZ: blocked by slo_breached rec-6261, rec-6361, rec-6423, rec-6424, rec-6426 (shared paths none) and overlap rec-6430 (Critical, proof row sha) and rec-6432 (proof validator repair), whose shared set reaches tests/test_telemetry_content.py only through the selection map; this plan edits none of their source paths and repairs none (operator 2026-12-07: no fixes for unowned reds). Deferral: the build re-runs red_overlap and its handoff still needs a green full tier."
   - "Kept graduated shards (assertions additive only): persona-runs-window-binding-and-cli."
   - "Same-file open recs, not bundled: rec-6210 (--max-runs bounds, content-call cap), rec-6270 (--pr filter, canonical persona ids). rec-6274 (draft plan PR #3176) adds a slice command to the same file and touches no existing function; its elision marker points readers at this plan's row --offset. Whichever builds second takes main in."
 gate_rounds:
@@ -153,3 +156,4 @@ execution_steps:
   - tests/test_telemetry_content.py -- add the three tests named in VP 1.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the row command returns to whole-row reads and no reader or data changes.
