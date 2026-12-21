@@ -4223,6 +4223,8 @@ rec-4206, rec-4420.
 
 > **Amended by Decision 270 (2026-11-17):** Clause 2's routes add the telemetry content reader's telemetry/content route; its session consumer is the feedback loop's masked reads.
 
+> **Update (2026-12-21, PLAN-api-failure-cause-from-access-log, rec-6277):** Clause 2's log reads add logs:FilterLogEvents, and only that action, on the DuckLake API's stage access log group (Decision 255 cl.4's caller record). Its session consumer is src/common/ducklake_api_cause.py, the best-effort lookup that names the cause of a failed API answer the Lambda did not type, by the request id API Gateway returns; it never reports the caller field. The read is direct, not a server-side lookup verb, because it explains failures of that same server-side path: a verb behind the failing gateway or Lambda would fail with it. Elsewhere a server-side verb stays the default for agent reads; this exception covers only diagnosing the API path's own failures. No clause changes.
+
 ---
 
 ## Decision 255: Agents reach the DuckLake verb Lambdas through one IAM-authorised REST API that only the operator applies -- an identity-trusting handler's open paths are its Function URL and its named API route (amends Decisions 213 and 84) (Decided)
