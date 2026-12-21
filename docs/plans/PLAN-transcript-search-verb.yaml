@@ -18,35 +18,36 @@ phase: >-
   2026-12-16 transcript-search consult split; depends on rec-6274 (PLAN-transcript-slice-verb, merged #3176, build not
   started); rec-6275 follows it. No tier_item is targeted and no exit criterion closes.
 closes_criteria: []
-cites: [dec:239, dec:272, dec:79, dec:55, dec:84]
+cites: [dec:239, dec:272, dec:282, dec:55, dec:79, dec:84]
 amends: []
 introduces: []
 scope:
-  - file: src/common/ducklake_event_reads.py
-    action: Modify
-    purpose: >-
-      EventRead gains text_params (name -> (min_bytes, max_bytes); a value is a str with no NUL whose UTF-8 length is in
-      range) and bool_params (a value is a bool); bind_values validates them and names the param, never the value;
-      _described_params types them; event_read_version adds the fields only when non-empty, so every existing verb's
-      read_version is unchanged.
   - file: src/common/ducklake_content_read_verbs.py
     action: Modify
     purpose: >-
-      CONTENT_READS gains transcript_search_masked (binding session): params session_id, pattern (3 to 256 UTF-8 bytes),
-      optional case_insensitive (bool), purposes (list, transcript purpose values), from_row, max_hits, snippet_bytes.
-      SEARCH_SQL reuses the slice verb's ordered, step-numbered rows of one session (no anchor) filtered by purposes,
-      paged by from_row. search_values() applies the defaults (purposes all but tool_output, max_hits 20 up to 200,
-      snippet_bytes 200 up to 1000, from_row 0) and refuses a pattern with fewer than 3 non-space characters.
+      CONTENT_READS gains transcript_search_masked (binding session, as the slice): params session_id and pattern, and
+      optional case_insensitive, purposes (list, transcript purpose values), from_row, max_hits, snippet_bytes, declared in
+      the entry so describe and the unknown-key refusal cover them. search_values() validates what bind_values has no rule
+      for (pattern a str of 3 to 256 UTF-8 bytes with at least 3 non-space characters and no NUL; case_insensitive a bool)
+      and applies the defaults (purposes all but tool_output, max_hits 20 up to 200 with 0 meaning counts only,
+      snippet_bytes 200 up to 1000, from_row 0); refusals name the param, never the value. SEARCH_SQL reuses the slice
+      verb's ordered, step-numbered rows of one session (no anchor), filtered by purposes, from from_row, with total_rows.
+      The pattern is never a bound SQL name. ducklake_event_reads.py is not edited (blind consult Q5).
   - file: src/lambdas/ducklake_telemetry_content_reader/search.py
     action: Create
     purpose: >-
-      serve_search(rows, values, remaining_ms): for each row mask the WHOLE payload with read_masked first (Decision 239
-      cl.2), then find the pattern in the masked UTF-8 bytes (ASCII-only case folding when case_insensitive, so offsets
-      stay exact); at most 3 hits per row plus a per-row match count; each hit carries the grain key, step, purpose,
-      masked byte offset and a snippet cut on UTF-8 boundaries and never inside a [REDACTED:...] marker; stops at
-      max_hits, a scanned-bytes cap or remaining time below masked.MIN_REMAINING_MS; envelope {hits, counts (total,
-      per purpose, rows matched), rows_scanned, rows_unscanned, truncated, next_from_row, detector, data_class}. The
-      pattern never reaches SQL or a log. Returns masked.Served for the access log (field set unchanged).
+      serve_search(rows, values, remaining_ms): in row order, mask each row's WHOLE payload with read_masked first
+      (Decision 239 cl.2), then find the pattern in the masked UTF-8 bytes (bytes.lower() on both sides when
+      case_insensitive, which folds ASCII only, so offsets are exact masked-byte offsets transcript_row_masked accepts).
+      A row's hits are capped at 3 with its full match count; max_hits applies at row boundaries. Each hit carries the
+      grain key, step, purpose, masked byte offset, the row's content_sha256 and masked_sha256 of its whole masked
+      payload, and a snippet cut on UTF-8 boundaries and never inside a [REDACTED:...] marker. Blob-tier rows are fetched
+      and scanned as serve_session does; a row whose content_bytes exceeds 1 MiB is not attempted and is listed unscanned
+      with its grain key and content_bytes. Stops before a fetch when remaining time falls below
+      masked.MIN_REMAINING_MS, consuming at least one row. Envelope {hits, counts (total, per purpose, rows_matched),
+      mask_counts (summed over served snippets), rows_scanned, unscanned (grain keys and reason), complete, truncated,
+      next_from_row, total_rows, detector, data_class}. The pattern never reaches SQL or a log. Returns masked.Served with
+      the session read's meaning: rows with a served hit, snippet bytes served, mask counts in served snippets.
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.masked]
   - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
     action: Modify
@@ -60,8 +61,9 @@ scope:
     purpose: >-
       search SESSION_ID PATTERN [--ignore-case] [--purposes p,q] [--max-hits N] [--snippet-bytes N] [--counts]; and
       persona PERSONA --from D --to D --search PATTERN [--max-runs N] searching each listed run in sequence (one content
-      call per run, never concurrent). Prints framed hits and ends with one machine line: truncated= total_hits=
-      returned= rows_scanned= rows_unscanned= next_from_row= content_calls=.
+      call per run, never concurrent; a claude_code run keeps only hits whose key is in its transcript_keys, since its
+      rows live in the containing session). Prints framed hits and ends with one machine line: complete= truncated=
+      total_hits= returned= rows_scanned= rows_unscanned= next_from_row= content_calls=.
   - file: scripts/telemetry_fact_index/verb_outputs.py
     action: Modify
     purpose: DECLARED_CONTENT_VERBS and CONTENT_MAPS gain transcript_search_masked's envelope and hit keys.
@@ -70,7 +72,9 @@ scope:
     purpose: The served set, describe and named_read payload name transcript_search_masked, its params, defaults and caps; amendment_log row.
   - file: docs/contracts/read-engine.yaml
     action: Modify
-    purpose: verbs.telemetry_transcripts gains transcript_search_masked, with an amendment_log entry.
+    purpose: >-
+      verbs.telemetry_transcripts gains transcript_search_masked, with a terse amendment_log entry; one compactable row
+      is compacted in the same change (Decision 282 cl.1; amendment_compact --check reports compactable=3 today).
   - file: tests/common/test_content_search_verb.py
     action: Create
     purpose: >-
@@ -83,12 +87,11 @@ scope:
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
     action: Modify
     purpose: The served-set and describe tests name four verbs; search is served masked with one access line; input errors are 400 before connect.
-  - file: tests/common/ducklake_event_reads/test_binding.py
-    action: Modify
-    purpose: Text and bool params validate without echo; existing verbs' read_version unchanged.
   - file: tests/common/test_ducklake_content_read_verbs.py
     action: Modify
-    purpose: Registry holds the four verbs; search_values defaults and refusals; search SQL binds only known names.
+    purpose: >-
+      Registry holds the four verbs; search_values defaults and refusals (a non-string pattern, a non-boolean
+      case_insensitive, a short pattern) without echo; search SQL binds only known names and never the pattern.
   - file: tests/test_telemetry_content.py
     action: Modify
     purpose: The search and persona --search commands frame hits and print the truncation line.
@@ -119,8 +122,13 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - Draft for the decision scout and the operator's alignment sign-off.
+  - "Blind consult 2026-12-21 (/mnt/project-files/transcript-search-rec-6272/advisor-brief/ADVICE.md): one session per call inside Decision 239 cl.1 and cl.4; counts in the envelope (max_hits 0 = counts only), no second verb; literal match with ASCII fold, no regex; blob rows scanned in budget with a 1 MiB per-row cap; pattern validated in search_values, no ducklake_event_reads.py edit; access-log field set unchanged; from_row paging. All adopted."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.4 4/5. CITE: 239, 272, 79, 84, 282. WARN 239 cl.2 (search rows lacked content_sha256, masked_sha256, mask_counts): fixed in the search.py row. Decision 282 read-engine.yaml compaction: folded. Decision 79: with ducklake_event_reads.py out of scope only the content reader deploys."
+  - "Graduated shards kept unchanged (their nodes keep their names and assertions): persona-runs-window-binding-and-cli, telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-verb-outputs-declared."
+  - "Unbuilt plans on the same files: PLAN-transcript-slice-verb (rec-6274, this plan's dependency, built first) and PLAN-telemetry-content-row-range (rec-6273); this build starts from main after both. test_handler.py is 375 of 500 SLOC before rec-6274: re-measure at build time and split the search handler tests into their own module if needed."
   - "Build after rec-6274's build merges: this plan reuses its optional_params, list_params and slice step numbering."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3a5cf382160d911a6a5863a29e7604bb0ce3851cb8a4998a01b7bbc62e4461dc"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
