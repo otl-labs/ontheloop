@@ -42,16 +42,19 @@ scope:
       turn N+1. LM-10 timing: open at turn N's ended_at_ms (model response time, before tools ran); close at turn N+1's
       started_at_ms, else the end record's ended_at_ms, else the open time with diagnostic tool_call_unclosed_time (a
       partial run: no end, no next turn). A call whose provider id is not a string matches no reply line and takes the events
-      basis. LM-11 close outcome: with content (content.jsonl text, content_status ok) the
-      call's tool reply is the role tool line at content turn N+1 whose tool_call_id equals the call's provider id;
-      reply text starting 'error:' -> error, 'refused:' -> blocked, else success (outcome_basis text). With no such
-      line (no content, or the run ended before the next call so the replies were never sent or logged) the events
-      basis applies (outcome_basis events): index < len(turn N's tool_result_bytes) -> success, except a read_tree call
-      whose paired reads record (the k-th read_tree call in message order pairs with the turn's k-th reads record;
-      other tools consume none; when the counts differ no read_tree call is paired and the turn counts diagnostic
-      tool_reads_unpaired) has any result other than ok (refused, absent, binary, cap, deadline; repo_read.py
-      RESULTS, each returned as an 'error:' text) -> error; no tool_result_bytes entry -> interrupted with
-      output_capture no_result. The budget refusal leaves no reads record, so on the events basis it reads success (a
+      basis. LM-11 close outcome, first rule in both bases: a read_tree call
+      whose paired reads record (the k-th read_tree call in message order pairs with the turn's k-th reads record,
+      which the turn always carries, litellm_backend.py:369-371; other tools consume none; when the counts differ no
+      read_tree call is paired and the turn counts diagnostic tool_reads_unpaired) has any result other than ok
+      (refused, absent, binary, cap, deadline; repo_read.py RESULTS) -> error with outcome_basis reads, because
+      repo_read returns 'error: ...' only for refused, absent and binary (:177, :189, :231) and an empty string for a
+      max_calls cap, a max_total_bytes cap and a deadline (:127, :147, :289), which then end the run
+      review_incomplete (litellm_backend.py:376-383). Otherwise, with content (content.jsonl text, content_status ok)
+      the call's tool reply is the role tool line at content turn N+1 whose tool_call_id equals the call's provider
+      id; reply text starting 'error:' -> error, 'refused:' -> blocked, else success (outcome_basis text). With no
+      such line (no content, or the run ended before the next call so the replies were never sent or logged) the
+      events basis applies (outcome_basis events): index < len(turn N's tool_result_bytes) -> success; no
+      tool_result_bytes entry -> interrupted with output_capture no_result. The budget refusal leaves no reads record, so on the events basis it reads success (a
       known limit; rec-6439 records outcomes at the backend). The two prefixes are module constants; one test pins
       them against the backend's texts (the producer never imports src/persona_backends, package boundary). LM-12 output columns: every tool_call close except the interrupted one (no_result) carries output_capture
       unavailable -- text basis and events basis alike, success, error or blocked -- and NO output_bytes,
@@ -263,7 +266,8 @@ scope:
     action: Create
     purpose: >-
       rec-6102 acceptance test_each_tool_call_emits_an_observation (one open and one close per call, named, entity and
-      external refs, ordinals) plus test_close_outcome_reads_the_reply_prefix, test_events_basis_without_content (a mixed round with a
+      external refs, ordinals) plus test_close_outcome_reads_the_reply_prefix (also: a capped read_tree call whose reply text is empty closes error
+      with outcome_basis reads while content is present), test_events_basis_without_content (a mixed round with a
       leading non-read_tree call pairs reads by read_tree order; unequal counts give tool_reads_unpaired),
       test_round_timing_and_unclosed_time, test_rows_carry_no_output_identity,
       test_prefixes_match_the_backend_texts (imports budget_notice.REFUSAL for the refused prefix; the error prefix is
@@ -437,7 +441,9 @@ verification_plan:
       rows whose tool_name is read_tree or read_input with call_count above 0 (beside agent_name, error_count,
       blocked_count, interrupted_count and the repeat counts the verb prints); arrival only (step 8 is the
       completeness reconcile). The verb needs a deployed reader whose tool_use_rollup carries REPEAT_KEYS; a
-      RepeatKeysMissing error means a stale reader, not missing rows: file a rec and re-run after its deploy
+      RepeatKeysMissing error means a stale reader, not missing rows: file a rec and re-run after its deploy. Runs
+      as the session's agent_platform reader identity (or an operator with a reader grant); a read failure is the
+      reader, not missing rows
     fix_if: no litellm tool rows on a day with persona runs that used tools; read one run's rows file artifact and the sweep's end line, then file a rec
     hermetic: false
     graduation: not-applicable
@@ -453,7 +459,9 @@ verification_plan:
     expected: >-
       exit 0 with unaccounted=0, deferred_at_close=0, transient_at_close=0, sent_missing=0, foreign_listed=0 and
       red=0; an invalid (3, litellm-3) or (2, litellm-2) document would show as red above 0 while the exit code stays
-      0, so red is read, not only the exit code; inherited named losses (loss_*) as their own rows bound them
+      0, so red is read, not only the exit code; inherited named losses (loss_*) as their own rows bound them. Needs
+      a GitHub token and the agent_platform reader identity (make_routed_reader); a read failure prints
+      PERSONA_TELEMETRY_RECONCILE error=<Class> and means the reader, not missing rows
     fix_if: red above 0 on a run whose document is (2, litellm-2) or (3, litellm-3) means the admission failed; an unaccounted run is the reconcile's own red; file a rec with the run ids
     hermetic: false
     graduation: not-applicable
@@ -515,9 +523,9 @@ test_obligations:
     behavior: litellm tool_call metadata keys declared since parser_version 3
     verification_step: 6
     command: bin/venv-python -m scripts.validate --pre
-    waiver_reason: >-
-      Class D registry rows the metadata-keys check reads for shape; whether it fails on an undeclared golden key is not
-      shown at plan time, so the build records red or green as it finds it and no new test is owed for prose rows.
+    red_green_expectation: >-
+      red before (validate --pre K1 fails on the litellm golden's tool_call metadata keys with no registry row), green
+      after (rows declared since 3)
   - source: docs/contracts/ports.yaml
     behavior: PC-16 names litellm_tools.py and its two backend reliances, still accepted under dec-300
     verification_step: 6
@@ -561,6 +569,7 @@ gate_rounds:
   - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a50ee731092b77664b106a544aa7987baa14b9e7bf647019870d87682c397c0f"}
   - {gate: plan-critique, round: 5, verdict: REVISE, blocking: 1, nits: 7, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157002084654", findings: [{id: "5d:scope[8].purpose", severity: blocking, origin: judgement, anchor: "scope[8].purpose", subject: "seven transcript populated_by prefixes and the observations sequence/output_capture prefix stated exactly ('the claude_code and litellm producers')", disposition: fixed}, {id: "5d:verification_plan[6].expected", severity: nit, origin: judgement, anchor: "verification_plan[6].expected", subject: "columns named; RepeatKeysMissing reader dependency stated", disposition: fixed}, {id: "5d:verification_plan[7].expected", severity: nit, origin: judgement, anchor: "verification_plan[7].expected", subject: "expected restated in the reconcile's printed counts; red read explicitly", disposition: fixed}, {id: "5d:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "LT-3 sentence and LT-4 list amended", disposition: fixed}, {id: "5d:verification_plan[5].command", severity: nit, origin: judgement, anchor: "verification_plan[5].command", subject: "short-form grep stated with the omitted entries outside scope", disposition: fixed}, {id: "5d:test_obligations[4]", severity: nit, origin: mechanical, anchor: "test_obligations[4]", subject: "behaviour narrowed to no output identity", disposition: fixed}, {id: "5d:scope[38].purpose", severity: nit, origin: judgement, anchor: "scope[38].purpose", subject: "keyed_run node parses the folded files mapping", disposition: fixed}, {id: "12k:bundled_recommendations", severity: nit, origin: judgement, anchor: "bundled_recommendations", subject: "context states rec-6079 stays open", disposition: fixed}]}
   - {gate: plan-critique, round: 6, verdict: PROCEED, blocking: 0, nits: 4, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157009209754", findings: [{id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose (LM-9 external_ref)", subject: "BUILD NOTE: LM-9 docstring states external_ref repeats if a provider response id repeats (no grain conflict); keep every golden case's response ids distinct", disposition: build-note}, {id: "5d:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose (scripts/personas/keyed_run.py)", subject: "BUILD NOTE: guard the content.jsonl write in _telemetry (strict UTF-8 encode inside a try); on failure pass no --content rather than raise", disposition: build-note}, {id: "5d:test_obligations[6]", severity: nit, origin: mechanical, anchor: "test_obligations[6] and scope[6].purpose", subject: "behaviour narrowed to the accepting half; refusal half named as step 4's node", disposition: applied-wording}, {id: "5d:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose and scope[3].purpose (shared helper import direction)", subject: "BUILD NOTE: put the tool_input numbering helper in litellm_tools (stdlib only) for litellm_transcripts to import, or import litellm_tools lazily in map_run (no import cycle)", disposition: build-note}]}
+  - {gate: plan-critique, round: 7, verdict: REVISE, blocking: 1, nits: 2, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157020798374", findings: [{id: "5d:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose (LM-11)", subject: "a non-ok paired reads record gives error (outcome_basis reads) in both bases; repo_read's empty-text cap and deadline returns cited; test added", disposition: fixed}, {id: "5d:test_obligations[9]", severity: nit, origin: judgement, anchor: "test_obligations[9]", subject: "waiver replaced by a K1 red-before, green-after expectation", disposition: fixed}, {id: "5c:verification_plan[8]", severity: nit, origin: judgement, anchor: "verification_plan[8].command and [7]", subject: "steps 7 and 8 name the agent_platform reader identity and its failure reading", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
