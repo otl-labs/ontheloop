@@ -29,8 +29,14 @@ scope:
       and the configuration root from a new --root argument (default "."), and, when GITHUB_TRIGGERING_ACTOR differs
       from sender.login, the re-runner passes is_allowlisted on its own too, its id taken from the permission
       response (author_id=None); otherwise Refusal naming each failing login and that it is not an admin, a maintainer
-      or the configured agent account. The admitted line names both logins. resolve_pr is imported inside the dispatch path so module scope stays stdlib; an ImportError (no
-      PyYAML), a missing token or any lookup error is a Refusal (exit 1, fail closed). The own-failure path is unchanged.
+      or the configured agent account. The admitted line names both logins. resolve_pr is imported inside the dispatch
+      path so module scope stays stdlib (the existing ast test pins it). Input forms, each refused (exit 1) unless
+      noted: GH_TOKEN missing or empty; GITHUB_REPOSITORY missing or empty; sender missing, sender.type not User or
+      sender.login empty; triggering actor ending in [bot]; permission read non-200 (403, 404), network error or
+      unparsable body; role below admin/maintain with sender.id missing, non-integer or not the configured id;
+      gates.agent_user.id row null, missing or unreadable, or PyYAML absent (agent_user_id fails closed, so only the
+      agent leg refuses; an admin or maintain role still admits, its check needs no YAML); a differing re-runner whose
+      permission body lacks user.id and whose role is below admin/maintain. The own-failure path is unchanged.
   - file: scripts/personas/resolve_pr.py
     action: Modify
     purpose: >-
@@ -45,7 +51,10 @@ scope:
       13): env {GH_TOKEN: github.token} as a flow mapping; run on one line installs PyYAML constrained by
       requirements.txt (the persona-verdict.yml precedent) and then runs the gate:
       pip install -q pyyaml -c requirements.txt && PYTHONPATH=. python3 scripts/ci/persona_dispatch_gate.py --root .
-      The step's if is unchanged.
+      The step's if is unchanged. NEAR_CAP rule for both capped workflows: re-measure effective lines on the build head
+      before and after (expected terraform-apply-sandbox 405 -> 406 of 409, reconcile 500 -> 502 of 513); if a file
+      would pass its cap, fold env into the run step's existing line or shorten a comment in the same job, and STOP and
+      return to the planner if that is not enough; never a raise.
   - file: .github/workflows/terraform-apply-sandbox.yml
     action: Modify
     purpose: "Same persona_gate step change as subagent-review-smoke.yml (root is the job's main checkout); its if: is unchanged."
@@ -68,14 +77,20 @@ scope:
       missing row refuses the agent but still admits an admin; a differing non-qualifying re-runner refused; an admin
       re-runner of an agent dispatch admitted; lookup error, missing GH_TOKEN and missing sender.id refused.
       test_user_dispatch_admitted stubs the lookup. test_push_and_user_dispatch_run_under_python_without_yaml keeps its
-      push half and its dispatch half now asserts a refusal (exit 1, refused=true): the dispatch path fails closed
-      without PyYAML. Add test_every_dispatch_gate_step_passes_token_and_root: for each step in the four workflows
+      push half; its dispatch half moves in-process, because the child's -I ignores PYTHONPATH and so never blocked
+      yaml: with sys.modules["yaml"] set to None (scripts.session.merge_checks and scripts.paths evicted from
+      sys.modules) and resolve_pr.request stubbed, an agent-id write-role dispatcher is refused (exit 1, refused=true)
+      and an admin dispatcher is still admitted; a separate case refuses a missing GH_TOKEN without any request. No
+      case reaches the network. Add test_every_dispatch_gate_step_passes_token_and_root: for each step in the four workflows
       whose run names persona_dispatch_gate.py, env carries GH_TOKEN and run passes --root; where the job has no venv
       (subagent-review-smoke, terraform-apply-sandbox, reconcile x2) run installs pyyaml constrained by a requirements.txt
       before the gate (red before: no step passes --root).
   - file: tests/personas/test_resolve_pr.py
     action: Modify
-    purpose: is_allowlisted(..., root=tmp) reads the agent row under root, not GITHUB_WORKSPACE/main.
+    purpose: >-
+      Add test_allowlist_reads_the_agent_row_under_the_named_root: with GITHUB_WORKSPACE pointing at a tree whose row
+      names another id, is_allowlisted(..., root=tmp) admits the id tmp's row names and refuses the other; and
+      author_id=None takes the id from the stubbed permission body's user.id (absent user.id refuses).
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
@@ -92,9 +107,10 @@ scope:
     purpose: T4.2 c10 gains a dated [Amendment ...] pointing at the new Decision and rec-6352; status stays met.
 bundled_recommendations: [rec-6352]
 followon_recs: []
-infrastructure_dependencies: []
+infrastructure_dependencies:
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only asset; the edit is one criterion's dated annotation with no packaged code change, the deploy gate's watched paths (PROD_SOURCE_PATHSPECS, code_drift.py) do not include it and deploy-prod-lambdas.yml has no path trigger, so no build, deploy or smoke step is owed; the deployed copy lags until the next prod-source deploy, accepted because the annotation is prose only."
 acceptance_criteria:
-  - A workflow_dispatch by an admin or maintainer, or by the configured agent account with a write, maintain or admin role, is admitted; one by any other user, or re-run by a non-qualifying re-runner, is refused before the LLM step.
+  - A workflow_dispatch by an admin or maintainer, or by the configured agent account with a write or maintain role (an admin is admitted on the admin leg), is admitted; one by any other user, or re-run by a non-qualifying re-runner, is refused before the LLM step.
   - Every lookup or configuration failure refuses (exit 1); the own-failure path and the non-dispatch path are unchanged.
   - The persona trigger policy check stays green on the live workflows.
   - After merge, a dispatch of subagent-review-smoke.yml on main by the agent login prints PERSONA_DISPATCH_ADMITTED.
@@ -145,8 +161,8 @@ test_obligations:
   - source: scripts/personas/resolve_pr.py
     behavior: is_allowlisted reads the agent row under the named root
     verification_step: 2
-    test_selector: tests/personas/test_resolve_pr.py::test_agent_admission_needs_the_id_and_a_write_role
-    red_green_expectation: red before (no root argument), green after
+    test_selector: tests/personas/test_resolve_pr.py::test_allowlist_reads_the_agent_row_under_the_named_root
+    red_green_expectation: red before (is_allowlisted takes no root and reads GITHUB_WORKSPACE/main; author_id=None unsupported), green after
   - source: .github/workflows/subagent-review-smoke.yml
     behavior: the gate step gets GH_TOKEN, PyYAML and --root
     verification_step: 2
@@ -189,11 +205,32 @@ context:
   - "Decision-scout r3 FLAGS_FOUND (fingerprint v1:62778905..., sidecar committed): SPIRIT NOTE 307 Intent -> the admission set lives in files that are not CODEOWNERS paths (scripts/ci/persona_dispatch_gate.py, scripts/personas/resolve_pr.py, gates.agent_user.id in project-configuration.yaml), so an agent-merged PR could widen the agent's own dispatch rights. Residual, not fixed here: CODEOWNERS is gated and outside this plan's scope; owned by rec-6357 (CODEOWNERS for the persona chain; its context now names these two paths, 2026-12-21). Decisions triaged: 257 of 257. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 8. Serves: NS.3, NS.9 4/5."
   - "Red-overlap deferral - red_overlap exit 1 (2026-12-21 on 8aad3170), blocked by rec-6261, rec-6361, rec-6423 and rec-6424 (slo_breached, shared paths none) and by rec-6426, rec-6430 and rec-6432 (overlap through fast-tier test selection only, no shared source file). This plan repairs none of them and edits none of their files. Past the SLO they alarm rather than block (Decision 254 cl.6); red_overlap is a build-start check, so the build re-runs it. rec-6430 (ours, Critical) reds main's fast tier until fixed."
   - Unbuilt plans sharing files (plan_obligations 2026-12-21; whichever builds second rebases) - ci-rca.yml with ci-rca-taxonomy-split and persona-telemetry-send; DECISIONS.md with aws-profile-project-setting, batched-main-validate-vehicle, history-rewrite-cutover and human-approval-port ({{N}} is taken at build); ROADMAP-PLATFORM.yaml with six others (a one-line T4.2 c10 annotation).
+  - "Permission probe 2026-12-21: GET repos/otl-labs/ontheloop/collaborators/otl-labs-agent/permission returns header X-Accepted-Github-Permissions: metadata=read, which every GITHUB_TOKEN holds whatever its permissions block, so the smoke job's contents: read and reconcile's job scopes suffice; no workflow permission changes."
+  - closes_criteria is empty on purpose - rec-6352 is the ad_hoc_rec driver; T4.2 c10 is already met and gets a dated annotation only, and T4.32:c1 is named for the trigger-policy check it owns, not closed here.
+  - docs/ROADMAP-PLATFORM.yaml NEAR_CAP row - its real ceiling is validate_platform_roadmap's 10,000 lines (Decision 114); the build adds at most two lines.
   - Kept graduated shards (their tests stay and still pass) - persona-dispatch-gate, agent-login-author-allowlisted, persona-verdict-fixture-run-units.
   - gates.agent_user.id readers row is not edited - the gate reads it only through scripts/personas/resolve_pr.py, already listed.
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a7b84de871275cdc4fc4034164c1b00571b54c5b33713e32047a37cfdc44f0ca"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a1bba657901dc3e5f713d5b35bc37437e3081f79e7bf7d8bacfca57b0001ac94"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 7
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156836505784
+    findings:
+      - {id: "12p:scope[docs/plans/approved/dispatch-gate-agent-identity.yaml]", severity: blocking, origin: mechanical, anchor: "scope[docs/plans/approved/dispatch-gate-agent-identity.yaml]", subject: "the approved-text sidecar is now in the plan PR with the wording-check row; the approval run is dispatched on it", disposition: fixed}
+      - {id: "12o:verification_plan[step=1]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=1]", subject: "graduation dispositions on both pre-deploy steps", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=scripts/personas/resolve_pr.py]", severity: blocking, origin: mechanical, anchor: "test_obligations[source=scripts/personas/resolve_pr.py]", subject: "names the new root test with a real red-before", disposition: fixed}
+      - {id: "12n:scope[.github/workflows/terraform-apply-sandbox.yml]", severity: blocking, origin: mechanical, anchor: "scope[.github/workflows/terraform-apply-sandbox.yml]", subject: "re-measure and stop, never raise, on both capped workflows; roadmap ceiling answered in context", disposition: fixed}
+      - {id: "5c:verification_plan[step=3]", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "permission endpoint needs metadata=read (probed header); input forms listed on the gate row", disposition: fixed}
+      - {id: "5d:scope[tests/ci/test_persona_dispatch_gate.py]", severity: blocking, origin: mechanical, anchor: "scope[tests/ci/test_persona_dispatch_gate.py]", subject: "yaml-free dispatch half moves in-process with yaml blocked and the request stubbed", disposition: fixed}
+      - {id: "12b:affected_artifacts.data-pipeline", severity: blocking, origin: mechanical, anchor: "affected_artifacts.data-pipeline", subject: "Decision 79 disposition in infrastructure_dependencies", disposition: fixed}
+      - {id: "6:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "AC1 says write or maintain; the new Decision's cl.3 carries Decision 158's reading", disposition: fixed}
+      - {id: "12c:verification_plan", severity: nit, origin: mechanical, anchor: "verification_plan", subject: "execution steps regenerate the decisions index and run --pre and the full tier", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: nit, origin: mechanical, anchor: "test_obligations", subject: "workflow and roadmap rows added", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "context states why closes_criteria is empty", disposition: fixed}
   - {gate: wording-check, round: 1, verdict: FAIL, digest: 198cf846de319ec4163d3a7c5e98d63e52e86c249ffd09498f989f86e1745864, base: 8aad317027e40ff4cf66761b4d45e7b9e891a605, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:62778905a64d14910aa973fc9382ee39b4cda1b3423623f4f99712bc96dab9b1"}
   - {gate: wording-check, round: 2, verdict: PASS, digest: 198cf846de319ec4163d3a7c5e98d63e52e86c249ffd09498f989f86e1745864, base: 8aad317027e40ff4cf66761b4d45e7b9e891a605, selection: complete}  # pragma: allowlist secret
@@ -207,6 +244,7 @@ execution_steps:
   - Modify resolve_pr.is_allowlisted (root keyword) and its test.
   - Modify persona_dispatch_gate.decide and its tests, red first.
   - Modify the five gate steps in four workflows; run the trigger policy suite.
-  - Land the new Decision and Decision 205's Amended-by line verbatim from the approved sidecar ({{N}} and {{DATE}} filled at build), and the T4.2 c10 annotation.
+  - Land the new Decision and Decision 205's Amended-by line verbatim from the approved sidecar ({{N}} and {{DATE}} filled at build), regenerate the index with bin/venv-python -m scripts.decisions_index --write, and add the T4.2 c10 annotation.
+  - Run bin/venv-python -m scripts.validate --pre, then the full tier before hand-off (handoff_policy).
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
