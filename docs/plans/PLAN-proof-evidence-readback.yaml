@@ -6,10 +6,10 @@ slug: proof-evidence-readback
 intent: >-
   A post-merge proof PASS row is believed only when GitHub confirms its evidence: in pull-request CI,
   validate_post_merge_proof reads each new PASS row's linked Actions run, job, check run or PR comment and refuses the
-  row unless the link belongs to this repository and (run, job, check run) completed with success on a commit that
-  descends from the plan's implementation_merge, or (PR comment) sits on the linked PR, is written by an owner, member
-  or collaborator after the implementation merge and before the proof head, and names the row's sha. Today the check
-  reads only the URL's shape (rec-6413, rec-5857), and since rec-6406 agents merge proof PRs with no human look.
+  row unless the link belongs to this repository and either (run, job, check run) completed with success on exactly
+  the row's sha, or (PR comment) sits on the linked PR, was written by an owner, member or collaborator after the
+  implementation merge, and names the row's sha. Today the check reads only the URL's shape (rec-6413, rec-5857), and
+  since rec-6406 agents merge proof PRs with no human look. A comment stays self-attested (declared residual).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-proof-evidence-readback.yaml
@@ -17,46 +17,53 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6413 (Medium, ws-agents-in-github), a residual of rec-6406 and of
   PLAN-post-merge-proof (rec-5854). No tier_item is targeted and no exit criterion closes.
 closes_criteria: []
-cites: []
+cites: [dec:170, dec:234, dec:246, dec:281]
 amends: []
 introduces: []
 scope:
   - file: scripts/checks/verification/proof_evidence.py
     action: Create
     purpose: >-
-      Evidence read-back for one PASS row, forge-neutral core plus a GitHub reader. kind_of(url) maps the contract's
-      evidence_url_shapes name (actions_run_or_job, check_run, pr_comment) to its ids. refusals(row, merge, proof_head,
-      root, get) returns printable refusal lines: run (GET actions/runs/{id}) and job (GET actions/jobs/{id}, whose
-      run_id equals the URL's) need repository otl-labs/ontheloop via scripts.repo_identity, status completed,
-      conclusion success and a head_sha that descends from implementation_merge, read from GitHub's compare of the two
-      (GET compare/{merge}...{head_sha}, status ahead or identical; a PR-head commit absent from main's clone still
-      resolves); check run (GET check-runs/{id}) the same; PR comment (GET issues/comments/{id}) needs its issue number to equal the URL's PR,
-      author_association OWNER, MEMBER or COLLABORATOR, created_at after the implementation merge's committer time and
-      not after the proof head's, and a body naming at least the row sha's first 7 hex characters. Any HTTP error,
-      timeout, unparsable body or deadline (approved_text_provenance.Deadline) is a refusal naming the reason (fail
-      closed). The reader reuses approved_text_github.http_get with its own token env PROOF_EVIDENCE_GH_TOKEN
-      (anonymous when unset). Mode reuses approved_text_provenance.mode: enforce in pull_request CI, advisory
-      elsewhere (lines printed, nothing failed), skip in push context. CLI: --slug S prints each PASS row's verdict
-      (the live probe).
+      Evidence read-back for one PASS row: forge-neutral rules over (conclusion, status, head sha, repository, issue
+      number, association, created time, body) plus a GitHub reader that maps the REST bodies onto them (Decision 234
+      cl.4). kind_of(url) maps the contract's evidence_url_shapes name (actions_run_or_job, check_run, pr_comment) to
+      its ids. refusals(row, merge_time, get, deadline) returns printable refusal lines: run (GET actions/runs/{id}),
+      job (GET actions/jobs/{id}, whose run_id equals the URL's run) and check run (GET check-runs/{id}) need
+      repository otl-labs/ontheloop (scripts.repo_identity), status completed, conclusion success and head_sha equal to
+      the row's sha (the row sha already carries the ancestry rule); PR comment (GET issues/comments/{id}) needs its
+      issue number to equal the URL's PR, author_association OWNER, MEMBER or COLLABORATOR, created_at not before the
+      implementation merge's committer time, and a body naming at least the row sha's first 7 hex characters. Any
+      HTTP error, timeout, unparsable body or an expired deadline (approved_text_provenance.Deadline, 30 s per check
+      run, inside the fast tier's non-test half, Decision 281) is a refusal naming the reason (fail closed, Decision
+      246 cl.3 shape). The reader reuses approved_text_github.http_get with its own token env PROOF_EVIDENCE_GH_TOKEN
+      (anonymous when unset). Mode reuses approved_text_provenance.mode: enforce in pull_request CI, advisory elsewhere
+      (lines printed, nothing failed), skip in push context. Each read prints one line "proof evidence: <mode>
+      <slug> step N <accepted|refused: reason> auth=<token|anonymous>". CLI --slug S reads every PASS row of that
+      proof file on disk (the live probe), exit 1 on any refusal.
     new_imports: [scripts.roadmap.approved_text_github, scripts.roadmap.approved_text_provenance, scripts.repo_identity]
   - file: scripts/checks/verification/validate_post_merge_proof.py
     action: Modify
     purpose: >-
       _file_leg, outside push context, passes each PASS row that is not an unchanged base PASS row (new rows and
-      UNPROVEN or FAIL rows turned PASS) to proof_evidence.refusals with implementation_merge and HEAD; enforce-mode
-      refusals join errors, advisory ones print. Base PASS rows are immutable already, so they are never re-read.
+      UNPROVEN or FAIL rows turned PASS) to proof_evidence.refusals; enforce-mode refusals join errors, advisory ones
+      print. Base PASS rows are immutable already and are never re-read. The registry declaration names the read rows
+      (registry.examined) and a skip or advisory read declares skipped(reason), never a pass (Decision 170).
     new_imports: [scripts.checks.verification.proof_evidence]
   - file: docs/contracts/post-merge-proof.yaml
     action: Modify
     purpose: >-
-      New evidence_readback key stating the per-kind rules, modes and fail-closed reads above; the residual owned by
-      rec-5857 is removed; a residual names what stays unchecked (a run or check run that succeeded but does not run
-      the step's command, and a comment's own words) with its owner rec; amendment_log row.
+      New evidence_readback key stating the per-kind rules, modes and fail-closed reads above; the residual row owned
+      by rec-5857 is removed; residual rows (owner rec filed at write time) name what stays unchecked: a PR comment is
+      written by the same agent that writes and merges the proof, so it binds the claim to a sha and a time but does
+      not prove it (Decision 307 cl.3); nothing binds a step to the workflow or job it cites, and a workflow_run run's
+      head_sha is main's head, not the commit it examined; evidence edited, deleted or re-run after merge is not
+      re-read; historic PASS rows on main are not re-read; an admin-bypass merge skips the check. amendment_log row.
   - file: .github/workflows/ci.yml
     action: Modify
     purpose: >-
-      pr-validate job permissions gain checks read and pull-requests read (check runs and PR comments); the fast-tier
-      step's env gains PROOF_EVIDENCE_GH_TOKEN from github.token beside APPROVED_TEXT_GH_TOKEN. No other job changes.
+      pr-validate job permissions gain checks read and pull-requests read (check runs and PR comments; both public
+      data on this repository); the fast-tier step's env gains PROOF_EVIDENCE_GH_TOKEN from github.token beside
+      APPROVED_TEXT_GH_TOKEN. No other job or step changes.
   - file: docs/contracts/structural-assumptions.yaml
     action: Modify
     purpose: >-
@@ -68,9 +75,11 @@ scope:
     action: Create
     purpose: >-
       Unit nodes with an injected getter: each kind accepted on a good body; refused on another repository, a
-      non-success or incomplete conclusion, a head_sha whose compare reads behind or diverged, a job whose run_id differs, a comment on another PR, a NONE or CONTRIBUTOR author, a comment before the
-      merge or after the proof head, a body without the sha prefix; HTTP error and deadline refuse; advisory mode
-      fails nothing; push context reads nothing.
+      non-success or incomplete conclusion (cancelled included), a head_sha other than the row sha, a job whose run_id
+      differs, a comment on another PR, a NONE or CONTRIBUTOR author, a comment created before the merge, a body
+      without the sha prefix; HTTP error and an expired deadline refuse; advisory mode fails nothing; push context
+      reads nothing. Holds rec-5857's acceptance node
+      test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha.
   - file: tests/checks/verification/test_validate_post_merge_proof.py
     action: Modify
     purpose: >-
@@ -85,8 +94,8 @@ bundled_recommendations: [rec-6413, rec-5857]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - In pull-request CI a new PASS row whose linked run, job or check run did not complete with success, belongs to another repository, or ran on a commit that GitHub's compare does not show descending from implementation_merge fails validate_post_merge_proof.
-  - A new PASS row citing a PR comment fails unless the comment is on that PR, by an owner, member or collaborator, written between the implementation merge and the proof head, and names the row's sha.
+  - In pull-request CI a new PASS row whose linked run, job or check run did not complete with success, belongs to another repository, or ran on a commit other than the row's sha fails validate_post_merge_proof.
+  - A new PASS row citing a PR comment fails unless the comment is on that PR, by an owner, member or collaborator, created after the implementation merge, and names the row's sha.
   - An unreadable link fails the row in pull-request CI; locally the result is printed and fails nothing; push context reads nothing.
   - Unchanged base PASS rows are never re-read.
 verification_plan:
@@ -109,14 +118,14 @@ verification_plan:
     action: >-
       Live read-only probe against three existing proof files with the session's GitHub token: transcript-staging-fence
       (a run row and a comment row) reads accepted; rec-open-set-drop-in-progress step 7 reads refused (its deploy run
-      48818888883 ran on d563726c, before the implementation merge 38ec42a6); scout-input-hide-recorded-verdict step 3
-      reads refused (its run concluded cancelled).
+      48818888883 ran on d563726c, not the row sha 38ec42a6); scout-input-hide-recorded-verdict step 3 reads refused
+      (its run concluded cancelled).
     command: >-
       export PROOF_EVIDENCE_GH_TOKEN="$(gh auth token)";
       bin/venv-python -m scripts.checks.verification.proof_evidence --slug transcript-staging-fence &&
       ! bin/venv-python -m scripts.checks.verification.proof_evidence --slug rec-open-set-drop-in-progress &&
       ! bin/venv-python -m scripts.checks.verification.proof_evidence --slug scout-input-hide-recorded-verdict
-    expected: the first exits 0 with every row accepted; the second and third exit non-zero, naming step 7's head not descending from the merge and step 3's cancelled conclusion
+    expected: the first exits 0 with every row accepted; the second and third exit non-zero, naming step 7's head sha differing from the row sha and step 3's cancelled conclusion
     fix_if: a real link misreads; fix the reader against the live body, never loosen a rule
     hermetic: false
     after_merge: false
@@ -168,9 +177,14 @@ context:
   - "Precedent: the approved-text provenance lookup (rec-4769) reads GitHub from a fast-tier check in pr-validate with a dedicated token env, enforce on pull_request, advisory elsewhere, skip on push."
   - "Registry shards kept, not edited (their nodes stay): approved-text-approval-workflow-shape, plan-phase-cost-acceptance, post-merge-proof-check-units, post-merge-proof-merge-units."
   - "Unbuilt plans sharing files (plan_obligations): ci.yml with PLAN-batched-main-validate-vehicle, PLAN-config-role-reads-remaining, PLAN-main-validate-timeout-and-unbuffered-log; structural-assumptions.yaml with PLAN-approved-text-resolver, PLAN-decisions-checks-onto-resolver, PLAN-persona-chain-onto-resolver, PLAN-preflight-reads-through-resolver, PLAN-small-check-domains-onto-resolver: whichever builds second rebases."
-  - "Dependency: rec-6430 (Critical ci_rca red, ours, fixed by the rec-6293 proof thread): proof rows citing squashed PR-branch shas red main through row_errors' ancestry leg in the same check. red_overlap at plan write blocks on it (shared validate_post_merge_proof.py); deferral: this plan builds after its fix lands and rebases on it, and adds no row-sha rule of its own."
-  - "Historic read 2026-12-21 of 36 proof files: about half the PASS rows cite PR comments, all written by agents under benjamin-blake or otl-labs-agent; 2 of 8 sampled run rows cite runs that started before their implementation merge (late declare)."
-gate_rounds: []
+  - "Deferral (Decision 226 cl.3): red_overlap at plan write is blocked by rec-6430 (Critical, ours, fixed by the rec-6293 proof thread; proof rows citing squashed PR-branch shas red main through row_errors in this same check) and by rec-6426 and rec-6432 (shared test selection only). This plan repairs none of them; the build starts only on a clear red_overlap verdict and rebases on rec-6430's fix. It adds no row-sha rule of its own."
+  - "Historic read 2026-12-21 of 36 proof files (65 PASS rows): 37 cite PR comments, all agent-written (COLLABORATOR); 8 of them lack the row sha and 1 predates its merge. Of 28 run rows, 1 cites a cancelled run and 4 cite runs on another commit (late declare or PR head). Under these rules about 14 of 65 would be refused; none is re-read (base rows are immutable)."
+  - "Blind consult 2026-12-21 (/mnt/project-files/proof-evidence-readback/advisor-brief/ADVICE.md): read in pr-validate only (every merge route crosses a required check; premerge adds nothing); comments as a binding floor, not proof, residual declared; run head_sha equals row sha (no compare call); token: consult advised prove-then-widen; this plan widens to explicit read scopes (public data, read-only) and proves the read on the first proof PR (step 4)."
+  - "A proof PR cannot edit its own judge: _pull_request_legs already refuses any path but the proof file and the roadmap (scout NOTE NS.6 answered)."
+  - "Check runs can only be created by GitHub Apps, never an agent's user token, so no App pin is added (scout RELATED 264/271)."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE: 170 (examined/skipped declaration), 234 (cl.4 forge-neutral core), 246 (cl.3 enforce/advisory read mode), 281 (fast tier is the merge gate; reads fit its budget). WARN 226 folded into the deferral line. SPIRIT WARN 307 (agent writes the comment that makes its own row believed) put to the operator as the comment-evidence choice. NOTE NS.6 answered above. Decisions triaged: 257 of 257. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d0ffd3af47129f7560f0d3a07282abbc2e93ace560eeda5e916982684356c8ec"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
