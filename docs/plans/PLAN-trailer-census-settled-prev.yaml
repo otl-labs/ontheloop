@@ -17,7 +17,7 @@ plan_path: docs/plans/PLAN-trailer-census-settled-prev.yaml
 phase: >-
   ad_hoc_rec (rec-6468, High, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped. No
   exit criterion closed. Python CI tooling and one contract, no Lambda-packaged file, no deploy: V2.
-cites: [dec:201, dec:254]
+cites: [dec:201, dec:254, dec:298]
 scope:
   - file: scripts/ci/last_green.py
     action: Modify
@@ -63,7 +63,10 @@ scope:
     purpose: >-
       Notice-class wording. terms gains settled_prev (prev that also passes over a run whose main-validate job has not
       completed; the trailer census reads it, ci-rca's range keeps prev). trailer_census.census reads prev as
-      settled_prev and walks merges whose own full tier did not start or has not settled. trailer_census.missed drops
+      settled_prev and walks merges whose own full tier did not start or has not settled; settled_prev reads Decision
+      254 cl.1's "did not end timed_out or cancelled" as final only once the main-validate job has completed, and cl.4's
+      junit binding for the census is over that range (a merge an in-flight earlier run would also cover binds in
+      whichever covering run closes it first; the tree it measures holds the merge). trailer_census.missed drops
       the in-flight-prev case and names the recovery step (see context). trailer_census.covering_run says the covering
       command names the current candidate, a running run included, which can still change. amendment_log row.
 bundled_recommendations: [rec-6468]
@@ -111,6 +114,50 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Reconcile one closed UTC day after the build merge (Decision 298 cl.5). Denominator: recs named by Resolves trailers
+      on main's first-parent commits of that day. Each is closed, or open with its id on a [REC-AUTOCLOSE] or TRAILER-RANGE
+      line in the trailer-closure log of its own run or its covering run; anything else is unaccounted.
+    command: |-
+      D=$(date -u -d yesterday +%F) && bin/venv-python -c "
+      import json, subprocess, sys
+      from scripts.rec_trailer import parse_resolves_trailer
+      from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids
+      d = sys.argv[1]
+      sh = lambda *a: subprocess.run(a, capture_output=True, text=True).stdout
+      shas = sh('git', 'log', '--first-parent', 'origin/main', '--since', d + 'T00:00Z', '--until', d + 'T23:59:59Z', '--format=%H').split()
+      named = {i: s for s in shas for i in parse_resolves_trailer(sh('git', 'log', '-1', '--format=%B', s))}
+      rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), list(named))
+      status = {r['id']: r['status'] for r in rows}
+      def logs(sha):
+          out = ''
+          for run in json.loads(sh('gh', 'api', 'repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=' + sha) or '{}').get('workflow_runs', []):
+              for job in json.loads(sh('gh', 'api', 'repos/otl-labs/ontheloop/actions/runs/%d/jobs?filter=latest&per_page=100' % run['id']) or '{}').get('jobs', []):
+                  if job['name'] == 'trailer-closure':
+                      out += sh('gh', 'api', 'repos/otl-labs/ontheloop/actions/jobs/%d/logs' % job['id'])
+          return out
+      closed = sorted(i for i in named if status.get(i) != 'open')
+      left = [i for i in named if status.get(i) == 'open']
+      unacc = []
+      for i in left:
+          cov = sh('bin/venv-python', '-m', 'scripts.ci.trailer_range', 'covering', '--sha', named[i]).split()[-1]
+          text = logs(named[i]) + (logs(cov) if len(cov) == 40 else '')
+          if not any(i in ln and ('[REC-AUTOCLOSE]' in ln or 'TRAILER-RANGE' in ln) for ln in text.splitlines()):
+              unacc.append(i)
+      print('RECONCILE', d, 'named', len(named), 'closed', len(closed), 'named_open', len(left) - len(unacc), 'unaccounted', len(unacc), *unacc)
+      " "$D"
+    expected: one RECONCILE line for a day after the build merge whose unaccounted count is 0
+    fix_if: >-
+      an unaccounted rec: read its covering run's census line (prev, range_recs); a prev that was in flight is a defect of
+      this build (fix forward); any other cause is recorded on rec-6004 and the rec recovered by the missed step
+    hermetic: false
+    after_merge: true
+    after_merge_reason: needs a closed UTC day of main merges whose covering runs ran the built census
+    after_merge_due_days: 4
+    graduation: waive
+    graduation_waiver_reason: A one-window live reconcile; the durable guard is step 1, and the standing reconcile is rec-6004's.
 test_obligations:
   - source: scripts/ci/last_green.py
     behavior: with settled=True a running full tier is not prev; the default still counts it
@@ -127,13 +174,45 @@ test_obligations:
     verification_step: 1
     test_selector: tests/test_ci_rca_range_context.py::test_compute_range_settled_passes_over_a_running_prev
     red_green_expectation: red before (compute_range takes no settled argument), green after
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "closed on a holds verdict in its own run or in a covering run's range census (settled prev)", ends: delivered}
+    - outcome: "Decision 201 acceptance-verdict refusal: left open with the per-rec marker; route is fix-forward"
+      ends: named_loss
+      accepted_by: dec:201
+    - outcome: "Decision 186 closure refusal (escape-classified, no closure artifact): left open; the job prints the sanctioned close"
+      ends: named_loss
+      accepted_by: dec:186
+    - outcome: "merge-leg or PROOF-GATED refusal: left open with its marker (git-ops resolves_trailer routes)"
+      ends: named_loss
+      accepted_by: dec:201
+    - outcome: "DEFERRED: own full tier did not start; waits for its covering run's census (loud-not-red, no alarm yet)"
+      ends: named_loss
+      accepted_by: rec-6004
+    - outcome: "UNREADABLE own state, or an unresolved range (error annotation, exit 0): left open"
+      ends: named_loss
+      accepted_by: rec-5998
+    - outcome: "missed after this build (range did not resolve): recovered by the contract's census re-run step while the junit report is retained"
+      ends: named_loss
+      accepted_by: rec-6004
+  drain:
+    arrival_per_day: at most 26 trailer-named recs a day (measured, all routes, an upper bound for junit-routed)
+    capacity_per_pass: every open named rec of the range in one census pass (no per-pass cap in range_merges)
+    passes_per_day: one census per main push run (about 10 to 40 a day)
+    deadline: 14 days, the pytest-junit retention of the covering run; past it a missed rec cannot be recovered by the census re-run
+    measured:
+      - 26 trailer-named-recs-on-main-2026-12-20 2026-12-22
+      - 14 pytest-junit-retention-days-ci.yml 2026-12-22
+  denominator: recs named by Resolves trailers on main's first-parent commits of one closed UTC day (git log)
+  reconcile_step: 5
 constraints:
   - Decision 235 cl.1 - no existing assertion is edited; nothing is loosened to obtain green.
   - ci-rca's range and the covering command keep today's prev (settled defaults to False).
   - A rec already closed is skipped by the census (status open filter), so a merge censused twice is closed once.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout: pending."
+  - "Decision-scout r1 FLAGS_FOUND: WARN 298 (item_outcomes ledger, folded), NOTE 254 (settled_prev reads cl.1 as final once the job completed; census binding over that range; residual note added to rec-5107), CITE 201 254 298; RELATED 186 308 181 249 235 299 55 279 168 226; ROADMAP T4.23 T2.54 RELATED. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
   - "Blind consult (Fable, 12-22): /mnt/project-files/trailer-census-race-rec-6468/advisor-brief/ADVICE.md - adopted: census-only opt-in settled, failed completed run still counts, covering semantics restated, contract text only (no helper), double-census guard node."
   - "Cause verified from Actions logs: run 7deec14f's census (job 156362362903, 20:04Z 12-20) logged prev=419cae4e while 419cae4e's main-validate was running; it was cancelled at 20:47Z and its own census deferred. Same race 12-18 (025f01b2 prev=223b3795) and 12-20 (828acee6 prev=410797b6)."
   - "Recovery step for full-tier-range.yaml missed (wording per the presentation): once every run in the covering run's range has completed, re-run that covering run's trailer-census job (GitHub re-runs its dependent jobs) while its pytest-junit report is retained (14 days); the re-run recomputes the range and binds each rec from that run's own report. Never a hand close (git-ops resolves_trailer)."
@@ -141,7 +220,8 @@ context:
   - last-green-resolver-cl2 kept, trailer-range-units kept, ci-rca-range-read-order kept and ci-rca-range-resolves-prev kept - these graduated shards name test files this plan extends; their node ids and commands are unchanged.
   - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-22 ~09:4xZ): blocked by slo_breached rec-6261, rec-6423, rec-6424, rec-6432, rec-6465, rec-6466, each with shared []. Deferral rationale: no red shares a file or selected test with this scope, and this fix is the route that lets rec-6261 close; past the SLO an alarm replaces the block on new plans and the overlap test stands (Decision 254 cl.6); the build re-runs red_overlap at its start."
   - "Overlap: CI Reform PR #2897 (rec-5501) edits trailer_range.py, test_trailer_range.py and full-tier-range.yaml; whichever lands second rebases. Its recorded-prev skip should read full_tier_state(settled=True) too."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fddd98076d81c2b45df28e9b9c64497a8e4978557b7781e6722f1290fa97d14d"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
