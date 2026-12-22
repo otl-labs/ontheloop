@@ -255,9 +255,21 @@ _FALLBACK = (
 
 def _with_fallback(reason: str, extra: Sequence[str]) -> str:
     for name in extra:
-        if reason.startswith(f"{name} "):
+        if reason.startswith(f"{name} ") and "/" in name:
             return reason + _FALLBACK.format(persona=name.split("/", 1)[1])
     return reason
+
+
+_GATE_WAIT = (
+    " (the head's persona runs have not finished: wait for the persona-verdict wake and retry. If the run ended without "
+    "posting the gate, re-run the head's persona-verdict run; a head whose CI run was cancelled needs a new push instead. "
+    "While the lane is down the operator merges: this head, or the change setting gates.<persona>.advisory_runs to "
+    "disabled, which waits on the same lane)"
+)
+
+
+def _gate_waiting(reason: str) -> bool:
+    return reason.startswith((f"{merge_checks.GATE_CHECK} has no run ", f"{merge_checks.GATE_CHECK} is "))
 
 
 def _checks_denial(
@@ -268,6 +280,13 @@ def _checks_denial(
         return 0
     why = "; ".join(_with_fallback(r, extra) for r in verdict.reasons)
     if verdict.kind == merge_checks.REFUSE:
+        waiting = [_gate_waiting(r) for r in verdict.reasons]
+        if any(waiting):
+            why += _GATE_WAIT
+        if all(waiting):
+            return _deny(f"checks: REFUSE: {why} on {head[:12]}; never merge past a required check (Decision 264)")
+        if any(r.startswith(f"{merge_checks.GATE_CHECK} concluded ") for r in verdict.reasons):
+            why += f" (the {merge_checks.GATE_CHECK} check summary names why)"
         return _deny(
             f"checks: REFUSE: {why} on {head[:12]}. Fix the check with a new push and wait for its CI-green wake; "
             "never merge past a red required check (Decision 264)"
@@ -333,6 +352,16 @@ def _persona_leg_app(root: Path, head: str, merge_base: str, dl: _Deadline) -> t
         base_app = _app_row(base_text, "the merge base's configuration is unreadable")
         if isinstance(base_app, str):
             return [], None, unavailable.format(f"{merge_checks.VERDICT_APP_ROW} on the merge base does not read: {base_app}")
+        off = merge_checks.runs_switched_off(base_text or "", head_text or "")
+        if off:
+            return (
+                [],
+                None,
+                (
+                    f"verdict-source: REFUSE: this PR turns advisory_runs off for {', '.join(off)}; "
+                    "the operator merges it in the GitHub UI"
+                ),
+            )
         if merge_checks.app_id_changed(base_app, head_app):
             return (
                 [],
@@ -424,6 +453,8 @@ def _judge(root: Path, call: _Call, dl: _Deadline) -> int:
         extra, app, refusal = _persona_leg_app(root, head, verdict.merge_base, dl)
         if refusal is not None:
             return _deny(refusal)
+        if app is not None:
+            extra = [*extra, merge_checks.GATE_CHECK]
         return _checks_denial(root, call.owner, call.repo, head, dl, extra, app=app)
     if verdict.kind == merge_overlap.OVERLAP:
         sys.stderr.write(

@@ -318,9 +318,82 @@ def test_gh_rest_merge_is_gated_like_the_mcp_merge(tmp_path: Path, monkeypatch: 
     tripped = subprocess.run(["bash", str(hook)], input=body, capture_output=True, text=True)
     assert tripped.returncode == 2 and "merge_pr" in tripped.stderr
 
-    f.set_checks(sha, [*f.green_runs(), _critic_run("success")])
+    f.set_checks(sha, [*f.green_runs(fx.VERDICT_APP_ID), _critic_run("success")])
     assert fx.run_shim(project, payload, cwd=tmp_path).returncode == 0
     assert merge_pr.main(["--pr", "5", "--sha", sha], runner) == 0
     assert calls == [
         ["gh", "api", "-X", "PUT", "repos/otl-labs/ontheloop/pulls/5/merge", "-f", f"sha={sha}", "-f", "merge_method=squash"]
     ]
+
+
+def _gate_project(tmp_path: Path, *, app: bool = True) -> tuple[fx.Fixture, Path]:
+    f = fx.Fixture(tmp_path)
+    if app:
+        f.set_verdict_app(fx.VERDICT_APP_ID)
+    project = make_fixture_project(tmp_path)
+    fx.install_project(project)
+    fx.git(project, "init", "-b", "main")
+    fx.git(project, "remote", "add", "origin", f.origin_url)
+    f.set_github_identity(project)
+    return f, project
+
+
+def _merge(project: Path, tmp_path: Path, number: int, sha: str) -> subprocess.CompletedProcess:
+    return fx.run_shim(project, fx.merge_payload(number, expectedHeadSha=sha), cwd=tmp_path)
+
+
+def _gate_run(status: str = "completed", conclusion: str | None = "success", app: int = fx.VERDICT_APP_ID) -> dict:
+    run = fx.Fixture.green_runs(app)[-1]
+    return {**run, "status": status, "conclusion": conclusion}
+
+
+def test_merge_gate_requires_the_persona_gate_check_from_the_verdict_app(tmp_path: Path) -> None:
+    f, project = _gate_project(tmp_path)
+    heads = {
+        number: f.branch_pr(number, rel, "x\n", name=f"pr{number}")
+        for number, rel in ((11, "src/code.py"), (12, "docs/plans/PLAN-x.yaml"), (13, "docs/plans/proof/x.yaml"))
+    }
+    refused = {
+        "absent": [],
+        "running": [_gate_run("in_progress", None)],
+        "failed": [_gate_run(conclusion="failure")],
+        "other app": [_gate_run(app=15368)],
+    }
+    for number, sha in heads.items():
+        for label, runs in refused.items():
+            f.set_checks(sha, [*f.green_runs(), *runs])
+            r = _merge(project, tmp_path, number, sha)
+            assert r.returncode == 2 and "persona-verdict-gate" in r.stderr and "Traceback" not in r.stderr, (label, r.stderr)
+            waiting = label != "failed"
+            assert ("persona runs have not finished" in r.stderr) is waiting, (label, r.stderr)
+            assert ("Fix the check with a new push" in r.stderr) is not waiting, (label, r.stderr)
+        f.set_checks(sha, f.green_runs(fx.VERDICT_APP_ID))
+        assert _merge(project, tmp_path, number, sha).returncode == 0
+
+    bare, bare_project = _gate_project(tmp_path / "bare", app=False)
+    sha = bare.branch_pr(14, "src/code.py", "x\n", name="pr14")
+    assert _merge(bare_project, tmp_path, 14, sha).returncode == 0
+
+
+def _advisory_config(value: str | None) -> str:
+    text = fx.config_text(app_id=fx.VERDICT_APP_ID)
+    if value is None:
+        return text
+    return text + f"  - id: gates.code_reviewer.advisory_runs\n    defaults: {{local: {value}, cloud: {value}}}\n"
+
+
+def test_an_agent_merge_turning_advisory_runs_off_is_refused(tmp_path: Path) -> None:
+    f, project = _gate_project(tmp_path)
+
+    def judge(number: int, text: str) -> subprocess.CompletedProcess:
+        sha = f.branch_pr(number, fx.CONFIG_REL, text, name=f"pr{number}")
+        f.set_checks(sha, f.green_runs(fx.VERDICT_APP_ID))
+        return _merge(project, tmp_path, number, sha)
+
+    for number, value in ((21, "disabled"), (22, "off")):
+        r = judge(number, _advisory_config(value))
+        assert r.returncode == 2 and "turns advisory_runs off for code_reviewer" in r.stderr, r.stderr
+    assert judge(23, _advisory_config(None) + "  - id: other.setting\n").returncode == 0
+    f.advance_main(fx.CONFIG_REL, _advisory_config("disabled"))
+    r = judge(24, _advisory_config("enabled"))
+    assert r.returncode == 0, r.stderr
