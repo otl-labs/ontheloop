@@ -216,3 +216,11 @@ def test_region_change_still_triggers_bootstrap() -> None:
     pinned = "terraform/bootstrap/variables.tf"
     assert any(fnmatch(pinned, glob) for glob in v.PUSH_PATHS)
     assert not any(path.endswith("/aws-region") for path in v.PUSH_PATHS)
+
+
+def test_preview_step_passes_both_check_mode_flags(wf: dict[str, Any]) -> None:
+    job = wf["jobs"]["preview"]
+    step = job["steps"][_step(job, "terraform_bootstrap_apply_gate.py preview")]
+    run = str(step["run"])
+    assert '--apply-input "$APPLY_INPUT"' in run and '--prove-input "$PROVE_INPUT"' in run
+    assert step["env"]["APPLY_INPUT"] == "${{ inputs.apply }}" and step["env"]["PROVE_INPUT"] == "${{ inputs.prove_gate }}"

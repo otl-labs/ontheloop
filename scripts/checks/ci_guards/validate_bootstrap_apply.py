@@ -294,7 +294,7 @@ def run_all(
     ]
 
 
-def _register_crons(root: Any) -> list[str]:
+def _register_crons() -> list[str]:
     rows = _dict(yaml.safe_load(path_role("schedules").read_text(encoding="utf-8"))).get("schedules")
     return [str(r.get("cron")) for r in _dict(rows).values() if _dict(r).get("workflow") == WORKFLOW]
 
@@ -314,7 +314,7 @@ def _load_tree() -> tuple[dict[str, Any] | None, dict[str, str], str, str, str, 
         (root / HCL).read_text(encoding="utf-8"),
         (root / ".github" / "CODEOWNERS").read_text(encoding="utf-8"),
         (root / APPLY_SCRIPT).read_text(encoding="utf-8"),
-        _register_crons(root),
+        _register_crons(),
     )
 
 
