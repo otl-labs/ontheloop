@@ -1,0 +1,255 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-rca-failure-class-tally
+intent: >-
+  Solves rec-4441. When a red of main comes back in the same failing check after its previous red was fixed, code files
+  one High rec asking for that check's prevention, and raises it to Critical if the check reds again. No single red
+  carries a mandatory preventive_action any more. Today every Track B red must name a prevention, nothing counts which
+  checks keep failing, and the prevention for a repeating failure is often never built.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ci-rca-failure-class-tally.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-4441 (High), Decision 226 clause 5's unbuilt half. The operator chose
+  this direction on 2026-12-22. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:226]
+amends: [dec:226]
+introduces: []
+scope:
+  - file: scripts/ops_portal/ci_rca_class.py
+    action: Create
+    purpose: >-
+      class_key(bundle): the failing check alone. A pytest node id under tests/ is cut at its first "::" (the test
+      file); any other failed_check is kept whole; an unspecific one ("unknown", "pytest", the evidence_insufficient
+      refusal, empty) becomes the workflow name, or no key when the workflow is CI tier, where that would lump unrelated
+      failures. recurrences(rows, class_recs, policy): each open source=ci_rca red whose key has at least threshold - 1
+      reds inside window_days that were fixed before it was filed, and none open, fixed later than its filing, or
+      already named with it in a class rec. main(): read both sets through the reader, then file one class rec for the
+      key (source workflow-audit, High, tags ci-rca-recurring-class and the key's, member reds with dates and fix
+      commits, their preventive_action texts as leads, an acceptance naming a test node that does not exist yet) or, when
+      one is open for the key, add the red to it and set Critical. Running it twice changes nothing; a failed read or
+      write exits non-zero.
+    new_imports: []
+  - file: .github/workflows/ci-rca.yml
+    action: Modify
+    purpose: >-
+      One step in the rca job after the fallback and mark steps runs the module, with the fallback step's hashFiles
+      guard because the workspace is the failing commit. It runs after the red is filed, so its failure reds the job but
+      never loses the red; the next CI RCA run repeats the whole tally.
+  - file: ontheloop/ci_rca/coverage.yaml
+    action: Modify
+    purpose: One row for the new step, proven_by watchdog_only (step 5 proves it on a real red).
+  - file: scripts/ops_portal/ci_rca_runtime.py
+    action: Modify
+    purpose: >-
+      The cross-check stamps class_key from the verified bundle beside fingerprint and workflow_tier; back-validation
+      stops adding the preventive deficiency.
+    new_imports: [scripts.ops_portal.ci_rca_class]
+  - file: scripts/ops_portal/ci_rca_schema.py
+    action: Modify
+    purpose: >-
+      CiRcaContext gains optional class_key, a portal-owned key. preventive_deficiency is deleted and apply_track_rules
+      only derives priority; preventive_action stays an optional field with its length bounds. The function keeps
+      accepting its two now unused keyword arguments, so the one caller, scripts/ops_data_portal.py, is not edited.
+  - file: scripts/ops_portal/ci_rca_lifecycle.py
+    action: Modify
+    purpose: correct_rec_context stops refusing a merge for a missing preventive_action.
+  - file: scripts/ops_portal/rec_write_guidance.py
+    action: Modify
+    purpose: The preventive_action guidance reads optional; write one only when the evidence shows it.
+  - file: .claude/agents/scheduled/ci-rca.md
+    action: Modify
+    purpose: >-
+      Three passages (the required-fields sentence, the field's template line, the repair_track paragraph's last part)
+      say preventive_action is optional. The five whys and every other step stay as they are.
+  - file: docs/contracts/red-main-recovery.yaml
+    action: Modify
+    purpose: >-
+      preventive.class_key defines the built key, the incident rule and the class rec; tracks and fast_lane_repair stop
+      naming a mandatory preventive_action; coverage gains cl5_class_tally selectors and drops the rec-4441 residual.
+      A new amendment_log entry names this plan.
+  - file: docs/contracts/ci-rca-lifecycle.yaml
+    action: Modify
+    purpose: >-
+      projection_fields gains class_key (authored by the portal); the correct_rec_context note drops the preventive
+      refusal; a new amendment_log entry names this plan. The file has 15 lines left under its cap, so the build first
+      compacts older amendment_log rows to terse rows if the additions do not fit.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      One dated Update line under Decision 226: clause 5's key is the failing check alone, the threshold counts separate
+      failures, the tally does not wait for rec-4428, and no single red carries a mandatory preventive_action. Gated
+      wording, so it rides an approved-text sidecar the operator approves.
+  - file: tests/ci_rca/test_failure_class_tally.py
+    action: Create
+    purpose: >-
+      The key rules, which reds count as a return, one class rec per key, the raise to Critical, that a second run
+      changes nothing, and that the workflow step follows the filing steps. Holds rec-4441's acceptance node.
+  - file: tests/ops_data_portal/test_ci_rca_repair_track.py
+    action: Modify
+    purpose: The preventive nodes now assert a Track B red without preventive_action files clean in warn and strict mode.
+  - file: tests/ops_data_portal/test_rec_write_guidance.py
+    action: Modify
+    purpose: The guidance assertion pins the optional wording.
+  - file: tests/test_ci_rca_prompt_contract.py
+    action: Modify
+    purpose: The preventive_action node pins the optional wording in the prompt.
+  - file: tests/test_ci_rca_lifecycle_correct_rec_context.py
+    action: Modify
+    purpose: The node that expected a refusal now expects the merge to go through without preventive_action.
+  - file: tests/ci_rca/test_recovery_policy_surfaces.py
+    action: Modify
+    purpose: The coverage node reads cl5_class_tally and drops rec-4441 from the residuals.
+bundled_recommendations: [rec-4441]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A second separate failure of one check inside 90 days files exactly one High class rec naming every member red; a repeat filing while the earlier red is still open files none.
+  - A further separate failure while that class rec is open raises it to Critical and adds the new red, and files no second rec.
+  - A red with no preventive_action is filed with no deficiency on either track, in warn and strict mode.
+  - The tally runs after the red is filed, so its failure never loses a red, and running it again changes nothing.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-4441 acceptance - the key, which reds count as a return, one class rec per key, and a repeat run that changes nothing.
+    command: bin/venv-python -m pytest tests/ci_rca/test_failure_class_tally.py -q --no-cov
+    expected: exit 0; red before (the module does not exist)
+    fix_if: a node fails; fix the module, never the node
+    hermetic: true
+    after_merge: false
+    after_merge_reason: null
+    graduation: graduate
+    graduation_check_id: ci-rca-failure-class-tally
+  - step: 2
+    phase: pre-deploy
+    action: The portal, prompt, guidance and policy suites pass with the preventive obligation gone.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_repair_track.py
+      tests/ops_data_portal/test_rec_write_guidance.py tests/test_ci_rca_prompt_contract.py
+      tests/test_ci_rca_lifecycle_correct_rec_context.py tests/ci_rca/test_recovery_policy_surfaces.py
+      tests/test_ci_rca_coverage.py tests/ci_rca/test_ci_rca_smoke_wiring.py -q --no-cov
+    expected: exit 0
+    fix_if: a node outside the five edited ones fails; fix the code, never the assertion
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: These suites already run in both tiers; step 1 graduates the new behaviour.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 4
+    phase: post-deploy
+    action: Real run - the CI RCA Smoke run on the build's merge commit passes with the edited prompt.
+    command: >-
+      git fetch -q origin main &&
+      SHA=$(git log origin/main --first-parent -1 --format=%H --diff-filter=A -- scripts/ops_portal/ci_rca_class.py) &&
+      RUN=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca-smoke.yml/runs -f head_sha="$SHA" --jq '.workflow_runs[0].id') &&
+      echo "sha=$SHA run=$RUN" &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "smoke") | "job=" + .conclusion'
+    expected: job=success
+    fix_if: a failure; read the run's Verify line and fix forward, or revert the build the same day
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the smoke runs only on a push to main
+    after_merge_due_days: 2
+  - step: 5
+    phase: post-deploy
+    action: Every red filed after the merge from a verified bundle carries its class_key.
+    command: >-
+      git fetch -q origin main &&
+      SINCE=$(TZ=UTC git log origin/main --first-parent -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd --diff-filter=A -- scripts/ops_portal/ci_rca_class.py) &&
+      PYTHONPATH=. bin/venv-python -c "import json,sys; from src.common.ducklake_reader_client import make_reader;
+      rows=[r for r in make_reader(profile='agent_platform').named('ci_rca_since', since_ts=sys.argv[1])];
+      ids=','.join(r['id'] for r in rows); full=make_reader(profile='agent_platform').named('recs_by_ids', ids=ids) if ids else [];
+      [print(r['id'], json.loads(r['context_v2_json'] or '{}').get('class_key')) for r in full]" "$SINCE"
+    expected: at least one line, and each names a class_key, except a CI-tier red whose failing check the bundle could not name
+    fix_if: no line yet, wait for a red (about one a day); a red with a named failing check and None is a defect
+    hermetic: false
+    after_merge: true
+    after_merge_reason: only a real red after the merge can carry the stamp
+    after_merge_due_days: 7
+test_obligations:
+  - source: scripts/ops_portal/ci_rca_class.py
+    behavior: a class rec is filed only when a check fails again after its previous red was fixed, once per key
+    verification_step: 1
+    test_selector: tests/ci_rca/test_failure_class_tally.py::test_preventive_owed_only_when_class_recurs
+    red_green_expectation: red before (no module), green after
+  - source: .github/workflows/ci-rca.yml
+    behavior: the tally step runs after the filing steps and tolerates a failing commit without the module
+    verification_step: 1
+    test_selector: tests/ci_rca/test_failure_class_tally.py::test_tally_step_follows_the_filing_steps
+    red_green_expectation: red before (no step), green after
+  - source: ontheloop/ci_rca/coverage.yaml
+    behavior: every ci-rca.yml step has a row
+    verification_step: 2
+    test_selector: tests/test_ci_rca_coverage.py
+    red_green_expectation: red with the step and no row, green after
+  - source: scripts/ops_portal/ci_rca_runtime.py
+    behavior: class_key comes from the verified bundle, never the caller
+    verification_step: 1
+    test_selector: tests/ci_rca/test_failure_class_tally.py::test_class_key_is_stamped_from_the_bundle
+    red_green_expectation: red before (no stamp), green after
+  - source: scripts/ops_portal/ci_rca_schema.py
+    behavior: a Track B red without preventive_action is conformant
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_ci_rca_repair_track.py::TestCiRcaPortalDerivations
+    red_green_expectation: red before (preventive_required is stamped or raised), green after
+  - source: scripts/ops_portal/ci_rca_lifecycle.py
+    behavior: correct_rec_context accepts a merge without preventive_action
+    verification_step: 2
+    test_selector: tests/test_ci_rca_lifecycle_correct_rec_context.py::TestCorrectRecContext
+    red_green_expectation: red before (refused), green after
+  - source: scripts/ops_portal/rec_write_guidance.py
+    behavior: the guidance says preventive_action is optional
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_rec_write_guidance.py
+    red_green_expectation: red before (says omit only for Track A), green after
+  - source: .claude/agents/scheduled/ci-rca.md
+    behavior: the prompt says preventive_action is optional and keeps the five whys
+    verification_step: 2
+    test_selector: tests/test_ci_rca_prompt_contract.py
+    red_green_expectation: red before (says omit only for Track A), green after
+constraints:
+  - No AI step writes a class rec; it is built in code from the stored reds.
+  - A class rec is never source=ci_rca, because red_overlap reads every open row of that source as a red.
+  - No new table, no stored counter, no backfill, no block on other work, no Lambda change.
+  - No dollar figure enters the repository.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Evidence (106 reds, 2026-09-01 to 2026-12-22, replayed by a blind consult): keyed on the failing check, 12 checks came back and held 69 reds; 43 of those arrived after their check had already come back once. 21 filings repeated a failure whose red was still open. 29 Critical reds sat in checks that never came back and still each had to carry a preventive. The key is a proxy there: failed_check is not stored today."
+  - "Why escape attribution leaves the key: escape_mode plus escape_class puts 102 of 106 reds in 3 keys; added to the failing check it only splits 3 classes. So rec-4428 is not a prerequisite; it stays open on its own merits."
+  - "Known limits: nothing is owed until two reds after the merge share a key (no backfill; sessions cannot read the bundles). A failure that crosses checks, such as a tool version bump, is not joined. A fixed red whose row is edited after the next one is filed hides that return, because the fix time is the row's last update."
+  - "Order: rec-5519 also edits .claude/agents/scheduled/ci-rca.md (other lines); whichever builds second takes main in first. The parked move recs (rec-6538 to rec-6541, rec-4506) are unaffected."
+  - "Consult: /mnt/project-files/ci-rca-purpose/tally/ADVICE.md. Not adopted: a separate first plan that only stamps the key (starting cold gives the same read-back), and a preflight line for class recs (orient ranks them by priority)."
+  - "Why a workflow step and not the filing call: it recomputes from the stored reds, so a missed run repairs itself, and leaving scripts/ops_data_portal.py alone keeps the PR's predicted test time inside its allowance (selection_budget 2026-12-22: breadth_waived, declared here; with that file it reads breach)."
+  - "Registry shards kept unchanged: ci-rca-confirmed-repair-track, ci-rca-correct-rec-context-refuses-unsafe-writes, ci-rca-guidance-documents-unobserved-steps, ci-rca-priority-derived-from-track, ci-rca-repair-track-schema, rec-guidance-carries-glossary, red-main-recovery-agent-surfaces, red-main-recovery-surfaces."
+  - "red_overlap at draft (2026-12-22): blocked by rec-6518 (telemetry reader gate, 6 MB cap) through selected smoke tests only. Deferral (Decision 226): this plan neither touches nor worsens it."
+  - "Unbuilt plans on the same files: PLAN-ci-rca-taxonomy-split, PLAN-rec-guidance-from-contract and the DECISIONS.md plans; whichever builds second takes main in first."
+  - "Fork decided with notice: source workflow-audit, not a new source, because a new source value needs a writer Lambda deploy."
+  - "Decision 298: the tally keeps no queue; every run recomputes from the stored reds, so no item can be lost between runs."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests - write tests/ci_rca/test_failure_class_tally.py and the five changed nodes; see them fail
+  - scripts/ops_portal/ci_rca_class.py, the runtime, schema and lifecycle edits, then the workflow step and its coverage row
+  - guidance, prompt and the two contracts; docs/DECISIONS.md from the approved sidecar
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; class_key on stored rows is ignored, and any class rec stays an ordinary open rec.
