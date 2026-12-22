@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+import argparse
+from datetime import date, datetime, timezone
 from typing import Any
 
 import pytest
@@ -153,3 +154,9 @@ def test_cli_actions_dispatch(monkeypatch, capsys) -> None:
     assert cli.main(["--resume-rec", "rec-2"]) == 0
     assert [w[0] for w in wh.writes] == ["rec-1", "rec-2", "rec-1", "rec-2"]
     capsys.readouterr()
+
+
+def test_today_is_the_utc_date_and_other_actions_are_left_to_the_cli() -> None:
+    assert rec_pause._today() == datetime.now(timezone.utc).date()
+    args = argparse.Namespace(pause_rec=None, resume_rec=None, raise_pause=None, review_by=None, pause_reason=None)
+    assert rec_pause.dispatch(args, lambda *a, **k: True, ()) is None

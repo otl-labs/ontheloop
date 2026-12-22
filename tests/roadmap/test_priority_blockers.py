@@ -6,6 +6,8 @@ import json
 from datetime import date
 from typing import Any
 
+import pytest
+
 from scripts.roadmap import priority_blockers
 
 TODAY = date(2026, 12, 22)
@@ -144,3 +146,27 @@ def test_an_unreadable_reader_is_unavailable_never_empty(capsys) -> None:
         assert priority_blockers.main(argv, reader=Down()) == 1
         out = capsys.readouterr().out
         assert "UNAVAILABLE" in out and "reader down" in out and "no open" not in out
+
+
+def test_a_missing_blocker_and_an_unreadable_stamp_are_printed_as_such(capsys) -> None:
+    reader = FakeReader(_rec("rec-1", ["rec-2", "rec-9"]), _rec("rec-2") | {"created_timestamp": None})
+    assert _run(reader, "rec-1") == 0
+    out = capsys.readouterr().out
+    assert "rec-9 MISSING (the reader does not return it)" in out and "filed ? ago" in out
+
+
+def test_a_tag_hit_the_id_read_does_not_return_is_unavailable(capsys) -> None:
+    class Partial(FakeReader):
+        def named(self, verb: str, **params: Any) -> list[dict]:
+            return [] if verb == "recs_by_ids" else super().named(verb, **params)
+
+    assert _run(Partial(_paused("rec-1", "2027-01-29")), "--paused") == 1
+    assert "UNAVAILABLE: recs_by_ids did not return rec-1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [[], ["not-a-rec"]])
+def test_no_id_and_a_bad_id_are_usage_errors(argv: list[str], capsys) -> None:
+    with pytest.raises(SystemExit) as stop:
+        priority_blockers.main(argv, reader=FakeReader())
+    assert stop.value.code == 2
+    capsys.readouterr()
