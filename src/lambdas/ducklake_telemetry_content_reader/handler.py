@@ -21,11 +21,12 @@ from src.common.ducklake_content_read_verbs import (
     CONTENT_READS,
     content_read_version,
     in_read_window,
+    search_values,
     tree_in_read_window,
     utc_now,
 )
 from src.common.ducklake_metrics import log_invocation
-from src.lambdas.ducklake_telemetry_content_reader import access_log, masked
+from src.lambdas.ducklake_telemetry_content_reader import access_log, masked, search
 from src.lambdas.ducklake_telemetry_content_reader import slice as slicing
 
 FUNCTION = "telemetry_content_reader"
@@ -33,6 +34,7 @@ EXTENSION_DIRECTORY = os.environ.get("DUCKLAKE_EXTENSION_DIRECTORY", rt.LAMBDA_E
 SERVED_VERBS = frozenset(CONTENT_READS)
 SESSION_VERB = "session_transcript_masked"
 SLICE_VERB = "transcript_slice_masked"
+SEARCH_VERB = "transcript_search_masked"
 MAX_RESPONSE_BYTES = 6_000_000
 _REFUSED_KEYS = ("deadline_ms", "window", "window_days", "limit")
 
@@ -53,6 +55,8 @@ def _describe() -> dict[str, Any]:
         params_schema = ev._described_params(entry)
         if name == SESSION_VERB:
             params_schema["properties"]["include_tool_output"] = {"type": "boolean"}
+        if name == SEARCH_VERB:
+            params_schema["properties"]["case_insensitive"] = {"type": "boolean"}
         verbs[name] = {
             "table": entry.tables[0],
             "description": entry.description,
@@ -131,6 +135,9 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
         params, include_tool_output = _tool_output_flag(verb, payload.get("params") or {})
         values = ev.bind_values(entry, params)
         meta["session_id"] = values["session_id"]
+        if verb == SEARCH_VERB:
+            values = search_values(values, params)
+            params = {**params, "purposes": values["purposes"], "from_row": values["from_row"]}
         ev.require_production_pin()
         if not in_read_window(values["session_id"], utc_now()):
             return _response(404, {"ok": False, "error_type": "outside_read_window", "verb": verb})
@@ -156,6 +163,8 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
             served_rows, served = masked.serve_session(rows, values, include_tool_output, remaining_ms)
         elif verb == SLICE_VERB:
             served_rows, served = slicing.serve_slice(rows, values, remaining_ms)
+        elif verb == SEARCH_VERB:
+            served_rows, served = search.serve_search(rows, values, remaining_ms)
         else:
             served_rows, served = masked.serve_row(rows, values)
     except ev.EventReadInputError as exc:
