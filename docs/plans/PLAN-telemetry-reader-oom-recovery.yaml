@@ -34,7 +34,7 @@ scope:
       open. test_other_unmapped_errors_keep_the_warm_connection: a _duckdb BinderException, and an OutOfMemoryException from
       another module, leave the connection cached (one open in all).
       test_a_real_duckdb_out_of_memory_error_is_recognised: importorskip duckdb inside the test function (never at module
-      level, so step 1 collects the file without duckdb), a 20 MB in-memory connection with no spill raises a real
+      level, so step 1 collects the file without duckdb), a 20 MB in-memory connection with spill turned off raises a real
       out-of-memory error and _is_out_of_memory accepts it. No existing assertion changes.
   - file: docs/contracts/ducklake_telemetry_reader.yaml
     action: Modify
@@ -140,13 +140,13 @@ verification_plan:
           print("next rows", len(reader.named("telemetry_root_sessions", day_from=day(1), day_to=day(1))))
       PY
       sleep 20
-      aws logs filter-log-events --profile agent_platform --region eu-west-2 --log-group-name /aws/lambda/agent-platform-ducklake-telemetry-reader --start-time "$since" --output json | jq -e '[.events[] | {s: .logStreamName, m: (.message | fromjson?)} | select(.m)] as $e | ([range(0; $e | length) | select($e[.].m.error_class == "OutOfMemoryException")] | first) as $i | select($i != null) | [$e[$i:][] | select(.s == $e[$i].s and .m.event == "ducklake_invocation") | .m][1] | select(.status == 200 and .connect_reused == false) | "RECOVERED"'
+      aws logs filter-log-events --profile agent_platform --region eu-west-2 --log-group-name /aws/lambda/agent-platform-ducklake-telemetry-reader --start-time "$since" --output json | jq -e '[.events[] | {s: .logStreamName, m: (.message | fromjson?)} | select(.m)] as $e | ([range(0; $e | length) | select($e[.].m.error_class == "OutOfMemoryException")] | first) as $i | select($i != null) | [$e[$i:][] | select(.s == $e[$i].s and .m.event == "ducklake_invocation" and .m.status != 500) | .m][0] | select(.status == 200 and .connect_reused == false) | "RECOVERED"'
     expected: >-
-      "first 500 OutOfMemoryException", three "next rows" lines, then "RECOVERED" and exit 0: the invocation after the
-      out-of-memory one, on the same worker, answered 200 on a newly opened connection.
+      "first 500 OutOfMemoryException", three "next rows" lines, then "RECOVERED" and exit 0: the first later read on the
+      same worker answered 200 on a newly opened connection.
     fix_if: >-
       a "next rows" read raises OutOfMemoryException (the fix is not live or does not work: stop all reads on the reader for
-      15 minutes, tell the coordinator, RCA, Decision 55); jq finds no second invocation on that worker (the reads went to
+      15 minutes, tell the coordinator, RCA, Decision 55); jq finds no later invocation on that worker (the reads went to
       another worker: run it once more); NO_OOM or a 413 means the listing no longer runs out of memory, so rec-6537's plan
       shipped first, which its dependency on rec-6543 forbids: take it to the plan's owner, never call it a pass.
     hermetic: false
@@ -156,10 +156,22 @@ verification_plan:
     after_merge_due_days: 3
 test_obligations:
   - source: src/lambdas/ducklake_telemetry_reader/handler.py
-    behavior: an out-of-memory error closes the warm telemetry connection, any other unmapped error keeps it
+    behavior: an out-of-memory error closes the warm telemetry connection and the next read opens a new one
     verification_step: 1
     test_selector: tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one
     red_green_expectation: red before (the second read reuses the first connection, so one open), green after
+  - source: src/lambdas/ducklake_telemetry_reader/handler.py
+    behavior: any other unmapped error keeps the warm telemetry connection
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_other_unmapped_errors_keep_the_warm_connection
+    red_green_expectation: a guard on the new predicate's width; red before only because the node is absent, green after
+  - source: docs/contracts/ducklake_telemetry_reader.yaml
+    behavior: the contract states what an out-of-memory read does to the warm connection
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one
+    waiver_reason: >-
+      One prose invariant and one log row with no executable surface; both halves of the behaviour it states are tested by
+      the two handler rows above, and validate_contract_drift checks the file's form in step 3.
 constraints:
   - Only the telemetry reader's handler changes. No src/common module is edited, so neither the shared reader nor the operator-gated content reader changes (Decision 272).
   - TELEMETRY_MEMORY_LIMIT, threads, spill size, config/telemetry/arrival.yaml and every verb's SQL stay as they are.
@@ -194,6 +206,19 @@ gate_rounds:
       - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "the other half of the behaviour is pinned by test_other_unmapped_errors_keep_the_warm_connection, which step 1 also runs; both nodes are required", disposition: build-note}
       - {id: "12o:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "the graduation shard's path is named in execution_steps", disposition: applied-wording}
       - {id: "12c:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the invariant names the DuckDB exception apart from the contract's process-level out of memory", disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158044581141
+    findings:
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "a second handler row names the node that pins the other half", disposition: fixed}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "in the step 4 report, add that implementation_declared is true at the deployed sha; step 5, not step 4, is the live proof", disposition: build-note}
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "the jq takes the first later invocation that is not a 500, so equal timestamps cannot misorder it; tested on five synthetic logs", disposition: fixed}
+      - {id: "5d:verification_plan[1].command", severity: nit, origin: judgement, anchor: "verification_plan[1].command", subject: "turn spill off explicitly in the real-DuckDB node, and assert the raised class name before the predicate", disposition: build-note}
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "before step 5 confirm rec-6537 is unbuilt; the step's own first read shows whether the listing still runs out of memory", disposition: build-note}
+      - {id: "6:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "rec-6557 carries the Decision 88 wording note with the stale runtime comments", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
