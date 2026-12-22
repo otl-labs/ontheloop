@@ -844,7 +844,7 @@ audit:
     - {element: F1, objective: O1|O2|O3|O4|O5, verdict: fits|avoidable_by_tuning|needs_redesign|inherent|undetermined,
        breaks_at: "", limit_hit: "", change: "", sources: []}
   replacement:                                                                               # the eight Q5 parts
-        - {part: "", verdict: keep|keep_and_tune|upgrade|replace_component|replace|undetermined_needs_experiment,
+    - {part: "", verdict: keep|keep_and_tune|upgrade|replace_component|replace|undetermined_needs_experiment,
        ground: tipping_multiple|waiting|trigger|none, measured_share_now: "", residual_after_fixes: "", cost_now_usd_month: 0,
        max_cost_saving_usd_month: 0, fixes_assumed: [<OPT ids>], max_gain: "", alternative: "",
        ladder_rung: 1|2|3|4|5|n/a, why_not_lower_rung: "",
