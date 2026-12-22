@@ -1,0 +1,157 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: trailer-census-settled-prev
+intent: >-
+  Stop the Decision 201 trailer census from losing merges' recs when its prev is a run still in flight. The covering
+  run's census today takes as prev the nearest run whose full tier started, a running job included; when that run then
+  times out, its own census defers, and the merges between the old prev and it are never censused (rec-6468: six recs
+  missed on 12-18 and 12-20). The census reads prev with settled=True, which also passes over a run whose main-validate
+  job has not completed, so those merges join the covering run's census. ci-rca's range keeps today's prev. The
+  contract's missed clause names the recovery for a rec already missed: re-run the covering run's trailer-census job.
+  Serves NS.6: a merged fix's rec closes on CI's own verdict instead of stranding.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-trailer-census-settled-prev.yaml
+phase: >-
+  ad_hoc_rec (rec-6468, High, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped. No
+  exit criterion closed. Python CI tooling and one contract, no Lambda-packaged file, no deploy: V2.
+cites: [dec:201, dec:254]
+scope:
+  - file: scripts/ci/last_green.py
+    action: Modify
+    purpose: >-
+      full_tier_state and resolve_prev gain a keyword-only settled argument (default False). With settled=True a run
+      whose main-validate job status is not completed reads "running", never "started", so resolve_prev passes over it.
+      Default callers (ci-rca's range, the range_context probe, the covering command) are unchanged; a completed run
+      whose tests failed still counts as started under settled.
+    new_imports: []
+  - file: scripts/ci_rca/range_context.py
+    action: Modify
+    purpose: >-
+      compute_range gains a keyword-only settled argument (default False) passed to resolve_prev; cmd_resolve and
+      cmd_probe are unchanged.
+  - file: scripts/ci/trailer_range.py
+    action: Modify
+    purpose: >-
+      range_merges calls compute_range with settled=True, and the widened-range skip reads full_tier_state with
+      settled=True, so a merge whose run is still in flight is censused here rather than skipped.
+    new_imports: []
+  - file: tests/test_ci_rca_range_context.py
+    action: Modify
+    purpose: >-
+      New node test_compute_range_settled_passes_over_a_running_prev: with a running commit nearest the head,
+      compute_range gives it as prev by default and the earlier started commit with settled=True. Existing nodes
+      unchanged.
+  - file: tests/ci/test_trailer_range.py
+    action: Modify
+    purpose: >-
+      FakeApi gains a running state (step in_progress, job not completed). New node
+      test_census_walks_deferred_merges_before_a_cancelled_prev (rec-6468 acceptance): chain started, skipped with
+      Resolves rec-11, running with Resolves rec-12, head started; extend_census names rec-11 (closing_sha the skipped
+      merge) and rec-12 (closing_sha the running merge), and prev is the first commit; with rec-12 already closed in
+      the reader it is dropped (a merge censused twice closes once).
+  - file: tests/ci/test_last_green.py
+    action: Modify
+    purpose: >-
+      New node test_resolve_prev_settled_passes_over_a_running_full_tier: a running commit is prev by default and passed
+      over with settled=True; full_tier_state(settled=True) reads it "running"; a completed run whose full-tier step
+      failed still reads "started" with settled=True. Existing nodes unchanged.
+  - file: docs/contracts/full-tier-range.yaml
+    action: Modify
+    purpose: >-
+      Notice-class wording. terms gains settled_prev (prev that also passes over a run whose main-validate job has not
+      completed; the trailer census reads it, ci-rca's range keeps prev). trailer_census.census reads prev as
+      settled_prev and walks merges whose own full tier did not start or has not settled. trailer_census.missed drops
+      the in-flight-prev case and names the recovery step (see context). trailer_census.covering_run says the covering
+      command names the current candidate, a running run included, which can still change. amendment_log row.
+bundled_recommendations: [rec-6468]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The rec-6468 acceptance node and the new last_green and range_context nodes pass, and each fails on main.
+  - ci-rca's range (compute_range default) and the covering command resolve exactly as before.
+  - full-tier-range.yaml names settled_prev and the recovery step, and validate_full_tier_range passes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: New nodes (red before, an in-flight run is taken as prev and its range's merges are not censused).
+    command: bin/venv-python -m pytest tests/ci/test_trailer_range.py::test_census_walks_deferred_merges_before_a_cancelled_prev tests/ci/test_last_green.py::test_resolve_prev_settled_passes_over_a_running_full_tier tests/test_ci_rca_range_context.py::test_compute_range_settled_passes_over_a_running_prev -q
+    expected: exit 0, all three nodes passed, none failed
+    fix_if: a scope row's rule is not met (fix the code, never the assertion)
+    hermetic: true
+    expected_literals: ["3 passed"]
+    graduation: graduate
+    graduation_check_id: trailer-census-settled-prev
+  - step: 2
+    phase: pre-deploy
+    action: Existing range, last-green, ci-rca range and contract suites, unchanged.
+    command: bin/venv-python -m pytest tests/ci/test_trailer_range.py tests/ci/test_last_green.py tests/ci/test_range_aware_consumers.py tests/test_ci_rca_range_context.py tests/checks/ci_guards/test_validate_full_tier_range.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails (fix the code, never the assertion, Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Re-run of standing suites already guarded by registered checks; adds no new guard.
+  - step: 3
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR; adds no new guard.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the commit and rebase, before push (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure -- fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/ci/last_green.py
+    behavior: with settled=True a running full tier is not prev; the default still counts it
+    verification_step: 1
+    test_selector: tests/ci/test_last_green.py::test_resolve_prev_settled_passes_over_a_running_full_tier
+    red_green_expectation: red before (no settled argument), green after
+  - source: scripts/ci/trailer_range.py
+    behavior: the census walks past an in-flight run and censuses the earlier deferred merge and the in-flight merge
+    verification_step: 1
+    test_selector: tests/ci/test_trailer_range.py::test_census_walks_deferred_merges_before_a_cancelled_prev
+    red_green_expectation: red before (prev is the running commit, range empty), green after
+  - source: scripts/ci_rca/range_context.py
+    behavior: compute_range passes settled to resolve_prev; the default prev is unchanged
+    verification_step: 1
+    test_selector: tests/test_ci_rca_range_context.py::test_compute_range_settled_passes_over_a_running_prev
+    red_green_expectation: red before (compute_range takes no settled argument), green after
+constraints:
+  - Decision 235 cl.1 - no existing assertion is edited; nothing is loosened to obtain green.
+  - ci-rca's range and the covering command keep today's prev (settled defaults to False).
+  - A rec already closed is skipped by the census (status open filter), so a merge censused twice is closed once.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout: pending."
+  - "Blind consult (Fable, 12-22): /mnt/project-files/trailer-census-race-rec-6468/advisor-brief/ADVICE.md - adopted: census-only opt-in settled, failed completed run still counts, covering semantics restated, contract text only (no helper), double-census guard node."
+  - "Cause verified from Actions logs: run 7deec14f's census (job 156362362903, 20:04Z 12-20) logged prev=419cae4e while 419cae4e's main-validate was running; it was cancelled at 20:47Z and its own census deferred. Same race 12-18 (025f01b2 prev=223b3795) and 12-20 (828acee6 prev=410797b6)."
+  - "Recovery step for full-tier-range.yaml missed (wording per the presentation): once every run in the covering run's range has completed, re-run that covering run's trailer-census job (GitHub re-runs its dependent jobs) while its pytest-junit report is retained (14 days); the re-run recomputes the range and binds each rec from that run's own report. Never a hand close (git-ops resolves_trailer)."
+  - "Duplicate: rec-6398 (ws-release-prep) is the same defect; which supersedes is the operator's and Release Prep's call."
+  - last-green-resolver-cl2 kept, trailer-range-units kept, ci-rca-range-read-order kept and ci-rca-range-resolves-prev kept - these graduated shards name test files this plan extends; their node ids and commands are unchanged.
+  - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-22 ~09:4xZ): blocked by slo_breached rec-6261, rec-6423, rec-6424, rec-6432, rec-6465, rec-6466, each with shared []. Deferral rationale: no red shares a file or selected test with this scope, and this fix is the route that lets rec-6261 close; past the SLO an alarm replaces the block on new plans and the overlap test stands (Decision 254 cl.6); the build re-runs red_overlap at its start."
+  - "Overlap: CI Reform PR #2897 (rec-5501) edits trailer_range.py, test_trailer_range.py and full-tier-range.yaml; whichever lands second rebases. Its recorded-prev skip should read full_tier_state(settled=True) too."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/ci/last_green.py - settled argument on full_tier_state and resolve_prev (scope row 1)
+  - scripts/ci_rca/range_context.py - settled pass-through in compute_range (scope row 2)
+  - scripts/ci/trailer_range.py - range_merges reads settled (scope row 3)
+  - tests and contract per scope rows 4-6
+  - Execute Verification Plan -- run each step; loop until pass (Decision 55)
+  - 'Report: what was implemented, verification results'
