@@ -26,7 +26,7 @@ fallback_reevaluation:
   basis: >-
     A wider wait rule in an existing check and one more required name in the client merge-gate hook; no substrate,
     CD.27, T4.1, fallback_spec or T4.15 surface changes.
-cites: [dec:181, dec:205, dec:229, dec:264, dec:271, dec:298, dec:307]
+cites: [dec:181, dec:205, dec:229, dec:235, dec:264, dec:271, dec:298, dec:307]
 amends: [dec:264, dec:271]
 introduces: [merge-gate-awaits-persona-runs-decision]
 scope:
@@ -42,7 +42,8 @@ scope:
       the text names which personas were waited for, never what they concluded. A refusal still concludes failure at
       once. line() writes "persona-gate applicable=<ids> awaited=<ids> refusal=<reason>" with the awaited part only when
       there is one, and parse() reads both forms, so gate_audit's consistency read of gates posted before this change
-      holds. planned() reads the head's runs when either list is not empty. CHECK_NAME = merge_checks.GATE_CHECK. No
+      holds. planned() reads the head's runs when either list is not empty. _refusal also refuses a change that turns an
+      advisory_runs row off (merge_checks.runs_switched_off on the base and head texts, beside switch_backs). CHECK_NAME = merge_checks.GATE_CHECK. No
       persona-id string literal (executor-personas.yaml landing_dirs rule).
   - file: scripts/personas/route.py
     action: Modify
@@ -55,17 +56,21 @@ scope:
       GATE_CHECK = "persona-verdict-gate"; persona_pins also pins GATE_CHECK to the verdict App when it is among the names
       (unpinned it would read as a github-actions check and refuse every merge). advisory_runs(config_text, persona) ->
       (enabled | disabled | bad, reason), moved from route.advisory_state's body: an absent row reads enabled, a
-      duplicated, unequal or non-string row reads bad.
+      duplicated, unequal or non-string row reads bad. runs_switched_off(base_text, head_text) -> the personas whose
+      advisory_runs reads enabled on the base and anything else on the head, sorted.
   - file: .claude/hooks/merge_gate.py
     action: Modify
     purpose: >-
       _judge adds merge_checks.GATE_CHECK to the persona leg's extra names on every class (plan, code, mixed, proof) when
       the App id main names is not None: a positive id pins it, a row that does not read refuses through _checks_verdict's
       existing UNAVAILABLE path, and an empty or absent row adds nothing (a repository without a verdict App posts no
-      gate). _persona_leg_app's return stays as it is, so the deadline suite's asserts hold unedited. _with_fallback must
+      gate). _persona_leg_app, where it already refuses a switch-back, also refuses a pull request for which
+      merge_checks.runs_switched_off(merge base, head) is not empty: the operator merges it in the GitHub UI (Decision
+      {{N}} cl.3). _persona_leg_app's return shape stays as it is, so the deadline suite's asserts hold unedited. _with_fallback must
       not index name.split("/", 1)[1] for the gate name (it has no slash); the gate's reason instead says the head's
       persona runs have not finished, to wait for the persona-verdict wake and retry, to re-run the head's persona-verdict
-      run if it ended without a gate, and that gates.<persona>.advisory_runs disabled or an operator merge is the release.
+      run if it ended without a gate, and that while the lane is down the operator merges (this head, or the change setting
+      gates.<persona>.advisory_runs to disabled, which waits on the same lane).
       No new read inside the hook's deadline. 417 of 500 SLOC (plan_obligations); growth past budget decomposes, never
       raises.
   - file: scripts/personas/gate_audit.py
@@ -82,7 +87,7 @@ scope:
     purpose: >-
       The three gates.<persona>.advisory_runs rows: readers gains scripts/personas/gate_check.py and
       scripts/session/merge_checks.py, and basis gains one clause, "while the persona's verdict_source reads in_session
-      an agent merge waits for these runs to finish, and disabled ends the wait (Decision {{N}})"; one amendment_log row.
+      an agent merge waits for these runs to finish; disabled ends the wait, and only the operator merges that change (Decision {{N}})"; one amendment_log row.
       No value, default or files-key change (files is the only gated key). NEAR_CAP relief (497 of 500 effective lines): the
       readers and basis edits stay on their lines, and the build compacts one older amendment_log row
       (contract-population.yaml amendment_log_retention) so the file does not grow; it never raises the cap.
@@ -90,7 +95,7 @@ scope:
     action: Modify
     purpose: >-
       PC-10's description names persona-verdict-gate beside persona-verdict/<persona> (Decision {{N}} cl.2); one
-      amendment_log row. The file is 42,507 of 49,152 bytes.
+      terse amendment_log row (contract-population.yaml amendment_log_retention). The file is 42,507 of 49,152 bytes.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
@@ -108,13 +113,16 @@ scope:
       completed only on another head or by another app -> None; completed with any conclusion -> success when nothing
       applicable; an applicable failure still fails once both have completed; advisory_runs disabled or the lane actions
       -> not awaited; a bad row -> refusal; a refusal concludes at once; the text never carries an awaited conclusion),
+      test_a_change_turning_advisory_runs_off_refuses,
       test_gate_line_parse_round_trips_awaited_and_reads_old_summaries, and
       test_planned_overlays_its_own_awaited_body (the run that posts the last awaited verdict posts the gate). Existing
       nodes unedited.
   - file: tests/hooks/test_merge_gate.py
     action: Modify
     purpose: >-
-      New node test_merge_gate_requires_the_persona_gate_check_from_the_verdict_app, over a code, a plan and a proof-only
+      New node test_an_agent_merge_turning_advisory_runs_off_is_refused (enabled to disabled, and enabled to a bad value;
+      disabled to enabled and an unrelated edit of the file pass that leg). New node
+      test_merge_gate_requires_the_persona_gate_check_from_the_verdict_app, over a code, a plan and a proof-only
       head whose required checks are green: the App gate absent, in progress, failed, or posted by another app refuses
       and the text names the gate and the wait without raising; a green App gate clears; main naming no App requires
       none. test_gh_rest_merge_is_gated_like_the_mcp_merge: its green head also carries the App's green gate (fixture
@@ -137,7 +145,7 @@ scope:
     action: Modify
     purpose: >-
       New nodes test_persona_pins_pin_the_gate_check_to_the_verdict_app and
-      test_advisory_runs_reads_enabled_disabled_absent_and_bad_rows.
+      test_advisory_runs_reads_enabled_disabled_absent_and_bad_rows (runs_switched_off's pairs included).
   - file: tests/personas/test_gate_audit.py
     action: Modify
     purpose: >-
@@ -161,7 +169,7 @@ acceptance_criteria:
   - tests/personas/test_gate_check.py::test_gate_waits_for_awaited_advisory_personas_before_concluding passes (rec-6457's acceptance, replacing its first-hypothesis node)
   - merge_pr refuses a head whose App persona-verdict-gate is absent, running or failed, on every pull request class
   - An in_session persona's advisory conclusion never makes the gate fail and never appears in its text; only its completion is awaited
-  - With gates.<persona>.advisory_runs disabled the gate does not wait for that persona
+  - With gates.<persona>.advisory_runs disabled on main the gate does not wait for that persona, and an agent merge of a pull request that turns such a row off is refused
   - The new Decision and the two Amended-by lines land word for word from the approved sidecar
   - After merge, no agent merge lands before every routed persona finished on its head, and no finished head is left without a gate
 verification_plan:
@@ -180,6 +188,8 @@ verification_plan:
     action: the hook requirement, the shared reader, the summary round trip and the audit
     command: >-
       bin/venv-python -m pytest "tests/hooks/test_merge_gate.py::test_merge_gate_requires_the_persona_gate_check_from_the_verdict_app"
+      "tests/hooks/test_merge_gate.py::test_an_agent_merge_turning_advisory_runs_off_is_refused"
+      "tests/personas/test_gate_check.py::test_a_change_turning_advisory_runs_off_refuses"
       "tests/personas/test_gate_check.py::test_gate_line_parse_round_trips_awaited_and_reads_old_summaries"
       "tests/personas/test_gate_check.py::test_planned_overlays_its_own_awaited_body"
       "tests/personas/test_gate_audit.py::test_merges_flag_reports_a_merge_before_a_routed_persona_finished"
@@ -193,7 +203,7 @@ verification_plan:
       tests/personas/test_post_verdict_app_token.py
       "tests/checks/contracts/test_validate_project_configuration.py::test_real_contract_passes"
       "tests/checks/contracts/test_validate_ports_contract.py::test_real_contract_passes" -q
-    expected: all pass; the seven new nodes red on origin/main
+    expected: all pass; the nine new nodes red on origin/main
     expected_literals: [" passed"]
     fix_if: an existing merge-gate, route or gate test fails beyond the one tightened assert; fix the code, never loosen the test (Decision 235)
     hermetic: true
@@ -255,6 +265,11 @@ test_obligations:
     verification_step: 2
     test_selector: tests/hooks/test_merge_gate.py::test_merge_gate_requires_the_persona_gate_check_from_the_verdict_app
     red_green_expectation: red before (gate not required), green after
+  - source: .claude/hooks/merge_gate.py
+    behavior: the hook refuses an agent merge of a pull request that turns an advisory_runs row off
+    verification_step: 2
+    test_selector: tests/hooks/test_merge_gate.py::test_an_agent_merge_turning_advisory_runs_off_is_refused
+    red_green_expectation: red before (the change merges), green after
   - source: scripts/session/merge_checks.py
     behavior: persona_pins pins the gate check to the verdict App
     verification_step: 2
@@ -284,10 +299,10 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Approach approved by the operator 2026-12-22 13:05Z on a decision card (wait for advisory runs now, over relying on the code_reviewer flip); picking it was his go-ahead to write this plan. The Decision wording is his to approve through the approved-text run, and the build's final diff needs his word (hook code)."
-  - "Decision-scout r1 FLAGS_FOUND (fp v1:4b15b8fa...): WARN 264 cl.4 ('A row reading in_session adds nothing') answered by the new Decision's cl.1, which amends it. NOTE 271 cl.1 pins only persona-verdict/<persona> names, answered by cl.2, which amends it. SPIRIT 229 cl.4 (dual-run is alarm-not-gate; an advisory outage could wedge agent merges) answered by cl.3: re-run first, advisory_runs disabled is the outage fallback, and the wait's losses are bounded in item_outcomes. Decisions triaged: 258 of 258. Serves: NS.9 4/5."
+  - "Decision-scout r2 FLAGS_FOUND (fa1bab57): CITE 264, 271, 229, 307, 205, 298, 181, 235. WARN 307 cl.4 (relaxing the merge gate needs 235's gate; the draft let an agent merge an advisory_runs change, which ends the wait) -> pivoted: cl.3 now makes that change operator-merged, enforced by the hook and the gate check. NOTE 229 (in a code_reviewer outage the disabling pull request waits on the same lane) -> cl.3 and the refusal text say the operator merges it. r1's 264 cl.4 and 271 cl.1 flags are answered by the amending clauses. Decisions triaged: 258 of 258. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: NS.9 4/5."
   - "Cause (verified 2026-12-22 from the API): merge_gate.py never reads persona-verdict-gate and requires persona checks only for actions-lane personas; code_reviewer reads in_session on main, so #3186 cleared on CI green. The gate itself was right by its rule (no actions-lane persona applied). The only hold was implement.md's instruction-only run hold."
   - "Size of the race (read 2026-12-22 from the pulls and check-runs APIs): among code pull requests merged since the gate landed (2026-12-20T01:21:45Z), ten merged before their code_reviewer App verdict completed (#3115, #3125, #3126, #3127, #3129, #3136, #3180, #3182, #3186, #3197; three of those verdicts failed: #3127, #3129, #3186) and four carry no code_reviewer check at all (#3079, #3128, #3133, #3155), each merged within about a minute of CI green; inferred, the chain's resolve step reads open pull requests only."
-  - "Prototype (scratch worktree of main 5ea1f06b, 2026-12-22, not committed): with the scoped gate_check, route, merge_checks and merge_gate changes every existing gate, route, deadline and required-checks test passes unedited except the fixture data named in scope and the one tightened assert; gate_check.py about 176, merge_checks.py about 187 and route.py about 365 non-blank lines, all under 500."
+  - "Prototype (scratch worktree of main 5ea1f06b, 2026-12-22, not committed): with the scoped gate_check, route, merge_checks and merge_gate changes every existing gate, route, deadline and required-checks test passes unedited except the fixture data named in scope and the one tightened assert; gate_check.py about 176, merge_checks.py about 187 and route.py about 365 non-blank lines, all under 500. The turning-off refusal was added after it and is not prototyped. Patch: /mnt/project-files/merge-pending-review-rec-6457/prototype.patch."
   - "The tightened assert is a validate_weakening_candidates assertion change: the build records it in weakening_dispositions as planned-change citing Decision {{N}} cl.2 (it refuses where it passed; nothing is loosened)."
   - "Blind consult /mnt/project-files/merge-pending-review-rec-6457/advisor-brief/ADVICE.md (2026-12-22): wait in the gate (routing stays in route.py), require the one gate name in the hook, no Actions run-listing reads or timestamps (rec-5909 lag) and no new read inside the hook's 40 s deadline; always on, no lane-status condition; after the code_reviewer flip it moves from awaited to applicable with no code change."
   - "A routed persona always posts a completed App check when its run ends, by reading the chain: a persona with no result, and a pull request author outside the allowlist (Dependabot included), each get a failure check (scripts/personas/post_verdict.py), and a carried decision scout posts one (rescout.py). So the wait ends for every class; #3114's soak delivered a gate on all 3 Dependabot heads."
@@ -302,6 +317,7 @@ context:
   - "Graduated shards kept unchanged (their files gain nodes or fixture data only): merge-gate-persona-check-origin kept, merge-gate-persona-leg kept, merge-gate-trailer-attribution kept, merge-overlap-gate-fails-closed kept, merge-pr-acceptance kept, persona-gate-concludes kept, persona-gate-wiring kept, persona-verdict-main-rescout-units kept, decision-scout-add-route-units kept, merge-checks-persona-functions kept, merge-checks-verdict-app-pin kept, merge-checks-verdicts kept, persona-verdict-scout-carry-units kept, plan-critic-draft-route-units kept, proof-only-diff-routes-no-persona kept."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4b15b8faf9575faa866ddda895345da738028973efa58c8407a94bc8caf1527a"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:307a028e0c09b40466b2263127216840a7172c49f8e0051dc37db327f1f649bd"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
