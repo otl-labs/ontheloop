@@ -17,6 +17,8 @@ import glob
 import os
 import posixpath
 import re
+import shlex
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,6 +61,15 @@ VALUE_OPTIONS = frozenset(
         "--html",
         "-n",
     }
+)
+
+_CO_PREFIX = "vp-collect-only-verbosity"
+_PYTEST_WORD_RE = re.compile(r"pytest|py\.test")
+_CO_REDIRECT_RE = re.compile(r"^(?:1?>>?|&>>?)(.*)$")
+_LONG_VERBOSITY_NAMES = ("--quiet", "--verbose", "--override-ini", "--config-file", "--verbosity")
+_CO_FIX = (
+    "Fix: pass -qq (it keeps the other addopts such as --strict-markers; -q -o addopts= is also accepted) and add "
+    "test -s on each collected id file so an empty collection fails."
 )
 
 _PYTEST_FIX = (
@@ -112,8 +123,12 @@ def _quoted_end(text: str, start: int, quote: str) -> int:
 
 
 def _segments(text: str) -> list[list[tuple[str, bool]]]:
-    """Quote-aware split into segments of (token, was_quoted); &&, ||, ;, |, a bare & and newline separate segments."""
-    segments: list[list[tuple[str, bool]]] = []
+    return [seg for seg, _ in _segments_with_ops(text)]
+
+
+def _segments_with_ops(text: str) -> list[tuple[list[tuple[str, bool]], str]]:
+    """Quote-aware split into (segment of (token, was_quoted), ending operator); &&, ||, ;, |, a bare & and newline split."""
+    segments: list[tuple[list[tuple[str, bool]], str]] = []
     cur: list[tuple[str, bool]] = []
     buf: list[str] = []
     state = {"has": False, "quoted": False}
@@ -124,10 +139,10 @@ def _segments(text: str) -> list[list[tuple[str, bool]]]:
         buf.clear()
         state["has"] = state["quoted"] = False
 
-    def end_segment() -> None:
+    def end_segment(op: str = ";") -> None:
         flush()
         if cur:
-            segments.append(list(cur))
+            segments.append((list(cur), op))
             cur.clear()
 
     i, n = 0, len(text)
@@ -156,17 +171,17 @@ def _segments(text: str) -> list[list[tuple[str, bool]]]:
         elif c in "\n;":
             end_segment()
         elif c == "|":
-            end_segment()
+            end_segment("||" if nxt == "|" else "|")
             i += 1 if nxt == "|" else 0
         elif c == "&":
             if nxt == "&":
-                end_segment()
+                end_segment("&&")
                 i += 1
             elif (buf and buf[-1] == ">") or nxt == ">":
                 buf.append(c)
                 state["has"] = True
             else:
-                end_segment()
+                end_segment("&")
         elif c in "()":
             flush()
             cur.append((c, False))
@@ -398,8 +413,10 @@ def rule_v_pre_pass(plan_files: list[str], root: Path, added: set[str], resolved
     implementing_plan_bookkeeping). The ``vp-hermetic-rule-v`` prefix is load-bearing: ``vp-replay`` suppresses the
     implement leg's PASS line and ``vp-red-before-lint`` is asserted absent by negated-sweep tests.
     """
-    skipped = excluded = 0
+    skipped = excluded = co_excluded = 0
+    addopts = _addopts_verbosity(root)
     advisory: list[str] = []
+    co_advisory: list[str] = []
     for plan_rel in plan_files:
         if plan_rel not in added and plan_rel not in resolved:
             skipped += 1
@@ -414,6 +431,18 @@ def rule_v_pre_pass(plan_files: list[str], root: Path, added: set[str], resolved
             continue
         findings, plan_excluded, warned = _scan_plan(doc, root)
         excluded += plan_excluded
+        co_refused = 0
+        for step in doc.verification_plan:
+            nets, step_excluded = collect_only_scan(step.command, root, addopts)
+            co_excluded += step_excluded
+            co_refused += len(nets)
+            if plan_rel in added:
+                failed.extend(
+                    f"{_CO_PREFIX} {plan_rel}:{step.step}: pytest --collect-only runs at net verbosity {n}; only -1 "
+                    f"prints node ids. {_CO_FIX}"
+                    for n in nets
+                )
+        co_advisory.extend([plan_rel] * (co_refused > 0 and plan_rel not in added))
         if plan_rel in added:
             for step, reason in findings:
                 failed.append(f"{_PREFIX} {plan_rel}:{step}: {reason}")
@@ -427,3 +456,105 @@ def rule_v_pre_pass(plan_files: list[str], root: Path, added: set[str], resolved
         print(f"  EXCLUDED: {excluded} not-plain pytest/ruff segment(s) -- rule (v) lint did not examine them.")
     if advisory:
         print(f"  ADVISORY: {len(advisory)} resolved plan(s) carry a rule (v) step (never refused): {'; '.join(advisory)}")
+    if co_excluded:
+        print(f"  EXCLUDED: {co_excluded} collect-only segment(s) -- {_CO_PREFIX} lint did not examine them")
+    if co_advisory:
+        print(f"  ADVISORY: {len(co_advisory)} resolved plan(s) carry a {_CO_PREFIX} finding: {'; '.join(co_advisory)}")
+
+
+def _is_collect_only(tok: str) -> bool:
+    return tok == "--co" or (len(tok) >= 4 and tok.startswith("--") and "--collect-only".startswith(tok))
+
+
+def _override(tokens: list[str], i: int) -> tuple[str | None, int]:
+    """(addopts override value or None, next index) for an -o / --override-ini option at tokens[i-1]."""
+    tok = tokens[i - 1]
+    if tok in ("-o", "--override-ini"):
+        value, i = (tokens[i] if i < len(tokens) else ""), i + 1
+    else:
+        value = tok.split("=", 1)[1] if tok.startswith("--") else tok[2:]
+    return (value[len("addopts=") :] if value.startswith("addopts=") else None), i
+
+
+def _verbosity(tokens: list[str]) -> tuple[int, str | None] | None:
+    """(net -v/-q count, an addopts override value or None) of pytest flags, None when it cannot be read."""
+    net, override, i = 0, None, 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        name = tok.split("=", 1)[0]
+        letters = tok[1:] if tok.startswith("-") and not tok.startswith("--") else ""
+        if _is_collect_only(tok):
+            continue
+        if tok in ("-o", "--override-ini") or name == "--override-ini" or tok.startswith("-oaddopts="):
+            found, i = _override(tokens, i)
+            override = override if found is None else found
+        elif tok in ("-c", "--config-file", "--verbosity") or name in ("--config-file", "--verbosity"):
+            return None
+        elif tok in ("--quiet", "--verbose"):
+            net += 1 if tok == "--verbose" else -1
+        elif tok.startswith("--"):
+            if name in VALUE_OPTIONS:
+                i += 0 if "=" in tok else 1
+            elif len(name) >= 3 and any(long.startswith(name) for long in _LONG_VERBOSITY_NAMES):
+                return None
+        elif letters and (set(letters) <= {"q"} or set(letters) <= {"v"}):
+            net += len(letters) * (1 if letters[0] == "v" else -1)
+        elif "q" in letters or "v" in letters:
+            return None
+        elif tok in VALUE_OPTIONS:
+            i += 1
+    return net, override
+
+
+def _addopts_verbosity(root: Path) -> int | None:
+    """Net verbosity of pyproject [tool.pytest.ini_options].addopts (read at call time), None when unreadable."""
+    try:
+        data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        addopts = data.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("addopts", [])
+        addopts = shlex.split(addopts) if isinstance(addopts, str) else addopts
+        read = _verbosity(addopts) if isinstance(addopts, list) and all(isinstance(a, str) for a in addopts) else None
+    except (OSError, ValueError):
+        return None
+    return None if read is None else read[0]
+
+
+def _stdout_consumed(toks: list[str], idx: int, op: str) -> bool:
+    if op == "|" or any(a.endswith("$") and b == "(" for a, b in zip(toks[:idx], toks[1 : idx + 1])):
+        return True
+    targets = [(m.group(1) or (toks[i + 1 : i + 2] or [""])[0]) for i, t in enumerate(toks) if (m := _CO_REDIRECT_RE.match(t))]
+    return any(t != "/dev/null" and not t.startswith("&") for t in targets)
+
+
+def _collect_only_segment(seg: list[tuple[str, bool]], op: str, command: str, base: int | None) -> int | str | None:
+    """Net verbosity (int) of a consumed collect-only run, "excluded", or None when the segment is not one."""
+    toks = [tok for tok, _ in seg]
+    if not (_PYTEST_WORD_RE.search(" ".join(toks)) and any(_is_collect_only(w) for t in toks for w in t.split())):
+        return None
+    marker = _find_marker(toks)
+    if marker is None or marker[0] != "pytest" or not any(_is_collect_only(t) for t in toks[marker[1] + 1 :]):
+        return "excluded"
+    idx = marker[1]
+    prefix = [t for t in _strip_redirects(toks[:idx]) if t not in ("(", "$")]
+    if not _prefix_ok(prefix) or "PYTEST_ADDOPTS" in command or base is None:
+        return "excluded"
+    read = _verbosity(toks[idx + 1 :]) if _stdout_consumed(toks, idx, op) else None
+    if read is None:
+        return "excluded" if _stdout_consumed(toks, idx, op) else None
+    try:
+        ovr = _verbosity(shlex.split(read[1])) if read[1] is not None else (base, None)
+    except ValueError:
+        return "excluded"
+    return "excluded" if ovr is None else read[0] + ovr[0]
+
+
+def collect_only_scan(command: str, root: Path, base: int | None | str = "read") -> tuple[list[int], int]:
+    """(net verbosities refused, EXCLUDED count) for one command's pytest --collect-only runs (rec-6282)."""
+    addopts = _addopts_verbosity(root) if base == "read" else base
+    text, unterminated = _cut_heredocs(command or "")
+    try:
+        pairs = _segments_with_ops(text)
+    except ValueError:
+        return [], int(bool(_PYTEST_WORD_RE.search(text)) and any(_is_collect_only(w) for w in text.split()))
+    outcomes = [_collect_only_segment(seg, op, text, addopts) for seg, op in pairs]  # type: ignore[arg-type]
+    return [o for o in outcomes if isinstance(o, int) and o != -1], int(unterminated) + outcomes.count("excluded")

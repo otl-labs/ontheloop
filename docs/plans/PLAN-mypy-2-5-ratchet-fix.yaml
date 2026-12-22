@@ -1,0 +1,177 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: mypy-2-5-ratchet-fix
+intent: >-
+  Turn main's full tier green again after Dependabot PR #3164 bumped mypy 2.4.1 to 2.5.0: annotate the four
+  scripts/telemetry_verify sites whose inferred types changed under 2.5.0 so the mypy error-count ratchet (Decision 161)
+  measures 0 on them again, and ratchet the three baseline entries 2.5.0 lowered down to their new counts.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-mypy-2-5-ratchet-fix.yaml
+implementation_declared: true
+phase: >-
+  ci_rca (rec-6426, Critical, ws-agents-in-github; main-validate red on 4b2ca081, CI run 50858604842, and Main Canary
+  run 50775010415). Names no tier_item, so the Tier Item Freshness Gate is skipped. No exit criterion closed. Type
+  annotations and a baseline decrease only, no Lambda-packaged file, no deploy: V2.
+cites: [dec:161, dec:186, dec:226, dec:254]
+scope:
+  - file: scripts/telemetry_verify/dedupe.py
+    action: Modify
+    purpose: >-
+      compute_generations (line 51 at main db3cb22e): bind row["parser_version"] to a local annotated int, then
+      max(generations.get(key, version), version). Same value, same comparison; mypy 2.5.0 types the dict.get with an
+      Any default as int | Any | None, which the annotated local removes.
+  - file: scripts/telemetry_verify/derive.py
+    action: Modify
+    purpose: >-
+      The owner map loop (line 85): bind row["session_id"] to a local annotated str, then
+      min(owner.get(key, session_id), session_id). Same value and comparison.
+  - file: scripts/telemetry_verify/orphans.py
+    action: Modify
+    purpose: >-
+      The last-activity loop (line 54): bind row["event_timestamp"] to a local annotated datetime, then
+      max(last.get(key, stamp), stamp). Same value and comparison.
+  - file: scripts/telemetry_verify/derive_usage.py
+    action: Modify
+    purpose: >-
+      The two unannotated out lists (lines 203 and 326) become out: list[tuple[Any, ...]] = [], as line 145 already
+      is, so entry[-1] in the trees.finish comprehensions is typed Any rather than the join 2.5.0 infers. No other line
+      changes.
+  - file: config/mypy_baseline.yaml
+    action: Modify
+    purpose: >-
+      Written only by bin/venv-python -m scripts.checks.typing.mypy_baseline --update after the four fixes: lowers
+      scripts/session/preflight.py 4 to 1 and src/lambdas/ducklake_reader/handler.py 2 to 1, and drops
+      scripts/checks/ops_governance/validate_recommendations_schema.py (now 0). Decreases only, so
+      validate_mypy_baseline_edits needs no marker (Decision 161). The build records the counts --update writes; any
+      other change to the file is an amendment.
+bundled_recommendations: [rec-6426, rec-6451, rec-6441]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - mypy 2.5.0 reports no issue in the four telemetry_verify files (rec-6426, rec-6451 and rec-6441 acceptance).
+  - The whole-tree mypy ratchet run outside scripts.validate reports no violation and no ratchet-down advisory.
+  - The telemetry_verify test suite passes unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: mypy 2.5.0 on the four files (red before, 8 errors at main db3cb22e).
+    command: bin/venv-python -m mypy --follow-imports=silent scripts/telemetry_verify/dedupe.py scripts/telemetry_verify/derive.py scripts/telemetry_verify/derive_usage.py scripts/telemetry_verify/orphans.py
+    expected: exit 0, one success line for the four source files
+    fix_if: an error remains (fix the annotation per its scope row, never add a type ignore or a baseline entry)
+    hermetic: true
+    expected_literals: ["Success: no issues found in 4 source files"]
+    graduation: waive
+    graduation_waiver_reason: validate_mypy_ratchet already holds these four files at the implicit baseline 0 on every full tier; a shard would duplicate it.
+  - step: 2
+    phase: pre-deploy
+    action: Whole-tree ratchet after mypy_baseline --update (red before, RATCHET_FAILED 1 with four violations and three advisories).
+    command: |-
+      bin/venv-python -c "
+      from scripts.checks.typing.mypy_baseline import validate_mypy_ratchet
+      failed = []
+      validate_mypy_ratchet(failed)
+      print('RATCHET_FAILED', len(failed))
+      " | grep -E 'RATCHET_FAILED|exceeds baseline|ratchet down'
+    expected: exactly one line, RATCHET_FAILED 0 (no violation line, no advisory line)
+    fix_if: >-
+      a violation names a scope file (fix its annotation); a violation or advisory naming any other file is an
+      amendment, never a baseline raise
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The same function runs as validate_mypy_ratchet on every full tier; this is that check invoked alone.
+  - step: 3
+    phase: pre-deploy
+    action: telemetry_verify suite, unchanged (the annotations change no value).
+    command: bin/venv-python -m pytest tests/telemetry_verify -q
+    expected: exit 0, no failures
+    fix_if: a node fails (the change altered behaviour; restore the original expression's value, never edit the test)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Re-run of a standing suite already run by every full tier; adds no new guard.
+  - step: 4
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR; adds no new guard.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the commit and rebase, before push (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0, validate_mypy_ratchet among the passing checks, and the validation result attests the current HEAD's tree
+    fix_if: any failure -- fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the regression.
+test_obligations:
+  - source: scripts/telemetry_verify/dedupe.py
+    behavior: compute_generations type-checks clean under mypy 2.5.0 (unchanged runtime results are step 3's evidence)
+    verification_step: 1
+    command: bin/venv-python -m mypy --follow-imports=silent scripts/telemetry_verify/dedupe.py scripts/telemetry_verify/derive.py scripts/telemetry_verify/derive_usage.py scripts/telemetry_verify/orphans.py
+    red_green_expectation: red before (2 errors at line 51), green after
+  - source: scripts/telemetry_verify/derive.py
+    behavior: the owner map loop type-checks clean under mypy 2.5.0 (unchanged runtime results are step 3's evidence)
+    verification_step: 1
+    command: bin/venv-python -m mypy --follow-imports=silent scripts/telemetry_verify/dedupe.py scripts/telemetry_verify/derive.py scripts/telemetry_verify/derive_usage.py scripts/telemetry_verify/orphans.py
+    red_green_expectation: red before (2 errors at line 85), green after
+  - source: scripts/telemetry_verify/orphans.py
+    behavior: the last-activity loop type-checks clean under mypy 2.5.0 (unchanged runtime results are step 3's evidence)
+    verification_step: 1
+    command: bin/venv-python -m mypy --follow-imports=silent scripts/telemetry_verify/dedupe.py scripts/telemetry_verify/derive.py scripts/telemetry_verify/derive_usage.py scripts/telemetry_verify/orphans.py
+    red_green_expectation: red before (2 errors at line 54), green after
+  - source: scripts/telemetry_verify/derive_usage.py
+    behavior: both trees.finish comprehensions type-check clean under mypy 2.5.0 (unchanged runtime results are step 3's evidence)
+    verification_step: 1
+    command: bin/venv-python -m mypy --follow-imports=silent scripts/telemetry_verify/dedupe.py scripts/telemetry_verify/derive.py scripts/telemetry_verify/derive_usage.py scripts/telemetry_verify/orphans.py
+    red_green_expectation: red before (errors at lines 224 and 344), green after
+  - source: config/mypy_baseline.yaml
+    behavior: the ratchet passes with no advisory after --update lowers the three over-baselined entries
+    verification_step: 2
+    command: validate_mypy_ratchet(failed)
+    red_green_expectation: red before (RATCHET_FAILED 1, four violations and three ratchet-down advisories), green after (RATCHET_FAILED 0 alone)
+constraints:
+  - Decision 161 - the baseline only goes down; no entry is raised or added, and no type ignore is added to reach 0.
+  - The annotations change no runtime value; tests/telemetry_verify is not edited.
+  - mypy stays at 2.5.0 (pinning back would only be reopened by Dependabot).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout: FLAGS_FOUND (round 1). CITE: 161, 186, 226, 254. RELATED: 165, 235, 163, 201, 72, 55, 247, 299. Serves NS.9 2/5; engaged NS.8, NS.9. Decisions triaged: 257 of 257. Roadmap items intersected: 0; CONFLICT: 0; RELATED: 0."
+  - "Scout NOTE contradict:186, disposition folded: rec-6426 and rec-6451 are escape-classified (escape_mode tier_misplaced, escape_class no-edge), and this fix modifies no check, test, shard or fixture, so no closure artifact binds. The trailer close is refused and leaves them open (ci-rca-lifecycle.yaml closure_obligation.refusal_contract); the build closes them after merge with waiver no_premerge_gate_by_design (the ratchet is full tier by design, Decision 161; rec-6453 owns the --pre escape). rec-6441 carries no escape class and closes on the trailer."
+  - "Cause (checked 2026-12-21): mypy 2.4.1 (scratch venv, --python-executable .venv/bin/python) reports 0 errors in the four files at main; 2.5.0 reports 8. Dependabot #3164 (75b6a424) ran --pre only, and validate_mypy_ratchet is full tier only (scripts/checks/typing/_manifest.py); the escape is rec-6453, out of scope."
+  - "A container ratchet run at main db3cb22e matches CI exactly (RATCHET_FAILED 1, same four violations and three advisories), so rec-6441's environmental premise is false; it closes here."
+  - "Bundled rec acceptance: all three recs now carry step 1's command piped to grep -c 'Success: no issues found in 4 source files' (decidable; exit 1 at main db3cb22e), rewritten at planning time and read back with recs_by_ids. Old forms: rec-6451 mypy_baseline with no mode (always exit 2), rec-6441 counted the two baselined src/ errors with an absolute cache path, rec-6426 undecidable."
+  - "Trial at planning (reverted): the four scope edits give step 1 exit 0 under 2.5.0."
+  - "Unbuilt plan sharing a file: PLAN-ratchet-rule-once (config/mypy_baseline.yaml); whichever builds second rebases and re-runs --update."
+  - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-21 ~19:1xZ): rec-6426 and rec-6451 repairs_this_red; rec-6261 and rec-6432 overlap only on transitive test residue (no shared scope file), rec-6423 and rec-6424 track_a_in_slo with shared []. Deferral rationale: this plan repairs the full-tier red every other build waits on; past the SLO an alarm replaces the block on new plans and the overlap test stands (Decision 254 cl.6, amending Decision 226 cl.3-4); the build re-runs red_overlap at its start."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f423b487dc4acc94f17e3397d5a9c46f00e1df0bea1987381d007d2ac218f16f"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157044139501
+    findings:
+      - {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: judgement, anchor: "test_obligations[0].behavior", subject: "the four behaviours claim the type-check only; unchanged runtime results are step 3's evidence", disposition: applied-wording}
+      - {id: "5d:verification_plan[1].action", severity: nit, origin: judgement, anchor: "verification_plan[1].action", subject: "build reproduces the 8-errors-at-main and exit-0-after counts with step 1 and records the --update entry diff in its report", disposition: build-note}
+      - {id: "10:verification_plan[2].action", severity: nit, origin: judgement, anchor: "verification_plan[2].action", subject: "at build start, git diff db3cb22e..HEAD over config/mypy_baseline.yaml, the three advisory files and scripts/telemetry_verify/ is empty, else re-measure and amend per fix_if", disposition: build-note}
+      - {id: "5c:execution_steps[4]", severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "post-merge close reads recs under AWS_PROFILE=agent_platform (fetch_recs_by_ids); the waiver pair alone satisfies the closure gate", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Annotate the sites in scope rows 1-4 exactly as described; no other edit to those files.
+  - Run bin/venv-python -m scripts.checks.typing.mypy_baseline --update and record the entries it changed (scope row 5).
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Commit with the squash trailer Resolves: rec-6426, rec-6451, rec-6441.'
+  - 'After merge, read rec-6426 and rec-6451 with recs_by_ids; for each still open, close it with bin/venv-python -m scripts.ops_data_portal --update-rec <id> --status closed --closure-waiver-category no_premerge_gate_by_design --closure-waiver-reason "<the merge SHA, step 1 green on it, validate_mypy_ratchet is full tier only by Decision 161, rec-6453 owns the --pre escape>" plus whatever close basis the refusal''s manual_route line prints, then read each back. A refusal is reported, never worked around.'
+  - 'Report: what was implemented, the baseline entries --update changed, verification results, and the closure read-backs.'

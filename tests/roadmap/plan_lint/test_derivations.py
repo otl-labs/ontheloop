@@ -274,6 +274,12 @@ class TestCoverageHome:
         lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER + "::TestX::test_y"))
         assert len(lines) == 1 and _OTHER in lines[0]
 
+    def test_created_mirror_test_is_the_home_when_the_flat_home_is_absent(self, tmp_path: Path) -> None:
+        source, mirror = "src/lambdas/zz_fixture/search.py", "tests/lambdas/zz_fixture/test_search.py"
+        fx.write(tmp_path, source, "X = 1\n")
+        plan = fx.coverage_plan(source, mirror + "::test_x", (mirror, "Create", "p"), action="Create")
+        assert _coverage(tmp_path, plan) == []
+
     def test_home_in_scope_discharges(self, tmp_path: Path) -> None:
         _coverage_repo(tmp_path)
         assert _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER, (_HOME, "Modify", "p"))) == []
