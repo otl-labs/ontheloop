@@ -37,9 +37,26 @@ def _secret(kind: str) -> str:
         "unique_role": ("AR" + "OA", "ABCDEFGHIJKLMNOPQ"),
         "unique_user": ("AI" + "DA", "RSTUVWXYZ23456789"),
         "unique_user2": ("AN" + "PA", "ZYXWVUTSRQPONMLKJ"),
+        "key_body": ("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" + "AgEAAoIBAQC7", "VJTUt9Us8cKjMzEfYyjiWA4R4ExampleOnly0000"),  # pragma: allowlist secret
+        "jwt": ("ey" + "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJleGFtcGxlIn0.c2lnbmF0dXJlLTEyMzQ1Njc4"),
+        "provider_key": ("sk-" + "proj-", _FILLER[:30]),
+        "provider_key_plain": ("sk-", _FILLER),
+        "neon": ("np" + "g_", "AbCdEf123456"),  # pragma: allowlist secret
+        "npm": ("np" + "m_", _FILLER),
+        "pypi": ("pypi-" + "AgE", _FILLER),
+        "slack": ("xo" + "xb-", "1234567890-abcdefghij"),
+        "google": ("AI" + "za", _FILLER[:35]),
+        "basic": ("dXNlcjpw", "YXNzd29yZDE="),
+        "basic_long": ("QWxhZGRpbjpvcGVuIHNlc2Ft", "ZUFuZEFMb25nZXJWYWx1ZQ=="),
+        "api_key": ("9f8e7d6c5b4a", "39281706abcdef"),  # pragma: allowlist secret
+        "client_secret": ("Zx8~".replace("~", "Q"), "v1kLm9pQr2sTu5wXy7z"),
     }
     head, tail = parts[kind]
     return head + tail
+
+
+def _pem_line(word: str) -> str:
+    return "-----" + word + " RSA PRIVATE" + " KEY-----"
 
 
 def _acct(variant: int) -> str:
@@ -77,6 +94,12 @@ def positives() -> tuple[Case, ...]:
     scheme_pg = "post" + "gres://"
     scheme_https = "https" + "://"
     sig = "0123456789abcdef" * 4
+    slash_pw, spaced_pw = "s3cr3t/" + "pa55", "correct horse " + "battery9"
+    begin, end = _pem_line("BEGIN"), _pem_line("END")
+    body, jwt = _secret("key_body"), _secret("jwt")
+    prov, prov2 = _secret("provider_key"), _secret("provider_key_plain")
+    basic, basic_long = _secret("basic"), _secret("basic_long")
+    api_key, client_secret = _secret("api_key"), _secret("client_secret")
     return _check(
         (
             _case("aws_access_key_id_bare", "AWS_ACCESS_KEY_ID", f"key id {akid} was rotated", akid),
@@ -99,6 +122,29 @@ def positives() -> tuple[Case, ...]:
             _case("password_assignment_quoted", "PASSWORD_ASSIGNMENT", f'PASSWORD = "{pw}" dbname=x', pw),
             _case("x_amz_param_signature", "X_AMZ_PARAM", f"?X-Amz-Signature={sig}&X-Amz-Expires=60", sig),
             _case("x_amz_param_credential", "X_AMZ_PARAM", f"x-amz-security-token = '{dsn_pw}'", dsn_pw),
+            _case(
+                "url_credential_slash_password", "URL_CREDENTIAL", f"{scheme_pg}app:{slash_pw}@db.internal/orders", slash_pw
+            ),
+            _case("password_assignment_flag", "PASSWORD_ASSIGNMENT", f"cli login --password {pw} --user app", pw),
+            _case("password_assignment_escaped", "PASSWORD_ASSIGNMENT", f'run password=\\"{spaced_pw}\\" now', spaced_pw),
+            _case("private_key_block_whole", "PRIVATE_KEY_BLOCK", f"{begin}\n{body}\n{end}\n", body),
+            _case("private_key_block_cut_off", "PRIVATE_KEY_BLOCK", f"{begin}\n{body}\n{body[:24]}", body),
+            _case("json_web_token_bare", "JSON_WEB_TOKEN", f"session {jwt} expired", jwt),
+            _case("json_web_token_cookie", "JSON_WEB_TOKEN", f"Cookie: id={jwt}; Path=/", jwt),
+            _case("provider_api_key_project", "PROVIDER_API_KEY", f"key {prov} in use", prov),
+            _case("provider_api_key_env", "PROVIDER_API_KEY", f"LLM_KEY={prov2}\n", prov2),
+            *(
+                _case(f"vendor_token_{kind}", "VENDOR_TOKEN", f"auth with {_secret(kind)} now", _secret(kind))
+                for kind in ("neon", "npm", "pypi", "slack", "google")
+            ),
+            _case("basic_credential_header", "BASIC_CREDENTIAL", f"Authorization: Basic {basic}", basic),
+            _case("basic_credential_long", "BASIC_CREDENTIAL", f"curl -H 'Authorization: Basic {basic_long}'", basic_long),
+            _case("keyed_password_json", "KEYED_PASSWORD", f'{{"password": "{pw}"}}', pw),
+            _case("keyed_password_single", "KEYED_PASSWORD", f"cfg = {{'pwd': '{spaced_pw}'}}", spaced_pw),
+            _case("password_field_yaml", "PASSWORD_FIELD", f"password: {pw}\n", pw),
+            _case("password_field_suffix", "PASSWORD_FIELD", f"db_pass = {dsn_pw}", dsn_pw),
+            _case("keyed_secret_env", "KEYED_SECRET", f"API_KEY={api_key}", api_key),
+            _case("keyed_secret_json", "KEYED_SECRET", f'{{"client_secret": "{client_secret}"}}', client_secret),
             _case("unique_id_role", "UNIQUE_ID", f'{{"RoleId": "{role}"}}', role),
             _case("unique_id_user", "UNIQUE_ID", f"principal {user} and {user2}", user),
             _case("account_id_arn_quoted", "ACCOUNT_ID", f'"arn:aws:iam::{a0}:role/svc-role"', a0),
@@ -148,6 +194,14 @@ def negatives() -> tuple[Case, ...]:
             _case("neg_url_no_credentials", None, "see https" + "://example.com/path?q=1", None),
             _case("neg_password_prose", None, "password reset required", None),
             _case("neg_plain_email", None, "contact user@example.com", None),
+            _case("neg_kebab_sk_name", None, "the sk-" + "very-long-kebab-case-module-name package", None),
+            _case("neg_basic_prose", None, "Basic understanding of the configuration", None),
+            _case("neg_first_pass", None, "first_pass = true", None),
+            _case("neg_nopasswd", None, "ALL=(ALL) NOPASSWD: /usr/bin/systemctl", None),
+            _case("neg_api_key_dotted_name", None, "api_key = settings.provider.api_key_name", None),
+            _case("neg_api_key_expression", None, "api_key=os.environ.get(name)", None),
+            _case("neg_port_path_at", None, "see https" + "://example.com:8443/users/@someone", None),
+            _case("neg_pem_marker_prose", None, _pem_line("BEGIN") + "\nis the line such a file starts with.", None),
         )
     )
 

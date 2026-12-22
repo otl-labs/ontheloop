@@ -65,6 +65,7 @@ CASES = (
     "large_tool_result_over_64k.json",
     "observed_real_shapes.json",
     "secrets.json",
+    "secrets_added_classes.json",
     "hooks_before_first_record.json",
     "mcp_overflow_saved_output.json",
     "full_output_omitted_over_cap.json",

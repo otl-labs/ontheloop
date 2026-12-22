@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from scripts.checks.misc import sensitive_value_corpus as corpus
 from src.turn_capture.scrub import CLASS_ORDER, scrub_text
 from tests.fixtures.turn_capture_corpus import build_secret
 
@@ -100,3 +101,14 @@ def test_never_raises_on_any_str() -> None:
 @pytest.mark.parametrize("cls", CLASS_ORDER)
 def test_class_order_is_closed(cls: str) -> None:
     assert cls.isupper()
+
+
+def test_added_secret_classes_are_redacted() -> None:
+    added = set(CLASS_ORDER[6:])
+    cases = {case.class_id: case for case in corpus.positives() if case.class_id in added}
+    assert set(cases) == added and len(added) == 11
+    for class_id, case in cases.items():
+        result = scrub_text(case.text)
+        assert case.planted_value not in result.text, class_id
+        assert f"[REDACTED:{class_id}]" in result.text, class_id
+        assert result.counts.get(class_id, 0) >= 1, class_id
