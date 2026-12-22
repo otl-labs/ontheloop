@@ -15,13 +15,10 @@ mutually-exclusive classes:
              gates on this class via a REVIEW_STARVED marker and does not write red for it
              (Decision 55 anti-masking).
 
-rec-2658 root cause: scripts/ci/claude_p_retry.sh redirects both stdout and stderr into the same
-output file (`claude -p "$@" > "$OUTPUT_FILE" 2>&1`). A max-turns/no-verdict run -- precisely the
-STARVED class this module exists to detect -- is exactly when CLI/npm diagnostic lines are most
-likely to surround the JSON result object. classify() therefore never assumes the file is clean
-JSON: it locates the LAST well-formed top-level JSON object in the text (tolerating leading,
-trailing, or interleaved non-JSON noise) before inspecting it, and falls back to a raw-text token
-scan only when no such object exists at all.
+scripts/ci/claude_p_retry.sh writes only claude's stdout into the output file and keeps stderr in <output_file>.stderr
+(rec-5492). Before that it merged the two streams (rec-2658), so a max-turns run could bury the JSON result object in
+CLI/npm diagnostics. classify() stays tolerant of that shape: it locates the LAST well-formed top-level JSON object in the
+text before inspecting it, and falls back to a raw-text token scan only when no such object exists at all.
 
 classify() is a pure function of its input string -- no I/O, no side effects -- so the
 PROCEED/REVISE/STARVED partition is unit-provable (tests/test_review_verdict.py).
@@ -127,32 +124,67 @@ def classify(raw_output: str) -> str:
     return STARVED
 
 
-_REASON_CAP = 500
+_REASON_CAP = 8000
+_RAW_OUTPUT_CAP = 500
+_NO_REASON = "(no reason given)"
+_TOKEN_TAIL = re.compile(r"\A:?(?:\*\*|__)?[ :\-]*")
+_HTML_OPEN = re.compile(r"<(?=[A-Za-z/!?])")
 
 
-def revise_reason(raw_output: str) -> str:
-    """One redacted, newline-free line holding the reviewer's text after the REVISE token."""
+def _reason_text(raw_output: str) -> tuple[str, int]:
+    """The reviewer's text after the REVISE token in `claude -p` output, and its cap (raw CLI output keeps the old one)."""
     envelope = _last_result_envelope(raw_output)
-    source = raw_output
+    source, cap = raw_output, _RAW_OUTPUT_CAP
     if envelope is not None:
         result_field = envelope.get("result")
-        source = result_field if isinstance(result_field, str) else ""
+        source, cap = result_field if isinstance(result_field, str) else "", _REASON_CAP
     match = _REVISE_PATTERN.search(source)
-    text = source[match.end() :] if match else ""
-    text = re.sub(r"\s+", " ", text)
-    text = "".join(ch for ch in text if ch.isprintable())
-    text = text.lstrip(" :-").strip()
-    if not text:
-        return "(no reason given)"
+    return (source[match.end() :] if match else ""), cap
+
+
+def _publishable(reason: str, cap: int) -> tuple[str, str]:
+    """Plain reason text made safe to publish (redacted, printable, line breaks kept) and the note naming any cut."""
     repo_root = str(Path(__file__).resolve().parents[2])
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
     from scripts.terraform_apply_guard import _redact
 
-    text = _redact(text).lstrip(" :-")
-    if len(text) > _REASON_CAP:
-        text = text[: _REASON_CAP - 3] + "..."
-    return text or "(no reason given)"
+    lines = ("".join(ch for ch in line.expandtabs(4) if ch.isprintable()).rstrip() for line in reason.splitlines())
+    text = re.sub(r"\n{3,}", "\n\n", _redact("\n".join(lines)))
+    text = _TOKEN_TAIL.sub("", text).strip("\n")
+    # The runner parses the legacy ##[command] form anywhere in a log line, not only at its start.
+    text = text.replace("##[", "## [")
+    if not text.strip():
+        return _NO_REASON, ""
+    if len(text) <= cap:
+        return text, ""
+    return text[:cap].rstrip(), f"[TRUNCATED: first {cap} of {len(text)} characters shown]"
+
+
+def reason_line(reason: str, cap: int = _REASON_CAP) -> str:
+    """Plain reason text as one publishable line, for a job log."""
+    return re.sub(r"\s+", " ", " ".join(_publishable(reason, cap))).strip().lstrip(" :-")
+
+
+def reason_block(reason: str, cap: int = _REASON_CAP) -> str:
+    """Plain reason text as a Markdown block quote, for a run page.
+
+    The quote ends any fence or list the text leaves open, and raw HTML is shown as text, so the reason can neither
+    hide part of itself nor swallow what follows it.
+    """
+    text, note = _publishable(reason, cap)
+    quoted = "\n".join(f"> {line}".rstrip() for line in _HTML_OPEN.sub("< ", text).split("\n"))
+    return f"{quoted}\n\n{note}" if note else quoted
+
+
+def revise_reason(raw_output: str) -> str:
+    """The REVISE reason in `claude -p` output on one line, for the job log."""
+    return reason_line(*_reason_text(raw_output))
+
+
+def revise_reason_block(raw_output: str) -> str:
+    """The REVISE reason in `claude -p` output as a Markdown block quote, for the run page."""
+    return reason_block(*_reason_text(raw_output))
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -168,13 +200,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     convergence record for what is an I/O problem, not a plan rejection).
     """
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) == 2 and args[0] == "--reason":
+    if len(args) == 2 and args[0] in ("--reason", "--reason-block"):
         try:
             raw_text = Path(args[1]).read_text(encoding="utf-8", errors="replace")
         except OSError:
             print("(transcript unreadable)")
             return 0
-        print(revise_reason(raw_text))
+        print(revise_reason(raw_text) if args[0] == "--reason" else revise_reason_block(raw_text))
         return 0
     if len(args) != 1:
         print("usage: review_verdict.py <claude-output-file>", file=sys.stderr)
