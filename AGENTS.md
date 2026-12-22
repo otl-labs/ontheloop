@@ -17,6 +17,8 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
   202); every cloud resource is declared in IaC and CI-applied (Decision 283) -- the
   only out-of-band acts are secret values (Decision 237) and the operator admin tier (`deploy-paths.yaml`
   `admin_out_of_band`). A console-created resource is drift to import or file a rec for, never a planning input.
+- **GitHub settings:** change by `terraform/github` PR, as for AWS; ask the operator for a hand edit only for a
+  `by_hand` row of `config/change_surface/github/settings_coverage.yaml`, naming it (add a missing row by PR).
 - **Claims cite evidence:** a status saying something was filed, deployed, sent, approved, merged or verified names
   its read-back (returned rec id, run id, message id, merge SHA, fresh-session result); otherwise it says started or
   expected. A cause not verified this session is labelled inferred. A manual step asked of the operator ends with
@@ -58,10 +60,6 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
 
 ## Branching - never edit or commit on `main`
 **Hard rule: on `main`, never `Edit`/`Write`/`MultiEdit`/`NotebookEdit` a file inside the repo, or run `git commit` / `git push`.** On CC-web you are already on the harness-assigned session branch (`git branch --show-current`); agents never create their own. The PreToolUse hook `.claude/hooks/never_on_main.py` enforces this; writes outside the repo (memory, scratchpad) and read-only commands pass.
-
-## Temporary Operational Constraints
-- **Lambda deployment -- per-Lambda gating (Decision 79):** only `status: active` artifacts need
-  build + deploy + smoke-test (V3); see the planning skill's Lambda Deployment assessment.
 
 ## Memory policy - AGENTS.md is canonical persistence
 AGENTS.md is canonical: durable knowledge lives in git-tracked AGENTS.md, the per-directory CLAUDE.md files and

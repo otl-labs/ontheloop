@@ -20,7 +20,9 @@ from scripts.roadmap.plan_lint._rows import load_rows
 _CONTRACT_REL = contract_rel("plan-obligations.yaml")
 _ACCEPTANCE_MODULE = "scripts.roadmap.plan_lint.acceptance"
 _ACCEPTANCE_TIMEOUT_S = 60
-_DATA_ONLY_ROWS = frozenset({"size_headroom", "registry_shard_disposition", "class_d_amendment_entry", "frozen_companions"})
+_DATA_ONLY_ROWS = frozenset(
+    {"size_headroom", "registry_shard_disposition", "premerge_walk_shard", "class_d_amendment_entry", "frozen_companions"}
+)
 
 
 @dataclass
@@ -66,6 +68,7 @@ _DISPATCH: dict[str, Callable[[Ctx], list[str]]] = {
     "accounting_baseline_strike": companions.accounting_baseline_strike,
     "class_d_amendment_entry": companions.class_d_amendment_entry,
     "registry_shard_disposition": companions.registry_shard_disposition,
+    "premerge_walk_shard": companions.premerge_walk_shard,
     "coverage_home_missing": companions.coverage_home_missing,
     "coverage_home_unscoped": companions.coverage_home_unscoped,
     "size_headroom": headroom.size_headroom,
