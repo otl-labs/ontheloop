@@ -131,7 +131,7 @@ are expected. E-numbers refer to Section 10.
   being idle. Decision 253 moves it to RDS PostgreSQL; that is decided, owned (rec-4223) and not built. Take an always-on Neon
   as today's baseline and RDS as the known future: every finding and inventory row says in `after_rds_move` whether it still
   holds then.
-- `packages/ontheloop-rs/` is a reserved package name with no platform code. The repository has no Rust build.
+- `packages/ontheloop-rs/` is a reserved package name with none of this system's code. The repository has no Rust build.
 - "Tier" names roadmap items (`T2.52`) and test tiers. Neither is a maturity level (Section 15).
 
 ## 4. SCOPE
