@@ -1,0 +1,192 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "pr-role-artifact-grants"
+intent: >-
+  The pull request CI role (agent-platform-github-ci-pr) gains the two S3 grants the pull request DuckLake artifact build
+  needs, a read of the build inputs and a write of that build's own object names, so the next step (rec-6599) can move the
+  build job off the planner role and Decision 238's principle can be finished (rec-4640).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-pr-role-artifact-grants.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6598,
+  the first of rec-4640's four ordered children. Closes no roadmap criterion.
+cites: [dec:143, dec:235, dec:238, dec:265, dec:277, dec:283]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: >-
+      data.aws_iam_policy_document.github_ci_pr gains two Allow statements after S3ReadProviderMirror.
+      DucklakeBuildInputsRead: s3:GetObject on ducklake-pgclient/* and ducklake-extensions/* of the data-lake bucket.
+      DucklakeLambdaPackagesWrite: s3:PutObject on exactly lambda-packages/ducklake-*.zip, lambda-packages/*/ducklake-*.zip
+      and lambda-packages/*/inputs.json (the names the upload-only build writes). The five comments that call the role
+      read-only or say it has no writes (the file header, the PR role section header, the trust comment, the convergence
+      statement's first line) are restated to its reads plus this one upload. The role's name, description argument,
+      permissions_boundary and assume_role_policy values stay byte-identical (a description or trust edit leaves the
+      in-budget auto-apply class).
+  - file: docs/contracts/terraform-personal-cd.yaml
+    action: Modify
+    purpose: >-
+      capability_split lists the two grants for github_ci_pr, says the job moves to the role with rec-6599, and drops
+      "read-only policy" for "the narrow policy"; durable_record says "the PR role" instead of "the read-only PR role"; one
+      terse amendment_log row (correction). The planner clauses stay (rec-6599 and rec-6600 own them).
+  - file: tests/checks/iam_tf/test_ci_pr_artifact_grants.py
+    action: Create
+    purpose: >-
+      The role's S3 object grants, resolved from the HCL with the iam_tf parsers: only GetObject under the four read
+      prefixes and PutObject under lambda-packages/; the write patterns cover every key upload_to_s3 builds for every
+      DuckLake zip (names read from scripts.build_lambda_config, keys captured from the real function) plus inputs.json, and
+      cover neither data-pipeline.zip nor superseded-by.json; the read patterns cover both input prefixes. Red cases for a
+      bucket-wide, convergence, delete, s3:* and tfstate grant, and an unparsed resource raises.
+bundled_recommendations: [rec-6598]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283). Expected trusted plan on the build PR: 0 to import, 0 to
+    add, 1 to change (aws_iam_role_policy.github_ci_pr, update), 0 to destroy; predicted guard verdict PASS, since an inline
+    policy update on a boundary-carrying agent-platform-* role is in budget (Decision 277 cl.3). The merge applies it after the
+    plan review; a REVISE there waits in tf-gated-apply for the operator (Decision 265 cl.1).
+  - >-
+    No bootstrap edit: the permissions boundary already allows these object actions (the planner role carries the same
+    boundary and does this upload today) and still denies the role state, saved plans and review transcripts.
+  - No Lambda-packaged file is in scope, so no code deploy.
+acceptance_criteria:
+  - The live inline policy of agent-platform-github-ci-pr holds DucklakeBuildInputsRead and DucklakeLambdaPackagesWrite with exactly the planned actions and resources.
+  - Every object key the upload-only DuckLake build writes is granted; no delete, no other write and no state read is.
+  - The apply changes one resource, the role's inline policy; its description, trust and boundary are unchanged.
+  - rec-6598's acceptance node passes on main at the implementation merge.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the other grant nodes (red on origin/main, green on HEAD).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_pr_role_writes_only_the_lambda_packages_prefix
+      tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_pr_role_may_write_every_key_the_artifact_build_writes
+      tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_pr_role_may_not_write_keys_the_artifact_build_never_writes
+      tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_pr_role_reads_the_vendored_build_inputs
+      tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_a_wider_grant_is_red
+      tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_an_unparsed_resource_raises -q
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: A failure - fix the HCL, never the assertion; a red case that stays green means the predicate is too loose.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: pr-role-artifact-grants
+  - step: 2
+    phase: pre-deploy
+    action: Run the whole iam_tf suite (convergence isolation, invoke-implies-resolve, telemetry pins and plan-time refs read the same document).
+    command: bin/venv-python -m pytest tests/checks/iam_tf/ -q
+    expected: All pass.
+    fix_if: A failure in a neighbouring test - fix inside scope; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-suite run of the touched area; the fast tier selects these tests when terraform/personal changes.
+  - step: 3
+    phase: pre-deploy
+    action: Provider-free Terraform checks on the touched file (Decision 119) and the trusted-plan HCL screen.
+    command: >-
+      terraform fmt -check terraform/personal/oidc_ci_roles.tf &&
+      bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
+    expected: Both exit 0; the screen prints PASS.
+    fix_if: A format or screen finding - fix the HCL, never the screen.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier and the terraform-validate check run these on every PR touching terraform/personal.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Read the build PR's trusted plan comment for the build head.
+    command: >-
+      N=<build PR number>; H=<build PR head SHA>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100"
+      --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body |
+      @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/prag-plan.txt && grep -qF "0 to import, 0 to add, 1 to change,
+      0 to destroy (0 replaced)." /tmp/prag-plan.txt && grep -qF "| aws_iam_role_policy.github_ci_pr | update |"
+      /tmp/prag-plan.txt && grep -qF "Predicted guard verdict: PASS" /tmp/prag-plan.txt && echo PLAN_ROWS_OK
+    expected: PLAN_ROWS_OK, so the merge changes the one inline policy and the guard predicts the auto-apply route.
+    fix_if: Any other row, a replace or destroy, or a BLOCKED verdict - stop and report to the plan owner; never re-plan with -target.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: Confirm the merge's own terraform-apply-sandbox push run applied the saved plan.
+    command: >-
+      M=<merge sha>; R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5"
+      --jq '.workflow_runs[0] | select(.conclusion == "success") | .id') && test -n "$R" &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '[.jobs[] | select(.name == "gated-apply" and .conclusion ==
+      "success")] + [.jobs[] | select(.name == "apply-sandbox") | .steps[] | select((.name | startswith("Terraform apply (same
+      plan file")) and .conclusion == "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
+    expected: APPLIED with the run id; exactly one of the two apply routes ran and succeeded.
+    fix_if: >-
+      No successful run, or neither route applied - read the run's failing or waiting job and report it to the plan owner. A
+      run waiting in tf-gated-apply goes to the operator. Never apply by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs only on the push to main that the merge makes.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: Read the role's live inline policy and compare both statements exactly (S3 ARNs only, so the output carries no account id).
+    command: >-
+      aws iam get-role-policy --profile agent_platform --role-name agent-platform-github-ci-pr --policy-name
+      agent-platform-github-ci-pr --query PolicyDocument --output json | jq -e '"arn:aws:s3:::agent-platform-data-lake/" as $b |
+      [.Statement[] | select(.Sid == "DucklakeBuildInputsRead" or .Sid == "DucklakeLambdaPackagesWrite") | [.Sid, .Effect,
+      .Action, (.Resource | map(ltrimstr($b)) | sort)]] | sort == [["DucklakeBuildInputsRead", "Allow", "s3:GetObject",
+      ["ducklake-extensions/*", "ducklake-pgclient/*"]], ["DucklakeLambdaPackagesWrite", "Allow", "s3:PutObject",
+      ["lambda-packages/*/ducklake-*.zip", "lambda-packages/*/inputs.json", "lambda-packages/ducklake-*.zip"]]]'
+    expected: Prints true and exits 0 (it printed false on 2026-12-22, before the change).
+    fix_if: false or an error - compare with the HCL and the applied run, report to the plan owner; never edit the live policy.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The live policy changes only after the merge's apply.
+    after_merge_due_days: 3
+test_obligations:
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the pull request role writes only under lambda-packages/, may write every key the artifact build writes and no other build's, and reads the build inputs
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_pr_role_may_write_every_key_the_artifact_build_writes
+    red_green_expectation: red before (no grant), green after
+constraints:
+  - One resource changes. No edit to the role's description, trust or boundary, to any other role, to terraform/bootstrap or to a workflow; the job switch is rec-6599 and must be a later merge.
+  - Nothing is loosened - no existing test, check or graduated record changes (Decision 235).
+  - Agents never run terraform apply (Decision 283); the only apply is the merge's own push run.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator approval: Benjamin, 2026-12-22 23:40:11Z, \"Write all four plans\" (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyG5UuhfEH8Adfmg1yUu4Bey), covering this plan and its merge on green after the first critique PROCEED."
+  - "The build's S3 calls (scripts/ci/ducklake_artifacts.py upload_only, scripts/build_lambda.py:119, scripts/build_lambda_packaging.py:264,304,347, scripts/build_lambda_deploy.py upload_to_s3): GetObject on the two input prefixes, head-bucket (already covered by the role's S3List), PutObject on ten ducklake-*.zip names at the fixed key and under the PR head sha, and PutObject of <sha>/inputs.json. No other call."
+  - "Write scope (Decision 143 cl.1): narrowed below the planner's lambda-packages/* to the names above. The fixed key stays in the grant because upload_to_s3 writes it on every build and Terraform's s3_key reads it; dropping it is a build change, not a grant."
+  - "Live read 2026-12-22 (session user, iam:GetRolePolicy): the role's inline policy equals the HCL on main and has neither statement. Its size is far under the 10,240 B inline limit."
+  - "Prototype of all three files on main 82e19662: the new nodes go 5 red to 0 red; tests/checks/iam_tf and the plan-digest tests pass (1,775)."
+  - "The convergence record read green on 2026-12-22 23:45Z (convergence-health run 51199486406). A push apply refuses against red (Decision 277 cl.2), so the build re-reads it before merging."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/checks/iam_tf/test_ci_pr_artifact_grants.py -- write it first and see its real-tree nodes fail."
+  - "terraform/personal/oidc_ci_roles.tf -- the two statements and the comment restatements; nothing else in the role."
+  - "docs/contracts/terraform-personal-cd.yaml -- capability_split, durable_record and the amendment_log row."
+  - "Run steps 1-4, open the PR, then step 5 on its head."
+  - "Before merging, read the HealthVerdict line of the newest convergence-health.yml run: status must be green, and no terraform-apply-sandbox push run may be in progress. If it is red, hold the merge and tell the plan owner."
+  - "After the merge, run steps 6 and 7 and open the proof PR (docs/plans/proof/pr-role-artifact-grants.yaml, post-merge-proof.yaml), which alone carries the Resolves trailer; then tell the coordinator that rec-6599 can start."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the squash commit through a PR; its apply is again one in-budget inline policy update. Nothing uses the grants
+  until rec-6599 lands, so a revert before that loses nothing.
