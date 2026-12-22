@@ -50,9 +50,12 @@ scope:
       (the one $ref resolver), so a $ref field's derivation and populated_by are read where they are defined (today it
       reads raw YAML, so the moved cost_usd would read as a stored field and fail R1, and R8 would skip 15 moved
       fields). load_inputs also passes, per table, the target file of each $ref field. R8 applies to an inline field as
-      today and to a $ref field whose target file is referenced by exactly one telemetry table (the moved fields); a
-      target shared by several tables (telemetry-event-envelope.yaml, whose populated_by is generic) stays outside R8,
-      as today. The module docstring's R8 sentence says so. Pure realization_errors keeps its signature; an absent
+      today and to a $ref field whose target file is $ref'd by exactly one contract under docs/contracts (counted
+      over every contract file, not only telemetry tables): on 2026-12-22 main that is parent-observation-id.yaml,
+      and after the move telemetry-model-usage.yaml. A target $ref'd by more than one contract stays outside R8, as
+      today: telemetry-event-envelope.yaml (four tables, generic populated_by) and source-lineage.yaml
+      (telemetry_agents.agent_type, also ops_recommendations and verification-registry; its populated_by is
+      caller-supplied wording that would fail R8). The module docstring's R8 sentence says so. Pure realization_errors keeps its signature; an absent
       refs input means no $ref fields.
     new_imports: [scripts.contracts]
   - file: scripts/checks/contracts/validate_telemetry_metadata_keys.py
@@ -105,7 +108,9 @@ scope:
     purpose: >-
       New nodes: test_ref_field_derivation_is_read_from_its_target (a tmp root whose read-derived field is a $ref ->
       no R1 error, and it is not counted as stored) and test_r8_covers_a_single_table_ref_target (an injected refs map:
-      a wrong populated_by on a one-table target fails R8, on a shared target does not). test_live_repository_passes
+      a wrong populated_by on a one-contract target fails R8; on a target also $ref'd by a non-telemetry contract, the
+      source-lineage shape, it does not) and test_r8_live_scope_is_the_one_contract_targets (on the live repository
+      the R8-checked $ref fields are exactly parent_observation_id and the 16 moved fields; agent_type is not one). test_live_repository_passes
       counts stored fields from the resolved fields (the counting line only; both assertions unchanged). New node
       test_wrapper_reports_a_dangling_ref_instead_of_crashing. _copy_inputs also copies every file a copied table
       contract $refs (read from the contracts, not listed by hand), so the existing tmp-root nodes
@@ -151,10 +156,12 @@ scope:
       files row `docs/contracts/telemetry-model-usage.yaml: {split: [release_schema_defaults, repository_only], rec:
       rec-5589}` (the row its parent carries; docs/contracts/ is exact_only) and pins.split_max raised by one (69 on
       2026-12-22 main). No amendment_log row (none is required; the byte cap is tight). Byte relief, always: drop
-      row_grammar's parenthetical "(today rec-5589 for contracts, rec-5591 for skills and commands)" (64 B; the
-      files rows already name each split's rec). Measured on main 053c76f9 (2026-12-22): 49029 B; plus the 112 B row
-      and minus 64 B gives 49077 of 49152 B. The PR head sits on an older main (49107 B), so the plan PR takes
-      update-branch before merge. If another plan's rows land first and the file would still exceed 49152 B, the
+      row_grammar's line break and parenthetical "(today rec-5589 for contracts, rec-5591 for skills and commands)"
+      (67 B with the newline and indent, joining "at the base, never repository_only"; the files rows already name
+      each split's rec) and the header comment's ", Decisions 292, 301" (20 B; the buckets and description already
+      cite both). Net change +112 - 87 = +25 B: 49107 + 25 = 49132 of 49152 B on this PR's base, 49029 + 25 = 49054
+      on main 9e9382ef (2026-12-22); lines unchanged at 488 of 500. Neither edit touches contract.description, so no
+      amendment row is owed. If another plan's rows land first and the file would still exceed 49152 B, the
       build stops and reports to this planner rather than trimming anything else; rec-6460 owns lasting headroom here.
   - file: scripts/checks/ops_governance/validate_reconcile_pending_gate.py
     action: Modify
@@ -164,7 +171,8 @@ scope:
       prototype). It takes a reader: _diff_added_columns passes one that reads the working tree for the new side and
       one that reads origin/main through the existing _old_yaml for the base side, so each side resolves against its
       own copy of the target. The pointer is split by scripts.contracts._parse_ref (the one pointer grammar); an
-      unreadable target or field counts the field as stored, which can only report a column, never hide one.
+      unreadable target or field, or a malformed pointer (ContractValidationError from _parse_ref), counts the field
+      as stored, which can only report a column, never hide one or raise out of _diff_added_columns.
     new_imports: [scripts.contracts]
   - file: tests/checks/ops_governance/test_reconcile_pending_gate_refs.py
     action: Create
@@ -197,6 +205,7 @@ verification_plan:
       tests/checks/contracts/test_telemetry_observations_headroom.py::test_observations_contract_has_room_below_both_size_caps
       tests/checks/contracts/test_validate_telemetry_field_realization.py::test_ref_field_derivation_is_read_from_its_target
       tests/checks/contracts/test_validate_telemetry_field_realization.py::test_r8_covers_a_single_table_ref_target
+      tests/checks/contracts/test_validate_telemetry_field_realization.py::test_r8_live_scope_is_the_one_contract_targets
       tests/checks/ops_governance/test_reconcile_pending_gate_refs.py::test_moving_a_read_derived_field_behind_a_ref_adds_no_column
       tests/checks/ops_governance/test_reconcile_pending_gate_refs.py::test_base_side_ref_resolves_against_the_base_target
       tests/checks/contracts/test_validate_telemetry_field_realization.py::test_wrapper_reports_a_dangling_ref_instead_of_crashing
@@ -204,10 +213,10 @@ verification_plan:
       tests/contracts_enforcement/test_contract_checks.py::test_verbatim_move_behind_a_ref_needs_no_amendment
       tests/contracts_enforcement/test_contract_checks.py::test_reworded_move_behind_a_ref_needs_an_amendment
       tests/checks/contracts/validate_contract_drift/test_pass_two.py::test_verbatim_move_into_a_class_c_sibling_passes -q
-    expected: exit 0, ten passed
+    expected: exit 0, eleven passed
     fix_if: a node fails (fix the contract or code, never the assertion)
     hermetic: true
-    expected_literals: ["10 passed"]
+    expected_literals: ["11 passed"]
     graduation: graduate
     graduation_check_id: telemetry-model-usage-contract
   - step: 2
@@ -345,7 +354,7 @@ context:
   - "Unbuilt plans sharing files (whichever builds second rebases): release-classification.yaml - PLAN-ci-rca-taxonomy-split, PLAN-dual-run-repository-only, PLAN-folder-agents-md-prep; structural_size_budgets.yaml - PLAN-ratchet-rule-once. validate_contract_drift.py - PLAN-live-tree-gates-single-pass. release-classification.yaml headroom is owned by rec-6460 (Medium, ws-release-prep, filed 2026-12-21 by this planner)."
   - "The headroom node stays in the suite after closure as a floor (4096 B, 20 lines under the class caps). rec-6102's build adds about 600 B and 3 lines and stays inside it; a later plan that must grow past it lowers the node with the operator's word (Decision 235), or splits again."
   - "Critique r1 (667563d8) REVISE, 4 blocking, all folded: category-6 drift on $ref stubs (contracts_enforcement + validate_contract_drift rows), wrapper except tuples and _copy_inputs targets, release-classification sized relief, bundled rec-6454. Nits applied: _manifest waiver wording, line 419 is reasoning_effort, lifecycle sweep via live-string loops not _TABLES, _manifest SLOC note. Kept: the graduated shard is created by execution step 6 under graduated_registry_shard, as every graduating plan does."
-  - "R8's one-table rule also reaches parent_observation_id (parent-observation-id.yaml, $ref'd by telemetry_observations alone, scout r2): produced by the write boundary only, so R8 wants 'the write boundary', which its populated_by already starts with. A tightening (Decision 235 cl.1); the step 4 live-repository node proves it passes."
+  - "R8's one-contract rule also reaches parent_observation_id (parent-observation-id.yaml, $ref'd by telemetry_observations alone, scout r2): produced by the write boundary only, so R8 wants 'the write boundary', which its populated_by already starts with. A tightening (Decision 235 cl.1); the step 4 live-repository node proves it passes."
   - "R8 on inline fields is unchanged: rec-6102's build relies on it still checking sequence and output_capture (prefix 'the claude_code and litellm producers'); its planner confirmed 2026-12-21 20:16Z that its plan reads none of the 16 moved fields."
   - "tests/checks/ops_governance/test_validate_reconcile_pending_gate.py kept: its real-repo nodes (step 4) run the changed _stored_fields path; the new nodes live in test_reconcile_pending_gate_refs.py because that file is at 500 SLOC."
   - "Registry entries telemetry-token-classes-contract and telemetry-capture-columns-declared name telemetry_observations.yaml as guard_target; guard_target is a label (graduated records re-run every full tier), so they stay."
@@ -354,6 +363,7 @@ gate_rounds:
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b18e74b4a51dcbd96a3d8abcda7adefa210c492f706806a7d0727174ea643bc8"}  # pragma: allowlist secret
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 4, nits: 5, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157538654559", findings: [{id: "5d:verification_plan.step:6", severity: blocking, origin: mechanical, anchor: "verification_plan.step:6", subject: "check_amendment_for_diff reads the $ref stubs as description/semantics changes; contracts_enforcement and validate_contract_drift rows plus nodes added, step 5 runs on the committed head", disposition: fixed}, {id: "5d:verification_plan.step:4", severity: blocking, origin: mechanical, anchor: "verification_plan.step:4", subject: "ContractValidationError added to both wrappers' except tuples; _copy_inputs copies every $ref target; dangling-ref nodes added", disposition: fixed}, {id: "12n:scope:docs/contracts/release-classification.yaml", severity: blocking, origin: mechanical, anchor: "scope:docs/contracts/release-classification.yaml", subject: "relief always applied and sized on main 053c76f9 (49077 of 49152 B); update-branch before merge; build stops to the planner if still over", disposition: fixed}, {id: "12k:bundled_recommendations", severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "bundled_recommendations [rec-6454]", disposition: fixed}, {id: "12c-1:test_obligations:scripts/checks/contracts/_manifest.py", severity: nit, origin: judgement, anchor: "test_obligations:scripts/checks/contracts/_manifest.py", subject: "waiver reworded", disposition: fixed}, {id: "5d:scope:docs/work-item-pilot/telemetry-feedback-loop.yaml", severity: nit, origin: mechanical, anchor: "scope:docs/work-item-pilot/telemetry-feedback-loop.yaml", subject: "repoint to reasoning_effort's key line", disposition: fixed}, {id: "5d:scope:tests/telemetry/test_contract_lifecycle_friction.py", severity: nit, origin: judgement, anchor: "scope:tests/telemetry/test_contract_lifecycle_friction.py", subject: "sweep via live-string loops, _TABLES unchanged", disposition: fixed}, {id: "12n:scope:scripts/checks/contracts/_manifest.py", severity: nit, origin: judgement, anchor: "scope:scripts/checks/contracts/_manifest.py", subject: "execution step measures SLOC and hoists shared globs if needed", disposition: fixed}, {id: "5b:execution_steps:6", severity: nit, origin: judgement, anchor: "execution_steps:6", subject: "graduated shard is sanctioned by graduated_registry_shard", disposition: disputed}]}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:44afcf8198a70213280ed2aae1d8e7e0a55a5309299398d06aadea42c2a146e4"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 2, nits: 2, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157655762811", findings: [{id: "5d:scope:scripts/checks/contracts/validate_telemetry_field_realization.py", severity: blocking, origin: mechanical, anchor: "scope:scripts/checks/contracts/validate_telemetry_field_realization.py", subject: "R8 scope is a $ref target referenced by exactly one contract anywhere (source-lineage.yaml stays out); boundary node test_r8_live_scope_is_the_one_contract_targets added", disposition: fixed}, {id: "12n:scope:docs/contracts/release-classification.yaml", severity: blocking, origin: mechanical, anchor: "scope:docs/contracts/release-classification.yaml", subject: "second relief named (header comment, 20 B); 67 + 20 B freed, 49132 B on this base, 49054 on main", disposition: fixed}, {id: "5d:scope:scripts/checks/ops_governance/validate_reconcile_pending_gate.py", severity: nit, origin: judgement, anchor: "scope:scripts/checks/ops_governance/validate_reconcile_pending_gate.py", subject: "malformed pointer counts as stored", disposition: fixed}, {id: "5d:scope:docs/work-item-pilot/telemetry-feedback-loop.yaml", severity: nit, origin: judgement, anchor: "scope:docs/work-item-pilot/telemetry-feedback-loop.yaml", subject: "report notes :153 is outcome's block, unshifted by the move", disposition: build-note}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -368,4 +378,4 @@ execution_steps:
   - Add the release-classification row and pin, with the parenthetical relief only if the byte cap needs it.
   - Write the graduated shard ontheloop/verification_registry/entries/telemetry-model-usage-contract.yaml for step 1 (sanctioned by graduated_registry_shard).
   - Execute the Verification Plan; loop until pass (Decision 55).
-  - 'Report: what was implemented, the step 2 FIELDS line, the measured lines and bytes, verification results.'
+  - 'Report: what was implemented, the step 2 FIELDS line, the measured lines and bytes (the other pilot evidence row, telemetry_observations.yaml:153, is outcome''s block, which the move does not shift; say so), verification results.'
