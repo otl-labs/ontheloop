@@ -33,6 +33,15 @@ def retryable_connection_error(exc: BaseException) -> bool:
     return isinstance(exc, requests.exceptions.ConnectionError) and not isinstance(exc, requests.exceptions.SSLError)
 
 
+def api_explainer(service: str, region: str, session: Any) -> Callable[[list[str], float], str] | None:
+    """The access-log cause lookup for the execute-api route; None for a Function URL (CI makes no lookup)."""
+    if service != "execute-api":
+        return None
+    from src.common.ducklake_api_cause import explainer  # noqa: PLC0415 -- bundled where the module may be absent
+
+    return explainer(region, session)
+
+
 def post_with_retries(
     send: Callable[[], Any],
     *,
@@ -44,14 +53,27 @@ def post_with_retries(
     transient_status: frozenset[int],
     transient_backoff: tuple[float, ...],
     deadline_error_type: str,
+    explain: Callable[[list[str], float], str] | None = None,
 ) -> dict[str, Any]:
     """Run *send* until a 200 (its parsed JSON is returned) or a terminal answer, raising fail(kind, status, text, body).
 
     kind is one of too_large (413), deadline (typed 504), busy (budget spent on 429 or the gateway default 500) or
     error. The transient (502/503/504) and busy budgets are independent. A spent connection budget re-raises the
-    original ConnectionError unchanged (Decision 155 cl.2).
+    original ConnectionError unchanged (Decision 155 cl.2). With *explain*, a final answer the Lambda did not type (no
+    error_type in its body) gets "; <cause>" from the API access log appended and exc.api_cause set (rec-6277).
     """
     transient = busy = 0
+    started = time.time()
+    request_ids: list[str] = []
+
+    def final(kind: str, status: int, text: str, body: dict[str, Any] | None) -> Exception:
+        exc = fail(kind, status, text, body)
+        if explain is not None and request_ids and not (body or {}).get("error_type"):
+            cause = explain(request_ids, started)
+            exc.args = (f"{exc.args[0] if exc.args else ''}; {cause}",)
+            exc.api_cause = cause  # type: ignore[attr-defined]
+        return exc
+
     while True:
         try:
             resp = send()
@@ -67,6 +89,11 @@ def post_with_retries(
             continue
         if resp.status_code == 200:
             return resp.json()
+        if explain is not None:
+            from src.common.ducklake_api_cause import REQUEST_ID_HEADER  # noqa: PLC0415
+
+            if rid := getattr(resp, "headers", {}).get(REQUEST_ID_HEADER):
+                request_ids.append(rid)
         status, text = resp.status_code, resp.text
         body = parse_error(text)
         if status == 413:
@@ -75,7 +102,7 @@ def post_with_retries(
             raise fail("deadline", status, text, body)
         if is_busy(status, body):
             if busy >= BUSY_MAX_ATTEMPTS - 1:
-                raise fail("busy", status, text, body)
+                raise final("busy", status, text, body)
             log.warning(
                 "ducklake_reader %r verb %r reader busy HTTP %d (attempt %d/%d) -- retrying with jitter",
                 action, verb, status, busy + 1, BUSY_MAX_ATTEMPTS,
@@ -91,4 +118,4 @@ def post_with_retries(
             time.sleep(transient_backoff[transient])
             transient += 1
             continue
-        raise fail("error", status, text, body)
+        raise final("error", status, text, body)

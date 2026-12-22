@@ -4,10 +4,27 @@ from __future__ import annotations
 
 import importlib
 
+import pytest
 import yaml
 
+from scripts.checks.verification import proof_evidence
+from scripts.roadmap import approved_text_github as gh
 from tests.fixtures import merge_step_repos as fx
 from tests.fixtures import proof_repos as pr
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_evidence(monkeypatch):
+    """The evidence read-back never reaches GitHub from these nodes: the getter is stubbed, the token cleared."""
+    monkeypatch.delenv(proof_evidence.TOKEN_ENV, raising=False)
+
+    def stub(deadline):
+        def get(path):
+            raise gh.GitHubError("stubbed: no network in this test file")
+
+        return get
+
+    monkeypatch.setattr(proof_evidence, "default_get", stub)
 
 
 def _sub(tmp_path, name):
@@ -233,6 +250,8 @@ def test_push_context_range_with_build_and_proof_merges_passes(tmp_path, monkeyp
     pr.commit(repo, "proof 2 and another file")
     failed = _run(repo, [pr.PROOF, "other.txt", pr.PLAN, "src.py"], base="HEAD~3", push_base="HEAD~3")
     assert failed == []
+    declaration = _mod("registry")._CURRENT_DECLARATION
+    assert declaration.kind == "examined" and declaration.count >= 1
 
 
 def test_unreadable_inputs_fail_closed(tmp_path, monkeypatch):
@@ -344,3 +363,70 @@ def test_done_invariant_reads_all_flips_in_one_git_log_without_pure_yaml(tmp_pat
     monkeypatch.setattr(yaml, "safe_load", boom)
     assert check._done_invariant(repo, "HEAD") == base
     assert len([c for c in calls if c[0] == "log" or "log" in c[:4]]) == 1
+
+
+def test_a_pass_row_citing_its_own_branch_commit_is_refused_before_merge(tmp_path, monkeypatch):
+    repo, build = pr.make_built_repo(tmp_path, monkeypatch)
+    fx.branch(repo, "proof")
+    fx.write(repo, "note.txt", "x\n")
+    own = pr.commit(repo, "own branch commit")
+    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=own)])
+    pr.commit(repo, "proof\n\nResolves: rec-1")
+    text = " ".join(_run(repo, [pr.PROOF]))
+    assert "sha is not an ancestor of the diff base main" in text
+    assert "fetch and update origin/main" in text and "never the proof PR's own commit" in text
+    assert "squash merge drops" in text
+    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=build)])
+    pr.commit(repo, "cite the build commit\n\nResolves: rec-1")
+    assert _run(repo, [pr.PROOF]) == []
+    fx.git(repo, "checkout", "-q", "main")
+    fx.write(repo, "later.txt", "x\n")
+    later = pr.commit(repo, "later main commit")
+    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=later)])
+    pr.commit(repo, "proof on main")
+    assert _run(repo, [pr.PROOF], base="HEAD~2", push_base="HEAD~2") == []
+    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=own)])
+    pr.commit(repo, "orphan row on main")
+    assert any("sha is not an ancestor of HEAD" in e for e in _run(repo, [pr.PROOF], base="HEAD~1", push_base="HEAD~1"))
+
+
+def _run_body(sha, conclusion="success", repo="otl-labs/ontheloop"):
+    return {"repository": {"full_name": repo}, "head_sha": sha, "status": "completed", "conclusion": conclusion}
+
+
+def test_a_pass_row_whose_evidence_run_did_not_succeed_is_refused(tmp_path, monkeypatch):
+    repo, build = _proof_branch(tmp_path, monkeypatch)
+    pr.commit(repo, "proof\n\nResolves: rec-1")
+    reads: list[str] = []
+    body = {"value": _run_body(build, "failure")}
+
+    def serve(deadline):
+        def get(path):
+            reads.append(path)
+            return body["value"]
+
+        return get
+
+    monkeypatch.setattr(proof_evidence, "default_get", serve)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    text = " ".join(_run(repo, [pr.PROOF]))
+    assert "conclusion is 'failure'" in text and reads == ["repos/otl-labs/ontheloop/actions/runs/123456"]
+    body["value"] = _run_body(build)
+    assert _run(repo, [pr.PROOF]) == []
+    body["value"] = _run_body(build, repo="other/repo")
+    assert "another repository" in " ".join(_run(repo, [pr.PROOF]))
+    fx.git(repo, "checkout", "-q", "main")
+    fx.git(repo, "merge", "-q", "--ff-only", "proof")
+    fx.branch(repo, "again")
+    reads.clear()
+    body["value"] = _run_body(build, "failure")
+    assert _run(repo, [pr.PROOF], base="main") == [] and reads == []
+
+
+def test_an_unresolvable_implementation_merge_refuses_the_row(tmp_path, monkeypatch):
+    repo, build = _proof_branch(tmp_path, monkeypatch)
+    pr.commit(repo, "proof\n\nResolves: rec-1")
+    monkeypatch.setattr(proof_evidence, "merge_committed_at", lambda root, sha: None)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    assert any("has no commit time" in line for line in _run(repo, [pr.PROOF]))

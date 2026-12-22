@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import io
 import json
-import urllib.parse
 import zipfile
 from collections import Counter
 from datetime import datetime, timedelta
@@ -57,22 +56,6 @@ class Accounting:
     def recorded(self, rid: str, attempt: int) -> bool:
         entry = self.cur["runs"].get(rid)
         return isinstance(entry, dict) and isinstance(entry.get("attempt"), int) and attempt <= entry["attempt"]
-
-    def list_runs(self) -> tuple[list[dict[str, Any]], bool]:
-        since = _stamp(self.sw.now - timedelta(hours=LISTING_HOURS))
-        runs: list[dict[str, Any]] = []
-        for page in range(1, ts.PAGE_CAP + 1):
-            query = urllib.parse.urlencode({"created": f">={since}", "per_page": ts.PAGE_SIZE, "page": page}, safe=">=")
-            try:
-                batch = self.sw.get(
-                    f"/repos/{self.sw.repo}/actions/workflows/{ts.WORKFLOW}/runs?{query}", stage="listing", counted=False
-                )["workflow_runs"]
-            except (ts._Unreadable, KeyError, TypeError):
-                return runs, False
-            runs += [r for r in batch if isinstance(r, dict)]
-            if len(batch) < ts.PAGE_SIZE:
-                return runs, True
-        return runs, False
 
     def rate_exhausted(self) -> bool:
         try:
@@ -300,7 +283,7 @@ def account(
         acct.counts["repo_unreadable"] += 1
         acct.lines.append("account repo=unreadable")
         return acct.counts, acct.lines
-    runs, complete = acct.list_runs()
+    runs, complete = acct.sw.list_runs(LISTING_HOURS, status=None)
     if not complete:
         acct.counts["listing_incomplete"] += 1
     for run in sorted(runs, key=lambda r: (str(r.get("created_at")), str(r.get("id")))):

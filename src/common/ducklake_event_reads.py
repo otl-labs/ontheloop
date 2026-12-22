@@ -46,7 +46,17 @@ _PLACEHOLDER_TABLES = {
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _BOUND_NAME = re.compile(r"\$([a-z_]+)")
 _SCOPE_SESSION = "session_started_at >= $part_from AND session_started_at < $part_to AND session_id = $session_id"
-_INT_MIN = {"parser_version": 1, "offset": 0, "max_bytes": 1, "max_rows": 1}
+_INT_MIN = {
+    "parser_version": 1,
+    "offset": 0,
+    "max_bytes": 1,
+    "max_rows": 1,
+    "last_steps": 1,
+    "from_step": 0,
+    "to_step": 0,
+    "radius": 0,
+    "max_row_bytes": 1,
+}
 _PRODUCER_MAX = 200
 _SCOPE_WINDOW = "session_started_at >= $part_from AND session_started_at < $part_to"
 _IDENT = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -79,6 +89,9 @@ class EventRead:
     paginable: bool = False
     agent_facing: bool = True
     int_params: tuple[str, ...] = ()
+    optional_params: tuple[str, ...] = ()  # params a caller may omit (or send null); an omitted one binds None
+    list_params: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # name -> allowed values
+    finalize: Callable[[dict[str, Any]], dict[str, Any]] | None = None  # cross-param rules and defaults over the bound values
 
 
 def _event_reads() -> dict[str, EventRead]:
@@ -177,12 +190,38 @@ def _midnight(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
 
+def _list_value(entry: EventRead, name: str, value: Any) -> list[str]:
+    allowed = entry.list_params[name]
+    if (
+        not isinstance(value, list)
+        or not value
+        or len(set(map(str, value))) != len(value)
+        or not all(isinstance(v, str) and v in allowed for v in value)
+    ):
+        raise EventReadInputError(entry.verb, name, f"must be a non-empty list of unique values from {list(allowed)}")
+    return list(value)
+
+
+def _supplied(entry: EventRead, params: dict[str, Any]) -> dict[str, Any]:
+    """The caller's params with a null optional dropped; refuses a missing required param or an unknown key."""
+    given = {k: v for k, v in params.items() if v is not None or k not in entry.optional_params}
+    required = set(entry.params) - set(entry.optional_params)
+    if not required <= set(given) or not set(given) <= set(entry.params):
+        raise EventReadInputError(
+            entry.verb,
+            "params",
+            f"must be exactly {list(entry.params)}"
+            if not entry.optional_params
+            else f"must carry {sorted(required)} and may carry only {list(entry.optional_params)}",
+        )
+    return given
+
+
 def bind_values(entry: EventRead, params: Any) -> dict[str, Any]:
     """Validate the caller's params and return the named bind values (never text spliced into SQL)."""
     if not isinstance(params, dict):
         raise EventReadInputError(entry.verb, "params", "must be an object")
-    if set(params) != set(entry.params):
-        raise EventReadInputError(entry.verb, "params", f"must be exactly {list(entry.params)}")
+    params = _supplied(entry, params)
     values: dict[str, Any] = {}
     if "session_id" in entry.params:
         session_id = _ulid(entry, "session_id", params["session_id"])
@@ -193,7 +232,13 @@ def bind_values(entry: EventRead, params: Any) -> dict[str, Any]:
     if "event_id" in entry.params:
         values["event_id"] = _ulid(entry, "event_id", params["event_id"])
     for name in entry.int_params:
-        values[name] = _integer(entry, name, params[name])
+        values[name] = _integer(entry, name, params[name]) if name in params else None
+    if "around_event_id" in entry.params:
+        values["around_event_id"] = (
+            _ulid(entry, "around_event_id", params["around_event_id"]) if "around_event_id" in params else None
+        )
+    for name in entry.list_params:
+        values[name] = _list_value(entry, name, params[name]) if name in params else None
     if entry.binding == "tree":
         from src.common.ducklake_event_read_verbs import MAX_TREE_ROWS  # noqa: PLC0415 -- the verbs module imports this one
 
@@ -210,12 +255,22 @@ def bind_values(entry: EventRead, params: Any) -> dict[str, Any]:
         values.update(part_from=_midnight(first), part_to=_midnight(last) + timedelta(days=1))
     if entry.binding == "none":
         values["meta_schema"] = telemetry_pin()[0]
-    return values
+    return entry.finalize(values) if entry.finalize is not None else values
 
 
 # ---------------------------------------------------------------------------
 # Compared columns, rendering and versioning
 # ---------------------------------------------------------------------------
+
+
+def extra_definition(entry: EventRead) -> dict[str, Any]:
+    """The optional and list fields of an entry's definition, only when non-empty (every older verb's version is unchanged)."""
+    extra: dict[str, Any] = {}
+    if entry.optional_params:
+        extra["optional_params"] = list(entry.optional_params)
+    if entry.list_params:
+        extra["list_params"] = {name: list(values) for name, values in entry.list_params.items()}
+    return extra
 
 
 def compared_columns(table: str, semantics: dict[str, Any] | None = None) -> tuple[str, ...]:
@@ -305,6 +360,7 @@ def event_read_version(verb: str, semantics: dict[str, Any] | None = None) -> st
     }
     if _JOINS_PLACEHOLDER in entry.sql:
         definition["joins"] = telemetry_joins(semantics)
+    definition.update(extra_definition(entry))
     canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), default=list)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
@@ -441,8 +497,11 @@ def _described_params(entry: EventRead) -> dict[str, Any]:
     from src.common.ducklake_named_reads import _params_schema  # noqa: PLC0415
 
     schema = _params_schema(entry.params)
+    schema["required"] = [p for p in entry.params if p not in entry.optional_params]
     for name in entry.int_params:
         schema["properties"][name] = {"type": "integer"}
+    for name, allowed in entry.list_params.items():
+        schema["properties"][name] = {"type": "array", "items": {"type": "string", "enum": list(allowed)}}
     return schema
 
 
