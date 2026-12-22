@@ -69,7 +69,10 @@ def test_gated_apply_refused_message_names_ack_retry() -> None:
     message = render_message("gated-apply", "refused", "", SHA, HEAD)
     assert "converged GREEN" not in message
     assert "acknowledge-and-retry" in message
-    assert HEAD in message
+
+
+def test_gated_apply_refused_message_names_head() -> None:
+    assert HEAD in render_message("gated-apply", "refused", "", SHA, HEAD)
 
 
 def _env(**extra: str) -> dict[str, str]:
