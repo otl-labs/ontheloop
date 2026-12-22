@@ -42,7 +42,7 @@ scope:
       superset_pattern(profile): one RE2 pattern that matches every text mask(text, profile) would change. It parses each
       class row's own pattern (re._parser), drops zero-width assertions (lookarounds, word boundaries), widens \d and \s to
       Python's Unicode sets, drops repeat upper bounds, keeps the class flags and joins the classes with |. A closed list of
-      node types; any other raises when called, never at import. No hand-written shape, so a class change moves the gate with
+      node types and character categories; any other (\w included) raises when called, never at import. No hand-written shape, so a class change moves the gate with
       it. Lazy and cached. src/sensitive_values/__init__.py is not edited.
     new_imports: [src.sensitive_values.classes, src.sensitive_values.profiles]
   - file: src/common/ducklake_content_read_verbs.py
@@ -55,14 +55,16 @@ scope:
       winners to content, compute flagged (regexp_matches with $gate) and matched (contains with $phrase; ASCII fold by
       translate(), never lower()), then return content for every flagged row and for the first three matched unflagged rows
       of each session, plus the day's count of rows held as separate objects. No whole-row window function over content.
+      The key-only dedupe restates ducklake_event_read_sql.py's R4/R5 rule, whose compose() compares whole rows;
+      test_superseded_row_is_never_returned holds the two to the same winners.
       Phrase and gate are bound values, never SQL text. ducklake_event_reads.py is not edited.
   - file: src/lambdas/ducklake_telemetry_content_reader/window_search.py
     action: Create
     purpose: >-
       serve_window_search(run_day, values, elapsed): days newest first, one statement per day. EVERY flagged row of the day is
       masked whole and then matched, whether or not its raw text holds the phrase, so masking work does not depend on the
-      phrase; every unflagged hit row also goes through mask() before it is served, and a changed text fails the whole call
-      with one value-free reason (a gate defect). Matching and snippets reuse rec-6272's search.py functions. No new day
+      phrase; every unflagged row it serves also goes through mask() first, and a changed text fails the whole call
+      with one value-free reason (a gate defect). Unflagged rows it does not serve are not masked: step 1's gate node covers those. Matching and snippets reuse rec-6272's search.py functions. No new day
       starts after 40 s elapsed; a running statement keeps the existing read deadline (the 120 s function and gateway limit
       less its 10 s margin) and its typed 504. Envelope {sessions [{session_id, producer, hits (at most 3: event_id, parser_version, event_timestamp,
       purpose, offset, masked_sha256, snippet), more}], sessions_matched, days_searched, next_day_to, complete, truncated,
@@ -88,7 +90,8 @@ scope:
     purpose: >-
       search-days PATTERN --from D --to D [--ignore-case] [--purposes p,q] [--producers a,b] [--max-sessions N] [--max-calls N]:
       follows next_day_to one call at a time, repeats a typed 504 on the same window at most twice (the reader keeps its
-      file cache), prints each session's hits inside the nonce frame and one machine line: complete= truncated= sessions=
+      file cache), prints each session's id and hits inside the nonce frame and one machine line, whose sessions and
+      days_searched count distinct sessions and days over all calls: complete= truncated= sessions=
       sessions_matched= days_searched= unsearched_objects= content_calls=. Help says to follow a hit with search SESSION_ID, and that no hit
       under complete=false means not searched, not absent.
   - file: scripts/telemetry_fact_index/verb_outputs.py
@@ -97,8 +100,10 @@ scope:
   - file: docs/contracts/ducklake_telemetry_content_reader.yaml
     action: Modify
     purpose: >-
-      Names the verb, its params, caps, envelope, the equal-to-mask-everything guarantee and the two access-log fields; the
-      governance line and the I-3 audit invariant that no verb takes a window now except this verb's day_from and day_to;
+      Names the verb, its params, caps, envelope, the equal-to-mask-everything guarantee (and that the runtime check covers
+      served rows only) and the two access-log fields; the governance line and the I-3 audit invariant that no verb takes a
+      window now except this verb's day_from and day_to; the 90-day audit invariant and the outside_read_window texts now say
+      decided from the session id, or for this verb from day_from and day_to, before any connection;
       terse amendment_log row (compact if rec-6274 and rec-6272 filled it, Decision 282).
   - file: docs/contracts/read-engine.yaml
     action: Modify
@@ -108,7 +113,8 @@ scope:
     purpose: >-
       test_gate_never_misses_a_text_the_mask_changes (duckdb regexp_matches against mask() over every class's planted values,
       seeded generated strings that mix class fragments, Unicode digits, spaces and case folds, and near misses);
-      test_gate_is_derived_for_every_profile_class_and_refuses_an_unknown_node (stdlib only).
+      test_gate_is_derived_for_every_profile_class_and_refuses_an_unknown_node (stdlib only: duckdb is imported inside the
+      first node, never at module level, so this one runs in the fast tier).
   - file: tests/common/test_content_window_search.py
     action: Create
     purpose: >-
@@ -125,7 +131,7 @@ scope:
       test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash; test_window_param_errors_are_400_without_echo.
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
     action: Modify
-    purpose: The served-set and describe nodes gain the fifth verb; nothing else (the file is near its 500-line cap).
+    purpose: The served-set and describe nodes gain the fifth verb and _LOG_FIELDS gains day_from and day_to; nothing else (the file is near its 500-line cap).
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_access_log.py
     action: Modify
     purpose: The closed field set gains day_from and day_to; new test_window_read_logs_its_days_and_no_session.
@@ -151,7 +157,7 @@ acceptance_criteria:
   - No text that mask() changes is ever classed as clean by the gate, for every read_masked class.
   - Masking work, response fields, errors and logs are the same for a phrase that is a masked value and for a random phrase.
   - A search that stops early or leaves a separate-object row unsearched says so (complete false, next_day_to) and never runs into the 120 s limit.
-  - The four existing content verbs' params, describe entries and read_version are unchanged.
+  - The four existing content verbs' params and describe entries are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
     random 40-character hex string finds nothing over all seven days with truncated=false, and the time per searched day is recorded.
 verification_plan:
@@ -192,7 +198,7 @@ verification_plan:
       "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete"
       "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs"
       "tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs" -q
-    expected: exit 0; red before (no verb, gate, module or command)
+    expected: exit 0; red before (no verb, gate, module or command); every node is one non-parametrized test, cases looped inside
     fix_if: a node fails
     hermetic: true
     expected_literals: ["15 passed"]
@@ -210,9 +216,9 @@ verification_plan:
   - step: 4
     phase: post-deploy
     action: >-
-      deploy-telemetry-content.yml deploys the merge after the operator approves its telemetry-content-deploy Environment (an
-      admin step that needs his words naming it); its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID and DEPLOYED_SHA, the commit that job's log
-      says it deployed, Decision 249 cl.6).
+      deploy-telemetry-content.yml deploys the newest green main commit, which must contain the merge (Decision 249 cl.2),
+      after the operator approves its telemetry-content-deploy Environment (an admin step that needs his words naming it);
+      its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID and DEPLOYED_SHA, the commit the job's log names).
     command: >-
       git merge-base --is-ancestor "$MERGE_SHA" "$DEPLOYED_SHA" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
       /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
@@ -228,17 +234,21 @@ verification_plan:
   - step: 5
     phase: post-deploy
     action: >-
-      Live: take a 24-byte phrase from a masked slice of a persona run of yesterday (export SID, PATTERN, D1 yesterday, D7
-      seven days before today) and search one day, then seven; then a random 40-character hex string over the seven days.
-      Record wall time and content_calls for each in the proof.
+      Live, as agent-platform-session over the telemetry/content route: take a 24-byte phrase from an inline response row
+      (never a separate-object row, which is not searched) in a masked slice of a persona run of yesterday (export SID,
+      PATTERN, D1 yesterday, D7 seven days before today) and search one day, then seven; then a random 40-character hex
+      string over the seven days. The proof records the three wall times and the machine lines (content_calls) it prints.
     command: >-
-      T="bin/venv-python -m scripts.telemetry_content search-days" && time $T "$PATTERN" --from "$D1" --to "$D1" | grep -q "$SID"
-      && time $T "$PATTERN" --from "$D7" --to "$D1" | grep -q "$SID" && time $T "$(openssl rand -hex 20)" --from "$D7" --to
-      "$D1" | tee /dev/stderr | grep -qE 'truncated=false sessions=0 .*days_searched=7' && echo window_search_live_ok
+      export OTL_OPS_VERBS_TRANSPORT=execute_api; T="bin/venv-python -m scripts.telemetry_content search-days"; O=$(mktemp -d);
+      time $T "$PATTERN" --from "$D1" --to "$D1" > "$O/1" && time $T "$PATTERN" --from "$D7" --to "$D1" > "$O/2" &&
+      time $T "$(openssl rand -hex 20)" --from "$D7" --to "$D1" > "$O/3" ; grep -h content_calls= "$O"/*;
+      grep -q "$SID" "$O/1" && grep -q "$SID" "$O/2" && grep -qE 'truncated=false sessions=0 .*days_searched=7' "$O/3" && echo
+      window_search_live_ok
     expected: window_search_live_ok prints; each call finishes inside the 120 s limit
     fix_if: >-
       one day alone still answers the typed 504 after its two repeats - the content column is too slow to read in the reader;
-      stop, record the times and file a rec for the read path (Decision 55); never raise a limit by hand
+      stop, record the times and file a rec for the read path (Decision 55); never raise a limit by hand. No hit for SID:
+      check the phrase came from an inline row and, if truncated=true, pick a rarer one; otherwise it is a defect
     hermetic: false
     graduation: waive
     graduation_waiver_reason: Needs the deployed reader and real days; steps 1-2 carry the regression.
@@ -328,6 +338,25 @@ gate_rounds:
   - {gate: wording-check, round: 2, verdict: FAIL, digest: e918ca7a6351c4a247c9a379653ea96f0fb120f1f1bbb91c5eb131d206a199e6, base: 66ec92d9065d14e7fa6247bfc3b41fc87be1d0bc, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6e51a83b1d86c0db0861f0b5ae71bf71bde716f19467e8f57a74e9d0af723484"}
   - {gate: wording-check, round: 3, verdict: PASS, digest: e918ca7a6351c4a247c9a379653ea96f0fb120f1f1bbb91c5eb131d206a199e6, base: 66ec92d9065d14e7fa6247bfc3b41fc87be1d0bc, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 10
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157737599071
+    findings:
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]", severity: blocking, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]", subject: "Decision clause 2, the contract row and the module row now say the run-time check covers served rows only; unserved cleared rows rest on the gate's tests", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", subject: "contract row now rewrites the 90-day invariant for a verb with days instead of a session id", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].action", severity: nit, origin: mechanical, anchor: "verification_plan[step=4].action", subject: "cites 249 cl.2 and says the channel deploys the newest green commit containing the merge", disposition: fixed}
+      - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "names the inline row, identity and transport, a no-hit fix_if, and prints content_calls and times", disposition: fixed}
+      - {id: "5d:scope[src/common/ducklake_event_reads.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_reads.py]", subject: "first execution step confirms the verb's own values bind, else plan amendment", disposition: fixed}
+      - {id: "5d:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "regeneration of docs/decisions-index.json named before the full tier", disposition: fixed}
+      - {id: "5d:scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", severity: nit, origin: mechanical, anchor: "scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", subject: "_LOG_FIELDS gain named in the scope row", disposition: fixed}
+      - {id: "12o:verification_plan[step=2].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].expected_literals", subject: "step 2 states every node is one non-parametrized test", disposition: fixed}
+      - {id: "5d:scope[tests/sensitive_values/test_gate.py]", severity: nit, origin: judgement, anchor: "scope[tests/sensitive_values/test_gate.py]", subject: "duckdb imported inside its node only, so the stdlib node runs in the fast tier", disposition: fixed}
+      - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "scope row names test_superseded_row_is_never_returned as the control on the second copy of R4/R5", disposition: fixed}
+      - {id: "5d:verification_plan[step=5].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "CLI row counts distinct sessions and days over all calls and prints each session id", disposition: fixed}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "read_version dropped from the criterion; it is computed from each verb's own entry, params and describe stay asserted", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -335,10 +364,10 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes
+  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes, and confirm a verb's own values (phrase, gate, purposes, producers) reach the SQL without editing ducklake_event_reads.py; if they cannot, stop for a plan amendment
   - src/sensitive_values/gate.py and its tests first; nothing else starts until the differential test passes
   - The registry entry and one-day SQL, window_search.py, handler, access log, manifest
-  - CLI, fact index, the two contracts, the approved Decision text verbatim
+  - CLI, fact index, the two contracts, the approved Decision text verbatim, then regenerate docs/decisions-index.json (bin/venv-python -m scripts.decisions_index --write), before the full tier
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
 rollback: Revert the merge; the next approved content deploy removes the verb.
