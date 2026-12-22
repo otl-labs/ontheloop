@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+import subprocess
+import sys
 from pathlib import Path
 
 import scripts.checks._common as _common
@@ -138,12 +140,18 @@ class TestBijection:
 
 class TestAllChecksEagerPopulationIsComplete:
     def test_all_checks_equals_the_union_of_manifest_declared_names_without_importing_validate(self) -> None:
-        import sys
+        probe = (
+            "import sys\n"
+            "from scripts.checks import registry\n"
+            "assert 'scripts.validate' not in sys.modules, 'scripts.validate imported with the registry'\n"
+            "checks = registry.all_checks()\n"
+            "assert 'scripts.validate' not in sys.modules, 'all_checks() must not import scripts.validate'\n"
+            "assert set(checks) == set(registry._ALL_ENTRIES)\n"
+        )
 
-        assert "scripts.validate" not in sys.modules, "scripts.validate must not already be imported for this assertion"
-        checks = registry.all_checks()
-        assert "scripts.validate" not in sys.modules, "all_checks() must not import scripts.validate"
-        assert set(checks) == set(registry._ALL_ENTRIES)
+        result = subprocess.run([sys.executable, "-c", probe], cwd=_common.ROOT, capture_output=True, text=True, check=False)
+
+        assert result.returncode == 0, result.stderr
 
 
 class TestGraphEdges:
