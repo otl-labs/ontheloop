@@ -1,4 +1,7 @@
 schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
 slug: maintenance-failure-alarms
 intent: >-
   A DuckLake maintenance run that crashes, times out or is dropped after its retries raises an alarm, and so does a cleanup
@@ -17,25 +20,165 @@ scope:
   - file: terraform/personal/ducklake_maintenance_failure_alarms.tf
     action: Create
     purpose: >-
-      Four alarms on the existing alerts topic, each with alarm and recovery emails: function failure (AWS/Lambda Errors plus
-      AsyncEventsDropped on the maintenance function, over 0 in an hour); a wholly deferred cleanup for the ops and for the
-      telemetry catalog (GcDrainCutoffDays below 0, its value when no cutoff fits either budget cap, Decision 193); and
-      MergeOpsPassFailed for the ops catalog.
+      Four alarms on the existing alerts topic, each with alarm and recovery emails, one evaluation period of 3600 s and
+      treat_missing_data notBreaching. ducklake-maintenance-function-failures: FILL(m1, 0) + FILL(m2, 0) over AWS/Lambda Errors
+      and AsyncEventsDropped (Sum) of the maintenance function, above 0. ducklake-maintenance-gc-ops-stuck (no dimension) and
+      ducklake-telemetry-gc-stuck (MetaSchema): GcDrainCutoffDays Minimum below 0, the value a pass reports when no cutoff
+      fits either budget cap and it deletes nothing (Decision 193). ducklake-maintenance-merge-ops-failed (no dimension):
+      MergeOpsPassFailed Maximum at 1 or more, the twin of ducklake_telemetry_merge_failed.
   - file: src/lambdas/ducklake_maintenance/_shared.py
     action: Modify
     purpose: Add GcDrainCutoffDays to CATALOG_METRICS, so the telemetry catalog's passes emit it too.
   - file: tests/lambdas/ducklake_maintenance/test__shared.py
     action: Modify
-    purpose: The closed-set pin gains the name.
+    purpose: test_catalog_metrics_is_the_closed_alarm_input_set gains the name.
   - file: tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py
     action: Create
-    purpose: Pin each alarm's metric, dimensions, period, threshold, missing-data posture and actions, with red cases on synthetic HCL.
+    purpose: >-
+      Pin the failure alarm and the two stuck-cleanup alarms field by field (metric, dimensions, period, threshold, missing-data
+      posture, both actions), each predicate with red cases made by changing the real block; every alarm name starts with
+      ducklake- (the prefix the apply role may write).
   - file: tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py
     action: Modify
-    purpose: TestMergeOpsPassFailedAlarm, rec-4117's acceptance node.
+    purpose: TestMergeOpsPassFailedAlarm::test_alarm_watches_merge_ops_pass_failed (rec-4117's acceptance node) pins the merge alarm.
   - file: docs/contracts/ducklake_maintenance.yaml
     action: Modify
-    purpose: Correct the stale telemetry alarm count and name the new alarms; the file ends no larger than main's (Decision 275 cl.3).
+    purpose: >-
+      The telemetry audit invariant drops its stale alarm counts and names the failure and stuck-cleanup alarms; one terse
+      amendment_log row at the head. Paid for by turning the 2026-10-25 row terse with its pointers kept (Decision 282 cl.3), so
+      the file ends no larger than main's 50,392 bytes (Decision 275 cl.3), no raise.
+bundled_recommendations: [rec-3908, rec-4117]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The change adds alarms and lets one existing metric out for the second catalog. What a pass selects, defers, deletes or
+    merges, and every schedule, are untouched.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A maintenance run that crashes, times out or is dropped raises one alarm email and, once it clears, one recovery email.
+  - A cleanup that deletes nothing because no cutoff fits the budget raises an alarm for its own catalog; a partial drain does not.
+  - An ops merge pass with a failed or unclassified table raises an alarm.
+  - Read against the real 2026-12-20 failure, the deployed failure alarm's own expression gives a value over its threshold.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The four alarms' shape, their red cases, and the metric the telemetry alarm needs.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_function_failure_alarm_sums_errors_and_dropped_events
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_stuck_cleanup_alarms_fire_on_the_nothing_fits_sentinel
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_the_telemetry_stuck_alarm_reads_a_metric_its_catalog_emits
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_every_alarm_name_is_one_the_apply_role_may_write
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_a_changed_failure_alarm_is_red
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_a_changed_stuck_alarm_is_red
+      tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_an_ops_alarm_with_a_telemetry_dimension_is_red
+      tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py::TestMergeOpsPassFailedAlarm::test_alarm_watches_merge_ops_pass_failed
+      -q
+    expected: exit 0 with every test passing; red before (the Terraform file and the nodes are absent)
+    fix_if: an alarm lost an operand, a dimension, an action or its threshold, or a red case stays green
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: maintenance-failure-alarms-are-wired
+  - step: 2
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 3
+    phase: post-deploy
+    action: The four alarms are deployed as written, and the failure alarm's own expression catches the real 2026-12-20 failure.
+    command: |
+      cw() { aws cloudwatch "$@" --profile agent_platform --region eu-west-2 --output json; }
+      deployed=$(cw describe-alarms --alarm-names ducklake-maintenance-function-failures ducklake-maintenance-gc-ops-stuck ducklake-telemetry-gc-stuck ducklake-maintenance-merge-ops-failed)
+      echo "$deployed" | jq -r '.MetricAlarms | sort_by(.AlarmName)[] | "\(.AlarmName) \(.MetricName // "expression") \([.Dimensions[]?.Value] | join(",")) \(.ComparisonOperator) \(.Threshold) \(.TreatMissingData) actions=\(.ActionsEnabled) \(.AlarmActions | length)/\(.OKActions | length) \(.StateValue)"'
+      test "$(echo "$deployed" | jq '[.MetricAlarms[] | select(.ActionsEnabled and (.AlarmActions | length) == 1 and (.OKActions | length) == 1)] | length')" = 4 || exit 1
+      expression=$(echo "$deployed" | jq -c '.MetricAlarms[] | select(.AlarmName == "ducklake-maintenance-function-failures") | .Metrics')
+      replay() { cw get-metric-data --start-time "$1T04:00:00Z" --end-time "$1T05:00:00Z" --metric-data-queries "$expression" | jq '.MetricDataResults[0].Values | add // 0'; }
+      failed=$(replay 2026-12-20); healthy=$(replay 2026-11-22)
+      echo "failed_sunday $failed healthy_sunday $healthy"
+      jq -en "$failed > 0 and $healthy == 0"
+    expected: >-
+      Four lines with actions=true 1/1 and the scope row's metric, dimension, operator and threshold, then "failed_sunday 4.0 healthy_sunday 0.0"
+      and true, exit 0. Fewer than four alarms before the merge's automatic apply finishes is a wait, not a failure.
+    fix_if: >-
+      an alarm is missing (read the terraform-apply-sandbox run of the merge; deploy-paths.yaml's reconcile row selects the
+      recovery), or the replay is 0 on 2026-12-20 (the deployed expression would have missed the failure this plan is about)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The alarms exist only once the merge's automatic apply has run.
+    after_merge_due_days: 3
+  - step: 4
+    phase: post-deploy
+    action: A scheduled telemetry cleanup reports GcDrainCutoffDays for its own catalog, so its stuck alarm has something to read.
+    command: |
+      points=$(aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace DuckLakeMaintenance --metric-name GcDrainCutoffDays --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "$(date -u -d '8 days ago' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 3600 --statistics Minimum --output json | jq -c '[.Datapoints[] | {at: .Timestamp, days: .Minimum}] | sort_by(.at)')
+      echo "telemetry $points"
+      echo "$points" | jq -e 'length > 0'
+    expected: >-
+      One point within an hour of a Sunday 04:05 UTC pass with days 7 or more, then true, exit 0. No point is a wait until the first Sunday after
+      the governed deploy ships the build: before this change the series does not exist for this catalog.
+    fix_if: >-
+      no point after a Sunday pass that ran on the build (read that pass's log and the deploy record), or days -1, a really stuck
+      cleanup: the alarm must have fired, so check its email reached the alerts address and tell the coordinator
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the governed DuckLake code deploy and then the next scheduled Sunday pass (04:05 UTC).
+    after_merge_due_days: 10
+test_obligations:
+  - source: terraform/personal/ducklake_maintenance_failure_alarms.tf
+    behavior: a crashed, timed-out or dropped run, a cleanup that deleted nothing, and a failed ops merge each have an alarm that emails
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_function_failure_alarm_sums_errors_and_dropped_events
+    red_green_expectation: red before (the file is absent), green after
+  - source: src/lambdas/ducklake_maintenance/_shared.py
+    behavior: the telemetry catalog's passes emit GcDrainCutoffDays
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_the_telemetry_stuck_alarm_reads_a_metric_its_catalog_emits
+    red_green_expectation: red before (the closed set lacks the name), green after
+constraints:
+  - No agent runs or triggers gc_ops, a merge or any maintenance action (Decision 284 cl.4, Decision 143); the proof is a replay and a scheduled pass.
+  - Every existing alarm, schedule, IAM grant and deletion guard stays as it is; ducklake_maintenance.tf is not edited (a standing test pins its three alarms).
+  - No agent runs terraform init, validate, plan or apply (Decisions 119 and 283); CI plans on the PR and applies on merge.
+  - The ops series stays undimensioned and the telemetry series dimensioned by MetaSchema (Decision 236 cl.5).
+  - Alarm descriptions state no threshold value (Decision 188's standing guard covers the sibling files).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Evidence and prototype.patch (applies to main 84b766a5; 88 tests in the five affected files pass): /mnt/project-files/maintenance-failure-alarms-rec-3908/."
+  - "What happened: the telemetry cleanup crashed on 2026-12-06, 12-13 and 12-20 and no alarm fired (rec-3908, rec-6555). A killed run emits no DuckLakeMaintenance metric, and GcDeletedSnapshots is emitted before the step that crashed, so the liveness alarm read healthy."
+  - "Replay 2026-09-10 to 2026-12-22, hourly: the failure alarm fires 5 times (10-10, 11-29, 12-06, 12-13, 12-20); ops merge failures 0 of 342 points; ops GcDrainCutoffDays never below 7 over 10 passes. Throttles run at about 20 a day and are normal, so they are not read."
+  - "Missing data is not breaching on all four: the cleanup metric is weekly, and absence has its own alarms (gc liveness today; ops merge_ops and control_health: rec-6008). A stuck alarm therefore clears within hours and fires again at the next stuck pass; its description says what the recovery email does not mean."
+  - "Residual: a pass that stops on a handled error other than a breaker trip (cannot connect, version mismatch) returns a 500 body and counts in no metric here; only the liveness alarms see it (rec-6008 for the ops merge and control health)."
+  - "The Terraform applies at merge, the code only at the next governed deploy, so ducklake-telemetry-gc-stuck has no data, and stays OK, until the first Sunday pass after that deploy."
+  - "Out of scope: rec-3908's gap 3 (the dry-run ladder in logs) served readings before the schedules were enabled; both are enabled (recorded on the rec)."
+  - "Contract file: rec-6555's build (merged 5444f84a) is its last editor. The prototype ends at 50,390 bytes; main is 50,392. The compaction tool selects no row here, so the 2026-10-25 row is made terse by hand; the rows marking a semantic break stay as they are."
+  - "Kept graduated shards (additive edits to the files they name): data-lake-lifecycle-per-rule-invariants, deploy-record-history-never-reclaimed, ducklake-partition-actions-guards, gc-ops-enablement-baseline-fixture-gate, maintenance-alarm-descriptions-threshold-free, maintenance-metric-catalog-dimension."
+  - "Decision-scout r1: FLAGS_FOUND, no BLOCK; one NOTE (Decision 193: a file count misses a byte-cap stall), fixed by reading GcDrainCutoffDays. r2: NO_FLAGS; CITE 193, 236, 275, 283, 39. Decisions triaged: 260 of 260. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5."
+  - "red_overlap 2026-12-22 23:55Z: blocked by rec-6518 (slo_breached, shared files none). Deferral: this plan edits no file that rec lists, and the operator let builds that share no files with it carry on (2026-12-22 23:04Z)."
+  - "Proof: steps 3 and 4 are cited as owner comments on the build PR naming the main sha (post-merge-proof.yaml evidence_url_shapes pr_comment)."
+  - "Operator: approach approved 2026-12-22 23:19Z ('write the plan')."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a6f4036f75d3e9ec5bfb1b146becf0e9647025b12306de3c099eaf87dab666f2"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:3e8d4b9739e943e7dcc9fe7aaeaeaa585f37e7e1044a2469c27d24ba0b1a37ef"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py, test_ducklake_maintenance_tf_invariants.py, tests/lambdas/ducklake_maintenance/test__shared.py -- add the nodes and the name; see step 1 fail.
+  - terraform/personal/ducklake_maintenance_failure_alarms.tf -- the four alarms; terraform fmt.
+  - src/lambdas/ducklake_maintenance/_shared.py -- add GcDrainCutoffDays to CATALOG_METRICS.
+  - docs/contracts/ducklake_maintenance.yaml -- reword the telemetry invariant, add the row, make the 2026-10-25 row terse; measure with wc -c.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 3 and 4 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; CI's apply deletes the four alarms (a delete waits for the gated approval) and the next governed deploy stops the extra telemetry metric. No data or schema change.
