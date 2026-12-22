@@ -4,8 +4,9 @@ The two bootstrap CI roles are reachable only from main's terraform-bootstrap-ap
 operator approval. Each predicate takes parsed or raw input so the red cases run on synthetic data; the registered check
 loads the real tree.
 
-  (a) triggers are exactly push to main (the listed paths) and workflow_dispatch with the one prove_gate input; no
-      pull_request*, workflow_call, workflow_run or schedule
+  (a) triggers are exactly push to main (the listed paths), one schedule and workflow_dispatch; the schedule is one
+      cron-only mapping equal to the one register row for this workflow (rec-3358), the dispatch inputs are exactly
+      prove_gate and apply, each a boolean defaulting to false; no pull_request*, workflow_call or workflow_run
   (b) jobs are exactly preview (tf-trusted-plan, deployment: false) and apply (literal tf-bootstrap-apply); both if-guards
       require refs/heads/main in every disjunct and apply needs preview
   (c) role/bootstrap-preview is assumed only by the preview job and role/bootstrap-apply only by the apply job, and no
@@ -19,6 +20,9 @@ loads the real tree.
   (i) the preview job runs the analyzer script after the read-only plan and before the gate's preview step, which passes
       --analyzer-json
   (j) no step of the apply job and no line of terraform_bootstrap_apply.sh names accessanalyzer or access-analyzer
+  (k) the apply job's if is exactly APPLY_IF, so its way-in is push, apply or prove_gate and never a schedule or a
+      no-input dispatch, and the apply job alone carries the terraform-bootstrap-apply concurrency group (queue, never
+      cancel); neither the workflow level nor the preview job does
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.ci_guards.validate_trusted_plan_environment import _disjuncts, _env_name, _jobs, _owned, _steps, _triggers
+from scripts.paths import role as path_role
 from scripts.verify_ci_workflow import _load
 
 WORKFLOW = "terraform-bootstrap-apply.yml"
@@ -69,6 +74,11 @@ PUSH_PATHS = frozenset(
     }
 )
 _MAIN = "github.ref == 'refs/heads/main'"
+APPLY_IF = (
+    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.apply || inputs.prove_gate) && "
+    "(needs.preview.outputs.has_changes == 'true' || inputs.prove_gate)"
+)
+CONCURRENCY_GROUP = "terraform-bootstrap-apply"
 _TF_CALL_RE = re.compile(r"(^|[\s;&|(])terraform\s+-")
 _PLAN_LEAK_RE = re.compile(r"\b(tee|cat)\b[^\n]*(plan\.(bin|json)|apply\.(bin|json))")
 
@@ -86,18 +96,52 @@ def _roles(job: dict[str, Any]) -> set[str]:
     return out
 
 
-def check_triggers(wf: dict[str, Any] | None) -> list[str]:
+def check_triggers(wf: dict[str, Any] | None, register_crons: list[str] | None = None) -> list[str]:
+    """register_crons: the crons of the register rows naming this workflow; None skips the register comparison."""
     if wf is None:
         return [f"a: {WORKFLOW} is missing"]
     on = _dict(wf.get("on"))
     push = _dict(on.get("push"))
     out = []
-    if _triggers(wf) != {"push", "workflow_dispatch"} or push.get("branches") != ["main"] or set(push) - {"branches", "paths"}:
-        out.append("a: on: must be exactly push (branches [main]) and workflow_dispatch")
+    if (
+        _triggers(wf) != {"push", "schedule", "workflow_dispatch"}
+        or push.get("branches") != ["main"]
+        or bool(set(push) - {"branches", "paths"})
+    ):
+        out.append("a: on: must be exactly push (branches [main]), schedule and workflow_dispatch")
     if set(push.get("paths") or []) != PUSH_PATHS:
         out.append("a: the push paths must be exactly the plan's list")
-    if set(_dict(_dict(on.get("workflow_dispatch")).get("inputs"))) != {"prove_gate"}:
-        out.append("a: workflow_dispatch must take exactly one input, prove_gate")
+    schedule = on.get("schedule")
+    if not (
+        isinstance(schedule, list) and len(schedule) == 1 and isinstance(schedule[0], dict) and set(schedule[0]) == {"cron"}
+    ):
+        out.append("a: on.schedule must be a list of exactly one mapping whose only key is cron")
+    elif register_crons is not None and [schedule[0]["cron"]] != register_crons:
+        out.append("a: the schedule cron must equal the one register row for this workflow")
+    if register_crons is not None and len(register_crons) != 1:
+        out.append("a: the register must hold exactly one row for this workflow")
+    inputs = _dict(_dict(on.get("workflow_dispatch")).get("inputs"))
+    if set(inputs) != {"prove_gate", "apply"}:
+        out.append("a: workflow_dispatch must take exactly the inputs prove_gate and apply")
+    for name, spec in ((n, inputs[n]) for n in ("prove_gate", "apply") if n in inputs):
+        if _dict(spec).get("type") != "boolean" or _dict(spec).get("default") is not False:
+            out.append(f"a: dispatch input {name} must be a boolean with default false")
+    return out
+
+
+def check_apply_reach(wf: dict[str, Any] | None) -> list[str]:
+    wf = wf or {}
+    jobs = _jobs(wf)
+    out = []
+    expr = str(jobs.get("apply", {}).get("if", "")).strip()
+    expr = re.sub(r"^\$\{\{|\}\}$", "", expr).strip()
+    if " ".join(expr.split()) != APPLY_IF:
+        out.append("k: the apply job's if must be exactly the allowed expression (push, apply or prove_gate only)")
+    group = _dict(jobs.get("apply", {}).get("concurrency"))
+    if group.get("group") != CONCURRENCY_GROUP or group.get("cancel-in-progress") is not False:
+        out.append(f"k: the apply job must carry concurrency group {CONCURRENCY_GROUP} with cancel-in-progress false")
+    if "concurrency" in wf or "concurrency" in jobs.get("preview", {}):
+        out.append("k: neither the workflow level nor the preview job may carry a concurrency group")
     return out
 
 
@@ -227,9 +271,16 @@ def check_apply_no_analyzer(wf: dict[str, Any] | None, script_text: str) -> list
     return []
 
 
-def run_all(wf: dict[str, Any] | None, others: dict[str, str], hcl: str, codeowners: str, script_text: str) -> list[list[str]]:
+def run_all(
+    wf: dict[str, Any] | None,
+    others: dict[str, str],
+    hcl: str,
+    codeowners: str,
+    script_text: str,
+    register_crons: list[str] | None = None,
+) -> list[list[str]]:
     return [
-        check_triggers(wf),
+        check_triggers(wf, register_crons),
         check_jobs(wf),
         check_roles(wf, others),
         check_approvals_first(wf),
@@ -239,10 +290,16 @@ def run_all(wf: dict[str, Any] | None, others: dict[str, str], hcl: str, codeown
         check_screen_first(wf),
         check_analyzer_step(wf),
         check_apply_no_analyzer(wf, script_text),
+        check_apply_reach(wf),
     ]
 
 
-def _load_tree() -> tuple[dict[str, Any] | None, dict[str, str], str, str, str]:
+def _register_crons() -> list[str]:
+    rows = _dict(yaml.safe_load(path_role("schedules").read_text(encoding="utf-8"))).get("schedules")
+    return [str(r.get("cron")) for r in _dict(rows).values() if _dict(r).get("workflow") == WORKFLOW]
+
+
+def _load_tree() -> tuple[dict[str, Any] | None, dict[str, str], str, str, str, list[str]]:
     root = _common.ROOT
     others = {
         str(p.relative_to(root)): p.read_text(encoding="utf-8")
@@ -257,6 +314,7 @@ def _load_tree() -> tuple[dict[str, Any] | None, dict[str, str], str, str, str]:
         (root / HCL).read_text(encoding="utf-8"),
         (root / ".github" / "CODEOWNERS").read_text(encoding="utf-8"),
         (root / APPLY_SCRIPT).read_text(encoding="utf-8"),
+        _register_crons(),
     )
 
 

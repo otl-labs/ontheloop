@@ -23,8 +23,8 @@ def _ulid_at(when: datetime) -> str:
     return _assemble_ulid(int(when.timestamp() * 1000), bytes(10))
 
 
-def test_registries_are_disjoint_and_hold_exactly_the_two_verbs() -> None:
-    assert set(cv.CONTENT_READS) == {"transcript_row_masked", "session_transcript_masked"}
+def test_registries_are_disjoint_and_hold_exactly_the_three_verbs() -> None:
+    assert set(cv.CONTENT_READS) == {"transcript_row_masked", "session_transcript_masked", "transcript_slice_masked"}
     assert set(cv.CONTENT_READS).isdisjoint(EVENT_READS)
     assert all("response" not in e.data for e in cv.CONTENT_READS.values())
 
@@ -76,7 +76,26 @@ def test_rendered_sql_has_no_placeholder_and_binds_only_known_names() -> None:
             "offset",
             "max_bytes",
             "max_rows",
+            "last_steps",
+            "from_step",
+            "to_step",
+            "around_event_id",
+            "radius",
+            "purposes",
+            "max_row_bytes",
         }
+    slice_sql = ev.render_sql(cv.CONTENT_READS["transcript_slice_masked"])
+    assert set(re.findall(r"\$([a-z_]+)", slice_sql)) == {
+        "session_id",
+        "part_from",
+        "part_to",
+        "last_steps",
+        "from_step",
+        "to_step",
+        "around_event_id",
+        "radius",
+        "purposes",
+    }
     assert "external_ref" in ev.render_sql(cv.CONTENT_READS["session_transcript_masked"])
 
 
@@ -121,3 +140,34 @@ def test_session_transcript_orders_by_the_declared_keys_in_order() -> None:
         found = order_by.find(key, cursor)
         assert found >= 0, key
         cursor = found + len(key)
+
+
+def test_slice_values_needs_exactly_one_anchor_and_bounded_caps() -> None:
+    entry = cv.CONTENT_READS["transcript_slice_masked"]
+    none = {"session_id": _SID}
+    for params in (none, {**none, "last_steps": 2, "from_step": 1}, {**none, "last_steps": 1, "around_event_id": _EVENT}):
+        with pytest.raises(ev.EventReadInputError):
+            ev.bind_values(entry, params)
+    for bad in (
+        {"to_step": 3},
+        {"last_steps": 1, "to_step": 3},
+        {"from_step": 4, "to_step": 3},
+        {"last_steps": 2, "radius": 1},
+        {"around_event_id": _EVENT, "radius": 21},
+        {"last_steps": 1, "max_row_bytes": 1_000_001},
+        {"last_steps": 1, "max_bytes": 5_000_001},
+        {"last_steps": 1, "max_bytes": 255},
+        {"last_steps": 1, "max_row_bytes": 10},
+        {"last_steps": 0},
+        {"last_steps": 1, "purposes": []},
+        {"last_steps": 1, "purposes": ["prompt", "prompt"]},
+        {"last_steps": 1, "purposes": ["nope"]},
+    ):
+        with pytest.raises(ev.EventReadInputError) as caught:
+            ev.bind_values(entry, {**none, **bad})
+        assert "nope" not in str(caught.value)
+    values = ev.bind_values(entry, {**none, "around_event_id": _EVENT})
+    assert (values["radius"], values["max_row_bytes"], values["max_bytes"]) == (2, 4096, 32768)
+    assert values["purposes"] == list(cv.DEFAULT_PURPOSES) and "tool_output" not in values["purposes"]
+    assert ev.bind_values(entry, {**none, "last_steps": None, "from_step": 0})["last_steps"] is None
+    assert ev.bind_values(entry, {**none, "last_steps": 3})["from_step"] is None
