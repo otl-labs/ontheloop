@@ -19,6 +19,8 @@ import subprocess
 import sys
 from typing import Optional
 
+from scripts.ci.convergence_classify import ROUTE_REASON_REVISE
+
 _ACK_RETRY = "After review, unlatch via the workflow_dispatch acknowledge-and-retry path."
 _JOBS = ("apply-sandbox", "gated-apply", "apply-reconcile", "gated-apply-reconcile")
 
@@ -71,6 +73,7 @@ def render_message(
     review_outcome: str = "",
     fresh_reason: str = "",
     run_url: str = "",
+    route_reason: str = "",
 ) -> str:
     if job == "apply-reconcile":
         return _render_apply_reconcile(apply_outcome, routed, sha, review_outcome, fresh_reason, run_url)
@@ -113,9 +116,13 @@ def render_message(
             "acknowledge-and-retry path (Decision 183). (Best-effort wake.)"
         )
     if apply_outcome == "success":
+        what = (
+            "the plan reviewer had answered REVISE; applied in CD after operator approval"
+            if route_reason == ROUTE_REASON_REVISE
+            else "IAM/trust/destroy change applied in CD after reviewer approval"
+        )
         return (
-            f"gated-apply converged GREEN for {head_sha} (IAM/trust/destroy change applied in CD after reviewer "
-            "approval); convergence record updated with commit_sha and plan_sha. "
+            f"gated-apply converged GREEN for {head_sha} ({what}); convergence record updated with commit_sha and plan_sha. "
             "(Best-effort wake; next planning session re-checks the record.)"
         )
     return (
@@ -160,6 +167,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         env("REVIEW_OUTCOME", ""),
         env("FRESH_REASON", ""),
         env("RUN_URL", ""),
+        env("ROUTE_REASON", ""),
     )
     try:
         subprocess.run(

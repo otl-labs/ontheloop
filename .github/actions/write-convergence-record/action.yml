@@ -20,7 +20,7 @@ inputs:
     description: "steps.apply.outcome -- 'success' writes green, anything else writes red."
     required: true
   refused:
-    description: "'true' skips the write without overwriting (apply-sandbox's convergence precondition refused on a red record). Not applicable outside apply-sandbox."
+    description: "'true' skips the write without overwriting (apply-sandbox's convergence precondition refused on a red record, or gated-apply's drift guard refused a green write)."
     required: false
     default: "false"
   dispatch-refused:
@@ -123,81 +123,21 @@ runs:
         EVENT_NAME: ${{ github.event_name }}
       run: |
         if [ "$REFUSED" = "true" ]; then
-          echo "Precondition refused on a red record; NOT overwriting the convergence record (anchor integrity)."
+          echo "The caller refused this write (convergence precondition or gated-apply drift guard); NOT overwriting the convergence record (anchor integrity)."
           exit 0
         fi
         if [ "$STILL_ACTIONABLE" != "true" ]; then
           echo "This run's target was already stale (race guard); NOT overwriting the convergence record."
           exit 0
         fi
+        # DEP-11 (T2.47) / Decision 154: neither a routed plan nor a pre-apply failure is a verdict on the infrastructure,
+        # so each merges a non-status marker and leaves status as it was (anti-masking, Decision 55).
         if [ "$ROUTED" = "true" ]; then
-          # DEP-11 (T2.47): routed is NOT a failure -- merge a non-status pending_gated MARKER
-          # instead of a bare skip, so a routed-pending episode is legible as pending-gated
-          # (distinct from out-of-band drift) in convergence_health, the drift rec, and the PR
-          # advisory status. Status is read-modify-written UNCHANGED (anti-masking, Decision 55);
-          # only the pending_gated field is added/refreshed. Absent status defaults to green
-          # (pass-on-absent convention, matches terraform-drift.yml's prior_status read) so a
-          # first-ever routed episode still produces a well-formed record.
-          echo "Guard routed to the gated-apply job (IAM/trust/destroy diff): merging a pending_gated MARKER (non-status field) -- status stays unchanged (anti-masking, Decision 55); routed is not a failure."
-          TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          RUN_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
-          EXISTING=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>/dev/null || echo "{}")
-          PRIOR_STATUS=$(printf '%s' "$EXISTING" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status','green'))" 2>/dev/null || echo "green")
-          RECORD=$(EXISTING="$EXISTING" TS="$TS" RUN_URL="$RUN_URL" SHA="$SHA" python3 -c "
-        import json, os
-        existing = json.loads(os.environ.get('EXISTING', '{}') or '{}')
-        existing.setdefault('status', 'green')
-        existing['pending_gated'] = {
-            'routed_at': os.environ['TS'],
-            'run_url': os.environ['RUN_URL'],
-            'commit_sha': os.environ['SHA'],
-        }
-        print(json.dumps(existing))
-        ")
-          printf '%s' "$RECORD" | aws s3 cp - "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" --content-type application/json
-          echo "Wrote pending_gated marker (status unchanged): ${RECORD}"
-          READBACK=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>/dev/null || echo "")
-          READBACK_STATUS=$(printf '%s' "$READBACK" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status','UNREADABLE'))" 2>/dev/null || echo "UNREADABLE")
-          if [ "$READBACK_STATUS" != "$PRIOR_STATUS" ]; then
-            echo "::error::CONVERGENCE_WRITE_VERIFY read-back status '${READBACK_STATUS}' != prior status '${PRIOR_STATUS}' after pending_gated marker merge; status must stay unchanged on a routed (non-failure) episode."
-            exit 1
-          fi
-          echo "Convergence record read-back verified: status unchanged (${READBACK_STATUS}), pending_gated marker present."
+          if ! bash "$GITHUB_ACTION_PATH/merge_status_marker.sh" pending_gated; then exit 1; fi
           exit 0
         fi
         if [ "$PRE_APPLY_FAILURE" = "true" ]; then
-          # Decision 154 / rec-2862: a failure BEFORE terraform apply ran (artifact fetch, tfvars,
-          # init, saved-plan fetch) does not satisfy red's predicate -- "an apply ran and left
-          # infrastructure in an unknown state". The apply never ran, so infrastructure is in its
-          # last-known state. Merge a non-status infra_error MARKER (mirrors the pending_gated
-          # read-modify-write shape immediately above): status stays UNCHANGED (read-modify-write,
-          # anti-masking Decision 55), only the infra_error field is added/refreshed.
-          echo "Pre-apply failure (no apply step ran; failed_step=${FAILED_STEP}): merging a non-status infra_error MARKER -- status stays unchanged (anti-masking, Decision 55/154); infrastructure was never touched by an apply this run."
-          TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          RUN_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
-          EXISTING=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>/dev/null || echo "{}")
-          PRIOR_STATUS=$(printf '%s' "$EXISTING" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status','green'))" 2>/dev/null || echo "green")
-          RECORD=$(EXISTING="$EXISTING" TS="$TS" RUN_URL="$RUN_URL" SHA="$SHA" FAILED_STEP="$FAILED_STEP" python3 -c "
-        import json, os
-        existing = json.loads(os.environ.get('EXISTING', '{}') or '{}')
-        existing.setdefault('status', 'green')
-        existing['infra_error'] = {
-            'routed_at': os.environ['TS'],
-            'run_url': os.environ['RUN_URL'],
-            'commit_sha': os.environ['SHA'],
-            'failed_step': os.environ.get('FAILED_STEP', ''),
-        }
-        print(json.dumps(existing))
-        ")
-          printf '%s' "$RECORD" | aws s3 cp - "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" --content-type application/json
-          echo "Wrote infra_error marker (status unchanged): ${RECORD}"
-          READBACK=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>/dev/null || echo "")
-          READBACK_STATUS=$(printf '%s' "$READBACK" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status','UNREADABLE'))" 2>/dev/null || echo "UNREADABLE")
-          if [ "$READBACK_STATUS" != "$PRIOR_STATUS" ]; then
-            echo "::error::CONVERGENCE_WRITE_VERIFY read-back status '${READBACK_STATUS}' != prior status '${PRIOR_STATUS}' after infra_error marker merge; status must stay unchanged on a pre-apply-failure episode."
-            exit 1
-          fi
-          echo "Convergence record read-back verified: status unchanged (${READBACK_STATUS}), infra_error marker present."
+          if ! bash "$GITHUB_ACTION_PATH/merge_status_marker.sh" infra_error; then exit 1; fi
           exit 0
         fi
         if [ "$REVIEW_OUTCOME" = "starved" ]; then
