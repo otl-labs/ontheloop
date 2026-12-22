@@ -164,7 +164,7 @@ class Sweep:
             self.retries += 1
             time.sleep(RETRY_DELAY_S)
 
-    def list_runs(self, hours: int = LISTING_HOURS, status: str | None = "completed") -> tuple[list[dict[str, Any]], bool]:
+    def list_runs(self, hours: int = LISTING_HOURS, status: str | None = None) -> tuple[list[dict[str, Any]], bool]:
         def fetch(path: str) -> dict[str, Any]:
             return self.get(path, stage="listing", counted=False)
 
@@ -207,6 +207,8 @@ class Sweep:
             return
         if self.handled(rid, attempt):
             self.counts["handled"] += 1
+            return
+        if run.get("status") != "completed":
             return
         old = created < baseline_at
         if old and self.now - created > BASELINE_AGE:
@@ -489,7 +491,7 @@ def run_sweep(args: argparse.Namespace) -> int:
         for run in sorted(newest, key=lambda r: str(r.get("id")) not in streaks):
             sweep.act(run, baseline_at)
         if listing_ok and sweep.repo_id is not None:
-            sweep.unlisted({str(r.get("id")) for r in runs})
+            sweep.unlisted({str(r.get("id")) for r in runs if r.get("status") == "completed"})
     finally:
         if not args.dry_run:
             save_cursor(cursor_path, cursor, now)
