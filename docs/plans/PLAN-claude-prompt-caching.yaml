@@ -14,7 +14,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6526 (Medium, ws-agents-in-github), on the T4.32 c1 transport; closes
   no criterion.
 closes_criteria: []
-cites: []
+cites: [dec:173, dec:296]
 scope:
   - file: scripts/llm/litellm_wire.py
     action: Modify
@@ -40,7 +40,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - Every request to an anthropic/ model carries the top-level automatic cache field, and no request to another provider does
   - Consecutive turns of one run send an unchanged prefix, so each turn can read what the last one wrote
-  - After the image re-pin, a real Claude persona run records cache-read tokens above zero from its second turn, and the run's cost with and without caching is stated from its recorded token classes
+  - After the image re-pin, a real Claude persona run records cache-read tokens above zero from its second turn, and those token classes at list price come to less than the same tokens uncached
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -94,12 +94,13 @@ verification_plan:
       [print({x:r.get(x) for x in ('requested_model','source_ordinal',*k)}) for r in c];
       p=litellm.model_cost[c[-1]['requested_model'].split('/',1)[1]];
       i,rd,w,o=(sum(r[x] or 0 for r in c) for x in k);
-      print('cached',i*p['input_cost_per_token']+rd*p['cache_read_input_token_cost']+w*p['cache_creation_input_token_cost']+o*p['output_cost_per_token'],
-      'uncached',(i+rd+w)*p['input_cost_per_token']+o*p['output_cost_per_token']);
-      assert len(c)>1 and all(r['requested_model'].startswith('anthropic/') for r in c) and c[-1]['tokens_cache_read']>0"
+      a=i*p['input_cost_per_token']+rd*p['cache_read_input_token_cost']+w*p['cache_creation_input_token_cost']+o*p['output_cost_per_token'];
+      b=(i+rd+w)*p['input_cost_per_token']+o*p['output_cost_per_token'];
+      print('list-price equivalent, never a spend: cached',a,'uncached',b,'ratio',a/b);
+      assert len(c)>1 and all(r['requested_model'].startswith('anthropic/') for r in c) and c[-1]['tokens_cache_read']>0 and a<b"
     expected: >-
       exit 0: every call is on an anthropic/ model, the first records cache-creation tokens and the last records
-      cache-read tokens above zero; both cost figures print
+      cache-read tokens above zero, and the cached list-price equivalent is below the uncached one
     fix_if: >-
       zero cache-read tokens with cache-creation tokens on every call means the prefix changes between turns; zero of both
       means the field did not reach the API or the pinned image predates the merge. A spent credit or an AWS placement
@@ -120,11 +121,16 @@ constraints:
   - Decision 235 -- existing transport, cold-start and usage tests pass unedited
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "Decision-scout verdict + CITE list: pending round 1"
+  - "Decision-scout verdict round 1: FLAGS_FOUND (WARN 217; NOTE 205, NS.6). CITE: 173, 296"
+  - >-
+    217 cl.4 (WARN), folded: step 5's figures are list-price equivalents from the token classes, never a cost or spend; the
+    contract's price table is rec-4031's. NS.6, folded: step 5 also asserts cached below uncached. 205 cl.4 (NOTE): that
+    clause already rules that CI RCA moves here with T4.26; deciding on cost not to move it would re-decide the clause,
+    which this plan does not do
   - >-
     PERSONA IMAGE INPUT: scripts/llm/litellm_wire.py is a config/persona_image.yaml build.copy row. The merge changes no
-    running persona; a re-pin does. No pin edit here: the change rides whichever re-pin follows it (coordinator's call),
-    and step 5 waits for that pin. DeepSeek request bodies are unchanged
+    running persona; a re-pin does, and the operator merges it (Decision 296 cl.6). No pin edit here: the change rides
+    whichever re-pin follows it, and step 5 waits for that pin. DeepSeek request bodies are unchanged
   - >-
     Probe at planning (offline, LiteLLM 1.106.2, field patched in): cache_control arrives top-level in the /v1/messages
     body, absent from no Claude call; three turns with thinking and parallel tool calls kept an exact prefix. The persona
@@ -143,7 +149,8 @@ context:
     its input from cache; the same tokens cost about 5 times more uncached. The move itself is a separate rec
   - A single-call run pays the 1.25x write on its input and reads nothing back; accepted (rec-6524's reviewer is one)
   - rec-6524 (plan reviewer move) does not edit litellm_wire.py; no order needed
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0c2375f0a886e8c4e6deb5c78c74a59bba86fcecce6af7fe81cfabcac058f25d"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
