@@ -96,15 +96,21 @@ def _approvals_body(repo: str, run_id: str) -> list[dict]:
     return body
 
 
+def _entry_login(entry: dict, name: str) -> str | None:
+    """The reviewer of one approvals entry for <name>, or None when the entry does not approve it."""
+    user = entry.get("user")
+    envs = entry.get("environments")
+    if entry.get("state") == "rejected" or not isinstance(user, dict) or not isinstance(envs, list):
+        return None
+    login = user.get("login")
+    names = {e.get("name") for e in envs if isinstance(e, dict)}
+    return login if name in names and isinstance(login, str) else None
+
+
 def _approver(body: list[dict], name: str, logins: set[str]) -> str | None:
     for entry in body:
-        user = entry.get("user")
-        envs = entry.get("environments")
-        if entry.get("state") != "approved" or not isinstance(user, dict) or not isinstance(envs, list):
-            continue
-        login = user.get("login")
-        names = {e.get("name") for e in envs if isinstance(e, dict)}
-        if name in names and isinstance(login, str) and login.lower() in logins:
+        login = _entry_login(entry, name)
+        if login is not None and login.lower() in logins:
             return login
     return None
 
