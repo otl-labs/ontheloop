@@ -40,21 +40,32 @@ scope:
       residual: two open PRs whose branches were pushed at the same commit share that head's runs, since the run title names
       only the commit.
     new_imports: [scripts.persona_contracts.findings_read]
+  - file: scripts/telemetry_reads/masked_fetch.py
+    action: Create
+    purpose: >-
+      Pure move out of scripts/telemetry_content.py, which is at exactly 500 SLOC with rec-6272's build (PR 3263): FRAME_PREFIX,
+      PAGE_ROWS, PAGE_BYTES, HashMismatch, NoProgress, _sha256, fetch_row, _trim_whole_chars, fetch_row_range, fetch_session
+      and _framed, bodies unchanged (Decision 128 decomposition, no budget raise). It imports nothing from telemetry_content,
+      so python -m scripts.telemetry_content raises and catches one HashMismatch class and exit code 2 holds.
   - file: scripts/telemetry_content.py
     action: Modify
     purpose: >-
+      Re-exports the names moved to masked_fetch.py, so findings_read, packets.py (which replaces telemetry_content.fetch_row
+      on this module) and the tests keep their imports.
       persona gains --pr N. With it --from and --to are optional (both or neither; given, they narrow the run listing and
       the output says runs outside the range were not looked for); without it both stay required. --pr reads Actions
-      (litellm) runs only and argparse refuses --pr with --producer claude_code. The listing reads persona_runs_window only
-      over the matched runs' days and keeps rows whose workflow_run_id equals a matched run id as text; --counts and --read
-      then work on those rows unchanged. Every --pr mode ends with a coverage block on stdout: one line per head (short sha,
+      (litellm) runs only and argparse refuses --pr with --producer claude_code. The listing reads persona_runs_window one UTC
+      day per call, only for the matched runs' days, because wider windows run the reader out of memory (rec-6537), and it
+      refuses --pr with persona all; a day the reader refuses fails the command, never a wider or repeated call. It keeps rows
+      whose workflow_run_id equals a matched run id as text; --counts, --read and --search then work on those rows unchanged.
+      Every --pr mode ends with a coverage block on stdout: one line per head (short sha,
       runs, rows), each run id and GitHub conclusion for a head with no row, totals, and a line saying in-session runs are
       not tied to a pull request and are not listed. It never guesses why a row is missing. The persona argument also accepts
       a persona id of docs/contracts/executor-personas.yaml, mapped to its registry_key through
       scripts.persona_contracts.schema.load_index (no second map); output keeps the registry key. pr_runs is imported inside the
       persona branch, since findings_read already imports this module lazily. A ReadError prints its class word and exits 1.
-      Target at most 30 added SLOC (351 on main 5ea1f06b, 417 with PR 3198).
-    new_imports: [scripts.telemetry_reads.pr_runs, scripts.persona_contracts.schema]
+      At most 30 added SLOC beside the move (about 430 after both).
+    new_imports: [scripts.telemetry_reads.masked_fetch, scripts.telemetry_reads.pr_runs, scripts.persona_contracts.schema]
   - file: tests/telemetry_reads/__init__.py
     action: Create
     purpose: Package marker, as the other tests packages have.
@@ -64,30 +75,43 @@ scope:
       Fake-get tests: a force-pushed head is kept and an unpushed commit is not; a run of another head, a push-event title and
       a run outside main are dropped; a push before the PR opened counts only as the opening head; a re-run's later day is
       included; each typed refusal raises.
+  - file: tests/telemetry_reads/test_masked_fetch.py
+    action: Create
+    purpose: >-
+      test_cli_names_are_the_moved_objects: each moved name on scripts.telemetry_content is the masked_fetch object. The
+      behavior of the moved bodies stays covered by the unchanged tests in tests/test_telemetry_content.py.
+  - file: tests/telemetry_reads/test_persona_pr.py
+    action: Create
+    purpose: >-
+      The coverage block in list, counts, read and search modes with a head that has no row; the flag rules; each reader call
+      spans one UTC day and a refused day exits 1 after one call. Here because tests/test_telemetry_content.py is at 449 SLOC
+      with PR 3263; reuses that module's fakes.
   - file: tests/test_telemetry_content.py
     action: Modify
     purpose: >-
-      test_persona_accepts_canonical_id_and_filters_by_pr (the rec's acceptance: persona plan_critic with --pr lists only that
-      PR's runs and reads plan-critique); the coverage block in list, counts and read modes with a head that has no row; the
-      flag rules. Existing tests are unchanged.
+      One added test, test_persona_accepts_canonical_id_and_filters_by_pr (the rec's acceptance: persona plan_critic with --pr
+      lists only that PR's runs and reads plan-critique). Existing tests are unchanged.
 bundled_recommendations: [rec-6270]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - telemetry_content persona plan_critic --pr N lists only the Actions plan-critique runs of that pull request, force-pushed heads included.
   - Every --pr output states each head's run and row counts, and names the runs of a head that has no telemetry row for the persona.
-  - A GitHub listing or reader window that cannot be read whole prints one error word and exits 1, never a partial listing; --read keeps exit 3 for rows older than the content reader's 90-day window.
-  - persona without --pr behaves as before, and also accepts the persona ids of executor-personas.yaml.
+  - Each --pr reader call spans one persona and one UTC day; a GitHub listing or reader day that cannot be read whole prints one error word and exits 1, never a partial listing; --read keeps exit 3 for rows older than the content reader's 90-day window.
+  - persona without --pr and every other command behave as before, exit codes included; persona also accepts the persona ids of executor-personas.yaml.
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: Resolver, filter, coverage, id mapping and flag rules in the mirror tests (fast tier).
     command: >-
       bin/venv-python -m pytest tests/telemetry_reads/test_pr_runs.py
+      tests/telemetry_reads/test_masked_fetch.py::test_cli_names_are_the_moved_objects
+      tests/telemetry_reads/test_persona_pr.py::test_persona_pr_prints_coverage_in_every_mode
+      tests/telemetry_reads/test_persona_pr.py::test_persona_pr_flag_rules
+      tests/telemetry_reads/test_persona_pr.py::test_persona_pr_reads_one_day_per_call_and_stops_on_a_refused_day
       tests/test_telemetry_content.py::test_persona_accepts_canonical_id_and_filters_by_pr
-      tests/test_telemetry_content.py::test_persona_pr_prints_coverage_in_every_mode
-      tests/test_telemetry_content.py::test_persona_pr_flag_rules
       tests/test_telemetry_content.py::test_persona_lists_one_line_per_run_without_keys
+      tests/test_telemetry_content.py::test_hash_mismatch_exits_2
       -q
     expected: All pass; the new tests fail before the change (unknown flag, missing module).
     fix_if: A test fails or a node is not collected.
@@ -103,7 +127,10 @@ verification_plan:
       T="bin/venv-python -m scripts.telemetry_content --profile agent_platform persona";
       echo "pc $($T plan_critic --pr 3176 | grep -c ' plan-critique litellm ') cr $($T code_reviewer --pr 3123 | grep -c ' code-review litellm ')"
     expected: pc 6 cr 2
-    fix_if: Any other count; compare the listed run ids with the persona-verdict runs titled with the PR's heads.
+    fix_if: >-
+      Any other count; compare the listed run ids with the persona-verdict runs titled with the PR's heads. On an
+      OutOfMemoryException stop all telemetry reads for 15 minutes and rerun once (rec-6537's safe-read rule): that is a failed
+      read, never a count.
     hermetic: false
     graduation: not-applicable
   - step: 3
@@ -126,6 +153,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/test_telemetry_content.py::test_persona_accepts_canonical_id_and_filters_by_pr
     red_green_expectation: red before (unknown --pr), green after
+  - source: scripts/telemetry_reads/masked_fetch.py
+    behavior: the CLI module exposes the moved objects themselves, so the hash-mismatch exit code holds
+    verification_step: 1
+    test_selector: tests/telemetry_reads/test_masked_fetch.py::test_cli_names_are_the_moved_objects
+    red_green_expectation: red before (no module), green after
 constraints:
   - >-
     No core surface names a pull request (Decision 234 cl.4): the resolver and the CLI are repository_only.
@@ -137,12 +169,13 @@ constraints:
   - rec-6210 (positive --max-runs, a cap on content-reader calls) stays its own plan; --read keeps today's bounds.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Build order on scripts/telemetry_content.py: rec-6274 (PR 3198) first, then this plan, then rec-6272 (its persona --search takes this plan's filtered rows), then rec-6276 (draft PR 3217). rec-6277 (PR 3193) shares no file and needs no order. The plan whose build passes 500 SLOC owns the decomposition."
+  - "Build order on scripts/telemetry_content.py: rec-6274 (PR 3198) is on main; rec-6272 (PR 3263) merges first and leaves the file at exactly 500 SLOC; this build owns the split. rec-6537's listing plan and rec-6276 (PLAN-cross-day-transcript-search) edit the file after this one, or stay at or under 500 if they build first. rec-6277 (PR 3193) shares no file."
+  - "rec-6537 will replace transcript_keys in the persona_runs_window row with a count and a one-run key read. The --pr filter and the coverage block read only workflow_run_id and row counts, so neither order changes them. Until it lands a busy persona day (plan-critique 2026-12-17 and 2026-12-18) answers 413 even alone, and --pr for a PR open on such a day exits 1 naming the window."
   - "Not a dependency of the code reviewer probe (rec-6290, PR 3216): it scores saved run artifacts, not telemetry."
   - "Measured 2026-12-22 on PRs 3123, 3176, 3184, 3186: 7 to 9 GitHub calls, 6 to 9 s; on 3123 and 3184 pulls/N/commits missed 2 of 4 runs because a force-push replaced the head."
   - "Blind consult: /mnt/project-files/persona-pr-filter-rec-6270/advisor-brief/ADVICE.md."
-  - "red_overlap 2026-12-22: blocked by the four-hour rule alone on rec-6423, rec-6424, rec-6465, rec-6466 (leaked test ROOT; shared files none). Deferred: PLAN merged in PR 3203 repairs them and its build is running; this plan touches none of their files."
-  - "Kept graduated shards (assertions additive only): persona-runs-window-binding-and-cli, telemetry-content-row-byte-range."
+  - "red_overlap 2026-12-22 20:15Z: blocked. rec-6518 rule disjoint, shared none. rec-6543 rule overlap, shared 18 test modules (tests/test_telemetry_content.py, test_findings_read.py, the dual-run and disposition tests) that reach the reader client by import only. Deferred: both reds are the telemetry reader's memory and response size, repaired by the rec-6537 thread's plans in src/common and the reader Lambda; this plan edits none of those files, adds no reader load beyond one persona-day per call, and Benjamin asked for it on 2026-12-22 knowing main is red. Re-run at build start."
+  - "Kept graduated shards (assertions additive only): persona-runs-window-binding-and-cli, telemetry-content-row-byte-range, transcript-slice-unit, and transcript-search-unit once rec-6272's build adds it."
   - "Decision-scout r1 FLAGS_FOUND on 93cade04: Decision 234 WARN (a core_engine module keyed on a pull request number) resolved by moving the module to repository_only scripts/telemetry_reads/; NS.5 NOTE and the Decision 239 exit-code question folded into constraints and acceptance. Decisions triaged: 258 of 258. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 3/5. CITE: 231, 239, 290."
   - "Decision-scout r2 NO_FLAGS on 128760e8. Decisions triaged: 258 of 258. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 3/5. CITE: 231, 234, 239, 290."
 gate_rounds:
@@ -155,7 +188,8 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Confirm rec-6274's build is on main; re-measure telemetry_content.py SLOC.
+  - Confirm rec-6272's build (PR 3263) is on main; re-run red_overlap; re-measure telemetry_content.py SLOC.
+  - scripts/telemetry_reads/masked_fetch.py, the re-exports and test_masked_fetch.py -- the move alone, existing tests green.
   - scripts/telemetry_reads/pr_runs.py and its test module -- the resolver per the scope row.
   - scripts/telemetry_content.py and its tests -- the flag, the id mapping, the filter and the coverage block.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
