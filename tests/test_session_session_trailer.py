@@ -40,6 +40,14 @@ def test_a_foreign_key_fails(monkeypatch, tmp_path, capsys):
     assert st.trailer_line("OWN") in capsys.readouterr().err
 
 
+def test_a_commit_shared_by_two_sessions_passes(monkeypatch, tmp_path):
+    monkeypatch.setenv(VAR, "cse_OWN")
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "m"
+    path.write_text(_msg("EARLIER", "OWN"), encoding="utf-8")
+    assert st.main(["commit-msg", str(path)]) == 0
+
+
 def test_the_own_key_passes(monkeypatch, tmp_path):
     path = tmp_path / "m"
     path.write_text(_msg("OWN"), encoding="utf-8")

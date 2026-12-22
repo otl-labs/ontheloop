@@ -141,10 +141,11 @@ def stamp(path: Path, environ: Mapping[str, str], root: Path) -> None:
 def _commit_msg(path: Path, environ: Mapping[str, str], root: Path) -> int:
     if _sequencer_active(root):
         return 0
-    foreign = foreign_to_session(path.read_text(encoding="utf-8"), environ)
-    if not foreign:
-        return 0
+    message = path.read_text(encoding="utf-8")
+    foreign = foreign_to_session(message, environ)
     own = own_key(environ) or ""
+    if not foreign or own in trailer_keys(message):
+        return 0
     sys.stderr.write(f"Claude-Session trailer names another session ({', '.join(foreign)}), not this one.\n")
     sys.stderr.write(f"replace the trailer with:\n{trailer_line(own)}\n")
     return 1
