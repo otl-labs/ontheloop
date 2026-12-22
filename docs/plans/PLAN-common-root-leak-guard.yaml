@@ -1,0 +1,155 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: common-root-leak-guard
+intent: >-
+  Stop the order-dependent full-tier reds on main (rec-6423, rec-6424, filed again as rec-6465, rec-6466): fix the
+  four test helpers that leave a static ROOT in scripts.checks._common, and add a teardown guard that fails any test
+  leaving one behind, so a future leak reds its own test instead of an unrelated later test on the same worker.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-common-root-leak-guard.yaml
+phase: >-
+  ci_rca (rec-6423 High, ws-agents-in-github; Main Canary run 50678943863 and main-validate run 50903024252, 12
+  occurrences across the four recs). Names no tier_item, so the Tier Item Freshness Gate is skipped. No exit
+  criterion closed. Test-only change, no Lambda-packaged file, no deploy: V2.
+cites: []
+scope:
+  - file: tests/test_session_handoff_evidence.py
+    action: Modify
+    purpose: >-
+      The two save/restore sites (_write_real_evidence and TestPushDecision.test_deny_on_dirty_start) that set
+      validation_result._common.ROOT by plain assignment and restore orig_root by plain assignment become
+      mock.patch.object(validation_result._common, "ROOT", <worktree>) with blocks. The plain restore writes the
+      __getattr__-resolved real root into the module __dict__, which shadows PEP 562 __getattr__ for the rest of the
+      xdist worker. No other line changes.
+  - file: tests/hooks/test_handoff_evidence_gate.py
+    action: Modify
+    purpose: >-
+      Same change at its two sites (_write_real_evidence and
+      TestAdapterRouting.test_warn_emits_additional_context_and_system_message_never_permission_decision).
+  - file: tests/fixtures/root_leak.py
+    action: Create
+    purpose: >-
+      LAZY_ROOTS, a tuple of (module name, attribute) pairs for the three PEP 562 roots fixture_project steers
+      (scripts.checks._common, scripts.validate, scripts.roadmap.plan_obligations, each ROOT); pop_leaked(modules)
+      returns "module.attr" for each pair whose module is loaded and holds the attribute in its __dict__, deleting it
+      (reads vars() of sys.modules entries only, never imports, never hasattr); and a pytest_runtest_teardown
+      wrapper hook that, after every fixture finalizer and monkeypatch undo has run, calls pop_leaked and fails the
+      test with its node id and the leaked names.
+  - file: tests/conftest.py
+    action: Modify
+    purpose: >-
+      Registers the guard for every test by importing pytest_runtest_teardown from tests.fixtures.root_leak (one
+      import line, noqa F401), beside the existing global autouse guards.
+  - file: tests/checks/_common/test_root_leak_guard.py
+    action: Create
+    purpose: >-
+      Unit tests for the guard: a planted ROOT in a loaded module's __dict__ is reported and removed; an absent one
+      is silent; monkeypatch.setattr then undo leaves nothing to report; a plain save/restore assignment (the
+      defect's shape) is reported; the teardown hook raises pytest's fail outcome naming the node id after a
+      planted ROOT and stays silent otherwise; the session's plugin manager carries the hook from
+      tests.fixtures.root_leak (wiring).
+bundled_recommendations: [rec-6423, rec-6424]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - No test in the suite leaves a static ROOT on the three lazy-root modules (the guard passes on a full run).
+  - The two TestAccountingDeclaration tests pass after either polluting file in fixed order (red before).
+  - With the four sites unfixed, the guard reds the polluting tests themselves, under any order.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Guard unit tests (red before, the file does not exist at main).
+    command: bin/venv-python -m pytest tests/checks/_common/test_root_leak_guard.py -q
+    expected: exit 0, every guard test passes
+    fix_if: a test fails (fix tests/fixtures/root_leak.py, never the test)
+    hermetic: true
+    expected_literals: ["passed"]
+    graduation: waive
+    graduation_waiver_reason: These are ordinary suite tests that every full tier runs; a shard would duplicate them.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Defect repro, fixed order: each polluting file then the two victims (red before; at main 9bfa24ec the first
+      command fails both TestAccountingDeclaration tests).
+    command: >-
+      bin/venv-python -m pytest --randomly-dont-reorganize
+      tests/test_session_handoff_evidence.py::TestPushDecision
+      tests/checks/typing/test_mypy_baseline.py::TestAccountingDeclaration -q &&
+      bin/venv-python -m pytest --randomly-dont-reorganize
+      tests/hooks/test_handoff_evidence_gate.py::TestAdapterRouting
+      tests/checks/typing/test_mypy_baseline.py::TestAccountingDeclaration -q
+    expected: both runs exit 0 with no failed and no error
+    fix_if: a victim fails or the guard errors a polluter (a site was missed; fix it with mock.patch.object)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Step 3's full-suite guard run proves the general property every full tier re-proves.
+  - step: 3
+    phase: pre-deploy
+    action: Full test suite with the guard on, random order, xdist (proves no other polluter exists today).
+    command: bin/venv-python -m pytest tests -n 4 -q
+    expected: exit 0; no teardown error naming a static ROOT
+    fix_if: >-
+      the guard errors another test (fix that test's restore at source: an in-scope file now, any other file by plan
+      amendment; never relax the guard)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The guard itself is the standing regression check on every run.
+  - step: 4
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR; adds no new guard.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the commit and rebase, before push (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure -- fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: tests/fixtures/root_leak.py
+    behavior: a static ROOT left on a lazy-root module fails the leaking test at teardown and is removed
+    verification_step: 1
+    test_selector: tests/checks/_common/test_root_leak_guard.py
+    red_green_expectation: red before (file absent), green after
+constraints:
+  - Test-only change; no scripts/ or src/ file changes. Product code is correct.
+  - The guard fails the leaking test; it never resets silently (a silent reset hides the defect).
+  - validate_file_location_roots' receiver-form blind spot (operator card 2026-12-01 10:00Z) is not widened.
+  - No extra CI jobs; the guard costs a few dict lookups per test.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause (checked 2026-12-22): pytest 9.2.0 monkeypatch.setattr on a module records the old value from __dict__ and deletes on undo, and mock.patch deletes on exit, so neither leaks. The plain orig_root restore in the four scope sites does. Fixed-order repro: either polluting file before TestAccountingDeclaration fails both tests at main 9bfa24ec."
+  - "The recs' acceptance runs test_project_resolver first, which does not leak, so it passes with the defect present; the build rewrites rec-6423 and rec-6424 acceptance to the step 1 and step 2 node ids."
+  - "Blind consult (/mnt/project-files/root-leak-flaky-tests/advisor-brief/ADVICE.md): fix at source plus a guard that reds the polluter; reject silent reset and static-check widening; use a teardown hook, not an autouse fixture, so it runs after monkeypatch undo; cover the three fixture_project roots only."
+  - "rec-6465 and rec-6466 duplicate rec-6423 and rec-6424 (same tests, same cause). The bundle limit keeps them out of the trailer; after merge the build closes each as superseded, closure verdict duplicate, naming its twin and the merge SHA, and reads it back."
+  - "All four recs are escape-classified (escape_mode tier_misplaced, escape_class no-edge). This plan adds a test (tests/checks/_common/test_root_leak_guard.py) and a standing guard; if the trailer close is refused, the build closes per the refusal's manual_route line and reports it."
+  - "NEAR_CAP: tests/test_session_handoff_evidence.py is 499 of 500 SLOC. Each with block replaces four lines (orig_root read, try, finally, restore), so the file shrinks; the one new import (unittest.mock) keeps it under 500. The build measures SLOC after the edit."
+  - "Graduated shards kept, not edited: handoff-exempt-set-from-base-ref, handoff-gate-admits-ccr-session-branch, handoff-gate-denies-unattested-push, handoff-real-contract-exempt-clause (tests/test_session_handoff_evidence.py), handoff-gate-registered, handoff-gate-shim-fails-closed (tests/hooks/test_handoff_evidence_gate.py): their node ids and claims are unchanged; only helper bodies change."
+  - "Unbuilt plans sharing a file: PLAN-folder-agents-md-prep (both test files) and PLAN-hook-edit-tools-one-home (tests/hooks/test_handoff_evidence_gate.py); whichever builds second rebases."
+  - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-22 ~09:3xZ, exit 1 blocked): rec-6423 and rec-6424 repairs_this_red; rec-6465 and rec-6466 track_a_in_slo (duplicates, above); rec-6261 and rec-6432 selector_fail_closed with no shared scope file. Deferral rationale: this plan repairs the test-defect reds every other build waits on and touches no file of rec-6261 or rec-6432 (rec-6261 is being closed by hand as fixed by PR 3081); the build re-runs red_overlap at its start."
+  - "tests/test_prompt_compliance.py and test_validate_instruction_architecture_layers.py assign ROOT on private module copies with a real constant; not this defect."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create tests/fixtures/root_leak.py and register its hook in tests/conftest.py (scope rows 3-4).
+  - Create tests/checks/_common/test_root_leak_guard.py (scope row 5).
+  - With the guard in place and the four sites still unfixed, run step 2's first command and record that the guard errors the polluting tests (the fails-without evidence for rows 1-2).
+  - Replace the four save/restore sites with mock.patch.object blocks (scope rows 1-2).
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Commit with the squash trailer Resolves: rec-6423, rec-6424.'
+  - 'Report: what was implemented, step 3 run summary, and the closure read-backs.'
