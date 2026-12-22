@@ -23,44 +23,55 @@ locals {
     ],
   )
 
-  agent_session_observe_statements = [
-    {
-      Sid    = "ObservabilityMetricRead"
-      Effect = "Allow"
-      Action = [
-        "cloudwatch:GetMetricStatistics",
-        "cloudwatch:GetMetricData",
-        "cloudwatch:ListMetrics",
-        "cloudwatch:DescribeAlarms",
-        "logs:DescribeLogGroups",
-      ]
-      Resource = "*"
-    },
-    {
-      Sid    = "ObservabilityLogStreamRead"
-      Effect = "Allow"
-      Action = [
-        "logs:DescribeLogStreams",
-        "logs:GetLogEvents",
-        "logs:FilterLogEvents",
-      ]
-      Resource = [
-        "arn:aws:logs:${var.aws_region}:${var.account_id}:log-group:/aws/lambda/agent-platform-*",
-        "arn:aws:logs:${var.aws_region}:${var.account_id}:log-group:/aws/lambda/agent-platform-*:log-stream:*",
-      ]
-    },
-    {
-      Sid    = "IAMRoleRead"
-      Effect = "Allow"
-      Action = [
-        "iam:GetRole",
-        "iam:GetRolePolicy",
-        "iam:ListRolePolicies",
-        "iam:ListAttachedRolePolicies",
-      ]
-      Resource = "arn:aws:iam::${var.account_id}:role/*"
-    },
-  ]
+  agent_session_observe_statements = concat(
+    [
+      {
+        Sid    = "ObservabilityMetricRead"
+        Effect = "Allow"
+        Action = [
+          "cloudwatch:GetMetricStatistics",
+          "cloudwatch:GetMetricData",
+          "cloudwatch:ListMetrics",
+          "cloudwatch:DescribeAlarms",
+          "logs:DescribeLogGroups",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "ObservabilityLogStreamRead"
+        Effect = "Allow"
+        Action = [
+          "logs:DescribeLogStreams",
+          "logs:GetLogEvents",
+          "logs:FilterLogEvents",
+        ]
+        Resource = [
+          "arn:aws:logs:${var.aws_region}:${var.account_id}:log-group:/aws/lambda/agent-platform-*",
+          "arn:aws:logs:${var.aws_region}:${var.account_id}:log-group:/aws/lambda/agent-platform-*:log-stream:*",
+        ]
+      },
+    ],
+    # Consumer: src/common/ducklake_api_cause.py (Decision 256 Update, rec-6277). FilterLogEvents only, never GetLogEvents.
+    [for group in aws_cloudwatch_log_group.agent_ducklake_api_access : {
+      Sid      = "ApiAccessLogCauseRead"
+      Effect   = "Allow"
+      Action   = "logs:FilterLogEvents"
+      Resource = [group.arn, "${group.arn}:*"]
+    }],
+    [
+      {
+        Sid    = "IAMRoleRead"
+        Effect = "Allow"
+        Action = [
+          "iam:GetRole",
+          "iam:GetRolePolicy",
+          "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies",
+        ]
+        Resource = "arn:aws:iam::${var.account_id}:role/*"
+      },
+    ],
+  )
 
   agent_session_ducklake_policy_json = jsonencode({
     Version   = "2012-10-17"
