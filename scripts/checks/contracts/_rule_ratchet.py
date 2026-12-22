@@ -10,9 +10,12 @@ event-table leg, a new contract's founding legs, a first review_by on a class-le
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from scripts import contract_rules
 from scripts.checks.contracts._rule_grammar import CONTENT_THRESHOLD, table_class_of
@@ -77,11 +80,22 @@ def view_of(root: Path, table: str) -> TableView:
         if CONTENT_THRESHOLD in intent:
             view.sized.add(column)
     for column, spec in (raw.get("fields") or {}).items():
-        view.amendments[column] = [e for e in (spec.get("amendment_log") or []) if isinstance(e, dict)]
         ref = spec.get("$ref")
+        log = [*(spec.get("amendment_log") or []), *_target_amendments(contracts, ref)]
+        view.amendments[column] = [e for e in log if isinstance(e, dict)]
         if ref and contract_rules.split_ref(ref) == contract_rules.REGISTRY_KEY_REF:
             view.registry_sourced.add(column)
     return view
+
+
+def _target_amendments(contracts: Path, ref: str | None) -> list[Any]:
+    """A $ref field's definition, and so the amendment rows for a rule change on it, live in its target. No ref or an
+    unreadable target adds no rows, so the ratchet stays closed."""
+    rows: list[Any] = []
+    with suppress(ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        file_name, field_name = contract_rules.split_ref(ref or "")
+        rows = list(contract_rules.load_yaml(contracts / file_name)["fields"][field_name].get("amendment_log") or [])
+    return rows
 
 
 def _gained(base: TableView, head: TableView, column: str) -> list[dict[str, Any]]:
