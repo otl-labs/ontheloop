@@ -62,7 +62,7 @@ scope:
       other verbs. Both reach SQL as bound values only. The 90-day limit is not checked here. WINDOW_SEARCH_SQL covers one day: dedupe over key columns only, join the
       winners to content, compute flagged (regexp_matches with $gate) and matched (contains with $phrase; ASCII fold by
       translate(), never lower()), then return content for every flagged row and for the first three matched unflagged rows
-      of each session, plus the day's count of rows held as separate objects. No whole-row window function over content.
+      of each session with that session's count of them (so more and sessions_matched are exact), plus the day's count of rows held as separate objects. No whole-row window function over content.
       The key-only dedupe restates ducklake_event_read_sql.py's R4/R5 rule, whose compose() compares whole rows;
       test_superseded_row_is_never_returned holds the two to the same winners.
       The day's conflicted keys come from the existing conflict_select(TRANSCRIPTS), which compares only keys stored more
@@ -99,12 +99,19 @@ scope:
   - file: scripts/telemetry_content.py
     action: Modify
     purpose: >-
-      search-days PATTERN --from D --to D [--ignore-case] [--purposes p,q] [--producers a,b] [--max-sessions N] [--max-calls N]:
-      follows next_day_to one call at a time, repeats a typed 504 on the same window at most twice (the reader keeps its
-      file cache), prints each session's id and hits inside the nonce frame and one machine line, whose sessions and
-      days_searched count distinct sessions and days over all calls: complete= truncated= sessions=
-      sessions_matched= days_searched= unsearched_objects= conflicts= content_calls=. Help says to follow a hit with search SESSION_ID, and that no hit
-      under complete=false means not searched, not absent.
+      The search-days subcommand's parser row and a call into content_days.py; no other logic, so the file stays under 500
+      SLOC after rec-6274's and rec-6272's commands.
+    new_imports: [scripts.telemetry_capture.content_days]
+  - file: scripts/telemetry_capture/content_days.py
+    action: Create
+    purpose: >-
+      search-days [--ignore-case] [--purposes p,q] [--producers a,b] [--max-sessions N] [--max-calls N, default 14] --from D
+      --to D -- PATTERN: follows next_day_to one call at a time, repeats a typed 504 on the same window at most twice (the
+      reader keeps its file cache), prints each session's id and hits inside the nonce frame and one machine line, whose
+      sessions and days_searched count distinct sessions and days over all calls: complete= truncated= sessions=
+      sessions_matched= days_searched= unsearched_objects= conflicts= content_calls=. Help says to follow a hit with
+      search SESSION_ID, and that no hit under complete=false means not searched, not absent. The framing function is
+      passed in, so this module never imports telemetry_content.py.
   - file: scripts/telemetry_fact_index/verb_outputs.py
     action: Modify
     purpose: DECLARED_CONTENT_VERBS and CONTENT_MAPS gain the verb's envelope, session and hit keys.
@@ -145,18 +152,18 @@ scope:
       test_day_outside_the_read_window_is_404_before_any_connection.
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
     action: Modify
-    purpose: The served-set and describe nodes gain the fifth verb and _LOG_FIELDS gains day_from and day_to; nothing else (the file is near its 500-line cap).
+    purpose: The served-set and describe nodes gain the fifth verb and _LOG_FIELDS gains day_from and day_to; nothing else, and new nodes for this verb go in test_window_search.py (the file is near its 500-line cap).
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_access_log.py
     action: Modify
     purpose: The closed field set gains day_from and day_to; new test_window_read_logs_its_days_and_no_session.
   - file: tests/common/test_ducklake_content_read_verbs.py
     action: Modify
     purpose: >-
-      The served-verbs node gains the fifth verb; the pinned bound-name set gains gate and phrase, and rec-6272's assertion
+      The served-verbs node gains the fifth verb; the pinned bound-name set gains gate, phrase and producers (purposes comes with rec-6274), and rec-6272's assertion
       that pattern is never bound stays; new test_window_search_values_defaults_and_refusals.
-  - file: tests/test_telemetry_content.py
-    action: Modify
-    purpose: test_search_days_follows_the_next_day_and_retries_a_typed_504_twice.
+  - file: tests/telemetry_capture/test_content_days.py
+    action: Create
+    purpose: test_search_days_follows_the_next_day_and_retries_a_typed_504_twice, driven through telemetry_content.main.
   - file: tests/telemetry_fact_index/test_verb_outputs.py
     action: Modify
     purpose: test_window_search_declarations_equal_what_serve_window_search_returns.
@@ -170,7 +177,7 @@ acceptance_criteria:
   - rec-6276's acceptance node passes over a real DuckDB catalog.
   - No text that mask() changes is ever classed as clean by the gate, for every read_masked class.
   - The mask() calls, the error shape and the access-log fields are the same for a phrase that is a masked value and for a random phrase; a masked value finds nothing, as a random phrase does.
-  - A search that stops early, leaves a separate-object row unsearched or meets a conflicted key says so (complete false; next_day_to, unsearched_objects, conflicts) and never runs into the 120 s limit.
+  - A search that stops early, leaves a separate-object row unsearched or meets a conflicted key says so (complete false; next_day_to, unsearched_objects, conflicts) no new day starts after 40 s, and a statement that runs too long ends in the typed 504.
   - The four existing content verbs' params and describe entries are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
     random 40-character hex string finds nothing over all seven days with truncated=false, and the wall times and days searched are recorded.
@@ -210,7 +217,7 @@ verification_plan:
       "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_day_outside_the_read_window_is_404_before_any_connection"
       "tests/lambdas/ducklake_telemetry_content_reader/test_access_log.py::test_window_read_logs_its_days_and_no_session"
       "tests/common/test_ducklake_content_read_verbs.py::test_window_search_values_defaults_and_refusals"
-      "tests/test_telemetry_content.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice"
+      "tests/telemetry_capture/test_content_days.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice"
       "tests/telemetry_fact_index/test_verb_outputs.py::test_window_search_declarations_equal_what_serve_window_search_returns"
       "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete"
       "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs"
@@ -235,14 +242,21 @@ verification_plan:
     action: >-
       deploy-telemetry-content.yml deploys the newest green main commit, which must contain the merge (Decision 249 cl.2),
       after the operator approves its telemetry-content-deploy Environment (an admin step that needs his words naming it);
-      its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID and DEPLOYED_SHA, the GATE_SHA its build job's
-      summary step was given, in that job's log).
+      its job reads back the live CodeSha256 (export MERGE_SHA and RUN_ID, the run he approved). The command takes the
+      deployed commit from the run log: Actions prints each run step's env there, and the build job's summary step has
+      GATE_SHA in its env (deploy-telemetry-content.yml).
     command: >-
-      git merge-base --is-ancestor "$MERGE_SHA" "$DEPLOYED_SHA" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
-      /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
-      && echo readback_ok
+      gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" > /tmp/content-run.zip && unzip -p /tmp/content-run.zip >
+      /tmp/content-run.log && DEPLOYED_SHA=$(grep -oE 'GATE_SHA: [0-9a-f]{40}' /tmp/content-run.log | head -1 | cut -c11-) &&
+      test -n "$DEPLOYED_SHA" && git merge-base --is-ancestor "$MERGE_SHA" "$DEPLOYED_SHA" && test -z "$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name | test("^(deploy|record)"))
+      | select(.conclusion != "success") | .name')" && grep -q 'OK readback: live CodeSha256 equals the built digest'
+      /tmp/content-run.log && echo readback_ok
     expected: readback_ok prints
-    fix_if: the run waits for approval - ask the operator by name; a readback mismatch - stop and find the cause
+    fix_if: >-
+      the run waits for approval - ask the operator by name; a telemetry production hold (deploy job skipped) - re-run this
+      step on the first run after it clears; no GATE_SHA in the log - read "Gate commit" in the run's step summary; a
+      readback mismatch - stop and find the cause
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A one-time operator-gated deploy of this merge.
@@ -258,8 +272,8 @@ verification_plan:
       string over the seven days. The proof records the three wall times and the machine lines (content_calls) it prints.
     command: >-
       export OTL_OPS_VERBS_TRANSPORT=execute_api; T="bin/venv-python -m scripts.telemetry_content search-days"; O=$(mktemp -d);
-      time $T "$PATTERN" --from "$D1" --to "$D1" > "$O/1" && time $T "$PATTERN" --from "$D7" --to "$D1" > "$O/2" &&
-      time $T "$(openssl rand -hex 20)" --from "$D7" --to "$D1" > "$O/3" ; grep -h content_calls= "$O"/*;
+      time $T --from "$D1" --to "$D1" -- "$PATTERN" > "$O/1" && time $T --from "$D7" --to "$D1" -- "$PATTERN" > "$O/2" &&
+      time $T --from "$D7" --to "$D1" -- "$(openssl rand -hex 20)" > "$O/3" ; grep -h content_calls= "$O"/*;
       grep -q "$SID" "$O/1" && grep -q "$SID" "$O/2" && grep -qE 'truncated=false sessions=0 .*days_searched=7' "$O/3" && echo
       window_search_live_ok
     expected: window_search_live_ok prints; each call finishes inside the 120 s limit
@@ -305,9 +319,14 @@ test_obligations:
     test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete
     red_green_expectation: red before, green after
   - source: scripts/telemetry_content.py
+    behavior: the search-days subcommand reaches content_days (the node calls telemetry_content.main)
+    verification_step: 2
+    test_selector: tests/telemetry_capture/test_content_days.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice
+    red_green_expectation: red before (no command), green after
+  - source: scripts/telemetry_capture/content_days.py
     behavior: search-days follows the cursor and bounds its repeats
     verification_step: 2
-    test_selector: tests/test_telemetry_content.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice
+    test_selector: tests/telemetry_capture/test_content_days.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice
     red_green_expectation: red before (no command), green after
   - source: scripts/telemetry_fact_index/verb_outputs.py
     behavior: declared output keys equal what the verb returns
@@ -426,6 +445,21 @@ gate_rounds:
       - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "--max-calls defaults to at least 7 (8 covers one repeat) and the proof passes -- before a PATTERN that starts with a hyphen", disposition: build-note}
       - {id: "12n:scope[scripts/telemetry_content.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_content.py]", subject: "measure scripts/telemetry_content.py and tests/test_telemetry_content.py at build start; if either would pass 500 SLOC, ask for an amendment that puts search-days in its own module", disposition: build-note}
       - {id: "5b:phase", severity: nit, origin: judgement, anchor: "phase", subject: "phase names rec-6274's build as the first prerequisite", disposition: applied-wording}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157821815924
+    category_consistency: [{entry: 'Agents may search masked transcripts across sessions for up to seven days in one call -- rows are pruned before they are masked, and the answer equals masking every row first (amends Decision 239 clauses 1, 2 and 4) (Decided)', verdict: PASS}]
+    findings:
+      - {id: "5d:verification_plan[step=4].action", severity: blocking, origin: judgement, anchor: "verification_plan[step=4].action", subject: "the command itself reads GATE_SHA from the summary step's env in the run log and refuses when it is absent; it also checks the deploy and record jobs", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "criterion states what the design guarantees: no new day after 40 s, a typed 504 for a slow statement", disposition: fixed}
+      - {id: "12n:scripts/telemetry_content.py", severity: nit, origin: judgement, anchor: "scripts/telemetry_content.py", subject: "search-days moves to its own module, scripts/telemetry_capture/content_days.py, with its own test file; replaces round 4's build note", disposition: fixed}
+      - {id: "5d:scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", severity: nit, origin: judgement, anchor: "scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", subject: "scope row sends this verb's new nodes to test_window_search.py", disposition: fixed}
+      - {id: "5d:scope[tests/common/test_ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[tests/common/test_ducklake_content_read_verbs.py]", subject: "pinned bound-name set gains producers too", disposition: fixed}
+      - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "PATTERN follows a -- separator and --max-calls defaults to 14; replaces round 4's build note", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "no change: the plan file is on main once this PR merges", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -433,7 +467,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes, and confirm a verb's own values (phrase, gate, purposes, producers) reach the SQL without editing ducklake_event_reads.py; if they cannot, or if scripts/telemetry_content.py would pass 500 SLOC (351 on main 2026-12-22), stop for a plan amendment
+  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes, and confirm a verb's own values (phrase, gate, purposes, producers) reach the SQL without editing ducklake_event_reads.py; if they cannot, stop for a plan amendment
   - src/sensitive_values/gate.py and its tests first; nothing else starts until the differential test passes
   - The registry entry and one-day SQL, window_search.py, handler, access log, manifest
   - CLI, fact index, the two contracts, the approved Decision text verbatim, then regenerate docs/decisions-index.json (bin/venv-python -m scripts.decisions_index --write), before the full tier
