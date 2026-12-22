@@ -75,7 +75,8 @@ scope:
     purpose: >-
       pr-validate job permissions gain checks read and pull-requests read (check runs and PR comments; both public
       data on this repository); the fast-tier step's env gains PROOF_EVIDENCE_GH_TOKEN from github.token beside
-      APPROVED_TEXT_GH_TOKEN. No other job or step changes.
+      APPROVED_TEXT_GH_TOKEN. No other job or step changes. A comment row is first read under these scopes by the
+      first comment-citing proof PR (step 4's own row cites a run); a refusal there is fail-closed and gets an RCA.
   - file: docs/contracts/structural-assumptions.yaml
     action: Modify
     purpose: >-
@@ -114,6 +115,13 @@ scope:
     purpose: >-
       TestPrValidate pins the new permission set (contents, actions, checks, pull-requests all read) and that only the
       fast-tier step carries PROOF_EVIDENCE_GH_TOKEN, never GH_TOKEN.
+  - file: tests/ci/test_persona_image_pin.py
+    action: Modify
+    purpose: >-
+      Scope amendment (plan defect from this build, 2026-12-22): test_ci_step_shape also pins the pr-validate job's
+      permission keys, so the ci.yml change fails it. Its set assertion reads {"contents", "actions", "checks",
+      "pull-requests"} (attestations still excluded), and beside the existing contents and actions read it asserts
+      checks and pull-requests read. No other assertion in the file changes.
 bundled_recommendations: [rec-6413, rec-5857]
 followon_recs: [rec-6434, rec-6435, rec-6436]
 infrastructure_dependencies: []
@@ -138,7 +146,8 @@ verification_plan:
       tests/checks/verification/test_proof_evidence.py::test_contract_evidence_readback_covers_every_evidence_shape
       tests/checks/verification/test_proof_evidence.py::test_structural_assumption_row_names_the_proof_evidence_reader
       "tests/checks/verification/test_validate_post_merge_proof.py::test_a_pass_row_whose_evidence_run_did_not_succeed_is_refused"
-      tests/test_approved_text_approval_workflow.py::TestPrValidate -q
+      tests/test_approved_text_approval_workflow.py::TestPrValidate
+      tests/ci/test_persona_image_pin.py::test_ci_step_shape -q
     expected: exit 0; red before (proof_evidence absent)
     fix_if: a node fails; fix the code, never the node
     hermetic: true
@@ -188,11 +197,12 @@ verification_plan:
       <proof PR head sha> is that PR's head commit. The command reads under the thread's gh login (read-only); the
       read-back it greps for ran in pr-validate under github.token with contents, actions, checks and pull-requests
       read. The proof row must cite a run that completed on a commit equal to the row sha (for this plan, the
-      main-validate push run on the implementation merge commit, or an earlier proof-branch commit's completed run),
+      main-validate push run on the implementation merge commit; a proof-branch sha is refused by row_errors),
       never the proof PR head's own run, which is still in progress when pr-validate reads it. Open the proof PR
       only after the cited run has concluded (main-validate can take up to 90 minutes), or re-run pr-validate once it
       has, since an in-progress run refuses fail-closed. The check-run body shape (head_sha, status, conclusion; no
-      repository key, bound by the pinned request path) stays untraced live until the first check-run row is read.
+      repository key, bound by the pinned request path) stays untraced live until the first check-run row is read,
+      and the comment read under pr-validate's token is first exercised by the first comment-citing proof PR.
     command: >-
       run=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs -f head_sha=<proof PR head sha>
       -f event=pull_request --jq '.workflow_runs[0].id');
@@ -202,7 +212,8 @@ verification_plan:
     fix_if: >-
       an unreadable line (token scope) or a refusal of a true row; RCA from the job log, never re-run to green. A
       refusal naming a cited run still in progress is a timing wait, not an RCA: re-run pr-validate once that run
-      has concluded
+      has concluded. An empty grep is a log-read failure, not a refusal: read the log again (gh api follows the
+      logs redirect; read 2026-12-22) before any RCA
     hermetic: false
     after_merge: true
     after_merge_reason: The read-back runs in pr-validate on a proof PR, which only exists after a build merges; the token scopes are only exercised there.
@@ -228,6 +239,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/test_approved_text_approval_workflow.py::TestPrValidate
     red_green_expectation: red before (the pin holds only contents and actions read), green after
+  - source: .github/workflows/ci.yml
+    behavior: the persona image pin's step-shape test holds the same four pr-validate permission keys, all read
+    verification_step: 1
+    test_selector: tests/ci/test_persona_image_pin.py::test_ci_step_shape
+    red_green_expectation: red before (ci.yml holds only contents and actions), green after
   - source: docs/contracts/structural-assumptions.yaml
     behavior: the new row names the proof evidence reader and the GitHub REST fields and URL shapes it assumes
     verification_step: 1
@@ -242,8 +258,9 @@ context:
   - "rec-5857 (S, Medium) is the same residual filed 2026-12-01 (premerge read-back); bundled, its acceptance and file re-pointed 2026-12-21 to tests/checks/verification/test_proof_evidence.py::test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha and scripts/checks/verification/proof_evidence.py (read back)."
   - "Operator choices 2026-12-21: agent-written PR comments stay accepted as evidence, their self-attestation declared as a residual (comment-evidence card, option A). Long-term direction agreed the same day: once SIT stands, the SIT-to-PROD promotion pipeline re-runs each merged plan's after-merge verification and records the proof itself (rec-6434, offered to CI Reform), a blocking promotion persona judges that evidence and reviews the promoted diff (rec-6435, held until CI Reform's pipeline is complete), and proof-gated recs close on PROD promotion from those rows (rec-6436, owner of this plan's residual rows). This plan is the interim floor and retires when closure reads pipeline rows."
   - "Precedent: the approved-text provenance lookup (rec-4769) reads GitHub from a fast-tier check in pr-validate with a dedicated token env, enforce on pull_request, advisory elsewhere, skip on push."
-  - "Registry shards kept, not edited (their nodes stay): approved-text-approval-workflow-shape, plan-phase-cost-acceptance, post-merge-proof-check-units, post-merge-proof-merge-units."
-  - "Unbuilt plans sharing files (plan_obligations): ci.yml with PLAN-batched-main-validate-vehicle, PLAN-config-role-reads-remaining, PLAN-main-validate-timeout-and-unbuffered-log; structural-assumptions.yaml with PLAN-approved-text-resolver, PLAN-decisions-checks-onto-resolver, PLAN-persona-chain-onto-resolver, PLAN-preflight-reads-through-resolver, PLAN-small-check-domains-onto-resolver: whichever builds second rebases."
+  - "Registry shards kept, not edited (their nodes stay): approved-text-approval-workflow-shape, persona-image-pin-verify (runs all of tests/ci/test_persona_image_pin.py, green with the amended pin), plan-phase-cost-acceptance, post-merge-proof-check-units, post-merge-proof-merge-units, proof-row-sha-on-main (added by rec-6432's build, #3230 3a9762b6; its node stays hermetic under the file-level getter stub)."
+  - "Scope amendment 2026-12-22 (plan defect from the build): tests/ci/test_persona_image_pin.py::test_ci_step_shape pins the pr-validate permission keys to contents and actions (its job-permissions set assertion), a second pin of the job this plan widens that the plan did not list; the fast tier fails it on the ci.yml change. The file joins scope, step 1 runs the node, and a ci.yml test obligation names it. The assertion is kept exact (a set equality), only re-pointed to the planned four keys, with the two new keys pinned read: nothing is loosened (Decision 235)."
+  - "Unbuilt plans sharing files (plan_obligations): ci.yml with PLAN-batched-main-validate-vehicle, PLAN-config-role-reads-remaining, PLAN-main-validate-timeout-and-unbuffered-log; structural-assumptions.yaml with PLAN-approved-text-resolver, PLAN-decisions-checks-onto-resolver, PLAN-persona-chain-onto-resolver, PLAN-preflight-reads-through-resolver, PLAN-small-check-domains-onto-resolver; tests/ci/test_persona_image_pin.py with PLAN-persona-host-onto-resolver: whichever builds second rebases."
   - "Deferral (Decision 226 cl.3): red_overlap at plan write is blocked by rec-6430 (Critical, ours, fixed by the rec-6293 proof thread; proof rows citing squashed PR-branch shas red main through row_errors in this same check) and by rec-6426 and rec-6432 (shared test selection only). This plan repairs none of them; the build starts only on a clear red_overlap verdict and rebases on rec-6430's fix. It adds no row-sha rule of its own."
   - "Historic read 2026-12-21 of 36 proof files (65 PASS rows): 37 cite PR comments, all agent-written (COLLABORATOR); 8 of them lack the row sha and 1 predates its merge. Of 28 run rows, 1 cites a cancelled run and 4 cite runs on another commit (late declare or PR head). Under these rules about 14 of 65 would be refused; none is re-read (base rows are immutable)."
   - "Blind consult 2026-12-21 (/mnt/project-files/proof-evidence-readback/advisor-brief/ADVICE.md): read in pr-validate only (every merge route crosses a required check; premerge adds nothing); comments as a binding floor, not proof, residual declared; run head_sha equals row sha (no compare call); token: consult advised prove-then-widen; this plan widens to explicit read scopes (public data, read-only) and proves the read on the first proof PR (step 4)."
@@ -251,9 +268,11 @@ context:
   - "Plan-critique r2 (check run 156898567637, PROCEED, 3 nits): wording applied in one bookkeeping head (shape names read under a root, ids-less kinds refuse, advisory keeps examined(n), the proof row cites a completed run, check-run body untraced live)."
   - "Plan-critique r3 (bookkeeping head baea0fcd, check run 156913570978, REVISE): one blocking, fixed: job, check-run and comment bodies carry no repository key, so the repository binding is the repository-pinned request path and only a run body's repository.full_name is compared; three nits fixed (CLI exit status, examined count unchanged, SA row ceiling)."
   - "Plan-critique r4 (check run 156926689118, PROCEED, 5 nits): wording applied in one bookkeeping head after main was brought in by update-branch (scout fingerprint unchanged): step 4's check-run shape and proof-PR timing, examined in every mode, SA row owner and location, step 2's report fields."
+  - "Plan-critique r5 on the scope amendment (head 90dfd8ba, check run 157818556245, PROCEED, 5 nits): wording applied in one bookkeeping head (step 4's proof-branch parenthetical dropped, comment read first exercised by a comment-citing proof PR, empty log grep is a read failure, no line number in the amendment line); build note: refusals may skip rows that already have row_errors."
   - "The update-branch head 54e33cab (main brought in after r4, plan text unchanged) read REVISE (check run 156934966078): it repeated r4's nits, one as blocking (the push-context skipped declaration, already applied here as examined in every mode), and added a wording nit (one shape seam). All are applied in this bookkeeping head, which records r4 as the series' last round."
   - "A proof PR cannot edit its own judge: _pull_request_legs already refuses any path but the proof file and the roadmap (scout NOTE NS.6 answered)."
   - "Check runs can only be created by GitHub Apps, never an agent's user token, so no App pin is added (scout RELATED 264/271)."
+  - "Decision-scout round 3 FLAGS_FOUND on the 2026-12-22 scope amendment (same CITE). NOTE 208 and SPIRIT NOTE NS.6 repeat round 2 and stay answered below; the amendment raises no new flag. CITE 181 cl.1: the re-pointed set assertions in test_ci_step_shape and TestPrValidate are weakening candidates the build records as planned-change dispositions citing their test obligations, never as weakening. Decisions triaged: 258 of 258. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
   - "Decision-scout round 2 FLAGS_FOUND. CITE adds 181 (cl.2 residual rows each with an owner rec), 226 (cl.3 build waits on a clear red_overlap), 264 (cl.1 green pr-validate is what makes a refusal bind), 307 (cl.3/cl.7 agents can write collaborator comments: the residual's source). NOTE 208 folded: one 20 s deadline per check run, charged to the 270 s non-test half; the GitHub reads are 1-5 calls in normal running and an expiry fails the row anyway (fail closed); reversal of the half's sizing stays with rec-4093. NOTE NS.6 (comment path is agent-writable) is the operator's comment-evidence choice. Decisions triaged: 257 of 257. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
   - "Decision-scout round 1 FLAGS_FOUND. CITE: 170 (examined/skipped declaration), 234 (cl.4 forge-neutral core), 246 (cl.3 enforce/advisory read mode), 281 (fast tier is the merge gate; reads fit its budget). WARN 226 folded into the deferral line. SPIRIT WARN 307 (agent writes the comment that makes its own row believed) put to the operator as the comment-evidence choice. NOTE NS.6 answered above. Decisions triaged: 257 of 257. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
 gate_rounds:
@@ -305,6 +324,19 @@ gate_rounds:
       - {id: "10:verification_plan[3].action", severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "open the proof PR after the cited run concludes, or re-run pr-validate", disposition: applied-wording}
       - {id: "5d:scope[docs/contracts/structural-assumptions.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "owning_item T4.24:c9 and location named", disposition: applied-wording}
       - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "step 2's report records the live fields behind each outcome", disposition: applied-wording}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b357bc3c6747eee196fb7a67c8d0a5661f6b55c11a12731d54525a86a30feb79"}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157818556245
+    findings:
+      - {id: "5d:verification_plan[3].action", severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "a proof-branch sha is refused by row_errors; the parenthetical inviting it is dropped", disposition: applied-wording}
+      - {id: "5c:scope[.github/workflows/ci.yml].purpose", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci.yml].purpose", subject: "the comment read under pr-validate's token is first exercised by the first comment-citing proof PR", disposition: applied-wording}
+      - {id: "5d:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "refusals may skip rows that already carry row_errors, saving reads against the deadline", disposition: build-note}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "an empty log grep is a read failure, not a refusal; gh api follows the logs redirect", disposition: applied-wording}
+      - {id: "10:context", severity: nit, origin: mechanical, anchor: "context", subject: "the amendment line names the assertion, not a line number", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read

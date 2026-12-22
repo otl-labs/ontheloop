@@ -88,12 +88,16 @@ class FakeGitHub:
         self.bodies: list[str] = []
         self.body_override: bytes | None = None
         self.fail_first: list[list[Any]] = []
+        self.filter_hidden: set[int] = set()
 
-    def add_run(self, rid: int, hours_ago: float = 2, attempt: int = 1, **record: Any) -> None:
+    def add_run(self, rid: int, hours_ago: float = 2, attempt: int = 1, filter_hidden: bool = False, **record: Any) -> None:
+        if filter_hidden:
+            self.filter_hidden.add(rid)
         run = {
             "id": rid,
             "run_attempt": attempt,
             "created_at": (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "status": "completed",
             "head_branch": "main",
             "path": ts.WORKFLOW_PATH,
             "event": "workflow_run",
@@ -125,7 +129,10 @@ class FakeGitHub:
             if needle in path:
                 return status, b"{}"
         if "/workflows/" in path:
-            return 200, json.dumps({"workflow_runs": listing_page(self.runs, path)}).encode()
+            rows = self.runs
+            if "status=completed" in path:
+                rows = [r for r in rows if r.get("status") == "completed" and r["id"] not in self.filter_hidden]
+            return 200, json.dumps({"workflow_runs": listing_page(rows, path)}).encode()
         if path.endswith("/artifacts?per_page=100"):
             rid = int(path.split("/runs/")[1].split("/")[0])
             return 200, json.dumps({"artifacts": self.artifacts.get(rid, [])}).encode()

@@ -17,6 +17,9 @@ name: terraform-bootstrap-apply
 # The preview also runs IAM Access Analyzer checks on the plan's changed IAM documents (every document when the
 # never-list or the checking code changes) between the plan and the gate's preview; the gate refuses on its REFUSED
 # verdict and binds each document by digest (Decision 257 Update 2026-11-16). The apply job never calls Access Analyzer.
+# A scheduled run (the register row's daily cron, Decision 297) and a workflow_dispatch with neither input ticked are
+# checks (rec-3358): the preview job alone runs and fails when the plan holds any change; the apply job is skipped. An
+# apply by hand is a dispatch with apply ticked.
 # validate_bootstrap_apply fences this file; validate_trusted_plan_environment governs the preview job.
 # Configuration: repository variable TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS; the two roles live in
 # terraform/bootstrap/bootstrap_ci_apply.tf.
@@ -37,8 +40,14 @@ on:
       - 'config/terraform-version'
       - '.github/actions/aws-region/**'
       - '.github/actions/materialise-tfvars/**'
+  schedule:
+    - cron: "51 */24 * * *"
   workflow_dispatch:
     inputs:
+      apply:
+        description: Apply what the preview lists (needs the approval); unticked, the run is a read-only check
+        type: boolean
+        default: false
       prove_gate:
         description: Run the apply job's gate against the current tree and apply nothing (needs the approval)
         type: boolean
@@ -47,13 +56,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: terraform-bootstrap-apply
-  cancel-in-progress: false
-
 jobs:
   preview:
-    if: ${{ (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.ref == 'refs/heads/main') }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: {name: tf-trusted-plan, deployment: false}
@@ -130,10 +135,12 @@ jobs:
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          APPLY_INPUT: ${{ inputs.apply }}
+          PROVE_INPUT: ${{ inputs.prove_gate }}
         run: |
           rc=0
           python3 -I scripts/ci/terraform_bootstrap_apply_gate.py preview --plan-json "$RUNNER_TEMP/plan.json" \
-            --analyzer-json "$RUNNER_TEMP/analyzer.json" --github-output "$GITHUB_OUTPUT" --event-name "$EVENT_NAME" > "$RUNNER_TEMP/preview.md" || rc=$?
+            --analyzer-json "$RUNNER_TEMP/analyzer.json" --github-output "$GITHUB_OUTPUT" --event-name "$EVENT_NAME" --apply-input "$APPLY_INPUT" --prove-input "$PROVE_INPUT" > "$RUNNER_TEMP/preview.md" || rc=$?
           cat "$RUNNER_TEMP/preview.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/preview.md"
           exit "$rc"
@@ -151,9 +158,12 @@ jobs:
 
   apply:
     needs: preview
-    if: ${{ github.ref == 'refs/heads/main' && (needs.preview.outputs.has_changes == 'true' || inputs.prove_gate) }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.apply || inputs.prove_gate) && (needs.preview.outputs.has_changes == 'true' || inputs.prove_gate) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: terraform-bootstrap-apply
+      cancel-in-progress: false
     environment: tf-bootstrap-apply
     permissions:
       id-token: write
