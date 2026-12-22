@@ -491,6 +491,24 @@ class TestDriftGuard:
         assert out.read_text() == "refused=true\n"
         assert "acknowledge-and-retry" in capsys.readouterr().out
 
+    @pytest.mark.parametrize(
+        "pending,line",
+        [
+            ({"routed_at": _ROUTED, "route_reason": "reviewer_revise"}, "route_reason=reviewer_revise\n"),
+            ({"routed_at": _ROUTED, "route_reason": "guard"}, "route_reason=guard\n"),
+            ({"routed_at": _ROUTED}, "route_reason=guard\n"),
+            ({"routed_at": _ROUTED, "route_reason": "x\ny=z"}, ""),
+            (None, ""),
+        ],
+    )
+    def test_command_emits_the_recorded_route_reason(self, tmp_path, pending, line) -> None:
+        out = tmp_path / "out"
+        record = json.dumps({"status": "green", "pending_gated": pending})
+        env = {"RC": "0", "REC_JSON": record, "ERR_FILE": "", "GITHUB_OUTPUT": str(out)}
+        with patch.dict(os.environ, env, clear=False):
+            assert main(["--drift-guard"]) == 0
+        assert out.read_text() == "refused=false\n" + line
+
     def test_command_pass_on_absent(self, tmp_path) -> None:
         out = tmp_path / "out"
         err = tmp_path / "err"

@@ -69,6 +69,18 @@ def test_plan_md_step_9_has_the_actions_lane() -> None:
     assert "mark-ready starts no new critic run" in text
 
 
+def test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun() -> None:
+    lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
+    assert (
+        'title starts with one of a closed list for a run that broke: "no result", "timed out", "persona exited non-zero", '
+        '"unparseable output", "output failed its schema", or "failed: " with budget_exhausted, schema_invalid or '
+        "launcher_no_result."
+    ) in lane
+    assert "The one retry is a full re-run (`POST repos/{owner}/{repo}/actions/runs/{run_id}/rerun`)" in lane
+    assert "(review_incomplete, an input failure, injection_suspected) is answered in the plan or by the coordinator" in lane
+    assert "never by a re-run" in lane
+
+
 def test_coordinator_rows_read_the_draft_flow() -> None:
     doc = yaml.safe_load(_text("docs/contracts/coordinator.yaml"))
     steps = {s["step"]: s["rule"] for s in doc["lifecycle"]["steps"]}

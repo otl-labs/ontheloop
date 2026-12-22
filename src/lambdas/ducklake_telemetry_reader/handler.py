@@ -43,6 +43,10 @@ def _is_caller_input_error(exc: BaseException) -> bool:
     )
 
 
+def _is_out_of_memory(exc: BaseException) -> bool:
+    return any(c.__name__ == "OutOfMemoryException" and c.__module__ in _DUCKDB_MODULES for c in type(exc).__mro__)
+
+
 def _dsn_parameter() -> str:
     parameter = os.environ.get("TELEMETRY_DSN_PARAMETER", "")
     if not parameter:
@@ -235,6 +239,9 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         status = response["statusCode"]
         return response
     except Exception as exc:
+        if _is_out_of_memory(exc):
+            # DuckDB 1.5.4 can keep the failed query's memory for the life of the connection.
+            rt.reset_warm_connection(ev.TELEMETRY_SLOT)
         action = payload.get("action")
         status, body = handler_errors.terminal(
             exc,
