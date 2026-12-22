@@ -1,0 +1,146 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-pr-filter
+intent: >-
+  Let an agent ask for one pull request's verdict-persona runs in one call (telemetry_content persona plan_critic --pr N)
+  instead of listing days of runs and matching GitHub run ids by hand, so judging a missed defect or a timed-out DeepSeek
+  review starts from the right transcripts and says plainly which heads have none. CLI only: the pull request is resolved to
+  its Actions runs from GitHub at read time, and the persona ids plan_critic, code_reviewer and decision_scout are accepted
+  beside the registry keys.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-pr-filter.yaml
+phase: >-
+  T4.32 (persona foundation: reading persona evidence for the flip comparison Decision 229 cl.4 calls for; closes no
+  criterion). rec-6270 (Medium, ws-agents-in-github, tag pre-flip).
+closes_criteria: []
+cites: [dec:231, dec:239, dec:290]
+amends: []
+introduces: []
+scope:
+  - file: scripts/persona_contracts/pr_runs.py
+    action: Create
+    purpose: >-
+      Resolves one pull request to its persona-verdict Actions runs through GitHub reads only, with an injected get
+      (findings_read.Get). Heads: the pull request's head branch pushes from the repository activity log
+      (repos/R/activity?ref=refs/heads/B), from the last push at or before the PR's created_at to its closed_at, so a head a
+      force-push replaced is kept and a commit that was never a pushed head is not listed (pulls/N/commits gets both wrong).
+      Runs: findings_read.day_runs over the PR's open UTC days, kept when event is workflow_run, head_branch is main and the
+      findings_read.TITLE sha is one of those heads. Each run keeps its id as text, run_attempt, conclusion, head and the UTC
+      days from created_at through updated_at (a re-run keeps created_at and moves updated_at). Typed ReadError, never a
+      partial result: listing_not_complete from day_runs, a full activity page whose oldest push is later than created_at,
+      no push found, a head branch outside the repository, or a range above 31 days with no --from and --to. Docstring
+      residual: two open PRs whose branches were pushed at the same commit share that head's runs, since the run title names
+      only the commit.
+    new_imports: [scripts.persona_contracts.findings_read]
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      persona gains --pr N. With it --from and --to are optional (both or neither; given, they narrow the run listing and
+      the output says runs outside the range were not looked for); without it both stay required. --pr reads Actions
+      (litellm) runs only and argparse refuses --pr with --producer claude_code. The listing reads persona_runs_window only
+      over the matched runs' days and keeps rows whose workflow_run_id equals a matched run id as text; --counts and --read
+      then work on those rows unchanged. Every --pr mode ends with a coverage block on stdout: one line per head (short sha,
+      runs, rows), each run id and GitHub conclusion for a head with no row, totals, and a line saying in-session runs are
+      not tied to a pull request and are not listed. It never guesses why a row is missing. The persona argument also accepts
+      a persona id of docs/contracts/executor-personas.yaml, mapped to its registry_key through
+      scripts.persona_contracts.schema.load_index (no second map); output keeps the registry key. pr_runs is imported inside the
+      persona branch, since findings_read already imports this module lazily. A ReadError prints its class word and exits 1.
+      Target at most 30 added SLOC (351 on main 5ea1f06b, 417 with PR 3198).
+    new_imports: [scripts.persona_contracts.pr_runs, scripts.persona_contracts.schema]
+  - file: tests/persona_contracts/test_pr_runs.py
+    action: Create
+    purpose: >-
+      Fake-get tests: a force-pushed head is kept and an unpushed commit is not; a run of another head, a push-event title and
+      a run outside main are dropped; a push before the PR opened counts only as the opening head; a re-run's later day is
+      included; each typed refusal raises.
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: >-
+      test_persona_accepts_canonical_id_and_filters_by_pr (the rec's acceptance: persona plan_critic with --pr lists only that
+      PR's runs and reads plan-critique); the coverage block in list, counts and read modes with a head that has no row; the
+      flag rules. Existing tests are unchanged.
+bundled_recommendations: [rec-6270]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - telemetry_content persona plan_critic --pr N lists only the Actions plan-critique runs of that pull request, force-pushed heads included.
+  - Every --pr output states each head's run and row counts, and names the runs of a head that has no telemetry row for the persona.
+  - A GitHub listing or reader window that cannot be read whole prints one error word and exits 1, never a partial listing.
+  - persona without --pr behaves as before, and also accepts the persona ids of executor-personas.yaml.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Resolver, filter, coverage, id mapping and flag rules in the mirror tests (fast tier).
+    command: >-
+      bin/venv-python -m pytest tests/persona_contracts/test_pr_runs.py
+      tests/test_telemetry_content.py::test_persona_accepts_canonical_id_and_filters_by_pr
+      tests/test_telemetry_content.py::test_persona_pr_prints_coverage_in_every_mode
+      tests/test_telemetry_content.py::test_persona_pr_flag_rules
+      tests/test_telemetry_content.py::test_persona_lists_one_line_per_run_without_keys
+      -q
+    expected: All pass; the new tests fail before the change (unknown flag, missing module).
+    fix_if: A test fails or a node is not collected.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-pr-filter
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Live read of two merged pull requests measured at planning time: 3176 (8 pushed heads, 6 plan-critique runs) and 3123 (2
+      heads, one replaced by a force-push, 2 code-review runs).
+    command: >-
+      T="bin/venv-python -m scripts.telemetry_content --profile agent_platform persona";
+      echo "pc $($T plan_critic --pr 3176 | grep -c ' plan-critique litellm ') cr $($T code_reviewer --pr 3123 | grep -c ' code-review litellm ')"
+    expected: pc 6 cr 2
+    fix_if: Any other count; compare the listed run ids with the persona-verdict runs titled with the PR's heads.
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/persona_contracts/pr_runs.py
+    behavior: a pull request resolves to every run of its pushed heads, or to a typed error
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_pr_runs.py
+    red_green_expectation: red before (no module), green after
+  - source: scripts/telemetry_content.py
+    behavior: persona accepts a persona id and --pr lists only that pull request's runs
+    verification_step: 1
+    test_selector: tests/test_telemetry_content.py::test_persona_accepts_canonical_id_and_filters_by_pr
+    red_green_expectation: red before (unknown --pr), green after
+constraints:
+  - No reader verb, Lambda, contract or schema change, so no deploy (Decision 239 cl.5-6).
+  - The listing supplies evidence and grades nothing (Decision 231); error lines name a class word only (Decision 290 cl.2).
+  - rec-6210 (positive --max-runs, a cap on content-reader calls) stays its own plan; --read keeps today's bounds.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Build order on scripts/telemetry_content.py: rec-6274 (PR 3198) first, then this plan, then rec-6272 (its persona --search takes this plan's filtered rows), then rec-6276 (draft PR 3217). rec-6277 (PR 3193) shares no file and needs no order. The plan whose build passes 500 SLOC owns the decomposition."
+  - "Not a dependency of the code reviewer probe (rec-6290, PR 3216): it scores saved run artifacts, not telemetry."
+  - "Measured 2026-12-22 on PRs 3123, 3176, 3184, 3186: 7 to 9 GitHub calls, 6 to 9 s; on 3123 and 3184 pulls/N/commits missed 2 of 4 runs because a force-push replaced the head."
+  - "Blind consult: /mnt/project-files/persona-pr-filter-rec-6270/advisor-brief/ADVICE.md."
+  - "red_overlap 2026-12-22: blocked by the four-hour rule alone on rec-6423, rec-6424, rec-6465, rec-6466 (leaked test ROOT; shared files none). Deferred: PLAN merged in PR 3203 repairs them and its build is running; this plan touches none of their files."
+  - "Kept graduated shards (assertions additive only): persona-runs-window-binding-and-cli, telemetry-content-row-byte-range."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm rec-6274's build is on main; re-measure telemetry_content.py SLOC.
+  - scripts/persona_contracts/pr_runs.py and its test module -- the resolver per the scope row.
+  - scripts/telemetry_content.py and its tests -- the flag, the id mapping, the filter and the coverage block.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the persona command returns to day windows and registry keys, with no data change.
