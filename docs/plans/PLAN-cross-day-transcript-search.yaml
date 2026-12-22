@@ -62,7 +62,9 @@ scope:
       starts after 40 s elapsed; a running statement keeps the existing read deadline (the 120 s function and gateway limit
       less its 10 s margin) and its typed 504. Envelope {sessions [{session_id, producer, hits (at most 3: event_id, parser_version, event_timestamp,
       purpose, offset, masked_sha256, snippet), more}], sessions_matched, days_searched, next_day_to, complete, truncated,
-      unsearched_objects, mask_counts, detector, data_class}. No field, error or log says how many rows were flagged, how
+      unsearched_objects, mask_counts, detector, data_class}. complete is
+      true only when every day was searched, nothing was truncated and unsearched_objects is 0, so it means the same as in
+      rec-6272's search; next_day_to alone says whether days remain (Decision 215 cl.2 in spirit). No field, error or log says how many rows were flagged, how
       many matched before masking, or carries the raw content_sha256 (rec-6482).
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.search, src.sensitive_values.gate]
   - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
@@ -83,7 +85,8 @@ scope:
       search-days PATTERN --from D --to D [--ignore-case] [--purposes p,q] [--producers a,b] [--max-sessions N] [--max-calls N]:
       follows next_day_to one call at a time, repeats a typed 504 on the same window at most twice (the reader keeps its
       file cache), prints each session's hits inside the nonce frame and one machine line: complete= truncated= sessions=
-      sessions_matched= days_searched= unsearched_objects= content_calls=. Help says to follow a hit with search SESSION_ID.
+      sessions_matched= days_searched= unsearched_objects= content_calls=. Help says to follow a hit with search SESSION_ID, and that no hit
+      under complete=false means not searched, not absent.
   - file: scripts/telemetry_fact_index/verb_outputs.py
     action: Modify
     purpose: DECLARED_CONTENT_VERBS and CONTENT_MAPS gain the verb's envelope, session and hit keys.
@@ -140,10 +143,10 @@ acceptance_criteria:
   - rec-6276's acceptance node passes over a real DuckDB catalog.
   - No text that mask() changes is ever classed as clean by the gate, for every read_masked class.
   - Masking work, response fields, errors and logs are the same for a phrase that is a masked value and for a random phrase.
-  - A search that stops early says so (complete false, next_day_to) and never runs into the 120 s limit.
+  - A search that stops early or leaves a separate-object row unsearched says so (complete false, next_day_to) and never runs into the 120 s limit.
   - The four existing content verbs' params, describe entries and read_version are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
-    random 40-character hex string finds nothing with complete=true, and the time per searched day is recorded.
+    random 40-character hex string finds nothing over all seven days with truncated=false, and the time per searched day is recorded.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -223,7 +226,7 @@ verification_plan:
     command: >-
       T="bin/venv-python -m scripts.telemetry_content search-days" && time $T "$PATTERN" --from "$D1" --to "$D1" | grep -q "$SID"
       && time $T "$PATTERN" --from "$D7" --to "$D1" | grep -q "$SID" && time $T "$(openssl rand -hex 20)" --from "$D7" --to
-      "$D1" | tee /dev/stderr | grep -q 'complete=true truncated=false sessions=0' && echo window_search_live_ok
+      "$D1" | tee /dev/stderr | grep -qE 'truncated=false sessions=0 .*days_searched=7' && echo window_search_live_ok
     expected: window_search_live_ok prints; each call finishes inside the 120 s limit
     fix_if: >-
       one day alone still answers the typed 504 after its two repeats - the content column is too slow to read in the reader;
@@ -303,9 +306,11 @@ context:
   - "Time limit: 120 s declared for the API route (terraform/bootstrap/agent_ducklake_api.tf) and the function; the sibling telemetry reader ran 21 calls above 29 s in the last 72 h, the longest 48 s (CloudWatch, 2026-12-22). rec-6276's earlier 29 s figure was wrong and is corrected."
   - "Route of the ruling (Decision 167 cl.4): durable yes, reversal-relevant yes, owned by another routing row no, so a numbered Decision; Decisions 222, 249 and 272 hold that a dated note cannot widen a ratified clause."
   - "Decision-scout r1 (head c52d4570) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5. CITE: 239, 270, 272, 279, 84, 79, 282. WARN 255 (29 s claim) and WARN 167 (note versus numbered Decision): both folded; intent names the feedback-loop use (270 cl.1)."
+  - "Decision-scout r2 (head a13aed68) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5; same nine cites. NOTE 215 cl.2 in spirit (complete=true beside unsearched rows): folded, fingerprint unmoved. The approved-text sidecar gets its scope row when it is written (Decision 279)."
   - "Graduated shards kept (records unchanged, re-run green by the full tier): persona-runs-window-binding-and-cli, telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-verb-outputs-declared, telemetry-content-row-byte-range; and transcript-slice-unit and transcript-search-unit once their builds register them."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7522cc87772b5eb51bb51e3461a01868a695d0d3b20ee2403884cc423d4d8b4f"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8ea9132d80ac72860aa8e74bfeb979e0fdfb77072e7651809ff6ae9b0aa65d87"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
