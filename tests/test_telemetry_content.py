@@ -575,3 +575,5 @@ def test_persona_accepts_canonical_id_and_filters_by_pr() -> None:
     code = cli.main(["persona", "plan_critic", "--pr", "7"], reader=Fake([]), out=out, lister=lister, get=get)
     assert code == 0 and "gha:5" in out.getvalue() and "gha:6" not in out.getvalue()
     assert [c[0] for c in lister.calls] == ["plan-critique"]
+    with pytest.raises(SystemExit):
+        cli.main(["persona", "all", "--pr", "7"], reader=Fake([]), lister=lister)
