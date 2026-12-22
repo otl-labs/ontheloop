@@ -5,10 +5,11 @@ handoff_policy:
 slug: dependabot-github-provider
 intent: >-
   Each new integrations/github release arrives as a Dependabot pull request for terraform/github, and the required
-  terraform-validate check compares the GitHub settings coverage list with the provider version that pull request locks,
-  so it fails only when the provider can manage something new (a repository resource type, a repository option or a
-  ruleset key), which is when a hand-set setting such as the pull_request_target Actions policy may move to Terraform.
-  Merging a routine bump leaves nothing to do by hand (rec-6570).
+  terraform-validate check compares the GitHub settings coverage list with the provider version that pull request locks.
+  It is green when what the provider can manage in this repository is unchanged, and red, naming the change, when a
+  resource type, an option of a managed type or a hand-set ruleset key appears or disappears, which is when a hand-set
+  setting such as the pull_request_target Actions policy may move to Terraform. Merging a routine bump leaves nothing
+  to do by hand (rec-6570).
 plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-dependabot-github-provider.yaml
@@ -30,90 +31,260 @@ scope:
 - file: .github/dependabot.yml
   action: Modify
   purpose: >-
-    One entry: package-ecosystem terraform, directory /terraform/github, weekly. No group (one provider), no ignore and no
-    cooldown (Dependabot's lock step takes the newest version the constraint admits whatever the cooldown says; nothing
-    merges without the operator). A short comment says what a red terraform-validate on its pull request means.
+    One entry with exactly package-ecosystem terraform, directory /terraform/github and a weekly schedule. A short
+    comment says what a red terraform-validate on its pull request means. No cooldown, because Dependabot's lock step
+    takes the newest version the constraint admits whatever the cooldown says, and nothing merges without the operator.
 - file: scripts/checks/ci_guards/validate_dependabot_config.py
   action: Modify
   purpose: >-
-    Fourth leg: updates holds a terraform entry for /terraform/github with a schedule and without ignore or allow, so the
-    signal cannot be switched off unnoticed.
+    Fourth leg, after the exclusion leg: exactly one entry has package-ecosystem terraform and directory
+    /terraform/github, and its keys are exactly package-ecosystem, directory and schedule, so an ignore, an allow, a
+    cooldown or a zero pull-request limit cannot silence the signal. A missing or doubled entry, or any further key, is a
+    FAIL through _report that prints the entries found; updates not a list returns, as the cooldown leg does. The module
+    docstring gains one paragraph; examined() keeps its unit.
+  new_imports: []
 - file: tests/checks/ci_guards/test_validate_dependabot_config.py
   action: Modify
   purpose: >-
-    TestPassPath::test_dependabot_watches_the_github_provider on the live file (rec-6570's acceptance); a missing entry, an
-    ignore rule and an allow list each fail.
+    _VALID_CONFIG and test_pip_update_with_no_groups_key_is_skipped_not_examined's config gain the entry (both assert a
+    clean run). TestPassPath::test_dependabot_watches_the_github_provider reads the live file (rec-6570's acceptance).
+    New class TestGithubProviderLeg: a missing entry fails; an ignore rule, an allow list and open-pull-requests-limit 0
+    each fail.
 - file: scripts/checks/_terraform.py
   action: Modify
   purpose: >-
-    run_terraform_creds_free, after terraform/github's init succeeds, dumps `terraform providers schema -json` and runs the
-    coverage survey on it; a finding, a failed dump or unreadable output fails the step. Skipped where init is skipped
-    or proxy-blocked, as terraform validate is.
-- file: tests/validate/test_terraform_provider_survey.py
-  action: Create
-  purpose: >-
-    The survey runs once, for terraform/github only; a new repository type fails the gate and the message names it; a failed
-    dump fails; a proxy-blocked init skips it.
-- file: tests/validate/test_terraform_checks.py
-  action: Modify
-  purpose: The nodes that mock every terraform command also stub the schema dump; no node goes (475 of 500 SLOC).
+    run_terraform_creds_free gains one invoke_step, "GitHub provider survey", for terraform/github only and right after
+    its terraform validate, so it runs only when that root's init succeeded (skipped, as validate is, when terraform is
+    absent or init is proxy-blocked). It runs `python -m scripts.checks.iam_tf.validate_github_settings_coverage
+    --survey` as its own process: importing that module would put it in the closure of the six gated checks that import
+    this one (measured: validate_pre_glob_closure fails on six entries). A comment says so.
+  new_imports: []
 - file: scripts/checks/iam_tf/validate_github_settings_coverage.py
   action: Modify
   purpose: >-
-    The survey's findings say what to do: add a row for the new type or key, and compare it with the by_hand rows whose
-    reason_class is provider_gap or pending_move, which it lists. The surveyed_provider_version comparison goes: the survey
-    now runs against the locked version on every pull request.
+    survey() compares every settable option path, nested blocks included, of each managed resource type (and
+    github_repository) with the list - github_repository's own options are its rows, every other path is in the list's
+    known_options map - beside today's repository resource types and ruleset keys. survey_findings() turns the result
+    into lines that name each new and each dropped item, say to record it in the list on the branch that moves the lock,
+    and name the by_hand rows whose reason_class is provider_gap or pending_move, for which a rec is filed when they can
+    move; empty when list and provider agree. --survey without a file surveys the locked provider: `terraform providers
+    schema` refuses a root whose S3 backend is not initialised, so it writes a throwaway root in a temporary directory
+    that pins integrations/github to the locked version, installs it offline (-plugin-dir names terraform/github's
+    own .terraform/providers, which that root's init just filled) and dumps the schema there; a failed command exits
+    non-zero with its output, a match prints "integrations/github <version> matches <list>.". --survey <file> still reads a
+    recorded dump. The surveyed_provider_version comparison goes; a lock without an integrations/github version stays a
+    finding. 414 of 500 SLOC in the prototype.
+  new_imports: []
+- file: tests/validate/test_terraform_provider_survey.py
+  action: Create
+  purpose: >-
+    Drives run_terraform_creds_free over all roots with the terraform commands faked and the survey module run in the
+    test's process on a temporary tree - test_a_new_repository_type_turns_the_terraform_gate_red (failure label and the
+    printed type name), a matching provider passes on the locked version with -plugin-dir, a failed init and a failed
+    dump each fail with their output printed, and no survey runs when the root's own init was proxy_blocked or failed.
 - file: tests/checks/iam_tf/test_validate_github_settings_coverage.py
   action: Modify
-  purpose: The version-stamp node goes with the field; the survey nodes assert the new message.
+  purpose: >-
+    test_version_mismatch goes with the field; test_main_modes asserts the new line and uses a lock without the provider
+    for its failing offline run; new nodes for a new and a dropped nested option and for the finding lines.
 - file: config/change_surface/github/settings_coverage.yaml
   action: Modify
-  purpose: The surveyed_provider_version line goes; the header says where the survey runs.
+  purpose: >-
+    surveyed_provider_version goes. known_options maps each managed type to its option paths in the locked 6.12.1 schema
+    (nested paths only for github_repository), written from the schema dump, never by hand, and wrapped at 120
+    columns (one line per type breaks the 2000-character line limit). The header explains known_options and says the terraform-validate job runs the survey.
 - file: scripts/ci/dependabot_auto_merge.sh
   action: Modify
   purpose: >-
-    PACKAGE_ECOSYSTEM terraform is never armed: a merge made with GITHUB_TOKEN starts no push workflow (rec-6001), so
-    neither terraform-github-apply.yml's preview nor the mirror seed would run. The operator, whose code-owner review these
-    pull requests need anyway, merges them.
+    First gate: PACKAGE_ECOSYSTEM terraform is never armed, recorded through _decision with exit 0. A merge made with
+    GITHUB_TOKEN starts no push workflow (rec-6001), so neither terraform-github-apply.yml's preview nor the mirror seed
+    would run. The code owner, whose review these pull requests need anyway, merges them. Header note for the gate.
 - file: tests/test_dependabot_auto_merge_wiring.py
   action: Modify
-  purpose: A minor terraform bump never invokes gh; the pip and github-actions nodes stay as they are.
+  purpose: >-
+    One parametrized node: a minor and a patch terraform bump never invoke gh. NEAR_CAP (489 of 500 SLOC): the prototype
+    lands at 496. If it has grown past 492 when the build starts, the node goes to a new
+    tests/test_dependabot_auto_merge_terraform.py after a plan amendment; no budget raise.
 - file: .github/workflows/terraform-provider-mirror-seed.yml
   action: Modify
   purpose: >-
     Also runs on a push to main that changes terraform/personal's or terraform/github's .terraform.lock.hcl. The job, its
-    main-only condition, role and permissions are unchanged.
+    main-only condition, role, permissions and concurrency are unchanged.
 - file: tests/test_provider_mirror_seed.py
   action: Modify
-  purpose: The workflow's triggers are exactly workflow_dispatch and that push, and the paths are the two locks the script reads.
+  purpose: >-
+    The workflow's triggers are exactly workflow_dispatch and a push to main on the lock files that
+    scripts/ci/provider_mirror_seed.sh asserts, read from its `for lock in` line.
 - file: .github/workflows/terraform-github-plan.yml
   action: Modify
-  purpose: Header comment only. The sentence that asks for a re-dispatch after a lockfile bump says the seed now runs by itself.
+  purpose: >-
+    Header comment only: the sentence asking for a mirror re-dispatch after a lockfile bump now says the seed starts by
+    itself and a pull request planned before it ends is re-run.
+- file: ontheloop/ci_rca/taxonomy.yaml
+  action: Modify
+  purpose: >-
+    The terraform-provider-mirror-seed row's rationale stops calling it a one-off utility off every push path; it stays
+    ci_rca excluded, because a failed seed only leaves the mirror stale until a re-run.
 bundled_recommendations:
 - rec-6570
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-- Draft for the decision scout; completed after the operator approves the approach.
+- .github/dependabot.yml watches /terraform/github weekly, and validate_dependabot_config fails when that entry is missing or sets anything but its schedule.
+- >-
+  The terraform-validate job compares settings_coverage.yaml with the provider version terraform/github locks. It fails
+  and names every repository resource type, option of a managed type and hand-set ruleset key that differs, and passes on
+  6.12.1 and 6.13.0. No version stamp is kept, so a bump that changes none of these needs no list edit.
+- A terraform bump is never armed for auto-merge; pip and github-actions bumps are decided as before.
+- A push to main that changes either mirrored root's lock file starts terraform-provider-mirror-seed.
+- >-
+  After merge, Dependabot opens the pull request for the waiting provider release (6.13.0 on 2026-12-22) with only the
+  lock file changed and terraform-validate green, and its merge starts the mirror seed and the apply preview.
 verification_plan:
 - step: 1
   phase: pre-deploy
-  action: Draft placeholder; the full plan is written after sign-off.
-  command: bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_dependabot_config.py::TestPassPath::test_dependabot_watches_the_github_provider" -q
-  expected: exit 0
-  fix_if: the entry is missing; add it
+  action: A provider version with an unlisted repository type turns the terraform gate red and is named.
+  command: bin/venv-python -m pytest "tests/validate/test_terraform_provider_survey.py::test_a_new_repository_type_turns_the_terraform_gate_red" -q
+  expected: exit 0; red before (the module does not exist)
+  expected_literals:
+  - 1 passed
+  fix_if: the gate stays green or does not name the type; fix the survey step, never the assertion
   hermetic: true
-  after_merge: false
-  after_merge_reason: null
+  graduation: graduate
+  graduation_check_id: terraform-gate-surveys-github-provider
+- step: 2
+  phase: pre-deploy
+  action: The remaining survey, coverage, Dependabot, auto-merge and mirror-seed nodes, and the coverage check on the live tree.
+  command: >-
+    bin/venv-python -m pytest tests/validate/test_terraform_provider_survey.py
+    tests/validate/test_terraform_checks.py tests/validate/test_terraform_lock_readonly.py
+    tests/checks/deps/validate_pre_glob_closure
+    tests/checks/iam_tf/test_validate_github_settings_coverage.py
+    tests/checks/ci_guards/test_validate_dependabot_config.py tests/test_dependabot_auto_merge_wiring.py
+    tests/test_provider_mirror_seed.py -q
+    && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage
+  expected: exit 0; every node passes and the coverage check prints ok
+  fix_if: a node or the check fails; fix the code or the list, never an assertion this plan does not name
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: validate_dependabot_config and validate_github_settings_coverage are registered checks that run on the live files on every full tier and every fast tier that touches them; step 1 graduates the new gate's wiring.
+- step: 3
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, one background task with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+- step: 4
+  phase: post-deploy
+  action: >-
+    The survey ran against the real provider in the build PR's terraform-validate job, which holds network access and the
+    pinned Terraform (Decision 119: no session init of this root). Run before merge, on the pushed head. Read-only REST
+    through gh under the session's own proxied GitHub login.
+  command: |-
+    R=repos/otl-labs/ontheloop; j=$(gh api "$R/commits/$(git rev-parse HEAD)/check-runs?check_name=terraform-validate" --jq '.check_runs[0] | select(.conclusion == "success") | "\(.id) \(.html_url)"') && [ -n "$j" ] && echo "$j" && gh api "$R/actions/jobs/${j%% *}/logs" | grep -E "integrations/github [0-9.]+ matches"
+  expected: exit 0; the job's URL and the line "integrations/github 6.12.1 matches config/change_surface/github/settings_coverage.yaml."
+  fix_if: the line is absent (the survey did not run) or the job is red; its log names the finding or the failed command
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: post-deploy
+  action: >-
+    Dependabot read the merged config and opened the provider pull request. Read-only REST through gh, as step 4. The
+    row's evidence_url is the newest successful RUN created after the merge.
+  command: |-
+    R=repos/otl-labs/ontheloop; gh api "$R/actions/runs?event=dynamic&per_page=100" --jq '.workflow_runs[] | select(.name | startswith("terraform in /terraform/github")) | "RUN \(.created_at) \(.head_sha) \(.conclusion) \(.html_url)"'; gh api -X GET search/issues -f q='repo:otl-labs/ontheloop is:pr author:app/dependabot in:title "integrations/github"' --jq '.items[].number' | while read -r n; do gh api "$R/pulls/$n" --jq '"PR \(.number) \(.state) files=\(.changed_files) auto_merge_off=\(.auto_merge == null) \(.title)"'; gh api "$R/pulls/$n/files" --jq '.[].filename'; gh api "$R/commits/$(gh api "$R/pulls/$n" --jq .head.sha)/check-runs?check_name=terraform-validate" --jq '.check_runs[] | "terraform-validate \(.conclusion) \(.html_url)"'; done
+  expected: >-
+    a RUN with conclusion success created after the merge, and a PR from Dependabot whose only file is
+    terraform/github/.terraform.lock.hcl, with auto_merge_off=true and terraform-validate success; a red
+    terraform-validate that names a real provider change is also the plan working, and is reported to the operator
+  fix_if: >-
+    no RUN by the due date, or a RUN and no PR while a newer 6.x release exists (report to the plan owner, who falls back
+    to the weekly watcher agreed with the operator); no newer release than the locked one is UNPROVEN, never PASS
+  hermetic: false
+  after_merge: true
+  after_merge_reason: Dependabot reads its config from main only.
+  after_merge_due_days: 7
+  graduation: not-applicable
+- step: 6
+  phase: post-deploy
+  action: >-
+    The operator approved and merged that pull request, and its merge commit started the mirror seed and the apply
+    preview. Read-only REST through gh, as step 4. The row's evidence_url is the seed run.
+  command: |-
+    R=repos/otl-labs/ontheloop; n=$(gh api -X GET search/issues -f q='repo:otl-labs/ontheloop is:pr is:merged author:app/dependabot in:title "integrations/github"' --jq '.items[0].number // empty'); [ -n "$n" ] && m=$(gh api "$R/pulls/$n" --jq .merge_commit_sha) && for w in terraform-provider-mirror-seed terraform-github-apply; do gh api "$R/actions/workflows/$w.yml/runs?head_sha=$m" --jq '.workflow_runs[] | "\(.name) \(.event) \(.status) \(.conclusion) \(.head_sha) \(.html_url)"'; done
+  expected: one push run of each workflow on the merge commit, both completed success
+  fix_if: >-
+    a workflow has no push run (the merge was made by a token, or the path filter is wrong) or the seed failed (its log
+    names the step); an unmerged pull request at the due date is UNPROVEN, never PASS
+  hermetic: false
+  after_merge: true
+  after_merge_reason: The seed's push trigger fires only on a lock change merged to main, which waits for the operator's review.
+  after_merge_due_days: 21
+  graduation: not-applicable
+test_obligations:
+- source: scripts/checks/_terraform.py
+  behavior: a provider version that can manage an unlisted repository resource type fails the terraform gate and is named
+  verification_step: 1
+  test_selector: tests/validate/test_terraform_provider_survey.py::test_a_new_repository_type_turns_the_terraform_gate_red
+  red_green_expectation: red before (no survey step), green after
+- source: scripts/checks/iam_tf/validate_github_settings_coverage.py
+  behavior: a new nested option of a managed resource type is missing from the list, and a dropped one is unknown
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_validate_github_settings_coverage.py::TestSurvey::test_new_nested_option_of_a_managed_type_is_missing
+  red_green_expectation: red before (only github_repository's own options are compared), green after
+- source: config/change_surface/github/settings_coverage.yaml
+  behavior: the list without a version stamp has no offline finding
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_every_terraform_github_type_and_ignored_attribute_is_listed
+  red_green_expectation: red before (the check demands the stamp), green after
+- source: .github/dependabot.yml
+  behavior: Dependabot watches the provider terraform/github locks
+  verification_step: 2
+  test_selector: tests/checks/ci_guards/test_validate_dependabot_config.py::TestPassPath::test_dependabot_watches_the_github_provider
+  red_green_expectation: red before (no terraform entry), green after
+- source: scripts/checks/ci_guards/validate_dependabot_config.py
+  behavior: an ignore rule, an allow list or a zero pull-request limit on that entry fails the check
+  verification_step: 2
+  test_selector: tests/checks/ci_guards/test_validate_dependabot_config.py::TestGithubProviderLeg::test_a_setting_that_could_silence_it_fails
+  red_green_expectation: red before (no such leg), green after
+- source: scripts/ci/dependabot_auto_merge.sh
+  behavior: a minor or patch terraform bump never invokes gh
+  verification_step: 2
+  test_selector: tests/test_dependabot_auto_merge_wiring.py::test_terraform_bump_never_invokes_gh
+  red_green_expectation: red before (a minor bump is armed whatever its ecosystem), green after
+- source: .github/workflows/terraform-provider-mirror-seed.yml
+  behavior: a lock change of a mirrored root on main starts the seed
+  verification_step: 2
+  test_selector: tests/test_provider_mirror_seed.py::test_a_lockfile_change_on_main_reseeds_the_mirror
+  red_green_expectation: red before (workflow_dispatch only), green after
+weakening_dispositions:
+- candidate: "[test-removed] tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_version_mismatch"
+  disposition: planned-change
+  cite: "acceptance_criteria[1]"
+- candidate: "[assertion-changed] tests/checks/iam_tf/test_validate_github_settings_coverage.py::TestSurvey::test_main_modes"
+  disposition: planned-change
+  cite: "acceptance_criteria[1]"
 constraints:
 - terraform/github's HCL and its version constraint stay unchanged; the entry only moves the lock (Decision 248).
-- No new job, schedule or watcher; the survey runs inside the existing terraform-validate job.
+- No new job, schedule or watcher; the survey runs inside the existing required terraform-validate job.
+- terraform/github/CLAUDE.md is gated wording and stays unchanged.
 - No rescue agents or workaround loops (Decision 55).
 context:
-- "Proven 2026-12-22 from dependabot-core main: the current version comes from the lock when the constraint is not exact, a satisfied constraint is left alone, and the lock step runs `terraform providers lock`; replayed here, 6.12.1 -> 6.13.0 changes only the lock file."
-- "Survey of 6.13.0 against today's list: survey_missing=0 survey_unknown=0, so the first pull request should be green."
+- "Operator: 'write the plan' 2026-12-22 23:05 UTC, after a presentation that named the green and red outcomes, that auto-merge stays off, and that the version check is replaced. The removed stamp is a weaker form of the same comparison: it failed on every release and only asked a person to run --survey (Decision 235)."
+- "Dependabot, proven 2026-12-22 from dependabot-core main: the current version comes from the lock when the constraint is not exact, a satisfied constraint is left alone, and the lock step runs `terraform providers lock`; replayed here, 6.12.1 -> 6.13.0 changes only the lock file. Dependabot runs at once when its config changes on main (rec-6013's merge 5d23318b, 2026-12-22 16:05Z)."
+- "Prototype on main 84b766a5 (local only; diff in /mnt/project-files/dependabot-github-provider/prototype.patch): the survey passes on the real 6.12.1 in 0.4 s and on a real 6.13.0 dump, and with one type's known_options removed it fails and names each option. `terraform providers schema` in terraform/github itself fails with 'Backend initialization required' after init -backend=false, hence the throwaway root. The step also passes with only the job's pyyaml and pydantic installed, and through setup-terraform v4.0.1's wrapper (ci.yml leaves it on), whose stdout stays clean JSON while GITHUB_OUTPUT is set. test_terraform_checks.py and test_terraform_lock_readonly.py pass unchanged. Findings the fast tier left on it: this plan's two weakening candidates, and two caused only by the scratch worktree's .venv symlink."
+- "6.12.1 to 6.13.0 changes options only on github_branch_default (wait_for_rename) and github_team_members (team_slug), neither managed here, so the first pull request should be green."
+- "PR 3164, merged by auto-merge under GITHUB_TOKEN on 2026-12-21, has no push run on main (rec-6001, ws-ci-reform). When rec-6001 gives the arming an App token, the terraform gate can be dropped."
+- "A red pull request is fixed on Dependabot's branch or on a branch carrying the same lock change: the list must match the locked version, so a list edit alone would fail on main. Dependabot stops rebasing a branch someone else has pushed to."
+- "Residual: organisation-level resource types are not compared, as the list covers repository scope only, so the organisation's fork-approval default (row fork_pr_approval) could become manageable without a red. Options of by_hand and not_used types are not compared either."
+- "Residual: terraform-github-plan.yml skips Dependabot and refuses lock changes by design (Decision 238), so a bump first meets live GitHub in terraform-github-apply.yml's read-only preview after merge; that preview asks for no approval when nothing changes."
 - "Graduated shards kept as they are: dependabot-denylist-excluded-from-pip-groups, dependabot-real-config-excludes-denylisted-deps, github-settings-coverage-listed, provider-mirror-seed-both-roots."
-- "PR 3164, merged by auto-merge under GITHUB_TOKEN on 2026-12-21, has no push run on main (rec-6001, ws-ci-reform)."
+- "Unbuilt plans sharing files (whichever builds second brings main in): PLAN-actions-policy-coverage-row (settings_coverage.yaml, one new row), PLAN-retire-persona-placement-rerun (taxonomy.yaml), PLAN-folder-agents-md-prep (terraform-github-plan.yml)."
+- "The build PR touches terraform-*.yml, which needs the operator's code-owner approval on GitHub."
+- "red_overlap 2026-12-22 23:22Z on f20bffb3: blocked by two open reds, both telemetry reader faults. rec-6518 is past its 4-hour limit and shares nothing; rec-6543 overlaps on 20 derived test modules, none a scope file, and its fix #3290 is on main. Deferral rationale: this plan is neither's repair and edits none of their files; the operator ruled on 2026-12-22 (20:14Z for indirect test overlap, 23:04Z for the 4-hour limit) that builds editing none of their listed files carry on. The build re-runs the check at start and stops only if a red names a scope file."
 - "Decision-scout r1 NO_FLAGS, CITE 100 119 120 235 248 283. Decisions triaged: 260 of 260. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 2/5."
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:8a3d2b7bab42a68be30cbaa782204c8af423e71ccb80b771dbd2d447a32ae02c"}
@@ -124,6 +295,11 @@ pre_implementation_checklist:
 - All files in scope located and readable
 - Acceptance criteria understood and verifiable
 execution_steps:
-- Draft; completed after sign-off.
+- Re-run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-dependabot-github-provider.yaml; go ahead unless a red names a scope file.
+- Write the tests the scope rows name and see them fail; then the survey (validate_github_settings_coverage.py, settings_coverage.yaml, _terraform.py).
+- Add the Dependabot entry and its check leg; then the auto-merge gate, the seed trigger, the terraform-github-plan.yml comment and the taxonomy rationale.
 - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- The build PR sets implementation_declared and carries no Resolves trailer (proof-gated, docs/contracts/post-merge-proof.yaml). After merge, tell the operator that the Dependabot pull request needs their approval and merge.
+- Run steps 5 and 6 when due, then open the proof PR (docs/plans/proof/dependabot-github-provider.yaml), which carries Resolves rec-6570 once both rows PASS.
 - 'Report: what was implemented, verification results'
+rollback: Revert the merge commit; nothing is deployed and no cloud resource changes. Dependabot closes its open pull request when its entry goes.
