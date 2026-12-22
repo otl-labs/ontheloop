@@ -13,18 +13,10 @@ import sys
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
-from scripts.ops_portal.rec_pause import BATCH, PAUSED_TAG, parse
-from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
+from scripts.ops_portal.rec_pause import PAUSED_TAG, parse, read_rows
+from src.common.ducklake_reader_client import make_reader
 
 _PAGE = 100
-
-
-def _fetch(reader: Any, ids: list[str]) -> dict[str, dict]:
-    rows: dict[str, dict] = {}
-    for start in range(0, len(ids), BATCH):
-        found, _missing = fetch_recs_by_ids(reader, ids[start : start + BATCH])
-        rows.update({r["id"]: r for r in found})
-    return rows
 
 
 def _age_days(stamp: Any, today: date) -> Optional[int]:
@@ -62,13 +54,13 @@ def _describe(rec_id: str, row: Optional[dict], today: date) -> dict:
 
 def walk(reader: Any, roots: list[str], today: date) -> dict:
     """One recs_by_ids call per 50 ids per level. Only a closed rec satisfies an edge; only an open one is walked."""
-    rows = _fetch(reader, roots)
+    rows = read_rows(reader, roots)
     blockers: dict[str, dict] = {}
     expanded = set(roots)
     level = [(root, [root]) for root in roots if root in rows]
     while level:
         edges = [(dep, path) for rec_id, path in level for dep in rows[rec_id].get("dependencies") or [] if dep not in path]
-        rows.update(_fetch(reader, list(dict.fromkeys(d for d, _ in edges if d not in rows))))
+        rows.update(read_rows(reader, list(dict.fromkeys(d for d, _ in edges if d not in rows))))
         level = []
         for dep, path in edges:
             row = rows.get(dep)
@@ -78,7 +70,9 @@ def walk(reader: Any, roots: list[str], today: date) -> dict:
             if row is not None and row.get("status") == "open" and dep not in expanded:
                 expanded.add(dep)
                 level.append((dep, [*path, dep]))
-    return {"named": roots, "missing": [r for r in roots if r not in rows], "blockers": list(blockers.values())}
+    not_open = {r: rows[r].get("status") for r in roots if r in rows and rows[r].get("status") != "open"}
+    missing = [r for r in roots if r not in rows]
+    return {"named": roots, "missing": missing, "not_open": not_open, "blockers": list(blockers.values())}
 
 
 def paused(reader: Any, today: date) -> dict:
@@ -101,7 +95,7 @@ def paused(reader: Any, today: date) -> dict:
             break
         before = f"{page[-1]['last_updated_timestamp']}|{page[-1]['id']}"
     ids = [h["id"] for h in hits]
-    rows = _fetch(reader, ids)
+    rows = read_rows(reader, ids)
     unread = [i for i in ids if i not in rows]
     if unread:
         raise RuntimeError(f"recs_by_ids did not return {', '.join(unread)}")
@@ -143,6 +137,8 @@ def _print(record: dict) -> None:
         print(f"Open blockers of {', '.join(record['named'])}: {len(record['blockers'])}")
         for rec_id in record["missing"]:
             print(f"{rec_id} MISSING (named; the reader does not return it)")
+        for rec_id, status in record["not_open"].items():
+            print(f"{rec_id} is {status} (named; not open)")
         for entry in record["blockers"]:
             print(_render(entry))
     if "paused" in record:

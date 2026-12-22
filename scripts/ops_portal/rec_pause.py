@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -24,6 +24,7 @@ MAX_DAYS = 90
 BATCH = 50
 
 _LINE_PREFIX = "PAUSED "
+_OWN_LINE_RE = re.compile(r"PAUSED \d{4}-\d{2}-\d{2}, review ")
 _LINE_RE = re.compile(r"^PAUSED (\d{4}-\d{2}-\d{2}), review \d{4}-\d{2}-\d{2}: (.*)$", re.MULTILINE)
 _ID_RE = re.compile(r"rec-\d+")
 
@@ -79,10 +80,10 @@ def _tags_without_pause(row: dict) -> list[str]:
 
 def _context_without_pause(row: dict) -> str:
     lines = (row.get("context") or "").split("\n")
-    return "\n".join(line for line in lines if not line.startswith(_LINE_PREFIX)).rstrip()
+    return "\n".join(line for line in lines if not _OWN_LINE_RE.match(line)).rstrip()
 
 
-def _read(reader: Any, ids: list[str]) -> dict[str, dict]:
+def read_rows(reader: Any, ids: list[str]) -> dict[str, dict]:
     rows: dict[str, dict] = {}
     for start in range(0, len(ids), BATCH):
         found, _missing = fetch_recs_by_ids(reader, ids[start : start + BATCH])
@@ -98,7 +99,7 @@ def _checked_rows(ids: list[str], reader: Any, refusal: Callable[[dict], Optiona
     malformed = [i for i in wanted if not _ID_RE.fullmatch(i)]
     if malformed:
         raise PauseRefused(f"not a rec id: {', '.join(malformed)}")
-    rows = _read(reader, wanted)
+    rows = read_rows(reader, wanted)
     problems = []
     for rec_id in wanted:
         why = "the reader does not return it" if rec_id not in rows else refusal(rows[rec_id])
@@ -118,16 +119,20 @@ def _apply(
 ) -> int:
     written: list[str] = []
     for rec_id, updates in changes.items():
+        landed = False
         try:
             update_rec(rec_id, updates, profile=profile)
-            row = _read(reader, [rec_id]).get(rec_id) or {}
+            landed = True
+            row = read_rows(reader, [rec_id]).get(rec_id) or {}
             differs = [k for k, v in updates.items() if row.get(k) != v]
             if differs:
                 raise RuntimeError(f"read-back differs in {', '.join(differs)}")
         except Exception as exc:
-            rest = [i for i in changes if i not in written]
+            rest = [i for i in changes if i not in written and not (landed and i == rec_id)]
+            if landed:
+                print(f"ERROR: {rec_id} was written but not verified", file=sys.stderr)
             print(f"ERROR: {verb} {rec_id} failed: {exc}", file=sys.stderr)
-            print(f"ERROR: written: {', '.join(written) or 'none'}; not written: {', '.join(rest)}", file=sys.stderr)
+            print(f"ERROR: written: {', '.join(written) or 'none'}; not written: {', '.join(rest) or 'none'}", file=sys.stderr)
             return 1
         written.append(rec_id)
         print(f"{rec_id}: {verb}")
@@ -227,9 +232,14 @@ def add_arguments(parser: argparse.ArgumentParser, action: argparse._MutuallyExc
     group.add_argument("--pause-reason", metavar="TEXT", help="One line saying why the recs are paused")
 
 
-def dispatch(args: argparse.Namespace, update_rec: Callable[..., Any]) -> Optional[int]:
+def dispatch(args: argparse.Namespace, update_rec: Callable[..., Any], record_dests: Iterable[str]) -> Optional[int]:
     """Run the pause action in *args* and return its exit code; None when *args* names no pause action."""
     fields = {"--review-by": args.review_by, "--pause-reason": args.pause_reason}
+    if any(v is not None for v in (args.pause_rec, args.resume_rec, args.raise_pause)):
+        given = sorted(d for d in record_dests if getattr(args, d, None) is not None)
+        if given:
+            print(f"ERROR: a pause action takes no record field ({', '.join(given)}); nothing written", file=sys.stderr)
+            return 1
     if args.pause_rec is None:
         stray = [flag for flag, value in fields.items() if value is not None]
         if stray:

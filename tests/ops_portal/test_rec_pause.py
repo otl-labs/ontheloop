@@ -91,11 +91,19 @@ def test_a_failed_write_or_read_back_names_written_and_not_written(capsys) -> No
     wh.fail_on = "rec-2"
     assert _pause(wh, ["rec-1", "rec-2", "rec-3"]) == 1
     err = capsys.readouterr().err
-    assert "written: rec-1" in err and "not written: rec-2, rec-3" in err
+    assert "written: rec-1;" in err and "not written: rec-2, rec-3" in err
     wh = FakeWarehouse(_rec("rec-1"))
     wh.drop_writes = True
     assert _pause(wh, ["rec-1"]) == 1
-    assert "read-back" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "read-back" in err and "rec-1 was written but not verified" in err and "not written: none" in err
+
+
+def test_a_recs_own_paused_line_survives_both_moves() -> None:
+    wh = FakeWarehouse(_rec("rec-1", context="PAUSED runs are never resumed.\nMore."))
+    assert _pause(wh, ["rec-1"]) == 0
+    assert rec_pause.resume(["rec-1"], update_rec=wh.update_rec, reader=wh) == 0
+    assert wh.rows["rec-1"]["context"] == "PAUSED runs are never resumed.\nMore."
 
 
 def test_a_new_date_or_a_resume_clears_raised() -> None:
@@ -135,6 +143,8 @@ def test_cli_actions_dispatch(monkeypatch, capsys) -> None:
     assert cli.main(["--pause-rec", "rec-1", "--pause-reason", "waits"]) == 1
     assert cli.main(["--resume-rec", "rec-1", "--pause-reason", "waits"]) == 1
     assert cli.main(["--sync", "--review-by", "2027-01-29"]) == 1
+    assert cli.main(["--resume-rec", "rec-1", "--status", "open"]) == 1
+    assert cli.main(["--raise-pause", "rec-1", "--tags", "x"]) == 1
     assert wh.writes == []
     assert cli.main(["--pause-rec", "rec-1,rec-2", "--review-by", "2027-01-29", "--pause-reason", "waits"]) == 0
     assert cli.main(["--raise-pause", "rec-1"]) == 1

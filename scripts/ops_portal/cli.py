@@ -307,7 +307,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         return 1
 
-    pause_exit = rec_pause.dispatch(args, update_rec)
+    record_dests = (*_UPDATE_REC_FIELD_MAP, *_UPDATE_REC_KWARG_MAP, *_UPDATE_REC_REJECTIONS, *_UPDATE_REC_BASIS_FLAGS)
+    pause_exit = rec_pause.dispatch(args, update_rec, record_dests)
     if pause_exit is not None:
         return pause_exit
 

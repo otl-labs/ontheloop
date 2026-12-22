@@ -106,6 +106,11 @@ def test_a_named_rec_that_blocks_another_named_rec_is_listed_and_a_missing_one_i
     assert "rec-1 -> rec-2" in out and "rec-9" in out and "MISSING" in out
 
 
+def test_a_named_rec_that_is_not_open_is_said_so(capsys) -> None:
+    assert _run(FakeReader(_rec("rec-1", status="closed")), "rec-1") == 0
+    assert "rec-1 is closed (named; not open)" in capsys.readouterr().out
+
+
 def test_each_level_is_read_in_batches_of_50(capsys) -> None:
     deps = [f"rec-{n}" for n in range(100, 160)]
     reader = FakeReader(_rec("rec-1", deps), *(_rec(d) for d in deps))
