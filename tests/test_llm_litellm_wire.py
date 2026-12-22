@@ -7,6 +7,7 @@ bump runs these body-shape tests too (Decision 135 data edge).
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 from types import SimpleNamespace
 
@@ -254,3 +255,74 @@ class TestLoadLitellmOffline:
         monkeypatch.setenv("LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS", "False")
         litellm_wire.load_litellm()
         assert os.environ["LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS"] == "False"
+
+
+def _keys(value):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield key
+            yield from _keys(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _keys(inner)
+
+
+def test_anthropic_requests_mark_cache_breakpoints_and_deepseek_requests_do_not() -> None:
+    """Asserts the top-level automatic cache field, not per-block markers."""
+    with cap.capture([cap.anthropic_body()]) as seen:
+        litellm_transport.complete(cap.PERSONA, MESSAGES, max_tokens=2000, role="warm_fetched_escape_hatch")
+    assert seen.requests[-1].body["cache_control"] == {"type": "ephemeral"}
+    with cap.capture([cap.deepseek_body()]) as seen:
+        litellm_transport.complete(cap.PERSONA, MESSAGES, max_tokens=10)
+    assert "cache_control" not in set(_keys(seen.requests[-1].body))
+    other = dataclasses.replace(cap.selection(role="primary"), model="other/some-model")
+    assert "cache_control" not in set(_keys(_kwargs(other)))
+
+
+def _two_tool_calls(turn: int):
+    status, body = cap.anthropic_body(text="looking", thinking=f"step {turn}", signature=f"sig-{turn}")
+    for letter in ("a", "b"):
+        body["content"].append(
+            {"type": "tool_use", "id": f"toolu_{turn}{letter}", "name": "read_input", "input": {"name": letter}}
+        )
+    body["stop_reason"] = "tool_use"
+    return status, body
+
+
+def test_anthropic_turns_extend_an_unchanged_prefix() -> None:
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": f"{name} one blob",
+                "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+            },
+        }
+        for name in ("read_input", "repo_read")
+    ]
+    messages = [{"role": "system", "content": "You review."}, {"role": "user", "content": "Review this."}]
+    responses = [cap.anthropic_body(), _two_tool_calls(1), _two_tool_calls(2), cap.anthropic_body(text="{}")]
+    with cap.capture(responses) as seen:
+        for _ in range(3):
+            result = litellm_transport.complete(
+                cap.PERSONA,
+                messages,
+                max_tokens=2000,
+                role="warm_fetched_escape_hatch",
+                tools=tools,
+                response_format={"type": "json_object"},
+            )
+            messages.append(result.message)
+            messages.extend({"role": "tool", "tool_call_id": c["id"], "content": "text"} for c in result.tool_calls)
+            messages.append({"role": "user", "content": "Two turns left."})
+    turns = [r.body for r in seen.requests if "Reply with one word: OK" not in json.dumps(r.body["messages"])]
+    assert len(turns) == 3
+    for earlier, later in zip(turns, turns[1:]):
+        for name in ("tools", "system", "thinking", "output_config"):
+            assert json.dumps(earlier.get(name)) == json.dumps(later.get(name)), name
+        assert len(later["messages"]) > len(earlier["messages"])
+        assert json.dumps(later["messages"][: len(earlier["messages"])]) == json.dumps(earlier["messages"])
+    assert [b["type"] for b in turns[-1]["messages"][1]["content"]] == ["thinking", "text", "tool_use", "tool_use"]
+    assert turns[-1]["messages"][1]["content"][0]["signature"] == "sig-1"
+    assert all(turns[0].get(name) for name in ("tools", "system", "thinking", "output_config"))
