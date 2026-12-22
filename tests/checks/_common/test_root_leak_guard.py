@@ -55,7 +55,7 @@ def test_plain_restore_is_reported(tmp_path: Path) -> None:
     vars(module)["ROOT"] = tmp_path
     vars(module)["ROOT"] = original
 
-    assert root_leak.pop_leaked(sys.modules) == ["scripts.checks._common.ROOT"]
+    assert root_leak.pop_leaked(sys.modules) == [".".join(root_leak.LAZY_ROOTS[0])]
 
 
 def test_teardown_hook_fails_leaking_test(request: pytest.FixtureRequest, tmp_path: Path) -> None:
@@ -66,7 +66,7 @@ def test_teardown_hook_fails_leaking_test(request: pytest.FixtureRequest, tmp_pa
         _drive_teardown(request.node)
 
     assert request.node.nodeid in str(failure.value)
-    assert "scripts.checks._common.ROOT" in str(failure.value)
+    assert ".".join(root_leak.LAZY_ROOTS[0]) in str(failure.value)
     assert "ROOT" not in vars(module)
 
 
@@ -81,6 +81,6 @@ def test_hook_registered_for_session(request: pytest.FixtureRequest) -> None:
 
 
 def test_none_module_entry_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "scripts.validate", None)
+    monkeypatch.setitem(sys.modules, root_leak.LAZY_ROOTS[1][0], None)
 
     assert root_leak.pop_leaked(sys.modules) == []
