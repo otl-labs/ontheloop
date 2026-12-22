@@ -106,10 +106,10 @@ class TestObservationsEventJournalShape:
 
         # model_call grain: four token classes stored once per point row.
         for token_field in ("tokens_input", "tokens_output", "tokens_cache_read", "tokens_cache_creation"):
-            required_when = doc.fields[token_field].dq_intent["required_when"]
+            required_when = resolved[token_field].dq_intent["required_when"]
             assert required_when == {"event_kind": ["point"], "observation_type": ["model_call"]}, token_field
         assert "cost_usd_reported" in doc.fields
-        cost_usd = doc.fields["cost_usd"]
+        cost_usd = resolved["cost_usd"]
         assert cost_usd.derivation is not None
         assert cost_usd.derivation["timing"] == "read"
         assert "cost_usd_reported" in cost_usd.derivation["formula"]
@@ -367,6 +367,7 @@ def test_partition_by_is_calendar_day_triple() -> None:
 class TestObservationsPersonaBackend:
     def test_backend_and_billing_shape_dimensions(self) -> None:
         doc = _load("telemetry_observations")
+        resolved = resolve_refs(doc, _CONTRACTS_DIR)
         ip = yaml.safe_load((_CONTRACTS_DIR / "inference-provider.yaml").read_text(encoding="utf-8"))
 
         expected = {
@@ -378,21 +379,22 @@ class TestObservationsPersonaBackend:
             "billing_shape": {"metered_marginal", "fixed_non_rollover_allowance", "local"},
         }
 
+        assert doc.fields["persona_backend"].ref is None
+        assert doc.fields["billing_shape"].ref == "telemetry-model-usage.yaml#/contract/fields/billing_shape"
         for name, values in expected.items():
-            spec = doc.fields[name]
-            assert spec.ref is None
+            spec = resolved[name]
             assert set(spec.dq_intent["accepted_values"]["values"]) == values
 
-        assert doc.fields["billing_shape"].dq_intent["required_when"] == {
+        assert resolved["billing_shape"].dq_intent["required_when"] == {
             "event_kind": ["point"],
             "observation_type": ["model_call"],
         }
-        assert "required_when" not in doc.fields["persona_backend"].dq_intent
+        assert "required_when" not in resolved["persona_backend"].dq_intent
 
-        assert "codex_cli" not in doc.fields["persona_backend"].dq_intent["accepted_values"]["values"]
-        assert "cost_usd_reported" in doc.fields["billing_shape"].semantics
+        assert "codex_cli" not in resolved["persona_backend"].dq_intent["accepted_values"]["values"]
+        assert "cost_usd_reported" in resolved["billing_shape"].semantics
 
-        cost_usd = doc.fields["cost_usd"]
+        cost_usd = resolved["cost_usd"]
         assert "billing_shape" in cost_usd.derivation["inputs"]
         assert "fixed_non_rollover_allowance" in cost_usd.derivation["formula"]
         assert "'local'" in cost_usd.derivation["formula"]
@@ -401,7 +403,7 @@ class TestObservationsPersonaBackend:
 
 class TestTokenClassesDisjoint:
     def test_tokens_input_is_uncached_and_rollup_covers_four_classes(self) -> None:
-        obs = yaml.safe_load((_CONTRACTS_DIR / "telemetry_observations.yaml").read_text("utf-8"))["fields"]
+        obs = yaml.safe_load((_CONTRACTS_DIR / "telemetry-model-usage.yaml").read_text("utf-8"))["fields"]
         agents_doc = yaml.safe_load((_CONTRACTS_DIR / "telemetry_agents.yaml").read_text("utf-8"))
         agents = agents_doc["fields"]
 

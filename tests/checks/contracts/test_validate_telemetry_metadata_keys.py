@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -147,3 +148,15 @@ def test_wrapper_reports_row_errors(monkeypatch) -> None:
     failed: list[str] = []
     check.validate_telemetry_metadata_keys(failed, root=ROOT)
     assert len(failed) == 1 and "ghost" in failed[0] and "(K2)" in failed[0]
+
+
+def test_dangling_ref_reports_inputs_unreadable(tmp_path: Path) -> None:
+    shutil.copytree(ROOT / "docs/contracts", tmp_path / "docs/contracts")
+    for rel in (role_rel("parser_versions"), role_rel("field_semantics"), role_rel("roadmap")):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
+    shutil.copytree(ROOT / "tests/fixtures/turn_capture/golden", tmp_path / "tests/fixtures/turn_capture/golden")
+    (tmp_path / "docs/contracts/telemetry-model-usage.yaml").unlink()
+    failed: list[str] = []
+    check.validate_telemetry_metadata_keys(failed, root=tmp_path)
+    assert len(failed) == 1 and "inputs unreadable" in failed[0]

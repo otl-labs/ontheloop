@@ -404,7 +404,7 @@ def test_live_repository_passes() -> None:
     assert errors == []
     counted = 0
     for table in TABLES:
-        spec = yaml.safe_load((ROOT / "docs" / "contracts" / f"{table}.yaml").read_text(encoding="utf-8"))
+        spec = check.load_contracts(ROOT)[table]
         counted += sum(1 for f in spec["fields"].values() if ((f or {}).get("derivation") or {}).get("timing") != "read")
     assert examined == counted
 
@@ -442,6 +442,7 @@ def _copy_inputs(dest: Path) -> None:
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/contracts/telemetry-lexicon.yaml",
         *(f"docs/contracts/{t}.yaml" for t in TABLES),
+        *sorted({f"docs/contracts/{target}" for t in TABLES for target in check.ref_targets(ROOT).get(t, {}).values()}),
     ):
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, dest / rel)
@@ -508,3 +509,49 @@ def test_canonical_tables_reader(tmp_path: Path) -> None:
     (tmp_path / "telemetry-lexicon.yaml").unlink()
     with pytest.raises(LexiconTablesError):
         canonical_tables(tmp_path)
+
+
+def test_ref_field_derivation_is_read_from_its_target(tmp_path: Path) -> None:
+    _copy_inputs(tmp_path)
+    raw = yaml.safe_load((tmp_path / "docs/contracts/telemetry_observations.yaml").read_text(encoding="utf-8"))
+    assert set(raw["fields"]["cost_usd"]) == {"$ref"}
+    inputs = check.load_inputs(tmp_path)
+    errors, _ = check.realization_errors(inputs)
+    assert errors == []
+    assert "cost_usd" not in check.stored_fields(inputs["contracts"]["telemetry_observations"])
+
+
+def test_r8_covers_a_single_table_ref_target() -> None:
+    world = _world()
+    _field(world, "a")["populated_by"] = "somebody else"
+    world["refs"] = {T: {"a": "solo.yaml"}}
+    errors, _ = check.realization_errors(world)
+    assert any(f"{T}.a: populated_by must start with" in e for e in errors)
+    world["refs"]["ops_recommendations"] = {"other": "solo.yaml"}
+    errors, _ = check.realization_errors(world)
+    assert errors == []
+
+
+_R8_REF_FIELDS = (
+    "tokens_input tokens_output tokens_cache_read tokens_cache_creation cost_usd_reported provider billing_shape "
+    "reasoning_visibility reasoning_tokens usage_final usage_source requested_model reasoning_effort "
+    "cache_creation_1h_tokens cache_creation_5m_tokens parent_observation_id"
+)
+
+
+def test_r8_live_scope_is_the_one_contract_targets() -> None:
+    inputs = _live()
+    for table in TABLES:
+        for name in inputs["refs"].get(table, {}):
+            inputs["contracts"][table]["fields"][name]["populated_by"] = "nobody"
+    errors, _ = check.realization_errors(inputs)
+    checked = {e.split(":")[0] for e in errors if e.endswith("(R8)")}
+    assert checked == {f"telemetry_observations.{name}" for name in _R8_REF_FIELDS.split()}
+
+
+def test_wrapper_reports_a_dangling_ref_instead_of_crashing(tmp_path: Path) -> None:
+    _copy_inputs(tmp_path)
+    (tmp_path / "docs/contracts/telemetry-model-usage.yaml").unlink()
+    failed: list[str] = []
+    check.validate_telemetry_field_realization(failed, root=tmp_path)
+    assert len(failed) == 1 and "inputs unreadable" in failed[0]
