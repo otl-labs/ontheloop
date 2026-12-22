@@ -28,7 +28,8 @@ scope:
       one line, "delivered rows=N blobs=M", "failed <reason>" or "off <switch>" ("failed interrupted" is written first, so a
       killed delivery reads as failed), and prints that line on stderr. Exit: the host's own code when not 0; 5 when the run is
       good and its delivery is not; else 0. A transcript loss class (transcript_stage.LOSS_CLASSES or an absent content log)
-      sends the other three tables, no transcript rows, and fails naming the class. Off only for OTL_TURN_CAPTURE=off
+      sends the other three tables, no transcript rows, and fails naming the class; a log the host found oversize or unreadable
+      is never written to the directory, so it reads as absent. Off only for OTL_TURN_CAPTURE=off
       (environment), GITHUB_ACTIONS=true (github_actions) or capture.yaml enabled false (capture_switch), read in that order and
       the first match named; any other value of the two variables does not switch delivery off. A capture.yaml that is
       missing, unreadable or not a bool, and missing credentials, are failures. --resend DIR sends a directory again by hand
@@ -85,7 +86,8 @@ scope:
     purpose: >-
       One new coupling row (PC-22, or the next free id at build time; location scripts/personas/local_run.py; status open;
       owning_item rec-6172, whose context takes this row on beside the staging row it already owns) saying the local_container
-      host's delivery lives in the wrapper (Decision 212 cl.3), and its amendment_log line. No existing row changes.
+      host's delivery lives in the wrapper (Decision 212 cl.3), and its amendment_log line: about 1 KB together, the coupling's one
+      fact and no more, re-measured with wc -c against the 49152 B cap. No existing row changes.
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/persona_hosts/conformance_suite.py::test_cli_run_is_measured"
     disposition: planned-change
@@ -143,19 +145,18 @@ verification_plan:
       tests/personas/test_local_run.py::test_a_failed_delivery_is_typed_then_resent_and_read_back
       tests/personas/test_local_run.py::test_a_refused_run_delivers_nothing_already_in_the_directory
       tests/persona_hosts/local_container/test_cli.py::test_the_bare_module_refuses_and_names_the_delivering_wrapper -q
-    expected: exit 0; seven nodes, two of them with four and five cases, about 8 s
+    expected: exit 0 with every named node collected and passed (14 cases on the prototype, about 8 s)
     fix_if: a node fails or is missing; fix the source or create the node, never the assertion
     hermetic: true
-    expected_literals: ["14 passed"]
     graduation: graduate
     graduation_check_id: local-persona-capture-units
   - step: 2
     phase: pre-deploy
     action: Stale-caller sweep - nothing but the refusal's own test runs the bare host CLI module.
     command: >-
-      ! git grep -nE "[-]m[\", ]+src[.]persona_hosts[.]local_container[.]cli" -- . ':!docs/plans'
-      ':!tests/persona_hosts/local_container/test_cli.py' ':!ontheloop/verification_registry'
-    expected: exit 0 and no line (main prints two, the module's own usage text and the conformance suite's launcher)
+      git grep -nE "[-]m[\", ]+src[.]persona_hosts[.]local_container[.]cli" -- . ':!docs/plans'
+      ':!tests/persona_hosts/local_container/test_cli.py' ':!ontheloop/verification_registry'; test $? -eq 1
+    expected: exit 0 and no line, a git error failing too (main prints two, the module's own usage text and the conformance suite's launcher)
     fix_if: a line is printed; point that caller at scripts.personas.local_run
     hermetic: true
     graduation: graduate
@@ -192,19 +193,20 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Live proof from the build session, on the branch: three runs through the wrapper against the production telemetry writer
-      under the registered synthetic:local-capture ref (no model cost; 33 rows and one blob a pass, kept for good, Decision 236
-      cl.1).
+      under the registered synthetic:local-capture ref (no model cost; one blob and about 11 rows a run, kept for good,
+      Decision 236 cl.1).
     command: bin/venv-python -m tests.persona_hosts.local_capture_proof
     expected: >-
       under the session's agent_platform identity, with OTL_TURN_CAPTURE and GITHUB_ACTIONS cleared for the runs it launches and
       180 s for each delivery: exit 0 and the lines "launched=3 codes=[0, 0, 5] blob_spilled=True result_kept=True", "check_before_resend=5 resend=0
       check_after=0" and "LOCAL_CAPTURE_PROOF PASS" (about 30 s)
     fix_if: >-
-      a FAIL at register_* or a credential reason on runs one and two is BLOCKED (access), recorded, never a pass;
-      blob_spilled=False means the content tier was not exercised, so fix the large input, never the check; any other
-      difference is a wrapper defect
+      a FAIL at register_*, a credential reason on runs one or two, or a blob_proxy, blob_refused or blob_transient reason on
+      run two is BLOCKED (access), recorded, never a pass; run two delivered with blobs=0 never reached the spill threshold, so
+      fix the large input, never the check; any other difference is a wrapper defect
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: needs a session's agent_platform identity and writes to the production writer; step 1's acceptance node guards the same helpers
   - step: 6
     phase: pre-deploy
     action: The full tier passes on the committed tree (handoff_policy).
@@ -212,7 +214,8 @@ verification_plan:
     expected: exit 0 and a verified head
     fix_if: a failure; fix forward on the branch, never skip a check
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: the full tier is the hand-off gate itself and cannot run inside the registry it runs (recursion refusal)
   - step: 7
     phase: post-deploy
     action: >-
@@ -338,7 +341,7 @@ context:
   - "Decision-scout round 2: FLAGS_FOUND; Decisions triaged: 260 of 260; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE 84, 207, 212, 236, 298, 300, 305, 306. All four flags folded: WARN 298 (rec-6579 owns the missing outside count and the switched-off loss), WARN 305 (bare_persona_runs is its own pending row, date unmoved), WARN 212 (the coupling row is open under rec-6172), NOTE 236 (one fixed ref; the smoke twin cannot carry the proof, because a session's only telemetry writer route is production, Decision 256 cl.2, and telemetry_probe's use here follows the capture CLI's own probe)."
   - "Consult (Fable, blind): advisor-brief/ADVICE.md beside the prototype, adopted except that the bare host CLI refuses."
   - "red_overlap at plan time (2026-12-22 21:3xZ): blocked by rec-6543 on 14 selected tests in common, no source file; rec-6518 is disjoint. Deferral: both reds are the telemetry reader's, and this plan calls only the writer (append_telemetry, begin_blobs, telemetry_probe). The build re-runs red_overlap and stops to the coordinator if it still blocks."
-  - "docs/contracts/ports.yaml is also scoped by the unbuilt PLAN-litellm-tool-call-observations (rec-6102), which changes how map_run is called too: whichever builds second adapts. The other unbuilt editors plan_obligations names are built and only undeclared (#3240, #2569, #3058)."
+  - "docs/contracts/ports.yaml is also scoped by the unbuilt PLAN-litellm-tool-call-observations (rec-6102), which also gives map_run the run's content and adds rows per tool call: whichever builds second adapts, the wrapper's map_run call included (as keyed_run passes it). The other unbuilt editors plan_obligations names are built and only undeclared (#3240, #2569, #3058)."
   - "Known limit shared with the Actions route: a content log that lost only lines of its last turn is not seen as a loss."
   - "Size: the prototype's local_run.py is 145 non-blank lines of 500. The build measures its own; the --check reader is the natural second module."
   - "Exit 5 is free: run_persona.py exits 0, 2 or 4 and the host CLI adds 2 and 3."
@@ -350,6 +353,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
   - red_overlap re-run on this plan, its verdict recorded
+  - plan_obligations re-run on this plan; an unbuilt plan newly naming a scope file goes to the plan's owner
 execution_steps:
   - "Write tests/persona_hosts/local_capture_proof.py (helpers first), test_cli_capture.py, test_local_run.py and the test_cli.py node; step 1 is red for the missing module and the missing refusal."
   - "cli.py: split build_parser(), refuse as a module, correct the usage text. Post: test_cli.py passes whole."
@@ -379,3 +383,19 @@ gate_rounds:
       - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "the proof clears OTL_TURN_CAPTURE and GITHUB_ACTIONS for the runs it launches; step 5 says so", disposition: fixed}
       - {id: "12n:scope[0].file", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "the prototype's size and the natural split are in context", disposition: fixed}
       - {id: "6:item_outcomes.denominator", severity: nit, origin: judgement, anchor: "item_outcomes.denominator", subject: "rec-6579 is filed and open, and the denominator says so", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158097721454
+    findings:
+      - {id: "12o:verification_plan[4].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[4].graduation", subject: "step 5 is waived with its reason, no longer not-applicable", disposition: fixed}
+      - {id: "12o:verification_plan[5].graduation", severity: nit, origin: judgement, anchor: "verification_plan[5].graduation", subject: "step 6 is waived with the recursion reason", disposition: fixed}
+      - {id: "5d:verification_plan[4].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[4].fix_if", subject: "a typed blob failure on run two is BLOCKED (access)", disposition: fixed}
+      - {id: "5d:verification_plan[0].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[0].expected_literals", subject: "the case count is no longer asserted; the named nodes are", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "the row count is approximate and the rec-6102 order note covers the wrapper's map_run call", disposition: fixed}
+      - {id: "5d:verification_plan[1].command", severity: nit, origin: mechanical, anchor: "verification_plan[1].command", subject: "the sweep passes only on git grep's exit 1", disposition: fixed}
+      - {id: "12n:scope[9].purpose", severity: nit, origin: judgement, anchor: "scope[9].purpose", subject: "the row and its log line are bounded at about 1 KB and re-measured", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "an oversize or unreadable log reads as absent", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: judgement, anchor: "plan_obligations", subject: "the build re-runs plan_obligations; it evaluated every finding on the planning checkout", disposition: fixed}
