@@ -98,6 +98,19 @@ def test_breach_rec_closes_when_enough_hours_and_no_breach() -> None:
     assert [v for v, _ in portal2.calls] == ["close"]
 
 
+def test_breach_rec_closes_after_twelve_quiet_hours() -> None:
+    table = full_rows(30, waits=[9])
+    table[-13].slot_demand = 17.0
+    ctx = "class=capacity_breach breaching_hours=2026-11-10T23:00:00Z values=[] run=u"
+    portal = Portal()
+    run_act(table, portal, [open_rec("capacity_breach", ctx)])
+    assert [v for v, _ in portal.calls] == ["close"]
+    table[-12].slot_demand = 17.0
+    busy = Portal()
+    run_act(table, busy, [open_rec("capacity_breach", ctx)])
+    assert [v for v, _ in busy.calls] == ["update"]
+
+
 def test_insufficient_data_keeps_open_breach_rec() -> None:
     portal = Portal()
     ctx = "class=capacity_breach breaching_hours=x values=[] run=u"

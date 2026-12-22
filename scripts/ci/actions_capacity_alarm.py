@@ -20,6 +20,7 @@ ALARM_SOURCE = "actions_capacity"
 GAUGE_FILE = "scripts/ci/actions_capacity_gauge.py"
 _ROWS_CACHE: Optional[list[dict[str, Any]]] = None
 _HOURS_RE = re.compile(r"breaching_hours=(\S*)")
+QUIET_HOURS = 12
 
 
 def acceptance_for(cls: str) -> str:
@@ -85,6 +86,13 @@ def _fields(cls: str, context: str) -> dict[str, Any]:
     }
 
 
+def _recovered(table: list[HourRow], now: datetime, contract: Contract) -> bool:
+    """True when the last QUIET_HOURS evaluated hours hold no breach."""
+    recent = trailing(table, now, hours=QUIET_HOURS)
+    breached = set(breaching_hours(table, now, contract))
+    return len(recent) == QUIET_HOURS and not any(r.hour in breached for r in recent)
+
+
 def _hour_set(context: str) -> set[str]:
     m = _HOURS_RE.search(context or "")
     return {h for h in (m.group(1).split(",") if m else []) if h}
@@ -140,8 +148,11 @@ def act(
     breach_hours = breaching_hours(table, now, contract)
     blind = len(trailing(table, now)) < contract.validity.min_evaluated_hours_24h
     breach_action = "none"
-    if reading.verdict == "red_measured":
-        breach_over: Optional[bool] = True
+    breach_over: Optional[bool]
+    if _recovered(table, now, contract):
+        breach_over = False
+    elif reading.verdict == "red_measured":
+        breach_over = True
     elif class_clear("capacity_breach", table, now, contract):
         breach_over = False
     else:
