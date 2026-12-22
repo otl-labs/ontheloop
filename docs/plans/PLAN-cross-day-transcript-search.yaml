@@ -18,7 +18,7 @@ phase: >-
   2026-12-16 transcript-search split; depends on rec-6272 (PLAN-transcript-search-verb, merged #3179, build not started).
   No tier_item is targeted and no exit criterion closes.
 closes_criteria: []
-cites: [dec:239, dec:270, dec:272, dec:279, dec:282, dec:79, dec:84, dec:167, dec:255]
+cites: [dec:239, dec:270, dec:272, dec:279, dec:282, dec:79, dec:84, dec:167, dec:255, dec:207]
 amends: [dec:239]
 introduces: [transcript-window-search-decision]
 scope:
@@ -61,6 +61,8 @@ scope:
       of each session, plus the day's count of rows held as separate objects. No whole-row window function over content.
       The key-only dedupe restates ducklake_event_read_sql.py's R4/R5 rule, whose compose() compares whole rows;
       test_superseded_row_is_never_returned holds the two to the same winners.
+      The day's conflicted keys come from the existing conflict_select(TRANSCRIPTS), which compares only keys stored more
+      than once (Decision 207; rec-5491), so no conflict is resolved silently.
       Phrase and gate are bound values, never SQL text. ducklake_event_reads.py is not edited.
   - file: src/lambdas/ducklake_telemetry_content_reader/window_search.py
     action: Create
@@ -72,9 +74,9 @@ scope:
       starts after 40 s elapsed; a running statement keeps the existing read deadline (the 120 s function and gateway limit
       less its 10 s margin) and its typed 504. Envelope {sessions [{session_id, producer, hits (at most 3: event_id, parser_version, event_timestamp,
       purpose, offset, masked_sha256, snippet), more}], sessions_matched, days_searched, next_day_to, complete, truncated,
-      unsearched_objects, mask_counts, detector, data_class}. complete is
-      true only when every day was searched, nothing was truncated and unsearched_objects is 0, so it means the same as in
-      rec-6272's search; next_day_to alone says whether days remain (Decision 215 cl.2 in spirit). No field, error or log says how many rows were flagged, how
+      unsearched_objects, conflicts (the conflicted grain keys, at most 50), mask_counts, detector, data_class}. complete is
+      true only when every day was searched, nothing was truncated, unsearched_objects is 0 and no key is conflicted, the rule rec-6272's
+      search uses plus conflicts (its planner was told 2026-12-22); next_day_to alone says whether days remain (Decision 215 cl.2 in spirit). No field, error or log says how many rows were flagged, how
       many matched before masking, or carries the raw content_sha256 (rec-6482).
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.search, src.sensitive_values.gate]
   - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
@@ -97,7 +99,7 @@ scope:
       follows next_day_to one call at a time, repeats a typed 504 on the same window at most twice (the reader keeps its
       file cache), prints each session's id and hits inside the nonce frame and one machine line, whose sessions and
       days_searched count distinct sessions and days over all calls: complete= truncated= sessions=
-      sessions_matched= days_searched= unsearched_objects= content_calls=. Help says to follow a hit with search SESSION_ID, and that no hit
+      sessions_matched= days_searched= unsearched_objects= conflicts= content_calls=. Help says to follow a hit with search SESSION_ID, and that no hit
       under complete=false means not searched, not absent.
   - file: scripts/telemetry_fact_index/verb_outputs.py
     action: Modify
@@ -125,7 +127,7 @@ scope:
     purpose: >-
       Over a real DuckDB golden catalog of three days: test_window_search_equals_mask_everything_then_match (rec-6276's
       acceptance: same sessions and hits as a reference that masks all rows, for clean phrases, a planted raw value, a phrase
-      across a [REDACTED:...] marker, and ASCII fold); test_superseded_row_is_never_returned;
+      across a [REDACTED:...] marker, and ASCII fold); test_superseded_row_is_never_returned; test_conflicted_key_is_reported_and_the_answer_is_incomplete;
       test_key_first_scan_runs_inside_the_reader_memory_limit.
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py
     action: Create
@@ -162,7 +164,7 @@ acceptance_criteria:
   - rec-6276's acceptance node passes over a real DuckDB catalog.
   - No text that mask() changes is ever classed as clean by the gate, for every read_masked class.
   - The mask() calls, the error shape and the access-log fields are the same for a phrase that is a masked value and for a random phrase; a masked value finds nothing, as a random phrase does.
-  - A search that stops early or leaves a separate-object row unsearched says so (complete false, next_day_to) and never runs into the 120 s limit.
+  - A search that stops early, leaves a separate-object row unsearched or meets a conflicted key says so (complete false; next_day_to, unsearched_objects, conflicts) and never runs into the 120 s limit.
   - The four existing content verbs' params and describe entries are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
     random 40-character hex string finds nothing over all seven days with truncated=false, and the time per searched day is recorded.
@@ -174,9 +176,10 @@ verification_plan:
       bin/venv-python -m pytest
       "tests/common/test_content_window_search.py::test_window_search_equals_mask_everything_then_match"
       "tests/common/test_content_window_search.py::test_superseded_row_is_never_returned"
+      "tests/common/test_content_window_search.py::test_conflicted_key_is_reported_and_the_answer_is_incomplete"
       "tests/common/test_content_window_search.py::test_key_first_scan_runs_inside_the_reader_memory_limit"
       "tests/sensitive_values/test_gate.py::test_gate_never_misses_a_text_the_mask_changes" -q
-    expected: exit 0 with four nodes passing; red before (verb and gate absent)
+    expected: exit 0 with five nodes passing; red before (verb and gate absent)
     fix_if: >-
       a node fails; a missed text is a security defect in the gate - fix the derivation, never narrow the test
     hermetic: false
@@ -335,6 +338,7 @@ context:
   - "Decision-scout r3 (head 44abc0f2) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5; same nine cites. WARN 181 (clause 5 coverage incomplete): folded, one test added and named in the sidecar."
   - "Decision-scout r4 (head f6f41f21) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5; same nine cites. NOTE 181 (clause 6 held by review, no owner): accepted, it rules a feature out, the form Decisions 290 and 305 use."
   - "Decision-scout r5 (head 01958a63) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5; same nine cites. NOTE 181 (clause 6): the r4 acceptance stands."
+  - "Decision-scout r6 (head 3a5449ec) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5; same nine cites. WARN 207 (conflicted grain keys settled silently): folded, conflicts reported and complete=false, one node, dec:207 cited. NOTE 181: the r4 acceptance stands."
   - "Planned assertion changes, each a widened roster and recorded as a refactor disposition at build time: the served-verbs, bound-names, served-set, describe and access-log closed-field-set nodes. No other existing assertion changes."
   - "Neighbours in src/sensitive_values: PLAN-write-time-secret-classes (rec-6105, PR 3220) derives the profiles from a new required row field, so hand-built DetectorClass rows in tests need it once merged; rec-6483 adds secret shapes, which may need new node types in gate.py. Both keep PROFILES and CLASSES readable by id."
   - "Graduated shards kept (records unchanged, re-run green by the full tier): persona-runs-window-binding-and-cli, telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-verb-outputs-declared, telemetry-content-row-byte-range; and transcript-slice-unit and transcript-search-unit once their builds register them."
@@ -380,6 +384,7 @@ gate_rounds:
       - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "criterion limited to mask() calls, error shape and access-log fields", disposition: fixed}
       - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "no change: the plan file is on main once this PR merges, before any build", disposition: build-note}
       - {id: "12n:scope[scripts/telemetry_content.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_content.py]", subject: "first execution step measures scripts/telemetry_content.py; past 500 SLOC is a plan amendment", disposition: fixed}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ed8c95aea07e4336f4799a2768777bb8e3a0e0ac31e60236e4763c738aa0a817"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
