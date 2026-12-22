@@ -67,6 +67,14 @@ def test_pull_request_target_gets_inferred_hint_and_other_events_none(capsys: py
     assert out.count("hint: none") == 1
 
 
+def test_workflow_filter_lists_one_workflow(capsys: pytest.CaptureFixture[str]) -> None:
+    other = run_row(30, 3, event="push") | {"path": ".github/workflows/y.yml"}
+    get = fake([suite(2), suite(3)], [run_row(20, 2), other])
+    assert sfr.run(["--sha", SHA, "--repo", REPO, "--workflow", "y.yml"], get) == 1
+    out = capsys.readouterr().out
+    assert "run=30" in out and "run=20" not in out and "startup_failure runs: 1" in out
+
+
 def test_unlisted_run_is_still_reported_and_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
     assert sfr.run(["--sha", SHA, "--repo", REPO], fake([suite(2)], [])) == 1
     out = capsys.readouterr().out

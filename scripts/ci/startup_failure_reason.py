@@ -1,8 +1,8 @@
 """List the workflow runs on a PR head that ended startup_failure, with run URLs (rec-6048).
 
-CLI: `bin/venv-python -m scripts.ci.startup_failure_reason (--pr N | --sha SHA)`. Read-only, unauthenticated public REST
-(the read surface .claude/hooks/merge_gate.py uses, Decision 264 cl.3). Exit 0 none found, 1 found, 2 unknown (a failed
-or incomplete read is never clean).
+CLI: `bin/venv-python -m scripts.ci.startup_failure_reason (--pr N | --sha SHA) [--workflow FILE]`. Read-only,
+unauthenticated public REST (the read surface .claude/hooks/merge_gate.py uses, Decision 264 cl.3). Exit 0 none found,
+1 found, 2 unknown (a failed or incomplete read is never clean).
 """
 
 from __future__ import annotations
@@ -106,6 +106,10 @@ def render(found: list[dict[str, Any]], repo: str) -> list[str]:
     return lines
 
 
+def only_workflow(found: list[dict[str, Any]], workflow: str) -> list[dict[str, Any]]:
+    return [item for item in found if item["run"] and str(item["run"].get("path")).endswith(f"/{workflow}")]
+
+
 def run(argv: list[str], get: Get | None = None) -> int:
     get = get or http_get
     parser = argparse.ArgumentParser(prog="startup_failure_reason")
@@ -113,6 +117,7 @@ def run(argv: list[str], get: Get | None = None) -> int:
     group.add_argument("--pr", type=int)
     group.add_argument("--sha")
     parser.add_argument("--repo", default=None)
+    parser.add_argument("--workflow", default=None, help="list only this workflow file")
     args = parser.parse_args(argv)
     repo = args.repo or repo_identity.full_name()
     try:
@@ -121,6 +126,8 @@ def run(argv: list[str], get: Get | None = None) -> int:
     except ReadError as exc:
         print(f"startup_failure_reason: UNKNOWN, read failed: {exc}", file=sys.stderr)
         return 2
+    if args.workflow:
+        found = only_workflow(found, args.workflow)
     print("\n".join(render(found, repo)))
     return 1 if found else 0
 
