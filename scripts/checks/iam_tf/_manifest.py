@@ -190,4 +190,20 @@ ENTRIES: tuple[Entry, ...] = (
         ),
         full_segment="full_after_lint",
     ),
+    Entry(
+        name="validate_github_settings_coverage",
+        module="scripts.checks.iam_tf.validate_github_settings_coverage",
+        attr="validate_github_settings_coverage",
+        pre=True,
+        pre_globs=(
+            "config/change_surface/github/settings_coverage.yaml",
+            "terraform/github/**",
+            "scripts/ci/terraform_github_apply_gate.py",
+            "docs/contracts/project-configuration.yaml",
+            "scripts/checks/iam_tf/validate_github_settings_coverage.py",
+            *COMMON_GLOBS,
+            "scripts/checks/registry.py",
+        ),
+        full_segment="full_after_lint",
+    ),
 )
