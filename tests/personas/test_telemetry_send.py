@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from scripts.personas import run_listing
 from scripts.personas import telemetry_send as ts
 from scripts.telemetry_capture.runner import _Stop
 from scripts.telemetry_capture.transport import CaptureUnavailable
@@ -287,7 +288,7 @@ def test_unreadable_provenance_and_listing_red_and_retry(api, writer, tmp_path, 
         api.fail["/workflows/"] = 500
     elif failure == "pages":
         api.runs[:] = []
-        for n in range(ts.PAGE_SIZE):
+        for n in range(run_listing.PAGE_SIZE):
             api.add_run(900 + n)
         api.fail = {}
         original = api.request
@@ -482,7 +483,7 @@ TRANSIENT_ONCE = {
     "artifacts_500": ("/runs/801/artifacts?", False, 500),
     "jobs_500": ("/runs/801/jobs?", False, 500),
     "urlerror": ("/runs/801/artifacts?", False, urllib.error.URLError("x")),
-    "listing_503": ("/workflows/", False, 503),
+    "listing_503": ("created=>=", False, 503),
     "repo_502": ("/repos/otl-labs/ontheloop", True, 502),
 }
 
