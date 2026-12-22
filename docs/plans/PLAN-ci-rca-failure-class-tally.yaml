@@ -15,9 +15,9 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-4441 (High), Decision 226 clause 5's unbuilt half. The operator chose
   this direction on 2026-12-22. No tier_item is claimed.
 closes_criteria: []
-cites: [dec:226]
+cites: [dec:142, dec:215, dec:226, dec:279, dec:282]
 amends: [dec:226]
-introduces: []
+introduces: [ci-rca-failure-class-tally-decision]
 scope:
   - file: scripts/ops_portal/ci_rca_class.py
     action: Create
@@ -25,13 +25,17 @@ scope:
       class_key(bundle): the failing check alone. A pytest node id under tests/ is cut at its first "::" (the test
       file); any other failed_check is kept whole; an unspecific one ("unknown", "pytest", the evidence_insufficient
       refusal, empty) becomes the workflow name, or no key when the workflow is CI tier, where that would lump unrelated
-      failures. recurrences(rows, class_recs, policy): each open source=ci_rca red whose key has at least threshold - 1
-      reds inside window_days that were fixed before it was filed, and none open, fixed later than its filing, or
-      already named with it in a class rec. main(): read both sets through the reader, then file one class rec for the
-      key (source workflow-audit, High, tags ci-rca-recurring-class and the key's, member reds with dates and fix
-      commits, their preventive_action texts as leads, an acceptance naming a test node that does not exist yet) or, when
-      one is open for the key, add the red to it and set Critical. Running it twice changes nothing; a failed read or
-      write exits non-zero.
+      failures. recurrences(): each source=ci_rca red, open or closed, whose key has at least threshold - 1 reds inside
+      window_days that were closed before it was filed, with none of that key still open then, and which no class rec
+      names yet. Closed-at is the first closed version rec_history returns, so a later edit cannot move it; declined and
+      superseded reds are left out. main(): read the reds with current_state (complete) and the class recs with
+      recs_by_tag (a full page is an error, never a short answer), then file one class rec for the key (source
+      workflow-audit, High, tags ci-rca-recurring-class and the key's, member reds with dates and fix commits, their
+      preventive_action texts as leads, the newest red's escape fields so Decision 186's closing gate binds it, an
+      acceptance naming a test node that does not exist yet) or, when one is open for the key, add the red to it and set
+      Critical. Running it twice changes nothing; a failed read or write exits non-zero. --reconcile --since --until
+      prints reds, keyed, unkeyed, returned, recorded and unaccounted for a window, and exits non-zero unless
+      unaccounted is zero.
     new_imports: []
   - file: .github/workflows/ci-rca.yml
     action: Modify
@@ -75,19 +79,19 @@ scope:
     action: Modify
     purpose: >-
       projection_fields gains class_key (authored by the portal); the correct_rec_context note drops the preventive
-      refusal; a new amendment_log entry names this plan. The file has 15 lines left under its cap, so the build first
-      compacts older amendment_log rows to terse rows if the additions do not fit.
+      refusal; a new amendment_log entry names this plan. The file has 15 lines left under its cap, and Decision 282's
+      compaction runs on both contracts whenever its tool selects a row.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
-      One dated Update line under Decision 226: clause 5's key is the failing check alone, the threshold counts separate
-      failures, the tally does not wait for rec-4428, and no single red carries a mandatory preventive_action. Gated
-      wording, so it rides an approved-text sidecar the operator approves.
+      A short numbered Decision amending Decision 226 clause 5, and its "Amended by" line on 226: the class key is the
+      failing check alone, the threshold counts separate failures, the tally does not wait for rec-4428, and no single
+      red owes a preventive_action. Gated wording, so it rides the approved-text sidecar the operator approves.
   - file: tests/ci_rca/test_failure_class_tally.py
     action: Create
     purpose: >-
       The key rules, which reds count as a return, one class rec per key, the raise to Critical, that a second run
-      changes nothing, and that the workflow step follows the filing steps. Holds rec-4441's acceptance node.
+      changes nothing, the reconcile exit, and that the workflow step follows the filing steps. Holds rec-4441's acceptance node.
   - file: tests/ops_data_portal/test_ci_rca_repair_track.py
     action: Modify
     purpose: The preventive nodes now assert a Track B red without preventive_action files clean in warn and strict mode.
@@ -166,20 +170,63 @@ verification_plan:
     after_merge_due_days: 2
   - step: 5
     phase: post-deploy
-    action: Every red filed after the merge from a verified bundle carries its class_key.
+    action: Reconcile the first seven days after the merge - every red is keyed or named as unkeyed, and every return is recorded.
     command: >-
       git fetch -q origin main &&
-      SINCE=$(TZ=UTC git log origin/main --first-parent -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd --diff-filter=A -- scripts/ops_portal/ci_rca_class.py) &&
-      PYTHONPATH=. bin/venv-python -c "import json,sys; from src.common.ducklake_reader_client import make_reader;
-      rows=[r for r in make_reader(profile='agent_platform').named('ci_rca_since', since_ts=sys.argv[1])];
-      ids=','.join(r['id'] for r in rows); full=make_reader(profile='agent_platform').named('recs_by_ids', ids=ids) if ids else [];
-      [print(r['id'], json.loads(r['context_v2_json'] or '{}').get('class_key')) for r in full]" "$SINCE"
-    expected: at least one line, and each names a class_key, except a CI-tier red whose failing check the bundle could not name
-    fix_if: no line yet, wait for a red (about one a day); a red with a named failing check and None is a defect
+      T=$(git log origin/main --first-parent -1 --format=%ct --diff-filter=A -- scripts/ops_portal/ci_rca_class.py) &&
+      SINCE=$(date -u -d "@$T" +%Y-%m-%dT%H:%M:%SZ) && UNTIL=$(date -u -d "@$((T + 604800))" +%Y-%m-%dT%H:%M:%SZ) &&
+      test "$(date +%s)" -gt "$((T + 604800))" &&
+      AWS_PROFILE=agent_platform bin/venv-python -m scripts.ops_portal.ci_rca_class --reconcile --since "$SINCE" --until "$UNTIL"
+    expected: >-
+      exit 0, at least one red, unaccounted 0, and each unkeyed red listed is a CI-tier red whose bundle named no failing
+      check or a red of a commit older than the merge
+    fix_if: unaccounted is not zero, or an unkeyed red had a named failing check; fix forward
     hermetic: false
     after_merge: true
-    after_merge_reason: only a real red after the merge can carry the stamp
-    after_merge_due_days: 7
+    after_merge_reason: only real reds after the merge can be reconciled
+    after_merge_due_days: 10
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: the red is a return and one class rec names it, ends: delivered}
+    - {outcome: "the red is its key's first failure, or repeats one still open, so nothing is owed", ends: delivered}
+    - {outcome: a read or write of the tally fails, ends: red}
+    - outcome: no CI RCA run tallies the red before it leaves the window
+      ends: named_loss
+      bound: {kind: age, limit: "90 days with no CI RCA run on main", failing_step: 5}
+    - outcome: a CI-tier red whose bundle names no failing check gets no key and is never counted
+      ends: named_loss
+      accepted_by: rec-4441
+  denominator: Every source=ci_rca rec the filing steps wrote in the window; the tally writes none of them.
+  reconcile_step: 5
+weakening_dispositions:
+  - candidate: "[test-removed] tests/ops_data_portal/test_ci_rca_repair_track.py::TestRepairTrack::test_preventive_deficiency"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/ops_data_portal/test_ci_rca_repair_track.py::TestCiRcaPortalDerivations::test_critical_without_preventive_warns_in_warn_mode"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/ops_data_portal/test_ci_rca_repair_track.py::TestCiRcaPortalDerivations::test_critical_without_preventive_raises_in_strict_mode"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/ops_data_portal/test_ci_rca_repair_track.py::TestCiRcaPortalDerivations::test_portal_found_regression_never_raises_in_strict_mode"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/ops_data_portal/test_ci_rca_repair_track.py::TestCiRcaPortalDerivations::test_back_validate_classifies_preventive_gaps"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/ops_data_portal/test_rec_write_guidance.py::test_ci_rca_guidance_names_repair_track"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/test_ci_rca_prompt_contract.py::TestRepairTrackInstructions::test_preventive_action_omitted_only_for_track_a"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/test_ci_rca_lifecycle_correct_rec_context.py::TestCorrectRecContext::test_retrack_without_preventive_is_refused"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/ci_rca/test_recovery_policy_surfaces.py::TestContractPolicy::test_coverage_selectors_exist_and_residuals_are_named"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
 test_obligations:
   - source: scripts/ops_portal/ci_rca_class.py
     behavior: a class rec is filed only when a check fails again after its previous red was fixed, once per key
@@ -230,7 +277,9 @@ constraints:
 context:
   - "Evidence (106 reds, 2026-09-01 to 2026-12-22, replayed by a blind consult): keyed on the failing check, 12 checks came back and held 69 reds; 43 of those arrived after their check had already come back once. 21 filings repeated a failure whose red was still open. 29 Critical reds sat in checks that never came back and still each had to carry a preventive. The key is a proxy there: failed_check is not stored today."
   - "Why escape attribution leaves the key: escape_mode plus escape_class puts 102 of 106 reds in 3 keys; added to the failing check it only splits 3 classes. So rec-4428 is not a prerequisite; it stays open on its own merits."
-  - "Known limits: nothing is owed until two reds after the merge share a key (no backfill; sessions cannot read the bundles). A failure that crosses checks, such as a tool version bump, is not joined. A fixed red whose row is edited after the next one is filed hides that return, because the fix time is the row's last update."
+  - "Known limits: nothing is owed until two reds after the merge share a key (no backfill; sessions cannot read the bundles). A failure that crosses checks, such as a tool version bump, is not joined. A red swept closed for inactivity counts as closed (Decision 308): it stopped, and coming back is what the tally looks for."
+  - "The class key sits beside fingerprint v2 (Decision 142) and never replaces it for dedup or regression."
+  - "Side effects accepted: T1.13 c3's warn-mode reject rate loses the preventive_required reason, so readings before and after the merge do not compare; T4.14 c9's grading will often find no preventive_action."
   - "Order: rec-5519 also edits .claude/agents/scheduled/ci-rca.md (other lines); whichever builds second takes main in first. The parked move recs (rec-6538 to rec-6541, rec-4506) are unaffected."
   - "Consult: /mnt/project-files/ci-rca-purpose/tally/ADVICE.md. Not adopted: a separate first plan that only stamps the key (starting cold gives the same read-back), and a preflight line for class recs (orient ranks them by priority)."
   - "Why a workflow step and not the filing call: it recomputes from the stored reds, so a missed run repairs itself, and leaving scripts/ops_data_portal.py alone keeps the PR's predicted test time inside its allowance (selection_budget 2026-12-22: breadth_waived, declared here; with that file it reads breach)."
@@ -238,8 +287,9 @@ context:
   - "red_overlap at draft (2026-12-22): blocked by rec-6518 (telemetry reader gate, 6 MB cap) through selected smoke tests only. Deferral (Decision 226): this plan neither touches nor worsens it."
   - "Unbuilt plans on the same files: PLAN-ci-rca-taxonomy-split, PLAN-rec-guidance-from-contract and the DECISIONS.md plans; whichever builds second takes main in first."
   - "Fork decided with notice: source workflow-audit, not a new source, because a new source value needs a writer Lambda deploy."
-  - "Decision 298: the tally keeps no queue; every run recomputes from the stored reds, so no item can be lost between runs."
-gate_rounds: []
+  - "Decision-scout round 1 FLAGS_FOUND: CITE 142, 215, 226, 279, 282. WARN 298, folded (item_outcomes ledger, closed-at from rec_history, reconcile step 5). WARN 276, folded (a numbered Decision instead of a dated note). NOTE 186, folded (the class rec carries the escape fields). RELATED: 235, 246, 308, 201, 254, 72, 61, 84, 88, 66, 55, 275. Decisions triaged: 260 of 260."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4a95b6407856f1cfcf734cafef0b17739ea97594847d504d2b55431423daf661"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
