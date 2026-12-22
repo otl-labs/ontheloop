@@ -47,8 +47,9 @@ scope:
       grain key, step, purpose, masked byte offset, the row's content_sha256 and masked_sha256 of its whole masked
       payload, and a snippet cut on UTF-8 boundaries and never inside a [REDACTED:...] marker. Blob-tier rows are fetched
       and scanned as serve_session does; a row whose content_bytes exceeds 1 MiB is not attempted and is listed unscanned
-      with its grain key and content_bytes. Stops before a fetch when remaining time falls below
-      masked.MIN_REMAINING_MS, consuming at least one row. Envelope {hits, counts (total, per purpose, rows_matched),
+      with its grain key and content_bytes. Checks remaining time before every row (inline or blob) and stops when it
+      falls below masked.MIN_REMAINING_MS, consuming at least one row, so a long inline session ends with complete false
+      and next_from_row, never a Lambda timeout. Envelope {hits, counts (total, per purpose, rows_matched),
       mask_counts (summed over served snippets), rows_scanned, unscanned (grain keys and reason), conflicts, complete,
       truncated, next_from_row, total_rows, detector, data_class}. conflicts lists the grain keys the read reports
       conflicted (Decision 207: never settled silently); rows under such a key are still searched, and any conflict makes
@@ -87,7 +88,7 @@ scope:
     action: Modify
     purpose: >-
       verbs.telemetry_transcripts gains transcript_search_masked, with a terse amendment_log entry; one compactable row
-      is compacted in the same change (Decision 282 cl.1; amendment_compact --check reports compactable=3 today).
+      is compacted in the same change (Decision 282 cl.1; 9 full rows at main, leave at most 8).
   - file: tests/common/test_content_search_verb.py
     action: Create
     purpose: >-
@@ -163,9 +164,9 @@ verification_plan:
       bin/venv-python -m pytest
       "tests/common/test_content_search_verb.py::test_search_matches_masked_text_only"
       "tests/common/test_content_search_verb.py::test_hit_round_trips_to_row_and_slice"
-      "tests/common/test_content_search_verb.py::test_counts_only_and_purposes_filter" -q
+      "tests/common/test_content_search_verb.py::test_counts_only_and_purposes_filter" -q | tail -1 | grep -q '3 passed'
     expected: >-
-      exit 0 with all three nodes passing; red before (verb absent). Not hermetic, because the module skips without duckdb
+      exit 0 with "3 passed" (3 skipped without duckdb fails the grep); red before (verb absent). Not hermetic, because the module skips without duckdb
       (vp-red-before.yaml hermetic_authoring (iii)), so the full tier carries the pass count.
     fix_if: a node fails
     hermetic: false
@@ -262,7 +263,7 @@ verification_plan:
       Live, as agent-platform-session over the telemetry/content route with OTL_OPS_VERBS_TRANSPORT=execute_api, for the
       newest litellm and the newest claude_code persona run with transcript rows in the last two UTC days (from the
       persona listing; session started on the read's UTC day): take a 24-byte ASCII run with no space-only stretch from
-      the first response row of slice --last 1 (export SID, PATTERN, EVENT_ID, PRODUCER, PARSER_VERSION); search it and expect a hit at that
+      the first response row of slice --last 1 (export SID, PATTERN, EVENT_ID; PRODUCER and PARSER_VERSION from the search hit header); search it and expect a hit at that
       event_id whose offset, read with row --offset OFFSET --max-bytes 24 (rec-6273's CLI), prints exactly PATTERN; then
       search a fresh random 40-character hex string and expect total_hits=0 complete=true; then search --counts for
       PATTERN and expect the same total_hits with returned=0. For the claude_code run, persona --search PATTERN over that
@@ -384,6 +385,20 @@ gate_rounds:
       - {id: "6:context[decision-88-cite]", severity: nit, origin: judgement, anchor: "context[decision-88-cite]", subject: "CLI scope row cites Decision 88 cl.1(ii)", disposition: applied-wording}
       - {id: "12o:verification_plan[step=2].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].expected_literals", subject: "red-before evidence is recorded on the new nodes; the four existing nodes are a red-mid-build roster guard", disposition: build-note}
   - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2c638f768744be4eedc888b1ac20e974fba2063e0174241abf41bdff83e444bb"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157786923681
+    findings:
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/search.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/search.py]", subject: "remaining time is checked before every row, inline or blob, so a long inline session stops with complete false", disposition: applied-wording}
+      - {id: "12c:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "if the --max-hits 20 search is truncated, take N from the --counts call (or raise --max-hits) before comparing; a truncated first run is no defect", disposition: build-note}
+      - {id: "12c:verification_plan[step=6].action", severity: nit, origin: judgement, anchor: "verification_plan[step=6].action", subject: "PRODUCER and PARSER_VERSION come from the search hit header", disposition: applied-wording}
+      - {id: "5d:scope[docs/contracts/read-engine.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/read-engine.yaml]", subject: "compaction figure restated as 9 full rows, leave at most 8", disposition: applied-wording}
+      - {id: "12n:scope[scripts/telemetry_content.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_content.py]", subject: "re-measure scripts/telemetry_content.py, tests/test_telemetry_content.py and test_handler.py SLOC at build start; over 500 is a plan defect", disposition: build-note}
+      - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "re-read rec-6274's optional_params, list_params, bind_values, slice_values and SLICE_SQL on main before writing the handler call", disposition: build-note}
+      - {id: "12o:verification_plan[step=1].expected", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].expected", subject: "step 1 greps '3 passed' so skips without duckdb fail it; the importorskip carries test_session_reassembly.py's env reason", disposition: applied-wording}
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
     disposition: refactor
