@@ -4,8 +4,9 @@ handoff_policy:
   timeout_disposition: blocked
 slug: cross-day-transcript-search
 intent: >-
-  An agent asks which agent runs in a window of up to seven days mention a phrase, and gets the matching sessions with a few
-  short masked snippets each, instead of searching one session at a time: a new closed content-reader verb
+  The feedback loop needs to see where an agent mistake recurs: which agent runs in a window of up to seven days mention a
+  phrase (an error, a file, a wrong claim). An agent asks once and gets the matching sessions with a few short masked
+  snippets each, instead of searching one session at a time: a new closed content-reader verb
   transcript_window_search_masked that prunes before it masks (day partitions, then key-only dedupe, then a detector derived
   from the masker's own class rows that finds the few rows masking would change), so its answer equals masking every row and
   then matching, with no second copy of the transcripts (rec-6276).
@@ -17,18 +18,20 @@ phase: >-
   2026-12-16 transcript-search split; depends on rec-6272 (PLAN-transcript-search-verb, merged #3179, build not started).
   No tier_item is targeted and no exit criterion closes.
 closes_criteria: []
-cites: [dec:239]
+cites: [dec:239, dec:270, dec:272, dec:279, dec:282, dec:79, dec:84, dec:167, dec:255]
 amends: [dec:239]
-introduces: []
+introduces: [transcript-window-search-decision]
 scope:
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
-      One dated update note on Decision 239 (amendment_forms.blockquote_update, no new number; operator approves the wording
-      through the approval run). Cl.1 adds the window search: a literal phrase over sessions started on up to seven UTC days
-      inside cl.4's 90 days, returning matches, never whole rows; masking a row may be skipped only when a detector derived
-      from the read_masked class rows shows masking would leave it unchanged. Cl.2: a window search hit carries
-      masked_sha256 and not the raw content_sha256. Cl.4: a window search logs its first and last day in place of a session.
+      One new numbered Decision (next free number at build) amending Decision 239 cl.1, cl.2 and cl.4; the operator approves
+      the wording through the approval run (Decision 279). Cl.1 gains the window search: a literal phrase over sessions
+      started on up to seven UTC days inside cl.4's 90 days, returning matches, never whole rows; masking a row before the
+      match may be skipped only when a detector derived from the read_masked class rows shows masking would leave it
+      unchanged. Cl.2: a window search hit carries masked_sha256 and not the raw content_sha256. Cl.4: a window search logs
+      its first and last day in place of a session. Its coverage names the tests below (Decision 181); a text the detector
+      misses is a reversal condition.
   - file: src/sensitive_values/gate.py
     action: Create
     purpose: >-
@@ -56,8 +59,8 @@ scope:
       masked whole and then matched, whether or not its raw text holds the phrase, so masking work does not depend on the
       phrase; every unflagged hit row also goes through mask() before it is served, and a changed text fails the whole call
       with one value-free reason (a gate defect). Matching and snippets reuse rec-6272's search.py functions. No new day
-      starts after 12 s elapsed; the running statement is interrupted at 25 s (the gateway stops at 29 s) as the existing
-      typed 504. Envelope {sessions [{session_id, producer, hits (at most 3: event_id, parser_version, event_timestamp,
+      starts after 40 s elapsed; a running statement keeps the existing read deadline (the 120 s function and gateway limit
+      less its 10 s margin) and its typed 504. Envelope {sessions [{session_id, producer, hits (at most 3: event_id, parser_version, event_timestamp,
       purpose, offset, masked_sha256, snippet), more}], sessions_matched, days_searched, next_day_to, complete, truncated,
       unsearched_objects, mask_counts, detector, data_class}. No field, error or log says how many rows were flagged, how
       many matched before masking, or carries the raw content_sha256 (rec-6482).
@@ -66,7 +69,7 @@ scope:
     action: Modify
     purpose: >-
       Route the verb: values without a session_id, the day-window check in place of in_read_window, one under-deadline
-      statement per day with a caller deadline, and the days passed to the access log. Other verbs' paths unchanged.
+      statement per day on the warm connection, and the days passed to the access log. Other verbs' paths unchanged.
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.window_search]
   - file: src/lambdas/ducklake_telemetry_content_reader/access_log.py
     action: Modify
@@ -87,8 +90,9 @@ scope:
   - file: docs/contracts/ducklake_telemetry_content_reader.yaml
     action: Modify
     purpose: >-
-      Names the verb, its params, caps, envelope, the equal-to-mask-everything guarantee and the two access-log fields; terse
-      amendment_log row.
+      Names the verb, its params, caps, envelope, the equal-to-mask-everything guarantee and the two access-log fields; the
+      governance line and the I-3 audit invariant that no verb takes a window now except this verb's day_from and day_to;
+      terse amendment_log row (compact if rec-6274 and rec-6272 filled it, Decision 282).
   - file: docs/contracts/read-engine.yaml
     action: Modify
     purpose: verbs.telemetry_transcripts gains the verb; terse amendment_log row, one compactable row compacted (Decision 282).
@@ -136,7 +140,7 @@ acceptance_criteria:
   - rec-6276's acceptance node passes over a real DuckDB catalog.
   - No text that mask() changes is ever classed as clean by the gate, for every read_masked class.
   - Masking work, response fields, errors and logs are the same for a phrase that is a masked value and for a random phrase.
-  - A search that stops early says so (complete false, next_day_to) and never runs into the gateway's 29 s limit.
+  - A search that stops early says so (complete false, next_day_to) and never runs into the 120 s limit.
   - The four existing content verbs' params, describe entries and read_version are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
     random 40-character hex string finds nothing with complete=true, and the time per searched day is recorded.
@@ -196,9 +200,10 @@ verification_plan:
     phase: post-deploy
     action: >-
       deploy-telemetry-content.yml deploys the merge after the operator approves its telemetry-content-deploy Environment (an
-      admin step that needs his words naming it); its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID, RUN_HEAD).
+      admin step that needs his words naming it); its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID and DEPLOYED_SHA, the commit that job's log
+      says it deployed, Decision 249 cl.6).
     command: >-
-      git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
+      git merge-base --is-ancestor "$MERGE_SHA" "$DEPLOYED_SHA" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
       /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
       && echo readback_ok
     expected: readback_ok prints
@@ -219,10 +224,10 @@ verification_plan:
       T="bin/venv-python -m scripts.telemetry_content search-days" && time $T "$PATTERN" --from "$D1" --to "$D1" | grep -q "$SID"
       && time $T "$PATTERN" --from "$D7" --to "$D1" | grep -q "$SID" && time $T "$(openssl rand -hex 20)" --from "$D7" --to
       "$D1" | tee /dev/stderr | grep -q 'complete=true truncated=false sessions=0' && echo window_search_live_ok
-    expected: window_search_live_ok prints; each call finishes inside the gateway limit
+    expected: window_search_live_ok prints; each call finishes inside the 120 s limit
     fix_if: >-
       one day alone still answers the typed 504 after its two repeats - the content column is too slow to read in the reader;
-      stop, record the times and file a rec for the read path (Decision 55); never raise the 25 s limit
+      stop, record the times and file a rec for the read path (Decision 55); never raise a limit by hand
     hermetic: false
     graduation: waive
     graduation_waiver_reason: Needs the deployed reader and real days; steps 1-2 carry the regression.
@@ -282,6 +287,7 @@ test_obligations:
     red_green_expectation: red when CONTENT_READS gains the verb before the contract lists it, green after
 constraints:
   - Every served byte is masked inside the deployed function; the gate decides only which rows need masking before the match (Decision 239 cl.2).
+  - Planted sensitive values in tests are synthetic (Decision 290).
   - No second copy of transcript text, masked or raw (operator 2026-12-22); no caller SQL.
   - The content reader ships only through deploy-telemetry-content.yml with the operator's approval (Decision 239 cl.5).
   - No rescue agents or workaround loops (Decision 55).
@@ -290,11 +296,16 @@ context:
   - "Blind consult 2026-12-22 (/mnt/project-files/cross-day-search-rec-6276/advisor-brief/ADVICE.md): split rows by a phrase-independent gate, not by the raw phrase, because the raw-phrase prefilter makes masking work depend on whether a guess hits a masked value. Adopted."
   - "Evidence 2026-12-22, all local or read-only: derived gate missed 0 of 988 changed texts in 60,000 generated strings and 0 of 135 in 6,000 repo chunks, 227 MB/s at one thread against 4 MB/s for the masker; 131 live rows of 12-20 (130 litellm, 1 claude_code) had 0.7% of bytes flagged; a synthetic 90 MB day at the reader's 300 MB and one thread scanned in 0.63 s."
   - "UNPROVEN until VP 5: the time to read a real day's content column from S3 in the reader (cold telemetry reads cost about 0.135 s per file, rec-4474), and the flagged share of claude_code session rows."
-  - "The reader runs one call at a time (reserved concurrency 1), so a search holds other content reads for up to 25 s."
+  - "The reader runs one call at a time (reserved concurrency 1), so a search holds other content reads while it runs, up to 110 s at worst."
   - "rec-6482 (raw hash beside masked text) stays its own rec; this verb never serves that hash."
   - "Builds after rec-6272's build: reuses its search.py and pattern rules. Lambda assessment (Decision 79): only ducklake_telemetry_content_reader deploys."
+  - "red_overlap 2026-12-22T13:3xZ: blocked on repair SLO by rec-6423, rec-6424, rec-6465, rec-6466 (test defects, no shared path). Deferral: this plan repairs and touches none of them; the build re-runs the check (Decision 254)."
+  - "Time limit: 120 s declared for the API route (terraform/bootstrap/agent_ducklake_api.tf) and the function; the sibling telemetry reader ran 21 calls above 29 s in the last 72 h, the longest 48 s (CloudWatch, 2026-12-22). rec-6276's earlier 29 s figure was wrong and is corrected."
+  - "Route of the ruling (Decision 167 cl.4): durable yes, reversal-relevant yes, owned by another routing row no, so a numbered Decision; Decisions 222, 249 and 272 hold that a dated note cannot widen a ratified clause."
+  - "Decision-scout r1 (head c52d4570) FLAGS_FOUND; Decisions triaged: 258 of 258; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6; Serves: NS.5 4/5. CITE: 239, 270, 272, 279, 84, 79, 282. WARN 255 (29 s claim) and WARN 167 (note versus numbered Decision): both folded; intent names the feedback-loop use (270 cl.1)."
   - "Graduated shards kept (records unchanged, re-run green by the full tier): persona-runs-window-binding-and-cli, telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-verb-outputs-declared, telemetry-content-row-byte-range; and transcript-slice-unit and transcript-search-unit once their builds register them."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7522cc87772b5eb51bb51e3461a01868a695d0d3b20ee2403884cc423d4d8b4f"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -302,10 +313,10 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Start from main after rec-6272's build merges; re-read its function and test names and the near-cap files' sizes
+  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes
   - src/sensitive_values/gate.py and its tests first; nothing else starts until the differential test passes
   - The registry entry and one-day SQL, window_search.py, handler, access log, manifest
-  - CLI, fact index, the two contracts, the approved Decision 239 note verbatim
+  - CLI, fact index, the two contracts, the approved Decision text verbatim
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
 rollback: Revert the merge; the next approved content deploy removes the verb.
