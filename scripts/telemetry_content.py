@@ -4,8 +4,10 @@
     bin/venv-python -m scripts.telemetry_content row <session_id> <producer> <event_id> <parser_version>
     bin/venv-python -m scripts.telemetry_content slice <session_id> (--last K | --from-step A [--to-step B] |
         --around EVENT_ID [--radius N]) [--purposes p,q] [--max-row-bytes N] [--max-bytes N]
+    bin/venv-python -m scripts.telemetry_content search <session_id> <pattern> [--ignore-case] [--purposes p,q]
+        [--max-hits N] [--snippet-bytes N] [--counts] [--from-row N]
     bin/venv-python -m scripts.telemetry_content persona KEY|all --from DAY --to DAY [--producer litellm|claude_code]
-        [--counts] [--read [--include-tool-output] [--max-runs N]]
+        [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]]
 
 row with --offset and/or --max-bytes (4..3 MiB; an absent one means 0 or 3 MiB) makes exactly one content call and prints only
 the whole UTF-8 characters inside that masked byte range (a leading partial character and an incomplete trailing one are
@@ -18,6 +20,14 @@ slice prints a few model-call steps of ONE session (not its tree; the session's 
 under a header naming step, purpose, event_id, masked_bytes and elided_bytes, a row above --max-row-bytes cut to head and tail
 with an elision line, and one machine line truncated= total_steps= served_steps= next_from_step= served_bytes=
 partial_step=. A step is one model call. Rows that are not elided are verified against masked_sha256 (exit 2 on a mismatch).
+
+search finds a literal pattern in the MASKED text of ONE session (not its tree; the session's UTC day), so a masked value is
+never found. Each hit is a header line (step, purpose, event_id, producer, parser_version, offset, the row's match count) and a
+short snippet inside the frame; offset is a masked byte offset that row --offset accepts. The last line reads complete=
+truncated= total_hits= returned= rows_scanned= rows_unscanned= conflicts= next_from_row= content_calls=. Under complete=false
+an absent hit means not searched or conflicted, never absent. persona --search searches the listed runs one session at a time,
+never concurrently (claude_code runs sharing a session are searched once, hits split by transcript keys); a run is
+complete=false when its session held hits back (resume with search --from-row next_from_row).
 
 persona lists verdict-persona runs (telemetry reader persona_runs_window, windows of at most 7 days, halved on 413, 504 and
 reader out-of-memory) one lean line per run and a totals line, or per-day counts with --counts. --read prints each run's
@@ -331,6 +341,68 @@ def _read_run(run: dict[str, Any], reader: Any, include_tool_output: bool) -> tu
     return lines, len(rows)
 
 
+def _search(reader: Any, session_id: str, pattern: str, args: argparse.Namespace) -> dict[str, Any]:
+    optional = {
+        "case_insensitive": args.ignore_case or None,
+        "purposes": args.purposes.split(",") if args.purposes else None,
+        "max_hits": 0 if args.counts else args.max_hits,
+        "snippet_bytes": args.snippet_bytes,
+        "from_row": getattr(args, "from_row", None),
+    }
+    params = {name: value for name, value in optional.items() if value is not None}
+    (env,) = reader.named("transcript_search_masked", session_id=session_id, pattern=pattern, **params)
+    return env
+
+
+def _hit_lines(hits: list[dict[str, Any]]) -> list[str]:
+    head = ("step", "purpose", "event_id", "producer", "parser_version", "offset", "row_matches")
+    return [ln for h in hits for ln in (f"[hit {' '.join(f'{k}={h[k]}' for k in head)}]", *h["snippet"].splitlines())]
+
+
+def _search_line(envs: list[dict[str, Any]], returned: int) -> str:
+    """The one machine line. Over several sessions the flags are combined and next_from_row is '-' (resume with search)."""
+    return (
+        f"complete={str(all(e['complete'] for e in envs)).lower()} "
+        f"truncated={str(any(e['truncated'] for e in envs)).lower()} total_hits={sum(e['counts']['total'] for e in envs)} "
+        f"returned={returned} rows_scanned={sum(e['rows_scanned'] for e in envs)} "
+        f"rows_unscanned={sum(len(e['unscanned']) for e in envs)} conflicts={sum(len(e['conflicts']) for e in envs)} "
+        f"next_from_row={_num(envs[0]['next_from_row']) if len(envs) == 1 else '-'} content_calls={len(envs)}"
+    )
+
+
+def _run_search(args: argparse.Namespace, reader: Any, out: TextIO) -> int:
+    env = _search(reader, args.session_id, args.pattern, args)
+    skipped = [f"[unscanned {u['event_id']} reason={u['reason']}]" for u in env["unscanned"] if u["reason"] != "time_budget"]
+    header = f"session={args.session_id} hits={len(env['hits'])} total_rows={env['total_rows']} "
+    header += f"mask_counts={env['mask_counts']} detector={env['detector']}"
+    _framed(_hit_lines(env["hits"]) + skipped, secrets.token_hex(8), header, out)
+    print(_search_line([env], len(env["hits"])), file=out)
+    return 0
+
+
+def _persona_search(args: argparse.Namespace, rows: list[dict[str, Any]], content: Any, out: TextIO) -> None:
+    """Search each session of the listed runs once, then print each run's own hits, filtered by its transcript keys."""
+    chosen = [r for r in rows if r["transcript_keys"]][: args.max_runs]
+    args.max_hits = 200 if args.max_hits is None else args.max_hits  # the cap is per session, shared with non-run rows
+    envs: dict[str, dict[str, Any]] = {}
+    for run in chosen:
+        if run["session_id"] not in envs:
+            env = _search(content, run["session_id"], args.search, args)
+            envs[run["session_id"]] = {**env, "complete": env["complete"] and not env["truncated"]}
+    nonce, returned = secrets.token_hex(8), 0
+    for run in chosen:
+        env, keys = envs[run["session_id"]], {_key(k) for k in run["transcript_keys"]}
+        hits = [h for h in env["hits"] if _key(h) in keys]
+        returned += len(hits)
+        header = (
+            f"run {run['agent_run_id']} persona={run['persona']} producer={run['producer']} session={run['session_id']} "
+            f"hits={len(hits)} complete={str(env['complete']).lower()} next_from_row={_num(env['next_from_row'])}"
+        )
+        _framed(_hit_lines(hits), nonce, header, out)
+    empty = "complete=true truncated=false total_hits=0 returned=0 content_calls=0"
+    print(_search_line(list(envs.values()), returned) if envs else empty, file=out)
+
+
 def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content: Any, out: TextIO) -> None:
     counting = _Counting(content)
     nonce = secrets.token_hex(8)
@@ -352,7 +424,10 @@ def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content:
 
 def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO) -> int:
     rows = _persona_runs(args, lister)
-    if args.counts:
+    if args.search is not None:
+        _persona_totals(rows, out)
+        _persona_search(args, rows, reader, out)
+    elif args.counts:
         _persona_counts(rows, out)
     elif args.read:
         _persona_totals(rows, out)
@@ -367,6 +442,8 @@ def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None) 
         return _run_persona(args, reader, lister, out)
     if args.command == "slice":
         return _run_slice(args, reader, out)
+    if args.command == "search":
+        return _run_search(args, reader, out)
     nonce = secrets.token_hex(8)
     if args.command == "session":
         rows, last = fetch_session(reader, args.session_id, args.include_tool_output)
@@ -419,6 +496,19 @@ def _bounded(low: int, high: int | None) -> Any:
     return parse
 
 
+_SEARCH_HELP = (
+    "literal search of one session's masked transcript (its UTC day); absent hits under complete=false mean not searched or "
+    "conflicted, not absent"
+)
+
+
+def _search_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--ignore-case", dest="ignore_case", action="store_true")
+    parser.add_argument("--purposes")
+    parser.add_argument("--max-hits", dest="max_hits", type=_bounded(0, None), default=None)
+    parser.add_argument("--snippet-bytes", dest="snippet_bytes", type=_bounded(0, None), default=None)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="telemetry_content", description=__doc__.splitlines()[0])
     parser.add_argument("--profile", default=None)
@@ -437,6 +527,12 @@ def _parser() -> argparse.ArgumentParser:
     sl.add_argument("--purposes")
     sl.add_argument("--max-row-bytes", dest="max_row_bytes", type=int)
     sl.add_argument("--max-bytes", dest="max_bytes", type=int)
+    search = sub.add_parser("search", help=_SEARCH_HELP, description=_SEARCH_HELP)
+    search.add_argument("session_id")
+    search.add_argument("pattern")
+    _search_flags(search)
+    search.add_argument("--from-row", dest="from_row", type=_bounded(0, None), default=None)
+    search.add_argument("--counts", action="store_true")
     row = sub.add_parser("row")
     row.add_argument("session_id")
     row.add_argument("producer")
@@ -444,7 +540,7 @@ def _parser() -> argparse.ArgumentParser:
     row.add_argument("parser_version", type=int)
     row.add_argument("--offset", type=_bounded(0, None), default=None)
     row.add_argument("--max-bytes", type=_bounded(4, PAGE_BYTES), default=None)
-    persona = sub.add_parser("persona")
+    persona = sub.add_parser("persona", help="list, read or search verdict-persona runs")
     persona.add_argument("persona")
     persona.add_argument("--from", dest="from_day", type=date.fromisoformat, required=True)
     persona.add_argument("--to", dest="to_day", type=date.fromisoformat, required=True)
@@ -452,6 +548,8 @@ def _parser() -> argparse.ArgumentParser:
     mode = persona.add_mutually_exclusive_group()
     mode.add_argument("--counts", action="store_true")
     mode.add_argument("--read", action="store_true")
+    mode.add_argument("--search", default=None, help=_SEARCH_HELP)
+    _search_flags(persona)
     persona.add_argument("--include-tool-output", action="store_true")
     persona.add_argument("--max-runs", type=int, default=10)
     return parser

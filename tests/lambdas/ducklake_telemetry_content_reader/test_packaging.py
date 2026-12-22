@@ -93,6 +93,7 @@ def test_staged_import_closure_is_complete(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr[-400:]
     assert "session_transcript_masked" in done.stdout
     assert "transcript_slice_masked" in done.stdout
+    assert "transcript_search_masked" in done.stdout
 
 
 def test_contract_names_the_served_verbs() -> None:

@@ -190,7 +190,12 @@ def _lines(out: str) -> list[dict[str, Any]]:
 
 def test_served_set_is_the_content_verbs_and_nothing_else() -> None:
     assert h.SERVED_VERBS == frozenset(CONTENT_READS)
-    assert h.SERVED_VERBS == {"transcript_row_masked", "session_transcript_masked", "transcript_slice_masked"}
+    assert h.SERVED_VERBS == {
+        "transcript_row_masked",
+        "session_transcript_masked",
+        "transcript_slice_masked",
+        "transcript_search_masked",
+    }
     assert h.SERVED_VERBS.isdisjoint(EVENT_READS) and h.SERVED_VERBS.isdisjoint(NAMED_READS)
 
 
@@ -205,6 +210,9 @@ def test_describe_lists_the_content_verbs_and_their_optional_params(wiring: dict
         sliced["properties"]["purposes"]["type"] == "array"
         and "tool_output" in sliced["properties"]["purposes"]["items"]["enum"]
     )
+    searched = body["verbs"]["transcript_search_masked"]["params_schema"]
+    assert searched["required"] == ["session_id", "pattern"]
+    assert searched["properties"]["case_insensitive"] == {"type": "boolean"}
     assert all(len(v["read_version"]) == 16 for v in body["verbs"].values()) and wiring["opened"] == 0
 
 
@@ -543,4 +551,49 @@ def test_slice_anchor_errors_are_400_before_connect(wiring: dict[str, Any]) -> N
     ):
         status, body = _call(_slice_read(session, **params))
         assert status == 400 and body["error_type"] == "named_read_input", params
+    assert wiring["opened"] == 0
+
+
+SEARCH_COLUMNS = [c for c in SLICE_COLUMNS if c != "total_steps"] + ["total_rows"]
+
+
+def _search_read(session: str, **params: Any) -> dict[str, Any]:
+    return {"action": "named_read", "verb": "transcript_search_masked", "params": {"session_id": session, **params}}
+
+
+def test_search_is_served_masked_with_one_access_line_and_no_pattern(
+    wiring: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    session, pattern, token = ulid_aged(1), "zebra-crossing", "ghp_" + "d" * 40
+    wiring["columns"] = SEARCH_COLUMNS
+    wiring["rows"] = [{**_slice_row(session, 1, f"{pattern} {token}"), "total_rows": 1}]
+    capsys.readouterr()
+    status, body = _call(_search_read(session, pattern=pattern))
+    (envelope,) = body["rows"]
+    assert status == 200 and envelope["counts"]["total"] == 1 and token not in json.dumps(body)
+    out = capsys.readouterr().out
+    (line,) = _lines(out)
+    assert (line["verb"], line["status"], line["rows"]) == ("transcript_search_masked", 200, 1) and pattern not in out
+    assert line["mask_counts"] == {"GITHUB_TOKEN": 1} and set(line) == _LOG_FIELDS
+    sql, bound = wiring["cons"][0].executed[-1]
+    assert pattern not in sql and "pattern" not in bound and bound["from_row"] == 0
+    assert bound["purposes"] == list(h.CONTENT_READS["transcript_search_masked"].list_params["purposes"][:6])
+
+
+def test_search_param_errors_are_400_before_connect_without_echo(
+    wiring: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = "zq" * 200
+    for params in (
+        {},
+        {"pattern": bad},
+        {"pattern": 7},
+        {"pattern": "abc", "case_insensitive": "zq"},
+        {"pattern": "abc", "max_hits": 201},
+        {"pattern": "abc", "purposes": ["zq"]},
+    ):
+        capsys.readouterr()
+        status, body = _call(_search_read(ulid_aged(1), **params))
+        assert status == 400 and body["error_type"] == "named_read_input", params
+        assert "zq" not in json.dumps(body) and "zq" not in capsys.readouterr().out, params
     assert wiring["opened"] == 0

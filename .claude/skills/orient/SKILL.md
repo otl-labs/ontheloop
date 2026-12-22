@@ -39,9 +39,9 @@ Status flips remain the verification-earned closing step owned by `/implement` t
 | Rec `acceptance` string (Step 3 probe) | `ci_rca_unresolved_recs[].acceptance` | Read preflight cache |
 | Pauses and blockers | warehouse reader | `.claude/commands/orient.md` Step 2 |
 
-**Read-from-preflight-cache constraint (Decision 88 egress budget; Decision 84 closed boundary):** `/orient` reads the preflight cache -- it must NOT trigger a warehouse reader fan-out. Never call `bin/venv-python -m scripts.roadmap.platform_roadmap` or a DuckLake reader verb; the one exception is the Inputs pause and blocker read. Only preflight refreshes it.
+**Read-from-preflight-cache constraint (Decision 88 egress budget; Decision 84 closed boundary):** `/orient` reads the preflight cache -- it must NOT trigger a warehouse reader fan-out. Never call `bin/venv-python -m scripts.roadmap.platform_roadmap` or a DuckLake reader verb; the one exception is the Inputs pause and blocker read. Only preflight refreshes the cache.
 
-**Full-projection requirement:** `/orient` requires the full preflight projection (`--roadmap-detail full`). If `platform_roadmap.gate_evaluations` is absent from the cached report, re-run preflight with `--roadmap-detail full` before proceeding (orient command Step 1).
+**Full-projection requirement:** `/orient` requires the full preflight projection (`--roadmap-detail full`). If `platform_roadmap.gate_evaluations` is absent from the report, re-run preflight with `--roadmap-detail full` before proceeding (orient command Step 1).
 
 ### In_progress entry fields
 
