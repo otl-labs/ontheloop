@@ -16,7 +16,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import yaml
 
+from scripts.paths import contracts_dir
 from src.common import ducklake_gc_verification as gcver
 from src.common import ducklake_maintenance as maint
 
@@ -162,6 +164,91 @@ def test_vacuity_fixture_a_bare_count_passes_but_verify_read_path_catches_it():
 
     with pytest.raises(maint.DuckLakeMaintenanceError, match="value-level read"):
         gcver.verify_read_path(con, 42, ["t1"], catalog="cat")
+
+
+# ---------------------------------------------------------------------------
+# bound_read_check_memory -- rec-6555
+# ---------------------------------------------------------------------------
+
+
+def test_bound_read_check_memory_turns_the_file_cache_off_before_setting_the_limit():
+    con = FakeCon()
+    gcver.bound_read_check_memory(con)
+    assert con.executed == [
+        "SET enable_external_file_cache=false",
+        "SET disable_parquet_prefetching=true",
+        f"SET memory_limit='{gcver.READ_CHECK_MEMORY_LIMIT}'",
+        f"SET temp_directory='{gcver.READ_CHECK_TEMP_DIRECTORY}'",
+    ]
+
+
+def test_a_refused_setting_raises_the_typed_error():
+    class RefusingCon:
+        def execute(self, sql: str, params: Any = None) -> "RefusingCon":
+            raise RuntimeError("simulated: setting refused")
+
+    with pytest.raises(maint.DuckLakeMaintenanceError, match="could not bound the read check"):
+        gcver.bound_read_check_memory(RefusingCon())
+
+
+def test_the_contract_states_the_limit_the_code_sets():
+    contract = yaml.safe_load((contracts_dir() / "ducklake_maintenance.yaml").read_text(encoding="utf-8"))
+    assert f"{gcver.READ_CHECK_MEMORY_LIMIT} memory_limit" in contract["verbs"]["gc_ops"]["response_codes"][500]
+
+
+def test_an_out_of_memory_scan_is_not_reported_as_a_missing_file():
+    oom = type("OutOfMemoryException", (Exception,), {})
+
+    class OomCon:
+        def execute(self, sql: str, params: Any = None) -> "OomCon":
+            raise oom("Out of Memory Error: could not allocate block")
+
+    with pytest.raises(maint.DuckLakeMaintenanceError, match="ran out of memory") as info:
+        gcver.verify_read_path(OomCon(), 42, ["t1"], catalog="cat")
+    assert "missing from storage" not in str(info.value)
+
+
+class _PlainParquetCon:
+    """A real DuckDB connection standing in for DuckLake: plain DuckDB has no AT (VERSION => n)."""
+
+    def __init__(self, con: Any) -> None:
+        self._con = con
+
+    def execute(self, sql: str) -> Any:
+        return self._con.execute(sql.replace(" AT (VERSION => 1)", ""))
+
+
+def test_verify_read_path_fits_a_bounded_memory_limit(tmp_path, monkeypatch):
+    """The real engine takes the settings, scans a table larger than its limit, and a limit it cannot meet raises the
+    typed error naming memory."""
+    duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
+    con = duckdb.connect()
+    con.execute("SET threads=1")
+    con.execute("ATTACH ':memory:' AS cat")
+    path = tmp_path / "t1.parquet"
+    con.execute(
+        "COPY (SELECT i AS id, repeat(md5(i::VARCHAR), 60) AS body FROM range(60000) r(i)) "
+        f"TO '{path}' (FORMAT parquet, ROW_GROUP_SIZE 2048)"
+    )
+    con.execute(f"CREATE VIEW cat.t1 AS SELECT * FROM '{path}'")
+    unbounded = gcver.verify_read_path(_PlainParquetCon(con), 1, ["t1"], catalog="cat")
+
+    monkeypatch.setattr(gcver, "READ_CHECK_TEMP_DIRECTORY", str(tmp_path / "spill"))
+    monkeypatch.setattr(gcver, "READ_CHECK_MEMORY_LIMIT", "48MB")
+    gcver.bound_read_check_memory(con)
+    settings = con.execute(
+        "SELECT current_setting('enable_external_file_cache'), current_setting('disable_parquet_prefetching'), "
+        "current_setting('memory_limit'), current_setting('temp_directory')"
+    ).fetchone()
+    assert settings[:2] == (False, True)
+    assert settings[2] == "45.7 MiB"
+    assert settings[3] == str(tmp_path / "spill")
+    assert gcver.verify_read_path(_PlainParquetCon(con), 1, ["t1"], catalog="cat") == unbounded
+
+    monkeypatch.setattr(gcver, "READ_CHECK_MEMORY_LIMIT", "1MB")
+    gcver.bound_read_check_memory(con)
+    with pytest.raises(maint.DuckLakeMaintenanceError, match="ran out of memory"):
+        gcver.verify_read_path(_PlainParquetCon(con), 1, ["t1"], catalog="cat")
 
 
 def test_shared_bug_fixture_referenced_missing_is_blind_but_read_path_catches_it():
