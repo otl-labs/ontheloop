@@ -492,3 +492,6 @@ def test_planned_keeps_an_earlier_revise_over_its_own_proceed(tmp_path: Path, mo
     own = _body(CRITIC, "success") | {"title": "verdict PROCEED"}
     out = gate_check.planned(_work(tmp_path, gate=_gate(CRITIC)), "o/r", "t", [own])
     assert out is not None and out["conclusion"] == "failure"
+    released = own | {"title": "REVISE overridden by op"}
+    out = gate_check.planned(_work(tmp_path / "override", gate=_gate(CRITIC)), "o/r", "t", [released])
+    assert out is not None and out["conclusion"] == "success"
