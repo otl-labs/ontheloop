@@ -1,0 +1,167 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: trusted-plan-digest-handover
+intent: >-
+  Make the job that plans Terraform changes on a pull request hand over the names-only digest the Terraform plan reviewer
+  reads, bound by hashes to that pull request's head and saved plan, and settle in a Decision what may be handed over and
+  that the reviewer's check on the pull request is advice only. rec-6528 then lets the shared persona chain read it.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-trusted-plan-digest-handover.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6563 (Medium, ws-agents-in-github, split-of-rec-6524). No unbuilt dependency.
+  rec-6528 builds on it and is the artifact's only reader; until then nothing reads it.
+closes_criteria: []
+cites: [dec:181, dec:205, dec:238, dec:264, dec:265, dec:271, dec:276]
+amends: [dec:205, dec:238]
+introduces: [trusted-plan-digest-handover-decision]
+scope:
+  - file: .github/workflows/terraform-plan-trusted.yml
+    action: Modify
+    purpose: >-
+      Two steps appended after the comment steps, so a failure in them changes no earlier status, saved plan or comment.
+      handover (when not cancelled, the guard verdict is PASS and the digest step succeeded) writes digest.txt with main's
+      terraform_plan_digest.py and its --literals-from terraform/personal, the merge-time reviewer's own input; exit 3 (over
+      the size cap) warns and hands over nothing, any other non-zero exit fails the step; the digest passes the job's
+      names-only scrub (redaction_check.py assert-clean); binding.json holds pr, head_sha, plan_sha256 (the digest step's
+      output) and digest_sha256. handover_upload (only when handover sets ready=true) uploads that directory as
+      terraform-plan-reviewer-digest for 14 days. Neither step prints the digest. No trigger, permission, Environment,
+      credential or checkout changes.
+  - file: tests/checks/ci_guards/test_terraform_plan_trusted.py
+    action: Modify
+    purpose: >-
+      The rule that no step uploads an artifact narrows to exactly one allowed step, handover_upload, checked by a new
+      _handover_violations: its name, path, both conditions, the PASS and digest gates, the scrub before ready, the two
+      files only, no plan.json or plan.bin in the directory, and its place after the comment steps. Six new mutation cases
+      show each red. New nodes run the real step body with stubs:
+      test_the_handover_binds_the_digest_to_the_head_and_its_saved_plan and
+      test_nothing_is_handed_over_without_a_clean_digest. Every other rule and case is unedited.
+  - file: docs/contracts/github-actions-evidence.yaml
+    action: Modify
+    purpose: One artifact_uploads row (ordinary_ci) for the new upload and a new terse amendment_log entry.
+  - file: docs/contracts/terraform-personal-cd.yaml
+    action: Modify
+    purpose: One speculative_plan_job step naming the hand-over and a new terse amendment_log entry.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      The three approved blocks verbatim: a new direction Decision at the top of the corpus amending Decisions 205 and 238,
+      and an Amended-by line after the last note of each; {{N}} filled with MAX(decision number across DECISIONS.md and
+      DECISIONS_ARCHIVE.md) + 1 after bringing in main and {{DATE}} with the build date. Gated (Decision 276 cl.7).
+  - file: docs/plans/approved/trusted-plan-digest-handover.yaml
+    action: Create
+    purpose: Approved-text sidecar for the three gated DECISIONS.md blocks (Decision 246); merged with this plan.
+bundled_recommendations: [rec-6563]
+followon_recs: [rec-6528]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6563's acceptance passes (test_the_handover_binds_the_digest_to_the_head_and_its_saved_plan)
+  - The artifact holds digest.txt and binding.json only, and binding.json's digest_sha256 is the hash of that digest.txt
+  - Nothing is handed over when the guard does not pass, the digest is over its cap, or the digest fails the names-only scrub
+  - A failure in the new steps leaves the saved plan, its status and the pull request comment as they are today
+  - Any other artifact upload in the trusted plan job still fails the shape test
+  - The new Decision and the two Amended-by lines land word for word from the approved sidecar
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6563's acceptance node and the no-hand-over cases, on the workflow's real step body
+    command: >-
+      bin/venv-python -m pytest "tests/checks/ci_guards/test_terraform_plan_trusted.py::test_the_handover_binds_the_digest_to_the_head_and_its_saved_plan"
+      "tests/checks/ci_guards/test_terraform_plan_trusted.py::test_nothing_is_handed_over_without_a_clean_digest" -q
+    expected: all pass; red before the change (the workflow has no handover step)
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the step body, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: trusted-plan-digest-handover
+  - step: 2
+    phase: pre-deploy
+    action: the trusted workflow keeps its shape, and each rule, the six new ones included, still has a red case
+    command: >-
+      bin/venv-python -m pytest "tests/checks/ci_guards/test_terraform_plan_trusted.py::test_real_trusted_workflow_has_the_trusted_shape"
+      "tests/checks/ci_guards/test_terraform_plan_trusted.py::test_each_rule_has_a_red_case" -q
+    expected: all pass; red before the change (the new mutation cases name a step main's workflow does not have)
+    expected_literals: [" passed"]
+    fix_if: a rule passes a mutated workflow; tighten the rule
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: trusted-plan-shape-red-cases
+  - step: 3
+    phase: pre-deploy
+    action: fast tier
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier before hand-off (handoff_policy)
+    command: bin/venv-python -m scripts.validate
+    expected: Validation Summary with no failed checks; verdict read with scripts.checks.validation_result --verify-head
+    fix_if: a failure in a scope file -> fix on the branch; an unrelated red -> name its rec and stop
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The first trusted plan run after the merge whose guard passed handed over a digest bound to its head. Set RUN_ID to
+      that run (Actions page of terraform-plan-trusted.yml); the read is GitHub only, with the session's own login
+    command: >-
+      cd "$(mktemp -d)" && ID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="terraform-plan-reviewer-digest") | .id')
+      && gh api "repos/otl-labs/ontheloop/actions/artifacts/$ID/zip" > a.zip && unzip -Z1 a.zip | sort && unzip -q a.zip
+      && [ "$(sha256sum digest.txt | cut -d ' ' -f 1)" = "$(jq -r .digest_sha256 binding.json)" ]
+      && [ "$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID" --jq .head_sha)" = "$(jq -r .head_sha binding.json)" ]
+      && echo "digest bound to its head"
+    expected: "the listing reads binding.json and digest.txt only, then: digest bound to its head"
+    fix_if: >-
+      no artifact on a run whose guard passed and whose log has no size-cap warning -> read the handover step's conclusion and
+      fix forward; any third file -> revert the build PR at once
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 30
+    after_merge_reason: pull_request_target runs main's workflow, so the steps run only once merged and once a pull request changes terraform/personal
+test_obligations:
+  - source: .github/workflows/terraform-plan-trusted.yml
+    behavior: the digest is handed over only on a guard PASS, only when clean and under the cap, and bound to its head and saved plan
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_terraform_plan_trusted.py::test_the_handover_binds_the_digest_to_the_head_and_its_saved_plan
+    red_green_expectation: red before (no handover step), green after
+constraints:
+  - No trigger, permission, Environment, IAM, credential or required-check change; the merge-time reviewer is not touched
+  - No plan.json, plan.bin or plan value leaves the job (Decision 238 cl.4)
+  - scripts/checks/ci_guards/validate_trusted_plan_environment.py is not edited; it passes on the changed workflow
+  - No LLM runs in the trusted plan job (Decision 205 cl.2, Decision 238 cl.3)
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Direction: Benjamin 2026-12-22 19:37Z, review on the pull request, on Claude, full telemetry. Split of rec-6524; rec-6528 (the reader) and rec-6529 (the apply reads the verdict) follow."
+  - "Weakening candidate, stated: the test's blanket 'no artifact upload' rule becomes 'no upload but handover_upload'. It is what the approved Decision clause 3 allows, and the six mutation cases bind the one exception."
+  - "Exposure: the artifact is downloadable by any signed-in GitHub user, as the run's names-only comment already is. The digest adds IAM action and Sid literals read from the public Terraform source (terraform_plan_digest.py --literals-from)."
+  - "Why the last steps: placed before fit_check, a hand-over failure would have skipped that check."
+  - "Prototype: /mnt/project-files/plan-reviewer-alignment/part-2a/prototype.patch (all but DECISIONS.md). test_terraform_plan_trusted.py 44 passed; the evidence, trusted-environment, verdict-chain and terraform-personal-cd suites pass unedited."
+  - "Breadth declared: selection_budget 2026-12-22 breadth_waived, 163 of 1570 test modules, test half 198-759 s; DECISIONS.md carries most of it."
+  - "Trusted plan runs, last 46 on 2026-12-22: 39 success, 2 failure, 5 startup_failure, so step 5 should find a run within its 30 days."
+  - "Split: the operator chose two pull requests on 2026-12-22 21:03Z (second split, Decision 247 cl.5). The Decision wording is his to approve through the approved-text run."
+  - "Graduated shard kept unchanged (its file gains nodes only): trusted-plan-cutover-workflow kept."
+  - "Unbuilt plans sharing files, whichever builds second brings main in: DECISIONS.md with aws-profile-project-setting, batched-main-validate-vehicle (also github-actions-evidence.yaml), cross-day-transcript-search, history-rewrite-cutover and rerun-cannot-clear-revise ({{N}} is taken at build)."
+  - "red_overlap 2026-12-22 21:1xZ: blocked. Deferral: rec-6543 (the telemetry reader ran out of memory; its own plan is open as PR #3267) shares only widely scoped test modules, none of them a file in this scope, and this plan touches no reader or Lambda file; rec-6518 is disjoint."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Apply the prototype patch; put the real rec id in the two amendment_log entries and date them with the build day"
+  - "Confirm each new test node and mutation case is red on origin/main's workflow and green on the change"
+  - "Land the three approved blocks verbatim from docs/plans/approved/trusted-plan-digest-handover.yaml ({{N}} and {{DATE}} filled at build) and regenerate the index with bin/venv-python -m scripts.decisions_index --write"
+  - "Set implementation_declared: true in this plan in the build PR"
+  - Execute Verification Plan steps 1-4 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55). No Resolves trailer on the build PR (proof-gated plan)
+  - "A later thread runs step 5 and opens the proof PR; its all-PASS merge carries Resolves: rec-6563"
+rollback: >-
+  Revert the build PR: the trusted plan run hands over nothing, and no other step depends on it. The Decision text is then
+  withdrawn by its own entry, never by editing it out.
