@@ -1,0 +1,199 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: apply-route-reason
+intent: >-
+  When a merged Terraform change waits for the operator's approval, the run page, the job log, the convergence record
+  and the pull request comment all say who sent it there, the deterministic guard or the plan reviewer, instead of
+  always naming the guard (NS.9: the human holding the gate knows which check raised it, and Decision 265's reversal
+  conditions can be counted).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-apply-route-reason.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5220 (Medium, ws-agents-in-github). No tier_item is targeted and no
+  exit criterion closes.
+closes_criteria: []
+cites: [dec:55, dec:162, dec:265, dec:277]
+amends: []
+introduces: []
+scope:
+  - file: .github/actions/write-convergence-record/merge_status_marker.sh
+    action: Create
+    purpose: >-
+      The two marker writes (pending_gated, infra_error) as one delegate (Decision 162; rec-2872). Status is
+      read-modify-written unchanged and verified by read-back, as today. pending_gated gains route_reason, derived from
+      the review-outcome input: revise gives reviewer_revise, anything else guard. It logs the sender truthfully and
+      adds a "Waiting for approval" section to the run page. An unknown marker name fails and writes nothing.
+    new_imports: []
+  - file: .github/actions/write-convergence-record/action.yml
+    action: Modify
+    purpose: >-
+      Both inline marker branches call the delegate; the green/red write, step order, inputs and conditions are
+      unchanged. The refused input's description and its log line say which callers set it (rec-4843).
+    new_imports: []
+  - file: .github/workflows/terraform-apply-sandbox.yml
+    action: Modify
+    purpose: One env line, ROUTE_REASON from the drift guard's output, on the gated-apply wake step.
+    new_imports: []
+  - file: scripts/ci/convergence_classify.py
+    action: Modify
+    purpose: >-
+      pending_route_reason reads the marker (no key reads as guard; an unknown value or no marker gives an empty
+      string), the two value constants, and --drift-guard emits route_reason beside refused, whose value is unchanged.
+    new_imports: []
+  - file: scripts/ci/apply_wake.py
+    action: Modify
+    purpose: The gated-apply success comment names the plan reviewer on a reviewer_revise route; every other message is unchanged.
+    new_imports: [scripts.ci.convergence_classify]
+  - file: docs/contracts/environment-taxonomy.yaml
+    action: Modify
+    purpose: convergence_marker_vocabulary.pending_gated.route_reason (values, absent, source, after_apply) and its amendment_log row.
+    new_imports: []
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: The write-convergence-record body ceiling falls from 97 to 48 and its comment names the delegate.
+    new_imports: []
+  - file: tests/test_convergence_route_reason.py
+    action: Create
+    purpose: Runs the delegate against a fake aws store, holding rec-5220's and rec-2872's acceptance nodes.
+    new_imports: [scripts.ci.convergence_classify, scripts.ci.apply_wake]
+  - file: tests/test_convergence_classify.py
+    action: Modify
+    purpose: Node for the route_reason line --drift-guard emits.
+    new_imports: []
+  - file: tests/test_apply_wake.py
+    action: Modify
+    purpose: Nodes for the reviewer wording and for ROUTE_REASON reaching it from the environment.
+    new_imports: []
+  - file: tests/test_convergence_infra_error_acceptance.py
+    action: Modify
+    purpose: The infra_error branch contract node reads the same two assertions from the delegate instead of action.yml.
+    new_imports: []
+bundled_recommendations: [rec-5220, rec-2872, rec-4843]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A REVISE route writes pending_gated.route_reason reviewer_revise; a guard route writes guard; a marker without the key reads as guard.
+  - The job log and the run page name the true sender before the approval, and the pull request comment names it after the apply.
+  - Neither marker write ever changes the record's status, and a marker that did not land fails the step.
+  - What routes, what applies, what turns the record red and who approves are unchanged.
+  - Both marker writes share one body, and write-convergence-record's first step body is at 48 lines or fewer.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5220 acceptance - a REVISE route is recorded as reviewer_revise with status unchanged.
+    command: bin/venv-python -m pytest tests/test_convergence_route_reason.py::test_revise_route_records_reviewer_revise -q
+    expected: exit 0; red before (no delegate, no key)
+    expected_literals: ["1 passed"]
+    fix_if: the marker lacks the reason or the status moved; fix the delegate, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: apply-route-reason-recorded
+  - step: 2
+    phase: pre-deploy
+    action: The rest of the record, the classifier, the wake comment and the infra_error contract.
+    command: bin/venv-python -m pytest tests/test_convergence_route_reason.py tests/test_convergence_classify.py tests/test_apply_wake.py tests/test_convergence_infra_error_acceptance.py -q
+    expected: exit 0; the new nodes red before
+    expected_literals: [" passed"]
+    fix_if: an existing node fails beyond the one listed in weakening_dispositions; fix the code
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: step 1 graduates the behaviour; these files run in every tier that selects them
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: >-
+      The first push apply after the merge that is sent for approval. ROUTED_JOB is its apply-sandbox job id, SENDER
+      the value its log implies (reviewer_revise when the review step answered REVISE, else guard).
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$ROUTED_JOB/logs" | grep "Wrote pending_gated marker" | grep "\"route_reason\": \"$SENDER\""
+    expected: one line, the written marker with the true sender; after the approval the pull request comment agrees
+    fix_if: the sender is wrong or missing; fix the delegate or the wake env in a new pull request
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 45
+    after_merge_reason: only a real push apply sent for approval writes the marker; seven came in the five weeks to 2026-12-22
+test_obligations:
+  - source: .github/actions/write-convergence-record/merge_status_marker.sh
+    behavior: records the sender, never changes status, fails when the marker did not land
+    verification_step: 1
+    test_selector: tests/test_convergence_route_reason.py::test_revise_route_records_reviewer_revise
+    red_green_expectation: red before (no delegate), green after
+  - source: .github/actions/write-convergence-record/action.yml
+    behavior: the infra_error branch still merges its marker through the shared delegate
+    verification_step: 2
+    test_selector: tests/test_convergence_route_reason.py::test_infra_error_marker_keeps_status_and_other_fields
+    red_green_expectation: red before (no delegate), green after
+  - source: scripts/ci/convergence_classify.py
+    behavior: --drift-guard emits the recorded route_reason, guard for an old marker, nothing without one
+    verification_step: 2
+    test_selector: tests/test_convergence_classify.py
+    red_green_expectation: the new node red before, green after
+  - source: scripts/ci/apply_wake.py
+    behavior: the success comment names the plan reviewer on a reviewer_revise route
+    verification_step: 2
+    test_selector: tests/test_apply_wake.py::test_gated_apply_green_message_names_the_plan_reviewer_when_it_sent_the_change
+    red_green_expectation: red before, green after
+  - source: .github/workflows/terraform-apply-sandbox.yml
+    behavior: ROUTE_REASON reaches the wake from the drift guard
+    verification_step: 2
+    test_selector: tests/test_convergence_route_reason.py::test_the_gated_wake_reads_the_recorded_reason
+    red_green_expectation: red before (no env line), green after
+  - source: docs/contracts/environment-taxonomy.yaml
+    behavior: the contract names exactly the values the delegate writes and the readers accept
+    verification_step: 2
+    test_selector: tests/test_convergence_route_reason.py::test_the_recorded_value_is_the_one_readers_and_the_contract_name
+    red_green_expectation: red before (no key), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/test_convergence_infra_error_acceptance.py::test_write_record_infra_error_branch_contract"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+constraints:
+  - The reason comes from the review-outcome input, never the review step, so rec-6524 can move the reviewer; outcome names stay proceed, revise and starved.
+  - The push-REVISE condition stays on the routed input; no routing, status or approval rule changes (Decision 277 cl.2-3).
+  - terraform-apply-sandbox.yml gains one line (structural budget 409).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Live case: run 51124023197 (PR 3184, 2026-12-22) was sent by the reviewer's REVISE, but its log and PR comment name the guard."
+  - "Prototype diff: /mnt/project-files/route-reason-rec-5220/PROTOTYPE.diff (project folder)."
+  - "Build before rec-6524 (reviewer move). rec-5229 (PR 3252) shares no file and no order; its reason block comes above the new run-page section."
+  - "rec-6525 owns the inherited residual: a failed record read is treated as an absent record. Not changed here."
+  - "CODEOWNERS paths in scope: the build pull request needs the operator's GitHub approval."
+  - "Open PR 3238 also edits tests/test_apply_wake.py; PRs 3153 and 2897 also edit composite_action_body_baseline.yaml (other rows)."
+  - "Selection breadth breadth_waived: 54 of 1568 modules, CI test half 51-192 s (allowance 192 s)."
+  - >-
+    Graduated registry shards kept, their test nodes keep their names: apply-wake-revise-route,
+    convergence-classify-drift-red-description-fits-status-limit, convergence-commit-sha-stays-top-level,
+    convergence-dispatch-ref-side-checkout-wiring, convergence-per-job-artifact-modes,
+    convergence-pre-apply-failure-derivation-bounded, convergence-verdict-precedence-fail-closed,
+    convergence-write-record-infra-error-contract, decision-154-has-reversal-conditions,
+    gated-apply-drift-guard-predicate, gated-apply-wake-names-refusal, pending-codification-bounded-and-stamped,
+    pending-codification-preserves-prior-status, routed-pending-tick-flags-pending-gated,
+    stale-gated-red-names-pending-change.
+  - "terraform-apply-sandbox.yml is NEAR_CAP (406 of 409): re-measure at build; if main has used the lines, drop a line of the wake step rather than raise the budget."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create merge_status_marker.sh and point both marker branches of action.yml at it; correct the refused text.
+  - Add the constants, pending_route_reason and the --drift-guard line to convergence_classify.py; add route_reason to apply_wake.py; add the env line to the workflow.
+  - Update environment-taxonomy.yaml with its amendment_log row, and lower the body ceiling to the measured count.
+  - Add and update the tests.
+  - Execute Verification Plan steps 1-3; loop until pass; on an unrecoverable failure stop and RCA (Decision 55).
+  - After the merge, step 4 is proved in a proof pull request at the first apply sent for approval.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; readers treat a leftover route_reason key as an unknown extra field.
