@@ -501,8 +501,10 @@ def test_capture_provenance_and_usage_columns_are_nullable_and_ruled() -> None:
     for table, fields in expected.items():
         raw = yaml.safe_load((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"))
         assert raw["contract"]["contract_version"] == 2, table
+        source = "telemetry-model-usage" if table == "telemetry_observations" else table
+        declared = yaml.safe_load((_CONTRACTS_DIR / f"{source}.yaml").read_text(encoding="utf-8"))["fields"]
         for name, (iceberg_type, rules) in fields.items():
-            spec = raw["fields"][name]
+            spec = declared[name]
             assert spec["nullable"] is True and spec["iceberg_type"] == iceberg_type, name
             assert spec["dq_intent"] == rules, name
             assert spec["populated_by"] and spec["description"] and spec["semantics"], name
