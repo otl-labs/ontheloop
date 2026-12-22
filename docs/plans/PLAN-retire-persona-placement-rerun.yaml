@@ -1,0 +1,268 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: retire-persona-placement-rerun
+intent: Remove the workflow that re-runs persona-verdict jobs stopped on AWS-placed runners, because harden-runner v2.24.0 now
+  lets those jobs pass on their own; the removal ends one holder of repository-wide Actions write, as Decision 267's 2026-11-30
+  Update says it must (rec-6369).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-retire-persona-placement-rerun.yaml
+phase: 'T4.32 (persona foundation): c7''s amendment of 2026-12-20 says the automatic re-run retires under rec-6369; no criterion
+  closes here.'
+closes_criteria: []
+cites:
+- dec:267
+amends: []
+introduces: []
+scope:
+- file: .github/workflows/persona-placement-rerun.yml
+  action: Delete
+  purpose: the keyless re-run job; its signature needs default_iface, which rec-6364 removed from the self-check, so it can no
+    longer fire
+- file: scripts/personas/placement_rerun.py
+  action: Delete
+  purpose: the verb only that workflow calls
+- file: scripts/personas/run.py
+  action: Modify
+  purpose: VERBS drops placement-rerun
+- file: tests/personas/test_placement_rerun.py
+  action: Delete
+  purpose: tests follow the deleted verb
+- file: tests/personas/fixtures/placement_rerun/egress_floor_failure.json
+  action: Delete
+  purpose: fixture read only by the deleted test
+- file: tests/personas/fixtures/placement_rerun/post_on_aws.json
+  action: Delete
+  purpose: fixture read only by the deleted test
+- file: tests/personas/fixtures/placement_rerun/run_on_aws.json
+  action: Delete
+  purpose: fixture read only by the deleted test
+- file: tests/personas/fixtures/placement_rerun/smoke_credential_failure.json
+  action: Delete
+  purpose: fixture read only by the deleted test
+- file: tests/ci/test_persona_placement_rerun_workflow.py
+  action: Delete
+  purpose: tests follow the deleted workflow; the self-check-before-credential order one node also read stays guarded by validate_persona_verdict_egress
+    and validate_persona_verdict_chain
+- file: tests/personas/test_run.py
+  action: Modify
+  purpose: the import-closure table and test_egress_verbs_dispatch drop the placement_rerun rows; new node test_the_placement_rerun_verb_is_retired
+    asserts run.main(['placement-rerun']) returns 2 and the verb's module and workflow files are absent
+- file: config/composite_action_body_baseline.yaml
+  action: Modify
+  purpose: r3_workflows drops the persona-placement-rerun.yml entry (shrink only)
+- file: ontheloop/ci_rca/taxonomy.yaml
+  action: Modify
+  purpose: drops the persona-placement-rerun workflow row
+- file: config/agent/data_quality/source_registry.yaml
+  action: Modify
+  purpose: 'workflow_dispatch_integrity signal_interpretation: the answer to a finding naming github-actions[bot] drops ''disabling
+    persona-placement-rerun.yml'' and reads ''disabling, at the operator''s call, the workflows whose jobs hold Actions write (Decision
+    267''s Update that retired that job)''; its description is unchanged, because the sensor is'
+- file: ontheloop/verification_registry/entries/persona-placement-rerun-signature.yaml
+  action: Delete
+  purpose: git mv to entries/deprecated/ (guard_target deleted; Decision 244 cl.5)
+- file: ontheloop/verification_registry/entries/deprecated/persona-placement-rerun-signature.yaml
+  action: Create
+  purpose: the moved record, content unchanged
+- file: ontheloop/verification_registry/entries/persona-placement-rerun-workflow-shape.yaml
+  action: Delete
+  purpose: git mv to entries/deprecated/ (guard_target deleted; Decision 244 cl.5)
+- file: ontheloop/verification_registry/entries/deprecated/persona-placement-rerun-workflow-shape.yaml
+  action: Create
+  purpose: the moved record, content unchanged
+- file: docs/DECISIONS.md
+  action: Modify
+  purpose: 'GATED: Decision 267 gains the dated Update of docs/plans/approved/retire-persona-placement-rerun.yaml, recording that
+    the 2026-11-30 Update''s reversal fired'
+bundled_recommendations:
+- rec-6369
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- No workflow, verb, test, fixture or live registry record of the placement re-run remains, and run.py refuses the placement-rerun
+  verb with its usage error.
+- terraform-apply-sandbox.yml is the only workflow left that declares Actions write.
+- Decision 267 carries the approved dated Update, and the workflow_dispatch_integrity row no longer tells the operator to disable
+  the removed workflow.
+- Between the re-pin merge (2026-12-20T16:40:33Z) and the build PR, no placement re-run was requested; a request means AWS-placed
+  jobs still fail and the build stops.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The verb is gone and every other verb still dispatches with its pinned import closure.
+  command: bin/venv-python -m pytest tests/personas/test_run.py::test_the_placement_rerun_verb_is_retired tests/personas/test_run.py::test_egress_verbs_dispatch
+    tests/personas/test_run.py::test_import_closure_matches_the_jobs_install -q
+  expected: exit 0; red before (the new node is absent)
+  fix_if: a node fails; fix the code, never the node
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: One-time evidence of a deletion (Decision 244 cl.4). The surviving verbs' dispatch and import closure
+    are already guarded by the live record persona-placement-rerun-integrity-read.
+- step: 2
+  phase: pre-deploy
+  action: Stale-reference sweep of the workflow, the verb and the module outside history.
+  command: git grep -n -E "placement[-_]rerun" -- .github scripts config ontheloop ':!ontheloop/verification_registry/entries/deprecated'
+    ':!ontheloop/verification_registry/entries/persona-placement-rerun-integrity-read.yaml' | wc -l
+  expected: prints 0
+  fix_if: any count above 0; remove the named reference
+  hermetic: true
+  expected_literals:
+  - '0'
+  graduation: waive
+  graduation_waiver_reason: A one-time sweep; the kept record names a sensor test this plan does not touch.
+- step: 3
+  phase: pre-deploy
+  action: Only terraform-apply-sandbox.yml still declares Actions write.
+  command: 'git grep -l -E "actions: *write" -- .github/workflows | sort -u'
+  expected: prints exactly one line, .github/workflows/terraform-apply-sandbox.yml
+  fix_if: another file prints; the Decision note's 'today' list is wrong, stop and report to the planner
+  hermetic: true
+  expected_literals:
+  - .github/workflows/terraform-apply-sandbox.yml
+  graduation: waive
+  graduation_waiver_reason: An exact whole set that later work may legitimately change is one-time evidence (Decision 244 cl.4).
+- step: 4
+  phase: pre-deploy
+  action: The sensor and registry suites the edits touch stay green.
+  command: bin/venv-python -m pytest tests/convergence_health/test_dispatch_integrity.py tests/personas/test_run.py tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py
+    tests/checks/ci_guards/test_validate_persona_verdict_chain.py tests/checks/misc/test_validate_persona_verdict_egress.py -q
+  expected: exit 0
+  fix_if: a node fails; fix the edit
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: These suites run in the fast and full tiers.
+- step: 5
+  phase: pre-deploy
+  action: 'Live, just before the build PR is marked ready: the re-run job has requested no re-run since the re-pin merged, so nothing
+    depends on it.'
+  command: for c in success failure; do for r in $(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/persona-placement-rerun.yml/runs
+    -f status=$c -f created='>=2026-12-20T16:40:33Z' -f per_page=100 --jq '.workflow_runs[].id'); do for j in $(gh api repos/otl-labs/ontheloop/actions/runs/$r/jobs
+    --jq '.jobs[].id'); do echo "$r $(gh api repos/otl-labs/ontheloop/actions/jobs/$j/logs | grep -o 'PLACEMENT-RERUN outcome=.*'
+    | head -1)"; done; done; done
+  expected: no line reads outcome=requested (on 2026-12-22 the one line was run 51025411683, outcome=refused reason=first_failed_step)
+  fix_if: 'a line reads outcome=requested: an AWS-placed job still fails the self-check and the job is rescuing it; stop and report
+    to the planner'
+  hermetic: false
+  graduation: not-applicable
+- step: 6
+  phase: pre-deploy
+  action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: any failure; fix and rerun the full tier from the start
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+weakening_dispositions:
+- candidate: '[test-file-deleted] tests/ci/test_persona_placement_rerun_workflow.py::*'
+  disposition: retirement
+  cite: .github/workflows/persona-placement-rerun.yml
+- candidate: '[test-file-deleted] tests/personas/test_placement_rerun.py::*'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/ci/test_persona_placement_rerun_workflow.py::test_main_checkout_without_credentials_and_env_only_event_fields'
+  disposition: retirement
+  cite: .github/workflows/persona-placement-rerun.yml
+- candidate: '[test-removed] tests/ci/test_persona_placement_rerun_workflow.py::test_permissions_are_closed_and_keyless'
+  disposition: retirement
+  cite: .github/workflows/persona-placement-rerun.yml
+- candidate: '[test-removed] tests/ci/test_persona_placement_rerun_workflow.py::test_persona_verdict_still_has_the_steps_the_verb_reads'
+  disposition: retirement
+  cite: .github/workflows/persona-placement-rerun.yml
+- candidate: '[test-removed] tests/ci/test_persona_placement_rerun_workflow.py::test_trigger_and_condition_are_pinned'
+  disposition: retirement
+  cite: .github/workflows/persona-placement-rerun.yml
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_api_error_exits_1_without_api_text'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_authorization_is_not_sent_on_redirect'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_every_refusal_token_in_the_verb_is_in_the_closed_set'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_refusal_prints_only_fixed_tokens'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_refuses_a_failure_outside_the_placement_signature'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_reruns_a_post_job_stopped_on_aws_placement'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_reruns_a_run_job_stopped_on_aws_placement'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+- candidate: '[test-removed] tests/personas/test_placement_rerun.py::test_unparseable_body_is_a_status_0_error'
+  disposition: retirement
+  cite: scripts/personas/placement_rerun.py
+test_obligations:
+- source: .github/workflows/persona-placement-rerun.yml
+  behavior: The workflow is gone.
+  verification_step: 1
+  test_selector: tests/personas/test_run.py::test_the_placement_rerun_verb_is_retired
+  red_green_expectation: red while the file exists, green after
+- source: scripts/personas/placement_rerun.py
+  behavior: The verb's module is gone.
+  verification_step: 1
+  test_selector: tests/personas/test_run.py::test_the_placement_rerun_verb_is_retired
+  red_green_expectation: red while the module exists, green after
+- source: scripts/personas/run.py
+  behavior: run.py refuses the placement-rerun verb with exit 2.
+  verification_step: 1
+  test_selector: tests/personas/test_run.py::test_the_placement_rerun_verb_is_retired
+  red_green_expectation: red while VERBS holds placement-rerun, green after
+- source: config/composite_action_body_baseline.yaml
+  behavior: No baseline entry names the removed workflow.
+  verification_step: 2
+  command: git grep -n -E "placement[-_]rerun" -- .github scripts config ontheloop ':!ontheloop/verification_registry/entries/deprecated'
+    ':!ontheloop/verification_registry/entries/persona-placement-rerun-integrity-read.yaml' | wc -l
+  red_green_expectation: the sweep counts the entry before, 0 after
+- source: ontheloop/ci_rca/taxonomy.yaml
+  behavior: No taxonomy row names the removed workflow.
+  verification_step: 2
+  command: git grep -n -E "placement[-_]rerun" -- .github scripts config ontheloop ':!ontheloop/verification_registry/entries/deprecated'
+    ':!ontheloop/verification_registry/entries/persona-placement-rerun-integrity-read.yaml' | wc -l
+  red_green_expectation: the sweep counts the row before, 0 after
+- source: config/agent/data_quality/source_registry.yaml
+  behavior: The breach answer no longer names the removed workflow.
+  verification_step: 2
+  command: git grep -n -E "placement[-_]rerun" -- .github scripts config ontheloop ':!ontheloop/verification_registry/entries/deprecated'
+    ':!ontheloop/verification_registry/entries/persona-placement-rerun-integrity-read.yaml' | wc -l
+  red_green_expectation: the sweep counts the sentence before, 0 after
+constraints:
+- No rescue agents or workaround loops (Decision 55).
+- Do not touch the egress self-check, the floor, persona-verdict.yml, any persona image input or any persona lane definition.
+- 'Do not touch scripts/convergence_health/dispatch_integrity.py or its tests: the off_register_run read''s exception for persona-verdict.yml
+  re-runs goes in its own rec (selection budget, context).'
+context:
+- 'Evidence 2026-12-22 19:5xZ, every persona-verdict run since the re-pin merge 0c903dbd (#3123, 2026-12-20T16:40:33Z), read from
+  job logs: 980 runs; 249 AWS-placed jobs (70 run, 179 post) all EGRESS-SELF-CHECK PASS and success; 0 AWS failures. persona-placement-rerun:
+  988 runs, 987 skipped, 1 refused (first_failed_step), 0 re-runs requested. The start condition (about 20 AWS passes over 48 hours)
+  is met.'
+- 'Selection budget 2026-12-22: this scope is breadth_waived (174 of 1569 test files, predicted CI 246-884 s), declared here. With
+  dispatch_integrity.py it reads breach (443-1664 s), so tightening that sensor is a separate rec that depends on rec-6369.'
+- 'Graduated shards kept unchanged: persona-placement-rerun-integrity-read (its nodes all stay; the follow-on sensor rec retires
+  it), persona-transcript-stage and persona-verdict-fixture-run-units (they name tests/personas/test_run.py, whose other nodes
+  are untouched).'
+- 'Calibration: no path here is a config/persona_image.yaml build file or a persona-dual-run.yaml reset source, so no window restarts.'
+- rec-6369 depends on rec-6364, whose post-merge proof (step 7) is due 2026-12-23; the evidence above meets it, and its build thread
+  records it.
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Run step 5 first; on outcome=requested stop and report to the planner.
+- Make the scope edits; git mv the two registry records into entries/deprecated/ unchanged.
+- Apply the approved Decision 267 Update from the sidecar word for word.
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+rollback: 'Revert the build PR: the workflow, verb and tests return together; it would stay inert unless the re-pin (#3123) is
+  reverted too.'
