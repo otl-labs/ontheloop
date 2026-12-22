@@ -23,6 +23,7 @@ class Fake:
     def __init__(self) -> None:
         self.runs: list[dict[str, Any]] = []
         self.logs: list[str] = []
+        self.sweep_status: dict[int, str] = {}
         self.fail: str | None = None
         self.total_extra = 0
         self.roots: list[str] = []
@@ -53,7 +54,14 @@ class Fake:
             page = self.runs if "page=1" in url else []
             return 200, json.dumps({"total_count": n + self.total_extra, "workflow_runs": page}).encode()
         if "persona-telemetry-send.yml/runs" in url:
-            sweeps = [{"id": 5000 + i, "created_at": f"2026-11-27T{11 + i:02d}:00:00Z"} for i in range(len(self.logs))]
+            sweeps = [
+                {
+                    "id": 5000 + i,
+                    "status": self.sweep_status.get(i, "completed"),
+                    "created_at": f"2026-11-27T{11 + i:02d}:00:00Z",
+                }
+                for i in range(len(self.logs))
+            ]
             return 200, json.dumps({"total_count": len(sweeps), "workflow_runs": sweeps if "page=1" in url else []}).encode()
         if "/jobs?" in url:
             i = int(url.split("/runs/")[1].split("/")[0]) - 5000
@@ -158,6 +166,15 @@ def test_reconcile_admit_filter_and_last_token_wins(fake, capsys):
     code, out = _run(fake, capsys)
     assert code == 0 and "listed=1" in out.split()
     assert "deferred_at_close=0" in out and "delivered=1" in out
+
+
+def test_last_tokens_keeps_completed_sweeps_without_the_status_filter(fake):
+    fake.logs = [_log((1, "sent")), _log((1, "deferred"), (2, "sent"))]
+    fake.sweep_status = {1: "in_progress"}
+    assert rec.last_tokens("otl-labs/ontheloop", "tok", T0) == {"1": "sent"}
+    listings = [p for p in fake.paths if "persona-telemetry-send.yml/runs" in p]
+    assert listings and all("status=" not in p and "branch=main" in p for p in listings)
+    assert not [p for p in fake.paths if "/runs/5001/" in p]
 
 
 def test_job_log_accepts_direct_200_body(fake, capsys):
