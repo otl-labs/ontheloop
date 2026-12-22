@@ -163,6 +163,18 @@ def invoke_problems(text: str) -> list[str]:
     return problems
 
 
+def api_access_log_problems(text: str) -> list[str]:
+    problems = []
+    read = [s for s in _allows(text) if s["sid"] == "ApiAccessLogCauseRead"]
+    if len(read) != 1 or read[0]["actions"] != ["logs:FilterLogEvents"]:
+        problems.append("the API access log read must be one logs:FilterLogEvents-only statement")
+    elif read[0]["resource_text"] != _ws('[group.arn, "${group.arn}:*"]'):
+        problems.append("the API access log Resource is not exactly the group ARN and its stream ARNs")
+    if not re.search(r"for group in aws_cloudwatch_log_group\.agent_ducklake_api_access\b", _strip_comments(text)):
+        problems.append("the API access log read is not built over aws_cloudwatch_log_group.agent_ducklake_api_access")
+    return problems
+
+
 def closed_grants_problems(text: str) -> list[str]:
     union = {a for s in _allows(text) for a in s["actions"]}
     return [f"unexpected Allow action {a}" for a in sorted(union - _DECLARED_ALLOW)] + [
@@ -276,6 +288,10 @@ def test_agent_session_invoke_is_api_only(world: dict) -> None:
     assert invoke_problems(world["user"]) == []
 
 
+def test_agent_session_reads_api_access_log_by_filter_only(world: dict) -> None:
+    assert api_access_log_problems(world["user"]) == []
+
+
 def test_agent_session_grants_are_closed(world: dict) -> None:
     assert closed_grants_problems(world["user"]) == []
 
@@ -326,6 +342,18 @@ _REDS: list[tuple[str, Callable[[dict], list[str]], Callable[[dict], dict], str]
         lambda w: closed_grants_problems(w["user"]),
         _swap("user", 'Action   = "ssm:GetParameter"', 'Action   = ["ssm:GetParameter", "ssm:PutParameter"]'),
         "unexpected Allow action ssm:PutParameter",
+    ),
+    (
+        "GetLogEvents on the API access log",
+        lambda w: api_access_log_problems(w["user"]),
+        _swap("user", 'Action   = "logs:FilterLogEvents"', 'Action   = ["logs:FilterLogEvents", "logs:GetLogEvents"]'),
+        "FilterLogEvents-only statement",
+    ),
+    (
+        "wildcard log group",
+        lambda w: api_access_log_problems(w["user"]),
+        _swap("user", 'Resource = [group.arn, "${group.arn}:*"]', 'Resource = ["arn:aws:logs:*:*:log-group:*"]'),
+        "not exactly the group ARN",
     ),
     (
         "iam verb beyond the four reads",

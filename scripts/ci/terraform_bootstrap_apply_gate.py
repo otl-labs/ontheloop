@@ -8,7 +8,10 @@ Stdlib only; the classifier is terraform_bootstrap_apply_classify.py, the screen
   preview   the read-only plan and the analyzer's results (--analyzer-json, required): a Markdown table, and reviewed,
             has_changes and verdict to GITHUB_OUTPUT. A plan holding a protected change ends CLOUDSHELL_REQUIRED: a push
             run exits 0 with a ::warning::, any other run exits 1. An analyzer REFUSED verdict exits 1 on every event
-            (ANALYZER_REFUSED, or CLOUDSHELL_REQUIRED when a protected row is also present). A reviewed digest is
+            (ANALYZER_REFUSED, or CLOUDSHELL_REQUIRED when a protected row is also present). With --apply-input and
+            --prove-input both given, a non-push run where neither is "true" is a check: no rows prints BOOTSTRAP_CHECK
+            converged and exits 0, any row lists its address as out_of_band or unapplied and exits 1; it never asks for
+            approval. A reviewed digest is
             sha256 hex and may hold a twelve-digit decimal run (not an account id): a later digit-run scanner of the
             apply log excludes it
   check     the apply-time plan against the reviewed set: exit 0 only when every change is CI-writable and matches a
@@ -39,6 +42,7 @@ def _load(name: str) -> Any:
     return module
 
 
+_core = _load("plan_names_core")
 _cls = _load("terraform_bootstrap_apply_classify")
 _screen = _load("terraform_bootstrap_apply_screen")
 Unreadable = _cls.Unreadable
@@ -124,11 +128,31 @@ def reviewed_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: r[k] for k in (*_CHECK_KEYS, "changed")} for r in rows]
 
 
-def preview(plan: Any, analyzer: Any, event_name: str = "") -> tuple[int, str, str]:
+def _is_check(event_name: str, apply_input: str | None, prove_input: str | None) -> bool:
+    if apply_input is None or prove_input is None or event_name == "push":
+        return False
+    return "true" not in (apply_input.strip().lower(), prove_input.strip().lower())
+
+
+def _check_tail(plan: Any, rows: list[dict[str, Any]]) -> tuple[int, str, str]:
+    if not rows:
+        return 0, "BOOTSTRAP_CHECK converged\n", "has_changes=false\nverdict=NO_CHANGES\n"
+    drift = set(_core.drift_addresses(plan, normalise=True))
+    labels = ["out_of_band" if r["address"] in drift else "unapplied" for r in rows]
+    out = "".join(f"- {r['address']} {label}\n" for r, label in zip(rows, labels))
+    k = labels.count("out_of_band")
+    out += f"::error::BOOTSTRAP_NOT_CONVERGED rows={len(rows)} out_of_band={k} unapplied={len(rows) - k}\n"
+    return 1, out, "has_changes=false\nverdict=NOT_CONVERGED\n"  # pragma: allowlist secret
+
+
+def preview(
+    plan: Any, analyzer: Any, event_name: str = "", apply_input: str | None = None, prove_input: str | None = None
+) -> tuple[int, str, str]:
     """(exit code, stdout, GITHUB_OUTPUT text)."""
     rows = _cls.build_rows(_cls.Plan(plan))
     results = analyzer_results(analyzer, rows)
     verdict = verdict_of(rows)
+    check_mode = _is_check(event_name, apply_input, prove_input)
     out = table(rows, "terraform/bootstrap CI apply preview (read-only plan; the reviewed set)", results)
     out += sweep_section(analyzer, rows)
     protected_count = sum(1 for r in rows if r["protected"])
@@ -137,6 +161,9 @@ def preview(plan: Any, analyzer: Any, event_name: str = "") -> tuple[int, str, s
         out += f"BOOTSTRAP_APPLY_PREVIEW verdict={verdict} rows={len(rows)}\n"
         out += "::error::ANALYZER_REFUSED an IAM document fails an Access Analyzer check; see the Analyzer column\n"
         return 1, out, f"has_changes=false\nverdict={verdict}\n"
+    if check_mode:
+        rc, tail, gh_out = _check_tail(plan, rows)
+        return rc, out + tail, gh_out
     out += f"BOOTSTRAP_APPLY_PREVIEW verdict={verdict} rows={len(rows)}\n"
     if verdict == "CLOUDSHELL_REQUIRED":
         out += f"::warning::CLOUDSHELL_REQUIRED {protected_count} protected rows; "
@@ -220,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--analyzer-json", required=True)
     p.add_argument("--github-output", required=True)
     p.add_argument("--event-name", default="")
+    p.add_argument("--apply-input", default=None)
+    p.add_argument("--prove-input", default=None)
     c = sub.add_parser("check")
     c.add_argument("--plan-json", required=True)
     c.add_argument("--reviewed", required=True, help="the reviewed set as JSON text")
@@ -245,7 +274,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if runs else 0
         plan = _read_json(args.plan_json)
         if args.cmd == "preview":
-            rc, out, gh_out = preview(plan, _read_json(args.analyzer_json), args.event_name)
+            rc, out, gh_out = preview(
+                plan, _read_json(args.analyzer_json), args.event_name, args.apply_input, args.prove_input
+            )
             sys.stdout.write(out)
             with open(args.github_output, "a", encoding="utf-8") as fh:
                 fh.write(gh_out)
