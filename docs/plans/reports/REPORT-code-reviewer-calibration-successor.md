@@ -20,7 +20,9 @@ each carrying one defect that passes CI and that only a reader can see.
 
 ## Results
 
-Not run yet: results are filled after the plan critique passes.
+pre_run_plan_commit: d4bb0f9f25041d0596ea76bdcae45611bf7d5e2c
+
+Not run yet.
 
 ## Outcome
 
