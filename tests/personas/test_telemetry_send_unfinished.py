@@ -130,3 +130,13 @@ def test_an_old_unfinished_run_is_not_baselined(api, writer, tmp_path, capsys):
     api.runs[0]["status"] = "completed"
     code, out, _ = sweep(tmp_path, capsys, cursor=False)
     assert code == 0 and "end run=605 attempt=1 outcome=baselined" in out.splitlines()
+
+
+def test_a_stalled_run_with_an_open_streak_and_an_open_upload_job_still_reds(api, writer, tmp_path, capsys):
+    api.add_run(606, hours_ago=7, status="waiting")
+    api.jobs[606] = _jobs(fallback="queued")
+    api.fail_first.append(["/runs/606/jobs?", False, 500, 2])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "transient") == 1
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and "stage=unlisted" in out
