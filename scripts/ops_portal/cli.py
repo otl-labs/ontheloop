@@ -33,6 +33,7 @@ import yaml
 from pydantic import ValidationError
 
 from scripts import contract_rules
+from scripts.ops_portal import rec_pause
 from scripts.ops_portal.closure_verdict import cli_close_basis
 from scripts.paths import contract
 from scripts.telemetry_capture.status_line import emit_status
@@ -178,6 +179,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bump occurrence_count/last_seen on an existing source=ci_rca rec's context_v2_json (CIRCA-03(b))",
     )
 
+    rec_pause.add_arguments(parser, action)
+
     # --find-open-ci-rca-rec fields
     fp_group = parser.add_argument_group("--find-open-ci-rca-rec fields")
     fp_group.add_argument("--fingerprint", help="sha256 hex fingerprint to match against open source=ci_rca recs")
@@ -303,6 +306,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    pause_exit = rec_pause.dispatch(args, update_rec)
+    if pause_exit is not None:
+        return pause_exit
 
     if args.file_rec:
         required = ["title", "target_file", "rec_context", "acceptance", "effort", "priority", "source"]

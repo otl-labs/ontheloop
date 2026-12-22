@@ -153,3 +153,27 @@ def test_cross_workspace_key_lists_tags_and_marks_makeshift() -> None:
     recs = yaml.safe_load((_ROOT / "docs" / "contracts" / "ops_recommendations.yaml").read_text(encoding="utf-8"))
     semantics = str(recs["fields"]["tags"]["semantics"])
     assert "recs_by_tag" in semantics and "no NAMED_READS verb" not in semantics
+
+
+def test_pauses_live_on_named_recs() -> None:
+    text = _flat(_DOC["coordinator_operations"]["pauses"])
+    for phrase in ("--pause-rec", "--raise-pause", "priority_blockers", "rec-5713", "never a category", "names rec ids"):
+        assert phrase in text, phrase
+    assert "Before each dispatch wave" in text
+
+
+def test_pause_tags_name_their_module() -> None:
+    fields = yaml.safe_load((_ROOT / "docs" / "contracts" / "ops_recommendations.yaml").read_text(encoding="utf-8"))["fields"]
+    tags = _flat(fields["tags"]["semantics"])
+    for phrase in ("paused", "pause-review-YYYY-MM-DD", "pause-raised", "scripts/ops_portal/rec_pause.py", "rec-5713"):
+        assert phrase in tags, phrase
+    assert "PAUSED line" in _flat(fields["context"]["governance_notes"])
+
+
+def test_orient_names_its_one_warehouse_read() -> None:
+    command = (_ROOT / ".claude" / "commands" / "orient.md").read_text(encoding="utf-8")
+    assert "-m scripts.roadmap.priority_blockers --paused" in command
+    assert "### Pause and blocker rendering (deliverable Section 5)" in command
+    skill = (_ROOT / ".claude" / "skills" / "orient" / "SKILL.md").read_text(encoding="utf-8")
+    constraint = next(line for line in skill.splitlines() if line.startswith("**Read-from-preflight-cache constraint"))
+    assert "the one exception is the Inputs pause and blocker read" in constraint
