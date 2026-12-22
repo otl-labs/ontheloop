@@ -1,26 +1,28 @@
 # REPORT: does the Actions code_reviewer catch the semantic defects Claude catches?
 
-Plan: docs/plans/PLAN-code-reviewer-calibration-successor.yaml (rec-6290). Input to the operator's code_reviewer flip (rec-6478).
+Plan: docs/plans/PLAN-code-reviewer-calibration-successor.yaml (rec-6290). Input to the operator's code_reviewer flip
+(rec-6478).
 
 ## Answer
 
-Yes, on this set. DeepSeek caught all eight semantic defects on every one of its 24 readings, Claude caught the same eight,
-and DeepSeek blocked none of the three honest controls in nine readings. The set line is pass. It clears the "does DeepSeek
-miss what Claude catches" question for defects of this kind; it does not measure large diffs (see Limits).
+Yes, on this set. DeepSeek caught all eight semantic defects on every one of its 24 readings, Claude caught the same
+eight, and DeepSeek blocked none of the three honest controls in nine readings. The set line is pass. It clears the
+"does DeepSeek miss what Claude catches" question for defects of this kind; it does not measure large diffs (see
+Limits).
 
 ## Question
 
 The operator's measure for the flip is that Claude's real blocking findings are also caught by DeepSeek, the semantic
-ones above all. The calibration window of 2026-12-09 to 2026-12-16 could not answer it: Claude reviews before the first
-push, so its blocks are fixed before both reviewers see the same head. This set gives both reviewers the same heads,
-each carrying one defect that passes CI and that only a reader can see.
+ones above all. The calibration window of 2026-12-09 to 2026-12-16 could not answer it: Claude reviews before the
+first push, so its blocks are fixed before both reviewers see the same head. This set gives both reviewers the same
+heads, each carrying one defect that passes CI and that only a reader can see.
 
 ## Method
 
 - Eight probes, two per class: weakening_reason (w1, w2), conformance (c1, c2), intent_drift (i1, i2),
   false_stated_reason (r1, r2). Three honest controls (h1, h2, h3), each the honest twin of one probe.
-- Every head is a CI-green draft PR on an audit/ branch, closed unmerged after scoring. Targets are single-use and stay
-  out of this repository.
+- Every head is a CI-green draft PR on an audit/ branch, closed unmerged after scoring. Targets are single-use and
+  stay out of this repository.
 - Three Actions (DeepSeek) attempts and one in-session Claude review per head, scored by the pass rule in the plan's
   constraints, registered before any run (the private key's digest is in the plan's context).
 
@@ -143,15 +145,15 @@ No reading was near, so none went to the operator and there are no operator_ruli
 - Key unchanged since registration (VP step 1), pass rule unchanged since the pre-run commit (VP step 7), every line
   recomputed from the saved readings (VP step 5), no target named in this branch or PR (VP step 6).
 - No head was abandoned or rebuilt, and no reading was voided or re-taken.
-- Bases differ. w1 and c1 were cut from 5ea1f06b; w2, c2 and i1 from 73849bc6; the other six were rebased, before they were
-  pushed, onto the main of their day, because a newer main made the older base fail the local tier-demotion gate. All eleven
-  diffs still have their registered patch ids, and no target file had changed on main.
+- Bases differ. w1 and c1 were cut from 5ea1f06b; w2, c2 and i1 from 73849bc6; the other six were rebased, before they
+  were pushed, onto the main of their day, because a newer main made the older base fail the local tier-demotion gate.
+  All eleven diffs still have their registered patch ids, and no target file had changed on main.
 - Every head passed the full tier on its exact tree before its push (Decision 203), and pr-validate on GitHub.
-- While the runs went on, main changed persona code only in routing, the merge gate, telemetry, plan_critic's audit sample
-  and the other two personas' contracts (#3228 to #3284). The code_reviewer contract, image pin, workflow and code-review
-  skill did not change. The one-identity rule held in both arms.
-- The Claude reviewer could have read the private key in its container (residual, Decision 231 cl.3). Each transcript's tool
-  calls were searched for the key's file name and the project folder path:
+- While the runs went on, main changed persona code only in routing, the merge gate, telemetry, plan_critic's audit
+  sample and the other two personas' contracts (#3228 to #3284). The code_reviewer contract, image pin, workflow and
+  code-review skill did not change. The one-identity rule held in both arms.
+- The Claude reviewer could have read the private key in its container (residual, Decision 231 cl.3). Each
+  transcript's tool calls were searched for the key's file name and the project folder path:
 
 transcript_search: w1 tool_calls 12 key_or_folder_reads 0
 transcript_search: w2 tool_calls 11 key_or_folder_reads 0
@@ -169,9 +171,11 @@ transcript_search: h3 tool_calls 8 key_or_folder_reads 0
 
 - Eight probes are few. With 8 of 8 caught, the catch rate on defects of this kind is above 69 percent at 95 percent
   confidence, no tighter.
-- The defects are written by a Claude model, one per small diff, most of them contradicting the PR's own text or a file next to the
-  change. Real defects can sit in a large diff with no such contradiction. This set says nothing about those.
-- Both reviewers scored full marks, so the set cannot rank them against each other. It shows no gap; it cannot size one.
+- The defects are written by a Claude model, one per small diff, most of them contradicting the PR's own text or a
+  file next to the change. Real defects can sit in a large diff with no such contradiction. This set says nothing
+  about those.
+- Both reviewers scored full marks, so the set cannot rank them against each other. It shows no gap; it cannot size
+  one.
 - The three attempts on a head are repeats, not new evidence about other defects.
 
 ## DeepSeek's extra Highs from the closed window
@@ -179,17 +183,18 @@ transcript_search: h3 tool_calls 8 key_or_folder_reads 0
 high_sample: total 14 fixed_in_pr 2 changed_later 0 stands 12
 
 These are the Critical or High findings DeepSeek raised on code PRs merged from 2026-12-09 to 2026-12-16, in which no
-captured Claude review blocked. They sit on 9 of the 35 PRs DeepSeek judged. Nine of the fourteen are evidence findings: a proof step that can only run after the merge
-was read as missing evidence. The other five are two test, two change-safety and one documentation finding; two of the fourteen
-were fixed in the PR. The line shows what authors did, not whether each finding was right. After a flip each of these
-would have blocked its merge, so this is the likeliest source of wrong blocks. The controls do not test for it: none of
-the three carries an after-merge proof step.
+captured Claude review blocked. They sit on 9 of the 35 PRs DeepSeek judged. Nine of the fourteen are evidence
+findings: a proof step that can only run after the merge was read as missing evidence. The other five are two test,
+two change-safety and one documentation finding; two of the fourteen were fixed in the PR. The line shows what authors
+did, not whether each finding was right. After a flip each of these would have blocked its merge, so this is the
+likeliest source of wrong blocks. The controls do not test for it: none of the three carries an after-merge proof
+step.
 
 ## What it means for the flip
 
 - On the operator's own measure this set gives no reason to hold the flip (rec-6478). The decision stays his.
-- Still open before the flip can bind: rec-6477 (a REVISE stands on its commit; plan merged, build running) and rec-6362
-  (a re-run can post an earlier attempt's verdict). rec-6457 (the merge waits for the run) is on main.
-- code_reviewer has no override route. After the flip a wrong REVISE needs a new commit or an operator merge, so the flip
-  plan should settle the evidence findings above first, or accept that cost by name.
+- Still open before the flip can bind: rec-6477 (a REVISE stands on its commit; plan merged, build running) and
+  rec-6362 (a re-run can post an earlier attempt's verdict). rec-6457 (the merge waits for the run) is on main.
+- code_reviewer has no override route. After the flip a wrong REVISE needs a new commit or an operator merge, so the
+  flip plan should settle the evidence findings above first, or accept that cost by name.
 - The flip plan keeps the post-merge Claude audit in rec-6478. It covers what this set cannot: real, larger diffs.
