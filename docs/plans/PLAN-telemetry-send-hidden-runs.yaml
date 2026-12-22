@@ -21,14 +21,14 @@ scope:
   - file: scripts/personas/telemetry_send.py
     action: Modify
     purpose: >-
-      The sweep's run listing (Sweep.list_runs today; rec-6129's build may move it to its own module, in which case this
-      plan's scope follows it before build) drops "status" from its query (created >= now - LISTING_HOURS, per_page, page only) and returns
-      every row; Sweep.one skips a row whose status is not "completed" right after the handled() check and before the
+      Sweep.list_runs's status argument (added by rec-6129, PLAN-telemetry-send-run-limit) defaults to None instead of
+      "completed", so scripts/personas/run_listing.py's list_window sends no status parameter and returns every row, as the
+      transcript ingest already asks it to; run_listing.py itself is not edited. Sweep.one skips a row whose status is not "completed" right after the handled() check and before the
       baseline and cap checks, with no line, no counter and no cursor write, so a later hourly sweep takes it once it
       completes and an unfinished run is never deferred, baselined or redded as expired_unseen. run_sweep gives
       unlisted() the ids of completed rows only, so a run with an open streak that is unfinished again (a re-run) still
-      reds as stage=unlisted on the next complete listing, exactly as today. LISTING_HOURS, PAGE_CAP, paging and every
-      token are unchanged; listing completeness still means the last page was short.
+      reds as stage=unlisted on the next complete listing, exactly as today. LISTING_HOURS, the slices, paging, the
+      completeness rule and every token are unchanged.
   - file: scripts/personas/telemetry_send_reconcile.py
     action: Modify
     purpose: >-
@@ -40,7 +40,8 @@ scope:
     purpose: >-
       FakeGitHub.add_run sets status "completed" by default (overridable) and accepts filter_hidden; the workflow
       listing serves every run when the query carries no status parameter, and with status=completed drops each run
-      whose status is not "completed" and each run added with filter_hidden=True. Existing callers are unchanged.
+      whose status is not "completed" and each run added with filter_hidden=True, before rec-6129's created range, 1,000
+      cap and paging apply. Existing callers are unchanged.
   - file: tests/personas/test_telemetry_send.py
     action: Modify
     purpose: >-
@@ -102,7 +103,7 @@ verification_plan:
     action: The suites that read the sweep and its listings pass unchanged.
     command: >-
       bin/venv-python -m pytest tests/personas/test_telemetry_send.py tests/personas/test_telemetry_send_streak.py
-      tests/personas/test_telemetry_send_unfinished.py
+      tests/personas/test_telemetry_send_unfinished.py tests/personas/test_run_listing.py
       tests/personas/test_telemetry_send_reconcile.py tests/personas/test_transcript_ingest.py
       tests/personas/test_transcript_ingest_account.py tests/personas/test_transcript_ingest_reconcile.py -q
     expected: exit 0, no failures
@@ -126,8 +127,8 @@ verification_plan:
       len(want), 'missing', sorted(missing)); raise SystemExit(0 if ok and want and not missing else 1)"
     expected: exit 0 and a line with listing_ok True, a non-zero outside count and no missing id
     fix_if: >-
-      empty GH_TOKEN or an HTTP error is BLOCKED (token or network), recorded, never a pass; listing_ok False is the
-      listing cap (rec-6129); a missing id means the sweep's listing still filters by status
+      empty GH_TOKEN or an HTTP error is BLOCKED (token or network), recorded, never a pass; listing_ok False is a
+      failed page read or a 12 h slice over 1,000 runs (rec-6129's rule); a missing id means the sweep's listing still filters by status
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -213,11 +214,11 @@ context:
   - "The hiding is not permanent: at 09:0xZ on 2026-12-22 the filter still hid those 12 runs (up to 7 days old), at about 09:20Z it hid none. A run that reappears after its 1-day artifact expired is lost or reds expired_unseen. GitHub documents none of this; cause inside GitHub unknown."
   - "PLAN-sweep-hidden-runs (#2958, built #2965) fixed the transcript sweep and the shared listed_runs and named this rec for the send sweep's listing and last_tokens; since then the send reconcile's outside count sees hidden runs and reads them unaccounted until this lands."
   - "Release Prep: rec-6033 is closed (#2869, #2936); no Release Prep PR or plan is in flight on telemetry_send.py (open PRs read 2026-12-22). Their open recs on the file: rec-6129 (listing cap), rec-6143, rec-6128, rec-6124, rec-6246, and rec-6144 on last_tokens' query; whichever builds second brings main in."
-  - "rec-6129 (High, now ours, planner thread F7w4h94L, 2026-12-22): the 72 h listing holds at most PAGE_CAP x PAGE_SIZE = 1000 rows; 880 completed on 2026-12-22 09:1xZ (342 and 365 runs on 12-20 and 12-21). Dropping the filter adds only unfinished runs (5 in_progress at 09:1xZ). BUILD ORDER: rec-6226 depends on rec-6129 (read back 2026-12-22); this build brings main in after rec-6129's build and re-measures SLOC (execution step 1)."
+  - "BUILD ORDER: rec-6226 depends on rec-6129 (read back 2026-12-22), whose plan is on main (PLAN-telemetry-send-run-limit, #3212 be23d46c) and whose build is not. It moves the paging to scripts/personas/run_listing.py list_window(fetch, runs_path, now, hours, status) and leaves Sweep.list_runs(hours=LISTING_HOURS, status='completed') calling it; the scope rows here are written against those names, confirmed at build (execution step 1). Its 12 h slices hold 1,000 runs each, so the few unfinished runs this adds (5 in_progress at 09:1xZ) cannot fill one."
   - "red_overlap at plan time (2026-12-22 09:2xZ): blocked only by slo_breached on rec-6261, rec-6423, rec-6424, rec-6432, rec-6465 and rec-6466, none sharing a file. Deferral: this plan neither touches nor repairs those reds; Benjamin allowed our builds that share no file with them to proceed (2026-12-22 09:10Z, cmsg_013uUnYHc1Muc8Nd9vFP7qXyAEBK8RGiAV6L68xuUJ8Dqk); the build re-runs red_overlap and waits only on a shared-file red."
   - "Unfinished runs (measured 2026-12-22): one persona-verdict run has stalled since 2026-12-10 (48584788679, status waiting on its post job, run job skipped, no results artifact); 5 others were in_progress, all under 15 min old. An artifact uploaded mid-run is listable before the run completes (prepared and wheels artifacts seen on in_progress runs)."
   - "Graduated shards kept, not edited: sweep-hidden-runs-units (names tests/personas/test_telemetry_send_reconcile.py; its node test_listed_runs_keeps_completed_rows_without_the_status_filter keeps its name and assertions, one node is added)."
-  - "Size: telemetry_send.py is 496 of 500 SLOC (NEAR_CAP, plan_obligations 2026-12-22); this change adds 2 (the skip; the unlisted() edit is in place), and unbuilt PLAN-persona-telemetry-aged-out (rec-5984) and PLAN-litellm-tool-call-observations (rec-6102) also edit it, so whichever builds later may cross. Relief is execution step 1, never a budget raise (Decision 128)."
+  - "Size: telemetry_send.py is 496 of 500 SLOC on main (2026-12-22) and about 477 after rec-6129's build (its estimate); this change adds 2 (the skip; the unlisted() edit is in place). Unbuilt PLAN-persona-telemetry-aged-out (rec-5984) and PLAN-litellm-tool-call-observations (rec-6102) also edit it. Relief is execution step 1, never a budget raise (Decision 128)."
   - "Decision 100 note: the native status=completed filter is dropped because it is measured to hide completed runs for days (first two context lines); a one-field client check on rows GitHub returns, as the shared listed_runs already does (#2965). Reversal: restore the native filter if GitHub stops hiding runs."
   - "Decision-scout r1 FLAGS_FOUND (fp v1:0ffdae14): CITE 128, 235, 250, 290, 298 (128 added); NOTE 298 cl.2 (the unfinished-run skip read as bounded only by the next tick: item_outcomes row reworded to name its account_late bound); NOTE 100 (native filter dropped: measured defect, note added). Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
   - "Decision-scout r2 FLAGS_FOUND (fp v1:2dace52f): CITE unchanged; WARN 299 cl.1 (an unfinished re-run with an open streak would have lost its unlisted red): fixed, unlisted() gets completed ids only, with a node, so no red is loosened; NOTE 298 cl.3 (no drain block): item_outcomes.drain added. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
@@ -235,11 +236,13 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - >-
-    Size relief, measured on main at build time: if telemetry_send.py with this change counts over 500 SLOC
+    Precondition, on main at build time: rec-6129's build is merged, scripts/personas/run_listing.py defines list_window with
+    a status argument and Sweep.list_runs passes its own status through; if not, stop and send the coordinator a
+    plan-defect report naming what differs. Size relief: if telemetry_send.py with this change counts over 500 SLOC
     (validate_sloc_limits), stop and send the coordinator a plan-defect report naming the count; never raise the budget.
-  - telemetry_send.py (or wherever rec-6129 put the sweep's run listing) -- listing without status; Sweep.one skips unfinished rows after handled().
+  - telemetry_send.py -- Sweep.list_runs defaults to status None; Sweep.one skips unfinished rows after handled().
   - telemetry_send_reconcile.py -- last_tokens without status, completed sweep runs kept client-side.
-  - tests and fakes -- the three new nodes (run each red against main first) and the fake's status filter model.
+  - tests and fakes -- the four new nodes (show each red limb test_obligations names first) and the fake's status filter model.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
 rollback: >-
