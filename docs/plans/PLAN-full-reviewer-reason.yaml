@@ -21,66 +21,96 @@ scope:
   - file: scripts/ci/review_verdict.py
     action: Modify
     purpose: >-
-      One shared extraction of the text after the REVISE token: ARNs and account ids redacted as today, control
-      characters dropped, line breaks kept, the runner's legacy "##[" command form broken up, bounded at 8,000
-      characters with a visible "[TRUNCATED: first N of M characters shown]" line. Redaction runs before the cut and
-      before the block is built. When no JSON result envelope parses, the text comes from raw CLI output, so that path
-      keeps today's 500-character bound with the same visible cut. --reason prints it whole on one
-      line (the log form, unchanged in shape). New --reason-block prints it as a fenced block wrapped at 72 columns
-      whose fence is longer than any backtick run in the text, so no model text renders as Markdown. classify(), the
-      one-argument form and its 0/2/1 exits are unchanged. Everything that makes a reason publishable (redaction, cap,
-      fence, wrapping) sits in reason_line(text) and reason_block(text), which take plain reason text; reading the
-      claude -p output is a separate step, so rec-6524 reuses them as they are. The module docstring describes the stdout-only wrapper
-      (rec-5498).
+      reason_line(text) and reason_block(text) take plain reason text and make it publishable: ARNs and account ids
+      redacted as today, control characters dropped, line breaks kept, the runner's legacy "##[" command form broken
+      up, bounded at 8,000 characters with a visible "[TRUNCATED: first N of M characters shown]" note. Redaction runs
+      before the cut. reason_line gives one line for the log. reason_block gives a Markdown block quote for the run
+      page: every line is quoted, so an unclosed fence or list ends with the quote; "<" before a letter, "/", "!" or
+      "?" gets a space after it, so raw HTML shows as text; the cut note sits below the quote. Reading claude -p output
+      is a separate step, so rec-6524 reuses both functions as they are; with no JSON result envelope the text is raw
+      CLI output, so that path keeps a 500-character bound. --reason prints the line, new --reason-block prints the
+      block. classify(), the one-argument form and its 0/2/1 exits are unchanged. The module docstring describes the
+      stdout-only wrapper (rec-5498).
     new_imports: []
   - file: .github/actions/subagent-plan-review/review.sh
     action: Modify
     purpose: >-
       REVISE branch only: the step summary carries the --reason-block output under the existing heading; if that call
-      fails or prints nothing it falls back to today's code-span line. The log line, outcome values, exit codes,
-      prompt, model, turn budget, transcript file names and the routed notice are unchanged.
+      fails or prints nothing it falls back to today's code-span line. The log line's shape, outcome values, exit
+      codes, prompt, model, turn budget, transcript file names and the routed notice are unchanged.
     new_imports: []
   - file: tests/test_review_verdict.py
     action: Modify
     purpose: >-
-      The 500-character node becomes the 8,000-character bound with its visible cut; new nodes for kept line breaks,
-      the wrapped block, the fence length, reason_block on plain text with no claude -p output, "##[", the 500-character bound without an envelope, redaction before the
-      cut, and the docstring (rec-5498); the module docstring is reworded.
+      New class TestPublishableReason: line breaks, bold and lists kept; the quote closes an open fence; raw HTML
+      ("<!--", "<details>") shown as text; "##[" broken up; the 8,000 bound and its note in both forms; the
+      500-character bound without an envelope; an ARN across the cut stays redacted; both functions called on plain
+      text; the empty reason. It replaces test_revise_reason_caps_at_500_with_ellipsis. New docstring node (rec-5498);
+      the module docstring and the noise test's comment reworded as history. The two lines uncovered today (a
+      non-string result, the repo-root path insert) are covered, as the full tier needs 100 percent of this file.
     new_imports: []
   - file: tests/test_subagent_review_overflow_and_reason.py
     action: Modify
     purpose: >-
-      The summary half of the redacted-reason node asserts the fenced block in place of the code span; new node for the
-      fallback when --reason-block fails. The one-log-line assertion is unchanged.
+      The summary half of the redacted-reason node asserts the quoted block in place of the code span; new node
+      test_revise_summary_falls_back_to_one_line_when_the_block_fails. The one-log-line assertion is unchanged.
     new_imports: []
   - file: tests/test_subagent_plan_review_route.py
     action: Modify
     purpose: >-
       Acceptance node test_full_revise_reason_reaches_the_run_page_and_log: the reviewer's real reply from run
-      51124023197 goes through review.sh and every word is in the summary block and on the log line. Two existing
-      nodes read the reason from the block.
+      51124023197 goes through review.sh; every line of it is in the summary's quote and every word on the log line.
+      Two existing nodes read the reason from the quote, backticks kept.
     new_imports: []
 bundled_recommendations: [rec-5229, rec-5498]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - A push REVISE shows the reviewer's whole reason, line breaks kept, in the apply-sandbox section of the run page, readable before the tf-gated-apply approval.
+  - A push REVISE shows the reviewer's whole reason as formatted text, line breaks and lists kept, in the apply-sandbox section of the run page, readable before the tf-gated-apply approval.
   - The same whole reason is on the single "[SUBAGENT-REVIEW] REVISE reason:" log line, with ARNs and account ids redacted in both places.
-  - A reason over 8,000 characters is cut with a line saying how much is shown; no cut is silent.
-  - No reviewer text can render as a link, image, heading or mention, or start a runner command.
+  - A reason over 8,000 characters (500 when no result envelope parses) is cut with a note saying how much is shown; no cut is silent.
+  - No reviewer text can hide part of the reason, change how the lines after it render, or start a runner command.
   - What the reviewer sees and decides, and every outcome and exit code, is unchanged.
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: rec-5229 acceptance - the real reply reaches the summary and the log whole.
     command: bin/venv-python -m pytest tests/test_subagent_plan_review_route.py::test_full_revise_reason_reaches_the_run_page_and_log -q
-    expected: exit 0; red before (cut at 500 characters)
+    expected: exit 0; red before (the node is absent, and the reply is cut at 500 characters)
     expected_literals: ["1 passed"]
-    fix_if: a word of the reply is missing from either place
+    fix_if: a line of the reply is missing from the summary or a word from the log line
     hermetic: true
     graduation: graduate
     graduation_check_id: full-revise-reason-on-run-page
   - step: 2
+    phase: pre-deploy
+    action: The publishing rules (bounds, redaction before the cut, containment, raw HTML), the fallback, and the rec-5498 docstring.
+    command: bin/venv-python -m pytest tests/test_review_verdict.py::TestPublishableReason tests/test_review_verdict.py::test_module_docstring_describes_stdout_only_wrapper tests/test_subagent_review_overflow_and_reason.py::test_revise_summary_falls_back_to_one_line_when_the_block_fails -q
+    expected: exit 0, every selected node passed, none failed; red before (the nodes are absent)
+    expected_literals: [" passed"]
+    fix_if: any node fails (fix the code, never the assertion)
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: revise-reason-publishing-rules
+  - step: 3
+    phase: pre-deploy
+    action: The three suites whole, with every line of review_verdict.py covered in process.
+    command: bin/venv-python -m pytest tests/test_review_verdict.py tests/test_subagent_review_overflow_and_reason.py tests/test_subagent_plan_review_route.py -q --cov=scripts.ci.review_verdict --cov-report=term-missing --cov-fail-under=100
+    expected: exit 0, no failures, review_verdict.py at 100 percent
+    fix_if: a node outside weakening_dispositions fails (fix the code), or a line is uncovered (add a test)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-file re-run of files this plan edits, already in the fast tier's affected set; the coverage gate is the full tier's own.
+  - step: 4
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR; adds no new guard.
+  - step: 5
     phase: pre-deploy
     action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
@@ -89,6 +119,35 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ci/review_verdict.py
+    behavior: reason text is redacted, bounded with a visible note, and contained in a block quote with raw HTML shown as text
+    verification_step: 2
+    test_selector: tests/test_review_verdict.py::TestPublishableReason
+    red_green_expectation: red before (class absent), green after
+  - source: .github/actions/subagent-plan-review/review.sh
+    behavior: the REVISE summary carries the whole formatted reason and the log line the whole reason
+    verification_step: 1
+    test_selector: tests/test_subagent_plan_review_route.py::test_full_revise_reason_reaches_the_run_page_and_log
+    red_green_expectation: red before (cut at 500 characters), green after
+  - source: .github/actions/subagent-plan-review/review.sh
+    behavior: a failing --reason-block call still leaves the one-line reason in the summary, with outcome and exit code unchanged
+    verification_step: 2
+    test_selector: tests/test_subagent_review_overflow_and_reason.py::test_revise_summary_falls_back_to_one_line_when_the_block_fails
+    red_green_expectation: red before (node absent), green after
+weakening_dispositions:
+  - candidate: "[test-removed] tests/test_review_verdict.py::test_revise_reason_caps_at_500_with_ellipsis"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/test_subagent_review_overflow_and_reason.py::test_revise_prints_one_redacted_reason_line_and_mirrors_it"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/test_subagent_plan_review_route.py::test_revise_routes_with_opt_in"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/test_subagent_plan_review_route.py::test_rec_5205_sid_removal_routes"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
 constraints:
   - No reviewer text moves into a job output, an env block or a pull request comment.
   - terraform-apply-sandbox.yml and reconcile.yml are not edited.
@@ -96,9 +155,10 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Decision-scout round 1 FLAGS_FOUND. CITE 55, 162, 238, 265, 290. NOTE 238 (the no-envelope fallback would publish up to 8,000 characters of raw CLI output) folded: that path keeps the 500 bound. Decisions triaged: 259 of 259. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 4/5."
-  - "Consult: /mnt/project-files/full-reviewer-reasons/advisor-brief/ADVICE.md (blind). Adopted except the log form (one line, not a second prefixed format) and the width (72, not 60-64)."
+  - "Operator choice 2026-12-22 19:20Z on the sign-off card (either answer was his go-ahead): formatted text over an inert plain block, knowing that links and images in the reviewer's text then work. Accepted residual; do not defuse links."
+  - "Consult: /mnt/project-files/full-reviewer-reasons/advisor-brief/ADVICE.md (blind). Its inert code block was the option not chosen; its placement, bound, redaction order and ##[ points are adopted, and the log stays one line."
   - "rec-5229 asked for the reason in the gated-apply job summary; that job runs no step until it is approved, so the text goes to the run page instead."
-  - "Prototype and the real reply: /mnt/project-files/full-reviewer-reasons/PROTOTYPE.diff, reviewer-reply-run-51124023197.txt."
+  - "Prototype of both non-test files (58 pass, the 4 weakening_dispositions nodes fail as planned) and the real reply: /mnt/project-files/full-reviewer-reasons/PROTOTYPE.diff, reviewer-reply-run-51124023197.txt."
   - "Graduated shard subagent-review-revise-routes-opt-in is kept unchanged; its node keeps every routing assertion."
   - "red_overlap 2026-12-22 18:31Z: verdict clear (rec-6509 track_a_in_slo, rec-6518 disjoint)."
   - "rec-6524 (moves this reviewer onto the shared persona setup, replacing review.sh's model call) depends on rec-5229 and reuses reason_line and reason_block; rec-5229 goes first (agreed with its planner 2026-12-22)."
@@ -112,5 +172,9 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Completed after sign-off.
+  - Apply PROTOTYPE.diff (context) with git apply; it holds the review_verdict.py and review.sh changes except the docstring. Read it against scope rows 1-2 and fix any difference in favour of the plan.
+  - Reword review_verdict.py's module docstring per rec-5498 - claude_p_retry.sh keeps stderr in <output_file>.stderr; the merged-stream shape is rec-2658 history; the tolerant parser stays.
+  - Update the three test files per scope rows 3-5. Embed the real reply (reviewer-reply-run-51124023197.txt) as a test constant; it holds no account id, ARN or hostname - re-check before committing.
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results.'
 rollback: Revert the PR; the reason is again cut at 500 characters in both places.
