@@ -93,7 +93,7 @@ def _file_leg(slug: str, root: Path, base: str, in_push: bool, shapes: list[re.P
     if not errors:
         errors = pmp.implementation_merge_errors(plan, proof, root, ref)
         base_proof = None if in_push else proof_file.load_at(root, base, slug)[0]
-        errors += pmp.row_errors(plan, proof, base_proof, root, "HEAD", shapes)
+        errors += pmp.row_errors(plan, proof, base_proof, root, ref, shapes)
     return [f"{where}: {e}" for e in errors]
 
 
