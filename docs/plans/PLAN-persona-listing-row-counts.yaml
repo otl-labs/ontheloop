@@ -15,7 +15,7 @@ phase: >-
   T4.32 (persona foundation: reading persona evidence for the flip comparison Decision 229 cl.4 calls for; closes no
   criterion). rec-6537 with rec-6518, the same defect at the 6 MB answer cap.
 closes_criteria: []
-cites: [dec:55, dec:79, dec:84, dec:88, dec:226, dec:236, dec:239, dec:272]
+cites: [dec:207, dec:226, dec:236, dec:239, dec:272, dec:282, dec:55, dec:79, dec:84, dec:88]
 amends: []
 introduces: []
 scope:
@@ -27,15 +27,16 @@ scope:
       PERSONA_RUNS_SQL returns coalesce(trows.n, 0) AS transcript_row_count in transcript_keys' place. New
       SESSION_TRANSCRIPT_KEYS_SQL over TRANSCRIPTS and the agent-facing EventRead session_transcript_keys (params
       session_id, binding session): one row per deduped transcript row of that session (session_id, producer, event_id,
-      parser_version, purpose, event_timestamp), in the order the key list had, using the same three order expressions. Both
-      descriptions updated. No new src module: it would change the content reader's manifest, which is in its
+      parser_version, purpose, event_timestamp, conflicted), in the order the key list had, using the same three order
+      expressions. conflicted is true when compose's conflicts CTE holds the row's grain key, so an agent that calls the
+      verb without listing first still sees a conflict (Decision 207). Both descriptions updated. No new src module: it would change the content reader's manifest, which is in its
       operator-gated protective set (Decision 272 cl.1).
   - file: src/common/event_usage_fields.py
     action: Modify
     purpose: PERSONA_RUN_FIELDS ends in transcript_row_count, not transcript_keys. New TRANSCRIPT_KEY_FIELDS for the new verb.
   - file: src/common/ducklake_reader_client.py
     action: Modify
-    purpose: VERB_FIELDS gains session_transcript_keys = TRANSCRIPT_KEY_FIELDS (no stamps; the listing row carries them).
+    purpose: VERB_FIELDS gains session_transcript_keys = TRANSCRIPT_KEY_FIELDS (conflicted per key; no session stamps).
   - file: scripts/telemetry_reads/persona_listing.py
     action: Modify
     purpose: >-
@@ -57,12 +58,14 @@ scope:
   - file: docs/contracts/ducklake_telemetry_reader.yaml
     action: Modify
     purpose: >-
-      The "Persona runs verb" invariant names transcript_row_count and session_transcript_keys (its columns, order, and that
-      no key carries content, content_uri or content_sha256). One terse amendment_log row (semantic_break true, since a
+      The "Persona runs verb" invariant names transcript_row_count and session_transcript_keys (its columns, order, conflicted
+      as the Decision 207 report, and that no key carries content, content_uri or content_sha256). One terse amendment_log row (semantic_break true, since a
       column leaves the verb), at most 160 characters.
   - file: docs/contracts/read-engine.yaml
     action: Modify
-    purpose: session_transcript_keys joins read_surface.named_verbs under telemetry_transcripts, with one amendment_log row.
+    purpose: >-
+      session_transcript_keys joins read_surface.named_verbs under telemetry_transcripts, with one amendment_log row; one compactable row
+      is compacted in the same change (Decision 282 cl.1; 7 full rows on main 2026-12-22, recount at build).
   - file: tests/common/test_ducklake_event_read_memory.py
     action: Modify
     purpose: >-
@@ -74,7 +77,8 @@ scope:
     purpose: >-
       The key assertions move to session_transcript_keys (own session only, no content column, session_transcript_masked's
       order, JSON-safe through the handler). New test_transcript_row_count_equals_the_sessions_keys: with a retired parser
-      generation and a repeated event, each run's count equals its session's key count.
+      generation and a repeated event, each run's count equals its session's key count;
+      with a conflicting pair, only that key reads conflicted.
       New test_listing_size_does_not_grow_with_transcript_rows.
   - file: tests/test_telemetry_content.py
     action: Modify
@@ -102,7 +106,13 @@ item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
     A read verb, its command line and its deploy gate: nothing takes items from a source and acts on each.
-infrastructure_dependencies: []
+infrastructure_dependencies:
+  - >-
+    Lambda gating (Decision 79): compute_affected_artifacts names three active artifacts. ducklake_telemetry_reader ships by
+    deploy-ducklake-lambdas.yml behind telemetry-smoke (steps 4 and 5). ducklake_telemetry_content_reader bundles the verbs
+    module but serves neither verb, and its protective set excludes the module (Decision 272 cl.1), so the merge asks the
+    operator nothing; its Decision 79 step is step 6, read on the next deploy he approves. data-pipeline bundles only the two
+    column lists and no handler reads them, so no data-pipeline deploy follows. No Terraform, IAM or route change.
 acceptance_criteria:
   - persona_runs_window over seven busy days fits the reader's 300 MB limit and stays far below the 6 MB answer cap.
   - A listing row carries transcript_row_count, equal to the number of keys session_transcript_keys returns for that session.
@@ -201,6 +211,30 @@ verification_plan:
     after_merge: true
     after_merge_reason: Needs the deployed telemetry reader (step 4).
     after_merge_due_days: 3
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader: its next deploy the operator approves (this build never dispatches one) ships a
+      commit containing the build. Waits on the operator; reported pending.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-persona-listing-row-counts.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge (wait, never dispatch), or the deploy failed (the content channel's own recovery)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
 test_obligations:
   - source: src/common/ducklake_event_read_verbs.py
     behavior: a busy persona week fits the reader's memory limit, and each count equals its session's keys
@@ -249,13 +283,13 @@ weakening_dispositions:
 constraints:
   - TELEMETRY_MEMORY_LIMIT, threads, the 6 MB answer cap and the seven-day window stay as they are.
   - No transcript content, content_uri or content_sha256 in either verb (Decision 236 cl.3); text is read only through the masked content reader (Decision 239).
-  - No content reader deploy. Its protective set does not hold the verbs module (Decision 272 cl.1) and its own verbs do not change.
+  - This build never dispatches a content reader deploy (Decision 272 cl.1); step 6 reads the next approved one.
   - No fallback for the old answer shape; between the merge and the deploy the CLI on main fails on transcript_row_count, and a checkout older than the merge fails on transcript_keys after it.
   - No large live read before step 5, and none before rec-6543's proof has passed.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Cause and approach: rec-6537's context; measurements in /mnt/project-files/persona-listing-oom-rec-6537/ (APPROACH.md, cnt.py, keys2.py)."
-  - "Measured on a local rebuild (159,000 transcript rows and 250 persona runs a day): today's listing answers 8.71 MB for one day and runs out of memory for two at 300 MB. The new listing answers 0.26 MB for one day and 1.80 MB for seven, and both fit in 100 MB. One session of 1,500 rows returns 0.31 MB of keys and fits in 40 MB, so the 6 MB cap is reached near 28,000 rows in one session."
+  - "Cause and approach: rec-6537's context; measurements in /mnt/project-files/persona-listing-oom-rec-6537/ (APPROACH.md, cnt.py, keys3.py)."
+  - "Measured on a local rebuild (159,000 transcript rows and 250 persona runs a day): today's listing answers 8.71 MB for one day and runs out of memory for two at 300 MB. The new listing answers 0.26 MB for one day and 1.80 MB for seven, and both fit in 100 MB. One session of 1,500 rows returns 0.34 MB of keys with the conflict flag and fits in 40 MB, so the 6 MB cap is reached near 26,000 rows in one session."
   - "Residual, accepted: the listing still grows with the number of runs (about 1 KB each), so the cap is reached near 5,800 runs in one read; the CLI then halves the window, as it does today."
   - "Order: build after rec-6543's proof, whose step 5 uses today's listing as the trigger. rec-6270's build (PLAN-persona-pr-filter, started 2026-12-22) moves the listing functions to scripts/telemetry_reads/persona_listing.py and lands first."
   - "rec-6272's proof steps run persona --search: run them before this build merges or after its deploy, never between."
@@ -264,8 +298,14 @@ context:
   - "selection_budget 2026-12-22: predicted breach (421-1633 s against 1110 s), all of it from src/common/ducklake_reader_client.py's importers. breadth_waived on measurement: PR 2941 edited the same source files and its pr-validate took 370 s. src/common/ducklake_reader_client.py is at 490 of 500 SLOC and gains 2 lines; if main passes 497 first, stop and tell the planner."
   - "red_overlap 2026-12-22 20:51Z: rec-6518 repaired here; blocked by rec-6543 (overlap through transitive tests). Deferral: PLAN-telemetry-reader-oom-recovery repairs rec-6543 and this build starts only after its proof."
   - "Related, not bundled: rec-6552 and rec-6514 (search output wording), rec-6210 (call caps), rec-6463 (the whole-session read, which litellm --read uses, answers 500)."
+  - "Closure: both recs close on the all-PASS proof, so step 6 holds them until the operator's next content deploy. rec-6518 blocks no one meanwhile: preflight reads it as likely resolved once the build edits its file."
+  - "Decision-scout r1: FLAGS_FOUND, three WARNs, all folded: 79 (step 6 and the Lambda disposition), 207 (the conflicted column), 282 (compaction in read-engine.yaml). CITE 55, 79, 84, 88, 207, 226, 236, 239, 272, 282. Decisions triaged: 260 of 260. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
   - "Operator: approach approved 2026-12-22 20:33Z ('write the plan'), covering this plan and rec-6543's."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:4b187bc6ee5aa452d9be4818dbe58ef4c534b89bc223fc582ea6262628075ded
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -279,6 +319,6 @@ execution_steps:
   - scripts/telemetry_reads/persona_listing.py, scripts/telemetry_content.py and the deploy gate.
   - The two contracts.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
-  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 4 and 5 and the proof PR.
+  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 4 and 5 and the proof PR, with step 6 UNPROVEN on rec-5333 until the operator's next content deploy.
   - 'Report: what was implemented, verification results'
 rollback: Revert the build commit; the next governed deploy restores the previous verb. No data or schema change.
