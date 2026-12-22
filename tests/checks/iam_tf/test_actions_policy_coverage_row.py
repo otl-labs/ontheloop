@@ -34,7 +34,7 @@ def _event_workflows() -> set[str]:
 def test_policy_row_records_the_hand_set_policy() -> None:
     row = _row()
     assert (row["state"], row["scope"], row["ref"]) == ("by_hand", "repository", "gates.agent_user.id")
-    assert "benjamin-blake" in row["reason"]
+    assert "allowed actors benjamin-blake and the ref'd agent account" in row["reason"]
     assert f"allowed event {EVENT}" in row["reason"]
     assert row["ui_path"] == "Repo Settings -> Actions -> Policies -> pull_request_target_exceptions"
     assert "startup_failure" in row["verify"]
