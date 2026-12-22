@@ -5,10 +5,10 @@ handoff_policy:
 slug: actions-policy-coverage-row
 intent: >-
   The repository Actions policy pull_request_target_exceptions, set by hand because integrations/github has no Actions
-  policy resource, gets its by_hand row in config/change_surface/github/settings_coverage.yaml (pending_move, owned by a
-  rec that imports it once the provider ships a resource), and a test fails when a workflow triggered by
-  pull_request_target is not named as one of the policy's targets, so a new trusted workflow cannot silently bring back
-  the startup_failure (rec-6052).
+  policy resource, gets its by_hand row in config/change_surface/github/settings_coverage.yaml, and a test fails when a
+  workflow triggered by pull_request_target is not named as one of the policy's targets, so a new trusted workflow
+  cannot silently bring back the startup_failure (rec-6052). Learning when the policy can move to Terraform is rec-6570
+  (Dependabot for terraform/github), not this plan.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-actions-policy-coverage-row.yaml
@@ -28,80 +28,118 @@ scope:
 - file: config/change_surface/github/settings_coverage.yaml
   action: Modify
   purpose: >-
-    One by_hand row, id actions_policy.pull_request_target_exceptions, scope repository, setting "Actions policy
-    pull_request_target_exceptions", reason_class pending_move, rec = the import rec filed at write time. reason names
-    why (GitHub blocks pull_request_target in public repositories without an Actions policy since 2026-12-02; the
-    provider has no resource, upstream integrations/terraform-provider-github issue 3683), and the live values:
-    enforcement Active, target workflow paths .github/workflows/terraform-plan-trusted.yml and
-    .github/workflows/terraform-github-plan.yml, allowed actors benjamin-blake and the agent account, allowed event
-    pull_request_target. ref gates.agent_user.id (the policy admits actors by numeric id, so the agent account's id is
-    written once, in that registry row, Decision 301). ui_path Repo Settings -> Actions -> Policies -> pull_request_target_exceptions. verify: the
-    latest pull_request_target run of each target workflow concludes success, not startup_failure.
+    One row after agent_invitation: id actions_policy.pull_request_target_exceptions, scope repository, setting "Actions
+    policy pull_request_target_exceptions", state by_hand, reason_class provider_gap (as fork_pr_approval; no rec key,
+    since rec-6570 owns the signal that the provider has caught up), ref gates.agent_user.id. reason says why it is set
+    by hand (GitHub blocks pull_request_target in public repositories unless an Actions policy allows it; the provider
+    has no Actions policy resource, upstream issue 3683) and the live values: Active; targets
+    .github/workflows/terraform-plan-trusted.yml and .github/workflows/terraform-github-plan.yml; "allowed event
+    pull_request_target"; allowed actors benjamin-blake and the ref'd agent account; and that a new pull_request_target
+    workflow is added to the targets both in the row and in Settings. ui_path "Repo Settings -> Actions -> Policies ->
+    pull_request_target_exceptions". verify: read the targets and actors on the page; the newest pull_request_target run
+    of each target workflow does not end in startup_failure.
 - file: tests/checks/iam_tf/test_actions_policy_coverage_row.py
   action: Create
   purpose: >-
-    Two tests on the live tree. (1) The row exists with state by_hand, reason_class pending_move, a rec id, and a reason
-    naming benjamin-blake and the pull_request_target event, and ref gates.agent_user.id. (2) Every .github/workflows/*.yml whose parsed trigger
-    map (PyYAML reads the key on as True) has a pull_request_target key is named by path in the row's reason, and every
-    path the reason names exists and has that trigger.
-bundled_recommendations: []
+    Two nodes on the live tree. test_policy_row_records_the_hand_set_policy: exactly one row has the id, with state
+    by_hand, scope repository, ref gates.agent_user.id, a reason naming benjamin-blake and the allowed event, the exact
+    ui_path, and a verify naming startup_failure. test_every_pull_request_target_workflow_is_a_policy_target: the
+    workflow paths the reason names equal the set of .github/workflows/*.y*ml files triggered by pull_request_target
+    (both directions), and validate_trusted_plan_environment.TRUSTED_WORKFLOWS is inside that set. It loads and reads
+    triggers with that module's own _load and _triggers, never a second parser, and spells the directory as ".github" /
+    "workflows" so the fast tier selects it when a workflow file is added or removed (affected_channels
+    GLOB_SCANNED_DIRS).
+bundled_recommendations:
+- rec-6052
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-- settings_coverage.yaml has the by_hand pending_move row for pull_request_target_exceptions naming its rec, both target
-  workflow paths, the allowed actors (operator login, agent account by ref gates.agent_user.id) and the allowed event, and validate_github_settings_coverage reports no finding.
-- A workflow with a pull_request_target trigger that the row does not name fails
-  tests/checks/iam_tf/test_actions_policy_coverage_row.py.
+- settings_coverage.yaml has one by_hand row for pull_request_target_exceptions naming both target workflow paths, the
+  allowed actors (operator login; agent account by ref gates.agent_user.id), the allowed event, its Settings page and its
+  check, and validate_github_settings_coverage reports no finding.
+- A workflow triggered by pull_request_target that the row does not name, or a named path without that trigger, fails
+  test_every_pull_request_target_workflow_is_a_policy_target.
 verification_plan:
 - step: 1
   phase: pre-deploy
-  action: Run the new tests on the live tree (red before the row exists, green after).
-  command: bin/venv-python -m pytest tests/checks/iam_tf/test_actions_policy_coverage_row.py -q
-  expected: Both tests pass.
-  fix_if: A test fails; fix the row or the workflow parse, never the assertion.
-  hermetic: true
+  action: The policy's recorded targets equal the workflows triggered by pull_request_target on the live tree.
+  command: bin/venv-python -m pytest "tests/checks/iam_tf/test_actions_policy_coverage_row.py::test_every_pull_request_target_workflow_is_a_policy_target" -q
+  expected: exit 0; red before (neither the node nor the row exists)
   expected_literals:
-  - "2 passed"
+  - 1 passed
+  fix_if: the two sets differ; correct the row (and tell the operator if Settings differs), never the assertion
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: graduate
+  graduation_check_id: actions-policy-names-trusted-workflows
 - step: 2
   phase: pre-deploy
-  action: The coverage check stays green and the lookup finds the row by the policy name.
+  action: The row carries the policy's live values, the coverage check has no finding and the lookup prints the row.
   command: >-
-    bin/venv-python -m pytest "tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_every_terraform_github_type_and_ignored_attribute_is_listed" -q
+    bin/venv-python -m pytest "tests/checks/iam_tf/test_actions_policy_coverage_row.py::test_policy_row_records_the_hand_set_policy" "tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_every_terraform_github_type_and_ignored_attribute_is_listed" -q
+    && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage
     && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --lookup pull_request_target_exceptions
-  expected: The node passes and the lookup prints the row's ui_path.
-  fix_if: The node fails or the lookup prints no row.
-  hermetic: true
+  expected: exit 0; both nodes pass and the lookup prints the row with its ui_path
   expected_literals:
-  - "1 passed"
-  - "Repo Settings -> Actions -> Policies -> pull_request_target_exceptions"
+  - 2 passed
+  - "ui_path: Repo Settings -> Actions -> Policies -> pull_request_target_exceptions"
+  fix_if: a node or the check names a finding, or the lookup prints no row; fix the row
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: Moment claim. The row's state and values change when the policy moves to Terraform; both nodes run in pr-validate meanwhile.
 - step: 3
   phase: pre-deploy
   action: >-
-    The row's verify holds against live GitHub: after the operator's 2026-12-22 hand edit, the latest
-    pull_request_target run of terraform-plan-trusted.yml concluded success.
+    The recorded values match live GitHub as far as a session can see (it cannot read the policy itself): the newest
+    completed pull_request_target run of each target workflow was admitted, so none ended in startup_failure.
   command: >-
-    gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-plan-trusted.yml/runs?event=pull_request_target&per_page=1'
-    --jq '.workflow_runs[0].conclusion'
-  expected: success
-  fix_if: startup_failure means the live policy does not admit the run's actor; stop and report to the operator.
+    for w in terraform-plan-trusted terraform-github-plan; do
+    c=$(gh api "repos/otl-labs/ontheloop/actions/workflows/$w.yml/runs?event=pull_request_target&per_page=20" --jq '[.workflow_runs[] | select(.status == "completed")][0] | "\(.actor.login) \(.conclusion)"') || exit 1;
+    echo "$w $c"; case "$c" in "null null"|*startup_failure) exit 1;; esac; done
+  expected: exit 0; one line per workflow with the actor and a conclusion other than startup_failure
+  fix_if: >-
+    startup_failure means the live policy does not admit that actor or workflow; stop and report it to the operator,
+    never edit the row to match a guess
   hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
 test_obligations:
 - source: config/change_surface/github/settings_coverage.yaml
-  behavior: every pull_request_target workflow is a recorded target of the hand-set Actions policy
+  behavior: every workflow triggered by pull_request_target is a recorded target of the hand-set Actions policy
   verification_step: 1
-  test_selector: tests/checks/iam_tf/test_actions_policy_coverage_row.py
+  test_selector: tests/checks/iam_tf/test_actions_policy_coverage_row.py::test_every_pull_request_target_workflow_is_a_policy_target
   red_green_expectation: red before (no row), green after
 constraints:
-- terraform/github is unchanged; no generic REST provider or local-exec workaround (provider has no resource).
-- terraform/github/CLAUDE.md is gated wording and stays unchanged; the coverage row is the record (rec-6427).
+- terraform/github is unchanged; no generic REST provider or local-exec workaround (operator agreed 2026-12-22).
+- terraform/github/CLAUDE.md is gated wording and stays unchanged; the coverage list is the record (rec-6427).
+- The session never edits the live policy; a difference between the row and Settings goes to the operator (Decision 283).
 - No rescue agents or workaround loops (Decision 55).
 context:
-- "Terraform route checked 2026-12-22: REST API /repos/{owner}/{repo}/actions/policies exists (GA 2026-09-17); provider latest v6.13.0 (2026-07-08) has no resource; upstream issue 3683 open."
-- Session proxy refuses repos/{owner}/{repo}/actions/policies (403), so the live policy is read in the UI or proven by run conclusions.
-- rec-6461 (startup failure under otl-labs-agent) is fixed by the operator's hand edit, not by this plan.
+- "Terraform route checked 2026-12-22: GitHub has REST endpoints /repos/{owner}/{repo}/actions/policies (GA 2026-09-17); integrations/github's latest release v6.13.0 (2026-07-08) has no resource; upstream issue 3683 is open."
+- "Live values: the operator created the policy 2026-12-05 (rec-6037) and added the agent account 2026-12-22 (rec-6461); terraform-plan-trusted.yml run 51080156917 by otl-labs-agent concluded success, terraform-github-plan.yml run 51109163998 was admitted (its own screen refused that PR)."
+- The session proxy refuses the actions/policies path (403), so step 3 reads run conclusions; the page itself is the operator's.
+- "Residual: an existing workflow edited in place to add the trigger is not selected by the directory channel. A token-minting one is stopped before merge by validate_trusted_plan_environment leg (b); any other is caught by the full tier after merge."
+- "Prototype proven on main d41ec998 (2 passed; both red without the row; red with an extra pull_request_target workflow): /mnt/project-files/actions-policy-coverage-row/."
+- "red_overlap 2026-12-22: clear (rec-6518, rec-6543 disjoint, no shared files)."
 - "Decision-scout r1 FLAGS_FOUND, CITE 238 283 307. Decisions triaged: 258 of 258. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 3/5."
-- "NOTE 238 (premises-change reversal): not fired. GitHub added an admission policy in front of pull_request_target; run semantics (base-ref workflow, environment claim, job_workflow_ref) are unchanged, so cl.2/cl.3 stand."
+- "NOTE 238 (premises-change reversal): not fired. GitHub put an admission policy in front of pull_request_target; the event's run semantics (base-ref workflow, environment claim, job_workflow_ref) are unchanged, so cl.2 and cl.3 stand. Told the operator 2026-12-22."
 - "SPIRIT 301: folded; the row refs gates.agent_user.id instead of restating the agent login."
+- "Operator: 'write the plan' 2026-12-22 21:28 UTC, after choosing Dependabot (rec-6570) as the signal that the policy can move to Terraform."
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0496af6c5c0dd20d16ded4369a44d4c55c797bb35d5acb59b88b91c61182076d"}
 pre_implementation_checklist:
@@ -111,7 +149,7 @@ pre_implementation_checklist:
 - All files in scope located and readable
 - Acceptance criteria understood and verifiable
 execution_steps:
-- Create tests/checks/iam_tf/test_actions_policy_coverage_row.py; run it and see it fail (no row).
-- Add the by_hand row to config/change_surface/github/settings_coverage.yaml.
+- Create tests/checks/iam_tf/test_actions_policy_coverage_row.py; run it and see both nodes fail (no row).
+- Add the by_hand row to config/change_surface/github/settings_coverage.yaml; both nodes pass.
 - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
 - 'Report: what was implemented, verification results'
