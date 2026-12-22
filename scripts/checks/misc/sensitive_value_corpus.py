@@ -37,7 +37,10 @@ def _secret(kind: str) -> str:
         "unique_role": ("AR" + "OA", "ABCDEFGHIJKLMNOPQ"),
         "unique_user": ("AI" + "DA", "RSTUVWXYZ23456789"),
         "unique_user2": ("AN" + "PA", "ZYXWVUTSRQPONMLKJ"),
-        "key_body": ("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" + "AgEAAoIBAQC7", "VJTUt9Us8cKjMzEfYyjiWA4R4ExampleOnly0000"),  # pragma: allowlist secret
+        "key_body": (
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" + "AgEAAoIBAQC7",  # pragma: allowlist secret
+            "VJTUt9Us8cKjMzEfYyjiWA4R4ExampleOnly0000",  # pragma: allowlist secret
+        ),
         "jwt": ("ey" + "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJleGFtcGxlIn0.c2lnbmF0dXJlLTEyMzQ1Njc4"),
         "provider_key": ("sk-" + "proj-", _FILLER[:30]),
         "provider_key_plain": ("sk-", _FILLER),
