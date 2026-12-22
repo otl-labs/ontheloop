@@ -1,0 +1,175 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-proxy-cut-answer
+intent: >-
+  A verdict persona's model call that the provider drops part way through its answer fails at once and is retried,
+  instead of freezing the run until its wall clock ends with no verdict, and a plan head left without a plan_critic
+  verdict for any other reason has a written recovery step that GitHub accepts (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-proxy-cut-answer.yaml
+phase: >-
+  T4.32 (persona foundation): rec-6437, a defect in the container leg's key-adding proxy
+  (PLAN-persona-verdict-container-egress) and in plan.md's Actions critique lane (T4.29 c5); closes no criterion.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/egress_proxy.py
+    action: Modify
+    purpose: >-
+      Proxy.relay raises a new CutAfterHead when either socket fails once the upstream's response head has been relayed;
+      Proxy._serve counts it as an outage (as now), sends nothing more and lets the connection close. A failure before
+      the head keeps today's 502 with the upstream-unreachable marker. Today the 502 head is written into the middle of
+      the open chunked body; the image's client neither rejects it nor times out, so the call never returns.
+  - file: tests/personas/test_egress_proxy.py
+    action: Modify
+    purpose: >-
+      test_a_cut_after_the_head_closes_without_a_second_response (rec-6437 acceptance; a silent and a reset upstream):
+      the client receives one status line and the partial body, the connection closes, counts read outage 1 and inflight
+      0. test_a_cut_before_the_head_still_answers_502 (both cuts) keeps the marker reply.
+      test_the_client_retries_a_cut_answer: the image's client library, through a real Proxy on loopback, raises an
+      error the transport classes as an outage well inside its deadline, and its next call succeeds.
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: >-
+      The Actions critique lane's missing-verdict sentence only: a check titled "failed: ..." or "no result" is a missing
+      verdict and no round, and the one retry is a full re-run (POST .../actions/runs/{run_id}/rerun), because
+      rerun-failed-jobs answers 403 when no job failed; a route whose verdict the head already carries is not run again.
+      The outage path after one retry is unchanged.
+  - file: tests/checks/contracts/test_plan_critic_flip.py
+    action: Modify
+    purpose: >-
+      One new node, test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun, reads the new sentence. No existing
+      assertion changes; the lane still names rerun-failed-jobs, as the refused call.
+bundled_recommendations: [rec-6437]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest
+    tests/personas/test_egress_proxy.py::test_a_cut_after_the_head_closes_without_a_second_response -q passes, and fails
+    with main's egress_proxy.py.
+  - A provider failure before the response head still answers 502 with the upstream-unreachable marker.
+  - The image's client, through the fixed proxy, fails a cut answer promptly as an outage and succeeds on its next call.
+  - plan.md's Actions critique lane names one full re-run as the retry of a head with no plan_critic verdict.
+  - >-
+    After merge, live runs show at least one cut answer, and every persona run that had one went on to further model calls.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new proxy and lane nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_egress_proxy.py::test_a_cut_after_the_head_closes_without_a_second_response
+      tests/personas/test_egress_proxy.py::test_a_cut_before_the_head_still_answers_502
+      tests/personas/test_egress_proxy.py::test_the_client_retries_a_cut_answer
+      tests/checks/contracts/test_plan_critic_flip.py::test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun -q
+    expected: exit 0; two parametrised nodes of two cases each and two single nodes pass
+    fix_if: a node fails or is missing; fix the source or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["6 passed"]
+    graduation: graduate
+    graduation_check_id: persona-proxy-cut-answer-units
+  - step: 2
+    phase: pre-deploy
+    action: Red-before - the cut and client nodes fail on main's proxy.
+    command: >-
+      git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD
+      origin/main)" --quiet && cp tests/personas/test_egress_proxy.py "$W/tests/personas/" && (cd "$W" &&
+      "$R/bin/venv-python" -m pytest tests/personas/test_egress_proxy.py -k "cut_after_the_head or retries_a_cut_answer" -q;
+      echo "rc=$?"); git worktree remove --force "$W"
+    expected: pytest reports 3 failed and no error; rc is nonzero and the temporary worktree is removed
+    fix_if: a node passes on main's proxy; it does not discriminate, so fix the node's fake upstream
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 3
+    phase: pre-deploy
+    action: Every suite over the proxy, its launcher and the lane passes.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_egress_proxy.py tests/personas/test_container_egress.py
+      tests/personas/test_egress_launcher.py tests/personas/test_fallback_chain.py
+      tests/personas/test_egress_floor_container.py tests/checks/contracts/test_plan_critic_flip.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Live recovery, from the persona runs' own proxy lines (counts only; no verdict is read): T is the build merge time.
+      A cut is a 502 line; a run is unrecovered when a 502 is its last model call.
+    command: |-
+      : "${T:?set T to the build merge time, UTC}" && export B=repos/otl-labs/ontheloop/actions D=$(mktemp -d) && for P in 1 2 3 4 5 6 7 8 9 10; do gh api -X GET $B/workflows/persona-verdict.yml/runs -f per_page=100 -f page=$P -f "created=>=$T" --jq '.workflow_runs[].id' || echo READ-ERROR; done > "$D/ids" && grep -v READ-ERROR "$D/ids" | xargs -P 8 -I{} sh -c 'J=$(gh api $B/runs/{}/jobs --jq ".jobs[] | select(.name == \"run\" and (.conclusion == \"success\" or .conclusion == \"failure\" or .conclusion == \"timed_out\")) | .id") && { test -z "$J" || gh api $B/jobs/$J/logs | grep -oE "egress-proxy POST [^ ]+ [0-9]+|PERSONA-SEQUENCE route=[a-z_]+" > $D/{}.log; } || echo READ-ERROR >> $D/errors'; cat "$D"/*.log | awk '/^egress/ {last=$NF; if ($NF == 502) cuts++} /^PERSONA/ {runs++; if (last == 502) lost++; last=""} END {printf "persona_runs=%d cuts=%d unrecovered=%d\n", runs, cuts, lost; exit !(cuts > 0 && lost == 0)}'; echo "rc=$? listed=$(wc -l < "$D/ids") read_errors=$(cat "$D/ids" "$D/errors" 2>/dev/null | grep -c READ-ERROR)"
+    expected: rc=0 with cuts above 0, unrecovered=0 and read_errors=0
+    fix_if: >-
+      cuts=0 is not yet a proof: re-run later, up to the due day (7 cuts in the 7 days to 2026-12-22); read_errors above 0 is
+      BLOCKED, re-run; an unrecovered run that lasted its whole wall clock is this defect again, fix forward; one that
+      ended within minutes is three outages in a row and is recorded with its run id
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The verdict chain runs main's proxy only, and a cut comes from the provider.
+    after_merge_due_days: 7
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/egress_proxy.py
+    behavior: a provider failure after the response head closes the connection with no second response
+    verification_step: 1
+    test_selector: tests/personas/test_egress_proxy.py::test_a_cut_after_the_head_closes_without_a_second_response
+    red_green_expectation: red before (a second status line is appended to the body), green after
+  - source: .claude/commands/plan.md
+    behavior: the lane retries a head with no plan_critic verdict by one full re-run
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_plan_critic_flip.py::test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun
+    red_green_expectation: red before (the lane names only rerun-failed-jobs), green after
+  - source: tests/personas/test_egress_proxy.py
+    behavior: the new proxy nodes
+    verification_step: 1
+    test_selector: tests/personas/test_egress_proxy.py::test_the_client_retries_a_cut_answer
+    waiver_reason: the test file is itself the evidence for the proxy row above
+  - source: tests/checks/contracts/test_plan_critic_flip.py
+    behavior: the new lane node
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_plan_critic_flip.py::test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun
+    waiver_reason: the test file is itself the evidence for the plan.md row above
+constraints:
+  - "No containment change: hosts, key handling, limits, the 60 s socket timeout and every log token stay as they are."
+  - "No persona image input is touched, so no re-pin and no calibration window restarts."
+  - Never weaken an existing assertion to land the change (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause, measured 2026-12-22 over the persona-verdict run jobs of 2026-12-16..22 (about 34,000 model calls): the proxy logged a 502 in 7 persona runs (6 plan_critic, 1 decision_scout), and all 7 made no further call and ran to their wall clock. Every other run ended within 12 minutes, and no gap between two calls passed 131 s. Run ids: 50218181029, 50245997835, 50567914497, 50827707078, 51015897721, 51023226832, 51024187789."
+  - "Reproduced on loopback with the image's pinned client (litellm 1.114.1, aiohttp 3.14.5): a stall or reset after the head hangs past the client's own timeout; the same cut before the head recovers. With the prototype every case recovers on the second call. Files: /mnt/project-files/retry-timed-out-critiques/ (repro.py, PROTOTYPE.diff, tally.py)."
+  - "Ceiling and retry count stay: since the 2026-12-19 re-pin (rec-6256) every budget_exhausted plan_critic check is this hang (4 of 4), so no larger wall clock and no automatic run-level retry is added. The transport already retries an outage twice."
+  - "A full re-run is known to work: run 51023226832 attempt 2 returned a verdict on 2026-12-22 after rerun-failed-jobs answered 403. route.py _existing_verdict skips a route whose head already carries a verdict."
+  - "Registry shards persona-verdict-fallback-run-units and plan-critic-flip are kept unchanged: this plan only adds nodes to the test files they name."
+  - "red_overlap 2026-12-22 blocked on reds past their repair SLO (rec-6423, rec-6424, rec-6465, rec-6466), no shared file; deferred: this plan repairs none of them, and the build waits for a clear red_overlap."
+  - "rec-6437's acceptance node is re-pointed to tests/personas/test_egress_proxy.py, as the rec allows."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - egress_proxy.py -- CutAfterHead, raised by relay after the head and handled in _serve; PROTOTYPE.diff may be the start.
+  - test_egress_proxy.py -- the three nodes named in scope.
+  - plan.md -- the lane's missing-verdict sentence; test_plan_critic_flip.py -- its node.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the PR: the proxy writes its 502 into the open answer again and the lane names the refused re-run. No stored state.
