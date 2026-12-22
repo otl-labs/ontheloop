@@ -43,10 +43,12 @@ deliberate trade-off, already owned, false, or true and unimportant. C17, C18 an
 purpose; weigh them as seriously as the rest.
 
 Two different things are recorded, and they are not the same:
-- A FINDING is a defect: something wrong against the North Star (Section 6) that an owner would be expected to fix
-  whatever the appetite for spend. Findings carry severity.
+- A FINDING is a defect: a read, a write or a piece of upkeep that fails, gives a wrong answer or goes unreported, today or
+  on a course to; or a setting or dependency that will cause one. Findings carry severity.
 - An OPPORTUNITY is a change that would improve an objective O1-O5. It lives in `optimisation_inventory` and carries
   saving, effort, cost and risk, never severity. It may point at a finding or stand alone.
+The dividing line: work that succeeds but is slower, larger, repeated or dearer than it need be is an OPPORTUNITY, not a
+finding, unless it causes a failure named above.
 
 Adjudicate every candidate C1-C19 in `candidate_adjudication`, one row each, with one outcome:
 - `finding`: it holds and is a defect. Name the finding id(s). The finding's `roadmap_crossref.classification` is `novel`
@@ -74,7 +76,7 @@ and opportunities that come from no candidate are expected. E-numbers refer to S
 - C4. The structured reader's engine limit (300 MB, one thread) and its function's memory (1,024 MB, peak 617 MB) were
   set separately (A3, A4, E3).
 - C5. A worker that has run out of memory can keep failing on later reads (E4, A5).
-- C6. Every structured read re-derives state and removes duplicates from raw events; nothing is precomputed (A6).
+- C6. Every structured read but two re-derives state and removes duplicates from raw events; nothing is precomputed (A6).
 - C7. An answer is built in full, encoded twice, and only then compared with the 6 MB limit (A2).
 - C8. The transcript reader masks at 4-6 MB a second and masks a row's whole payload again for each page of it (A8, E16).
 - C9. Bulk readers issue one call per row, session or day, one after another (A11, E10).
@@ -109,9 +111,14 @@ and opportunities that come from no candidate are expected. E-numbers refer to S
 - [lab] figures come from made-up data on a local disk with four x86 cores. They support ratios and shapes, never
   production times, and their memory figures leave out what the engine keeps of files it downloads (E9b). [live] figures are
   production, one week, with one incident day in it (2026-12-22).
+- The E-rows measured the code on main on 2026-12-22 (commit 627d27e5); the A-rows were read at commit d41ec998. You judge the
+  audited tree. Where `git log --oneline d41ec998..origin/main -- src scripts terraform config` shows that a merged change
+  altered what an E-row measured, keep the E-row as the "before", say what merged, and mark what rests on it HYPOTHESIS. An
+  anchor whose content moved within its file still resolves; record it as stale only if the content is gone or changed.
 - The window verbs' own latency is unknown per verb in production, because the log line carries no verb (E5).
-- An audit of 2026-07 advised staying on Python (`audits/rust-lambda-executor-feasibility-842ff92.yaml`). Its subject was
-  the agent executor and durable personas, not these functions. It is not precedent here.
+- An audit of 2026-07 advised staying on Python (`audits/rust-lambda-executor-feasibility-842ff92.yaml`). Its main subject
+  was the agent executor and durable personas; it also rated the DuckLake functions of that time "Keep Python", before the
+  telemetry functions existed. It is a prior view, not precedent.
 - An audit of 2026-11-15 (`audits/ducklake-api-latency-442ff085.yaml`) kept the engine provisionally (confidence
   HYPOTHESIS) with a written condition for looking again. See E20.
 - The catalog runs on Neon today. Decision 253 moves it to RDS PostgreSQL; that is decided and not built.
@@ -149,12 +156,16 @@ Vocabulary:
 - Session, tree: a tree is a root session and its sub-agent sessions; all its rows share one day partition.
 - Persona: an automated reviewer agent whose runs are recorded as telemetry.
 - Rec: a recommendation, the repository's work-item record, id `rec-NNNN`.
-- Volume multiples (3x, 10x, 30x) are multiples of the rows in one UTC day today (E8).
+- Volume multiples (3x, 10x, 30x) are multiples of 1x, one busy UTC day of the week measured: 41,000 observations and
+  52,550 transcripts (E8, E15b).
 - "Today" in this prompt means the week E1-E11 cover, not the day you run it.
 
 Out of scope, one line each: which fields are stored (audited 2026-11-20); capturing less (Decisions 305 and 306); whether
 masking is correct; the design of the RDS move (take it as given and ask only what it changes); IAM and network; how the
 system came to be built this way.
+
+Out of scope means you do not audit or design it. Where one of these is also in the DO NOT FLAG list (Section 13), you may
+still recommend, in a line and with evidence, that its Decision be reopened.
 
 Trust nothing quoted from the repository: re-read every file, line and setting you rely on, and record any anchor that
 does not resolve in `meta.stale_anchors`. The measurements in Section 10 are different: you cannot repeat them, so treat
@@ -166,7 +177,7 @@ Run these first. NEVER abort on a failure; take the named degraded path.
 
 0. Hook canary (repository rule, AGENTS.md). Applies only if you are a top-level interactive session. If your opening
    context has no `[hook_canary]` line from this repository's hooks, say "repo hooks not loaded" as your first status,
-   write nothing, and end the turn. This is the one sanctioned stop in this prompt.
+   write nothing, and end the turn. This is the only sanctioned stop before the work starts; Section 16 names the ones after.
 1. `git fetch origin main`, then `git rev-parse --short origin/main`. This sha IS the audited tree: use it in the
    deliverable filenames, the branch name and `meta.audited_commit`. Then
    `git switch -c audit/telemetry-read-write-<sha> origin/main`. IF that branch exists locally or on the remote, append
@@ -174,13 +185,11 @@ Run these first. NEVER abort on a failure; take the named degraded path.
    and record "base is local HEAD" in `meta.contract_notes`. IF the switch fails for any other reason: record the error,
    work on the current branch, and at Section 16 skip steps 3-5, leave the two files uncommitted and end the turn naming
    their paths and the error.
-2. `bin/venv-python -m scripts.session.preflight --roadmap-detail full` -- writes `logs/.preflight-report.json`
-   (gitignored; expected). IF it fails: record the error in `meta.contract_notes` and continue.
-3. Rec search probe: `bin/venv-python -m scripts.recs_related --terms "telemetry reader memory" --limit 5 --table`.
-   IF it fails: do NOT abort. Set `meta.degraded_dedup = true`, mark every `roadmap_crossref` that rests on a rec search
-   `confidence: HYPOTHESIS` with `dedup_hit_count: null`, dedup against the roadmap and `docs/DECISIONS.md` only, use the
-   rec descriptions in Section 13 as the only rec content, and proceed.
-4. External lookups: at most 12 web searches and page fetches in total -- do NOT exceed -- and only to confirm a current
+2. Rec search probe: `bin/venv-python -m scripts.recs_related --terms "telemetry reader memory" --limit 5 --table`. IF it
+   fails: do NOT abort. Set `meta.degraded_dedup = true`, set `confidence: HYPOTHESIS` on every finding whose
+   `roadmap_crossref` rests on a rec search, with `dedup_hit_count: null`, dedup against the roadmap and
+   `docs/DECISIONS.md` only, use the rec descriptions in Section 13 as the only rec content, and proceed.
+3. External lookups: at most 12 web searches and page fetches in total -- do NOT exceed -- and only to confirm a current
    external fact a verdict depends on (engine releases, Lambda features, library support, prices). Record each URL where
    you use it. IF web access is unavailable: set `meta.web_unavailable = true`, rely on E19, and mark anything that needed
    more `confidence: HYPOTHESIS`.
@@ -216,7 +225,10 @@ defined in Section 14.
 Q1. Where do time, memory and bytes go on each path? Fill `attribution`: for each of S1 to S5, the layers that hold the
 time and the layer that sets peak memory. Layers: `python`, `parameter_binding`, `statement_planning`,
 `statement_execution`, `object_storage`, `catalog`, `serialisation`, `connect`, `transport`, `unknown`. Take shares from
-Section 10 with the arithmetic shown; where a share cannot be derived, use `unknown` and name the measurement.
+Section 10 with the arithmetic shown; where a share cannot be derived, use `unknown` and name the measurement. Give at most
+four layer rows for each of these situations, and add none: S1 the final pass on a 4.5 MB transcript; S2 a 200-row append on
+an open connection, and an append on a new one; S3 a one-day read on an open connection, and on a new one; S4 one page of a
+large row; S5 one merge pass, and the weekly cleanup. A layer you name from [lab] rows counts as named, marked HYPOTHESIS.
 In `prose`, also split today's running cost across the parts (E11).
 Verdict: `attributed` if on every one of S1-S5 you can name the layers that hold at least three quarters of the time and
 the layer that sets peak memory; `unattributed` if you can on none; otherwise `partially_attributed`.
@@ -231,53 +243,72 @@ Q2. What causes each memory failure, and do the limits fit together? Fill `memor
   functions and maintenance. For M6 the row asks whether they are coherent, not whether something failed.
 Row and question verdicts share one enum: `configuration` (a limit is set wrong for sound work), `query_shape` (the
 statement or the answer holds more than the question needs), `engine_limit` (the engine cannot do sound work within a
-sound limit), `mixed`, `undetermined`. M5 and M6 may also be `no_failure`. The question's verdict is the cause M1 to M4
-share, or `mixed` when they do not share one.
+sound limit), `error_handling` (what happens after a failure, not the failure itself), `mixed`, `undetermined`. M5 and M6 may
+also be `no_failure`. The question's verdict is the cause M1 to M4 share, or `mixed` when they do not share one.
 
 Q3. How much of the work need not happen at all? Fill `demand`, one row for each of:
 - D1 the arrival check; D2 the daily verification monitor; D3 golden replay and the causal-chain check;
 - D4 the capability handshake; D5 one-call-per-item bulk reads;
 - D6 masking the same text more than once (at capture, as a tripwire, and per page);
-- D7 re-reading the transcript on each pass; D8 recomputing state and duplicates on each read.
-Row and question verdicts share one enum: `necessary`,
-`reducible_within_contracts` (no Decision changes), `reducible_only_by_reopening_a_constraint` (name the Decision). The
-question's verdict is the one that fits the largest share of the time you judge avoidable, or `necessary` if you judge
-less than a tenth of the time avoidable.
+- D7 re-reading the transcript on each pass; D8 recomputing state and duplicates on each read (A6).
+Give each row's weekly cost and avoidable part in busy seconds a week, stated separately for functions, CI jobs and capture
+processes. Rows overlap (D8 is inside D1, D2 and D3), so never add them up.
+Row and question verdicts share one enum: `necessary`, `reducible_within_contracts` (no Decision changes),
+`reducible_only_by_reopening_a_constraint` (name the Decision), `undetermined`. The question's verdict is the one that fits
+the largest part of the function and CI seconds you judge avoidable; `necessary` if that is less than a tenth of those
+seconds; `undetermined` if you could not judge most rows. Detached capture seconds are reported and not counted here.
 
 Q4. Do the statements, file layout and upkeep fit this workload, and what breaks first at ten times the rows? Fill
 `design_fit`, one row for each of:
 - F1 the MERGE's form; F2 one commit and one set of files per request;
 - F3 the day partition with no declared sort order; F4 the merge trigger and its result;
 - F5 the weekly cleanup's closing check;
-- F6 the readers' query form (duplicate removal, conflict comparison and list-building on every read);
+- F6 the readers' query form (duplicate removal, conflict comparison and list-building, A6);
 - F7 the connection settings (`threads=1`, the 300 MB limit, inlining off).
-Row and question verdicts share one enum: `fits` (needs no change), `avoidable_by_tuning`, `needs_redesign`, `inherent` (a
-cost this workload has to pay), `undetermined`. In `prose`, give the order in which parts break as volume grows through 3x,
-10x and 30x, with the limit each one hits.
-Question verdict: the most far-reaching row verdict among rows that serve O1 or O2 (`needs_redesign`, then
+Row and question verdicts share one enum: `fits` (needs no change); `avoidable_by_tuning` (a setting or a statement changes,
+while the stored layout, the commit pattern and every contract stay as they are); `needs_redesign` (one of those three
+changes); `inherent` (a cost this workload has to pay); `undetermined`. Give each row the ONE objective it serves most. In
+`prose`, give the order in which parts break as volume grows through 3x, 10x and 30x, with the limit each one hits, and say
+separately what breaks through elapsed time alone while the daily volume stays as it is (E8b). A15 lists the thresholds the
+repository has already written down for the write shape: start from those, and say so if you would change one.
+Question verdict: the most far-reaching row verdict among rows whose objective is O1 or O2 (`needs_redesign`, then
 `avoidable_by_tuning`, then `inherent`, then `fits`); `undetermined` if you could not judge most rows.
 
 Q5. Should any part be replaced? Judge each part ON WHAT IS LEFT AFTER THE FIXES YOU RECOMMEND IN Q1-Q4, never on today's
-figure alone. Fill `replacement`, exactly one row for each of these eight parts:
-- `language_masking`, `language_transcript_parsing`, `language_row_checking`, `language_request_handling`: the
-  programming language, judged separately for the four places it does work;
-- `engine_version`: the pinned DuckDB and DuckLake versions. This is mainly a question of when and with what tests,
-  because support for the pinned version ends on a known date (E19);
+figure alone. The ASSUMED FIXES, for Q5 and Q6 alike, are your inventory rows of effort XS, S or M that touch the part and
+that you recommend, one from each `alternative_group`. If you recommend moving to a newer engine version, that move is an
+assumed fix for every other part. List them in `fixes_assumed` and `cheaper_fixes_assumed`.
+Fill `replacement`, exactly one row for each of these eight parts:
+- the programming language, judged separately for the four places it does work. Every line of Python on these paths belongs to
+  exactly one of them:
+  - `language_masking`: pattern matching over text, wherever `src/sensitive_values/` runs;
+  - `language_transcript_parsing`: capture, from reading the transcript to finished rows, client start-up included;
+  - `language_row_checking`: the writer's checks before the transaction, and turning values into statement parameters;
+  - `language_request_handling`: everything else in the functions: start-up and imports, decoding requests, turning results
+    into rows, encoding answers;
+- `engine_version`: the pinned DuckDB and DuckLake versions, whose support ends on a known date (E19): whether to move, when,
+  and with what tests;
 - `engine`: DuckDB as the query engine;
 - `table_format_and_store`: DuckLake over Parquet in S3. The plain competitor is keeping the rows themselves in the
   PostgreSQL instance the catalog is moving to. Decision 84 says DuckLake is the sole backend; you MAY recommend
   reopening it, by name and with evidence. Do not avoid the option because a Decision stands in its way;
 - `compute`: Lambda functions against a long-running service, and x86 against arm64.
-Row verdicts: `keep`, `keep_and_tune`, `upgrade`, `replace_component`, `replace`, `undetermined_needs_experiment`. The
-question's verdict is the most far-reaching row verdict in this order: `replace`, `replace_component`, `upgrade`,
-`undetermined_needs_experiment`, `keep_and_tune`, `keep`.
+Row verdicts: `keep` (no change); `keep_and_tune` (stays, with changes from your inventory); `upgrade` (a newer version, or
+another size or processor type, of the same thing); `replace_component` (a bounded piece is swapped behind the same
+interface, a native module or one function for example); `replace` (the whole part becomes something else);
+`undetermined_needs_experiment`. The question's `verdict` is the most far-reaching row verdict in this order: `replace`,
+`replace_component`, `upgrade`, `undetermined_needs_experiment`, `keep_and_tune`, `keep`. Its `language_verdict` is the most
+far-reaching among the four language rows only; open `prose` with it.
 For each row state: the part's share of time or memory now and what remains after your fixes; the most replacing it could
 gain (never more than what remains); what the part costs to run now and the most replacing it could save, in USD a month
-(E11); the cost to move, in the unit pinned in Section 14; what would be lost; and the cheapest experiment that would
+(E11: take the language, engine and compute rows from the functions' cost, and `table_format_and_store` from the catalog at
+20 a month, since that move is decided, plus storage; rows share the same dollars, so never add them up); the cost to move,
+in the unit pinned in Section 14; what would be lost; and the cheapest experiment that would
 settle it, with the result that would change your verdict.
 For the four language rows use this ladder and stop at the lowest rung that reaches the goal: (1) a better algorithm;
 (2) push the work into the engine; (3) a native module for one hot loop, called from Python; (4) rewrite one function;
-(5) rewrite everything. A recommendation above rung 1 says why each lower rung falls short.
+(5) rewrite everything. The goal is that the part causes no failure at ten times today's rows and leaves no saving on the
+table that passes the cost test or the time test of Q6. A recommendation above rung 1 says why each lower rung falls short.
 
 Q6. Where is the tipping point for each part, and when would a rewrite in Rust be justified? The operator asked this in
 those words: not only "does it survive ten times today's rows", but what the tipping point actually is. Fill
@@ -287,35 +318,43 @@ those words: not only "does it survive ten times today's rows", but what the tip
 For each row:
 - Name ONE driver: the measure that moves this part's cost (for example megabytes masked a day, rows per write,
   transcript size, commits a day, days per window, concurrent readers). Give today's value from Section 10.
-- Compute three values of that driver, for the part as it would be AFTER the cheaper fixes in your inventory. Write `none`
-  where the alternative relieves no limit or could never reach the saving.
-  - `limit_value`: where a hard limit is hit that the alternative would relieve (name it: engine memory, function memory, the
-    120 s timeout, the 6 MB answer, reserved concurrency).
+- Compute three values of that driver, for the part as it would be with the assumed fixes of Q5 in place. Write `none` where
+  the alternative relieves no limit or could never reach the saving.
+  - `limit_value`: where a hard limit is hit that the alternative would relieve (name it: engine memory, function memory,
+    run time, answer size, concurrency). A limit that is only a setting is taken at the highest value you judge sound to set
+    it to; give that value.
   - `cost_payback_value`, the main test: where twelve months of the alternative's saving in running cost equal the one-off
-    cost of making the change plus twelve months of any new running cost it brings. Running cost is what E11 lists. Price
-    the change with E11b: the number of planned changes it takes, times the cost of one. Then say in `arithmetic` whether
-    the band would change if the making were free, because it is done from a flat-rate allowance.
+    cost of making the change, plus twelve months of any new running cost, plus the extra planned changes a year the new
+    thing would need (a second language brings its own build, checks and upgrades). Running cost is what E11 lists; an item
+    E11 calls not measured may enter as a stated range, marked HYPOTHESIS. Price a change with E11b. Each language row carries
+    the whole cost of a first compiled build, as if it were the only one done; `language_everything` carries it once.
   - `time_payback_value`, the second test: where the alternative would save ONE HOUR A WEEK of waiting. Waiting means time an
     agent session or a CI job is blocked. Detached capture work counts as zero unless you show it blocks something. The hour
     is a yardstick to make the rows comparable, not a policy.
 - `tipping_value` is the lower of `limit_value` and `cost_payback_value`; `none` if both are `none`. `gap_multiple` is
-  `tipping_value` divided by today's value. Set `time_comes_first` to `yes` where `time_payback_value` is lower than
-  `tipping_value`, and say in `prose` what that would mean for the operator; it does not move the band.
-- Band: `already_passed` (gap at or below 1), `within_10x`, `beyond_10x`, `not_volume_driven` (`tipping_value` is `none`:
+  `tipping_value` divided by today's value. `time_comes_first` is `yes` where `time_payback_value` is a number and
+  `tipping_value` is higher or `none`; say in `prose` what that would mean for the operator. It does not move the band.
+- `band`: `already_passed` (gap at or below 1), `within_10x`, `beyond_10x`, `not_volume_driven` (`tipping_value` is `none`:
   only a trigger other than volume would justify it), `undetermined` (the evidence cannot support a number: name the
-  measurement that would).
+  measurement that would). Where the gap is a range, the lower end sets the band; say so.
+- `band_if_making_free`: the same band with the one-off cost and the yearly changes set to zero, because the work here is
+  done from a flat-rate allowance. New running cost still counts. Where the two bands differ, the operator must see both.
+- `when_at_present_growth`: the gap turned into time with E8b, or `null` with the reason.
 - Show the arithmetic with E-numbers so a reader can redo it. A range is better than false precision.
 - List triggers that are not about volume, for example giving adopters one program to install, support for a version
   ending, or a second team needing the same component. Say what each would change.
-- Say what to watch: the signal, where it is recorded today or that it is not, and the level at which to act.
-The question's verdict is the band of the row nearest its tipping point. Open `prose` with a direct answer, in plain
-words, to "when would a Rust rewrite be justified?", for a single component and for everything, on cost first and on
-waiting time second.
+- Say what to watch: the signal, where it is recorded today or that it is not, and the level at which to act. The
+  question's verdict is the band of the row nearest its tipping point, rows that are `not_volume_driven` or `undetermined`
+  left out; if none remains, whichever of those two holds for more rows, and `nearest_tipping_point` is `null`. Open
+  `prose` with a direct answer, in plain words, to "when would a Rust rewrite be justified?", for a single component and
+  for everything, on cost first and on waiting time second, and with the making priced and free.
 
 Q7. How does this compare with industry practice, and would today's alarms catch a memory or upkeep failure? Rate every
 row of this EXTERNAL CHECKLIST in `external_checklist`: `met` (every clause holds), `missed` (none holds), `partial` (some
 hold, or none holds and you argue a property-matched compensating control). The surfaces in brackets are the ones the row
-counts against in Section 15.
+counts against in Section 15. Rate a row on the worst of those surfaces, and list in `missed_on` the ones where no clause
+holds. Most rows were written with this system's known behaviour in view. Where you judge that a row is not established
+practice, set `counts: no` and say why; it then counts for nothing in the verdict or in Section 15.
 - EC1 Small writes are batched, buffered or inlined so that file and commit counts follow volume, not request count. [S2, S5]
 - EC2 Bulk rows reach the engine as one columnar, array or document parameter, not one literal or placeholder per cell. [S2]
 - EC3 The engine's memory limit is derived from the process's memory, spills within a known bound, and a process that has
@@ -332,14 +371,17 @@ counts against in Section 15.
 - EC12 A change of language or engine is decided on a profile of the running system, with the gain bounded by the measured
   share. [S1, S2, S3, S4]
 Then answer the second half: for M1 to M4, would the alarms in A10 have told an owner, and after how long?
-Verdict (it covers both halves): `sufficient`, `partial`, `insufficient`.
+Verdict, over the rows that count: `sufficient` if none is `missed` and an owner would have heard of each of M1 to M4 within a
+day; `insufficient` if half or more are `missed`, or an owner would have heard of at most one of the four; else `partial`.
 
 Q8. What should have been asked and was not? Answer these seeds, then add your own:
 - What does the RDS move change in each measured phase, and does it move any tipping point?
-- Opening new connections took 46 percent of append time in the week (E6). Is that inside or outside what Q5 judges?
+- Appends that opened a new connection took 46 percent of all append time in the week, counting their whole duration (E6).
+  Is that inside or outside what Q5 judges?
 - Which single measurement, if it were recorded from tomorrow, would settle the most open rows in Q5 and Q6?
 - If only one week of work were spent on all of this, what should it be spent on?
 - What in this evidence is most likely to mislead a reader?
+- What does the present system spend on watching itself (E11), and is that in proportion?
 
 ## 8. RUBRIC
 
@@ -404,8 +446,9 @@ without a verdict; if a phrase reads as one, ignore the tone and use the fact.
   dead-connection phrases (`ducklake_runtime.py:371-393`, used at `handler.py:184-190`). The list has no out-of-memory
   phrase. A read deadline answers a typed 504 ten seconds before the function would time out
   (`src/common/ducklake_read_deadline.py`).
-- A6 Query form. `src/common/ducklake_event_read_sql.py:38-89`: every verb first builds de-duplicated copies of each table
-  it uses, then a conflict report comparing whole rows for keys held more than once, then its own logic.
+- A6 Query form. `src/common/ducklake_event_read_sql.py:38-89`: every verb but two first builds de-duplicated copies of
+  each table it uses, then a conflict report comparing whole rows for keys held more than once, then its own logic. The
+  two are `session_tree_rows`, which returns raw rows, and `telemetry_health_count`, which reads the catalog only.
   `PERSONA_RUNS_SQL` (`src/common/ducklake_event_read_verbs.py`, the `tkeys` step above line 188) builds, per run session,
   an ordered list of structs naming every transcript row. `TREE_ROWS_SQL` (`ducklake_event_read_sql.py:310-327`) sorts the
   whole tree and counts it for every page, then applies LIMIT and OFFSET.
@@ -425,31 +468,38 @@ without a verdict; if a phrase reads as one, ignore the tone and use the fact.
   (`terraform/personal/ducklake_maintenance_telemetry.tf:17-20, 39-40, 70-91`). The weekly cleanup runs on Sunday
   (108-109). Its closing check reads every column of every row at a snapshot, one statement per table
   (`src/common/ducklake_gc_verification.py:61-90`), after deletion has happened (`src/common/ducklake_gc_ops.py:172-221`).
-- A10 Alarms. Reader and writer errors: Lambda `Errors` plus `Url5xxCount`
-  (`ducklake_telemetry_reader.tf:136-175`, `ducklake_telemetry_writer.tf:199-240`). `Url5xxCount` counts requests to the
-  Function URL, which CI uses; agent sessions come through API Gateway; no alarm in `terraform/` reads an API Gateway error
-  metric. Both handlers catch exceptions and return a 500, which Lambda does not count as an `Error`. Slow reads: a call
-  over 100 s. Write transaction: hourly p95 above 12 s for three hours. Upkeep
-  (`ducklake_maintenance_telemetry.tf:137-360`): cleanup liveness counts datapoints of `GcDeletedSnapshots`, which
-  `ducklake_gc_ops.py:177` emits before the closing check at line 221; merge failure, liveness and duration (over 450 s);
-  files after merge above 7 x 1,369 = 9,583; catalog statistics rows above 2 x 37 x 48,262 = about 3.6 million. The
-  structured reader also has the `telemetry-arrival` workflow, which goes red when it cannot read.
-- A11 Demand. The arrival check walks back in seven-day windows, up to 56 days, until each merged commit's session is found
-  (`scripts/telemetry_verify/session_presence.py:222-242`, `config/telemetry/arrival.yaml`). It runs when main's CI
+- A10 Alarms. Reader and writer errors: Lambda `Errors` plus `Url5xxCount` (`ducklake_telemetry_reader.tf:136-175`,
+  `ducklake_telemetry_writer.tf:199-240`). `Url5xxCount` counts requests to the Function URL, which CI uses; agent
+  sessions come through API Gateway; no alarm in `terraform/` reads an API Gateway error metric. Both handlers catch
+  exceptions and return a 500, which Lambda does not count as an `Error`. Slow reads: a call of 100 s or more in two of
+  four 15-minute periods (`ducklake_telemetry_reader.tf:190-200`). Write transaction: hourly p95 above 12 s for three
+  hours. Upkeep (`ducklake_maintenance_telemetry.tf:137-373`): cleanup liveness counts datapoints of `GcDeletedSnapshots`,
+  which `ducklake_gc_ops.py:177` emits before the closing check at line 221; merge failure, liveness and duration (over
+  450 s); files after merge above 7 x 1,369 = 9,583; catalog statistics rows above 2 x 37 x 48,262 = about 3.6 million.
+  The structured reader also has the `telemetry-arrival` workflow, which goes red when it cannot read.
+- A11 Demand. The arrival check walks back in seven-day windows, up to 56 days, until each merged commit's session is
+  found (`scripts/telemetry_verify/session_presence.py:222-242`, `config/telemetry/arrival.yaml`). It runs when main's CI
   completes and every 12 hours. The daily monitor covers trees of the last 28 days that went quiet that day, re-derives
   each verb's answer and compares it (`scripts/telemetry_verify/monitor.py:1-14, 33-50`; at most 3,000 calls). The persona
-  comparison reads one tree per root session and then one row per finding
-  (`scripts/persona_contracts/findings_read.py:75-87, 134-136`).
+  comparison reads one tree per root session and then up to four transcript rows per persona run, one call each
+  (`scripts/persona_contracts/findings_read.py:34, 75-87, 134-145`).
 - A12 Version pin: DuckDB 1.5.4, DuckLake format v1.0 (`config/lambda/ducklake/version.yaml`). `ducklake_runtime.py` is
   imported by the code of eight functions, the ops reader and ops writer among them.
-- A13 Size, as non-blank non-comment lines (`grep -cvE '^\s*(#|$)'`) and test files that mention the module: structured
-  reader 1,653 in 6 files, 83 test files; transcript reader 1,322 in 12, masking included; writer kernel `src/telemetry/`
-  1,253 in 8 plus 2,775 in 15 for `ducklake_telemetry_*` and its handler, 99 test files; capture 3,632 in 23 plus 3,186
-  in 17 for its client, 137 test files; of that, `transcript.py` and `record_turn.py` are 448; masking 156 in 4, 22 test
-  files; row checking (`src/telemetry/gate.py`, `src/row_rules/`) 625 in 3; shared runtime 359 in 1; maintenance 3,235 in
-  17; consumers 4,524 in 21. About 300 test files and 3,400 test functions touch telemetry code in all.
+- A13 Size, as non-blank non-comment lines (`grep -cvE '^\s*(#|$)'`): structured reader 1,653 in 6 files; transcript reader
+  1,322 in 12, masking included; writer kernel `src/telemetry/` 1,253 in 8 plus 2,775 in 15 for `ducklake_telemetry_*` and
+  its handler; capture 3,632 in 23 plus 3,186 in 17 for its client; of that, `transcript.py` and `record_turn.py` are 448;
+  masking 156 in 4; row checking (`src/telemetry/gate.py`, `src/row_rules/`) 625 in 3; shared runtime 359 in 1; maintenance
+  3,235 in 17; consumers 4,524 in 21. Test files, as `grep -rlE '<pattern>' tests --include=*.py`: 78 for
+  `ducklake_telemetry_reader|ducklake_event_read|ducklake_read_deadline`; 31 for
+  `ducklake_telemetry_content_reader|ducklake_content_read_verbs|ducklake_event_content`; 167 for
+  `turn_capture|telemetry_capture`; 23 for `sensitive_values`; 41 for `row_rules|telemetry\.gate|telemetry import gate`.
 - A14 Build and delivery are Python-only today: `docs/contracts/build-lambda.yaml` pins one Python runtime and the CI
   workflows have no compiled-language step. Only the operator can deploy the transcript reader (Decision 239).
+- A15 Thresholds already on record. `docs/contracts/storage-substrate.yaml:371-390` (rec-4218) keeps one commit per request
+  and names three triggers for reopening it: data files a day above what merging folds; a merge pass above 450 s; the
+  catalog's statistics rows growing three weeks running despite merging. Each says the alternative is then batching in the
+  client, or inlining with a scheduled flush, "never staging". It rejects a landing area in S3 as staging under Decision 84
+  I-4; Decision 304 allows one bounded staged object. Decision 107 turned inlining off for every table.
 
 ### Measurements (E-rows; gathered 2026-12-22, not repeatable by you)
 
@@ -461,7 +511,7 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
   44 calls over 29 s. 25,905 answered 200 (25,715 reads, 187 `describe`, 3 connection checks), 33 answered 500, 27 answered
   413, 34 answered 400, none answered the 504 of A5. Throttled 2 to 15 times a day on five days.
 - E2 [live] Structured reader by connection: 25,404 calls on an open connection, p50 370 ms, p95 3,409; 374 calls that
-  opened one, nearly all in a new environment, p50 15.6 s, p95 36.6 s, of which connecting p50 11.5 s, p95 12.5 s; 221 calls
+  opened one, nearly all in a new environment, p50 15.7 s, p95 36.6 s, of which connecting p50 11.5 s, p95 12.5 s; 221 calls
   that needed none, p50 9 ms.
 - E3 [live] Structured reader memory by answer size (calls; function memory p50 / p95 / max MB; ms p50 / p95):
   under 100 KB 16,706; 478 / 594 / 616; 347 / 2,051. 0.1-1 MB 7,062; 450 / 606 / 616; 377 / 10,514. 1-3 MB 1,244;
@@ -471,33 +521,43 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
   minutes on three workers. In the lab, after some of these failures about 200 MB stays held and every later data read on
   that connection fails; reopening the connection clears it.
 - E5 [live] Structured reader by the workflow running at the time (inferred from overlap in time; the log line names no
-  verb or caller; calls / seconds / answers): daily monitor 12,996 / 6,259 / 1.87 GB; none of the workflows below, so agents
-  and manual reads, 7,839 / 7,964 / 6.05 GB; golden replay 2,581 / 3,166; arrival check 1,479 / 10,948 / 0.52 GB, with 28 of
-  the 44 calls over 29 s; causal chain 755 / 1,362; persona send 311 / 398; deploy checks 38. Fourteen hand-timed calls for
-  one day with 177 root sessions, round trip in seconds, first / second: root sessions 3.27 / 1.51; sessions_window
-  1.61 / 1.63; model_usage_rollup 1.37 / 1.45; tool_use_rollup 2.11 / 2.22; session_startup_baseline 1.51 / 1.48;
-  session_tree_rollup 1.36 / 1.38; friction_signature_counts 1.37 / 1.36; telemetry_health_count 0.73 / 0.73.
+  verb or caller; calls / seconds / answers): daily monitor 12,996 / 6,259 / 1.87 GB; none of the workflows below, so
+  agents and manual reads, 7,839 / 7,964 / 6.05 GB; golden replay 2,581 / 3,166; arrival check 1,479 / 10,948 / 0.52 GB,
+  with 28 of the 44 calls over 29 s; causal chain 755 / 1,362; persona send 311 / 398; deploy checks 38. Sixteen
+  hand-timed calls for one day with 177 root sessions, round trip in seconds, first / second: root sessions 3.27 / 1.51;
+  sessions_window 1.61 / 1.63; model_usage_rollup 1.37 / 1.45; tool_use_rollup 2.11 / 2.22; session_startup_baseline 1.51
+  / 1.48; session_tree_rollup 1.36 / 1.38; friction_signature_counts 1.37 / 1.36; telemetry_health_count 0.73 / 0.73.
 - E6 [live] Writer: 18,030 calls; 200 ms p50, 2,213 p95, 16,855 p99, 37,916 max; memory p50 316, max 481 MB. By verb:
   append 8,678, describe 7,590 (2 ms each inside the function), staged ingest 958, project registration 512, blob checks
-  195, tenant registration 70. Appends on an open connection: 8,367 calls, 6,416 s in all, 6,291 s of it inside the write
-  transaction and 125 s in everything else the function does (request parsing, row checking, answering); p50 477 ms, p95
-  2,433, p99 4,517. Appends on a new connection: 311 calls, 5,503 s in all, 253 s inside the write transaction; p50 17.4 s,
-  p95 23.6 s. Caution: turning Python values into statement parameters happens INSIDE the write transaction, so the 125 s is
-  not the whole of Python's share (E12).
+  195, tenant registration 73, all others 24. Appends on an open connection: 8,367 calls, 6,416 s in all, 6,291 s of it
+  inside the write transaction and 125 s in everything else the function does (request parsing, row checking, answering);
+  p50 477 ms, p95 2,433, p99 4,517. Appends on a new connection: 311 calls, 5,503 s in all, 253 s inside the write
+  transaction; p50 17.4 s, p95 23.6 s. Caution: turning Python values into statement parameters happens INSIDE the write
+  transaction, so the 125 s is not the whole of Python's share (E12).
 - E7 [live] `commit_ms` by rows in the append, p50 / p95: 0-2 rows 186 / 231; 2-10 432 / 839; 10-50 482 / 1,251; 50-200
   1,169 / 2,996; 200-500 2,828 / 6,315; 500-1,000 5,837 / 12,429. Total seconds of append time by rows: 0-10 3,975; 10-50
-  3,794; 50-200 2,705; 200-500 1,261; over 500 182. 6.7 percent of appends were on an open connection and over 2 s. The
-  weekly median of `commit_ms` has been flat for eight weeks. No commit-conflict retry in eight weeks.
-- E8 [live] Volume. Rows a day: 30,000-45,000 observations, 43,000-55,000 transcripts, about 1,200 session rows and 700
-  agent rows. Rows per append p50 17, p95 175, max 946. 7,198 appends came from agent sessions and 1,480 from CI. Append
-  bodies total 494 MB on open connections plus 16 MB on new ones, p50 17 KB, p95 346 KB, max 1.85 MB. Staged ingest added
-  169,876 transcript rows whose size was not measured (about 2 KB a row in the lab). Commits a day about 1,370 on average
-  and 2,239 at most; the October average was 1,369 data files a day. Of 213,847 observations sent, 213,508 were new.
+  3,794; 50-200 2,705; 200-500 1,261; over 500 182. 6.7 percent of appends were on an open connection and over 2 s. Over
+  eight weeks from 2026-10-27 the weekly median of `commit_ms` stayed between 415 and 493, and its weekly p95 fell from
+  4,766 to 2,326. No commit-conflict retry in eight weeks.
+- E8 [live] Volume. Rows added a day over the week: observations 17,900-44,400, average 30,500; transcripts 20,100-54,400,
+  average 40,500; session rows 580-1,220, average 835; agent rows 290-730, average 465. Rows per append p50 17, p95 175,
+  max 946. 7,198 appends came from agent sessions and 1,480 from CI. Append bodies total 494 MB on open connections plus
+  16 MB on new ones, p50 17 KB, p95 346 KB, max 1.85 MB. Staged ingest added 169,876 transcript rows whose size was not
+  measured (about 2 KB a row in the lab). Commits a day about 1,370 on average and 2,239 at most; the October average was
+  1,369 data files a day. Of 213,847 observations sent, 213,508 were new.
+- E8b [live] Growth. Stored on 2026-12-22: 1,717,808 observations, 1,280,432 transcripts, 30,422 session rows and 17,553
+  agent rows, since the first production rows of late October. At E8's average daily rates the total doubles in roughly
+  six weeks with no change in daily volume; events are append-only and nothing deletes them. By week from 2026-10-27 to
+  12-15 (the last one short): commits 4,312, 2,511, 3,549, 9,682, 6,159, 9,086, 4,669, 7,411; structured reader calls
+  5,090, 3,735, 7,512, 12,319, 8,182, 24,420, 33,306, 21,448, and busy thousand seconds 11.7, 9.7, 24.1, 44.9, 12.3, 23.0,
+  24.5, 26.6; transcript reader calls from 11-24 7,940, 16,512, 12,134, 3,713. Demand follows how much agent work the
+  operator runs that week.
 - E9 [live] Upkeep. Merges 21-44 a day, longest 17-61 s. Files after a merge 26 on 2026-10-26, 329 on 2026-12-21; before a
   merge at most about 420-650. Maintenance memory p95 1,027 MB, max 1,536 (its limit). Weekly cleanup: on 2026-11-29 it
-  failed twice and then passed; on 2026-12-06, 12-13 and 12-20 every attempt failed, by `Runtime.OutOfMemory` after about
-  125 s or at the 900 s limit, each time after the deletion metrics were emitted. That the closing check is the failing step
-  is inferred from that order. Alarm history could not be read, so whether any alarm fired is not known.
+  failed twice and then passed; on 2026-12-06, 12-13 and 12-20 every attempt failed, by `Runtime.OutOfMemory` (after 95 to
+  201 s on the last two Sundays) or once at the 900 s limit, each time after the deletion metrics were emitted. That the
+  closing check is the failing step is inferred from that order. [recorded in rec-3908] The cleanup's liveness alarm has
+  read OK since 2026-11-01 and nobody was told; alarm history itself could not be read for this map.
 - E9b [lab] The closing check's statement alone, on a local disk, peak process memory: 94,811 rows 246 MB; 284,431 rows
   376; 948,101 rows 504-600. Nearly all of it is the transcripts table, and it moved with the largest stored block of
   transcript text (50 MB against 226 MB uncompressed), not with the total; the engine's file cache made no difference there.
@@ -517,9 +577,12 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
   for a public repository; the same 1,264 minutes a week (E10) would be about 33 at the 0.006 a minute a private
   repository pays. Not measured: S3 storage and requests for telemetry alone (writes are about 1,370 files a day before
   merging), data transfer, and what an agent's larger answers or retries cost in model usage.
-- E11b [recorded, November] Cost of making a change here. One planned change (a plan, its reviews and its build) has averaged
-  about 50 USD of model usage at API list price, most of it planning; it is covered by a flat-rate subscription, so it is not
-  a cash charge. The effort scale in Section 14 maps to it: XS and S well under one planned change, M about one, L several.
+- E11b [recorded, November] Cost of making a change here. One planned change (a plan, its reviews and its build) has
+  averaged about 50 USD of model usage at API list price, most of it planning; it is covered by a flat-rate subscription,
+  so it is not a cash charge. Size: 239 feature merges from 2026-11-20 to 12-22 added a median of 90 lines of code and 190
+  of tests; the largest tenth added at least 499 and 628. Count planned changes this way unless you argue otherwise: XS
+  0.1, S 0.3, M 1; for a rewrite, lines of code to write divided by 500, rounded up, plus one for a compiled build and
+  delivery channel where none exists.
 - E12 [lab] One append, 1,000 observations of 48 columns (312 KB): JSON decode 1.6 ms, request parsing 32, row checking 73,
   MERGE 2,301, COMMIT 10. 20 rows: MERGE 50 ms; 200 rows 369; 2,000 rows 4,818. 1,000 transcripts of 27 columns: parsing 89,
   checking 59, MERGE 2,380, COMMIT 7. Splitting the 1,000-row MERGE: EXPLAIN alone 2,663 ms; EXPLAIN of only its VALUES list
@@ -534,18 +597,19 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
 - E14 [lab] DuckDB 2.0.1 on the same lake and the same 300 MB: all personas, three days, passes in 2.72 s with a 20.3 MB
   answer; one persona, three days, 1.62 s and 3.16 MB. Other verbs were between 0.6 and 1.4 times the time on 1.5.4. Not
   tried: production data, S3, the newer catalog format, the size of the deployment package.
-- E15 [lab] Python's share of a structured read, measured through the handler on a warm process, one day: sessions_window
-  7 of 334 ms; tool_use_rollup 4 of 613; persona listing 14 of 553. The first call in a process adds about 80 ms.
+- E15 [lab] Python's share of a structured read, measured through the handler on a warm process, one day, two runs:
+  sessions_window 5-7 of 263-334 ms; tool_use_rollup 3-4 of 431-613; persona listing 9-14 of 374-553. The first call in a
+  process adds about 70-80 ms of Python, and in E15b's one-call processes Python took 80-390 ms at every size.
 - E15b [lab] Growth: ONE UTC day held at 1, 3, 10 and 30 times today's rows (1x is 41,000 observations and 52,550
-  transcripts, 115 MB; 30x is 3.4 GB). Seconds at 1x / 3x / 10x / 30x, then process memory at the largest size that passed:
-  sessions_window 0.59 / 0.90 / 2.41 / 10.11, 439 MB, answer 5.87 MB at 30x; session_tree_rollup 0.46 / 0.75 / 2.30 / 7.36,
-  405; model_usage_rollup 0.51 / 0.94 / 2.66 / 9.73, 399; tool_use_rollup 0.98 / 2.14 / 6.62 / out of memory, 437;
-  telemetry_orphan_counts 0.61 / 1.27 / 4.39 / out of memory, 408; persona listing for one persona 0.79 at 1x, out of memory
-  at 2x and above. DuckDB 2.0.1, same limits, 1x / 3x / 10x: the persona listing passes at every size, 0.79 / 1.34 / 5.67 s
-  with answers of 1.05 / 3.16 / 10.54 MB; the others are within a third of 1.5.4 except the smallest runs. DuckDB 1.5.4 with
-  800 MB and four threads, 10x: tool_use_rollup 2.91 s (762 MB), orphan counts 1.97, the other three 0.89 to 1.25; the
-  persona listing still runs out of memory at 3x. Hand-timed production round trips (E5) are two to three times the lab time
-  at 1x.
+  transcripts, 115 MB: a busy day, about 1.3 times the week's average; 30x is 3.4 GB). Seconds at 1x / 3x / 10x / 30x,
+  then process memory at the largest size that passed: sessions_window 0.59 / 0.90 / 2.41 / 10.11, 439 MB, answer 5.87 MB
+  at 30x; session_tree_rollup 0.46 / 0.75 / 2.30 / 7.36, 405; model_usage_rollup 0.51 / 0.94 / 2.66 / 9.73, 399;
+  tool_use_rollup 0.98 / 2.14 / 6.62 / out of memory, 437; telemetry_orphan_counts 0.61 / 1.27 / 4.39 / out of memory,
+  408; persona listing for one persona 0.79 at 1x, out of memory at 2x and above. DuckDB 2.0.1, same limits, 1x / 3x /
+  10x: the persona listing passes at every size, 0.79 / 1.34 / 5.67 s with answers of 1.05 / 3.16 / 10.54 MB; the others
+  are within a third of 1.5.4 except the smallest runs. DuckDB 1.5.4 with 800 MB and four threads, 10x: tool_use_rollup
+  2.91 s (762 MB), orphan counts 1.97, the other three 0.89 to 1.25; the persona listing still runs out of memory at 3x.
+  Hand-timed production round trips (E5) are two to three times the lab time at 1x.
 - E15c [lab] `session_tree_rows` on a tree of 1,954 rows: each page takes 0.19-0.23 s whatever its size or offset, so
   reading the tree takes 3.59 s at 100 rows a page, 0.85 at 500 and 0.20 at 2,000.
 - E16 [lab] Masking with the transcript reader's profile: 2 KB 0.39 ms; 64 KB 10.5; 1 MB 226; 4 MB 1,046. One 2 MB sample,
@@ -606,15 +670,16 @@ Before filing any finding, and before setting `owner_state` on an inventory row,
 `bin/venv-python -m scripts.recs_related --terms "<terms>" --limit 20 --table`. To read recs in full (ids comma-joined):
 `bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; import json,sys; print(json.dumps(fetch_recs_by_ids(make_reader(), sys.argv[1].split(','))[0], default=str, indent=1))" rec-6537,rec-6518`.
 At most 30 runs of these two commands in total, the Section 5 probe included -- do NOT exceed. They use the ops reader,
-not the telemetry reader. IF one fails, retry once; if it still fails, apply Section 5 step 3's degraded rule to what is
-not yet deduped.
+not the telemetry reader. IF one fails, retry once; if it still fails, or the cap is reached, apply Section 5 step 2's
+degraded rule to what is not yet deduped. Search once a topic, not once a finding: one search can serve several findings
+and inventory rows.
 
 Record `dedup_search_terms` and `dedup_hit_count` on the finding. A hit is an item whose text you judge to OWN the defect,
 not any returned row. A hit means a sufficiency assessment or a rejection, never a fresh discovery. A `novel` finding
 without a recorded negative search is a HYPOTHESIS.
 
 Already owned on 2026-12-22 (check the present status; judge whether the stated remedy is sufficient, do not rediscover;
-this list comes from 24 rec searches and may be incomplete):
+this list comes from keyword searches and may be incomplete):
 - rec-6543: the structured reader keeps a damaged connection after running out of memory. rec-6557: the same for the
   transcript reader.
 - rec-6537: the persona listing runs out of memory over more than one day. rec-6518: its answer exceeds 6 MB. The remedy
@@ -627,7 +692,7 @@ this list comes from 24 rec searches and may be incomplete):
   folding them in on a schedule.
 - rec-4810: move to DuckDB 2.x. rec-3791: 1.5.4 to 1.5.6. rec-5182 and rec-4493: choose the engine's threads from a
   measurement and size them against its memory limit. rec-4492: functions that set no writable spill directory. rec-4298:
-  a connection the engine has declared invalid is reused.
+  reopening a connection the engine has declared invalid (A5's list already holds that phrase).
 - rec-6276: masked search over several days in the transcript reader; one-session search (rec-6272) and the slice verb
   (rec-6274) are on main. rec-6463: the whole-session transcript read answers 500. rec-6105 and rec-6483:
   changes to the masking patterns, which alter the count in E16.
@@ -636,8 +701,7 @@ this list comes from 24 rec searches and may be incomplete):
 - rec-5185: alarms on reader errors, timeouts and p95. rec-4482: a warm wall-time metric for the writer. rec-4706: the
   reader's log line names no verb. rec-6277: agents reading the cause of a failed call. rec-5186: a latency assessment in
   planning.
-- rec-4438: a stored table of the daily monitor's results. rec-4071: engine tests against a
-  real DuckLake in CI.
+- rec-4438: a stored table of the daily monitor's results. rec-4071: engine tests against a real DuckLake in CI.
 - Roadmap: T2.18 (maintenance, in progress), T2.52 (stored derived results, deferred past the first release), T1.9 (service
   levels and alarms for the functions, deferred).
 
@@ -653,6 +717,7 @@ by its number and with evidence. You may not report its existence as a defect:
 - The catalog moves to RDS PostgreSQL (Decision 253).
 - Capturing less, or later, needs a human gate (Decisions 305, 306).
 - Maintenance is a singleton, runs no agent, and its deletion guards fail closed (Decision 284).
+- Inlining is off for every table (Decision 107).
 - Catalog egress is a budget, so connections are reused and the catalog stays compacted (Decision 88).
 - One AWS region (Decision 202). The 500-line file limit (Decision 128). `deferred_post_mvp` roadmap statuses: recommending
   that an item be pulled forward is allowed, as a finding with `change_type: rescope`.
@@ -669,13 +734,16 @@ audit:
          contract_notes: "", stale_anchors: []}
   question_answers:
     - {q: Q1, verdict: attributed|partially_attributed|unattributed, basis: [<finding or inventory ids>], prose: ""}
-    - {q: Q2, verdict: configuration|query_shape|engine_limit|mixed|undetermined, basis: [], prose: ""}
-    - {q: Q3, verdict: necessary|reducible_within_contracts|reducible_only_by_reopening_a_constraint, basis: [], prose: ""}
+    - {q: Q2, verdict: configuration|query_shape|engine_limit|error_handling|mixed|undetermined, basis: [], prose: ""}
+    - {q: Q3, verdict: necessary|reducible_within_contracts|reducible_only_by_reopening_a_constraint|undetermined,
+       basis: [], prose: ""}
     - {q: Q4, verdict: fits|avoidable_by_tuning|needs_redesign|inherent|undetermined, basis: [], prose: ""}
-    - {q: Q5, verdict: keep|keep_and_tune|upgrade|replace_component|replace|undetermined_needs_experiment, basis: [], prose: ""}
+    - {q: Q5, verdict: keep|keep_and_tune|upgrade|replace_component|replace|undetermined_needs_experiment,
+       language_verdict: <same enum>, basis: [], prose: ""}
     - {q: Q6, verdict: already_passed|within_10x|beyond_10x|not_volume_driven|undetermined, basis: [], prose: ""}
     - {q: Q7, verdict: sufficient|partial|insufficient, basis: [], prose: "",
-       external_checklist: [{property: EC1, rating: met|partial|missed, evidence: ""}]}      # EC1..EC12, all twelve
+       external_checklist: [{property: EC1, rating: met|partial|missed, missed_on: [], counts: yes|no,
+                             evidence: ""}]}                                                 # EC1..EC12, all twelve
     - {q: Q8, answers: [{question: "", answer: "", basis: [<finding or inventory ids>]}]}
   candidate_adjudication:                                                                    # C1..C19, all nineteen
     - {candidate: C1, outcome: finding|opportunity|holds-no-action|false|covered|undetermined, refs: [<ids>], note: ""}
@@ -683,14 +751,17 @@ audit:
     - {surface: S1|S2|S3|S4|S5, situation: "", layer: <Q1 layer enum>, time_share: "", sets_peak_memory: yes|no|unknown,
        arithmetic: "", sources: [<E and A ids>], confidence: CONFIRMED|HYPOTHESIS}
   memory_failures:                                                                           # M1..M6, all six
-    - {failure: M1, cause: configuration|query_shape|engine_limit|mixed|undetermined|no_failure, mechanism: "",
-       limits_involved: "", smallest_fix: "", owner: <rec id or null>, owner_sufficient: yes|partly|no|n/a, sources: []}
+    - {failure: M1, cause: configuration|query_shape|engine_limit|error_handling|mixed|undetermined|no_failure,
+       mechanism: "", limits_involved: "", smallest_fix: "", owner: <rec id or null>,
+       owner_sufficient: yes|partly|no|n/a, sources: []}
   demand:                                                                                    # D1..D8, all eight
-    - {source: D1, weekly_cost_now: "", avoidable_share: "", least_work_that_proves_the_same: "",
-       verdict: necessary|reducible_within_contracts|reducible_only_by_reopening_a_constraint, constraint: "", sources: []}
+    - {source: D1, weekly_seconds_now: {functions: 0, ci: 0, capture: 0}, avoidable_share: "",
+       least_work_that_proves_the_same: "",
+       verdict: necessary|reducible_within_contracts|reducible_only_by_reopening_a_constraint|undetermined, constraint: "",
+       sources: []}
   design_fit:                                                                                # F1..F7, all seven
-    - {element: F1, verdict: fits|avoidable_by_tuning|needs_redesign|inherent|undetermined, breaks_at: "", limit_hit: "",
-       change: "", sources: []}
+    - {element: F1, objective: O1|O2|O3|O4|O5, verdict: fits|avoidable_by_tuning|needs_redesign|inherent|undetermined,
+       breaks_at: "", limit_hit: "", change: "", sources: []}
   replacement:                                                                               # the eight Q5 parts
     - {part: "", verdict: keep|keep_and_tune|upgrade|replace_component|replace|undetermined_needs_experiment,
        measured_share_now: "", residual_after_fixes: "", cost_now_usd_month: 0,
@@ -702,13 +773,16 @@ audit:
   tipping_points:                                                                            # the ten Q6 rows
     - {part: "", alternative: "", driver: "", driver_unit: "", value_today: "", limit_value: "", limit_hit: "",
        cost_payback_value: "", tipping_value: "", gap_multiple: "", time_payback_value: "", time_comes_first: yes|no,
+       when_at_present_growth: "",
        band: already_passed|within_10x|beyond_10x|not_volume_driven|undetermined,
+       band_if_making_free: <same enum>,
        arithmetic: "", cheaper_fixes_assumed: [<OPT ids>], non_volume_triggers: [{trigger: "", what_it_changes: ""}],
        watch: {signal: "", recorded_today: "yes: <where>|no", act_at: ""}, deciding_measurement: "",
        confidence: CONFIRMED|HYPOTHESIS}
   optimisation_inventory:
     - {id: OPT-01, finding: <finding id or null>, surface: S1|S2|S3|S4|S5|S6|shared, objective: O1|O2|O3|O4|O5,
-       mechanism: "", est_saving: {what: "", basis: ""}, effort: XS|S|M|L, monthly_cost_usd: 0, risk: low|medium|high, risk_note: "",
+       mechanism: "", est_saving: {what: "", basis: ""}, effort: XS|S|M|L, monthly_cost_usd: 0,
+       risk: low|medium|high, risk_note: "",
        alternative_group: <label or null>, prerequisites: [<OPT ids>],
        owner_state: none|in-progress|not-in-progress, owned_by: [], owner_delivers_saving: yes|partly|no|n/a,
        reopens_decision: <number or null>, confidence: CONFIRMED|HYPOTHESIS}
@@ -720,7 +794,7 @@ audit:
     - {id: TRW-01, surface: S1|S2|S3|S4|S5|S6|shared, affected_surfaces: [], candidates: [<C ids>], question: Q1,
        dimension: VD1, title: "", evidence: "file:line|E or A id", evidence_kind: static|observed, current_behavior: "",
        ideal_behavior: "", gap: "", compensating_controls_considered: "",
-       change_type: add|remove|relocate|tune|rescope|enforce|unify|persist|clarify|retune_gate, proposed_change: "",
+       change_type: add|remove|relocate|tune|upgrade|replace|rescope|enforce|unify|persist|clarify|retune_gate, proposed_change: "",
        acceptance: "", severity: critical|high|medium|low, severity_rationale: "", confidence: CONFIRMED|HYPOTHESIS,
        roadmap_crossref: {classification: novel|planned-insufficient|planned-unbuilt, item_ids: [],
                           dedup_search_terms: [], dedup_hit_count: 0, note: ""},
@@ -730,7 +804,7 @@ audit:
     - {candidate: "", why_dismissed: "", compensating_control: "", control_property_match: "", decision_or_item_id: ""}
   summary: {total_findings: 0, novel_count: 0, planned_insufficient_count: 0, planned_unbuilt_count: 0,
             top_improvements: [<finding ids>], highest_leverage_change: <finding id>, top_opportunities: [<OPT ids>],
-            rust_component_answer: "", rust_everything_answer: "", nearest_tipping_point: <part>,
+            rust_component_answer: "", rust_everything_answer: "", nearest_tipping_point: <part or null>,
             maturity_S1: "", maturity_S2: "", maturity_S3: "", maturity_S4: "", maturity_S5: "", maturity_S6: ""}
 ```
 
@@ -744,14 +818,16 @@ Rules, binding:
   hold the ONE question and ONE dimension the finding serves most.
 - At most 25 inventory rows. Every finding whose change would improve O1-O5 has an inventory row pointing at it.
 - Unit for `migration_cost`: `lines_to_replace` is non-blank non-comment lines counted with the command in A13;
-  `test_files` is test files that mention the replaced modules; `contracts` is files under `docs/contracts/` that would
-  change; `functions_reached` names every deployed function whose code or package would change.
+  `test_files` is test files that mention the replaced modules, found as in A13; `contracts` is files under
+  `docs/contracts/` that would change; `functions_reached` names every deployed function whose code or package would
+  change.
 - Scales. Effort: XS one small pull request, S one pull request with tests, M one plan of several pull requests or an
   infrastructure apply, L several plans, a migration or a new Decision. Risk: low, a revert undoes it and no data, layout or
   auth is touched; medium, it touches the request path or infrastructure and can be rolled back; high, it touches data
   layout or the catalog, or is hard to reverse.
 - An estimate states its arithmetic and its E-rows. Where you cannot estimate, write `null`, say why, and set HYPOTHESIS. No
   row saves more than the cost it removes.
+- `evidence_kind`: `static` rests on repository text you read; `observed` rests on an E-row.
 - CONFIRMED needs the mechanism traced to file:line by you AND, for any quantity, an E-row that shows it. A quantity that
   rests on [lab] rows alone is HYPOTHESIS when stated as a production figure, and may be CONFIRMED when stated as a ratio.
 - `control_property_match` is REQUIRED whenever a compensating control is the reason for a dismissal: name the property the
@@ -759,19 +835,19 @@ Rules, binding:
 - Under a true `meta` flag, the report's Intake section names the flag and what it weakens.
 
 Write `audits/telemetry-read-write-<sha>.md` with exactly these eight `## ` sections in this order. The cap of 1500 words
-covers everything after Intake, counted with `wc -w`. Write it for the operator: plain words, no internal codes without a
-short explanation.
+covers everything after Intake except table rows (lines that start with `|`), counted with `wc -w`. Write it for the
+operator: plain words, no internal codes without a short explanation.
 1. `## Intake`: audited commit, model, true meta flags, web lookups used, stale anchors, contract notes.
 2. `## The short answer`: at most 120 words. What to do first, what to leave alone, and when a Rust rewrite would be
-   justified, for one component and for everything, on cost first.
+   justified, for one component and for everything, on cost first, with the making priced and free.
 3. `## Where time and memory go`: one short table, one row per surface S1-S5.
 4. `## Findings`: a table of every finding (id, severity, title), most severe first.
 5. `## What to improve`: at most 12 inventory rows, ordered by objective O1 to O5: change, saving, effort, monthly cost,
    risk, owner.
 6. `## Keep, upgrade or replace`: a table of the eight parts with verdict, what it costs to run now, the most replacing it
    could save a month, and the reason in one line.
-7. `## Tipping points`: a table of the ten rows: driver, today, tipping value on cost or a limit, gap, the value on waiting
-   time, what to watch.
+7. `## Tipping points`: a table of the ten rows: driver, today, tipping value, gap, both bands, when at present growth,
+   the value on waiting time, what to watch.
 8. `## Open points`: the Q8 answers the operator most needs, and the measurements that would settle what is undetermined.
 Nothing appears in the report that is not in the YAML.
 
@@ -779,19 +855,22 @@ Nothing appears in the report that is not in the YAML.
 
 Severity applies to findings only. Assign it AFTER judgment, by defect class, never inherited from this prompt's framing or
 from a rec's priority:
-- critical: telemetry can be lost, or a wrong answer trusted, without anyone being told; or an operation that agents or
+- critical: telemetry can be lost, or a wrong answer trusted, without anyone being told; or a read or write that agents or
   gates depend on fails every time at today's volume with no way round it.
-- high: an operation fails or runs out of memory intermittently at today's volume or would at 3x; or a failure of the
-  write path, a read path or upkeep goes unreported; AND the compensating controls you considered are insufficient.
-- medium: avoidable work, redundancy or incoherent settings with a clear fix.
-- low: clarity or wording.
+- high: a read or write fails or runs out of memory intermittently at today's volume, or would at 3x; or a scheduled upkeep
+  job fails every time; or a failure of the write path, a read path or upkeep goes unreported; AND the compensating controls
+  you considered are insufficient.
+- medium: a read, write or upkeep job would fail at 10x, or within six months at today's daily volume; or a dependency
+  leaves support with no adequate plan to move; or settings contradict each other without causing a failure yet.
+- low: a failure expected only beyond that; clarity or wording.
 
 Compensating controls must PROPERTY-MATCH: the control exercises the same property AND would fail if the defect were real.
 Apply the counterfactual to the control. One that cannot catch the break neither lowers severity nor justifies dismissal.
 
 Maturity, computed LAST, per surface, top-down, first match wins. A finding counts against its `surface`, or, when that is
 `shared`, against every surface in `affected_surfaces`.
-- frontier = 0 critical or high findings AND no `external_checklist` row that lists the surface is rated `missed`.
+- frontier = 0 critical or high findings AND the surface is in no `missed_on` list of an `external_checklist` row that
+  counts.
 - strong = 0 critical AND at most 1 high.
 - solid = at most 1 critical.
 - nascent = otherwise.
@@ -802,12 +881,12 @@ The top tier stays reachable where you argued a property-matched control; this p
 1. You are on `audit/telemetry-read-write-<sha>`, created from the audited base in Section 5 step 1. This is a deliberate
    exception to the harness-assigned session branch: `docs/contracts/git-ops.yaml` registers `audit/` as an extra push
    destination, and the audit needs a clean two-file diff.
-2. Pre-push gate: the YAML parses
-   (`bin/venv-python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" audits/telemetry-read-write-<sha>.yaml`); the
-   counting invariant holds; the fixed-length blocks have their pinned number of rows (C 19, M 6, demand 8, design_fit 7,
-   replacement 8, tipping_points 10, EC 12); the report is within its cap; and neither file contains an AWS account id, an
-   ARN, an API id, or an API or Function URL. `bin/venv-python -m scripts.validate --pre` is OPTIONAL here (advisory outside
-   CI); an unrelated failure goes in `meta.contract_notes` and is never fixed.
+2. Pre-push gate: the YAML parses (`bin/venv-python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))"
+   audits/telemetry-read-write-<sha>.yaml`); the counting invariant holds; the fixed-length blocks have their pinned
+   number of rows (C 19, M 6, demand 8, design_fit 7, replacement 8, tipping_points 10, EC 12, question_answers 8,
+   per_surface_assessment 6, rubric_ratings 42); the report is within its cap; and neither file contains an AWS account
+   id, an ARN, an API id, or an API or Function URL. `bin/venv-python -m scripts.validate --pre` is OPTIONAL here
+   (advisory outside CI); an unrelated failure goes in `meta.contract_notes` and is never fixed.
 3. `git add` exactly the two files, then `git commit -m "audit: telemetry reads and writes"` (plus any attribution trailer
    your harness instructs) with the session's configured identity and signing. If a pre-commit hook rejects the commit, fix
    the cause inside your two files; never bypass the hook. IF the cause lies outside them: make no commit and end the turn
