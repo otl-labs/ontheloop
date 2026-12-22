@@ -1,6 +1,6 @@
 ---
 # Class B Lambda verb contract for the agent-platform-ducklake-telemetry-content function (Decision 239).
-# Agents read production transcript text only through this function: two masked verbs, every served byte masked inside the
+# Agents read production transcript text only through this function: masked verbs only, every served byte masked inside the
 # function with the read_masked profile (src/sensitive_values), one value-free access-log line per read, a 90-day read window.
 # The function ships only through deploy-telemetry-content.yml behind the operator-approved telemetry-content-deploy Environment (Decision 272); it is reached through the telemetry/content route on the DuckLake API (Decision 270).
 contract:
@@ -12,8 +12,9 @@ contract:
     Telemetry-scoped, read-only DuckLake runtime Lambda invoked only through the telemetry/content route on the signed DuckLake REST API, with no Function URL (Decisions 213, 255 and 270).
     Env-pinned to the production telemetry catalog (ducklake_telemetry) on the telemetry reader's SELECT-only scoped login,
     attached READ_ONLY; it takes no catalog selector. It serves exactly the CONTENT_READS registry
-    (src/common/ducklake_content_read_verbs.py): transcript_row_masked (one transcript row by grain key) and
-    session_transcript_masked (one session tree reassembled in order). Masked bytes only; byte-exact reads are a separate
+    (src/common/ducklake_content_read_verbs.py): transcript_row_masked (one transcript row by grain key),
+    session_transcript_masked (one session tree reassembled in order) and transcript_slice_masked (a few model-call steps of
+    one session under a byte budget). Masked bytes only; byte-exact reads are a separate
     function (Decision 239 cl.3, rec-4697).
   governance:
     auth_type: >-
@@ -43,15 +44,22 @@ contract:
 verbs:
   describe:
     payload_schema_ref: >-
-      event envelope {action: "describe"}. Connectionless: the function name, the pinned catalog's meta_schema and the two served
-      verbs with params_schema (session_transcript_masked also advertises the optional boolean include_tool_output).
+      event envelope {action: "describe"}. Connectionless: the function name, the pinned catalog's meta_schema and the served
+      verbs with params_schema (session_transcript_masked also advertises the optional boolean include_tool_output;
+      transcript_slice_masked advertises its optional integer params and the purposes array, whose items are an enum).
     response_codes:
       200: "body {ok, function, catalog: {meta_schema, data_path_is_smoke}, verbs}"
   named_read:
     payload_schema_ref: >-
       event envelope {action: "named_read", verb, params}. transcript_row_masked params: session_id, producer, event_id,
       parser_version, offset, max_bytes (base64 pages of the MASKED bytes, at most 3 MiB). session_transcript_masked params:
-      session_id (the root), offset, max_rows, and optional include_tool_output (boolean, default false). A deadline_ms,
+      session_id (the root), offset, max_rows, and optional include_tool_output (boolean, default false).
+      transcript_slice_masked params: session_id (one session, not its tree; a session reads one UTC day) and exactly one anchor,
+      last_steps (at least 1), from_step (with optional to_step) or around_event_id (with optional radius, default 2, at most
+      20); optional purposes (a non-empty list of unique transcript purposes, default all but tool_output), max_row_bytes
+      (default 4096, 256 to 1,000,000) and max_bytes (default 32768, 256 to 5,000,000); a step is one model call. Its row
+      envelope carries total_steps, first_step, last_step, truncated, next_from_step, partial_step and served_bytes, and each row carries
+      step, masked_bytes and masked_sha256 of the whole masked payload and elided_bytes. A deadline_ms,
       window, window_days or limit key answers 400 bad_request; a verb outside the served set answers 400 unknown_verb.
     response_codes:
       200: "body {ok, verb, registry_version, read_version, rows, row_count}; a row envelope carries the raw content_sha256, masked_sha256, mask_counts, detector and data_class untrusted_transcript"
@@ -87,6 +95,7 @@ audit_invariants:
   - "The function is invoked URL-only (Decision 213); the lock is Decision 270's and the gated deploy is deploy-telemetry-content.yml (Decision 272)."
   - "The catalog attach is READ_ONLY on the shared telemetry reader login (Decision 230 cl.3 as amended by Decision 239)."
 amendment_log:
+  - {date: "2026-12-21", semantic_break: false, change_class: prose_improvement, summary: "PLAN-transcript-slice-verb (rec-6274): the function also serves transcript_slice_masked; the verbs it already served are unchanged."}
   - date: "2026-10-29"
     semantic_break: false
     change_class: field_add

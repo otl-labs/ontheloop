@@ -1,9 +1,9 @@
 """ducklake_telemetry_content_reader Lambda entrypoint (Decision 239).
 
-Serves production transcript text masked, through two verbs only (one row, one session tree), on the telemetry reader's
-SELECT-only catalog login attached READ_ONLY. Env-pinned to the production telemetry catalog. Every served byte is masked
-here, every named_read writes exactly one value-free access-log line, and reads cover the last 90 days. Actions: describe
-and named_read. A stub package until rec-4696 builds, locks and deploys it.
+Serves production transcript text masked, through closed verbs only (one row, one session tree, one slice of a session),
+on the telemetry reader's SELECT-only catalog login attached READ_ONLY. Env-pinned to the production telemetry catalog.
+Every served byte is masked here, every named_read writes exactly one value-free access-log line, and reads cover the last
+90 days. Actions: describe and named_read. A stub package until rec-4696 builds, locks and deploys it.
 """
 
 from __future__ import annotations
@@ -26,11 +26,13 @@ from src.common.ducklake_content_read_verbs import (
 )
 from src.common.ducklake_metrics import log_invocation
 from src.lambdas.ducklake_telemetry_content_reader import access_log, masked
+from src.lambdas.ducklake_telemetry_content_reader import slice as slicing
 
 FUNCTION = "telemetry_content_reader"
 EXTENSION_DIRECTORY = os.environ.get("DUCKLAKE_EXTENSION_DIRECTORY", rt.LAMBDA_EXTENSION_DIRECTORY)
 SERVED_VERBS = frozenset(CONTENT_READS)
 SESSION_VERB = "session_transcript_masked"
+SLICE_VERB = "transcript_slice_masked"
 MAX_RESPONSE_BYTES = 6_000_000
 _REFUSED_KEYS = ("deadline_ms", "window", "window_days", "limit")
 
@@ -152,6 +154,8 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
             if started is not None and not tree_in_read_window(started, utc_now()):
                 return _response(404, {"ok": False, "error_type": "outside_read_window", "verb": verb})
             served_rows, served = masked.serve_session(rows, values, include_tool_output, remaining_ms)
+        elif verb == SLICE_VERB:
+            served_rows, served = slicing.serve_slice(rows, values, remaining_ms)
         else:
             served_rows, served = masked.serve_row(rows, values)
     except ev.EventReadInputError as exc:
