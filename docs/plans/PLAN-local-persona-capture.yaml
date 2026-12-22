@@ -1,0 +1,77 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: local-persona-capture
+intent: >-
+  A verdict persona run made in a local container delivers its telemetry rows and full transcript to the telemetry writer
+  right after its result is written, so local runs can be replayed and studied like the GitHub Actions ones (NS.6); a run
+  that is not delivered says so with a typed reason and a non-zero exit, and can be sent again from its files.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-local-persona-capture.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6092 (ws-agents-in-github, agent-capture-completeness), the pending
+  local_persona_runs row of config/agents.yaml. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:84, dec:212, dec:298, dec:300, dec:305, dec:306]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/local_run.py
+    action: Create
+    purpose: >-
+      The one supported way to run a persona locally. It takes every argument of the host CLI, runs it, and once the output
+      directory holds the run's files maps them (map_run, map_transcripts) and sends observations, agents, sessions and
+      transcripts through the capture client (make_client, _describe, _Sender) under the caller's agent_platform identity,
+      large payloads by the writer's content tier. It never changes the run's files; it adds delivery_status.txt with one line:
+      "delivered rows=N", "failed <reason>" or "off <switch>", and prints that line on stderr. Exit: the host's own code when
+      not 0; 5 when the run is good and its delivery is not; else 0. A transcript loss class (transcript_stage.LOSS_CLASSES
+      or an absent content log) sends the other three tables, no transcript rows, and fails naming the class. Off only for
+      OTL_TURN_CAPTURE=off, GITHUB_ACTIONS=true or capture.yaml enabled false; missing credentials are a failure. --resend DIR
+      sends a directory again by hand (rows are idempotent on identity; no queue, Decision 84 I-4). --check DIR... compares each
+      directory's rows with telemetry_probe's counts and exits 5 when any run is not fully there.
+    new_imports: [scripts.personas.transcript_stage, scripts.telemetry_capture.switch, scripts.telemetry_capture.runner, scripts.telemetry_capture.transport, src.persona_hosts.local_container.cli, src.turn_capture.host_run, src.turn_capture.litellm_producer, src.turn_capture.litellm_transcripts, src.turn_capture.render]
+  - file: src/persona_hosts/local_container/cli.py
+    action: Modify
+    purpose: >-
+      build_parser() is split out of main() for the wrapper; main() keeps its behaviour. Run as a module the file refuses with
+      exit 2 and names scripts.personas.local_run, so no command-line run leaves its telemetry behind. It still imports nothing
+      from scripts (.importlinter).
+  - file: tests/persona_hosts/local_container/test_cli_capture.py
+    action: Create
+    purpose: >-
+      rec-6092's acceptance node, end to end over the stub provider and docker shim with a fake writer, plus the failure,
+      transcript-loss, re-send, off-switch and refused-directory cases.
+  - file: tests/personas/test_local_run.py
+    action: Create
+    purpose: local_run's unit cases (exit-code table, status tokens, --check counting), with no subprocess.
+  - file: tests/persona_hosts/local_container/test_cli.py
+    action: Modify
+    purpose: One node, the bare module run refuses with exit 2 and names the wrapper; no existing assertion changes.
+  - file: tests/persona_hosts/conformance_suite.py
+    action: Modify
+    purpose: >-
+      The CLI builder launches the wrapper, and test_cli_run_is_measured's exact file list gains delivery_status.txt, which
+      reads "off github_actions" in CI.
+  - file: tests/persona_hosts/local_capture_proof.py
+    action: Create
+    purpose: >-
+      The live proof, never collected by pytest: registers a fresh synthetic:local-capture-<hex> ref, launches three runs
+      through the wrapper on the stub provider (no model cost), one with its HTTPS route cut, and reads all three back.
+    new_imports: [scripts.telemetry_capture.transport]
+  - file: config/agents.yaml
+    action: Modify
+    purpose: >-
+      local_persona_runs goes from pending to captured, adapters [litellm_events]; the header's accepted residuals name a
+      scripts/run_persona.py started by hand with no host, which has no host-run sidecar to map.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      One coupling row (the next free PC id) saying the local_container host's delivery lives in the wrapper, PC-19's sibling
+      (Decision 212 cl.3), and its amendment_log line.
+bundled_recommendations: [rec-6092]
+followon_recs: []
+context:
+  - "Draft for the decision scout and the operator's sign-off; the verification plan, item_outcomes ledger and obligations follow it."
+gate_rounds: []
