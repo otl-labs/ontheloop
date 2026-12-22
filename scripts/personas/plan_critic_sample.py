@@ -206,7 +206,9 @@ def pick(root: Path, start_rev: str, until_rev: str, exclude: list[str]) -> list
         raise SampleError("start_not_ancestor")
     batch = _batch(records, start, rules)
 
-    merged, picked, multi_plan = Counter(), Counter(), 0
+    merged: Counter[str] = Counter()
+    picked: Counter[str] = Counter()
+    multi_plan = 0
     rows: list[dict[str, str]] = []
     for sha, plans in plan_merges(git, start, until):
         if len(plans) > 1:
@@ -264,7 +266,7 @@ def tally(root: Path, start_rev: str) -> dict[str, Any]:
     batch = _batch(records, start, rules)
     misses = [r for r in batch if _is_miss(r)]
     first_real = [next(f for f in r.findings if f.ruling == "real") for r in misses]
-    by_stratum = Counter(r.stratum for r in batch)
+    by_stratum: Counter[str] = Counter(r.stratum for r in batch)
     return {
         "audits": len(batch),
         "by_stratum": {s: by_stratum[s] for s in STRATA},
