@@ -386,6 +386,21 @@ class TestPublishableReason:
     def test_empty_reason(self, publish, empty: str) -> None:
         assert publish(" \n ") == empty
 
+    @pytest.mark.parametrize("text", ["- one\n- two", "**Risk:** high", "-1 replicas"])
+    def test_plain_text_keeps_its_leading_markers(self, text: str) -> None:
+        assert reason_line(text) == " ".join(text.split("\n"))
+        assert reason_block(text) == "\n".join(f"> {line}" for line in text.split("\n"))
+
+    def test_unicode_spaces_separate_words(self) -> None:
+        assert reason_line("a\xa0b\u2003c") == "a b c"
+
+    @pytest.mark.parametrize("prefix", ["", "- ", "1. "])
+    def test_link_reference_definition_stays_visible(self, prefix: str) -> None:
+        assert reason_block(f"{prefix}[//]: # (hidden)") == f"> {prefix}\\[//]: # (hidden)"
+
+    def test_ordinary_link_is_left_alone(self) -> None:
+        assert reason_block("[a](https://example.com): b") == "> [a](https://example.com): b"
+
     def test_non_string_result_gives_no_reason(self) -> None:
         assert revise_reason(json.dumps({"type": "result", "result": None})) == "(no reason given)"
 

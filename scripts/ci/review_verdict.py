@@ -129,6 +129,8 @@ _RAW_OUTPUT_CAP = 500
 _NO_REASON = "(no reason given)"
 _TOKEN_TAIL = re.compile(r"\A:?(?:\*\*|__)?[ :\-]*")
 _HTML_OPEN = re.compile(r"<(?=[A-Za-z/!?])")
+# A link reference definition ("[label]: target") renders as nothing, so its opening bracket is escaped.
+_REF_DEFINITION = re.compile(r"^([ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*)\[(?=(?:[^\]\\]|\\.)*\]:)", re.MULTILINE)
 
 
 def _reason_text(raw_output: str) -> tuple[str, int]:
@@ -139,7 +141,7 @@ def _reason_text(raw_output: str) -> tuple[str, int]:
         result_field = envelope.get("result")
         source, cap = result_field if isinstance(result_field, str) else "", _REASON_CAP
     match = _REVISE_PATTERN.search(source)
-    return (source[match.end() :] if match else ""), cap
+    return (_TOKEN_TAIL.sub("", source[match.end() :]) if match else ""), cap
 
 
 def _publishable(reason: str, cap: int) -> tuple[str, str]:
@@ -149,9 +151,10 @@ def _publishable(reason: str, cap: int) -> tuple[str, str]:
         sys.path.insert(0, repo_root)
     from scripts.terraform_apply_guard import _redact
 
-    lines = ("".join(ch for ch in line.expandtabs(4) if ch.isprintable()).rstrip() for line in reason.splitlines())
+    spaced = ("".join(" " if ch.isspace() else ch for ch in line.expandtabs(4)) for line in reason.splitlines())
+    lines = ("".join(ch for ch in line if ch.isprintable()).rstrip() for line in spaced)
     text = re.sub(r"\n{3,}", "\n\n", _redact("\n".join(lines)))
-    text = _TOKEN_TAIL.sub("", text).strip("\n")
+    text = text.strip("\n")
     # The runner parses the legacy ##[command] form anywhere in a log line, not only at its start.
     text = text.replace("##[", "## [")
     if not text.strip():
@@ -163,7 +166,9 @@ def _publishable(reason: str, cap: int) -> tuple[str, str]:
 
 def reason_line(reason: str, cap: int = _REASON_CAP) -> str:
     """Plain reason text as one publishable line, for a job log."""
-    return re.sub(r"\s+", " ", " ".join(_publishable(reason, cap))).strip().lstrip(" :-")
+    line = re.sub(r"\s+", " ", " ".join(_publishable(reason, cap))).strip()
+    # A line must never open with a "::" runner command.
+    return line.lstrip(" :-") if re.match(r"[ :\-]*::", line) else line
 
 
 def reason_block(reason: str, cap: int = _REASON_CAP) -> str:
@@ -173,7 +178,8 @@ def reason_block(reason: str, cap: int = _REASON_CAP) -> str:
     hide part of itself nor swallow what follows it.
     """
     text, note = _publishable(reason, cap)
-    quoted = "\n".join(f"> {line}".rstrip() for line in _HTML_OPEN.sub("< ", text).split("\n"))
+    shown = _REF_DEFINITION.sub(r"\1\\[", _HTML_OPEN.sub("< ", text))
+    quoted = "\n".join(f"> {line}".rstrip() for line in shown.split("\n"))
     return f"{quoted}\n\n{note}" if note else quoted
 
 
