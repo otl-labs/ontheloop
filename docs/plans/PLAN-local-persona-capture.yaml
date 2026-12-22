@@ -66,21 +66,23 @@ scope:
   - file: tests/persona_hosts/local_capture_proof.py
     action: Create
     purpose: >-
-      The live proof, never collected by pytest, and the stub_host and run_argv helpers test_cli_capture.py shares: registers a
-      fresh synthetic:local-capture-<hex> ref, launches three runs through the wrapper on the stub provider (no model cost), a
+      The live proof, never collected by pytest, and the stub_host and run_argv helpers test_cli_capture.py shares: registers
+      the fixed ref synthetic:local-capture (a repeat registration is a no-op), launches three runs through the wrapper on the stub provider (no model cost), a
       small one, one whose tool result spills to the blob store and one with its HTTPS route cut, re-sends the third and reads
       all three back.
     new_imports: [scripts.telemetry_capture.transport, tests.persona_hosts.conformance_suite]
   - file: config/agents.yaml
     action: Modify
     purpose: >-
-      local_persona_runs goes from pending to captured, adapters [litellm_events]; a comment on the row names its two known gaps,
-      each owned by an open rec: a timed-out run (rec-6484) and a scripts/run_persona.py started by hand with no host (rec-6485).
+      local_persona_runs goes from pending to captured, adapters [litellm_events], with a comment naming its known gap, a
+      timed-out run (rec-6484). Its module moves to a row of its own, bare_persona_runs (host local, modules
+      [scripts/run_persona.py], pending, owner rec-6485, review_by 2027-03-01): a start by hand with no compute host stays
+      uncaptured, and the full tier goes red if that lapses (Decision 305 cl.4).
   - file: docs/contracts/ports.yaml
     action: Modify
     purpose: >-
-      One coupling row (the next free PC id; status accepted, owning_item dec-300) saying the local_container host's delivery
-      lives in the wrapper, PC-19's sibling (Decision 212 cl.3), and its amendment_log line.
+      One coupling row (the next free PC id; status open, owning_item rec-6172, as PC-19) saying the local_container host's
+      delivery lives in the wrapper (Decision 212 cl.3), and its amendment_log line.
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/persona_hosts/conformance_suite.py::test_cli_run_is_measured"
     disposition: planned-change
@@ -104,7 +106,9 @@ acceptance_criteria:
     The conformance suite's CLI run goes through the wrapper with capture off: its exact file list is the former one plus
     delivery_status.txt reading "off environment", and a change to the wrapper alone triggers that suite in pr-validate.
   - The bare host CLI module refuses with exit 2 and no caller of it remains.
-  - config/agents.yaml records local_persona_runs as captured and validate_capture_coverage passes.
+  - >-
+    config/agents.yaml records local_persona_runs as captured and a hand-started run_persona.py as its own pending row, and
+    validate_capture_coverage passes.
   - >-
     Live, before and after the merge: three runs launched by the proof are three runs held whole by the production telemetry
     writer, one of them only after a cut route, exit 5 and a re-send.
@@ -117,10 +121,11 @@ item_outcomes:
     - {outcome: "killed during delivery: delivery_status.txt still reads failed interrupted and the caller sees the kill", ends: red}
     - {outcome: "timed out or docker unreachable: the host exits 3 and keeps no evidence, so nothing can be sent (rec-6484 owns keeping it)", ends: red}
     - {outcome: "run inside GitHub Actions (GITHUB_ACTIONS=true), a public runner with no private path here: not sent, status off github_actions", ends: named_loss, accepted_by: "dec:305"}
-    - {outcome: "capture deliberately switched off (OTL_TURN_CAPTURE=off or capture.yaml enabled false): not sent, status off <switch>, no error (operator, 2026-12-22 21:22Z)", ends: named_loss, accepted_by: rec-6092}
+    - {outcome: "capture deliberately switched off (OTL_TURN_CAPTURE=off or capture.yaml enabled false): not sent, status off <switch>, no error (operator, 2026-12-22 21:22Z)", ends: named_loss, accepted_by: rec-6579}
   denominator: >-
     The proof's own list of the runs it launched, over one closed window (its first launch to its last exit); the wrapper never
-    supplies it. An ordinary local run has no outside count and answers to its caller by exit code (operator, 2026-12-22 21:22Z).
+    supplies it. Deferred from Decision 298 cl.4 and Decision 305 cl.5 on the operator's word (2026-12-22 21:22Z), owned by
+    rec-6579: an ordinary local run has no outside count and answers to its caller by exit code.
   reconcile_step: 8
 verification_plan:
   - step: 1
@@ -154,15 +159,16 @@ verification_plan:
     graduation_check_id: local-persona-capture-no-bare-cli-caller
   - step: 3
     phase: pre-deploy
-    action: The capture registry and the ports contract pass on the real tree, and the row reads captured.
+    action: The capture registry and the ports contract pass on the real tree, and the two rows read captured and pending.
     command: >-
       bin/venv-python -c "import yaml; from pathlib import Path;
       from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as a;
       from scripts.checks.misc.validate_capture_coverage import validate_capture_coverage as b; f = []; a(f); b(f);
-      rows = yaml.safe_load(Path('config/agents.yaml').read_text(encoding='utf-8'))['surfaces'];
-      print('FAILED', f, 'STATE', next(r for r in rows if r['id'] == 'local_persona_runs')['capture']['state'])"
-    expected: the last line reads FAILED [] STATE captured
-    expected_literals: ["FAILED [] STATE captured"]
+      rows = {r['id']: r['capture']['state'] for r in
+      yaml.safe_load(Path('config/agents.yaml').read_text(encoding='utf-8'))['surfaces']};
+      print('FAILED', f, 'STATE', rows['local_persona_runs'], rows['bare_persona_runs'])"
+    expected: the last line reads FAILED [] STATE captured pending
+    expected_literals: ["FAILED [] STATE captured pending"]
     fix_if: a finding names either file; fix the row, never the check
     hermetic: true
     graduation: waive
@@ -183,7 +189,8 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Live proof from the build session, on the branch: three runs through the wrapper against the production telemetry writer
-      under a fresh registered synthetic ref (no model cost; 33 rows and one blob, kept for good, Decision 236 cl.1).
+      under the registered synthetic:local-capture ref (no model cost; 33 rows and one blob a pass, kept for good, Decision 236
+      cl.1).
     command: bin/venv-python -m tests.persona_hosts.local_capture_proof
     expected: >-
       exit 0 and the lines "launched=3 codes=[0, 0, 5] blob_spilled=True result_kept=True", "check_before_resend=5 resend=0
@@ -305,7 +312,7 @@ test_obligations:
     behavior: the surface is on the list as captured, with an adapter that exists
     verification_step: 3
     command: from scripts.checks.misc.validate_capture_coverage import validate_capture_coverage as b
-    red_green_expectation: red before (STATE pending), green after
+    red_green_expectation: red before (KeyError, no bare_persona_runs row), green after
   - source: docs/contracts/ports.yaml
     behavior: the coupling row names declared ports and a legal owner
     verification_step: 3
@@ -322,9 +329,9 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Operator: Benjamin approved the approach with 'write the plan' on 2026-12-22 21:22Z (thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyUGwtDcHwJ3g7J56rEFJrMM), accepting that a run with capture switched off is not sent and that ordinary runs have no outside count. He asked that repo CI checks can never run locally with capture off as a way round it: they cannot, see constraints[3]."
-  - "Prototype: /mnt/project-files/local-persona-capture-rec-6092/PROTOTYPE.diff, on main 3493147a. Steps 1 to 3 pass on it, and step 5 passes against a stand-in writer. The build may start from it, and owns every line of it."
+  - "Prototype: /mnt/project-files/local-persona-capture-rec-6092/PROTOTYPE.diff, applies on main aaf9fac1. Steps 1 to 3 pass on it, and step 5 passes against a stand-in writer. The build may start from it, and owns every line of it."
   - "UNPROVEN, owned by rec-6092 through step 5: a blob upload under a session's identity (the S3 host answers from a session, read 2026-12-22 21:26Z; no upload was made). Live and read-only so far: describe and telemetry_probe answer 200."
-  - "Decision-scout round 1: Decisions triaged: 258 of 258; Roadmap items intersected: 5, CONFLICT 0, RELATED 5; Serves: NS.6 4/5. CITE 84, 207, 212, 236, 298, 300, 305, 306. WARN 305: the two uncaptured paths are known gaps owned by rec-6484 and rec-6485. WARN 298: item_outcomes. NOTE 236: the proof's rows sit under a registered synthetic ref that real reads exclude."
+  - "Decision-scout round 2: FLAGS_FOUND; Decisions triaged: 260 of 260; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE 84, 207, 212, 236, 298, 300, 305, 306. All four flags folded: WARN 298 (rec-6579 owns the missing outside count and the switched-off loss), WARN 305 (bare_persona_runs is its own pending row), WARN 212 (the coupling row is open under rec-6172), NOTE 236 (one fixed ref; the smoke twin cannot carry the proof, because a session's only telemetry writer route is production, Decision 256 cl.2, and telemetry_probe's use here follows the capture CLI's own probe)."
   - "Consult (Fable, blind): advisor-brief/ADVICE.md beside the prototype, adopted except that the bare host CLI refuses."
   - "red_overlap at plan time (2026-12-22 21:3xZ): blocked by rec-6543 on 14 selected tests in common, no source file; rec-6518 is disjoint. Deferral: both reds are the telemetry reader's, and this plan calls only the writer (append_telemetry, begin_blobs, telemetry_probe). The build re-runs red_overlap and stops to the coordinator if it still blocks."
   - "docs/contracts/ports.yaml is also scoped by the unbuilt PLAN-litellm-tool-call-observations (rec-6102), which changes how map_run is called too: whichever builds second adapts. The other unbuilt editors plan_obligations names are built and only undeclared (#3240, #2569, #3058)."
@@ -349,6 +356,7 @@ execution_steps:
   - "Report: what was implemented, verification results"
 rollback: >-
   Revert the merge: the wrapper goes, the host CLI runs directly again and the agents.yaml row returns to pending under rec-6092
-  (re-opened). Rows already sent stay; they are true records of real runs. Nothing deployed changes.
+  (re-opened), which needs the operator's word because the row leaves captured (Decision 306). Rows already sent stay; they are true records of real runs. Nothing deployed changes.
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ba2f4255bf795a4e2e42caa295e94e2f988dd2925526c4b1d29e84562e6a1a6f"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a00d90dd0b9b3b809ba22cdfa9f88b7e028d9fb3fb1088613406d7d8837a3966"}
