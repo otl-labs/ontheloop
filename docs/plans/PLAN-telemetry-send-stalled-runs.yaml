@@ -118,17 +118,27 @@ verification_plan:
     phase: post-deploy
     action: >-
       Reconcile one closed window (Decision 298 cl.5): T0 = the first full UTC hour after the first post-merge sweep, T1 =
-      T0 + 24 h, read at least 3 h after T1 so every run created in the window has been swept.
+      T0 + 24 h, read at least 8 h after T1 so every run created in the window has completed or passed 6 h and been swept.
+      The reconcile counts completed runs; the second read names each run of the window still unfinished with its last end
+      line.
     command: >-
       : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK"
       && GH_TOKEN="$TOK" bin/venv-python -m scripts.personas.telemetry_send_reconcile --repo otl-labs/ontheloop --from
-      "$T0" --to "$T1"
+      "$T0" --to "$T1" && GH_TOKEN="$TOK" T0="$T0" T1="$T1" bin/venv-python -c "import os; from scripts.personas import
+      telemetry_send as ts, telemetry_send_reconcile as r; from scripts.personas.telemetry_send_cursor import _parse; repo
+      = 'otl-labs/ontheloop'; tok = os.environ['GH_TOKEN']; a, b = os.environ['T0'], os.environ['T1']; rows =
+      r._collect(f'/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?created={a}..{b}', 'workflow_runs', tok); stuck =
+      [str(x['id']) for x in rows if x['status'] != 'completed']; last = r.last_tokens(repo, tok, _parse(a)) if stuck else
+      {}; print('listed', len(rows), 'unfinished', {i: last.get(i) for i in stuck}); raise SystemExit(1 if any(i not in
+      last for i in stuck) else 0)"
     expected: >-
-      Exit 0 and a PERSONA_TELEMETRY_RECONCILE line with unaccounted=0 and sent_missing=0; T0 and T1 recorded in the
-      proof.
+      Exit 0, a PERSONA_TELEMETRY_RECONCILE line with unaccounted=0 and sent_missing=0, and a line naming every unfinished
+      run of the window (usually none) with its end token; T0 and T1 recorded in the proof.
     fix_if: >-
       No token or no T0 is BLOCKED, recorded, never a pass; unaccounted names a run this change made the sweep miss, fix
-      forward; a named-loss class is recorded on its accepting rec with the run ids.
+      forward; an unfinished run with no end token whose jobs listing shows run and run-fallback completed is a miss, fix
+      forward, and one with an uploading job still open is ledger row 4, recorded with its account_late line; a named-loss
+      class is recorded on its accepting rec with the run ids.
     hermetic: false
     after_merge: true
     after_merge_reason: Needs a closed 24 h window of real post-merge sweeps.
@@ -162,6 +172,7 @@ item_outcomes:
     - {outcome: "a run unfinished at most 6 h after creation: a non-final skip; a later sweep takes it once it completes or passes 6 h", ends: delivered}
     - {outcome: "a run unfinished past 6 h whose uploading jobs have both finished: handled like a completed run (its rows sent, or an existing outcome); PLAN-telemetry-send-hidden-runs listed this as a loss accepted by rec-6469", ends: delivered}
     - {outcome: "a run unfinished past 6 h with an uploading job still open: skipped each sweep and read once both finish; if they never do, anything the primary job uploaded expires unsent and the run reds once as account_late in the same job's transcript sweep 24 h after creation", ends: red}
+    - {outcome: "after a lost cursor, a stalled run created before the new baseline and over 24 h old: baselined and recorded unread like a completed one, even with an uploading job open", ends: named_loss, accepted_by: rec-6124}
   drain:
     arrival_per_day: "445 persona-verdict runs on the worst measured day; stalled runs: 1 seen since 2026-12-10"
     capacity_per_pass: "GET_CAP 200 GETs a sweep at 2 to 3 GETs a run, about 66 to 100 runs; a stalled run costs 1 GET a sweep while an upload job is open and 1 more than a completed run when read"
@@ -174,7 +185,8 @@ item_outcomes:
   denominator: >-
     GitHub's listing of main's persona-verdict.yml runs created in the window with no status filter, kept to completed
     rows and the admit fields, read by the reconcile itself (telemetry_send_reconcile.listed_runs), never by the sweep. A
-    run that never completes is outside it; the transcript sweep's account_late is that run's red.
+    run that never completes is outside that count; step 5's second read lists the window's unfinished runs from the same
+    GitHub listing, and the transcript sweep's account_late is such a run's red.
   reconcile_step: 5
 constraints:
   - "Print rule unchanged (Decision 290 cl.2): run ids, attempts and fixed tokens only."
@@ -183,15 +195,17 @@ constraints:
 context:
   - "rec-6469 (Medium, ours). BUILD ORDER: after rec-6226's build is on main; this plan edits the code and the test file that build creates. rec-6226 may stay open until its proof PR; its merged code is what this build needs."
   - "Approach chosen by Benjamin on 2026-12-22 (Read stalled runs after 6 h; a blind consult's option), split from rec-6226 at their word. The upload-jobs check answers the consult's risks: an outcome recorded too early, a pending fallback job, and a re-run, which keeps the old created_at."
-  - "Why 6 h: the workflow's job time limits add up to about 3 h (185 min), and the slowest of the last 600 runs took 0.82 h from creation to finish (Actions API, 2026-12-22). A read at 6 h leaves about 18 h before the artifact expires, over the 16 h worst GitHub-cron gap (Decision 250 cl.3)."
+  - "Why 6 h: the workflow's job time limits add up to about 3 h (185 min), and the slowest of the last 600 runs took 0.82 h from creation to finish (Actions API, 2026-12-22). A read at 6 h leaves about 18 h before the artifact expires, over the 16 h worst GitHub-cron gap (Decision 250's 2026-11-12 Update)."
   - "Live facts (Actions API, 2026-12-22): 48584788679 is the one stalled run, waiting on post since 2026-12-10 with run and run-fallback skipped, so nothing was lost; an in_progress run lists run but no run-fallback, which is why an absent job counts as unfinished; a re-run's jobs listing holds only the new attempt's jobs (51023226832)."
   - "Known residual, ends red: if run uploaded and run-fallback then hangs, the primary's rows wait with it and expire. It needs a primary outage and a stall in the same run; the run still reds as account_late at 24 h."
-  - "Accepted: after a lost cursor a stalled run older than 24 h is baselined like a completed one (rec-6124). A stalled run whose jobs read fails once and next shows an open upload job reds as unlisted: a loud answer for a run that is stuck anyway."
+  - "Accepted: after a lost cursor a stalled run older than 24 h is baselined like a completed one (rec-6124, ledger row 5). A stalled run whose jobs read fails once and next shows an open upload job reds as unlisted: a loud answer for a run that is stuck anyway."
   - "Prototype on rec-6226's PROTOTYPE.diff (2026-12-22): 10 unfinished-run cases pass, the 164 cases of the other sweep suites pass, ruff is clean, step 3 passes live and every mutant test_obligations names is red. /mnt/project-files/telemetry-send-stalled-runs/PROTOTYPE.diff; the build may start from it and owns every line."
-  - "Size: telemetry_send.py measures 479 SLOC after rec-6226's prototype and 491 of 500 after this one. Unbuilt PLAN-persona-telemetry-aged-out (rec-5984) and PLAN-litellm-tool-call-observations (rec-6102) also edit it. Relief is execution step 1, never a budget raise (Decision 128)."
+  - "Size: telemetry_send.py measures 479 SLOC after rec-6226's prototype and 491 of 500 after this one. Unbuilt PLAN-persona-telemetry-aged-out (rec-5984) and PLAN-litellm-tool-call-observations (rec-6102) also edit it, both still waiting on other work (rec-5984 on rec-5972), and rec-5984's plan names its own decomposition past 500. Relief here is execution step 1, never a budget raise (Decision 128)."
   - "red_overlap at plan time (2026-12-22 14:2xZ): blocked only by slo_breached on rec-6423, rec-6424, rec-6465 and rec-6466, none sharing a file. Deferral: this plan neither touches nor repairs those reds; Benjamin allowed our builds that share no file with them to proceed (2026-12-22 09:10Z); the build re-runs red_overlap and waits only on a shared-file red."
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:f9019c5c): CITE 128, 235, 250, 290, 298, 299; NOTE 298 cl.2 and cl.5 (stalled runs outside step 5's count, the baselined case missing from the ledger): both fixed, step 5 gains the unfinished-run read and the ledger row 5. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
   - "closes_criteria empty: no T4.32 criterion turns on this sweep change."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f9019c5c463c9a5f21afdffc471460a6e7b5e9771197b76017fe3c6a7b7b0909"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
