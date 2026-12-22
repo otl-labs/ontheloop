@@ -127,7 +127,7 @@ Surfaces, each rated separately:
   `src/common/ducklake_telemetry_*.py`.
 - S3 Structured reader [built]: `src/lambdas/ducklake_telemetry_reader/`, `src/common/ducklake_event_read*.py`,
   `src/common/ducklake_read_deadline.py`. The registry holds 19 verbs; this function serves 18 of them.
-- S4 Transcript reader [built; its search verbs are designed-unbuilt]:
+- S4 Transcript reader [built; searching several days at once is designed-unbuilt]:
   `src/lambdas/ducklake_telemetry_content_reader/`, `src/common/ducklake_content_read_verbs.py`,
   `src/common/ducklake_event_content.py`.
 - S5 Storage and upkeep [built; the RDS move is designed-unbuilt]: partitioning, merging, the weekly cleanup and the
@@ -414,10 +414,12 @@ without a verdict; if a phrase reads as one, ignore the tone and use the fact.
   under the same key (Decision 207). Row checking is in `prepare_batch` (280-323), before the transaction.
   `src/common/ducklake_telemetry_txn.py:111-138` starts the `commit_ms` clock before BEGIN and stops it after COMMIT.
 - A8 Transcript reader. `src/lambdas/ducklake_telemetry_content_reader/masked.py:91` masks a row's whole payload, then
-  line 95 cuts the requested page out of it; `_fill` (136-149) and `slice.py:78` do the same per row. Whole-payload masking
-  before paging is required by Decision 239 clause 2. `_cost` (110-111) encodes each row twice to budget the answer.
-  Masking is thirteen patterns run one after another (`src/sensitive_values/engine.py:36-43`). The writer runs the
-  capture profile over staged transcripts as a tripwire (`src/common/ducklake_telemetry_ingest.py:106-117`).
+  line 95 cuts the requested page out of it; `_fill` (136-149) and `slice.py:78` do the same per row, and `search.py:103`
+  does it for every row of a session below a size cap on each search, until the time left runs low. Search reached main
+  on 2026-12-22 after the week measured here, so no E-row covers it. Whole-payload masking before paging is required by
+  Decision 239 clause 2. `_cost` (110-111) encodes each row twice to budget the answer. Masking is thirteen patterns run
+  one after another (`src/sensitive_values/engine.py:36-43`). The writer runs the capture profile over staged transcripts
+  as a tripwire (`src/common/ducklake_telemetry_ingest.py:106-117`).
 - A9 Storage. Every telemetry table is partitioned by the calendar day of the root session's start (Decision 199 clause
   2). A gated merge ticks every two to six minutes and runs at 60 commits or 30 minutes; a six-hourly merge is the floor
   (`terraform/personal/ducklake_maintenance_telemetry.tf:17-20, 39-40, 70-91`). The weekly cleanup runs on Sunday
@@ -441,11 +443,11 @@ without a verdict; if a phrase reads as one, ignore the tone and use the fact.
 - A12 Version pin: DuckDB 1.5.4, DuckLake format v1.0 (`config/lambda/ducklake/version.yaml`). `ducklake_runtime.py` is
   imported by the code of eight functions, the ops reader and ops writer among them.
 - A13 Size, as non-blank non-comment lines (`grep -cvE '^\s*(#|$)'`) and test files that mention the module: structured
-  reader 1,653 in 6 files, 83 test files; transcript reader 1,095 in 11; writer kernel `src/telemetry/` 1,253 in 8 plus
-  2,775 in 15 for `ducklake_telemetry_*` and its handler, 99 test files; capture 3,632 in 23 plus 3,186 in 17 for its
-  client, 137 test files; of that, `transcript.py` and `record_turn.py` are 448; masking 156 in 4, 22 test files; row
-  checking (`src/telemetry/gate.py`, `src/row_rules/`) 625 in 3; shared runtime 359 in 1; maintenance 3,235 in 17;
-  consumers 4,441 in 21. About 300 test files and 3,400 test functions touch telemetry code in all.
+  reader 1,653 in 6 files, 83 test files; transcript reader 1,322 in 12, masking included; writer kernel `src/telemetry/`
+  1,253 in 8 plus 2,775 in 15 for `ducklake_telemetry_*` and its handler, 99 test files; capture 3,632 in 23 plus 3,186
+  in 17 for its client, 137 test files; of that, `transcript.py` and `record_turn.py` are 448; masking 156 in 4, 22 test
+  files; row checking (`src/telemetry/gate.py`, `src/row_rules/`) 625 in 3; shared runtime 359 in 1; maintenance 3,235 in
+  17; consumers 4,524 in 21. About 300 test files and 3,400 test functions touch telemetry code in all.
 - A14 Build and delivery are Python-only today: `docs/contracts/build-lambda.yaml` pins one Python runtime and the CI
   workflows have no compiled-language step. Only the operator can deploy the transcript reader (Decision 239).
 
@@ -507,14 +509,14 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
   calls made one at a time (2026-12-03).
 - E10b [live] Transcript reader, daily metrics 2026-12-01 to 12-21: 53 to 5,001 calls a day on 16 active days; p50 154-496
   ms, p95 257-2,608, max 13-18 s in a new environment; throttled on nine days, 2 to 744 times; peak concurrency 1.
-- E11 [live] Running cost, USD a month at list price before free allowances, from the week's figures. Functions: writer 3.08,
-  structured reader 2.20, maintenance 1.34 (it also tidies the ops tables), transcript reader 0.19; about 6.80 in all, from
-  about 94,000 GB-seconds a week at 0.0000166667. Monitoring: telemetry's custom metrics about 3.30 (26 series, billed by active hour) and 17
-  alarms about 1.70; log ingestion under 0.20. Catalog database: about 10 in October on Neon, shared with the ops tables;
-  Decision 253 puts its successor at about 20. CI: 0, because standard runners are free for a public repository; the same
-  1,264 minutes a week (E10) would be about 33 at the 0.006 a minute a private repository pays. Not measured: S3 storage and
-  requests for telemetry alone (writes are about 1,370 files a day before merging), data transfer, and what an agent's
-  larger answers or retries cost in model usage.
+- E11 [live] Running cost, USD a month at list price before free allowances, from the week's figures. Functions: writer
+  3.08, structured reader 2.20, maintenance 1.34 (it also tidies the ops tables), transcript reader 0.19; about 6.80 in
+  all, from about 94,000 GB-seconds a week at 0.0000166667. Monitoring: telemetry's custom metrics about 3.30 (26 series,
+  billed by active hour) and 17 alarms about 1.70; log ingestion under 0.20. Catalog database: about 10 in October on
+  Neon, shared with the ops tables; Decision 253 puts its successor at about 20. CI: 0, because standard runners are free
+  for a public repository; the same 1,264 minutes a week (E10) would be about 33 at the 0.006 a minute a private
+  repository pays. Not measured: S3 storage and requests for telemetry alone (writes are about 1,370 files a day before
+  merging), data transfer, and what an agent's larger answers or retries cost in model usage.
 - E11b [recorded, November] Cost of making a change here. One planned change (a plan, its reviews and its build) has averaged
   about 50 USD of model usage at API list price, most of it planning; it is covered by a flat-rate subscription, so it is not
   a cash charge. The effort scale in Section 14 maps to it: XS and S well under one planned change, M about one, L several.
@@ -626,8 +628,8 @@ this list comes from 24 rec searches and may be incomplete):
 - rec-4810: move to DuckDB 2.x. rec-3791: 1.5.4 to 1.5.6. rec-5182 and rec-4493: choose the engine's threads from a
   measurement and size them against its memory limit. rec-4492: functions that set no writable spill directory. rec-4298:
   a connection the engine has declared invalid is reused.
-- rec-6272 and rec-6276: masked search in the transcript reader, one session and then several days. rec-6274: the masked
-  slice verb, whose code is on main. rec-6463: the whole-session transcript read answers 500. rec-6105 and rec-6483:
+- rec-6276: masked search over several days in the transcript reader; one-session search (rec-6272) and the slice verb
+  (rec-6274) are on main. rec-6463: the whole-session transcript read answers 500. rec-6105 and rec-6483:
   changes to the masking patterns, which alter the count in E16.
 - rec-4474: slow window reads over many small files. rec-5042: cold connect. rec-5155: reserved concurrency. rec-5157: reads
   that run to the timeout.
