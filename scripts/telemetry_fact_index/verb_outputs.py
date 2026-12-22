@@ -41,15 +41,47 @@ _SESSION_ROW_KEYS = (
     "too_large",
 )
 
+_SLICE_ENVELOPE_KEYS = (
+    "rows",
+    "total_steps",
+    "first_step",
+    "last_step",
+    "truncated",
+    "next_from_step",
+    "partial_step",
+    "served_bytes",
+    "conflicts",
+    "detector",
+    "data_class",
+)
+_SLICE_ROW_KEYS = (
+    "step",
+    "session_id",
+    "producer",
+    "event_id",
+    "parser_version",
+    "event_timestamp",
+    "purpose",
+    "origin",
+    "omitted_reason",
+    "text",
+    "masked_bytes",
+    "masked_sha256",
+    "elided_bytes",
+    "mask_counts",
+)
+
 DECLARED_CONTENT_VERBS: dict[str, tuple[str, ...]] = {
     "transcript_row_masked": _ROW_MASKED_KEYS,
     "session_transcript_masked": (*_SESSION_ENVELOPE_KEYS, *_SESSION_ROW_KEYS),
+    "transcript_slice_masked": (*_SLICE_ENVELOPE_KEYS, *_SLICE_ROW_KEYS),
 }
 
 CONTENT_MAPS: dict[str, dict[str, str]] = {
     "transcript_content": {"data": "content", "omitted_reason": "content_omitted_reason"},
     "transcript_row_masked": {"data": "content", "omitted_reason": "content_omitted_reason"},
     "session_transcript_masked": {"text": "content", "omitted_reason": "content_omitted_reason"},
+    "transcript_slice_masked": {"text": "content", "omitted_reason": "content_omitted_reason"},
 }
 
 

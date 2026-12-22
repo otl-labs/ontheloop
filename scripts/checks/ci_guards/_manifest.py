@@ -262,6 +262,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/dependabot.yml",
             "scripts/ci/dependabot_auto_merge.sh",
+            "config/persona_verdict_egress.yaml",
             "scripts/checks/ci_guards/validate_dependabot_config.py",
             *CHECKS_TOP_GLOBS,
         ),

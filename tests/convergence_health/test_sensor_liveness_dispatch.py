@@ -102,7 +102,9 @@ def test_assess_peer_anchors_on_the_bot_run() -> None:
 
 def _aws_cron_period(expr: str) -> int:
     hour = re.fullmatch(r"cron\(\S+ (\S+) \S+ \S+ \S+ \S+\)", expr).group(1)
-    return 3600 if hour == "*" else int(hour.split("/")[1]) * 3600
+    if hour == "*":
+        return 3600
+    return int(hour.split("/")[1]) * 3600 if "/" in hour else 86400
 
 
 def _tight_rows() -> list[dict[str, Any]]:
@@ -116,14 +118,17 @@ def _period(workflow: str) -> int:
 def test_dispatched_loops_use_the_tightened_floor() -> None:
     peers = sl.derive_scheduled_peers()
     tight = {row["workflow"]: row for row in _tight_rows()}
-    assert {"terraform-drift.yml", "convergence-health.yml", "main-canary.yml"} <= set(tight)
+    assert {"terraform-drift.yml", "convergence-health.yml", "main-canary.yml", "terraform-bootstrap-apply.yml"} <= set(tight)
     caller = _age_caller(dict.fromkeys(peers, 0.1))
     runner = lambda cmd: ""  # noqa: E731
     for workflow, row in tight.items():
         assert _aws_cron_period(row["aws_cron"]) == _period(workflow)
         shared = min(sl.staleness_threshold_seconds(c) for c in peers[workflow])
         info = sl._assess_peer(workflow, peers[workflow], caller, runner, NOW, API)
-        assert info["threshold_seconds"] == min(shared, 2 * _period(workflow) + 3600) < shared
+        expected = min(shared, 2 * _period(workflow) + 3600)
+        assert info["threshold_seconds"] == expected <= shared
+        if 2 * _period(workflow) + 3600 < shared:
+            assert info["threshold_seconds"] < shared
         assert assess_success_leg(workflow, peers[workflow], caller, runner, NOW, API)["threshold_seconds"] == shared
     others = [w for w in peers if w not in tight and _period(w) == 3600]
     assert others, "no non-tight hourly peer to compare against"

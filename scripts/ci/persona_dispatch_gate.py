@@ -104,9 +104,9 @@ def _own_failure(args: argparse.Namespace, event: dict[str, Any]) -> str:
     if _run_workflow_name(run) not in watched:
         raise Refusal("run is of an unwatched workflow")
     if run.get("conclusion") == "failure":
-        return f"own-failure {os.environ.get('GITHUB_ACTOR', '')}"
+        return f"own-failure {BOT_ACTOR}"
     if run.get("status") == "in_progress" and _jobs_show_failure(_load_json(args.jobs_json, "jobs-json")):
-        return f"own-failure {os.environ.get('GITHUB_ACTOR', '')}"
+        return f"own-failure {BOT_ACTOR}"
     raise Refusal("run has not failed")
 
 
