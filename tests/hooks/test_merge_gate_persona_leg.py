@@ -65,7 +65,7 @@ class _Case:
         return number, sha
 
     def checks(self, sha: str, persona_runs: list[dict] | None) -> None:
-        self.f.set_checks(sha, [*self.f.green_runs(), *(persona_runs or [])])
+        self.f.set_checks(sha, [*self.f.green_runs(fx.VERDICT_APP_ID), *(persona_runs or [])])
 
     def switch_pr(self, persona: str, value: str, persona_runs: list[dict] | None = None) -> tuple[int, str]:
         number = next(self.counter)  # type: ignore[call-overload]

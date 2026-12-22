@@ -187,3 +187,86 @@ def test_the_gh_reader_returns_json_or_raises(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(subprocess, "run", runner(0, "not json"))
     with pytest.raises(gate_audit.ReadError, match="no JSON"):
         gate_audit.api("/repos/x")
+
+
+AGENT = 4242
+CODE_REVIEWER = sorted(merge_checks.PERSONA_CLASSES)[0]
+AWAIT_LINE = gate_check.line({"applicable": [CRITIC], "awaited": [CODE_REVIEWER], "refusal": None})
+MERGED = "2026-12-10T01:00:00Z"
+
+
+def _finished(run: dict[str, Any], at: str) -> dict[str, Any]:
+    return {**run, "completed_at": at}
+
+
+def _persona(n: int, persona: str, at: str) -> dict[str, Any]:
+    name = merge_checks.persona_check_name(persona)
+    run = {"name": name, "app": {"id": APP}, "head_sha": _sha(n), "status": "completed", "conclusion": "failure"}
+    return _finished(run, at)
+
+
+def test_merges_flag_reports_a_merge_before_a_routed_persona_finished(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before, after = "2026-12-10T00:30:00Z", "2026-12-10T02:00:00Z"
+    fake.pulls = [{**_pull(n, state="closed"), "merged_at": MERGED} for n in range(31, 37)]
+    fake.pulls.append({**_pull(37, state="closed"), "merged_at": "2026-11-20T00:00:00Z"})
+    fake.pulls.append({**_pull(38, state="closed"), "merged_at": MERGED})
+    fake.dates = {38: "2026-11-15T00:00:00Z"}
+
+    def gate(n: int, at: str) -> dict[str, Any]:
+        return _finished(_gate(_sha(n), "success", "ok\n" + AWAIT_LINE), at)
+
+    def both(n: int, at: str = before) -> list[dict[str, Any]]:
+        return [_persona(n, CRITIC, before), _persona(n, CODE_REVIEWER, at)]
+
+    fake.checks = {
+        31: [gate(31, before), *both(31)],
+        32: [gate(32, after), *both(32)],
+        33: [*both(33)],
+        34: [gate(34, before), *both(34, after)],
+        35: [gate(35, before), _persona(35, CODE_REVIEWER, before)],
+        36: [_finished(_gate(_sha(36), "success", "no machine line"), before)],
+        38: [],
+    }
+    merged_by = {33: AGENT}
+    reads = fake.__call__
+
+    def api(path: str) -> Any:
+        if re.search(r"/pulls/\d+$", path):
+            n = int(path.rsplit("/", 1)[1])
+            return {"merged_by": {"id": merged_by.get(n, 1), "login": f"u{n}"}}
+        return reads(path)
+
+    monkeypatch.setattr(gate_audit, "api", api)
+    assert gate_audit.main(ARGS) == 0
+    assert "merged_early" not in capsys.readouterr().out
+
+    config = gate_audit.CONFIG
+    with config.open("a", encoding="utf-8") as handle:
+        handle.write("  - id: gates.agent_user.id\n    defaults: {local: %d, cloud: %d}\n" % (AGENT, AGENT))
+    assert gate_audit.main([*ARGS, "--merges"]) == 0
+    lines = [re.sub(r" head=\S+", "", x) for x in capsys.readouterr().out.splitlines() if x.startswith("merged_early")]
+    assert lines == [
+        "merged_early pr=32 by=u32 who=other reason=no_green_gate",
+        "merged_early pr=33 by=u33 who=agent reason=no_green_gate",
+        f"merged_early pr=34 by=u34 who=other reason=unfinished:{CODE_REVIEWER}",
+        f"merged_early pr=35 by=u35 who=other reason=unfinished:{CRITIC}",
+        "merged_early pr=36 by=u36 who=other reason=gate_unreadable",
+        "merged_early pr=38 by=u38 who=other reason=no_green_gate",
+        "merged_early agent=1 other=5 merged=7",
+    ]
+
+
+def test_merges_flag_without_an_agent_row_exits_one(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    assert gate_audit.main([*ARGS, "--merges"]) == 1
+    assert "no agent user id" in capsys.readouterr().err
+
+
+def test_a_head_with_an_unfinished_check_run_reads_pending(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    running = {"name": "pr-validate", "status": "in_progress", "conclusion": None, "head_sha": _sha(3)}
+    fake.pulls = [_pull(3), _pull(6)]
+    fake.checks = {3: [running], 6: [{**running, "head_sha": _sha(6)}]}
+    assert gate_audit.main(ARGS) == 0
+    out = capsys.readouterr().out
+    assert "pr=3 " in out and "heads=2 delivered=0 red=1 pending=1 closed=0 missing=0" in out
