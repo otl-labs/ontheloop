@@ -350,3 +350,37 @@ def test_fingerprint_personas_are_plan_class() -> None:
 def test_trigger_keyed_personas_are_a_closed_plan_class_list() -> None:
     assert mc.TRIGGER_KEYED_PERSONAS == frozenset({"decision_scout", "plan_critic"})  # count-coupling-ok: a closed allowlist
     assert all(mc.PERSONA_CLASSES.get(p) == "plan" for p in mc.TRIGGER_KEYED_PERSONAS)
+
+
+def test_persona_pins_pin_the_gate_check_to_the_verdict_app() -> None:
+    assert mc.persona_pins([mc.GATE_CHECK, "pr-validate"], 7) == {mc.GATE_CHECK: 7}
+    unpinned = [run(mc.GATE_CHECK)]
+    assert mc.verdict([mc.GATE_CHECK], unpinned, 1, pins={mc.GATE_CHECK: 7}).kind == mc.REFUSE
+
+
+def _advisory(*defaults: str, persona: str = "code_reviewer") -> str:
+    return _cfg(*(f"  - id: gates.{persona}.advisory_runs\n    defaults: {d}\n" for d in defaults))
+
+
+def test_advisory_runs_reads_enabled_disabled_absent_and_bad_rows() -> None:
+    on, off = "{local: enabled, cloud: enabled}", "{local: disabled, cloud: disabled}"
+    read = lambda text: mc.advisory_runs(text, "code_reviewer")[0]  # noqa: E731
+    assert read(_advisory(on)) == "enabled" and read(_advisory(off)) == "disabled"
+    assert read("settings: []\n") == "enabled"
+    for text in (
+        "a: [",
+        "other: 1\n",
+        _advisory(on, on),
+        _advisory("{local: enabled, cloud: disabled}"),
+        _advisory("{local: on, cloud: on}"),
+    ):
+        state, reason = mc.advisory_runs(text, "code_reviewer")
+        assert state == "bad" and reason
+
+    bad = _advisory("{local: off, cloud: off}")
+    assert mc.runs_switched_off(_advisory(on), _advisory(off)) == ["code_reviewer"]
+    assert mc.runs_switched_off(_advisory(on), bad) == ["code_reviewer"]
+    assert mc.runs_switched_off(_advisory(off), bad) == ["code_reviewer"]
+    assert mc.runs_switched_off("settings: []\n", _advisory(off)) == ["code_reviewer"]
+    for base, head in ((_advisory(off), _advisory(on)), (_advisory(off), _advisory(off)), (bad, bad)):
+        assert mc.runs_switched_off(base, head) == []

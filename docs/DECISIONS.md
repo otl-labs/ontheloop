@@ -2,6 +2,68 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 310: An agent merge waits until every routed verdict persona has finished on the exact head, through one required persona-verdict-gate check; an in_session lane's verdict still binds nothing (amends Decisions 264 and 271) (Decided)
+
+```yaml
+number: 310
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    It widens the no-override refusal of Decision 264, a direction entry, from failed verdicts to unfinished ones;
+    undone, agents again merge heads whose review is still running.
+amends: [264, 271]
+plan: merge-gate-awaits-persona-runs
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 264 cl.4 and Decision 271 cl.1, ratified clauses that change only by an entry (Decision 276
+    cl.7); a dated note (amendment_forms, considered) cannot change a clause's meaning, and
+    project-configuration.yaml's advisory_runs rows (considered) record a value, not what a merge waits for.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-310 (per Decision 84 backfill)
+
+**Problem:** While a persona's lane reads in_session, Decision 264 cl.4 adds nothing for it, so a code pull request is
+mergeable the moment CI is green and its Actions reviewer is still reading. #3186 merged six minutes before its reviewer
+posted REVISE. Between 2026-12-20 and 2026-12-21, ten merged code pull requests got their verdict only after the merge
+and four got none (rec-6457).
+
+**Intent:** No agent merges a head that a verdict persona is still reading.
+
+**Decision:**
+1. **The wait (amends Decision 264 cl.4).** A row reading in_session still adds no verdict requirement. But while that
+   persona's gates.<persona>.advisory_runs row on main reads enabled and the verdict chain routes the persona for a
+   head, an agent merge waits until the persona's check run on that exact head has completed. What that run concluded
+   never refuses the merge.
+2. **One check carries it (amends Decision 271 cl.1).** The verdict App posts persona-verdict-gate only once every
+   routed persona, whether its row reads actions or clause 1 waits for it, has completed; only the actions rows decide
+   whether it passes. While main names a verdict App, the merge gate requires that check on every pull request under
+   Decision 264 clauses 1-3, and Decision 271 clauses 1-2 pin it to the App like a persona check. An App row or an
+   advisory_runs row that does not read refuses; a repository that names no App has no gate check to require.
+3. **When a run never finishes.** Re-running the head's verdict run comes first. If the lane is down, setting that
+   persona's advisory_runs to disabled on main ends the wait. Only the operator merges that change: the merge gate
+   and the gate check refuse an agent merge of a pull request that turns such a row off (the Decision 264 cl.5
+   pattern). An operator merge in the GitHub UI stays the release valve for any head, and there is no agent override.
+4. **After a flip.** Once a persona's row reads actions, its verdict binds under Decision 264 cl.4 through the same
+   check, with no further change to this rule.
+5. **Coverage (Decision 181 cl.2).** Clauses 1-3: the gate check, the merge gate and their tests; the re-run in
+   clause 3 is procedural. Residuals: merges in the GitHub UI, until the ruleset requires the check (rec-6294); two verdict runs
+   that each read before the other posts leave a head without the check until one is re-run (rec-6294); a check posted
+   under the old rule stands on heads older than the build.
+
+**Options considered:** Waiting for the code_reviewer flip alone: rejected by the operator, since every persona still in
+session keeps the race until its own flip. Binding the in_session verdicts now: rejected, it is the flip without its
+evidence (Decision 229 cl.4). Reading the Actions run list at merge time: rejected, it adds a slow read inside a
+fail-closed hook, and the list lags. An instruction to wait: rejected, one was in force when #3186 merged.
+
+**Related:** Decisions 181, 205, 229, 235, 264 (amended), 271 (amended), 307; rec-6290, rec-6294, rec-6356, rec-6457.
+
+---
+
 ## Decision 309: The agent account counts as a maintainer's own identity for an LLM workflow_dispatch (amends Decision 205 clause 1) (Decided)
 
 ```yaml
@@ -3237,6 +3299,8 @@ conditions:
 
 > **Update (2026-11-17):** PLAN-persona-verdict-egress re-cut T4.32's egress hint into five plans, and the operator ruled on 2026-11-17 that the verdict App's key gets its own Environment and role. So "PLAN-persona-verdict-egress" in clause 4 and the Coverage line reads as two plans: PLAN-persona-verdict-app-grant holds the App, its key home and the role that reads the key (a separate role, used only by the post job, under its own Decision in the Decision 267 clause 5 form, so Decision 263 clause 2's grant list does not widen), and PLAN-persona-verdict-app-post holds the post job's token mint; the app-key-exposed reversal's "the egress plan's declared readers" reads as PLAN-persona-verdict-app-grant's declared readers, and the gates.verdict_app.app_id row's note in docs/contracts/project-configuration.yaml reads the same way (rec-5351).
 
+> **Amended by Decision 310 (2026-12-22):** Clauses 1-2 also pin persona-verdict-gate, the check every agent merge requires while main names a verdict App (Decision 310 cl.2).
+
 ---
 
 ## Decision 272: The telemetry content reader's deploy channel asks the operator only when the reader's protective code changes (amends Decision 249 clause 2) (Decided)
@@ -3810,6 +3874,8 @@ conditions:
 > **Amended by Decision 271 (2026-11-17):** Clauses 1 and 4 count a persona check only from the verdict App that gates.verdict_app.app_id names on origin/main, ignoring same-named runs from any other source, and an agent merge changing that row is refused. Clause 6's residual for a workflow posting a run named like a persona check narrows to custody of the App's key.
 
 > **Update (2026-12-19, PLAN-gh-merge-gate):** Clauses 1-5 also judge a merge sent with scripts.session.merge_pr, its --sha standing for expectedHeadSha: it sends the REST merge or auto-merge call only when the gate allows it. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. Clause 6's residual for agent merges by gh or REST from a shell narrows to commands whose text hides those words and to code outside the hooks' sight, until agents merge as an identity without the admin bypass (Decision 307; owners in its clause 7).
+
+> **Amended by Decision 310 (2026-12-22):** Clause 4's "adds nothing" for a row reading in_session now covers the verdict only: while that persona's advisory_runs row reads enabled, an agent merge also waits for its routed run on the exact head to complete, through the required persona-verdict-gate check (Decision 310 cl.1-3).
 
 ---
 

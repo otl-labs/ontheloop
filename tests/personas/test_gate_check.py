@@ -360,3 +360,71 @@ def test_route_main_gate_reads_the_head_config_and_refuses_an_unreadable_base(
     assert json.loads((prepared / "gate.json").read_text())["refusal"] == "the head configuration is unreadable"
     prepared = _main(tmp_path / "c", monkeypatch, NORMAL, CODE_FILES, config=None)
     assert json.loads((prepared / "gate.json").read_text())["refusal"] == "the base configuration is unreadable"
+
+
+def _rows(state: dict[str, str]) -> str:
+    """ACT with an advisory_runs row per named persona."""
+    data = yaml.safe_load(ACT)
+    data["settings"] += [{"id": f"gates.{p}.advisory_runs", "defaults": {"local": v, "cloud": v}} for p, v in state.items()]
+    return yaml.safe_dump(data)
+
+
+def test_gate_waits_for_awaited_advisory_personas_before_concluding() -> None:
+    routes = [CODE, CRITIC]
+    gate = gate_check.inputs(ACT, None, {"x"}, routes)
+    assert gate == {"applicable": [CRITIC], "awaited": [CODE], "refusal": None}
+    done = _run(CRITIC)
+    for waiting in ([], [_run(CODE, None)], [_run(CODE, sha=OTHER_SHA)], [_run(CODE, app=15368)]):
+        assert gate_check.conclude(gate, [done, *waiting], True, SHA, APP) is None
+    queued = {**_run(CODE, None), "status": "in_progress"}
+    assert gate_check.conclude(gate, [done, queued], True, SHA, APP) is None
+
+    only = gate_check.inputs(ACT, None, {"x"}, [CODE])
+    assert only == {"applicable": [], "awaited": [CODE], "refusal": None}
+    assert gate_check.conclude(only, [], True, SHA, APP) is None
+    for conclusion in ("success", "failure", "cancelled"):
+        out = gate_check.conclude(only, [_run(CODE, conclusion)], True, SHA, APP)
+        assert out is not None and out[0] == "success" and conclusion not in out[2].replace("succeeded", "")
+
+    failed = gate_check.conclude(gate, [_run(CRITIC, "failure"), _run(CODE, "failure")], True, SHA, APP)
+    assert failed is not None and failed[0] == "failure" and CODE not in failed[2].splitlines()[0]
+
+    assert gate_check.inputs(_rows({CODE: "disabled"}), None, {"x"}, routes) == _gate(CRITIC)
+    assert gate_check.inputs(ALL_ACT, None, {"x"}, routes).get("awaited") is None
+    bad = gate_check.inputs(_rows({CODE: "off"}), None, {"x"}, routes)
+    assert "advisory_runs" in bad["refusal"] and "operator merge" in bad["refusal"]
+    refused = gate_check.conclude(bad, [], True, SHA, APP)
+    assert refused is not None and refused[0] == "failure"
+
+
+def test_a_change_turning_advisory_runs_off_refuses() -> None:
+    changed = {gate_check.CONFIG}
+    enabled, disabled = _rows({CODE: "enabled"}), _rows({CODE: "disabled"})
+    for base, head in (
+        (enabled, disabled),
+        (ACT, disabled),
+        (enabled, _rows({CODE: "off"})),
+        (disabled, _rows({CODE: "off"})),
+    ):
+        refusal = gate_check.inputs(base, head, changed, [CODE])["refusal"]
+        assert refusal and "advisory_runs off" in refusal and CODE in refusal
+    for base, head in ((disabled, enabled), (disabled, ACT), (enabled, enabled), (disabled, disabled)):
+        assert gate_check.inputs(base, head, changed, [CODE])["refusal"] is None
+
+
+def test_gate_line_parse_round_trips_awaited_and_reads_old_summaries() -> None:
+    gate = {"applicable": [CRITIC], "awaited": [CODE, SCOUT], "refusal": None}
+    text = gate_check.line(gate)
+    assert text == f"persona-gate applicable={CRITIC} awaited={CODE},{SCOUT} refusal=none"
+    assert gate_check.parse("words\n" + text) == gate
+    old = f"persona-gate applicable={CRITIC} refusal=none"
+    assert gate_check.parse(old) == _gate(CRITIC)
+
+
+def test_planned_overlays_its_own_awaited_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(override, "app_id", lambda: APP)
+    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: {"total_count": 0, "check_runs": []})
+    work = _work(tmp_path, gate={"applicable": [], "awaited": [CODE], "refusal": None})
+    assert gate_check.planned(work, "o/r", "t", []) is None
+    out = gate_check.planned(work, "o/r", "t", [_body(CODE, "failure")])
+    assert out is not None and out["conclusion"] == "success"
