@@ -16,6 +16,8 @@ The operator set this order of objectives. Rank every improvement by it, and say
 - O3 CI time and agent time spent on telemetry work.
 - O4 Room to grow: how far each part is from the point where it should be replaced.
 - O5 Cloud cost, last.
+That order ranks improvements. For replacing a part (Q5 and Q6) the operator has said something different: cost is the main
+concern and waiting time comes second.
 
 Nothing is off the table, a language rewrite included. Nothing is presumed either: "keep it" and "replace it" are equally
 acceptable answers if the evidence carries them.
@@ -215,6 +217,7 @@ Q1. Where do time, memory and bytes go on each path? Fill `attribution`: for eac
 time and the layer that sets peak memory. Layers: `python`, `parameter_binding`, `statement_planning`,
 `statement_execution`, `object_storage`, `catalog`, `serialisation`, `connect`, `transport`, `unknown`. Take shares from
 Section 10 with the arithmetic shown; where a share cannot be derived, use `unknown` and name the measurement.
+In `prose`, also split today's running cost across the parts (E11).
 Verdict: `attributed` if on every one of S1-S5 you can name the layers that hold at least three quarters of the time and
 the layer that sets peak memory; `unattributed` if you can on none; otherwise `partially_attributed`.
 
@@ -269,8 +272,9 @@ Row verdicts: `keep`, `keep_and_tune`, `upgrade`, `replace_component`, `replace`
 question's verdict is the most far-reaching row verdict in this order: `replace`, `replace_component`, `upgrade`,
 `undetermined_needs_experiment`, `keep_and_tune`, `keep`.
 For each row state: the part's share of time or memory now and what remains after your fixes; the most replacing it could
-gain (never more than what remains); the cost to move, in the unit pinned in Section 14; what would be lost; and the
-cheapest experiment that would settle it, with the result that would change your verdict.
+gain (never more than what remains); what the part costs to run now and the most replacing it could save, in USD a month
+(E11); the cost to move, in the unit pinned in Section 14; what would be lost; and the cheapest experiment that would
+settle it, with the result that would change your verdict.
 For the four language rows use this ladder and stop at the lowest rung that reaches the goal: (1) a better algorithm;
 (2) push the work into the engine; (3) a native module for one hot loop, called from Python; (4) rewrite one function;
 (5) rewrite everything. A recommendation above rung 1 says why each lower rung falls short.
@@ -283,14 +287,20 @@ those words: not only "does it survive ten times today's rows", but what the tip
 For each row:
 - Name ONE driver: the measure that moves this part's cost (for example megabytes masked a day, rows per write,
   transcript size, commits a day, days per window, concurrent readers). Give today's value from Section 10.
-- Compute two values of that driver, for the part as it would be AFTER the cheaper fixes in your inventory:
-  `limit_value`, where a hard limit is hit that the alternative would relieve (name it: engine memory, function memory, the
-  120 s timeout, the 6 MB answer, reserved concurrency); and `payback_value`, where the alternative would save ONE HOUR A
-  WEEK of waiting. Waiting means time an agent session or a CI job is blocked. Detached capture work counts as zero unless
-  you show it blocks something. The hour is a yardstick to make the rows comparable, not a policy: where another threshold
-  would change a band, say so. Write `none` where the alternative relieves no limit or could never save the hour.
-- `tipping_value` is the lower of the two, unless you argue otherwise in `arithmetic`; `none` if both are `none`.
-  `gap_multiple` is `tipping_value` divided by today's value.
+- Compute three values of that driver, for the part as it would be AFTER the cheaper fixes in your inventory. Write `none`
+  where the alternative relieves no limit or could never reach the saving.
+  - `limit_value`: where a hard limit is hit that the alternative would relieve (name it: engine memory, function memory, the
+    120 s timeout, the 6 MB answer, reserved concurrency).
+  - `cost_payback_value`, the main test: where twelve months of the alternative's saving in running cost equal the one-off
+    cost of making the change plus twelve months of any new running cost it brings. Running cost is what E11 lists. Price
+    the change with E11b: the number of planned changes it takes, times the cost of one. Then say in `arithmetic` whether
+    the band would change if the making were free, because it is done from a flat-rate allowance.
+  - `time_payback_value`, the second test: where the alternative would save ONE HOUR A WEEK of waiting. Waiting means time an
+    agent session or a CI job is blocked. Detached capture work counts as zero unless you show it blocks something. The hour
+    is a yardstick to make the rows comparable, not a policy.
+- `tipping_value` is the lower of `limit_value` and `cost_payback_value`; `none` if both are `none`. `gap_multiple` is
+  `tipping_value` divided by today's value. Set `time_comes_first` to `yes` where `time_payback_value` is lower than
+  `tipping_value`, and say in `prose` what that would mean for the operator; it does not move the band.
 - Band: `already_passed` (gap at or below 1), `within_10x`, `beyond_10x`, `not_volume_driven` (`tipping_value` is `none`:
   only a trigger other than volume would justify it), `undetermined` (the evidence cannot support a number: name the
   measurement that would).
@@ -299,7 +309,8 @@ For each row:
   ending, or a second team needing the same component. Say what each would change.
 - Say what to watch: the signal, where it is recorded today or that it is not, and the level at which to act.
 The question's verdict is the band of the row nearest its tipping point. Open `prose` with a direct answer, in plain
-words, to "when would a Rust rewrite be justified?", for a single component and for everything.
+words, to "when would a Rust rewrite be justified?", for a single component and for everything, on cost first and on
+waiting time second.
 
 Q7. How does this compare with industry practice, and would today's alarms catch a memory or upkeep failure? Rate every
 row of this EXTERNAL CHECKLIST in `external_checklist`: `met` (every clause holds), `missed` (none holds), `partial` (some
@@ -496,8 +507,17 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
   calls made one at a time (2026-12-03).
 - E10b [live] Transcript reader, daily metrics 2026-12-01 to 12-21: 53 to 5,001 calls a day on 16 active days; p50 154-496
   ms, p95 257-2,608, max 13-18 s in a new environment; throttled on nine days, 2 to 744 times; peak concurrency 1.
-- E11 [live] Cost: the three functions use about 91,600 GB-seconds a week, about 6.60 USD a month at list price before
-  free allowances. The catalog database costs about 10 USD a month (October).
+- E11 [live] Running cost, USD a month at list price before free allowances, from the week's figures. Functions: writer 3.08,
+  structured reader 2.20, maintenance 1.34 (it also tidies the ops tables), transcript reader 0.19; about 6.80 in all, from
+  about 94,000 GB-seconds a week at 0.0000166667. Monitoring: telemetry's custom metrics about 3.30 (26 series, billed by active hour) and 17
+  alarms about 1.70; log ingestion under 0.20. Catalog database: about 10 in October on Neon, shared with the ops tables;
+  Decision 253 puts its successor at about 20. CI: 0, because standard runners are free for a public repository; the same
+  1,264 minutes a week (E10) would be about 33 at the 0.006 a minute a private repository pays. Not measured: S3 storage and
+  requests for telemetry alone (writes are about 1,370 files a day before merging), data transfer, and what an agent's
+  larger answers or retries cost in model usage.
+- E11b [recorded, November] Cost of making a change here. One planned change (a plan, its reviews and its build) has averaged
+  about 50 USD of model usage at API list price, most of it planning; it is covered by a flat-rate subscription, so it is not
+  a cash charge. The effort scale in Section 14 maps to it: XS and S well under one planned change, M about one, L several.
 - E12 [lab] One append, 1,000 observations of 48 columns (312 KB): JSON decode 1.6 ms, request parsing 32, row checking 73,
   MERGE 2,301, COMMIT 10. 20 rows: MERGE 50 ms; 200 rows 369; 2,000 rows 4,818. 1,000 transcripts of 27 columns: parsing 89,
   checking 59, MERGE 2,380, COMMIT 7. Splitting the 1,000-row MERGE: EXPLAIN alone 2,663 ms; EXPLAIN of only its VALUES list
@@ -671,14 +691,15 @@ audit:
        change: "", sources: []}
   replacement:                                                                               # the eight Q5 parts
     - {part: "", verdict: keep|keep_and_tune|upgrade|replace_component|replace|undetermined_needs_experiment,
-       measured_share_now: "", residual_after_fixes: "", fixes_assumed: [<OPT ids>], max_gain: "", alternative: "",
+       measured_share_now: "", residual_after_fixes: "", cost_now_usd_month: 0,
+       max_cost_saving_usd_month: 0, fixes_assumed: [<OPT ids>], max_gain: "", alternative: "",
        ladder_rung: 1|2|3|4|5|n/a, why_not_lower_rung: "",
        migration_cost: {lines_to_replace: 0, test_files: 0, contracts: [], functions_reached: [], effort: XS|S|M|L, note: ""},
        what_is_lost: "", cheapest_deciding_experiment: "", result_that_flips_verdict: "", strongest_counter_case: "",
        confidence: CONFIRMED|HYPOTHESIS}
   tipping_points:                                                                            # the ten Q6 rows
     - {part: "", alternative: "", driver: "", driver_unit: "", value_today: "", limit_value: "", limit_hit: "",
-       payback_value: "", tipping_value: "", gap_multiple: "",
+       cost_payback_value: "", tipping_value: "", gap_multiple: "", time_payback_value: "", time_comes_first: yes|no,
        band: already_passed|within_10x|beyond_10x|not_volume_driven|undetermined,
        arithmetic: "", cheaper_fixes_assumed: [<OPT ids>], non_volume_triggers: [{trigger: "", what_it_changes: ""}],
        watch: {signal: "", recorded_today: "yes: <where>|no", act_at: ""}, deciding_measurement: "",
@@ -740,13 +761,15 @@ covers everything after Intake, counted with `wc -w`. Write it for the operator:
 short explanation.
 1. `## Intake`: audited commit, model, true meta flags, web lookups used, stale anchors, contract notes.
 2. `## The short answer`: at most 120 words. What to do first, what to leave alone, and when a Rust rewrite would be
-   justified, for one component and for everything.
+   justified, for one component and for everything, on cost first.
 3. `## Where time and memory go`: one short table, one row per surface S1-S5.
 4. `## Findings`: a table of every finding (id, severity, title), most severe first.
 5. `## What to improve`: at most 12 inventory rows, ordered by objective O1 to O5: change, saving, effort, monthly cost,
    risk, owner.
-6. `## Keep, upgrade or replace`: a table of the eight parts with verdict and the reason in one line.
-7. `## Tipping points`: a table of the ten rows: driver, today, tipping value, gap, what to watch.
+6. `## Keep, upgrade or replace`: a table of the eight parts with verdict, what it costs to run now, the most replacing it
+   could save a month, and the reason in one line.
+7. `## Tipping points`: a table of the ten rows: driver, today, tipping value on cost or a limit, gap, the value on waiting
+   time, what to watch.
 8. `## Open points`: the Q8 answers the operator most needs, and the measurements that would settle what is undetermined.
 Nothing appears in the report that is not in the YAML.
 
