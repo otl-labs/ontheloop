@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -152,20 +153,12 @@ def _stored_fields(doc: dict[str, Any] | None, read_target: Callable[[str], dict
 def _derivation_timing(name: str, spec: dict[str, Any], read_target: Callable[[str], dict[str, Any] | None]) -> Any:
     """A field's derivation.timing, read from its $ref target. Anything unreadable is None, so the field counts as stored."""
     if spec.get("$ref"):
-        try:
-            target_file, target_field = _parse_ref(name, spec["$ref"])
-        except ContractValidationError:
-            return None
-        spec = ((read_target(target_file) or {}).get("fields") or {}).get(target_field) or {}
+        ref, spec = spec["$ref"], {}
+        with suppress(ContractValidationError, OSError, yaml.YAMLError):
+            target_file, target_field = _parse_ref(name, ref)
+            spec = ((read_target(target_file) or {}).get("fields") or {}).get(target_field) or {}
     derivation = spec.get("derivation")
     return derivation.get("timing") if isinstance(derivation, dict) else None
-
-
-def _working_yaml(path: Path) -> dict[str, Any] | None:
-    try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return None
 
 
 def _old_yaml(root: Path, rel_path: str) -> dict[str, Any] | None:
@@ -196,7 +189,9 @@ def _diff_added_columns(root: Path) -> dict[str, set[str]] | None:
     for contract_path in contract_paths:
         table_id = contract_path.stem
         new_doc = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
-        new_fields = _stored_fields(new_doc, lambda name: _working_yaml(root / _CONTRACTS_SUBDIR / name))
+        new_fields = _stored_fields(
+            new_doc, lambda name: yaml.safe_load((root / _CONTRACTS_SUBDIR / name).read_text(encoding="utf-8"))
+        )
         old_doc = _old_yaml(root, f"{_CONTRACTS_SUBDIR.as_posix()}/{contract_path.name}")
         old_fields = _stored_fields(old_doc, lambda name: _old_yaml(root, f"{_CONTRACTS_SUBDIR.as_posix()}/{name}"))
         newly_added = new_fields - old_fields
