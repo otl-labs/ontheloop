@@ -1,6 +1,6 @@
 """ducklake_telemetry_content_reader Lambda entrypoint (Decision 239).
 
-Serves production transcript text masked, through three verbs only (one row, one session tree, one slice of a session),
+Serves production transcript text masked, through closed verbs only (one row, one session tree, one slice of a session),
 on the telemetry reader's SELECT-only catalog login attached READ_ONLY. Env-pinned to the production telemetry catalog.
 Every served byte is masked here, every named_read writes exactly one value-free access-log line, and reads cover the last
 90 days. Actions: describe and named_read. A stub package until rec-4696 builds, locks and deploys it.

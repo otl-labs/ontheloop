@@ -1,7 +1,7 @@
 """Content read registry for the telemetry content reader (Decision 239).
 
-Three masked-content verbs over the telemetry transcripts table, kept apart from EVENT_READS so the telemetry reader never
-serves them. Both reuse ducklake_event_reads.EventRead and the R4/R5 dedupe and conflict CTEs from ducklake_event_read_sql;
+Masked-content verbs over the telemetry transcripts table, kept apart from EVENT_READS so the telemetry reader never
+serves them. They reuse ducklake_event_reads.EventRead and the R4/R5 dedupe and conflict CTEs from ducklake_event_read_sql;
 they bind only names ducklake_event_reads.bind_values already binds. Pure data and functions: no I/O, nothing that can raise
 at import. The read window is decided from the session id's ULID time prefix before any connection exists.
 """
