@@ -2,6 +2,65 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 313: A plan_critic PROCEED carries to a later plan-PR head whose critic inputs are unchanged, with no new run; any change or doubt runs the critic (amends Decision 229) (Decided)
+
+```yaml
+number: 313
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 changes what satisfies the gate a plan merge must pass, from a critique of every head to one critique of
+    unchanged inputs, a weakening the operator chose; undone, every head is critiqued again.
+amends: [229]
+plan: plan-critic-verdict-carry
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 229 cl.4, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note
+    (amendment_forms, considered) cannot change a clause's meaning, and plan.md's critique lane (considered) records
+    the procedure, not what a merge accepts as critiqued.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-313 (per Decision 84 backfill)
+
+**Problem:** Decision 229 cl.4 has the critic run on every head of a plan PR, so recording a PROCEED in the plan, or
+bringing main in, pays for a second critique of the same plan. Between 2026-12-16 and 2026-12-22 that was 69 repeat
+critiques after a PROCEED, about 7 runner-hours (rec-6254).
+
+**Intent:** A plan the critic has passed is not judged again while nothing the verdict rests on has changed.
+
+**Decision:**
+1. **The carry (amends Decision 229 cl.4).** "Runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR
+   carries a plan_critic verdict, from a run on that head or carried to it. When the newest earlier head of the pull
+   request with a plan_critic check holds a standing PROCEED recorded over inputs equal to the new head's, the verdict App
+   posts that PROCEED on the new head, naming the head that was judged, and no model runs. That check satisfies Decision
+   264 cl.4 like any other.
+2. **What must be equal.** The plan apart from its plan-critique rows, its approved wording, the files in its scope as
+   they stand on main, its scout inputs (Decision 288 cl.2's extractor), the context main supplies to the critic, and
+   the critic's image. Applied wording changes the plan, so it is judged afresh.
+3. **PROCEED only, and doubt runs the critic.** A REVISE, a BLOCK, an operator override or a missing verdict is never
+   carried. Inputs that cannot be read or compared run the critic. The scout's own rule is unchanged.
+4. **The loss accepted.** Clause 2 would have skipped 59 of the 69 repeats. Five of those had found a real blocking
+   problem the first critique missed, each of a kind the build's own checks cover. The operator accepts that cost.
+5. **Coverage (Decision 181 cl.2).** Clauses 1-3: scripts/personas/plan_critic_carry.py and its tests. Residuals: a
+   change on main to a Decision the plan does not cite, or to a file outside its scope that the critic opened, does not
+   run the critic; the after-merge sample audit of plan PRs (rec-6278) is where such a miss would show.
+
+**Options considered:** Keeping every repeat: recommended by the planner and a blind consult, rejected by the operator,
+because a critique of an unchanged plan should not reach a different verdict. A critique of only what changed: rejected,
+these heads change nothing the critic would read. Carrying a REVISE too: rejected by the operator (rec-6477), so a new
+commit still gets a fresh critique.
+
+**Related:** Decisions 181, 205, 229 (amended), 235, 264, 271, 276, 288, 311; T4.29, T4.30, T4.32; rec-6254, rec-6278,
+rec-6477.
+
+---
+
+
 ## Decision 312: A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator's override does (amends Decisions 264 and 271) (Decided)
 
 ```yaml
@@ -6603,6 +6662,8 @@ child criteria; the self-review gap -- rec-4476.
 > a Claude critique of a hash-selected share of merged plan PRs, judged blind) until T4.29 c6's remove plan
 > ends it (operator 2026-12-14). The sample gates nothing. The flip was the operator's discretion on the
 > calibration read-back, not a locked N.
+
+> **Amended by Decision 313 (2026-12-22):** cl.4's "plan-critique runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313 cl.1-3).
 
 ---
 
