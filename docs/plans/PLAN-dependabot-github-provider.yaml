@@ -1,0 +1,124 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dependabot-github-provider
+intent: >-
+  Each new integrations/github release arrives as a Dependabot pull request for terraform/github, and the required
+  terraform-validate check compares the GitHub settings coverage list with the provider version that pull request locks,
+  so it fails only when the provider can manage something new (a repository resource type, a repository option or a
+  ruleset key), which is when a hand-set setting such as the pull_request_target Actions policy may move to Terraform.
+  Merging a routine bump leaves nothing to do by hand (rec-6570).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-dependabot-github-provider.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6570 (Medium, ws-agents-in-github), filed 2026-12-22 when the operator
+  chose Dependabot over a custom weekly watcher as the way to learn that a hand-set GitHub setting can move to Terraform.
+cites:
+- dec:100
+- dec:235
+- dec:248
+- dec:283
+implementation_declared: false
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: .github/dependabot.yml
+  action: Modify
+  purpose: >-
+    One entry: package-ecosystem terraform, directory /terraform/github, weekly. No group (one provider), no ignore and no
+    cooldown (Dependabot's lock step takes the newest version the constraint admits whatever the cooldown says; nothing
+    merges without the operator). A short comment says what a red terraform-validate on its pull request means.
+- file: scripts/checks/ci_guards/validate_dependabot_config.py
+  action: Modify
+  purpose: >-
+    Fourth leg: updates holds a terraform entry for /terraform/github with a schedule and without ignore or allow, so the
+    signal cannot be switched off unnoticed.
+- file: tests/checks/ci_guards/test_validate_dependabot_config.py
+  action: Modify
+  purpose: >-
+    TestPassPath::test_dependabot_watches_the_github_provider on the live file (rec-6570's acceptance); a missing entry, an
+    ignore rule and an allow list each fail.
+- file: scripts/checks/_terraform.py
+  action: Modify
+  purpose: >-
+    run_terraform_creds_free, after terraform/github's init succeeds, dumps `terraform providers schema -json` and runs the
+    coverage survey on it; a finding, a failed dump or unreadable output fails the step. Skipped where init is skipped
+    or proxy-blocked, as terraform validate is.
+- file: tests/validate/test_terraform_provider_survey.py
+  action: Create
+  purpose: >-
+    The survey runs once, for terraform/github only; a new repository type fails the gate and the message names it; a failed
+    dump fails; a proxy-blocked init skips it.
+- file: tests/validate/test_terraform_checks.py
+  action: Modify
+  purpose: The nodes that mock every terraform command also stub the schema dump; no node goes (475 of 500 SLOC).
+- file: scripts/checks/iam_tf/validate_github_settings_coverage.py
+  action: Modify
+  purpose: >-
+    The survey's findings say what to do: add a row for the new type or key, and compare it with the by_hand rows whose
+    reason_class is provider_gap or pending_move, which it lists. The surveyed_provider_version comparison goes: the survey
+    now runs against the locked version on every pull request.
+- file: tests/checks/iam_tf/test_validate_github_settings_coverage.py
+  action: Modify
+  purpose: The version-stamp node goes with the field; the survey nodes assert the new message.
+- file: config/change_surface/github/settings_coverage.yaml
+  action: Modify
+  purpose: The surveyed_provider_version line goes; the header says where the survey runs.
+- file: scripts/ci/dependabot_auto_merge.sh
+  action: Modify
+  purpose: >-
+    PACKAGE_ECOSYSTEM terraform is never armed: a merge made with GITHUB_TOKEN starts no push workflow (rec-6001), so
+    neither terraform-github-apply.yml's preview nor the mirror seed would run. The operator, whose code-owner review these
+    pull requests need anyway, merges them.
+- file: tests/test_dependabot_auto_merge_wiring.py
+  action: Modify
+  purpose: A minor terraform bump never invokes gh; the pip and github-actions nodes stay as they are.
+- file: .github/workflows/terraform-provider-mirror-seed.yml
+  action: Modify
+  purpose: >-
+    Also runs on a push to main that changes terraform/personal's or terraform/github's .terraform.lock.hcl. The job, its
+    main-only condition, role and permissions are unchanged.
+- file: tests/test_provider_mirror_seed.py
+  action: Modify
+  purpose: The workflow's triggers are exactly workflow_dispatch and that push, and the paths are the two locks the script reads.
+- file: .github/workflows/terraform-github-plan.yml
+  action: Modify
+  purpose: Header comment only. The sentence that asks for a re-dispatch after a lockfile bump says the seed now runs by itself.
+bundled_recommendations:
+- rec-6570
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- Draft for the decision scout; completed after the operator approves the approach.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Draft placeholder; the full plan is written after sign-off.
+  command: bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_dependabot_config.py::TestPassPath::test_dependabot_watches_the_github_provider" -q
+  expected: exit 0
+  fix_if: the entry is missing; add it
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+constraints:
+- terraform/github's HCL and its version constraint stay unchanged; the entry only moves the lock (Decision 248).
+- No new job, schedule or watcher; the survey runs inside the existing terraform-validate job.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- "Proven 2026-12-22 from dependabot-core main: the current version comes from the lock when the constraint is not exact, a satisfied constraint is left alone, and the lock step runs `terraform providers lock`; replayed here, 6.12.1 -> 6.13.0 changes only the lock file."
+- "Survey of 6.13.0 against today's list: survey_missing=0 survey_unknown=0, so the first pull request should be green."
+- "Graduated shards kept as they are: dependabot-denylist-excluded-from-pip-groups, dependabot-real-config-excludes-denylisted-deps, github-settings-coverage-listed, provider-mirror-seed-both-roots."
+- "PR 3164, merged by auto-merge under GITHUB_TOKEN on 2026-12-21, has no push run on main (rec-6001, ws-ci-reform)."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Draft; completed after sign-off.
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
