@@ -41,7 +41,10 @@ scope:
     purpose: >-
       superset_pattern(profile): one RE2 pattern that matches every text mask(text, profile) would change. It parses each
       class row's own pattern (re._parser), drops zero-width assertions (lookarounds, word boundaries), widens \d and \s to
-      Python's Unicode sets, drops repeat upper bounds, keeps the class flags and joins the classes with |. A closed list of
+      Python's Unicode sets, drops repeat upper bounds, keeps the class flags and joins the classes with |. Under IGNORECASE a literal
+      or range holding i or I also gets U+0130 and U+0131, which Python's re folds to i and RE2's (?i) does not. Every
+      single-character node thus covers what Python's matches, and joining, repeating and alternating keep that, so the
+      pattern is a superset. A closed list of
       node types and character categories; any other (\w included) raises when called, never at import. No hand-written shape, so a class change moves the gate with
       it. Lazy and cached. src/sensitive_values/__init__.py is not edited.
     new_imports: [src.sensitive_values.classes, src.sensitive_values.profiles]
@@ -118,10 +121,12 @@ scope:
   - file: tests/sensitive_values/test_gate.py
     action: Create
     purpose: >-
-      test_gate_never_misses_a_text_the_mask_changes (duckdb regexp_matches against mask() over every class's planted values,
-      seeded generated strings that mix class fragments, Unicode digits, spaces and case folds, and near misses);
-      test_gate_is_derived_for_every_profile_class_and_refuses_an_unknown_node (stdlib only: duckdb is imported inside the
-      first node, never at module level, so this one runs in the fast tier).
+      test_every_character_node_covers_what_python_matches (each distinct single-character node of every class, over every
+      Unicode code point, duckdb against re); test_gate_never_misses_a_text_the_mask_changes (duckdb regexp_matches against mask() over every class's planted values,
+      seeded generated strings that mix class fragments, Unicode digits, spaces and case folds (U+0130, U+0131, U+017F, U+212A), and near misses);
+      test_gate_is_derived_for_every_profile_class_and_refuses_an_unknown_node (stdlib only). The two
+      duckdb nodes call pytest.importorskip("duckdb", reason="env: ...") inside the function, never at module level, so
+      this one runs in the fast tier.
   - file: tests/common/test_content_window_search.py
     action: Create
     purpose: >-
@@ -167,7 +172,7 @@ acceptance_criteria:
   - A search that stops early, leaves a separate-object row unsearched or meets a conflicted key says so (complete false; next_day_to, unsearched_objects, conflicts) and never runs into the 120 s limit.
   - The four existing content verbs' params and describe entries are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
-    random 40-character hex string finds nothing over all seven days with truncated=false, and the time per searched day is recorded.
+    random 40-character hex string finds nothing over all seven days with truncated=false, and the wall times and days searched are recorded.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -178,8 +183,9 @@ verification_plan:
       "tests/common/test_content_window_search.py::test_superseded_row_is_never_returned"
       "tests/common/test_content_window_search.py::test_conflicted_key_is_reported_and_the_answer_is_incomplete"
       "tests/common/test_content_window_search.py::test_key_first_scan_runs_inside_the_reader_memory_limit"
+      "tests/sensitive_values/test_gate.py::test_every_character_node_covers_what_python_matches"
       "tests/sensitive_values/test_gate.py::test_gate_never_misses_a_text_the_mask_changes" -q
-    expected: exit 0 with five nodes passing; red before (verb and gate absent)
+    expected: exit 0 with six nodes passing; red before (verb and gate absent)
     fix_if: >-
       a node fails; a missed text is a security defect in the gate - fix the derivation, never narrow the test
     hermetic: false
@@ -228,7 +234,8 @@ verification_plan:
     action: >-
       deploy-telemetry-content.yml deploys the newest green main commit, which must contain the merge (Decision 249 cl.2),
       after the operator approves its telemetry-content-deploy Environment (an admin step that needs his words naming it);
-      its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID and DEPLOYED_SHA, the commit the job's log names).
+      its job reads back the live CodeSha256 (export MERGE_SHA, RUN_ID and DEPLOYED_SHA, the GATE_SHA its build job's
+      summary step was given, in that job's log).
     command: >-
       git merge-base --is-ancestor "$MERGE_SHA" "$DEPLOYED_SHA" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
       /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
@@ -326,6 +333,7 @@ context:
   - "Operator 2026-12-22: no pre-scrubbed copy, no measurement report; prune what the scrubber reads. rec-6275 declined."
   - "Blind consult 2026-12-22 (/mnt/project-files/cross-day-search-rec-6276/advisor-brief/ADVICE.md): split rows by a phrase-independent gate, not by the raw phrase, because the raw-phrase prefilter makes masking work depend on whether a guess hits a masked value. Adopted."
   - "Evidence 2026-12-22, all local or read-only: derived gate missed 0 of 988 changed texts in 60,000 generated strings and 0 of 135 in 6,000 repo chunks, 227 MB/s at one thread against 4 MB/s for the masker; 131 live rows of 12-20 (130 litellm, 1 claude_code) had 0.7% of bytes flagged; a synthetic 90 MB day at the reader's 300 MB and one thread scanned in 0.63 s."
+  - "Case folding (critique r3), checked 2026-12-22: over every code point and all 82 distinct single-character nodes of the read_masked classes, RE2 missed only U+0130 and U+0131, in three case-insensitive nodes; with both added it missed none (9 s), missed 0 of 320 changed in 60,000 strings seeded with them, and ran at 242 MB/s. The earlier 0 of 988 had not tried those two characters."
   - "UNPROVEN until VP 5: the time to read a real day's content column from S3 in the reader (cold telemetry reads cost about 0.135 s per file, rec-4474), and the flagged share of claude_code session rows."
   - "The reader runs one call at a time (reserved concurrency 1), so a search holds other content reads while it runs, up to 110 s at worst."
   - "rec-6482 (raw hash beside masked text) stays its own rec; this verb never serves that hash."
@@ -388,6 +396,17 @@ gate_rounds:
   - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ed8c95aea07e4336f4799a2768777bb8e3a0e0ac31e60236e4763c738aa0a817"}
   - {gate: wording-check, round: 5, verdict: PASS, digest: 0cef8349bc3654f157877d6913f29aec76aab53ce17a7c21599eb163badc9bda, base: 555df0d27e174f0c4a7dbcf5395b4879573fbd58, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 7, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a1b95313164062f8c684ee97c2136f8838e6b530ba0cef9c7c2f160fb57544f7"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157780858581
+    findings:
+      - {id: "5d:scope[src/sensitive_values/gate.py]", severity: blocking, origin: judgement, anchor: "scope[src/sensitive_values/gate.py]", subject: "i and I nodes under IGNORECASE also take U+0130 and U+0131; a new node compares every single-character node with Python's re over every code point", disposition: fixed}
+      - {id: "5d:scope[tests/sensitive_values/test_gate.py]", severity: nit, origin: judgement, anchor: "scope[tests/sensitive_values/test_gate.py]", subject: "duckdb nodes use an in-function pytest.importorskip with an env reason", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].action", severity: nit, origin: mechanical, anchor: "verification_plan[step=4].action", subject: "DEPLOYED_SHA is named as the GATE_SHA of the build job's summary step", disposition: fixed}
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "criterion records wall times and days searched", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
