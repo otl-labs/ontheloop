@@ -1,24 +1,32 @@
 schema_version: 7
 slug: maintenance-failure-alarms
 intent: >-
-  A DuckLake maintenance run that crashes, times out, is dropped, or leaves cleanup falling behind raises an alarm the same
-  hour, so a weekly cleanup can no longer fail for weeks unnoticed (rec-3908, NS.6).
+  A DuckLake maintenance run that crashes, times out or is dropped after its retries raises an alarm, and so does a cleanup
+  that deletes nothing because its backlog is over budget or an ops merge pass that fails, so a weekly cleanup can no longer
+  fail for weeks unnoticed (rec-3908, NS.6).
 plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-maintenance-failure-alarms.yaml
 phase: >-
   T2.18 / T2.36 (DuckLake maintenance): rec-3908, bundling rec-4117; closes no criterion.
 closes_criteria: []
-cites: [dec:39, dec:193, dec:236]
+cites: [dec:193, dec:236, dec:275, dec:39]
 amends: []
 introduces: []
 scope:
   - file: terraform/personal/ducklake_maintenance_failure_alarms.tf
     action: Create
     purpose: >-
-      Four alarms on the existing alerts topic, each with alarm and recovery emails: function failure (AWS/Lambda Errors plus AsyncEventsDropped
-      on the maintenance function, over 0 in an hour); cleanup backlog for the ops and telemetry catalogs (GcDeferredFiles at or
-      above one full pass's file cap); and MergeOpsPassFailed for the ops catalog.
+      Four alarms on the existing alerts topic, each with alarm and recovery emails: function failure (AWS/Lambda Errors plus
+      AsyncEventsDropped on the maintenance function, over 0 in an hour); a wholly deferred cleanup for the ops and for the
+      telemetry catalog (GcDrainCutoffDays below 0, its value when no cutoff fits either budget cap, Decision 193); and
+      MergeOpsPassFailed for the ops catalog.
+  - file: src/lambdas/ducklake_maintenance/_shared.py
+    action: Modify
+    purpose: Add GcDrainCutoffDays to CATALOG_METRICS, so the telemetry catalog's passes emit it too.
+  - file: tests/lambdas/ducklake_maintenance/test__shared.py
+    action: Modify
+    purpose: The closed-set pin gains the name.
   - file: tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py
     action: Create
     purpose: Pin each alarm's metric, dimensions, period, threshold, missing-data posture and actions, with red cases on synthetic HCL.
@@ -27,4 +35,6 @@ scope:
     purpose: TestMergeOpsPassFailedAlarm, rec-4117's acceptance node.
   - file: docs/contracts/ducklake_maintenance.yaml
     action: Modify
-    purpose: Correct the stale alarm count and name the failure and backlog alarms; the file ends no larger than main's.
+    purpose: Correct the stale telemetry alarm count and name the new alarms; the file ends no larger than main's (Decision 275 cl.3).
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a6f4036f75d3e9ec5bfb1b146becf0e9647025b12306de3c099eaf87dab666f2"}
