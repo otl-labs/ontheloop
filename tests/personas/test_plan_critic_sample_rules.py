@@ -168,7 +168,7 @@ def test_stratum_cases() -> None:
     for higher in (plan_text(12), plan_text(tier="V3"), plan_text(amends=["x"]), plan_text(introduces=["x"])):
         assert sample.stratum(higher, False) == "higher", higher
     assert sample.stratum(plan_text(), True) == "higher"
-    for bad in ("a: [", "- a", "verification_tier: V2", "scope: []", "scope: x\nverification_tier: V2"):
+    for bad in ("a: [", "- a", "verification_tier: V2", "scope: []", "scope: x\nverification_tier: V2", "on: 2026-02-30"):
         assert sample.stratum(bad, False) is None, bad
 
 
@@ -269,7 +269,7 @@ def test_record_rules(tmp_path: Path) -> None:
         with pytest.raises(sample.SampleError, match=f"record_invalid {RECORDS}/{path.name}"):
             sample.load_records(tmp_path, rules)
     path.unlink()
-    for name, text in (("other.yaml", yaml.safe_dump(good)), ("broken.yaml", "a: [")):
+    for name, text in (("other.yaml", yaml.safe_dump(good)), ("broken.yaml", "a: ["), ("date.yaml", "audited_on: 2026-02-30")):
         stray = tmp_path / RECORDS / name
         stray.write_text(text, encoding="utf-8")
         with pytest.raises(sample.SampleError, match=name):

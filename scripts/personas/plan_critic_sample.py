@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from scripts.paths import role_rel, roots
 from scripts.personas.dual_run import registration
@@ -119,7 +119,7 @@ def load_records(root: Path, rules: Rules) -> list[AuditRecord]:
     for path in sorted((root / rules.records_dir).glob("*")):
         try:
             record = AuditRecord.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError):
+        except (OSError, yaml.YAMLError, ValueError):
             record = None
         if record is None or not _consistent(record, path.name, rules):
             raise SampleError(f"record_invalid {rules.records_dir}/{path.name}")
@@ -148,7 +148,7 @@ def stratum(plan_text: str, sidecar: bool) -> str | None:
     """higher or small; None when the plan does not parse or lacks scope or verification_tier."""
     try:
         plan = yaml.safe_load(plan_text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
         return None
     if not isinstance(plan, dict) or not isinstance(plan.get("scope"), list) or not plan.get("verification_tier"):
         return None
