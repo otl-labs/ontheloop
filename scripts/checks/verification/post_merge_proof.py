@@ -202,15 +202,6 @@ def _is_ancestor(root: Path, older: str, newer: str) -> bool:
     return _git(root, "merge-base", "--is-ancestor", older, newer).returncode == 0
 
 
-def _not_ancestor(ref: str) -> str:
-    if ref == "HEAD":
-        return "sha is not an ancestor of HEAD"
-    return (
-        f"sha is not an ancestor of the diff base {ref}: fetch and update origin/main; if it still fails, cite "
-        "implementation_merge or another main commit, never the proof PR's own commit (a squash merge drops it)"
-    )
-
-
 def row_errors(
     plan: dict[str, Any],
     proof: dict[str, Any],
@@ -228,13 +219,23 @@ def row_errors(
     if set(steps) != set(gated):
         errors.append(f"rows cover steps {sorted(set(steps), key=str)}, the plan gates {sorted(gated)}")
     merge = proof.get("implementation_merge")
+    # On a pull request HEAD is the merge ref, which still holds branch commits the squash merge drops.
+    remedy = (
+        ""
+        if head == "HEAD"
+        else (
+            ": fetch and update origin/main; if it still fails, cite implementation_merge or another main commit, "
+            "never the proof PR's own commit (a squash merge drops it)"
+        )
+    )
+    ref = head if head == "HEAD" else f"the diff base {head}"
     for row in rows:
         sha, url = row.get("sha"), row.get("evidence_url")
         if isinstance(sha, str) and isinstance(merge, str):
             if not _is_ancestor(root, merge, sha):
                 errors.append(f"step {row.get('step')}: sha does not descend from implementation_merge")
             if not _is_ancestor(root, sha, head):
-                errors.append(f"step {row.get('step')}: {_not_ancestor(head)}")
+                errors.append(f"step {row.get('step')}: sha is not an ancestor of {ref}{remedy}")
         if isinstance(url, str) and not any(p.fullmatch(url) for p in shapes):
             errors.append(f"step {row.get('step')}: evidence_url does not match a contract shape")
     if base_proof is not None:
