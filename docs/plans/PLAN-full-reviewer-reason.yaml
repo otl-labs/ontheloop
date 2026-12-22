@@ -1,0 +1,107 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: full-reviewer-reason
+intent: >-
+  When the Terraform plan reviewer sends an apply to the operator, its whole reason is readable on the run page where
+  he approves it, and in the job log agents read, instead of stopping at 500 characters (NS.9: the human holding the
+  gate decides on the full evidence).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-full-reviewer-reason.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5229 (Medium, ws-agents-in-github). No tier_item is targeted and no
+  exit criterion closes; T4.26 stays deferred and unchanged.
+closes_criteria: []
+cites: [dec:55, dec:162, dec:238, dec:265, dec:290]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/review_verdict.py
+    action: Modify
+    purpose: >-
+      One shared extraction of the text after the REVISE token: ARNs and account ids redacted as today, control
+      characters dropped, line breaks kept, the runner's legacy "##[" command form broken up, bounded at 8,000
+      characters with a visible "[TRUNCATED: first N of M characters shown]" line. --reason prints it whole on one
+      line (the log form, unchanged in shape). New --reason-block prints it as a fenced block wrapped at 72 columns
+      whose fence is longer than any backtick run in the text, so no model text renders as Markdown. classify(), the
+      one-argument form and its 0/2/1 exits are unchanged. The module docstring describes the stdout-only wrapper
+      (rec-5498).
+    new_imports: []
+  - file: .github/actions/subagent-plan-review/review.sh
+    action: Modify
+    purpose: >-
+      REVISE branch only: the step summary carries the --reason-block output under the existing heading; if that call
+      fails or prints nothing it falls back to today's code-span line. The log line, outcome values, exit codes,
+      prompt, model, turn budget, transcript file names and the routed notice are unchanged.
+    new_imports: []
+  - file: tests/test_review_verdict.py
+    action: Modify
+    purpose: >-
+      The 500-character node becomes the 8,000-character bound with its visible cut; new nodes for kept line breaks,
+      the wrapped block, the fence length, "##[" and the docstring (rec-5498); the module docstring is reworded.
+    new_imports: []
+  - file: tests/test_subagent_review_overflow_and_reason.py
+    action: Modify
+    purpose: >-
+      The summary half of the redacted-reason node asserts the fenced block in place of the code span; new node for the
+      fallback when --reason-block fails. The one-log-line assertion is unchanged.
+    new_imports: []
+  - file: tests/test_subagent_plan_review_route.py
+    action: Modify
+    purpose: >-
+      Acceptance node test_full_revise_reason_reaches_the_run_page_and_log: the reviewer's real reply from run
+      51124023197 goes through review.sh and every word is in the summary block and on the log line. Two existing
+      nodes read the reason from the block.
+    new_imports: []
+bundled_recommendations: [rec-5229, rec-5498]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A push REVISE shows the reviewer's whole reason, line breaks kept, in the apply-sandbox section of the run page, readable before the tf-gated-apply approval.
+  - The same whole reason is on the single "[SUBAGENT-REVIEW] REVISE reason:" log line, with ARNs and account ids redacted in both places.
+  - A reason over 8,000 characters is cut with a line saying how much is shown; no cut is silent.
+  - No reviewer text can render as a link, image, heading or mention, or start a runner command.
+  - What the reviewer sees and decides, and every outcome and exit code, is unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5229 acceptance - the real reply reaches the summary and the log whole.
+    command: bin/venv-python -m pytest tests/test_subagent_plan_review_route.py::test_full_revise_reason_reaches_the_run_page_and_log -q
+    expected: exit 0; red before (cut at 500 characters)
+    expected_literals: ["1 passed"]
+    fix_if: a word of the reply is missing from either place
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: full-revise-reason-on-run-page
+  - step: 2
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+constraints:
+  - No reviewer text moves into a job output, an env block or a pull request comment.
+  - terraform-apply-sandbox.yml and reconcile.yml are not edited (PLAN-plan-review-capture edits both).
+  - The transcript, the result envelope and any text before the REVISE token stay unpublished (Decision 238 cl.1).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Consult: /mnt/project-files/full-reviewer-reasons/advisor-brief/ADVICE.md (blind). Adopted except the log form (one line, not a second prefixed format) and the width (72, not 60-64)."
+  - "rec-5229 asked for the reason in the gated-apply job summary; that job runs no step until it is approved, so the text goes to the run page instead."
+  - "Prototype and the real reply: /mnt/project-files/full-reviewer-reasons/PROTOTYPE.diff, reviewer-reply-run-51124023197.txt."
+  - "Graduated shard subagent-review-revise-routes-opt-in is kept unchanged; its node keeps every routing assertion."
+  - "red_overlap 2026-12-22 18:31Z: verdict clear (rec-6509 track_a_in_slo, rec-6518 disjoint)."
+  - "No overlap with draft PR 3250 (PLAN-plan-review-capture): agreed with its owner; it reads review.json, review_retry.json and their .sessions.jsonl records, whose names and folder stay."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Completed after sign-off.
+rollback: Revert the PR; the reason is again cut at 500 characters in both places.
