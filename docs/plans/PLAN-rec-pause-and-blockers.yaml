@@ -1,0 +1,210 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: rec-pause-and-blockers
+intent: >-
+  Keep the state that decides what gets worked on in the warehouse, never only in a session's memory (operator direction
+  2026-12-14, rec-6242): a pause is written on each named rec with a reason and a date to look at it again, and one read
+  lists every open rec standing between now and a priority rec, with its pause, its owner and its age, so a paused or
+  unowned prerequisite is seen before the next wave of work is started.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-rec-pause-and-blockers.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6242
+  (High, M), an interim on the rec table until rec-5713 and the T4.23 work-item tables (Decision 197). Closes no criterion.
+closes_criteria: []
+cites: [dec:197, dec:215, dec:229]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/rec_pause.py
+    action: Create
+    purpose: >-
+      The one definition of the pause shape and the three moves on it, each over update_rec (no new writer path, no fourth
+      agent function). Shape: tag paused, one tag pause-review-YYYY-MM-DD, an optional tag pause-raised, and one context line
+      "PAUSED <set date>, review <review date>: <reason>". pause(ids, review_by, reason) checks every id before it writes
+      any: refuses a rec that is not open, a review date that is not after today (UTC) or is more than 90 days out, an empty
+      or multi-line reason, and an id the reader does not return; on a rec already paused it replaces the date and reason and
+      clears pause-raised (this is how an answer of "keep it paused" is recorded). resume(ids) removes the three tags and the
+      line and refuses a rec that is not paused. raise_(ids) adds pause-raised to a pause whose review date has come.
+      Every move keeps all other tags in order, reads each rec back and reports one line per id; a mismatch or a failed
+      write exits non-zero naming the ids written and not written. parse(row) returns the pause of a row, or a malformed
+      marker for paused with no date or several dates, and is what the read uses.
+    new_imports: [src.common.ducklake_reader_client]
+  - file: scripts/ops_portal/cli.py
+    action: Modify
+    purpose: >-
+      Three mutually exclusive actions, --pause-rec IDS, --resume-rec IDS, --raise-pause IDS (comma-joined ids), and an
+      argument group of their own for --review-by and --pause-reason, outside the two rec field groups so the --update-rec flag
+      census in test_cli.py stays whole. Dispatch only; the logic is in rec_pause.py (464 SLOC on main 66ec92d9, limit 500;
+      about +15).
+    new_imports: [scripts.ops_portal.rec_pause]
+  - file: scripts/roadmap/priority_blockers.py
+    action: Create
+    purpose: >-
+      Read-only CLI. `priority_blockers rec-N [rec-M ...]` walks dependencies upward from each named rec, one recs_by_ids call
+      per level through fetch_recs_by_ids in batches of 50, and prints every open blocker once: id, priority, title, the path
+      from the named rec, its pause (reason, review date, due or not, raised or not) or "not paused", its ws- owner tag or
+      "NO OWNER", days since filed and since last touched. Only closed satisfies an edge: a declined, superseded or failed
+      dependency prints as UNSATISFIED and is not walked through; an id the reader does not return prints as MISSING; a cycle
+      prints once. `priority_blockers --paused` lists every open paused rec from recs_by_tag (all pages), due ones first, then
+      one count line for due pauses already raised. An unreadable reader exits 1 and prints UNAVAILABLE, never an empty list
+      (Decision 215). --json prints the same record.
+    new_imports: [scripts.ops_portal.rec_pause, src.common.ducklake_reader_client]
+  - file: docs/contracts/coordinator.yaml
+    action: Modify
+    purpose: >-
+      coordinator_operations (not an approval-gated key) gains pauses: a pause, or a workstream gate the operator sets, names
+      rec ids, never a category; a worker writes it on each open rec the same day with --pause-rec and memory holds at most a
+      pointer; a wait on another rec is a dependencies edge, not a pause; before each dispatch wave a worker runs
+      priority_blockers for the wave's priority recs and --paused, and an open blocker that is paused, unowned or has no plan
+      is dealt with before the wave starts; a due pause goes to the operator once, is marked with --raise-pause when it is
+      asked, and his answer is written that day as a new date or a resume. Interim; successor rec-5713. One terse
+      amendment_log row. The gated halts key is not edited.
+  - file: docs/contracts/ops_recommendations.yaml
+    action: Modify
+    purpose: >-
+      tags.semantics names the pause tags and their one writer (scripts/ops_portal/rec_pause.py); context.governance_notes
+      allows the one PAUSED line beside the rec's own problem. In place, plus one terse amendment_log row per field; NEAR_CAP
+      (556 effective lines budgeted), so the build measures and compacts an older row if over, never a raise.
+  - file: .claude/commands/orient.md
+    action: Modify
+    purpose: >-
+      Step 2 runs priority_blockers --paused, plus the rec ids the operator named as priorities, and Section 5 renders the
+      due and unraised pauses and the open blockers first, or UNAVAILABLE. One bounded named-verb read, the second named
+      exception to the cache-only rule; preflight is not widened, because it also runs at the start of every /plan.
+  - file: .claude/skills/orient/SKILL.md
+    action: Modify
+    purpose: >-
+      The Read-Only Contract and the read-from-preflight-cache constraint name that second exception and point at the command.
+      Net zero bytes or fewer (prose budget 23101 has no headroom): trim wording in the same two paragraphs.
+  - file: tests/ops_portal/test_rec_pause.py
+    action: Create
+    purpose: Mirror test of rec_pause.py over a fake reader and a captured update_rec, and of the three CLI actions.
+  - file: tests/roadmap/test_priority_blockers.py
+    action: Create
+    purpose: >-
+      Mirror test of priority_blockers.py over a fake reader, holding rec-6242's acceptance node
+      test_paused_transitive_blocker_of_a_priority_rec_is_listed.
+  - file: tests/checks/contracts/test_coordinator_contract.py
+    action: Modify
+    purpose: >-
+      New node test_pauses_live_on_named_recs: coordinator_operations.pauses names --pause-rec, --raise-pause,
+      priority_blockers and rec-5713, says never a category, and orient.md runs priority_blockers. Existing nodes unchanged.
+bundled_recommendations: [rec-6242]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Pausing a rec without a reason or a review date within 90 days is refused, and nothing is written for any id in that call.
+  - A paused rec that blocks a priority rec through other recs is listed with its pause, owner and age (rec-6242's acceptance node).
+  - A reader that cannot be read prints UNAVAILABLE and exits non-zero, never an empty list.
+  - A due pause is listed until it is raised, then only counted, and a new date or a resume clears the mark.
+  - Every pause the operator confirms at sign-off is on its rec, read back live, before the build merges.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The pause moves and the blockers read, including rec-6242's acceptance node and the contract wiring.
+    command: >-
+      bin/venv-python -m pytest -q tests/ops_portal/test_rec_pause.py tests/roadmap/test_priority_blockers.py
+      tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    expected: exit 0. Red before (both modules and the contract key are absent on main).
+    fix_if: Fix the code or the contract text, never an assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: rec-pause-and-blockers
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Live read of a priority rec whose blockers were read by hand at planning time (rec-5809, decision_scout calibration):
+      each open blocker is listed with its owner.
+    command: bin/venv-python -m scripts.roadmap.priority_blockers rec-5809
+    expected: Lists every dependency of rec-5809 still open at build time (rec-5808, rec-6244 and rec-6245 on 2026-12-22) and exits 0.
+    fix_if: An open dependency shown by recs_by_ids is not listed.
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Write the pauses the operator confirmed at sign-off (the list in context) with --pause-rec, then list them live. The old
+      parked and parked-by-operator tags are removed from those recs in the same pass.
+    command: bin/venv-python -m scripts.roadmap.priority_blockers --paused
+    expected: Exactly the confirmed ids, each with its reason and review date, and exits 0.
+    fix_if: An id is missing, extra or malformed.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/ops_portal/rec_pause.py
+    behavior: a pause always has a reason and a date, other tags survive every move, and a refused id stops the whole call before any write
+    verification_step: 1
+    test_selector: tests/ops_portal/test_rec_pause.py
+    red_green_expectation: red before, green after
+  - source: scripts/ops_portal/cli.py
+    behavior: the three pause actions reach rec_pause and return its exit code
+    verification_step: 1
+    test_selector: tests/ops_portal/test_rec_pause.py::test_cli_actions_dispatch
+    red_green_expectation: red before, green after
+  - source: scripts/roadmap/priority_blockers.py
+    behavior: every open transitive blocker is listed with pause, owner and age, and an unreadable reader is never an empty list
+    verification_step: 1
+    test_selector: tests/roadmap/test_priority_blockers.py
+    red_green_expectation: red before, green after
+  - source: docs/contracts/coordinator.yaml
+    behavior: a pause names rec ids and the blockers read runs before each wave
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    red_green_expectation: red before, green after
+  - source: docs/contracts/ops_recommendations.yaml
+    behavior: tags.semantics names the pause tags' one writer
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    red_green_expectation: red before, green after
+  - source: .claude/commands/orient.md
+    behavior: orient runs the blockers read
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    red_green_expectation: red before, green after
+  - source: .claude/skills/orient/SKILL.md
+    behavior: the read-only contract names the second exception
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    red_green_expectation: red before, green after
+constraints:
+  - Interim and small; no new column, table, status, reader verb, Lambda deploy or scheduled job. Do not harden it; the successor is rec-5713.
+  - No deployment data (workspace names, rec lists) in the shipped modules or contracts (Decision 197 cl.1).
+  - A passed review date never fails a check or turns main red.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Blind consult 2026-12-22 (/mnt/project-files/rec-pause-rec-6242/advisor-brief/ADVICE.md). Adopted: tags as a named interim, CLI over update_rec, client-side walk, never red, raise once. Rejected: priority from ops_priority_queue (empty on 2026-12-22), a preflight bucket (selection_budget breach with scripts/session/preflight.py in scope), refusing a pause on a blocker (nothing stores which recs are priorities)."
+  - "Live reads 2026-12-22: the walk from rec-5809 took 2.5 s over 8 rows; no rec carries the tag paused; five carry parked or parked-by-operator."
+  - "Pauses to write at build time: settled at the operator's sign-off."
+  - "Overlap: PLAN-rec-guidance-from-contract and rec-6158's rows also edit ops_recommendations.yaml; whichever builds second rebases."
+  - "Kept shard: coordinator-cross-workspace-key (its node in test_coordinator_contract.py is unchanged)."
+  - "selection_budget 2026-12-22: breadth_waived, 150 of 1561 test files, predicted CI 204-720 s."
+  - "red_overlap 2026-12-22: blocked by rec-6423, rec-6424, rec-6465, rec-6466 (slo_breached, shared files none). Deferral: all four have their own repair (rec-6423, plan #3203, being built) and this plan touches no file of theirs."
+  - "After merge the build refreshes the coordinator copy (coordinator.yaml surfaces.delivery, scripts.session.coordinator_copy write)."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write tests/ops_portal/test_rec_pause.py and tests/roadmap/test_priority_blockers.py first and confirm they fail.
+  - scripts/ops_portal/rec_pause.py, then the cli.py actions, then scripts/roadmap/priority_blockers.py.
+  - The coordinator, ops_recommendations and orient text, then test_pauses_live_on_named_recs.
+  - Execute Verification Plan -- run each step; loop until pass; stop and RCA on an unrecoverable failure (Decision 55).
+  - After merge, run bin/venv-python -m scripts.session.coordinator_copy write /mnt/project-files/coordinator/ and its check.
+  - 'Report: what was implemented, verification results, the pauses written.'
+rollback: Revert the PR; the tags on recs are inert without the readers, and --update-rec --tags removes them.
