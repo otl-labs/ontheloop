@@ -6,8 +6,8 @@ slug: ci-rca-smoke-direct-inputs
 intent: >-
   Solves rec-6542. The post-merge CI RCA smoke spends a model run only when a push to main changes a file one of its
   steps names or declares, not any file reachable through those steps' imports. Over 2026-11-23 to 2026-12-22 that is
-  19 model runs instead of 83, with the same agent call as ci-rca.yml, and it adds the one file the agent's guidance is
-  built from, which today's trigger cannot see. This narrows when a check runs (Decision 235 clause 1), so it needs the
+  19 model runs instead of 83, with the same agent call as ci-rca.yml, and it declares the three data files that hold
+  the agent's guidance text, none of which today's trigger can see. This narrows when a check runs (Decision 235 clause 1), so it needs the
   operator's confirmation of this plan.
 plan_type: IMPLEMENTATION
 verification_tier: V3
@@ -32,8 +32,10 @@ scope:
     purpose: >-
       proven_by_values.main_smoke reads "the post-merge smoke on main runs this step, on a push that changes a file a
       smoke step names or declares, not one only its imports reach (rec-5493, rec-6542)". The rca_agent row's
-      declared_inputs becomes [docs/contracts/ops_recommendations.yaml], the source of the --guidance text the agent
-      reads. No proven_by value changes.
+      declared_inputs becomes the three data files that hold the --guidance text the agent reads:
+      docs/contracts/ops_recommendations.yaml, docs/contracts/source-lineage.yaml (its $ref target)
+      and config/agent/data_quality/ops.yaml. The row gains a note: source_registry.yaml (source names) and glossary.yaml (terms) also feed the output and are left
+      out. No proven_by value changes.
   - file: .github/workflows/ci-rca-smoke.yml
     action: Modify
     purpose: >-
@@ -52,14 +54,17 @@ scope:
       New node test_select_skips_a_file_only_an_import_reaches on the real tree: scripts/ops_portal/closure_gate.py and
       scripts/checks/misc/_manifest.py (each asserted to be in the agent step's closure) give run=false;
       .claude/agents/scheduled/ci-rca.md, scripts/ci/claude_p_retry.sh, config/claude-cli-version,
-      scripts/ops_data_portal.py, scripts/ci_rca/fallback.py, scripts/ci_rca/evidence/__init__.py and
-      docs/contracts/ops_recommendations.yaml give run=true. Existing nodes are unchanged.
+      scripts/ops_data_portal.py, scripts/ci_rca/fallback.py, scripts/ci_rca/evidence/__init__.py and the three declared
+      guidance files give run=true. New node test_guidance_sources_are_declared_or_left_out_by_name: a child interpreter
+      imports rec_write_guidance, then records every repository file get_rec_write_guidance(source="ci_rca") opens; each
+      one is in the rca_agent row's declared_inputs or in the node's literal left-out set (glossary.yaml,
+      source_registry.yaml, and the path resolver's path-roles.yaml and project-configuration.yaml). Existing nodes are unchanged.
 bundled_recommendations: [rec-6542]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - A push that changes only a file the smoke's modules import, without breaking the select job's own imports (a break there reds the select job), gives run=false; a push that changes a file a smoke step names or declares gives run=true.
-  - A change to docs/contracts/ops_recommendations.yaml runs the smoke.
+  - A change to any of the three data files that hold the agent's guidance text runs the smoke, and a new guidance data source fails a test until it is declared or left out by name.
   - The smoke's agent step still equals ci-rca.yml's (test_ci_rca_smoke_wiring.py unchanged and green), and coverage.check() reports no problem on the real tree.
   - The smoke passes with a real model run on the build's own merge commit.
 verification_plan:
@@ -69,10 +74,11 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest
       tests/test_ci_rca_coverage.py::test_workflow_inputs_exclude_the_import_closure
-      tests/test_ci_rca_smoke.py::test_select_skips_a_file_only_an_import_reaches -q --no-cov
-    expected: exit 0; red before (the import closure selects the smoke and the guidance contract does not)
+      tests/test_ci_rca_smoke.py::test_select_skips_a_file_only_an_import_reaches
+      tests/test_ci_rca_smoke.py::test_guidance_sources_are_declared_or_left_out_by_name -q --no-cov
+    expected: exit 0; red before (the import closure selects the smoke and the guidance files are not declared)
     expected_literals:
-      - 2 passed
+      - 3 passed
     fix_if: a node fails; fix coverage.py or the table row, never the node
     hermetic: true
     after_merge: false
@@ -133,7 +139,8 @@ verification_plan:
     expected: at least one line reads run=false smoke=skipped, and no line pairs run=true with smoke=skipped
     fix_if: >-
       no line yet: wait for such a push (about three a day). run=false with smoke=success: the select job used another
-      input set than the tree; read its log
+      input set than the tree; read its log. run=true with smoke=skipped: select reads the current tree, so check first
+      whether the smoke's direct or declared inputs changed after that SHA; only a same-tree mismatch is a defect
     hermetic: false
     after_merge: true
     after_merge_reason: only a later push to main can show a skipped run
@@ -145,10 +152,10 @@ test_obligations:
     test_selector: tests/test_ci_rca_coverage.py::test_workflow_inputs_exclude_the_import_closure
     red_green_expectation: red before (the imported module is in workflow_inputs), green after
   - source: ontheloop/ci_rca/coverage.yaml
-    behavior: the guidance contract selects the smoke
+    behavior: every data file that holds guidance text is declared, and no guidance data source goes unlisted
     verification_step: 1
-    test_selector: tests/test_ci_rca_smoke.py::test_select_skips_a_file_only_an_import_reaches
-    red_green_expectation: red before (the contract is no input), green after
+    test_selector: tests/test_ci_rca_smoke.py::test_guidance_sources_are_declared_or_left_out_by_name
+    red_green_expectation: red before (no guidance file is declared), green after
   - source: .github/workflows/ci-rca-smoke.yml
     behavior: header comment only; triggers, steps and the agent call are pinned by the wiring suite
     verification_step: 2
@@ -156,18 +163,18 @@ test_obligations:
     waiver_reason: A comment edit changes no behaviour; the named node keeps the agent call equal to ci-rca.yml's.
 constraints:
   - The model, effort, turn cap and allow list stay equal to ci-rca.yml's; no cheaper model stands in for the real one.
-  - Triggers stay derived from the workflow's own steps; no hand-kept path list. One declared input is added because no derivation sees a contract read as data.
+  - Triggers stay derived from the workflow's own steps; no hand-kept path list. Three declared inputs are added because no derivation sees which data the guidance call reads; a node fails when that set changes.
   - No existing test node or coverage.check() rule is loosened, and no job is added.
   - No dollar figure enters the repository (Decision 221 cl.1).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Accepted narrowing (Decision 235 cl.1; the operator confirmed it on 2026-12-22, 20:03Z, choosing this plan over switching the smoke off or leaving it): a break deep in portal, evidence, reader or check-list code that PR tests miss no longer reds the smoke on its own merge. CI RCA's next real run (36 agent runs in the 30 days measured), the deterministic fallback and the watchdog find it. A break in shared portal code (scripts/ops_portal/) can stop the agent and the fallback together, which leaves the watchdog's GitHub issue. Zero smoke failures is not evidence that the smoke is redundant; the case rests on the operator accepting this loss."
+  - "Accepted narrowing (Decision 235 cl.1; the operator confirmed it on 2026-12-22, 20:03Z, choosing this plan over switching the smoke off or leaving it): a break deep in portal, evidence, reader or check-list code that PR tests miss no longer reds the smoke on its own merge. CI RCA's next real run (36 agent runs in the 30 days measured), the deterministic fallback and the watchdog find it. The CI RCA schema wording inside scripts/ops_portal/rec_write_guidance.py is such code: coverage.overlaps() refuses a declared Python file, and that rule stays as it is. A break in shared portal code (scripts/ops_portal/) can stop the agent and the fallback together, which leaves the watchdog's GitHub issue. Zero smoke failures is not evidence that the smoke is redundant; the case rests on the operator accepting this loss."
   - "Why the smoke exists (operator, 2026-12-22): a change broke CI RCA and nothing could verify it. That change was the 2026-11-21 CLI pin update; config/claude-cli-version is a direct input, so it still selects the smoke (step 1 asserts it). The operator may revisit the smoke's model if API quota becomes a bottleneck; that belongs to the CI RCA swap (rec-4506), not to this build."
-  - "Evidence 2026-11-23 to 2026-12-22 (job logs, 753 pushes): 83 model runs, 0 failures; 22 selected only by scripts/checks/*/_manifest.py, 5 only by the capture step. Replaying the pushes with this plan's set gives 19. What the agent is given changed 6 times; today's trigger missed one."
+  - "Evidence 2026-11-23 to 2026-12-22 (job logs, 753 pushes): 83 model runs, 0 failures; 22 selected only by scripts/checks/*/_manifest.py, 5 only by the capture step. Replaying the pushes with this plan's set gives 19 (2026-12-22, with the three guidance data files). What the agent is given changed 6 times; today's trigger missed one. Adding source_registry.yaml and glossary.yaml would give 31: they supply a list of source names and term definitions, and today's trigger watches neither, so leaving them out loses nothing."
   - "The smoke never showed what did break CI RCA: 3 real runs hit the 30-turn cap (2026-12-03, 12-07, 12-08). rec-5519 owns the wasted turns; out of scope."
   - "Blind consult 2026-12-22: /mnt/project-files/ci-rca-smoke-cost/advisor-brief/ADVICE.md. Adopted: keep Opus, keep triggers derived, reword main_smoke. Not adopted: a stand-in CLI that replays tool calls on the other pushes, and a weekly floor (a larger rework for a check that has found nothing)."
   - "rec-5544 (observed against derived inputs) reads inputs(), which this plan leaves alone. No unbuilt plan edits these files except PLAN-ci-rca-taxonomy-split (landed as PR 3076)."
-  - "Registry shards ci-rca-coverage-derive and ci-rca-smoke-verbs are kept as they are; their suites only gain nodes. A scratch prototype of the two edits passed the 101 existing nodes on 2026-12-22."
+  - "Registry shards ci-rca-coverage-derive and ci-rca-smoke-verbs are kept as they are; their suites only gain nodes. A scratch prototype of the two edits passed the 101 existing nodes and the guidance node (red without the table edit) on 2026-12-22."
   - "red_overlap at plan write (2026-12-22): blocked by rec-6518 (telemetry reader deploy gate, 6 MB cap), overlap through selected tests only (tests/ducklake_neon_smoke_test/). Deferral (Decision 226): this plan neither touches nor worsens it; its repair stays with its owner."
   - "Decision-scout round 1 FLAGS_FOUND: CITE 235; NOTE on 235 (a clean history proves nothing, shared-portal break), folded into the accepted-narrowing item above. RELATED: 187, 181, 299, 298, 305, 306, 205, 226, 281, 72, 132, 189, 244, 217, 221, 290, 279, 55. Decisions triaged: 260 of 260. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 2/5. Not a pipeline: the smoke moves no items (Decision 298)."
   - "Selection budget 2026-12-22: predicted outcome breadth_waived, declared here; no escalation to --all-files."
@@ -185,6 +192,19 @@ gate_rounds:
       - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "a change that breaks the select job's own imports reds the select job", disposition: applied-wording}
       - {id: "12c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "run=true with smoke=skipped: select reads the current tree, so first check whether the smoke's direct or declared inputs changed after that SHA; only a same-tree mismatch is a defect", disposition: build-note}
       - {id: "12o:verification_plan[step=1]", severity: nit, origin: mechanical, anchor: "verification_plan[step=1]", subject: "the graduation walk writes ontheloop/verification_registry/entries/ci-rca-smoke-direct-inputs.yaml after every pre-merge step passes; add no scope row for it", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158008618126"
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[ontheloop/ci_rca/coverage.yaml].purpose", severity: blocking, origin: judgement, anchor: "scope[ontheloop/ci_rca/coverage.yaml].purpose", subject: "the guidance has more than one source; the three data files that hold its text are declared, the two data files and one module left out are named, and a node fails when the data set changes", disposition: fixed}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "main is squash-merged (AGENTS.md Git-ops), so step 4's -S lookup finds the merge commit; re-run plan_obligations on a full checkout at build", disposition: build-note}
+      - {id: "12c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "fix_if covers run=true with smoke=skipped", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "re-run plan_obligations on a full checkout at build and rebase on any unbuilt plan it names", disposition: build-note}
+      - {id: "12o:verification_plan[step=1]", severity: nit, origin: mechanical, anchor: "verification_plan[step=1]", subject: "the graduation walk writes ontheloop/verification_registry/entries/ci-rca-smoke-direct-inputs.yaml; add no scope row for it", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -192,9 +212,9 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - tests - add the two nodes and see both fail on the unchanged code
+  - tests - add the three nodes and see all fail on the unchanged code
   - scripts/ci_rca/coverage.py - change workflow_inputs and its docstring
-  - ontheloop/ci_rca/coverage.yaml - reword main_smoke and declare the guidance contract on the rca_agent row
+  - ontheloop/ci_rca/coverage.yaml - reword main_smoke, declare the three guidance data files on the rca_agent row and add its note
   - .github/workflows/ci-rca-smoke.yml - header comment
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
