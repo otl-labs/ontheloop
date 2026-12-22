@@ -33,12 +33,14 @@ scope:
       the unchanged typed 500 after one open with the cached connection closed, and the next read answers 200 on a second
       open. test_other_unmapped_errors_keep_the_warm_connection: a _duckdb BinderException, and an OutOfMemoryException from
       another module, leave the connection cached (one open in all).
-      test_a_real_duckdb_out_of_memory_error_is_recognised: importorskip duckdb, a 20 MB in-memory connection with no spill
-      raises a real out-of-memory error and _is_out_of_memory accepts it. No existing assertion changes.
+      test_a_real_duckdb_out_of_memory_error_is_recognised: importorskip duckdb inside the test function (never at module
+      level, so step 1 collects the file without duckdb), a 20 MB in-memory connection with no spill raises a real
+      out-of-memory error and _is_out_of_memory accepts it. No existing assertion changes.
   - file: docs/contracts/ducklake_telemetry_reader.yaml
     action: Modify
     purpose: >-
-      One audit invariant: an OutOfMemoryException answers 500 unmapped as before and closes the warm telemetry connection,
+      One audit invariant: a DuckDB OutOfMemoryException (an exception, unlike the process-level out of memory the contract
+      already leaves as the runtime's 502) answers 500 unmapped as before and closes the warm telemetry connection,
       so the next read opens a new one, at one ATTACH per out-of-memory read; the failed read is not retried, and every other
       unmapped error keeps the connection (Decision 88 cl.1(i)). One amendment_log entry (change_class governance_note_add,
       summary at most 160 characters naming this plan: the log already holds its five full rows).
@@ -53,7 +55,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - After an OutOfMemoryException the next read on the same worker runs on a newly opened connection and succeeds.
   - The failed read still answers 500 unmapped with error_class OutOfMemoryException and is not retried.
-  - No other error closes the warm connection.
+  - No other unmapped error closes the warm connection.
   - A live out-of-memory read on the deployed reader is followed by a good read on the same worker.
 verification_plan:
   - step: 1
@@ -178,6 +180,20 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:158b68cdf2ecb275256c875620f75c180b5e780278677e46cb2a42b80bfe45aa"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c03254f99cce22297f2081a79abde0933e6b3e7f1a57febe689599178edb9950"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158037265646
+    findings:
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "step 4 reads LAMBDA_ARTIFACT_SHA from the job log's env block; also confirm implementation_declared is true at the deployed sha, because the locator matches a reverted build too", disposition: build-note}
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "the local measurements are evidence in the project folder, not checkable in the tree; confirm rec-6537 is still unbuilt before step 5", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "reads no other unmapped error; the dead-connection reopen is unchanged", disposition: applied-wording}
+      - {id: "12c:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "importorskip duckdb sits inside the test function, never at module level", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "the other half of the behaviour is pinned by test_other_unmapped_errors_keep_the_warm_connection, which step 1 also runs; both nodes are required", disposition: build-note}
+      - {id: "12o:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "the graduation shard's path is named in execution_steps", disposition: applied-wording}
+      - {id: "12c:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the invariant names the DuckDB exception apart from the contract's process-level out of memory", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -188,6 +204,7 @@ execution_steps:
   - tests/lambdas/ducklake_telemetry_reader/test_handler.py -- add the three nodes; see steps 1 and 2 fail.
   - src/lambdas/ducklake_telemetry_reader/handler.py -- add _is_out_of_memory and the slot reset in handler()'s final except block.
   - docs/contracts/ducklake_telemetry_reader.yaml -- add the invariant and the amendment_log entry.
+  - Verification Graduation walk -- write ontheloop/verification_registry/entries/telemetry-reader-drops-connection-after-oom.yaml (plan_slug telemetry-reader-oom-recovery); telemetry-reader-served-verbs stays unchanged.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with Resolves rec-6543 handled as post-merge-proof.yaml directs for a plan with after-merge steps; then steps 4 and 5 and the proof PR.
   - 'Report: what was implemented, verification results'
