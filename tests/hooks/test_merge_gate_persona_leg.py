@@ -128,6 +128,15 @@ def test_plan_critic_needs_its_check_on_a_plans_only_pr_and_a_code_pr_is_unaffec
     assert case.go(n, sha).returncode == 0
 
 
+def test_plan_critic_check_is_not_required_on_a_proof_only_pr(case: _Case) -> None:
+    case.set_main(plan_critic="actions")
+    n, sha = case.pr(rel="docs/plans/proof/x.yaml")
+    r = case.go(n, sha)
+    assert (r.returncode, r.stderr) == (0, "")
+    n, sha = case.pr(rel="docs/plans/PLAN-x.yaml")
+    assert case.go(n, sha).returncode == 2
+
+
 def test_a_mixed_pr_counts_as_code(case: _Case) -> None:
     case.set_main(code_reviewer="actions", plan_critic="actions")
     f = case.f

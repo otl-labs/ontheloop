@@ -7,6 +7,7 @@ never a pass). `runs` are the head's check runs as dicts (name, status, conclusi
 
 The persona leg (T4.32 c5, Decision 264 cl.4-5) is the same kind of pure function: verdict_sources reads the
 gates.<persona>.verdict_source rows from a config text, pr_class sorts a changed-path set into plan or code,
+persona_class adds proof (every path a post-merge proof file, which no persona serves),
 persona_checks names the persona checks an actions row adds for that class, and switch_backs names the personas a
 change returns from actions to in_session. No I/O, no pull request number.
 """
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 import yaml
 
 from scripts.ci import push_scope
+from scripts.ops_portal import trailer_closure_gate
 
 CLEAR = "CLEAR"
 REFUSE = "REFUSE"
@@ -145,6 +147,13 @@ def verdict_sources(config_text: str) -> dict[str, str] | str:
 
 def pr_class(changed: Iterable[str] | None) -> str:
     return "plan" if push_scope.confined_to_plans(set(changed) if changed else None) else "code"
+
+
+def persona_class(changed: Iterable[str] | None) -> str:
+    paths = set(changed) if changed else set()
+    if paths and all(trailer_closure_gate.PROOF_PATH_RE.fullmatch(path) for path in paths):
+        return "proof"
+    return pr_class(changed)
 
 
 def persona_checks(sources: Mapping[str, str], klass: str) -> list[str]:
