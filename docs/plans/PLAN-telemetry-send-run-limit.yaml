@@ -1,0 +1,312 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-send-run-limit
+intent: >-
+  The two hourly persona sweeps (telemetry send and transcript ingest) list every persona-verdict run of their window
+  however busy the repository is, by asking GitHub for the window in 12-hour slices, so run volume alone can no longer
+  turn the telemetry loss alarm red (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-send-run-limit.yaml
+phase: >-
+  T4.32 (persona foundation): rec-6129, a volume defect in the merged persona telemetry sweep (rec-5551) and its
+  transcript sibling (rec-6170); closes no criterion.
+closes_criteria: []
+cites: [dec:235, dec:250, dec:290, dec:298, dec:299]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/run_listing.py
+    action: Create
+    purpose: >-
+      The one run listing both sweeps use. created_slices(now, hours) returns disjoint created ranges that cover
+      [now - hours, now] and later, newest first: ">=<start>" for the newest slice and "<start>..<end - 1 s>" for each older
+      one, each at most SLICE_HOURS = 12 long (created_at has one-second grain and GitHub's range includes both ends).
+      list_window(fetch, runs_path, now, hours, status) reads each slice as its own query, PAGE_SIZE = 100 for at most
+      PAGE_CAP = 10 pages (GitHub serves no more than 1,000 results for a created-filtered listing), and returns (rows, complete):
+      complete is False when a page read fails or a slice fills all its pages, returning the rows read so far, as today.
+      status None sends no status parameter. PAGE_SIZE, PAGE_CAP and the _Unreadable exception move here unchanged from
+      telemetry_send.py.
+    new_imports: [scripts.personas.telemetry_send_cursor]
+  - file: scripts/personas/telemetry_send.py
+    action: Modify
+    purpose: >-
+      Sweep.list_runs(hours=LISTING_HOURS, status="completed") becomes a call to list_window through Sweep.get
+      (stage="listing", counted=False), so retries, the budget and the listing=complete|incomplete summary are unchanged.
+      _Unreadable is imported from run_listing, so ts._Unreadable keeps resolving. LISTING_HOURS stays 72, and the
+      status=completed filter stays (rec-6226 removes it). The file goes from 496 to about 477 SLOC.
+    new_imports: [scripts.personas.run_listing]
+  - file: scripts/personas/transcript_ingest_account.py
+    action: Modify
+    purpose: >-
+      Accounting.list_runs, a copy of the same paging, is deleted; its one caller calls
+      acct.sw.list_runs(LISTING_HOURS, status=None). LISTING_HOURS stays 42 and the query still carries no status
+      parameter (rec-6225).
+  - file: tests/personas/telemetry_send_fakes.py
+    action: Modify
+    purpose: >-
+      FakeGitHub serves a workflow listing the way GitHub does: rows whose created_at is in the query's created range, newest
+      first, cut to the first 1,000, then sliced by per_page and page. A row with no parseable created_at is served in the
+      open-ended slice only, so the malformed-row cases keep one copy.
+  - file: tests/personas/test_run_listing.py
+    action: Create
+    purpose: >-
+      test_send_listing_over_one_thousand_runs_is_complete (rec-6129 acceptance): 1,500 runs over 71 h, of which only the
+      oldest is unhandled; the sweep exits 0 with runs=1500, listing=complete, handled=1499 and the oldest run's end line
+      reading outcome=sent. test_ingest_listing_over_one_thousand_runs_is_complete: 1,200 runs over 41 h read
+      listing=complete in the ingest summary. test_a_slice_past_the_github_cap_reds_incomplete: 1,001 runs inside one hour
+      still exit 1 with listing=incomplete. test_slices_are_disjoint_and_cover_the_window (72, 42, 12, 5 hours): each slice ends one
+      second before the next begins, none is longer than 12 h, and the oldest starts at now - hours.
+    new_imports: [scripts.personas.run_listing]
+  - file: tests/personas/test_telemetry_send.py
+    action: Modify
+    purpose: >-
+      Two selector edits, no assertion changed: the "pages" case reads run_listing.PAGE_SIZE, and the listing_503 case's
+      needle becomes "created=>=" (the newest slice's request) so its "exactly two requests" assertion still counts one
+      failure and one retry now that a listing is several requests.
+bundled_recommendations: [rec-6129]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest
+    tests/personas/test_run_listing.py::test_send_listing_over_one_thousand_runs_is_complete -q passes, and fails with
+    main's telemetry_send.py.
+  - A slice holding more than 1,000 runs still ends the sweep red with listing=incomplete; no run is dropped silently.
+  - >-
+    The telemetry send, streak, send reconcile, transcript ingest, ingest account and ingest reconcile suites pass with no
+    assertion loosened.
+  - >-
+    Live: over a closed window holding more than 1,000 completed persona-verdict runs, Sweep.list_runs returns exactly
+    GitHub's own total_count of them, each once.
+  - >-
+    After merge, the first scheduled sweep on main reads listing=complete for both sweeps and at least as many runs as
+    GitHub's independent count for the window, and one closed 24 h window reconciles in both outside checks (send runs
+    GitHub's status filter hides excepted, rec-6226).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new listing nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_run_listing.py::test_send_listing_over_one_thousand_runs_is_complete
+      tests/personas/test_run_listing.py::test_ingest_listing_over_one_thousand_runs_is_complete
+      tests/personas/test_run_listing.py::test_a_slice_past_the_github_cap_reds_incomplete
+      tests/personas/test_run_listing.py::test_slices_are_disjoint_and_cover_the_window -q
+    expected: exit 0; three single nodes and the four window cases pass
+    fix_if: a node fails or is missing; fix the source or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["7 passed"]
+    graduation: graduate
+    graduation_check_id: telemetry-send-run-limit-units
+  - step: 2
+    phase: pre-deploy
+    action: Red-before - the acceptance and ingest nodes' sweeps fail on main's sources with the new fake.
+    command: >-
+      git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD
+      origin/main)" --quiet && cp tests/personas/test_run_listing.py tests/personas/telemetry_send_fakes.py
+      "$W/tests/personas/" && cp scripts/personas/run_listing.py "$W/scripts/personas/" && (cd "$W" &&
+      "$R/bin/venv-python" -m pytest tests/personas/test_run_listing.py -k over_one_thousand -q; echo "rc=$?"); git
+      worktree remove --force "$W"
+    expected: >-
+      pytest reports 2 failed and no error (an import or collection error does not count): the send node on runs=1000 and
+      listing=incomplete, the ingest node on listing incomplete; rc is nonzero and the temporary worktree is removed
+    fix_if: a node passes on main's sources; it does not discriminate, so fix the fake's 1,000-result cap
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 3
+    phase: pre-deploy
+    action: Every suite that reads the two listings passes.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_run_listing.py tests/personas/test_telemetry_send.py
+      tests/personas/test_telemetry_send_streak.py tests/personas/test_telemetry_send_reconcile.py
+      tests/personas/test_transcript_ingest.py tests/personas/test_transcript_ingest_account.py
+      tests/personas/test_transcript_ingest_reconcile.py tests/ci/test_persona_verdict_unpublished_hosts.py
+      tests/ci/test_github_transient_statuses.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Live read past the cap (counts only; no artifact, log or verdict is read): over the last 240 h, the completed runs
+      Sweep.list_runs returns for a window closed 3 h ago equal GitHub's total_count for that window.
+    command: >-
+      GH_TOKEN=$(gh auth token) bin/venv-python -c "import json, os; from datetime import datetime, timedelta, timezone;
+      from pathlib import Path; from scripts.personas import telemetry_send as ts; from scripts.personas.resolve_pr
+      import request; from scripts.telemetry_capture.transport import Budget; tok = os.environ['GH_TOKEN']; repo =
+      'otl-labs/ontheloop'; now = datetime.now(timezone.utc).replace(microsecond=0); lo, hi = (ts._stamp(now -
+      timedelta(hours=h)) for h in (240, 3)); rows, ok = ts.Sweep(repo, tok, Path.cwd(), {'runs': {}}, now, True,
+      Budget.start(600)).list_runs(240); ids = [r['id'] for r in rows if lo <= r['created_at'] <= hi]; total =
+      json.loads(request('GET', f'/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?created={lo}..{hi}&status=completed&per_page=1',
+      tok)[1])['total_count']; print('complete', ok, 'listed', len(ids), 'unique', len(set(ids)), 'total_count', total);
+      raise SystemExit(0 if ok and len(ids) == len(set(ids)) == total > 1000 else 1)"
+    expected: exit 0 and a line reading complete True with listed, unique and total_count equal and above 1000 (about 1 minute)
+    fix_if: >-
+      empty GH_TOKEN or an HTTP error is BLOCKED (token or network), recorded, never a pass; a total_count of 1000 or less
+      means widen 240; listed below total_count means a slice boundary drops runs, fix created_slices
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live probe of a moving window
+  - step: 5
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Quick proof on the first sweep after the merge: its listing against a count it did not make. R is the first
+      persona-telemetry-send run on main created after the merge.
+    command: >-
+      : "${R:?set R}" && B=repos/otl-labs/ontheloop/actions && T=$(gh api $B/runs/$R --jq .created_at) && J=$(gh api
+      $B/runs/$R/jobs --jq '.jobs[0].id') && LOG=$(gh api $B/jobs/$J/logs | grep -oE 'PERSONA_T[A-Z_]+ (runs|keys)=.*') &&
+      LO=$(date -u -d "$T - 71 hours" +%Y-%m-%dT%H:%M:%SZ) && HI=$(date -u -d "$T - 3 hours" +%Y-%m-%dT%H:%M:%SZ) &&
+      D=$(gh api -X GET $B/workflows/persona-verdict.yml/runs -f per_page=1 -f status=completed -f "created=$LO..$HI" --jq
+      .total_count) && N=$(echo "$LOG" | sed -nE 's/^PERSONA_TELEMETRY_SEND runs=([0-9]+).*/\1/p') && echo "$LOG" && echo
+      "run=$R sweep_runs=$N outside_count=$D" && test "$N" -ge "$D" && test "$(echo "$LOG" | grep -c ' listing=complete')" -eq 2
+    expected: >-
+      exit 0: both summary lines read listing=complete and sweep_runs is at least outside_count (the outside window sits
+      inside the sweep's own, so equality is not expected)
+    fix_if: >-
+      no gh access or no R is BLOCKED, recorded, never a pass; sweep_runs below outside_count means the sweep missed
+      runs, fix forward; listing=incomplete with no failed read means a 12 h slice passed 1,000 runs, a new rec
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs a scheduled sweep that runs main's merged code.
+    after_merge_due_days: 2
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Reconcile one closed window with the repository's own outside checks (Decision 298 cl.5): T0 = the first full UTC hour
+      after the first post-merge sweep, T1 = T0 + 24 h, read at least 3 h after T1. Both tools class every run of the window.
+    command: >-
+      : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK";
+      for M in transcript_ingest_reconcile telemetry_send_reconcile; do GH_TOKEN="$TOK" bin/venv-python -m
+      scripts.personas.$M --repo otl-labs/ontheloop --from "$T0" --to "$T1"; echo "$M rc=$?"; done; for P in
+      1 2 3 4 5 6 7 8 9 10; do gh api -X GET repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs -f
+      status=completed -f per_page=100 -f page=$P -f "created=$T0..$T1" --jq '.workflow_runs[] | "filtered run=\(.id)"' ||
+      echo "filtered error=page_$P"; done
+    expected: >-
+      transcript_ingest_reconcile rc=0; telemetry_send_reconcile rc=0, or rc=1 whose only nonzero failing class is
+      unaccounted and whose every "unaccounted run=<id>" is absent from the printed "filtered run=" ids (hidden by GitHub's
+      filter, accepted by rec-6226); T0 and T1 are recorded in the proof
+    fix_if: >-
+      no token, no T0, a filtered error= line or error=read_failed is BLOCKED, recorded, never a pass (a window over 1,000 runs reads read_failed:
+      take a shorter one); an unaccounted run that is among the filtered ids is one this plan's listing missed, fix
+      forward; any other nonzero failing class is recorded on its accepting rec with the run ids
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs a closed 24 h window of real post-merge sweeps.
+    after_merge_due_days: 4
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/telemetry_send.py
+    behavior: a 72 h window of more than 1,000 runs is listed whole and its oldest unhandled run is still sent
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_send_listing_over_one_thousand_runs_is_complete
+    red_green_expectation: red before (runs=1000, listing=incomplete, exit 1), green after
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: the 42 h ingest listing passes 1,000 runs and stays complete
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_ingest_listing_over_one_thousand_runs_is_complete
+    red_green_expectation: red before (listing=incomplete), green after
+  - source: scripts/personas/run_listing.py
+    behavior: the slices cover the window exactly once, second by second
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_slices_are_disjoint_and_cover_the_window
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/run_listing.py
+    behavior: a slice past GitHub's 1,000-result cap reds instead of dropping runs silently
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_a_slice_past_the_github_cap_reds_incomplete
+    waiver_reason: a retained guarantee, already true of main's single query (green before and after); it keeps the slicing honest
+  - source: tests/personas/telemetry_send_fakes.py
+    behavior: the fake serves created ranges, paging and the 1,000-result cap as GitHub does
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_send_listing_over_one_thousand_runs_is_complete
+    waiver_reason: a test helper with no behavior of its own; the send node fails unless the cap and the ranges are modelled
+  - source: tests/personas/test_run_listing.py
+    behavior: the new listing nodes
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_send_listing_over_one_thousand_runs_is_complete
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/personas/test_telemetry_send.py
+    behavior: a listing read that fails once is retried once, and an ever-full listing still reds
+    verification_step: 3
+    test_selector: tests/personas/test_telemetry_send.py
+    waiver_reason: selector edits only; every assertion in the file is unchanged
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "a main persona-verdict run in the sweep's window (72 h send, 42 h ingest): listed in exactly one slice and handed to the existing ledgers of PLAN-persona-telemetry-transient-streak and PLAN-transcript-ingest-sweep, whose delivered, red and named-loss rows (such as deferred, rec-5984) apply unchanged", ends: delivered}
+    - {outcome: "a run past the 1,000th of one 12 h slice, or in a slice whose page read failed after its retry: not listed, and the sweep exits 1 with listing=incomplete", ends: red}
+    - {outcome: "a completed run GitHub's status=completed filter hides from the send sweep: never listed, today and after this plan", ends: named_loss, accepted_by: rec-6226}
+  denominator: >-
+    GitHub's own listing of main's completed persona-verdict.yml runs over one closed 24 h window with no status filter, read
+    by the reconcile step's tools (telemetry_send_reconcile.listed_runs), never by the sweeps.
+  reconcile_step: 7
+constraints:
+  - "Never shorten LISTING_HOURS or drop a run to get under the limit (operator, 2026-12-22)."
+  - "The status=completed filter in the send sweep is rec-6226's to remove; this plan keeps it."
+  - "Print rule unchanged (Decision 290 cl.2): counts and fixed tokens only."
+  - Never weaken an existing assertion to land the change (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator: Benjamin approved the approach and said 'write the plan' on 2026-12-22 09:17Z (cmsg_013uUnYHc1Muc8Nd9vFP7qXyDotXMxLW3hvXjmpN9QxBrm), calling it a top priority. rec-6129 was taken from ws-release-prep on his yes of 09:10Z; no open PR or unbuilt plan of theirs edits the scope files (read 09:13Z)."
+  - "Urgency: 72 h held 881 completed runs at 09:13Z and 888 at 09:16Z on 2026-12-22. Replaying the last days' arrivals onto the window passes 1,000 at about 16:00Z (yesterday's pattern) or 21:00Z (12-20's). Past it, GitHub's newest-first listing drops only the oldest rows (normally already handled), but every hourly sweep exits 1 and ci-rca files a Critical red."
+  - "Cap measured 2026-12-22: created>=2026-12-10 has total_count 2082 and page 11 is empty, so a higher PAGE_CAP cannot help. Slice sums equal GitHub's own count: 1777 of 1777 over 12-13..12-22 09:00Z."
+  - "Headroom: the busiest windows since 12-13 (all statuses) held 85 runs in 1 h, 350 in 12 h and 471 in 24 h; the limit is now 1,000 per 12 h. A 72 h listing costs about 12 requests (9 today), outside GET_CAP and under the 1,000 an hour Actions token limit the sweep already shares."
+  - "Prototype: /mnt/project-files/telemetry-send-run-limit/PROTOTYPE.diff (written against 9bfa24ec) passes steps 1 and 3's persona suites (162 passed), fails step 2's two nodes on main's sources, and reads 1818 of 1818 in step 4; step 6's command ran clean against sweep 51019534701. The build may start from it, and owns every line of it."
+  - "find_candidates over the prototype lists no weakening candidate, so there are no weakening_dispositions; the build re-runs it."
+  - "Build order: rec-6226 (draft PLAN-telemetry-send-hidden-runs, PR 3206) edits the same listing and depends on rec-6129; its planner agreed this builds first. The unbuilt PLAN-litellm-tool-call-observations (rec-6102) also edits telemetry_send.py and its test: whichever builds second brings main in."
+  - "red_overlap at plan time (2026-12-22 09:2xZ): blocked only by slo_breached on rec-6261, rec-6423, rec-6424, rec-6432, rec-6465 and rec-6466, none sharing a file. Deferral: Benjamin, 2026-12-22 09:10Z (cmsg_013uUnYHc1Muc8Nd9vFP7qXyAEBK8RGiAV6L68xuUJ8Dqk), answered yes to builds that share no files with these reds skipping the wait until their fixes land; the build records the same deferral and re-runs red_overlap for a red that shares a file."
+  - "plan_obligations also names PLAN-persona-telemetry-aged-out and PLAN-persona-telemetry-send as unbuilt editors of the same files; both are built (their code is on main) and only undeclared."
+  - "Size: test_telemetry_send.py is about 473 of 500 SLOC, so the new nodes live in test_run_listing.py (rec-6129's acceptance names it since 2026-12-22 09:19Z)."
+  - "closes_criteria is empty: no T4.32 criterion is about the sweeps' listing."
+  - "No live-infrastructure change: no workflow, grant, schedule or persona image input is touched."
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:4c6d31fd); CITE 235, 250, 290, 298, 299. WARN 298 cl.5 (a listing count is not a reconcile): resolved, step 7 runs both existing outside checks over one closed window and is the reconcile_step. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "Decision 299 cl.1: the volume at which listing=incomplete fires moves from 1,000 runs a window to 1,000 a 12 h slice; no red is silenced, because the extra runs are now listed and acted on and any unlisted run still reds. The intent's 'however busy' holds up to that bound (peak 350 in 12 h). Human gate for the move (Decision 299 cl.1, Decision 235 cl.1): the approach Benjamin approved on 2026-12-22 09:17Z states 'The limit becomes 1,000 runs per 12 hours'."
+  - "Residual: the reconcile tools of step 7 still list one closed window in a single query, so they read error=read_failed past 1,000 runs (peak 471 in 24 h). Owned by rec-6470."
+  - "Critique lane: run 51023226832 attempt 1 on head 36032ca0 ended budget_exhausted (1800 s wall clock during a call) with no verdict and is no round. rerun-failed-jobs was refused (403, no failed job), so the coordinator approved one full re-run at 10:09Z (the PR 3172 precedent, rec-6437); attempt 2 is round 1."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4c6d31fdd133224afec116d4eaa242202ad993ffc242610ddd40e68ea5f82871"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157560596628
+    findings:
+      - {id: "6:item_outcomes", severity: nit, origin: judgement, anchor: "item_outcomes", subject: "BUILD NOTE: the drain figures (arrivals per day, 1,000 per 12 h slice, hourly passes) stand in context's Headroom line; the build leaves item_outcomes unedited", disposition: build-note}
+      - {id: "6:context[13]", severity: nit, origin: judgement, anchor: "context[13]", subject: "the operator approval of the per-slice limit is named as the Decision 299 cl.1 / 235 cl.1 human gate", disposition: applied-wording}
+      - {id: "6:item_outcomes.outcomes[0]", severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "outcome 1 hands the listed run to the existing ledgers, whose named losses and reds apply unchanged", disposition: applied-wording}
+      - {id: "10:item_outcomes.denominator", severity: nit, origin: judgement, anchor: "item_outcomes.denominator", subject: "the reconcile tools' own unsliced 1,000-run listing is recorded in context, owned by rec-6470", disposition: applied-wording}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "BUILD NOTE: closes_criteria stays empty; no T4.32 criterion is about the sweeps' listing", disposition: build-note}
+      - {id: "12n:scope[scripts/personas/telemetry_send.py]", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/telemetry_send.py]", subject: "BUILD NOTE: measure telemetry_send.py SLOC after the extraction; if it is not below its 496 baseline, stop and record before proceeding", disposition: build-note}
+      - {id: "12o:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "BUILD NOTE: step 3 is a local pytest sweep with no network or credential; treat it as hermetic", disposition: build-note}
+      - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "BUILD NOTE: if date -d misreads the stamp, compute LO and HI from T with Python; the prototype ran the command clean", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - run_listing.py -- created_slices and list_window; PAGE_SIZE, PAGE_CAP and _Unreadable moved in.
+  - telemetry_send.py -- Sweep.list_runs calls list_window; import _Unreadable.
+  - transcript_ingest_account.py -- delete Accounting.list_runs; its caller uses the send sweep's.
+  - telemetry_send_fakes.py, test_run_listing.py and test_telemetry_send.py -- the GitHub-shaped listing and the nodes.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the PR: both sweeps return to one capped query per window. No stored state changes shape.
