@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import urllib.parse
 import warnings
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -57,6 +58,22 @@ def telemetry_zip(rid: int, job: str = "run", **changes: Any) -> bytes:
     )
 
 
+def listing_page(runs: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
+    """One page as GitHub serves it: rows in the created range, newest first, nothing past the first 1,000 results."""
+    query = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
+    low, _, high = query["created"].removeprefix(">=").partition("..")
+
+    def inside(run: dict[str, Any]) -> bool:
+        created = run.get("created_at")
+        if not isinstance(created, str) or not created.endswith("Z"):
+            return not high
+        return low <= created and (not high or created <= high)
+
+    rows = sorted((r for r in runs if inside(r)), key=lambda r: str(r.get("created_at")), reverse=True)[:1000]
+    size, page = int(query["per_page"]), int(query["page"])
+    return rows[(page - 1) * size : page * size]
+
+
 class FakeGitHub:
     def __init__(self) -> None:
         self.repo_id = 7
@@ -108,7 +125,7 @@ class FakeGitHub:
             if needle in path:
                 return status, b"{}"
         if "/workflows/" in path:
-            return 200, json.dumps({"workflow_runs": self.runs if "page=1" in path else []}).encode()
+            return 200, json.dumps({"workflow_runs": listing_page(self.runs, path)}).encode()
         if path.endswith("/artifacts?per_page=100"):
             rid = int(path.split("/runs/")[1].split("/")[0])
             return 200, json.dumps({"artifacts": self.artifacts.get(rid, [])}).encode()

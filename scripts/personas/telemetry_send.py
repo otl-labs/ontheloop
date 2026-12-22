@@ -21,7 +21,6 @@ import sys
 import tempfile
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import zipfile
 from collections import Counter
@@ -33,6 +32,7 @@ from typing import Any
 from scripts import change_surface
 from scripts.personas.execute import registry_key
 from scripts.personas.resolve_pr import request
+from scripts.personas.run_listing import _Unreadable, list_window
 from scripts.personas.telemetry_send_cursor import (  # noqa: F401 -- PRUNE_AGE is read by tests
     PRUNE_AGE,
     _parse,
@@ -58,8 +58,6 @@ ARTIFACTS = {
     "persona-verdict-results-fallback": ("run-fallback", UPLOAD_NAME_FALLBACK),
 }
 LISTING_HOURS = 72
-PAGE_SIZE = 100
-PAGE_CAP = 10
 GET_CAP = 200
 BODY_CAP = 5 * 1024 * 1024
 BUDGET_S = 600.0
@@ -87,12 +85,6 @@ END_ORDER = (
     "empty no_upload baselined foreign deferred"
 ).split()
 NOT_OUTCOMES = frozenset({"handled", "rows"})
-
-
-class _Unreadable(Exception):
-    def __init__(self, stage: str = "", cls: str = "row", tries: int = 0) -> None:
-        super().__init__()
-        self.stage, self.cls, self.tries = stage, cls, tries
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -172,23 +164,11 @@ class Sweep:
             self.retries += 1
             time.sleep(RETRY_DELAY_S)
 
-    def list_runs(self) -> tuple[list[dict[str, Any]], bool]:
-        since = _stamp(self.now - timedelta(hours=LISTING_HOURS))
-        runs: list[dict[str, Any]] = []
-        for page in range(1, PAGE_CAP + 1):
-            query = urllib.parse.urlencode(
-                {"created": f">={since}", "status": "completed", "per_page": PAGE_SIZE, "page": page}, safe=">="
-            )
-            try:
-                batch = self.get(
-                    f"/repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?{query}", stage="listing", counted=False
-                )["workflow_runs"]
-            except (_Unreadable, KeyError, TypeError):
-                return runs, False
-            runs += [r for r in batch if isinstance(r, dict)]
-            if len(batch) < PAGE_SIZE:
-                return runs, True
-        return runs, False
+    def list_runs(self, hours: int = LISTING_HOURS, status: str | None = "completed") -> tuple[list[dict[str, Any]], bool]:
+        def fetch(path: str) -> dict[str, Any]:
+            return self.get(path, stage="listing", counted=False)
+
+        return list_window(fetch, f"/repos/{self.repo}/actions/workflows/{WORKFLOW}/runs", self.now, hours, status)
 
     def record(self, rid: str, attempt: int) -> None:
         self.cursor["runs"][rid] = {"attempt": attempt, "recorded_at": _stamp(self.now)}
