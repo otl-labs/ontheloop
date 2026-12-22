@@ -78,3 +78,29 @@ def test_session_transcript_masked_serves_digest_and_skill_facts(real_rows: dict
 def test_next_offset_is_a_verb_only_row(real_rows: dict[str, Any]) -> None:
     assert real_rows["verb:session_transcript_masked.next_offset"].kind == "verb_only"
     assert "verb:session_transcript_masked.text" not in real_rows
+
+
+def test_slice_declarations_equal_what_serve_slice_returns() -> None:
+    from src.lambdas.ducklake_telemetry_content_reader import slice as sl
+
+    row = {
+        "session_id": "S",
+        "producer": "claude_code",
+        "event_id": "E1",
+        "parser_version": 3,
+        "event_timestamp": "2026-12-01T00:00:00+00:00",
+        "purpose": "response",
+        "origin": "assistant",
+        "content": "hi",
+        "content_uri": None,
+        "content_sha256": "0" * 64,
+        "content_bytes": 2,
+        "content_omitted_reason": None,
+        "step": 1,
+        "total_steps": 1,
+        "conflicted_grain_keys": [],
+    }
+    (envelope,), _ = sl.serve_slice([row], {"max_row_bytes": 4096, "max_bytes": 32768}, None)
+    declared = set(DECLARED_CONTENT_VERBS["transcript_slice_masked"])
+    assert set(envelope) | set(envelope["rows"][0]) == declared
+    assert declared.isdisjoint({"content_uri", "content"})
