@@ -50,8 +50,12 @@ scope:
     purpose: >-
       CONTENT_READS gains transcript_window_search_masked (binding window, max_window_days 7): params day_from, day_to,
       pattern and optional case_insensitive, purposes, producers, max_sessions, snippet_bytes. window_search_values() reuses
-      rec-6272's pattern and snippet rules, defaults max_sessions 50 (at most 200) and refuses a day outside the 90-day
-      window, naming the param and never its value. WINDOW_SEARCH_SQL covers one day: dedupe over key columns only, join the
+      rec-6272's pattern and snippet rules, defaults max_sessions 50 (at most 200) and purposes as rec-6272 does, and
+      refuses with 400 named_read_input, naming the param and never its value: a day that is not YYYY-MM-DD or lies in the
+      future, a reversed range, more than seven days. purposes is a rec-6274 list_param over the transcript
+      purposes, so an unknown one is the same 400; producers is a non-empty list of at most 10 unique strings under the
+      existing producer rule (at most 200 characters, no NUL), else 400, and an unknown producer matches nothing, as in the
+      other verbs. Both reach SQL as bound values only. The 90-day limit is not checked here. WINDOW_SEARCH_SQL covers one day: dedupe over key columns only, join the
       winners to content, compute flagged (regexp_matches with $gate) and matched (contains with $phrase; ASCII fold by
       translate(), never lower()), then return content for every flagged row and for the first three matched unflagged rows
       of each session, plus the day's count of rows held as separate objects. No whole-row window function over content.
@@ -76,7 +80,8 @@ scope:
   - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
     action: Modify
     purpose: >-
-      Route the verb: values without a session_id, the day-window check in place of in_read_window, one under-deadline
+      Route the verb: values without a session_id, a check that day_from is inside the 90-day window in place of in_read_window (else 404
+      outside_read_window, before any connection, the same answer the other verbs give), one under-deadline
       statement per day on the warm connection, and the days passed to the access log. Other verbs' paths unchanged.
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.window_search]
   - file: src/lambdas/ducklake_telemetry_content_reader/access_log.py
@@ -102,7 +107,7 @@ scope:
     purpose: >-
       Names the verb, its params, caps, envelope, the equal-to-mask-everything guarantee (and that the runtime check covers
       served rows only) and the two access-log fields; the governance line and the I-3 audit invariant that no verb takes a
-      window now except this verb's day_from and day_to; the 90-day audit invariant and the outside_read_window texts now say
+      window now except this verb's day_from and day_to; its malformed days are named_read_input (400); the 90-day audit invariant and the outside_read_window texts now say
       decided from the session id, or for this verb from day_from and day_to, before any connection;
       terse amendment_log row (compact if rec-6274 and rec-6272 filled it, Decision 282).
   - file: docs/contracts/read-engine.yaml
@@ -128,7 +133,8 @@ scope:
       test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase; test_changed_unflagged_row_fails_the_call_closed;
       test_day_budget_stops_before_a_new_day_and_names_the_next; test_three_hits_per_session_and_max_sessions_truncate;
       test_skipped_object_rows_make_the_answer_incomplete;
-      test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash; test_window_param_errors_are_400_without_echo.
+      test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash; test_window_param_errors_are_400_without_echo;
+      test_day_outside_the_read_window_is_404_before_any_connection.
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
     action: Modify
     purpose: The served-set and describe nodes gain the fifth verb and _LOG_FIELDS gains day_from and day_to; nothing else (the file is near its 500-line cap).
@@ -155,7 +161,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - rec-6276's acceptance node passes over a real DuckDB catalog.
   - No text that mask() changes is ever classed as clean by the gate, for every read_masked class.
-  - Masking work, response fields, errors and logs are the same for a phrase that is a masked value and for a random phrase.
+  - The mask() calls, the error shape and the access-log fields are the same for a phrase that is a masked value and for a random phrase; a masked value finds nothing, as a random phrase does.
   - A search that stops early or leaves a separate-object row unsearched says so (complete false, next_day_to) and never runs into the 120 s limit.
   - The four existing content verbs' params and describe entries are unchanged.
   - After the operator-approved deploy, a live search finds a phrase taken from a known run under that run's session_id, a
@@ -191,6 +197,7 @@ verification_plan:
       "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_skipped_object_rows_make_the_answer_incomplete"
       "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash"
       "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_window_param_errors_are_400_without_echo"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_day_outside_the_read_window_is_404_before_any_connection"
       "tests/lambdas/ducklake_telemetry_content_reader/test_access_log.py::test_window_read_logs_its_days_and_no_session"
       "tests/common/test_ducklake_content_read_verbs.py::test_window_search_values_defaults_and_refusals"
       "tests/test_telemetry_content.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice"
@@ -201,7 +208,7 @@ verification_plan:
     expected: exit 0; red before (no verb, gate, module or command); every node is one non-parametrized test, cases looped inside
     fix_if: a node fails
     hermetic: true
-    expected_literals: ["15 passed"]
+    expected_literals: ["16 passed"]
     graduation: graduate
     graduation_check_id: transcript-window-search-unit
   - step: 3
@@ -360,6 +367,19 @@ gate_rounds:
       - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "read_version dropped from the criterion; it is computed from each verb's own entry, params and describe stay asserted", disposition: fixed}
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6c9b19e4487435d18afb06662a0c4cdf25a7866e6f07837c5ccd4b00b844e5e6"}
   - {gate: wording-check, round: 4, verdict: PASS, digest: ecd6fa24e5965a5216029bec2953ddf40606b57a8bd508d762266f23443e4b1d, base: 555df0d27e174f0c4a7dbcf5395b4879573fbd58, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157756732278
+    findings:
+      - {id: "5c:scope[src/common/ducklake_content_read_verbs.py]", severity: blocking, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "one rule in the values, handler and contract rows: malformed, future, reversed or over-long ranges are 400 named_read_input; a day outside the 90 days is 404 outside_read_window; one node pins each", disposition: fixed}
+      - {id: "5c:scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]", subject: "refusal rules stated: purposes a closed list_param, producers at most 10 strings under the existing producer rule, both bound values", disposition: fixed}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]", subject: "the first execution step re-reads rec-6272's search.py, its names and the verb count on main before any code; a difference that changes scope is a plan amendment", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "criterion limited to mask() calls, error shape and access-log fields", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "no change: the plan file is on main once this PR merges, before any build", disposition: build-note}
+      - {id: "12n:scope[scripts/telemetry_content.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_content.py]", subject: "first execution step measures scripts/telemetry_content.py; past 500 SLOC is a plan amendment", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -367,7 +387,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes, and confirm a verb's own values (phrase, gate, purposes, producers) reach the SQL without editing ducklake_event_reads.py; if they cannot, stop for a plan amendment
+  - Start from main after rec-6272's build merges and the Decision wording is approved; re-read its function and test names and the near-cap files' sizes, and confirm a verb's own values (phrase, gate, purposes, producers) reach the SQL without editing ducklake_event_reads.py; if they cannot, or if scripts/telemetry_content.py would pass 500 SLOC (351 on main 2026-12-22), stop for a plan amendment
   - src/sensitive_values/gate.py and its tests first; nothing else starts until the differential test passes
   - The registry entry and one-day SQL, window_search.py, handler, access log, manifest
   - CLI, fact index, the two contracts, the approved Decision text verbatim, then regenerate docs/decisions-index.json (bin/venv-python -m scripts.decisions_index --write), before the full tier
