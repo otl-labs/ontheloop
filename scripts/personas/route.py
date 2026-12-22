@@ -35,7 +35,6 @@ TRIGGER_PATH = ".github/workflows/persona-verdict-trigger.yml"
 OVERRIDE_PATH = resolve_pr.OVERRIDE_WORKFLOW
 UPSTREAM_PATHS = {CI_PATH: "ci", TRIGGER_PATH: "trigger", OVERRIDE_PATH: "override"}
 CONFIG = "docs/contracts/project-configuration.yaml"
-ADVISORY_STATES = ("enabled", "disabled")
 VERDICT_TITLE = "verdict "
 
 
@@ -237,25 +236,11 @@ def _event() -> dict[str, Any]:
 
 def advisory_state(persona: str, root: Path) -> tuple[str, str]:
     """(enabled or disabled or bad, reason) for gates.<persona>.advisory_runs; an absent row reads enabled."""
-    row_id = f"gates.{persona}.advisory_runs"
     try:
-        data = yaml.safe_load((root / CONFIG).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        text = (root / CONFIG).read_text(encoding="utf-8")
+    except OSError:
         return "bad", "the configuration is unreadable"
-    settings = data.get("settings") if isinstance(data, dict) else None
-    if not isinstance(settings, list):
-        return "bad", "the configuration has no settings list"
-    rows = [r for r in settings if isinstance(r, dict) and r.get("id") == row_id]
-    if not rows:
-        return "enabled", ""
-    if len(rows) > 1:
-        return "bad", f"{row_id} appears more than once"
-    defaults = rows[0].get("defaults")
-    local = defaults.get("local") if isinstance(defaults, dict) else None
-    cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
-    if local != cloud or type(local) is not str or local not in ADVISORY_STATES:
-        return "bad", f"{row_id} defaults are not the same enabled or disabled string"
-    return local, ""
+    return merge_checks.advisory_runs(text, persona)
 
 
 def _existing_verdict(repo: str, token: str | None, head_sha: str, persona: str, app: int) -> bool:

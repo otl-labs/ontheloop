@@ -31,7 +31,9 @@ PERSONA_CLASSES = {"code_reviewer": "code", "decision_scout": "plan", "plan_crit
 FINGERPRINT_PERSONAS = frozenset({"decision_scout"})
 TRIGGER_KEYED_PERSONAS = frozenset({"decision_scout", "plan_critic"})
 SOURCES = ("in_session", "actions")
+ADVISORY_STATES = ("enabled", "disabled")
 VERDICT_APP_ROW = "gates.verdict_app.app_id"
+GATE_CHECK = "persona-verdict-gate"
 AGENT_USER_ROW = "gates.agent_user.id"
 _ROW_ID = re.compile(r"^gates\.([A-Za-z0-9_]+)\.verdict_source$")
 
@@ -203,5 +205,37 @@ def app_id_changed(base: int | None, head: int | None) -> bool:
 
 
 def persona_pins(names: Iterable[str], app: int | None) -> dict[str, int | None]:
-    persona_names = {persona_check_name(p) for p in PERSONA_CLASSES}
+    persona_names = {persona_check_name(p) for p in PERSONA_CLASSES} | {GATE_CHECK}
     return {n: app for n in names if n in persona_names}
+
+
+def advisory_runs(config_text: str, persona: str) -> tuple[str, str]:
+    row_id = f"gates.{persona}.advisory_runs"
+    try:
+        data = yaml.safe_load(config_text)
+    except yaml.YAMLError:
+        return "bad", "the configuration is unreadable"
+    settings = data.get("settings") if isinstance(data, dict) else None
+    if not isinstance(settings, list):
+        return "bad", "the configuration has no settings list"
+    rows = [r for r in settings if isinstance(r, dict) and r.get("id") == row_id]
+    if not rows:
+        return "enabled", ""
+    if len(rows) > 1:
+        return "bad", f"{row_id} appears more than once"
+    defaults = rows[0].get("defaults")
+    local = defaults.get("local") if isinstance(defaults, dict) else None
+    cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
+    if local != cloud or type(local) is not str or local not in ADVISORY_STATES:
+        return "bad", f"{row_id} defaults are not the same enabled or disabled string"
+    return local, ""
+
+
+def runs_switched_off(base_text: str, head_text: str) -> list[str]:
+    """Personas whose advisory_runs row a change moves to anything but enabled: each would end or break the wait."""
+    found = []
+    for persona in sorted(PERSONA_CLASSES):
+        head = advisory_runs(head_text, persona)[0]
+        if head != "enabled" and head != advisory_runs(base_text, persona)[0]:
+            found.append(persona)
+    return found
