@@ -14,7 +14,7 @@ phase: >-
   T4.32 (persona foundation): rec-6129, a volume defect in the merged persona telemetry sweep (rec-5551) and its
   transcript sibling (rec-6170); closes no criterion.
 closes_criteria: []
-cites: [dec:235, dec:250, dec:290, dec:298]
+cites: [dec:235, dec:250, dec:290, dec:298, dec:299]
 amends: []
 introduces: []
 scope:
@@ -83,7 +83,8 @@ acceptance_criteria:
     GitHub's own total_count of them, each once.
   - >-
     After merge, the first scheduled sweep on main reads listing=complete for both sweeps and at least as many runs as
-    GitHub's independent count for the window.
+    GitHub's independent count for the window, and one closed 24 h window reconciles in both outside checks (send runs
+    GitHub's status filter hides excepted, rec-6226).
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -163,7 +164,7 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      Reconcile the first sweep after the merge against a count the sweep did not make (Decision 298 cl.5). R is the first
+      Quick proof on the first sweep after the merge: its listing against a count it did not make. R is the first
       persona-telemetry-send run on main created after the merge.
     command: >-
       : "${R:?set R}" && B=repos/otl-labs/ontheloop/actions && T=$(gh api $B/runs/$R --jq .created_at) && J=$(gh api
@@ -182,6 +183,31 @@ verification_plan:
     after_merge: true
     after_merge_reason: Needs a scheduled sweep that runs main's merged code.
     after_merge_due_days: 2
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Reconcile one closed window with the repository's own outside checks (Decision 298 cl.5): T0 = the first full UTC hour
+      after the first post-merge sweep, T1 = T0 + 24 h, read at least 3 h after T1. Both tools class every run of the window.
+    command: >-
+      : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK";
+      for M in transcript_ingest_reconcile telemetry_send_reconcile; do GH_TOKEN="$TOK" bin/venv-python -m
+      scripts.personas.$M --repo otl-labs/ontheloop --from "$T0" --to "$T1"; echo "$M rc=$?"; done; for P in
+      1 2 3 4 5 6 7 8 9 10; do gh api -X GET repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs -f
+      status=completed -f per_page=100 -f page=$P -f "created=$T0..$T1" --jq '.workflow_runs[] | "filtered run=\(.id)"' ||
+      echo "filtered error=page_$P"; done
+    expected: >-
+      transcript_ingest_reconcile rc=0; telemetry_send_reconcile rc=0, or rc=1 whose only nonzero failing class is
+      unaccounted and whose every "unaccounted run=<id>" is absent from the printed "filtered run=" ids (hidden by GitHub's
+      filter, accepted by rec-6226); T0 and T1 are recorded in the proof
+    fix_if: >-
+      no token, no T0, a filtered error= line or error=read_failed is BLOCKED, recorded, never a pass (a window over 1,000 runs reads read_failed:
+      take a shorter one); an unaccounted run that is among the filtered ids is one this plan's listing missed, fix
+      forward; any other nonzero failing class is recorded on its accepting rec with the run ids
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs a closed 24 h window of real post-merge sweeps.
+    after_merge_due_days: 4
     graduation: not-applicable
 test_obligations:
   - source: scripts/personas/telemetry_send.py
@@ -224,10 +250,11 @@ item_outcomes:
   outcomes:
     - {outcome: "a main persona-verdict run in the sweep's window (72 h send, 42 h ingest): listed in exactly one slice, then ended by the existing ledgers of PLAN-persona-telemetry-transient-streak and PLAN-transcript-ingest-sweep, unchanged", ends: delivered}
     - {outcome: "a run past the 1,000th of one 12 h slice, or in a slice whose page read failed after its retry: not listed, and the sweep exits 1 with listing=incomplete", ends: red}
+    - {outcome: "a completed run GitHub's status=completed filter hides from the send sweep: never listed, today and after this plan", ends: named_loss, accepted_by: rec-6226}
   denominator: >-
-    GitHub's total_count of completed persona-verdict.yml runs over a window inside the sweep's own, read by the reconcile
-    step itself in one query (total_count is not capped at 1,000), never by the sweep.
-  reconcile_step: 6
+    GitHub's own listing of main's completed persona-verdict.yml runs over one closed 24 h window with no status filter, read
+    by the reconcile step's tools (telemetry_send_reconcile.listed_runs), never by the sweeps.
+  reconcile_step: 7
 constraints:
   - "Never shorten LISTING_HOURS or drop a run to get under the limit (operator, 2026-12-22)."
   - "The status=completed filter in the send sweep is rec-6226's to remove; this plan keeps it."
@@ -247,7 +274,10 @@ context:
   - "Size: test_telemetry_send.py is about 473 of 500 SLOC, so the new nodes live in test_run_listing.py (rec-6129's acceptance names it since 2026-12-22 09:19Z)."
   - "closes_criteria is empty: no T4.32 criterion is about the sweeps' listing."
   - "No live-infrastructure change: no workflow, grant, schedule or persona image input is touched."
-gate_rounds: []
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:4c6d31fd); CITE 235, 250, 290, 298, 299. WARN 298 cl.5 (a listing count is not a reconcile): resolved, step 7 runs both existing outside checks over one closed window and is the reconcile_step. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "Decision 299 cl.1: the volume at which listing=incomplete fires moves from 1,000 runs a window to 1,000 a 12 h slice; no red is silenced, because the extra runs are now listed and acted on and any unlisted run still reds. The intent's 'however busy' holds up to that bound (peak 350 in 12 h)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4c6d31fdd133224afec116d4eaa242202ad993ffc242610ddd40e68ea5f82871"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
