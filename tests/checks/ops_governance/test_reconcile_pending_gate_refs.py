@@ -45,3 +45,9 @@ def test_moving_a_read_derived_field_behind_a_ref_adds_no_column(tmp_path: Path)
 def test_base_side_ref_resolves_against_the_base_target(tmp_path: Path) -> None:
     repo = _repo(tmp_path, {"telemetry_x.yaml": _REF, "usage.yaml": _READ}, {"usage.yaml": _STORED})
     assert gate._diff_added_columns(repo) == {"telemetry_x": {"cost_usd"}}
+
+
+def test_an_unreadable_target_or_malformed_pointer_counts_as_stored(tmp_path: Path) -> None:
+    head = {"telemetry_x.yaml": _REF + "  b: {$ref: no-fragment}\n"}
+    repo = _repo(tmp_path, {"telemetry_x.yaml": "fields: {}\n"}, head)
+    assert gate._diff_added_columns(repo) == {"telemetry_x": {"b", "cost_usd"}}
