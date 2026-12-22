@@ -193,7 +193,7 @@ class _CountingRegex:
 
     def sub(self, repl: object, text: str) -> str:
         self.calls += 1
-        return self.regex.sub(repl, text)  # type: ignore[arg-type]
+        return self.regex.sub(repl, text)  # type: ignore[call-overload]
 
 
 def test_clean_text_takes_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:

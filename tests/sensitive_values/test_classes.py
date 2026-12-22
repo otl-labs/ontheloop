@@ -53,7 +53,7 @@ def test_replaced_part_refuses_a_marker() -> None:
 def test_every_class_row_declares_a_known_sensitivity() -> None:
     assert {row.sensitivity for row in CLASSES.values()} <= {"secret", "private"}
     with pytest.raises(TypeError):
-        DetectorClass("X", "token", "x", "whole")
+        DetectorClass("X", "token", "x", "whole")  # type: ignore[call-arg]
 
 
 def test_self_identifying_secret_shapes_are_masked() -> None:
