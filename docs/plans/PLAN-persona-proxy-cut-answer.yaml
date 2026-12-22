@@ -31,8 +31,8 @@ scope:
       test_a_cut_after_the_head_closes_without_a_second_response (rec-6437 acceptance; a silent and a reset upstream):
       the client receives one status line and the partial body, the connection closes, counts read outage 1 and inflight
       0. test_a_cut_before_the_head_still_answers_502 (both cuts) keeps the marker reply.
-      test_the_client_retries_a_cut_answer: the image's client library, through a real Proxy on loopback, raises an
-      error the transport classes as an outage well inside its deadline, and its next call succeeds.
+      test_the_client_retries_a_cut_answer: litellm (the transport's client, at the repo's pin) through a real Proxy on
+      loopback raises an error litellm_wire.classify calls an outage inside its own timeout, and its next call succeeds.
   - file: .claude/commands/plan.md
     action: Modify
     purpose: >-
@@ -60,7 +60,7 @@ acceptance_criteria:
     tests/personas/test_egress_proxy.py::test_a_cut_after_the_head_closes_without_a_second_response -q passes, and fails
     with main's egress_proxy.py.
   - A provider failure before the response head still answers 502 with the upstream-unreachable marker.
-  - The image's client, through the fixed proxy, fails a cut answer promptly as an outage and succeeds on its next call.
+  - litellm, through the fixed proxy, fails a cut answer inside its own timeout as an outage and succeeds on its next call.
   - plan.md's Actions critique lane names one full re-run as the retry of a head with no plan_critic verdict.
   - >-
     After merge, live runs show at least one cut answer, and every persona run that had one went on to further model calls.
@@ -157,13 +157,15 @@ constraints:
   - Never weaken an existing assertion to land the change (Decision 235).
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Operator sign-off: Benjamin chose Write the plan (card cmsg_013uUnYHc1Muc8Nd9vFP7qXyC1cAeEv9wAKVwKVboSvzdV, 2026-12-22 18:24Z) over adding an automatic re-run, so a missing verdict from any other cause is retried by the planner. Actions checks on heads pushed before that are no critique rounds."
   - "Decision-scout r1 FLAGS_FOUND (fp v1:c28b1fa1); CITE 55, 235, 263, 264. NOTE 298: resolved by item_outcomes. NOTE 55 (a blanket retry would re-roll a refusal): resolved, the lane excepts injection_suspected and input failures. Decisions triaged: 258 of 258. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5."
   - "Cause, measured 2026-12-22 over the persona-verdict run jobs of 2026-12-16..22 (about 938 persona runs and 31,800 model calls; 6 of 876 job logs could not be read): the proxy logged a 502 in 7 persona runs (6 plan_critic, 1 decision_scout), and all 7 made no further call and ran to their wall clock. Every other run ended within 12 minutes, and no gap between two calls passed 131 s. Run ids: 50218181029, 50245997835, 50567914497, 50827707078, 51015897721, 51023226832, 51024187789."
-  - "Reproduced on loopback with the image's pinned client (litellm 1.114.1, aiohttp 3.14.5): a stall or reset after the head hangs past the client's own timeout; the same cut before the head recovers. With the prototype every case recovers on the second call. Files: /mnt/project-files/retry-timed-out-critiques/ (repro.py, PROTOTYPE.diff, tally.py)."
-  - "Ceiling and retry count stay: since the 2026-12-19 re-pin (rec-6256) every budget_exhausted plan_critic check is this hang (4 of 4), so no larger wall clock and no automatic run-level retry is added. The transport already retries an outage twice."
+  - "Reproduced on loopback with the image's pinned client (litellm 1.114.1, aiohttp 3.14.5): a stall or reset after the head hangs past the client's own timeout; the same cut before the head recovers. With the prototype every case recovers on the second call. Files: /mnt/project-files/retry-timed-out-critiques/ (repro.py, tally.py, PROTOTYPE.diff). PROTOTYPE.diff holds the source change and the three proxy nodes: 5 pass with it, and step 2's three fail on main's proxy (b44aacf3), run 2026-12-22."
+  - "Side effect: a run whose first call is cut on all three transport attempts now ends as an outage, which the existing fallback-role job picks up, where it used to end budget_exhausted with no fallback (Decision 173; no code change)."
+  - "Ceiling and retry count stay: since the 2026-12-19 re-pin (rec-6256) every budget_exhausted plan_critic check is this hang (4 of 4), so no larger wall clock and no automatic run-level retry is added. The transport already retries an outage twice. Residual: an answer kept alive for ever without finishing would still run to the wall clock (repro.py mode trickle); no log shows one, so no per-call deadline is added."
   - "A full re-run is known to work: run 51023226832 attempt 2 returned a verdict on 2026-12-22 after rerun-failed-jobs answered 403. route.py _existing_verdict skips a route whose head already carries a verdict."
   - "Registry shards persona-verdict-fallback-run-units and plan-critic-flip are kept unchanged: this plan only adds nodes to the test files they name."
-  - "red_overlap 2026-12-22 blocked on reds past their repair SLO (rec-6423, rec-6424, rec-6465, rec-6466), no shared file; deferred: this plan repairs none of them, and the build waits for a clear red_overlap."
+  - "red_overlap 2026-12-22 18:24Z blocked on reds past their repair SLO (rec-6465, rec-6466; rec-6509 in SLO), no shared file; deferred: this plan repairs none of them, and the build waits for a clear red_overlap."
   - "rec-6437's title, context and acceptance were corrected to this cause on 2026-12-22 (read back); its file field cannot be set from the CLI (rec-3047) and still names plan_critic.yaml."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c28b1fa18ce4aad69a7b5d2b22c5c3ef4e69077aa6df7d3250f9e9bbeda2713c"}
