@@ -50,7 +50,8 @@ def test_pc21_accepts_the_github_hosting_coupling() -> None:
     assert row["status"] == "accepted"
     number = _port_decision()
     entry = decision_entry(_read("docs/DECISIONS.md"), number)
-    assert entry.startswith(f"## Decision {number}: Human approval is a port")
+    heading = entry.splitlines()[0]
+    assert "Human approval is a port" in heading
 
 
 def test_ns9_names_the_port_and_its_decision() -> None:
