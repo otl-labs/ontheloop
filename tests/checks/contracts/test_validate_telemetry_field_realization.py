@@ -440,13 +440,12 @@ def _copy_inputs(dest: Path) -> None:
         role_rel("parser_versions"),
         role_rel("field_semantics"),
         "docs/ROADMAP-PLATFORM.yaml",
-        "docs/contracts/telemetry-lexicon.yaml",
-        *(f"docs/contracts/{t}.yaml" for t in TABLES),
-        *sorted({f"docs/contracts/{target}" for t in TABLES for target in check.ref_targets(ROOT).get(t, {}).values()}),
     ):
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, dest / rel)
     shutil.copytree(ROOT / "tests/fixtures/turn_capture/golden", dest / "tests/fixtures/turn_capture/golden")
+    # Every contract: which targets the table contracts $ref, and who else $refs them (R8's one-contract rule).
+    shutil.copytree(ROOT / "docs/contracts", dest / "docs/contracts")
 
 
 def test_producer_without_golden_index_loads_without_a_corpus(tmp_path: Path) -> None:
