@@ -20,6 +20,7 @@ amendment_log:
   - {date: "2026-12-02", semantic_break: false, change_class: prose_improvement, summary: "PLAN-post-merge-proof (rec-5854): trailer_census.binding names a proof merge's fix commit."}
   - {date: "2026-12-03", semantic_break: false, change_class: field_add, summary: "PLAN-range-correct-full-tier-checks (rec-5987): range_legs added."}
   - {date: "2026-12-07", semantic_break: false, change_class: field_add, summary: "PLAN-contracts-checks-onto-resolver (rec-6021): range_legs.dynamic_loads gains the prompt_compliance role load."}
+  - {date: "2026-12-22", semantic_break: false, change_class: field_add, summary: "PLAN-trailer-census-settled-prev (rec-6468): terms.settled_prev added; the census walks it; missed names the census re-run."}
 
 terms:
   full_tier: {workflow: ci.yml, job: main-validate, step: "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)"}
@@ -27,6 +28,12 @@ terms:
     The nearest first-parent ancestor of a run's head whose main-validate job started its full-tier step and did not
     end timed_out or cancelled; a job still running counts. A run whose full-tier step was skipped (a plans-only push
     that ran the fast tier alone) or never started is passed over. scripts/ci/last_green.py resolve_prev.
+  settled_prev: >-
+    The trailer census's own range start: passes over the runs prev passes over and also a run whose main-validate
+    full-tier step has not completed, so the census range always contains the run's Decision 254 cl.1 range (prev, "the
+    nearest ancestor whose full tier started and did not time out or get cancelled") and is never narrower. A completed
+    step whose tests failed still counts. ci-rca's range and the covering command keep prev.
+    scripts/ci/last_green.py resolve_prev(settled=True).
   range: The first-parent commits after prev up to and including the head, oldest first.
   last_green_ref: >-
     The newest first-parent main commit whose main-validate run, push or dispatch, passed the full-tier step on any
@@ -72,19 +79,21 @@ trailer_census:
   covering_run: >-
     The covering run of a merge commit M is the ci.yml push run of the first commit, M itself or a later first-parent
     commit, whose full tier started (the test in terms.prev). Its range holds M. `bin/venv-python -m
-    scripts.ci.trailer_range covering --sha M` names it; a started run that then ends cancelled or timed out stops
-    being it, and the command names the next.
+    scripts.ci.trailer_range covering --sha M` names the current candidate, a running run included, which can still
+    change: a started run that then ends cancelled or timed out stops being it, and the command names the next.
   census: >-
     trailer-census runs after main-validate (needs, always()), so its own run's full tier has its final state (an
     earlier run's is final too once rec-5107 serialises main-validate). It censuses HEAD's Resolves trailer as before and records whether its run's full
-    tier started (covers). When it did, it walks its run's range (prev from resolve_prev; a prev that does not
-    resolve widens to the last-green ref read at HEAD) and, for each earlier merge whose own full tier did not start,
+    tier started (covers). When it did, it walks settled_prev..HEAD (a prev that does not
+    resolve widens to the last-green ref read at HEAD) and, for each earlier merge whose own full tier did not start
+    or has not settled,
     newest first, adds the recs its trailer names that are open and route junit, each rec once. Every entry carries
     closing_sha, its merge commit; HEAD's entries carry HEAD. When neither resolves it censuses HEAD alone and logs an
     error annotation titled trailer-range.
   binding: >-
     A junit verdict binds in the covering run: the record's sha is the entry's closing_sha, the report is that run's
-    own (no run-id input), and the head tree it measures contains the merge. trailer-closure calls the closure once
+    own (no run-id input), and the head tree it measures contains the merge. The binding is over the census range: a
+    merge an in-flight earlier run would also cover binds in whichever covering run closes it first. trailer-closure calls the closure once
     per closing_sha, so Decision 201's sha key names the merge and Decision 186's fixed_by_sha names the merge, or for a
     proof merge its plan's implementation merge (post-merge-proof.yaml); a rec already closed is skipped.
   run_that_does_not_cover: >-
@@ -94,8 +103,11 @@ trailer_census:
     open with an UNREADABLE line; re-run the census. Static-route recs are decided in the merge's own run as before.
   missed: >-
     A deferred rec whose covering run's trailer-closure job concluded with no line naming it is missed: its range did
-    not resolve, or, until rec-5107 serialises main-validate, its own run was aborted after the covering run's census
-    read it as started. It stays open and goes to the operator, never to the fallback or recover.
+    not resolve. Recovery: once every run in that covering run's range has completed, re-run that covering run's
+    trailer-census job (GitHub re-runs its dependent jobs) while its pytest-junit report is retained (14 days); the
+    re-run recomputes the range and binds each rec from that run's own report. Any agent may run it under these
+    preconditions. Never a hand close (git-ops resolves_trailer), the fallback or recover. An expired report or an
+    unresolved range goes to the operator.
   markers: {deferred: "TRAILER-RANGE DEFERRED", unreadable: "TRAILER-RANGE UNREADABLE"}
 
 range_legs:
