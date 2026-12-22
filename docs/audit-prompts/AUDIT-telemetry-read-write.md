@@ -105,7 +105,8 @@ and opportunities that come from no candidate are expected. E-numbers refer to S
 - "Masking" runs in three places with two profiles: at capture (`write_time`), again in the writer as a tripwire on staged
   transcripts (`write_time`), and in the transcript reader (`read_masked`). Speeds in E16 are for `read_masked`.
 - [lab] figures come from made-up data on a local disk with four x86 cores. They support ratios and shapes, never
-  production times. [live] figures are production, one week, with one incident day in it (2026-12-22).
+  production times, and their memory figures leave out what the engine keeps of files it downloads (E9b). [live] figures are
+  production, one week, with one incident day in it (2026-12-22).
 - The window verbs' own latency is unknown per verb in production, because the log line carries no verb (E5).
 - An audit of 2026-07 advised staying on Python (`audits/rust-lambda-executor-feasibility-842ff92.yaml`). Its subject was
   the agent executor and durable personas, not these functions. It is not precedent here.
@@ -484,11 +485,12 @@ code, one thread and the 300 MB limit unless a row says otherwise. p50, p95 and 
   failed twice and then passed; on 2026-12-06, 12-13 and 12-20 every attempt failed, by `Runtime.OutOfMemory` after about
   125 s or at the 900 s limit, each time after the deletion metrics were emitted. That the closing check is the failing step
   is inferred from that order. Alarm history could not be read, so whether any alarm fired is not known.
-- E9b [lab] The closing check's statement alone, peak process memory: 94,811 rows 246 MB; 284,431 rows 376; 948,101 rows
-  504-600. Nearly all of it is the transcripts table, and it moved with the largest stored block of transcript text (50 MB
-  against 226 MB uncompressed), not with the total. Turning the engine's file cache off changed nothing. With a 300 MB limit
-  the largest case ran out of memory. So the lab does not reproduce a failure at 1,536 MB, and the size of production's
-  stored blocks was not measured.
+- E9b [lab] The closing check's statement alone, on a local disk, peak process memory: 94,811 rows 246 MB; 284,431 rows
+  376; 948,101 rows 504-600. Nearly all of it is the transcripts table, and it moved with the largest stored block of
+  transcript text (50 MB against 226 MB uncompressed), not with the total; the engine's file cache made no difference there.
+  [recorded in rec-6555 by its planner] With the made-up data served over HTTP the unchanged check peaked at about 1,770 MB,
+  and at about 640 MB, with the same result, once the file cache and read-ahead were off and a 512 MB limit was set. The
+  planner infers that production fails for that reason. The size of production's stored blocks was not measured.
 - E10 [live] CI minutes in the week: arrival 420 (240 runs, 97 failed), persona send 308, function deploys 194, golden
   replay 130, daily monitor 117, causal chain 95; 1,264 in all. One persona comparison over four days took 53-57 minutes of
   calls made one at a time (2026-12-03).
@@ -595,7 +597,8 @@ this list comes from 24 rec searches and may be incomplete):
   transcript reader.
 - rec-6537: the persona listing runs out of memory over more than one day. rec-6518: its answer exceeds 6 MB. The remedy
   being planned is a count in the listing and a separate one-run read for the keys.
-- rec-6555: the weekly cleanup's closing check and its missing alarm. rec-3943: measuring stored bytes separately from the
+- rec-6555: the weekly cleanup's closing check; the remedy being planned bounds its memory and keeps it a read of every
+  value. rec-3908: no alarm on a maintenance crash or timeout. rec-3943: measuring stored bytes separately from the
   cleanup.
 - rec-5291: move the telemetry writer off MERGE to a conflict check plus INSERT, then turn on inlining per table (it records
   that a MERGE never inlines on 1.5.4 and an INSERT does). rec-4221: per-request commits against landing batches in S3 and
