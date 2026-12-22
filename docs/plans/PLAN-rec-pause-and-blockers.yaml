@@ -27,20 +27,24 @@ scope:
       "PAUSED <set date>, review <review date>: <reason>". pause(ids, review_by, reason) checks every id before it writes
       any: refuses a rec that is not open, a review date that is not after today (UTC) or is more than 90 days out, an empty
       or multi-line reason, and an id the reader does not return; on a rec already paused it replaces the date and reason and
-      clears pause-raised (this is how an answer of "keep it paused" is recorded). resume(ids) removes the three tags and the
+      clears pause-raised (this is how an answer of "keep it paused" is recorded). pause and resume over a malformed
+      pause drop every pause tag and line first, so either one repairs it. resume(ids) removes the three tags and the
       line and refuses a rec that is not paused. raise_(ids) adds pause-raised to a pause whose review date has come.
       Every move keeps all other tags in order, reads each rec back and reports one line per id; a mismatch or a failed
       write exits non-zero naming the ids written and not written. parse(row) returns the pause of a row, or a malformed
       marker for paused with no date or several dates, and is what the read uses. The module names no closing status, so the
-      update_rec census pins it non_closing (Decision 308 cl.3).
+      update_rec census pins it non_closing (Decision 308 cl.3). The writer is passed in by cli.py, as a parameter named
+      update_rec so the census still sees the call; the module never imports scripts.ops_data_portal, at module level or in a
+      function (.importlinter puts the facade above this layer).
     new_imports: [src.common.ducklake_reader_client]
   - file: scripts/ops_portal/cli.py
     action: Modify
     purpose: >-
       Three mutually exclusive actions, --pause-rec IDS, --resume-rec IDS, --raise-pause IDS (comma-joined ids), and an
       argument group of their own for --review-by and --pause-reason, outside the two rec field groups so the --update-rec flag
-      census in test_cli.py stays whole. Dispatch only; the logic is in rec_pause.py (464 SLOC on main 66ec92d9, limit 500;
-      about +15).
+      census in test_cli.py stays whole. Before any write the dispatch refuses --pause-rec without both flags, and either flag
+      with any other action (the module's write-fidelity rule: a flag reaches its write or fails loudly). Dispatch only, it
+      hands update_rec to rec_pause.py, which holds the logic (464 SLOC on main b44aacf3, limit 500; about +20).
     new_imports: [scripts.ops_portal.rec_pause]
   - file: scripts/roadmap/priority_blockers.py
     action: Create
@@ -78,15 +82,22 @@ scope:
   - file: .claude/commands/orient.md
     action: Modify
     purpose: >-
-      Step 2 runs priority_blockers --paused, plus the rec ids the operator named as priorities, and Section 5 renders the
-      due and unraised pauses and the open blockers first, or UNAVAILABLE. The text states the call bound: one recs_by_tag
-      page per 100 paused recs plus one recs_by_ids call per 50 for their reasons, and one recs_by_ids call per 50 recs per level of the walk (Decision 88). It is the second named
-      exception to the cache-only rule; preflight is not widened, because it also runs at the start of every /plan.
+      Step 2 runs priority_blockers --paused, plus the rec ids the operator named as priorities. A new subsection "### Pause
+      and blocker rendering (deliverable Section 5)", after the ad-hoc lane rendering, is its one home: due and unraised pauses
+      and open blockers first, or UNAVAILABLE; the sentence listing the sections specified below gains Section 5 and keeps its
+      present words. The text states the call bound: one recs_by_tag page per 100 paused recs plus one recs_by_ids call per 50
+      for their reasons, and one recs_by_ids call per 50 recs per level of the walk (Decision 88). The read is the one exception
+      to the cache-only rule, never to "Write nothing": it writes nothing, so that rule's "Sole exception" sentence stays true
+      and unchanged. Preflight is not widened, because it also runs at the start of every /plan.
   - file: .claude/skills/orient/SKILL.md
     action: Modify
     purpose: >-
-      The Read-Only Contract and the read-from-preflight-cache constraint name that second exception and point at the command.
-      Net zero bytes or fewer (prose budget 23101 has no headroom): trim wording in the same two paragraphs.
+      The read-from-preflight-cache constraint names its one exception, the Step 2 pause and blocker read, and points at the
+      command; the contract's subprocess bullet says it covers what runs beyond the load methods in Inputs, where that read gets
+      its row. The two "one named exception" sentences are about the relevance probe and the read-only promise, which this read
+      does not touch, so they and the tests that pin them (tests/session/preflight/test_ci_rca_signals_deferrals.py) stay as they
+      are. Net zero bytes (prose budget 23101 has no headroom) by trimming the same paragraphs; if the file shrinks, lower its
+      entry in config/prose_budgets.yaml to the measured count and change nothing else there.
   - file: tests/ops_portal/test_rec_pause.py
     action: Create
     purpose: Mirror test of rec_pause.py over a fake reader and a captured update_rec, and of the three CLI actions.
@@ -98,8 +109,11 @@ scope:
   - file: tests/checks/contracts/test_coordinator_contract.py
     action: Modify
     purpose: >-
-      New node test_pauses_live_on_named_recs: coordinator_operations.pauses names --pause-rec, --raise-pause,
-      priority_blockers and rec-5713, says never a category, and orient.md runs priority_blockers. Existing nodes unchanged.
+      Three new nodes, existing ones unchanged. test_pauses_live_on_named_recs: coordinator_operations.pauses names
+      --pause-rec, --raise-pause, priority_blockers and rec-5713, and says never a category. test_pause_tags_name_their_module:
+      tags.semantics names paused, pause-review-YYYY-MM-DD, pause-raised, scripts/ops_portal/rec_pause.py and rec-5713, and
+      context.governance_notes names the PAUSED line. test_orient_names_its_one_warehouse_read: orient.md runs priority_blockers
+      and has the rendering subsection, and SKILL.md's cache constraint names the read as its exception.
   - file: tests/test_machine_closer_census.py
     action: Modify
     purpose: Pin scripts/ops_portal/rec_pause.py as NON_CLOSING in CLOSERS, one row (Decision 308 cl.3).
@@ -127,6 +141,9 @@ verification_plan:
       tests/roadmap/test_priority_blockers.py::test_a_due_pause_is_listed_until_raised_then_counted
       tests/roadmap/test_priority_blockers.py::test_an_unreadable_reader_is_unavailable_never_empty
       tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+      tests/checks/contracts/test_coordinator_contract.py::test_pause_tags_name_their_module
+      tests/checks/contracts/test_coordinator_contract.py::test_orient_names_its_one_warehouse_read
+      tests/session/preflight/test_ci_rca_signals_deferrals.py::TestOrientDeferralSurfacingContract
       tests/test_machine_closer_census.py::test_census_matches_pinned_closers
       tests/test_machine_closer_census.py::test_non_closing_callers_write_no_bound_status
     expected: exit 0. Red before (both modules and the contract key are absent on main).
@@ -147,11 +164,12 @@ verification_plan:
   - step: 3
     phase: pre-deploy
     action: >-
-      Write the pauses the operator confirmed at sign-off (the list in context) with --pause-rec, then list them live. The old
-      parked and parked-by-operator tags come off those recs in the same pass (--update-rec --tags).
+      Write the pauses the operator confirmed at sign-off (the list in context), then list them live. First take the old parked
+      and parked-by-operator tags off those recs (--update-rec --tags replaces the whole list, so re-read each rec and write its
+      list without them), and only then run --pause-rec, so no later tags write can drop a pause.
     command: bin/venv-python -m scripts.roadmap.priority_blockers --paused
-    expected: Exactly the confirmed ids, each with its reason and review date, and exits 0.
-    fix_if: An id is missing, extra or malformed.
+    expected: Every confirmed id still open is listed, well formed, with its reason and review date, and the exit is 0; an id skipped as closed and any id another session paused are named in the report.
+    fix_if: A confirmed open id is missing or malformed.
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -187,17 +205,17 @@ test_obligations:
   - source: docs/contracts/ops_recommendations.yaml
     behavior: tags.semantics names the pause tags and the module they are written through
     verification_step: 1
-    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pause_tags_name_their_module
     red_green_expectation: red before, green after
   - source: .claude/commands/orient.md
     behavior: orient runs the blockers read
     verification_step: 1
-    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_orient_names_its_one_warehouse_read
     red_green_expectation: red before, green after
   - source: .claude/skills/orient/SKILL.md
-    behavior: the read-only contract names the second exception
+    behavior: the cache-only constraint names the pause and blocker read as its one exception
     verification_step: 1
-    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_pauses_live_on_named_recs
+    test_selector: tests/checks/contracts/test_coordinator_contract.py::test_orient_names_its_one_warehouse_read
     red_green_expectation: red before, green after
 constraints:
   - Interim and small; no new column, table, status, reader verb, Lambda deploy or scheduled job. Do not harden it; the successor is rec-5713.
@@ -208,16 +226,34 @@ context:
   - "Decision-scout verdict NO_FLAGS (round 3). CITE dec:84, dec:88, dec:197, dec:210, dec:215, dec:229, dec:279, dec:308. Decisions triaged: 259 of 259. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.5 4/5. Earlier WARNs, all folded in: dec:308 census row, dec:279 pauses limited to recs, dec:210 write-time check deferred to rec-5713, whose context names it (read back 2026-12-22 18:34Z)."
   - "Blind consult 2026-12-22 (/mnt/project-files/rec-pause-rec-6242/advisor-brief/ADVICE.md). Adopted: tags as a named interim, CLI over update_rec, client-side walk, never red, raise once. Rejected: priority from ops_priority_queue (empty on 2026-12-22), a preflight bucket (selection_budget breach with scripts/session/preflight.py in scope), refusing a pause on a blocker (nothing stores which recs are priorities)."
   - "Live reads 2026-12-22: the walk from rec-5809 took 2.5 s over 8 rows; no rec carries the tag paused; five carry parked or parked-by-operator."
-  - "Pauses to write at build time (operator sign-off 2026-12-22, all 15). Review 2027-01-29, reason guard hardening waits behind the verdict persona work: rec-5788, rec-5789, rec-5795, rec-5798, rec-5799, rec-5800, rec-5801, rec-5802, rec-5804, rec-5822. Review 2027-01-29, reason CI RCA extra held since 2026-11-23: rec-4179, rec-5510. Review 2027-03-20, reason capture fallback, needed only if session capture breaks again: rec-6055, rec-6056, rec-6057. One closed by then is skipped and named in the report."
+  - "Pauses to write at build time (operator sign-off 2026-12-22, all 15). Review 2027-01-29, reason guard hardening waits behind the verdict persona work: rec-5788, rec-5789, rec-5795, rec-5798, rec-5799, rec-5800, rec-5801, rec-5802, rec-5804, rec-5822. Review 2027-01-29, reason CI RCA extra held since 2026-11-23: rec-4179, rec-5510. Review 2027-03-20, reason capture fallback, needed only if session capture breaks again: rec-6055, rec-6056, rec-6057. One closed by then is skipped and named in the report. Write them before 2027-01-29: later, the operator gives new dates, and the 90-day cap is never widened."
   - "Overlap: PLAN-rec-guidance-from-contract and rec-6158's rows also edit ops_recommendations.yaml, PLAN-batched-main-validate-vehicle the closer census; whichever builds second rebases."
   - "Kept shards: coordinator-cross-workspace-key (its node in test_coordinator_contract.py is unchanged) and closure-basis-gate-and-census (test_machine_closer_census.py gains one row; its nodes are unchanged)."
   - "selection_budget 2026-12-22: breadth_waived, 151 of 1561 test files, predicted CI 205-725 s."
   - "red_overlap 2026-12-22 18:33Z: blocked by rec-6465, rec-6466 (slo_breached, shared none), rec-6509 (track_a_in_slo, shared none) and rec-6518 (overlap). Deferral: rec-6518 is the telemetry reader deploy gate; what it shares is ten ducklake_neon_smoke_test files that test selection adds, none in scope. The other three are test-isolation reds in files this plan does not touch."
+  - "plan_obligations 2026-12-22, full checkout: no unmet registration; rec-6242 acceptance decidable; near caps and unbuilt neighbours as named above."
   - "After merge the build refreshes the coordinator copy (coordinator.yaml surfaces.delivery, scripts.session.coordinator_copy write)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:294588e8de27f7fbef1e51e0de4f1ffc7c1d4c5c3980d5413c745e1e13959383"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0a5524b2440bc4b7c44aacb6d9aeccc7eaa5c7681173fdc524f3050d53fcc8dd"}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2fd77fcfada97d8f6cbfc4a6811581fc72c75d3bfa908b4fb4a64912eff6fe92"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    category_consistency: []
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157937528368
+    findings:
+      - {id: "5d:scope[6].purpose", severity: blocking, origin: mechanical, anchor: "scope[6].purpose", subject: "the read is the cache rule's one exception, not a second read-only one, so the pinned sentences stay true and unchanged; their tests join step 1", disposition: fixed}
+      - {id: "12c-1:test_obligations[6]", severity: blocking, origin: mechanical, anchor: "test_obligations[6]", subject: "two new nodes assert the tags.semantics text and the orient exception; obligations 4, 5 and 6 point at them", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "cli.py passes update_rec in; rec_pause.py never imports scripts.ops_data_portal", disposition: fixed}
+      - {id: "12n:scope[6].purpose", severity: nit, origin: mechanical, anchor: "scope[6].purpose", subject: "a shrink lowers the config/prose_budgets.yaml entry and changes nothing else there", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the pairing of the pause flags fails loudly before any write", disposition: fixed}
+      - {id: "12c:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "step 3 expects the confirmed ids present, and takes the old tags off before it pauses", disposition: fixed}
+      - {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "the pauses are written before 2027-01-29 or the operator gives new dates", disposition: fixed}
+      - {id: "5d:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "the new orient.md subsection is named, with the pointer sentence", disposition: fixed}
+      - {id: "5b:plan_obligations.derived_findings", severity: nit, origin: mechanical, anchor: "plan_obligations.derived_findings", subject: "the full-checkout obligation run is recorded in context", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
