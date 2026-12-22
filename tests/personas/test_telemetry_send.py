@@ -63,6 +63,16 @@ def test_rows_file_is_sent_without_publishing_writer_host(api, writer, tmp_path,
     assert HOST not in out + err and "boom" not in out + err
 
 
+def test_a_completed_run_hidden_by_the_status_filter_is_listed(api, writer, tmp_path, capsys):
+    api.add_run(111, filter_hidden=True)
+    api.add_artifact(111, telemetry_zip(111))
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and "end run=111 attempt=1 outcome=sent" in out.splitlines()
+    assert [p["batches"][0]["rows"][0]["workflow_run_id"] for p in writer.payloads if "batches" in p] == ["111"]
+    listings = [p for p in api.paths if "/workflows/" in p]
+    assert listings and all("status=" not in p for p in listings)
+
+
 @pytest.mark.parametrize(
     "record",
     [

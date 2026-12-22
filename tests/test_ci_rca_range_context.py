@@ -464,3 +464,14 @@ def test_probe_fails_on_a_started_plans_only_commit(repo: Repo) -> None:
     api.add(c[1])
     code, out = probe(api, repo)
     assert code == 1 and out == f"probe=fail oracle says plans-only for started commit {c[1]}"
+
+
+def test_compute_range_settled_passes_over_a_running_prev(tmp_path: Path) -> None:
+    repo = Repo(tmp_path / "s")
+    c = [repo.commit() for _ in range(3)]
+    api = RangeApi()
+    api.add(c[0])
+    api.add(c[1], status="in_progress", step_conclusion="", job_conclusion="")
+    assert rc.compute_range(api, repo.git, c[2], rc.CI_SLUG)["prev"] == c[1]
+    found = rc.compute_range(api, repo.git, c[2], rc.CI_SLUG, settled=True)
+    assert found["prev"] == c[0] and found["commits"] == [c[1], c[2]]
