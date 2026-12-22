@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_args
 
 import yaml
 
-from scripts.roadmap.plan_document import PlanDocument
+from scripts.roadmap.plan_document import PlanDocument, WeakeningDisposition
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "docs/contracts/personas/plan_critic.yaml"
@@ -17,11 +18,19 @@ def _norm(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_prompt_requires_a_self_consistency_pass() -> None:
-    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
-    template = _norm(contract["prompt_template"])
+def _contract() -> dict:
+    return yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+
+
+def _step_5d() -> str:
+    template = _norm(_contract()["prompt_template"])
     start = template.index("[step 5d]")
-    span = template[start : template.index("Phase 2", start)]
+    return template[start : template.index("Phase 2", start)]
+
+
+def test_prompt_requires_a_self_consistency_pass() -> None:
+    contract = _contract()
+    span = _step_5d()
     for field in ("constraints", "acceptance_criteria", "item_outcomes", "weakening_dispositions"):
         assert field in PlanDocument.model_fields, field
         assert field in span, field
@@ -33,3 +42,13 @@ def test_prompt_requires_a_self_consistency_pass() -> None:
     item = next(line for line in SKILL.read_text(encoding="utf-8").splitlines() if line.startswith("5d."))
     for pointer in ("[step 5d]", "docs/contracts/personas/plan_critic.yaml", "origin/main"):
         assert pointer in item, pointer
+
+
+def test_weakening_sentence_scoped_to_planned_change() -> None:
+    span = _step_5d()
+    assert "planned-change" in get_args(WeakeningDisposition.model_fields["disposition"].annotation)
+    assert "planned-change" in span
+    sentence = next(part for part in span.split(". ") if "weakening_dispositions" in part)
+    assert "planned-change" in sentence
+    assert "from the plan text alone" in span
+    assert "before any read of main" not in span
