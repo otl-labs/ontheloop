@@ -23,8 +23,13 @@ def _ulid_at(when: datetime) -> str:
     return _assemble_ulid(int(when.timestamp() * 1000), bytes(10))
 
 
-def test_registries_are_disjoint_and_hold_exactly_the_three_verbs() -> None:
-    assert set(cv.CONTENT_READS) == {"transcript_row_masked", "session_transcript_masked", "transcript_slice_masked"}
+def test_registries_are_disjoint_and_hold_exactly_the_served_verbs() -> None:
+    assert set(cv.CONTENT_READS) == {
+        "transcript_row_masked",
+        "session_transcript_masked",
+        "transcript_slice_masked",
+        "transcript_search_masked",
+    }
     assert set(cv.CONTENT_READS).isdisjoint(EVENT_READS)
     assert all("response" not in e.data for e in cv.CONTENT_READS.values())
 
@@ -83,7 +88,10 @@ def test_rendered_sql_has_no_placeholder_and_binds_only_known_names() -> None:
             "radius",
             "purposes",
             "max_row_bytes",
+            "from_row",
         }
+    search_sql = ev.render_sql(cv.CONTENT_READS["transcript_search_masked"])
+    assert set(re.findall(r"\$([a-z_]+)", search_sql)) == {"session_id", "part_from", "part_to", "purposes", "from_row"}
     slice_sql = ev.render_sql(cv.CONTENT_READS["transcript_slice_masked"])
     assert set(re.findall(r"\$([a-z_]+)", slice_sql)) == {
         "session_id",
@@ -171,3 +179,29 @@ def test_slice_values_needs_exactly_one_anchor_and_bounded_caps() -> None:
     assert values["purposes"] == list(cv.DEFAULT_PURPOSES) and "tool_output" not in values["purposes"]
     assert ev.bind_values(entry, {**none, "last_steps": None, "from_step": 0})["last_steps"] is None
     assert ev.bind_values(entry, {**none, "last_steps": 3})["from_step"] is None
+
+
+def test_search_values_defaults_and_refusals() -> None:
+    entry = cv.CONTENT_READS["transcript_search_masked"]
+    base = {"session_id": _SID, "pattern": "abc"}
+    values = cv.search_values(ev.bind_values(entry, base), base)
+    assert (values["pattern"], values["case_insensitive"], values["from_row"]) == ("abc", False, 0)
+    assert (values["max_hits"], values["snippet_bytes"]) == (20, 200)
+    assert values["purposes"] == list(cv.DEFAULT_PURPOSES)
+    counts_only = {**base, "max_hits": 0, "case_insensitive": True}
+    assert cv.search_values(ev.bind_values(entry, counts_only), counts_only)["max_hits"] == 0
+    for bad in (
+        {"pattern": 12345},
+        {"pattern": "qz"},
+        {"pattern": " q z "},
+        {"pattern": "q\x00zzz"},
+        {"pattern": "q" * 257},
+        {"pattern": "qz\ud800qz"},
+        {"case_insensitive": "yes-please"},
+        {"max_hits": 201},
+        {"snippet_bytes": 1001},
+    ):
+        params = {**base, **bad}
+        with pytest.raises(ev.EventReadInputError) as caught:
+            cv.search_values(ev.bind_values(entry, params), params)
+        assert caught.value.param == next(iter(bad)) and str(next(iter(bad.values()))) not in str(caught.value)

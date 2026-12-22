@@ -71,10 +71,39 @@ _SLICE_ROW_KEYS = (
     "mask_counts",
 )
 
+_SEARCH_ENVELOPE_KEYS = (
+    "hits",
+    "counts",
+    "mask_counts",
+    "rows_scanned",
+    "unscanned",
+    "conflicts",
+    "complete",
+    "truncated",
+    "next_from_row",
+    "total_rows",
+    "detector",
+    "data_class",
+)
+_SEARCH_HIT_KEYS = (
+    "session_id",
+    "producer",
+    "event_id",
+    "parser_version",
+    "step",
+    "purpose",
+    "offset",
+    "row_matches",
+    "content_sha256",
+    "masked_sha256",
+    "snippet",
+)
+
 DECLARED_CONTENT_VERBS: dict[str, tuple[str, ...]] = {
     "transcript_row_masked": _ROW_MASKED_KEYS,
     "session_transcript_masked": (*_SESSION_ENVELOPE_KEYS, *_SESSION_ROW_KEYS),
     "transcript_slice_masked": (*_SLICE_ENVELOPE_KEYS, *_SLICE_ROW_KEYS),
+    "transcript_search_masked": (*_SEARCH_ENVELOPE_KEYS, *_SEARCH_HIT_KEYS),
 }
 
 CONTENT_MAPS: dict[str, dict[str, str]] = {
@@ -82,6 +111,7 @@ CONTENT_MAPS: dict[str, dict[str, str]] = {
     "transcript_row_masked": {"data": "content", "omitted_reason": "content_omitted_reason"},
     "session_transcript_masked": {"text": "content", "omitted_reason": "content_omitted_reason"},
     "transcript_slice_masked": {"text": "content", "omitted_reason": "content_omitted_reason"},
+    "transcript_search_masked": {"snippet": "content"},
 }
 
 

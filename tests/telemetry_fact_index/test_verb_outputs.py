@@ -104,3 +104,14 @@ def test_slice_declarations_equal_what_serve_slice_returns() -> None:
     declared = set(DECLARED_CONTENT_VERBS["transcript_slice_masked"])
     assert set(envelope) | set(envelope["rows"][0]) == declared
     assert declared.isdisjoint({"content_uri", "content"})
+
+
+def test_search_declarations_equal_what_serve_search_returns() -> None:
+    from src.lambdas.ducklake_telemetry_content_reader import search
+
+    row = _stub_row(content="needle", step=1, total_rows=1)
+    values = {"pattern": "needle", "case_insensitive": False, "max_hits": 20, "snippet_bytes": 200, "from_row": 0}
+    (envelope,), _ = search.serve_search([row], values, None)
+    declared = set(DECLARED_CONTENT_VERBS["transcript_search_masked"])
+    assert set(envelope) | set(envelope["hits"][0]) == declared
+    assert declared.isdisjoint({"content_uri", "content"})
