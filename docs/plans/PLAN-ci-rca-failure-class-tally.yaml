@@ -15,7 +15,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-4441 (High), Decision 226 clause 5's unbuilt half. The operator chose
   this direction on 2026-12-22. No tier_item is claimed.
 closes_criteria: []
-cites: [dec:142, dec:215, dec:226, dec:279, dec:282]
+cites: [dec:142, dec:186, dec:215, dec:226, dec:279, dec:282]
 amends: [dec:226]
 introduces: [ci-rca-failure-class-tally-decision]
 scope:
@@ -27,15 +27,16 @@ scope:
       refusal, empty) becomes the workflow name, or no key when the workflow is CI tier, where that would lump unrelated
       failures. recurrences(): each source=ci_rca red, open or closed, whose key has at least threshold - 1 reds inside
       window_days that were closed before it was filed, with none of that key still open then, and which no class rec
-      names yet. Closed-at is the first closed version rec_history returns, so a later edit cannot move it; declined and
-      superseded reds are left out. main(): read the reds with current_state (complete) and the class recs with
+      names yet. Closed-at is the first version rec_history returns whose status is not an open one, so a later edit
+      cannot move it; it is read only for keys with two or more reds. main(): read the reds with current_state (complete) and the class recs with
       recs_by_tag (a full page is an error, never a short answer), then file one class rec for the key (source
       workflow-audit, High, tags ci-rca-recurring-class and the key's, member reds with dates and fix commits, their
       preventive_action texts as leads, the newest red's escape fields so Decision 186's closing gate binds it, an
       acceptance naming a test node that does not exist yet) or, when one is open for the key, add the red to it and set
-      Critical. Running it twice changes nothing; a failed read or write exits non-zero. --reconcile --since --until
+      Critical. Running it twice changes nothing; a failed read or write, or a return first recorded more than 7 days
+      after its red, exits non-zero after the write. --reconcile --since --until
       prints reds, keyed, unkeyed, returned, recorded and unaccounted for a window, and exits non-zero unless
-      unaccounted is zero.
+      unaccounted is zero and no key has two open class recs.
     new_imports: []
   - file: .github/workflows/ci-rca.yml
     action: Modify
@@ -92,6 +93,9 @@ scope:
     purpose: >-
       The key rules, which reds count as a return, one class rec per key, the raise to Critical, that a second run
       changes nothing, the reconcile exit, and that the workflow step follows the filing steps. Holds rec-4441's acceptance node.
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: The pinned census lists scripts/ops_portal/ci_rca_class.py as non_closing; it raises a class rec and never closes one.
   - file: tests/ops_data_portal/test_ci_rca_repair_track.py
     action: Modify
     purpose: The preventive nodes now assert a Track B red without preventive_action files clean in warn and strict mode.
@@ -134,7 +138,8 @@ verification_plan:
       bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_repair_track.py
       tests/ops_data_portal/test_rec_write_guidance.py tests/test_ci_rca_prompt_contract.py
       tests/test_ci_rca_lifecycle_correct_rec_context.py tests/ci_rca/test_recovery_policy_surfaces.py
-      tests/test_ci_rca_coverage.py tests/ci_rca/test_ci_rca_smoke_wiring.py -q --no-cov
+      tests/test_ci_rca_coverage.py tests/ci_rca/test_ci_rca_smoke_wiring.py
+      tests/test_machine_closer_census.py -q --no-cov
     expected: exit 0
     fix_if: a node outside the five edited ones fails; fix the code, never the assertion
     hermetic: false
@@ -191,12 +196,14 @@ item_outcomes:
     - {outcome: the red is a return and one class rec names it, ends: delivered}
     - {outcome: "the red is its key's first failure, or repeats one still open, so nothing is owed", ends: delivered}
     - {outcome: a read or write of the tally fails, ends: red}
-    - outcome: no CI RCA run tallies the red before it leaves the window
+    - outcome: the tally step did not run for the red, so its return is recorded late by the next CI RCA run
       ends: named_loss
-      bound: {kind: age, limit: "90 days with no CI RCA run on main", failing_step: 5}
-    - outcome: a CI-tier red whose bundle names no failing check gets no key and is never counted
+      bound: {kind: age, limit: "7 days between the red and its class rec", failing_step: 1}
+    - outcome: >-
+        the red carries no key (a CI-tier red whose bundle names no failing check, a red with no bundle, or one whose
+        commit is older than the merge) and is never counted
       ends: named_loss
-      accepted_by: rec-4441
+      accepted_by: dec:226
   denominator: Every source=ci_rca rec the filing steps wrote in the window; the tally writes none of them.
   reconcile_step: 5
 weakening_dispositions:
@@ -276,20 +283,22 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Evidence (106 reds, 2026-09-01 to 2026-12-22, replayed by a blind consult): keyed on the failing check, 12 checks came back and held 69 reds; 43 of those arrived after their check had already come back once. 21 filings repeated a failure whose red was still open. 29 Critical reds sat in checks that never came back and still each had to carry a preventive. The key is a proxy there: failed_check is not stored today."
-  - "Why escape attribution leaves the key: escape_mode plus escape_class puts 102 of 106 reds in 3 keys; added to the failing check it only splits 3 classes. So rec-4428 is not a prerequisite; it stays open on its own merits."
+  - "Why escape attribution leaves the key: with escape_mode and escape_class alone, 102 of 106 reds share 3 keys; added to the failing check it only splits 3 classes. rec-4428 stays open on its own merits."
   - "Known limits: nothing is owed until two reds after the merge share a key (no backfill; sessions cannot read the bundles). A failure that crosses checks, such as a tool version bump, is not joined. A red swept closed for inactivity counts as closed (Decision 308): it stopped, and coming back is what the tally looks for."
-  - "The class key sits beside fingerprint v2 (Decision 142) and never replaces it for dedup or regression."
+  - "The no-key loss is accepted in the new Decision's clause 5 and in 226's Amended-by line, which is why the ledger names dec:226 (a plan cannot name the new entry's number). No drain row: every pass reads the whole window, so no backlog can form."
+  - "Residual: two CI RCA runs tallying at the same moment could file two class recs for one key. The module reads the class recs again right before it files, and step 5 reds on a pair; a separate serialised job was rejected as an extra job slot."
+  - "The tally reads no repair track. rec-4441 asked it to count repair_track_confirmed; Decision 226 cl.1's 'only that is tallied' is about track counts, not class membership, and dropping tests-only repairs loses most of the coverage-gate class."
   - "Side effects accepted: T1.13 c3's warn-mode reject rate loses the preventive_required reason, so readings before and after the merge do not compare; T4.14 c9's grading will often find no preventive_action."
-  - "Order: rec-5519 also edits .claude/agents/scheduled/ci-rca.md (other lines); whichever builds second takes main in first. The parked move recs (rec-6538 to rec-6541, rec-4506) are unaffected."
+  - "Order: rec-5519 also edits .claude/agents/scheduled/ci-rca.md (other lines); as do unbuilt plans on ci-rca-lifecycle.yaml, rec_write_guidance.py and DECISIONS.md; whichever builds second takes main in first. The parked move recs (rec-6538 to rec-6541, rec-4506) are unaffected."
   - "Consult: /mnt/project-files/ci-rca-purpose/tally/ADVICE.md. Not adopted: a separate first plan that only stamps the key (starting cold gives the same read-back), and a preflight line for class recs (orient ranks them by priority)."
   - "Why a workflow step and not the filing call: it recomputes from the stored reds, so a missed run repairs itself, and leaving scripts/ops_data_portal.py alone keeps the PR's predicted test time inside its allowance (selection_budget 2026-12-22: breadth_waived, declared here; with that file it reads breach)."
-  - "Registry shards kept unchanged: ci-rca-confirmed-repair-track, ci-rca-correct-rec-context-refuses-unsafe-writes, ci-rca-guidance-documents-unobserved-steps, ci-rca-priority-derived-from-track, ci-rca-repair-track-schema, rec-guidance-carries-glossary, red-main-recovery-agent-surfaces, red-main-recovery-surfaces."
+  - "Registry shards kept unchanged: ci-rca-confirmed-repair-track, ci-rca-correct-rec-context-refuses-unsafe-writes, ci-rca-guidance-documents-unobserved-steps, ci-rca-priority-derived-from-track, ci-rca-repair-track-schema, rec-guidance-carries-glossary, red-main-recovery-agent-surfaces, red-main-recovery-surfaces, closure-basis-gate-and-census."
   - "red_overlap at draft (2026-12-22): blocked by rec-6518 (telemetry reader gate, 6 MB cap) through selected smoke tests only. Deferral (Decision 226): this plan neither touches nor worsens it."
-  - "Unbuilt plans on the same files: PLAN-ci-rca-taxonomy-split, PLAN-rec-guidance-from-contract and the DECISIONS.md plans; whichever builds second takes main in first."
   - "Fork decided with notice: source workflow-audit, not a new source, because a new source value needs a writer Lambda deploy."
-  - "Decision-scout round 1 FLAGS_FOUND: CITE 142, 215, 226, 279, 282. WARN 298, folded (item_outcomes ledger, closed-at from rec_history, reconcile step 5). WARN 276, folded (a numbered Decision instead of a dated note). NOTE 186, folded (the class rec carries the escape fields). RELATED: 235, 246, 308, 201, 254, 72, 61, 84, 88, 66, 55, 275. Decisions triaged: 260 of 260."
+  - "Decision-scout rounds 1 and 2 FLAGS_FOUND: CITE 142, 186, 215, 226, 279, 282. WARN 298, 276, 308 and NOTE 186, 181, 142 all folded; class_key never replaces fingerprint v2 for dedup or regression. RELATED: 235, 299, 246, 254, 308, 201, 88, 84, 72, 66, 61, 55, 275, 128. Decisions triaged: 260 of 260. Roadmap items intersected: 10; CONFLICT: 0; RELATED: 8. Serves: NS.6 3/5."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4a95b6407856f1cfcf734cafef0b17739ea97594847d504d2b55431423daf661"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0434e73c4c65f9bb9aaba999e0385ed20d4a600c371a57c4389d702c99b0aa46"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
