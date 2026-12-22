@@ -35,7 +35,7 @@ TRIGGER_PATH = ".github/workflows/persona-verdict-trigger.yml"
 OVERRIDE_PATH = resolve_pr.OVERRIDE_WORKFLOW
 UPSTREAM_PATHS = {CI_PATH: "ci", TRIGGER_PATH: "trigger", OVERRIDE_PATH: "override"}
 CONFIG = "docs/contracts/project-configuration.yaml"
-VERDICT_TITLE = "verdict "
+VERDICT_TITLE = merge_checks.VERDICT_TITLE
 
 
 def changed_files(

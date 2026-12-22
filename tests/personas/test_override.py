@@ -310,3 +310,30 @@ def test_fixture_route_extractor_and_overridable() -> None:
     assert override.overridable("canary_persona") and override.extractor_for("canary_persona") is not None
     out = {"verdict": "REVISE", "findings": [{"id": "line:2", "severity": "blocking"}, {"id": "line:3", "severity": "nit"}]}
     assert override.extractor_for("canary_persona")(out) == ("REVISE", ["line:2"])  # type: ignore[misc]
+
+
+def test_origin_accepts_a_standing_revise_hidden_by_a_later_proceed(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    revise = {
+        "id": 55,
+        "app": APP,
+        "status": "completed",
+        "conclusion": "failure",
+        "started_at": "2026-01-01T00:00:00Z",
+        "output": {"title": "verdict REVISE"},
+    }
+    proceed = revise | {"id": 56, "conclusion": "success", "started_at": "2026-01-02T00:00:00Z"}
+    proceed["output"] = {"title": "verdict PROCEED"}
+    key = f"/repos/o/r/commits/{HEAD}/check-runs"
+    api.routes[key] = {"check_runs": [proceed, revise]}
+    api.routes["/repos/o/r/check-runs/56"] = api.routes["/repos/o/r/check-runs/55"]
+    asked: list[str] = []
+
+    def get_json(path: str, token: str | None) -> Any:
+        asked.append(path)
+        return api(path, token)
+
+    monkeypatch.setattr(resolve_pr, "get_json", get_json)
+    assert override.origin(REPO, "t", HEAD, ROUTE, 55)[0]["run_id"] == "900"
+    assert any(p.startswith(key) and "filter=all" in p for p in asked)
+    with pytest.raises(override.Refused, match="not the newest persona-verdict check that decides"):
+        override.origin(REPO, "t", HEAD, ROUTE, 56)
