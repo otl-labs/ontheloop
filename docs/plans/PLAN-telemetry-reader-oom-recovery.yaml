@@ -1,0 +1,189 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-reader-oom-recovery
+intent: >-
+  One telemetry read that runs out of memory costs that read only. Today it leaves the reader's warm connection damaged, so
+  every later data read on that Lambda worker fails, the scheduled telemetry checks go red and the evidence the verdict
+  personas are judged on cannot be read (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-telemetry-reader-oom-recovery.yaml
+phase: >-
+  T2.36 (telemetry on DuckLake): rec-6543, a defect in the telemetry reader slice 2c built; closes no criterion.
+closes_criteria: []
+cites: [dec:55, dec:79, dec:226, dec:236]
+amends: []
+introduces: []
+scope:
+  - file: src/lambdas/ducklake_telemetry_reader/handler.py
+    action: Modify
+    purpose: >-
+      Add _is_out_of_memory(exc), true when a class in the exception's MRO is named OutOfMemoryException and comes from
+      _DUCKDB_MODULES (the by-name shape _is_caller_input_error already uses). In handler()'s final `except Exception` block,
+      before handler_errors.terminal, an out-of-memory exception calls rt.reset_warm_connection(ev.TELEMETRY_SLOT), which
+      closes and clears that slot and never raises. The answer stays the typed 500 unmapped with error_class
+      OutOfMemoryException, and the failed read is not retried. The next read opens a new connection through the existing
+      acquirer. One comment line says why: DuckDB 1.5.4 can keep the failed query's memory for the connection's life.
+  - file: tests/lambdas/ducklake_telemetry_reader/test_handler.py
+    action: Modify
+    purpose: >-
+      Three nodes. test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one: the first read answers
+      the unchanged typed 500 after one open with the cached connection closed, and the next read answers 200 on a second
+      open. test_other_unmapped_errors_keep_the_warm_connection: a _duckdb BinderException, and an OutOfMemoryException from
+      another module, leave the connection cached (one open in all).
+      test_a_real_duckdb_out_of_memory_error_is_recognised: importorskip duckdb, a 20 MB in-memory connection with no spill
+      raises a real out-of-memory error and _is_out_of_memory accepts it. No existing assertion changes.
+  - file: docs/contracts/ducklake_telemetry_reader.yaml
+    action: Modify
+    purpose: >-
+      One audit invariant: an OutOfMemoryException answers 500 unmapped as before and closes the warm telemetry connection,
+      so the next read opens a new one; the failed read is not retried. One amendment_log entry
+      (change_class governance_note_add).
+bundled_recommendations: [rec-6543]
+followon_recs: [rec-6557]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The handler answers one request at a time and takes no items from a source; the change decides only whether its cached
+    connection is kept after a failed request.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - After an OutOfMemoryException the next read on the same worker runs on a newly opened connection and succeeds.
+  - The failed read still answers 500 unmapped with error_class OutOfMemoryException and is not retried.
+  - No other error closes the warm connection.
+  - A live out-of-memory read on the deployed reader is followed by a good read on the same worker.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The handler closes its warm connection on an out-of-memory error, and on no other unmapped error.
+    command: >-
+      bin/venv-python -m pytest
+      tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one
+      tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_other_unmapped_errors_keep_the_warm_connection -q
+    expected: exit 0 with every test passing; red before (the nodes are absent, and without the change the second read reuses the first connection).
+    fix_if: the connection is kept after an out-of-memory error, dropped after another error, or the typed answer changed
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: telemetry-reader-drops-connection-after-oom
+  - step: 2
+    phase: pre-deploy
+    action: The whole handler suite, with a real DuckDB out-of-memory error.
+    command: >-
+      bin/venv-python -c "import duckdb" && bin/venv-python -m pytest tests/lambdas/ducklake_telemetry_reader -q
+    expected: exit 0 with every test passing and none skipped; red before (test_a_real_duckdb_out_of_memory_error_is_recognised is absent).
+    fix_if: DuckDB names or places its out-of-memory class differently from the predicate, or an existing handler test fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      The real-error node needs duckdb, which the fast tier does not install; the full tier runs it and step 1 carries the
+      durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 4
+    phase: post-deploy
+    action: The governed deploy shipped the telemetry reader with the build.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-telemetry-reader-oom-recovery.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success" or .conclusion=="failure") | .name + " " + .conclusion + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry success //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id> deployed <sha>" then contains, exit 0. telemetry-smoke runs only after deploy-telemetry really deployed. Its
+      own result is not read here: rec-6518 (the persona listing over the 6 MB cap) keeps it red until rec-6537's plan
+      ships. Non-zero before the deploy exists is a wait, not a failure.
+    fix_if: >-
+      the deploy failed or was held: read deploy-paths.yaml's code-deploy recovery, never break-glass by default. A
+      telemetry-smoke failure other than persona_runs_window 413 is this build's to RCA (Decision 55).
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: One deliberate out-of-memory read on the deployed reader, then a normal read; the worker's own log shows it recovered.
+    command: |
+      since=$(date +%s000)
+      bin/venv-python - <<'PY' || exit 1
+      from datetime import datetime, timedelta, timezone
+      from scripts.telemetry_capture.read_route import make_routed_reader
+      from src.common.ducklake_reader_client import ReaderInvokeError
+      day = lambda n: (datetime.now(timezone.utc).date() - timedelta(days=n)).isoformat()
+      reader = make_routed_reader("agent_platform")
+      try:
+          reader.named("persona_runs_window", persona="all", day_from=day(3), day_to=day(1))
+          raise SystemExit("NO_OOM")
+      except ReaderInvokeError as exc:
+          print("first", exc.status, (exc.body or {}).get("error_class"))
+      for _ in range(3):
+          print("next rows", len(reader.named("telemetry_root_sessions", day_from=day(1), day_to=day(1))))
+      PY
+      sleep 20
+      aws logs filter-log-events --profile agent_platform --region eu-west-2 --log-group-name /aws/lambda/agent-platform-ducklake-telemetry-reader --start-time "$since" --output json | jq -e '[.events[] | {s: .logStreamName, m: (.message | fromjson?)} | select(.m)] as $e | ([range(0; $e | length) | select($e[.].m.error_class == "OutOfMemoryException")] | first) as $i | select($i != null) | [$e[$i:][] | select(.s == $e[$i].s and .m.event == "ducklake_invocation") | .m][1] | select(.status == 200 and .connect_reused == false) | "RECOVERED"'
+    expected: >-
+      "first 500 OutOfMemoryException", three "next rows" lines, then "RECOVERED" and exit 0: the invocation after the
+      out-of-memory one, on the same worker, answered 200 on a newly opened connection.
+    fix_if: >-
+      a "next rows" read raises OutOfMemoryException (the fix is not live or does not work: stop all reads on the reader for
+      15 minutes, tell the coordinator, RCA, Decision 55); jq finds no second invocation on that worker (the reads went to
+      another worker: run it once more); NO_OOM or a 413 means the listing no longer runs out of memory, so rec-6537's plan
+      shipped first, which its dependency on rec-6543 forbids: take it to the plan's owner, never call it a pass.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed telemetry reader (step 4).
+    after_merge_due_days: 3
+test_obligations:
+  - source: src/lambdas/ducklake_telemetry_reader/handler.py
+    behavior: an out-of-memory error closes the warm telemetry connection, any other unmapped error keeps it
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one
+    red_green_expectation: red before (the second read reuses the first connection, so one open), green after
+constraints:
+  - Only the telemetry reader's handler changes. No src/common module is edited, so neither the shared reader nor the operator-gated content reader changes (Decision 272).
+  - TELEMETRY_MEMORY_LIMIT, threads, spill size, config/telemetry/arrival.yaml and every verb's SQL stay as they are.
+  - No retry of the failed read; the caller still sees the typed 500 (Decision 55).
+  - Step 5 is the only deliberate out-of-memory read, and it runs only after step 4 passes.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause, from the reader's log and a local rebuild: rec-6543's context and context_v2_json. The same five arrival windows passed on worker e0908a at 19:54Z and failed there after its 19:56:44Z out-of-memory read."
+  - "Proven locally through the real handler on a synthetic lake (/mnt/project-files/persona-listing-oom-rec-6537/rec-6543/e2e.py): unchanged, the read after an out-of-memory read fails in 3 of 3 runs; with the slot dropped it succeeds after each of 10 out-of-memory reads in 3 runs. prototype.patch there passes 35 of 35 handler tests."
+  - "Residual, accepted: closing the connection frees DuckDB's limit but not all process memory (about 160 MB more resident per out-of-memory read, measured locally). Several on one 1024 MB worker could end in a Lambda process kill, which the contract already declares as a process-level failure and which starts a clean worker. rec-6537's plan removes the ordinary trigger."
+  - "Order: rec-6537 (listing size, with rec-6518) depends on rec-6543, because step 5 uses today's listing as the trigger. rec-6557 carries the same change for the content reader, which deploys separately."
+  - "Kept graduated shard (assertions additive only): telemetry-reader-served-verbs."
+  - "Proof: rec-6543 closes on the all-PASS proof merge and stays an open red until then, so run steps 4 and 5 as soon as the deploy lands. Step 4's run ends red on rec-6518, so its evidence is an owner comment on the build PR naming the main sha (post-merge-proof.yaml evidence_url_shapes pr_comment)."
+  - "red_overlap 2026-12-22 20:38Z: clear (rec-6543 repaired here, rec-6518 disjoint)."
+  - "Operator: approach approved 2026-12-22 20:33Z ('write the plan'), covering this plan and rec-6537's."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/lambdas/ducklake_telemetry_reader/test_handler.py -- add the three nodes; see steps 1 and 2 fail.
+  - src/lambdas/ducklake_telemetry_reader/handler.py -- add _is_out_of_memory and the slot reset in handler()'s final except block.
+  - docs/contracts/ducklake_telemetry_reader.yaml -- add the invariant and the amendment_log entry.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with Resolves rec-6543 handled as post-merge-proof.yaml directs for a plan with after-merge steps; then steps 4 and 5 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the next governed deploy restores the previous handler. No data or schema change.
