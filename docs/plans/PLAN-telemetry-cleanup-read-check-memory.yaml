@@ -20,35 +20,212 @@ scope:
   - file: src/common/ducklake_gc_verification.py
     action: Modify
     purpose: >-
-      Add bound_read_check_memory(con): four session settings applied before verify_read_path's scans. DuckDB's cache of
-      remote file bytes off (enable_external_file_cache=false), Parquet read-ahead off (disable_parquet_prefetching=true),
-      an explicit memory_limit well under the 1536 MB function, and a spill directory under /tmp. verify_read_path keeps
-      its SQL: every column of every table at the pass-start snapshot (Decision 192 cl.3). A memory-limit error gets its
-      own message, so it never reads as a missing file.
+      Add constants READ_CHECK_MEMORY_LIMIT ("512MB") and READ_CHECK_TEMP_DIRECTORY ("/tmp/gc-read-check-spill") and
+      bound_read_check_memory(con), which runs four SETs in this order: enable_external_file_cache=false,
+      disable_parquet_prefetching=true, memory_limit, temp_directory. Any error in it raises DuckLakeMaintenanceError.
+      verify_read_path keeps its SQL (every column of every table at the pass-start snapshot, Decision 192 cl.3); an
+      exception whose class is named OutOfMemoryException gets its own DuckLakeMaintenanceError message, so a check that
+      ran out of memory never reads as a missing file.
   - file: src/common/ducklake_gc_ops.py
     action: Modify
-    purpose: Call bound_read_check_memory(con) after the storage comparison and before verify_read_path, in a real pass only.
+    purpose: Call gcver.bound_read_check_memory(con) just before gcver.verify_read_path, inside the existing non-dry-run branch.
   - file: tests/common/test_ducklake_gc_verification.py
     action: Modify
-    purpose: Settings applied on a real DuckDB connection; an engine out-of-memory error raises DuckLakeMaintenanceError.
+    purpose: >-
+      Five nodes. test_bound_read_check_memory_turns_the_file_cache_off_before_setting_the_limit (the exact statements in
+      order), test_a_refused_setting_raises_the_typed_error, test_an_out_of_memory_scan_is_not_reported_as_a_missing_file,
+      test_the_contract_states_the_limit_the_code_sets (the contract's 500 row holds READ_CHECK_MEMORY_LIMIT), and
+      test_verify_read_path_fits_a_bounded_memory_limit (importorskip duckdb inside the test: the real engine takes the
+      settings, scans a table larger than its limit with the unbounded scan's count and hash, and a 1 MB limit raises the
+      typed out-of-memory error). No existing assertion changes; the SETs stay out of verify_read_path because an existing
+      node asserts that every statement it runs names the snapshot.
   - file: tests/common/test_ducklake_gc_ops.py
     action: Modify
-    purpose: The settings are applied before the read check and never on a dry run.
+    purpose: >-
+      TestReadCheckMemoryBound: in a real pass the order is guarded delete, bound, read check; on a dry run none of them runs.
   - file: tests/common/test_ducklake_gc_engine_conformance.py
     action: Modify
     purpose: >-
-      Real-DuckLake node reading over a local range-serving HTTP server: with the settings the scan returns the same count
-      and hash and leaves no EXTERNAL_FILE_CACHE memory; without them the cache is populated.
+      test_the_bounded_read_check_keeps_no_remote_file_bytes: a real DuckLake table read over a loopback HTTP server that
+      serves ranges. Unbounded, DuckDB's EXTERNAL_FILE_CACHE holds over 1 MB afterwards; bounded, it holds 0 and the count
+      and hash are the same.
   - file: docs/contracts/ducklake_maintenance.yaml
     action: Modify
     purpose: >-
-      Correct gc_ops's typed_errors.breaker (the trip metric is emitted for every DuckLakeMaintenanceError) and state the
-      read check's memory bound there. Byte- and line-neutral or smaller: the file has 18 bytes and one line left
-      (Decision 275 cl.3), paid for by merging the wording repeated between the 500 row and typed_errors. No raise.
+      gc_ops only: its 500 row names the read check's 512MB memory_limit, typed_errors.breaker says that every DuckLakeMaintenanceError
+      emits MaintenanceBreakerTrip=1 (the handler already does), and one terse amendment_log row. Paid for by dropping
+      wording the two entries repeat: the file ends below today's 50,445 bytes and 499 lines (Decision 275 cl.3), no raise.
 bundled_recommendations: [rec-6555]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The change bounds the memory of the pass's closing read check. Which files the pass selects, defers or deletes, and its
+    schedule, are untouched.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The read check still reads every column of every table at the pass-start snapshot, with the same count and hash.
+  - After the settings DuckDB holds no remote file bytes, and its memory limit is 512 MB of the function's 1,536 MB.
+  - A read check over that limit answers the typed breaker 500, which trips the existing breaker alarm and is not retried.
+  - A dry run sets nothing and reads nothing.
+  - The first scheduled Sunday passes after the deploy finish on their first attempt.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The settings, their order, the typed errors, the call site and the contract's stated limit, on connection doubles.
+    command: >-
+      bin/venv-python -m pytest
+      tests/common/test_ducklake_gc_ops.py::TestReadCheckMemoryBound
+      tests/common/test_ducklake_gc_verification.py::test_bound_read_check_memory_turns_the_file_cache_off_before_setting_the_limit
+      tests/common/test_ducklake_gc_verification.py::test_a_refused_setting_raises_the_typed_error
+      tests/common/test_ducklake_gc_verification.py::test_the_contract_states_the_limit_the_code_sets
+      tests/common/test_ducklake_gc_verification.py::test_an_out_of_memory_scan_is_not_reported_as_a_missing_file -q
+    expected: exit 0 with every test passing; red before (the nodes are absent, and against today's code each fails).
+    fix_if: the limit is set before the cache is off, a dry run sets anything, or an out-of-memory error names a missing file
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: gc-read-check-memory-is-bounded
+  - step: 2
+    phase: pre-deploy
+    action: The real engine takes the settings, fits its limit and keeps no remote file bytes; the three GC test files whole.
+    command: |
+      out=$(bin/venv-python -m pytest tests/common/test_ducklake_gc_verification.py tests/common/test_ducklake_gc_ops.py tests/common/test_ducklake_gc_engine_conformance.py -q -rs) || { echo "$out"; exit 1; }
+      echo "$out"
+      if echo "$out" | grep -q SKIPPED; then exit 1; fi
+    expected: >-
+      exit 0, every test passing and none skipped; red before (test_verify_read_path_fits_a_bounded_memory_limit and
+      test_the_bounded_read_check_keeps_no_remote_file_bytes are absent).
+    fix_if: >-
+      the pinned engine refuses a setting, the bounded cache reading is not 0, the unbounded one is not over 1 MB (the
+      control then proves nothing), or a skip: duckdb or its ducklake and httpfs extensions are missing here
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Needs duckdb and its extensions, which the fast tier does not install; the full tier runs the engine node in
+      test_ducklake_gc_verification.py, and step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 4
+    phase: post-deploy
+    action: The governed deploy shipped the maintenance function with the build, and its smoke gates passed.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-telemetry-cleanup-read-check-memory.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        job=$(echo "$jobs" | sed -n 's/^deploy-maintenance //p'); test -n "$job" || continue
+        echo "$jobs" | grep -q '^maintenance-smoke ' || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure.
+    fix_if: >-
+      the deploy failed, or maintenance-smoke is red on this build's change: read deploy-paths.yaml's code-deploy recovery and
+      RCA (Decision 55), never break-glass by default
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: The latest scheduled Sunday passes (recs catalog 03:45 UTC, telemetry 04:05 UTC) ran on the deployed build and finished first time.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-telemetry-cleanup-read-check-memory.yaml) && test -n "$build" || exit 1
+      sunday=$(date -u -d "$(date -u -d '5 hours ago' +%w) days ago 5 hours ago" +%F)
+      ok=
+      for id in $(for page in 1 2 3; do gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100&page=$page&created=%3C${sunday}T03:00:00Z" --jq '.workflow_runs[].id'; done); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="deploy-maintenance" and .conclusion=="success") | .id'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        git merge-base --is-ancestor "$build" "$deployed" && ok=1
+        break
+      done
+      test -n "$ok" || { echo "WAIT: no pass on the build yet (last Sunday $sunday)"; exit 1; }
+      fn=agent-platform-ducklake-maintenance
+      stat() { aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace "$1" --metric-name "$2" --dimensions "$3" --start-time "${sunday}T03:00:00Z" --end-time "${sunday}T05:00:00Z" --period 7200 --statistics "$4" --output json | jq "[.Datapoints[].$4] | add // 0"; }
+      logs() { aws logs filter-log-events --profile agent_platform --region eu-west-2 --log-group-name "/aws/lambda/$fn" --start-time "$(date -u -d "${sunday}T03:00Z" +%s)000" --end-time "$(date -u -d "${sunday}T05:00Z" +%s)000" --filter-pattern "$1" --output json; }
+      passes=$(stat DuckLakeMaintenance GcReferencedMissing Name=MetaSchema,Value=ducklake_telemetry SampleCount)
+      missing=$(stat DuckLakeMaintenance GcReferencedMissing Name=MetaSchema,Value=ducklake_telemetry Sum)
+      errors=$(stat AWS/Lambda Errors "Name=FunctionName,Value=$fn" Sum)
+      failures=$(logs MAINTENANCE_FAILURE | jq '.events | length')
+      logs REPORT | jq -r '[.events[].message | {ms: (capture("Duration: (?<v>[0-9.]+)").v | tonumber), mb: (capture("Max Memory Used: (?<v>[0-9]+)").v | tonumber)}] | "longest_ms \(map(.ms) | max) peak_mb \(map(.mb) | max)"'
+      echo "sunday $sunday passes $passes missing $missing errors $errors failures $failures"
+      jq -en "$passes == 1 and $missing == 0 and $errors == 0 and $failures == 0"
+    expected: >-
+      "longest_ms <n> peak_mb <n>", then "sunday <date> passes 1 missing 0 errors 0 failures 0", then true, exit 0. One telemetry
+      pass, no Lambda error and no typed 500 between 03:00 and 05:00 UTC means both passes returned 200, read check included.
+      The same reads give passes 3, errors 3 on 2026-12-20 and passes 1, errors 0 on 2026-11-22. WAIT before the first Sunday
+      after step 4 is a wait, not a failure.
+    fix_if: >-
+      errors above 0 (killed or timed out: the bound does not hold in production), failures above 0 (read the
+      MAINTENANCE_FAILURE line: out of memory, or a file really missing, which is data loss to raise at once), or passes 0. RCA
+      (Decision 55); never invoke the function by hand. A pass with longest_ms above 450,000 is half the 15-minute limit:
+      record it on rec-3908 and tell the coordinator.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed function (step 4) and the next scheduled Sunday pass.
+    after_merge_due_days: 10
+test_obligations:
+  - source: src/common/ducklake_gc_verification.py
+    behavior: the read check runs with the file cache off under a stated limit, and running out of memory is a typed, honestly named error
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_gc_verification.py::test_bound_read_check_memory_turns_the_file_cache_off_before_setting_the_limit
+    red_green_expectation: red before (the function is absent), green after
+  - source: src/common/ducklake_gc_ops.py
+    behavior: a real pass sets the bound after the guarded delete and before the read check; a dry run never does
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_gc_ops.py::TestReadCheckMemoryBound
+    red_green_expectation: red before (no bound call), green after
+  - source: docs/contracts/ducklake_maintenance.yaml
+    behavior: gc_ops's 500 row states the limit the code sets, so the two cannot drift
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_gc_verification.py::test_the_contract_states_the_limit_the_code_sets
+    red_green_expectation: red before (the 500 row names no limit), green after
+constraints:
+  - No agent runs or triggers gc_ops, a merge or any maintenance action (Decision 284 cl.4); the proof is the scheduled pass.
+  - The function's memory, timeout, schedule, alarms and Terraform stay as they are, and so do the deletion guards.
+  - The check stays a value-level read of every column (Decision 192 cl.3); a narrower read would weaken a safety check (Decision 235).
+  - No retry on a failed read check (Decision 55).
+  - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Measurements and scripts: /mnt/project-files/telemetry-cleanup-rec-6555/APPROACH.md."
+  - "Measurements, scripts and prototype.patch (applies to main 627d27e5; 46 of 46 tests in the three files pass, the new ones fail without the src change): /mnt/project-files/telemetry-cleanup-rec-6555/. Failure evidence: rec-6555."
+  - "Cause, reproduced on made-up data over HTTP and INFERRED for production: DuckDB 1.5.4's file cache holds remote Parquet bytes. Peak process memory for the whole check: today 1,680 to 1,770 MB; bounded 640 to 740 MB, also on a worker that had just run the unbounded one."
+  - "memory_limit bounds DuckDB's own buffers, not the process, which is why the peaks above are whole-process figures against the function's 1,536 MB. A 300 MB limit fails on 378 MB files."
+  - "UNPROVEN, read by step 5: production run time. The check reads everything stored, so it grows; a timeout or a killed function still alarms nobody until rec-3908 (separate plan)."
+  - "Both catalogs' passes run this code; the recs pass peaked at 952 MB on 2026-12-20."
+  - "Decision 79: both src modules are already in ducklake_maintenance's manifest includes and data-pipeline's excludes; no new module, so no manifest change. Deploy: the governed DuckLake channel (Decision 249)."
+  - "Kept graduated shards (additive edits to the files they name): ducklake-partition-normalizer-and-verbs, g4-guards-bound-the-post-expiry-set-with-real-sizes, gc-ops-emits-full-metric-set, gc-verification-predicates-discriminate, guard-live-set-is-universal, matrix-carries-no-catalog-wide-verb."
   - "Decision-scout r1: FLAGS_FOUND, no BLOCK; CITE 192, 284, 236, 79, 249. Decisions triaged: 260 of 260. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 2/5. WARN Decision 275 (contract byte budget) folded into the contract row."
-  - "Live proof is the scheduled Sunday 04:05 UTC pass; no agent invokes gc_ops (Decision 284 cl.4)."
+  - "red_overlap 2026-12-22 21:00Z: blocked by rec-6518 and rec-6543, only through indirectly reached tests in tests/ducklake_neon_smoke_test/. Deferral: this plan edits no file either rec lists (their planner confirmed no overlap 2026-12-22), and the operator let builds that share no files with those reds carry on (2026-12-22 20:10Z)."
+  - "Proof: step 4's evidence is the run's maintenance-smoke job or an owner comment on the build PR naming the main sha; step 5's is an owner comment (post-merge-proof.yaml evidence_url_shapes pr_comment). Merging in time for a deploy before Sunday 2026-12-27 03:45Z makes that pass the proof."
+  - "Operator: approach approved 2026-12-22 21:00Z ('write the plan')."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8cd410b0cf43c994d455465885f3526368cb46427a0f93bd66c680939e1d7c90"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/common/test_ducklake_gc_verification.py, test_ducklake_gc_ops.py, test_ducklake_gc_engine_conformance.py -- add the nodes; see steps 1 and 2 fail.
+  - src/common/ducklake_gc_verification.py -- add the constants, bound_read_check_memory and the out-of-memory message.
+  - src/common/ducklake_gc_ops.py -- call it before verify_read_path in the non-dry-run branch.
+  - docs/contracts/ducklake_maintenance.yaml -- correct gc_ops's 500 row and breaker entry; add the amendment_log row.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 4 and 5 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the next governed deploy restores the previous read check. No data or schema change.
