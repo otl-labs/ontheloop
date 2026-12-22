@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import critique_coupling, execute, gate_check, move_listing, rescout, resolve_pr
+from scripts.personas import critique_coupling, execute, gate_check, move_listing, plan_critic_carry, rescout, resolve_pr
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -373,6 +373,7 @@ def main(argv: list[str]) -> int:
     rescout_map: dict[str, str] = {}
     rescout_blocked: list[dict[str, str]] = []
     inputs: dict[str, Any] | None = None
+    critic_keys: dict[str, str] | None = None
     gate: dict[str, Any] | None = None
     upstream: str | None = None
     main_root = Path(os.environ["GITHUB_WORKSPACE"]) / "main" if os.environ.get("GITHUB_WORKSPACE") else ROOT
@@ -396,6 +397,8 @@ def main(argv: list[str]) -> int:
         routes, rescout_blocked = critique_coupling.decide(
             {"routes": routes, "plan_paths": plans, "carried": carried}, resolution, inputs, main_root, repo, token
         )
+        routes, passed, critic_keys = plan_critic_carry.decide(routes, plans, resolution, inputs, main_root, repo, token)
+        carried = [*carried, *passed]
     elif resolution.get("resolved"):
         gate = _override_gate(repo, token, main_root, resolution)
     ROUTES.parent.mkdir(parents=True, exist_ok=True)
@@ -406,6 +409,7 @@ def main(argv: list[str]) -> int:
         "carried": carried,
         "rescout": rescout_map,
         "rescout_blocked": rescout_blocked,
+        **({"critic_keys": critic_keys} if critic_keys else {}),
     }
     ROUTES.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
     if gate is not None:
