@@ -422,3 +422,11 @@ def test_a_pass_row_whose_evidence_run_did_not_succeed_is_refused(tmp_path, monk
     reads.clear()
     body["value"] = _run_body(build, "failure")
     assert _run(repo, [pr.PROOF], base="main") == [] and reads == []
+
+
+def test_an_unresolvable_implementation_merge_refuses_the_row(tmp_path, monkeypatch):
+    repo, build = _proof_branch(tmp_path, monkeypatch)
+    pr.commit(repo, "proof\n\nResolves: rec-1")
+    monkeypatch.setattr(proof_evidence, "merge_committed_at", lambda root, sha: None)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    assert any("has no commit time" in line for line in _run(repo, [pr.PROOF]))

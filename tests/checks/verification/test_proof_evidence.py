@@ -271,15 +271,3 @@ def test_probe_cli_reads_the_proof_file_and_exits_one_on_a_refusal(tmp_path, mon
 def test_main_parses_the_slug_and_returns_the_probe_status(monkeypatch):
     monkeypatch.setattr(pe, "_probe", lambda slug, root: 7 if slug == "x" else 0)
     assert pe.main(["--slug", "x"]) == 7
-
-
-def test_an_unresolvable_implementation_merge_refuses_the_row(tmp_path, monkeypatch):
-    repo, build = pr.make_built_repo(tmp_path, monkeypatch)
-    fx.branch(repo, "proof")
-    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=build)])
-    pr.commit(repo, "proof\n\nResolves: rec-1")
-    monkeypatch.setattr(pe, "merge_committed_at", lambda root, sha: None)
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
-    failed: list[str] = []
-    _validate().validate_post_merge_proof(failed, root=repo, base="main", changed=[pr.PROOF], push_base=None)
-    assert any("has no commit time" in line for line in failed)
