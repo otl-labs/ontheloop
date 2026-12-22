@@ -283,15 +283,18 @@ Q3. How much of the work need not happen at all? Fill `demand`, one row for each
 - D1 the arrival check; D2 the daily verification monitor; D3 golden replay and the causal-chain check;
 - D4 the capability handshake; D5 one-call-per-item bulk reads;
 - D6 masking the same text more than once (at capture, as a tripwire, and per page);
-- D7 re-reading the transcript on each pass; D8 recomputing state and duplicates on each read (A6). Give each row's weekly
-  cost and avoidable part in busy seconds a week, stated separately for functions, CI jobs and capture processes. Rows
-  overlap (D8 is inside D1, D2 and D3), so never add them up. Row and question verdicts share one enum: `necessary` (less
-  than a tenth of the row's seconds is avoidable), `reducible_within_contracts` (no Decision changes),
-  `reducible_only_by_reopening_a_constraint` (name the Decision), `undetermined`. "The row's seconds" are all three kinds
-  together. Where only part of what is avoidable needs a Decision reopened, the larger part sets the row's verdict and
-  `constraint` describes the other. The question's verdict is the verdict of the ONE row among D1 to D7 with the most
-  avoidable function and CI seconds together; name that row. D8 is left out of this choice because its seconds are inside the
-  others. It is `undetermined` if you could not judge most rows. Capture seconds are reported and not counted here.
+- D7 re-reading the transcript on each pass; D8 recomputing state and duplicates on each read (A6).
+
+Give each row's weekly cost and avoidable part in busy seconds a week, stated separately for functions, CI jobs and capture
+processes. Rows overlap (D8 is inside D1, D2 and D3), so never add them up.
+
+Row and question verdicts share one enum: `necessary` (less than a tenth of the row's seconds is avoidable),
+`reducible_within_contracts` (no Decision changes), `reducible_only_by_reopening_a_constraint` (name the Decision),
+`undetermined`. "The row's seconds" are all three kinds together. Where only part of what is avoidable needs a Decision
+reopened, the larger part sets the row's verdict and `constraint` describes the other. The question's verdict is the verdict
+of the ONE row among D1 to D7 with the most avoidable function and CI seconds together; name that row. D8 is left out of this
+choice because its seconds are inside the others. It is `undetermined` if you could not judge most rows. Capture seconds are
+reported and not counted here.
 
 Q4. Do the statements, file layout and upkeep fit this workload, and what breaks first at ten times the rows? Fill
 `design_fit`, one row for each of:
@@ -299,16 +302,18 @@ Q4. Do the statements, file layout and upkeep fit this workload, and what breaks
 - F3 the day partition with no declared sort order; F4 the merge trigger and its result;
 - F5 the weekly cleanup's closing check;
 - F6 the readers' query form (duplicate removal, conflict comparison and list-building, A6);
-- F7 the connection settings (`threads=1`, the 300 MB limit, inlining off). Row and question verdicts share one enum: `fits`
-  (needs no change); `avoidable_by_tuning` (a setting or a statement changes, while the stored layout, the commit pattern and
-  what callers are promised stay as they are; a number recorded in a file under `docs/contracts/` is a setting, not a
-  promise); `needs_redesign` (one of those three changes); `inherent` (a cost this workload has to pay); `undetermined`. Give
-  each row the ONE objective it serves most. In `prose`, give the order in which parts break as volume grows through 3x, 10x
-  and 30x, with the limit each one hits, and say separately what breaks through elapsed time alone while the daily volume
-  stays as it is (E8b). A15 lists the thresholds the repository has already written down for the write shape: start from
-  those, and say so if you would change one. The question's verdict is the most far-reaching row verdict in this order:
-  `needs_redesign`, `avoidable_by_tuning`, `inherent`, `fits`; name the rows that set it. It is `undetermined` if you could
-  not judge most rows.
+- F7 the connection settings (`threads=1`, the 300 MB limit, inlining off).
+
+Row and question verdicts share one enum: `fits` (needs no change); `avoidable_by_tuning` (a setting or a statement changes,
+while the stored layout, the commit pattern and what callers are promised stay as they are; a number recorded in a file under
+`docs/contracts/` is a setting, not a promise); `needs_redesign` (one of those three changes); `inherent` (a cost this
+workload has to pay); `undetermined`. Give each row the ONE objective it serves most. In `prose`, give the order in which
+parts break as volume grows through 3x, 10x and 30x, with the limit each one hits, and say separately what breaks through
+elapsed time alone while the daily volume stays as it is (E8b). A15 lists the thresholds the repository has already written
+down for the write shape: start from those, and say so if you would change one.
+
+The question's verdict is the most far-reaching row verdict in this order: `needs_redesign`, `avoidable_by_tuning`,
+`inherent`, `fits`; name the rows that set it. It is `undetermined` if you could not judge most rows.
 
 Q5. Should any part be replaced TODAY? Q5 answers for today's volume; Q6 says at what volume the answer changes. Work the two
 together, part by part, and judge each part ON WHAT IS LEFT AFTER THE FIXES YOU RECOMMEND IN Q1-Q4, never on today's figure
@@ -445,6 +450,7 @@ that a row is not established practice, set `counts: no` and say why; it then co
   [S5]
 - EC12 A change of language or engine is decided on a profile of the running system, with the gain bounded by the measured
   share. [S1, S2, S3, S4]
+
 Then answer the second half: for M1 to M4, would the alarms in A10 have told an owner, and after how long? Verdict, over the
 rows that count: `sufficient` if none is `missed` and an owner would have heard of each of M1 to M4 within a day;
 `insufficient` if half or more are `missed`, or an owner would have heard of at most one of the four; else `partial`. In
