@@ -321,17 +321,18 @@ Q5. Should any part be replaced TODAY? Q5 answers for today's volume; Q6 says at
 together, part by part, and judge each part ON WHAT IS LEFT AFTER THE FIXES YOU RECOMMEND IN Q1-Q4, never on today's figure
 alone. The ASSUMED FIXES for a part, in Q5 and Q6 alike, are the inventory rows that touch it with `recommended: yes`, effort
 XS, S or M and `reopens_decision: null`, leaving out any row that is itself the alternative being judged. Give each rec in
-Section 13 whose remedy you judge adequate, and which is in progress or was merged after the week measured, an inventory row
-with `recommended: "yes"`, so that it is assumed too. If you recommend moving to a newer engine version, that move is an
-assumed fix for every other part. List them in `fixes_assumed` and `cheaper_fixes_assumed`. Fill `replacement`, exactly one
-row for each of these eight parts, against the alternative named here:
+Section 13 that serves one of O1 to O5, whose remedy you judge adequate, and which is in progress or was merged after the
+week measured, an inventory row with `recommended: "yes"`, so that it is assumed too. If you recommend moving to a newer
+engine version, that move is an assumed fix for every other part. List them in `fixes_assumed` and `cheaper_fixes_assumed`.
+Fill `replacement`, exactly one row for each of these eight parts, against the alternative named here:
 - four language rows, one for each place Python does work on these paths. The alternative of each is rung 3 or rung 4 of the
   ladder below, whichever has the lower `tipping_multiple` in Q6, or rung 3 if neither has one; name it:
   - `language_masking`: pattern matching over text, wherever `src/sensitive_values/` runs;
   - `language_transcript_parsing`: capture, from reading the transcript to finished rows, client start-up included;
   - `language_row_checking`: the writer's checks before the transaction, and turning values into statement parameters;
   - `language_request_handling`: everything else the own code of the writer and the two readers does: decoding requests,
-    turning results into rows, encoding answers. Maintenance and the consumers (A13) are in no language row;
+    turning results into rows, encoding answers. Maintenance, the consumers (A13) and capture's sending code are in no
+    language row;
 - `engine_version`: the pinned DuckDB and DuckLake versions, whose support ends on a known date (E19). Alternative: DuckDB
   2.0.x with DuckLake 1.1. Say when, and with what tests;
 - `engine`: DuckDB as the query engine. Alternative: one other engine that reads Parquet; you choose it, name it and say why
@@ -358,11 +359,11 @@ language rows only; open `prose` with it.
 
 For each row state: the part's share of time or memory now and what remains after your fixes; the most replacing it could
 gain (never more than what remains); what the part costs to run now, and the most that replacing it could save out of what is
-left after your fixes, in USD a month (E11: take the language, engine and compute rows from the functions' cost, and
-`table_format_and_store` from S3 storage, maintenance and the writer's statement time. The PostgreSQL instance is paid for
-either way and is not a saving; a larger one, if the rows need it, is a new running cost. Rows share the same dollars, so
-never add them up); the cost to move, in the unit pinned in Section 14; what would be lost; and the cheapest experiment that
-would settle it, with the result that would change your verdict.
+left after your fixes, in USD a month (for rung 4, both are out of what is left of the whole program; E11: take the language,
+engine and compute rows from the functions' cost, and `table_format_and_store` from S3 storage, maintenance and the writer's
+statement time. The PostgreSQL instance is paid for either way and is not a saving; a larger one, if the rows need it, is a
+new running cost. Rows share the same dollars, so never add them up); the cost to move, in the unit pinned in Section 14;
+what would be lost; and the cheapest experiment that would settle it, with the result that would change your verdict.
 
 Ladder for the four language rows: (1) a better algorithm; (2) push the work into the engine; (3) a native module for one hot
 loop, called from Python; (4) rewrite one function, or the capture client, as one program: the one where most of the row's
@@ -390,9 +391,9 @@ value in `other_driver`.
 For each row, for the part as it would be with the assumed fixes of Q5 in place:
 - `limit_multiple`: where a hard limit is hit that the alternative would relieve (name it: engine memory, function memory,
   run time, answer size, concurrency; for capture, the memory of the agent's own container, 16 GB with four cores where this
-  was measured, of which you judge how much a capture pass may take, and the 50 s of the last pass). `none` where it relieves
-  none. A limit that is only a setting is taken at the highest value you judge sound to set it to; give that value, and where
-  it is a function's memory, use its higher price in the cost test.
+  was measured, of which you judge how much a capture pass may take, and the 30 s after which the last pass hands over to a
+  detached one, A11). `none` where it relieves none. A limit that is only a setting is taken at the highest value you judge
+  sound to set it to; give that value, and where it is a function's memory, use its higher price in the cost test.
 - THE COST TEST, the main one. `saving_today_usd_month`: what the alternative would save in running cost at today's volume,
   less any new running cost it brings; zero or below is allowed. Running cost is what E11 lists; an item E11 calls not
   measured may enter as a stated range, marked HYPOTHESIS, except model usage, which goes in `prose` only (below).
@@ -431,8 +432,9 @@ The question's verdict is the band of the row with the lowest `tipping_multiple`
 none has one, whichever of `not_volume_driven` and `undetermined` holds for more rows (`undetermined` on a tie), and
 `nearest_tipping_point` is `null`. Open `prose` with a direct answer, in plain words, to "when would a Rust rewrite be
 justified?", for a single component and for everything: on cost first, then on waiting time, and with what it would save a
-month today beside what making it would cost. For both, say at what price of making and of yearly upkeep the band would
-change, so that the operator sees how much of the answer rests on E11b's yardstick.
+month today beside what making it would cost. For both, say at what price of making the band would change with upkeep as in
+E11b, and at what upkeep with the price of making as in E11b, or that none would change it, so that the operator sees how
+much of the answer rests on E11b's yardstick.
 
 Q7. How does this compare with industry practice, and would today's alarms catch a memory or upkeep failure? Rate every row
 of this EXTERNAL CHECKLIST in `external_checklist`: `met` (every clause holds), `missed` (none holds), `partial` (some hold,
@@ -480,10 +482,10 @@ Q8. What should have been asked and was not? Answer these seeds, then add your o
 ## 8. RUBRIC
 
 Rate each surface S1-S6, as it stands before any fix, on each dimension: `strong` (the property holds on every path of the
-surface you looked at), `adequate` (most of it holds, and the gap causes no defect), `weak` (it holds in part, and a gap
-causes a defect: a finding, or a candidate you marked `covered`), `absent` (nothing of it holds, whether or not that
-causes a defect) or `n/a`. `n/a` is correct and costless where a dimension does not structurally apply; never manufacture
-a rating or a finding to fill a cell.
+surface you looked at), `adequate` (most of it holds, and the gap causes no defect), `weak` (less than most of it holds,
+or a gap causes a defect: a finding, or a candidate you marked `covered`), `absent` (nothing of it holds, whether or not
+that causes a defect) or `n/a`. `n/a` is correct and costless where a dimension does not structurally apply; never
+manufacture a rating or a finding to fill a cell.
 
 - VD1 Measurable: time, memory and work can be attributed to an operation from what is recorded. (NS1, NS5; Q1)
 - VD2 Memory bounded and recovers: a request's memory is bounded by design and one failure does not cause the next.
@@ -585,21 +587,22 @@ without a verdict; if a phrase reads as one, ignore the tone and use the fact.
   its metrics. The rest: merge failure, merge liveness, merge duration (over 450 s), files after merge above 7 x 1,369 =
   9,583, and catalog statistics rows above 2 x 37 x 48,262 = about 3.6 million. The structured reader also has the
   `telemetry-arrival` workflow, which goes red when it cannot read.
-- A11 Demand. The arrival check walks back in seven-day windows, up to 56 days, until each merged commit's session is found
-  (`scripts/telemetry_verify/session_presence.py:222-242`, `config/telemetry/arrival.yaml`). It runs when main's CI completes
-  and every 12 hours. The daily monitor covers trees of the last 28 days that went quiet that day, re-derives the answers of
-  ten of the 18 verbs and compares them (`scripts/telemetry_verify/monitor.py:1-14, 33-52`; at most 3,000 calls a run). The
-  rollups over a window and the persona listing are not among the ten. The persona comparison reads one tree per root session
-  and then up to four transcript rows per persona run, one call each (`scripts/persona_contracts/findings_read.py:34, 75-87,
-  134-145`). Who waits: a pull request has two required checks, `pr-validate` and `terraform-validate`
-  (`terraform/github/repo.tf:102-110`), and no telemetry job is one of them. The arrival check starts after main's CI, golden
-  replay after a deploy, and the others on a schedule; no merge or deploy waits for any of them. Agents wait for the reads
-  they make themselves (E5, second group, 7,964 s in the week; it also holds unattended persona comparisons, whose share was
-  not measured). Writes hold nobody up: passes are detached, and the last one runs in the session-end hook once the agent has
-  finished, within 50 s (`.claude/hooks/session_end_log_turn.py:1-10`). With under 20 s left before sending it hands over to
-  a detached pass. When it runs out of time while sending, or the writer keeps failing, it ends `stopped`
-  (`scripts/telemetry_capture/runner.py:187-216, 341`), prints nothing, and nothing tries again (hook, line 79); what earlier
-  passes sent is kept.
+- A11 Demand. The arrival check walks back in seven-day windows, up to 56 days, until each merged commit's session is
+  found (`scripts/telemetry_verify/session_presence.py:222-242`, `config/telemetry/arrival.yaml`). It runs when main's CI
+  completes and every 12 hours. The daily monitor covers trees of the last 28 days that went quiet that day, calls ten of
+  the 18 verbs, re-derives the answers of eight of those and compares them (`scripts/telemetry_verify/monitor.py:1-14,
+  33-52`; at most 3,000 calls a run). The rollups over a window and the persona listing are not among them. The persona
+  comparison reads one tree per root session and then up to four transcript rows per persona run, one call each
+  (`scripts/persona_contracts/findings_read.py:34, 75-87, 134-145`). Who waits: a pull request has two required checks,
+  `pr-validate` and `terraform-validate` (`terraform/github/repo.tf:102-110`), and no telemetry job is one of them. The
+  arrival check starts after main's CI, golden replay after a deploy, and the others on a schedule; no merge or deploy
+  waits for any of them. Agents wait for the reads they make themselves (E5, second group, 7,964 s in the week; it also
+  holds unattended persona comparisons, whose share was not measured). Writes hold nobody up: passes are detached, and the
+  last one runs in the session-end hook once the agent has finished, within 50 s
+  (`.claude/hooks/session_end_log_turn.py:1-10`). With under 20 s left before sending it hands over to a detached pass,
+  which is lost if the container ends first (inferred). When it runs out of time while sending, or the writer keeps
+  failing, it ends `stopped` (`scripts/telemetry_capture/runner.py:187-216, 341`), prints nothing, and nothing tries again
+  (hook, line 79); what earlier passes sent is kept.
 - A12 Version pin: DuckDB 1.5.4, DuckLake format v1.0 (`config/lambda/ducklake/version.yaml`). `ducklake_runtime.py` is in
   eight code packages, deployed as nine functions, the ops reader and ops writer among them (`functions:` in
   `src/lambdas/*/manifest.yaml`).
@@ -1002,8 +1005,9 @@ operator: plain words, no internal codes without a short explanation.
 2. `## The short answer`: at most 120 words. What to do first, what to leave alone, and when a Rust rewrite would be
    justified, for one component and for everything, on cost first, with the monthly saving today beside the cost of making it.
 3. `## Where time and memory go`: one short table, one row per surface S1-S5.
-4. `## Findings`: a table of every finding (id, severity, title), most severe first; then, outside the count, one line for
-   each defect marked `covered`: what fails, its owner, and whether the fix is in the audited tree.
+4. `## Findings`: a table of every finding (id, severity, title), most severe first; then, not counted as findings, one
+   line for each defect marked `covered`: what fails, its owner, and whether the fix is in the audited tree (its
+   `rejected_candidates` row says so in `why_dismissed`).
 5. `## What to improve`: at most 12 inventory rows with `recommended: yes`, ordered by objective O1 to O5: change, saving,
    effort, monthly cost, risk, owner.
 6. `## Keep, upgrade or replace`: a table of the eight parts with verdict, what it costs to run now, the most replacing it
