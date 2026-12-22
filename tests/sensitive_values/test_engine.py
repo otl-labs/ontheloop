@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 
 import pytest
@@ -171,20 +172,38 @@ def test_a_second_mask_counts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     atoms = [case.planted_value for case in positives] + [case.text for case in positives]
     # nested so that one row's replacement exposes a match of an earlier row
     pinned = "https" + "://u:password='password=" + "hunter2xyz" + "&user=app'@h"
+    real = engine._replacer
     for profile in PROFILE_NAMES:
         one_pass = _passes(pinned, profile, monkeypatch)
         assert mask(one_pass, profile).counts, profile
+        passes: list[int] = []
         rng = random.Random(6105)
         for text in [pinned] + [_nested(rng, atoms) for _ in range(5000)]:
-            out = mask(text, profile).text
+            passes.clear()
+            with monkeypatch.context() as patch:
+                patch.setattr(engine, "_replacer", lambda row, counts: passes.append(1) or real(row, counts))
+                out = mask(text, profile).text
+            assert len(passes) < engine.MAX_PASSES * len(PROFILES[profile]), (profile, text)
             assert mask(out, profile) == MaskResult(out, {}), (profile, text)
 
 
+class _CountingRegex:
+    def __init__(self, regex: re.Pattern[str]) -> None:
+        self.regex, self.calls = regex, 0
+
+    def sub(self, repl: object, text: str) -> str:
+        self.calls += 1
+        return self.regex.sub(repl, text)  # type: ignore[arg-type]
+
+
 def test_clean_text_takes_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[int] = []
-    real = engine._replacer
-    monkeypatch.setattr(engine, "_replacer", lambda row, counts: calls.append(1) or real(row, counts))
-    for profile in PROFILE_NAMES:
-        calls.clear()
-        assert mask("nothing to hide here", profile).counts == {}
-        assert len(calls) == len(PROFILES[profile]), profile
+    row = DetectorClass("BEARER_TOKEN", "token", "hide-me", "whole", sensitivity="secret")
+    counting = _CountingRegex(row.regex)
+    object.__setattr__(row, "regex", counting)
+    monkeypatch.setitem(CLASSES, "BEARER_TOKEN", row)
+    monkeypatch.setitem(PROFILES, "write_time", ("BEARER_TOKEN",))
+    assert mask("nothing here", "write_time").counts == {}
+    assert counting.calls == 1
+    counting.calls = 0
+    assert mask("please hide-me", "write_time").counts == {"BEARER_TOKEN": 1}
+    assert counting.calls == 2
