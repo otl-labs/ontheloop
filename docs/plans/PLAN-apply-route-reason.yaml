@@ -26,7 +26,8 @@ scope:
       read-modify-written unchanged, and the read-back now also checks that the keys it wrote landed (a concurrent
       drift tick may add drift_flagged_at to the same marker, which is no failure). pending_gated gains route_reason,
       derived from the review-outcome input: revise gives reviewer_revise, anything else guard. It logs the sender truthfully and
-      adds a "Waiting for approval" section to the run page. An unknown marker name fails and writes nothing.
+      adds a "Waiting for approval" section to the run page. An unknown marker name fails and writes nothing. The
+      line "Wrote pending_gated marker (status unchanged): " followed by the json.dumps record keeps its shape.
     new_imports: []
   - file: .github/actions/write-convergence-record/action.yml
     action: Modify
@@ -64,11 +65,14 @@ scope:
     new_imports: []
   - file: tests/test_convergence_route_reason.py
     action: Create
-    purpose: Runs the delegate against a fake aws store, holding rec-5220's and rec-2872's acceptance nodes.
+    purpose: >-
+      Runs action.yml's own first step body (which calls the delegate) under a fake aws store, holding rec-5220's and
+      rec-2872's acceptance nodes; one node asserts each marker branch calls the shared script with its own marker name
+      and keeps no inline store access. The acceptance node also pins the log line step 5 greps.
     new_imports: [scripts.ci.convergence_classify]
   - file: tests/test_convergence_classify.py
     action: Modify
-    purpose: Node for the route_reason line --drift-guard emits.
+    purpose: Node for the route_reason line --drift-guard emits, only when the record holds a pending_gated marker, so the two existing exact-output nodes (no marker) hold unedited.
     new_imports: []
   - file: tests/test_apply_wake.py
     action: Modify
@@ -106,6 +110,7 @@ verification_plan:
       bin/venv-python -m pytest
       tests/test_convergence_route_reason.py::test_any_other_route_records_guard
       tests/test_convergence_route_reason.py::test_infra_error_marker_keeps_status_and_other_fields
+      tests/test_convergence_route_reason.py::test_both_marker_branches_of_the_action_call_the_shared_script
       tests/test_convergence_route_reason.py::test_an_unknown_marker_writes_nothing
       tests/test_convergence_route_reason.py::test_a_marker_that_did_not_land_fails_the_step
       tests/test_convergence_route_reason.py::test_a_drift_tick_between_write_and_read_back_is_not_a_failure
@@ -121,7 +126,10 @@ verification_plan:
     fix_if: a node fails; fix the code, never the test
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: step 1 graduates the behaviour; these nodes run in every tier that selects their files
+    graduation_waiver_reason: >-
+      apply-route-reason-recorded graduates the REVISE recording only; the other nodes are ordinary full-tier
+      regression tests of the classifier read, the wake wording, the env wiring, the contract values and the
+      delegate's other branches
   - step: 3
     phase: pre-deploy
     action: The contract carries exactly the approved words.
@@ -129,7 +137,10 @@ verification_plan:
     expected: exit 0
     fix_if: the contract text differs; restore the approved words, never edit the sidecar without a new approval run
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: >-
+      validate_merge_step's approved-text leg is the standing guard; this step proves the landed words once against a
+      moving origin/main
   - step: 4
     phase: pre-deploy
     action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
@@ -159,10 +170,10 @@ test_obligations:
     test_selector: tests/test_convergence_route_reason.py::test_revise_route_records_reviewer_revise
     red_green_expectation: red before (no delegate), green after
   - source: .github/actions/write-convergence-record/action.yml
-    behavior: the infra_error branch still merges its marker through the shared delegate
+    behavior: each marker branch calls the shared delegate with its own marker name, and neither writes inline
     verification_step: 2
-    test_selector: tests/test_convergence_route_reason.py::test_infra_error_marker_keeps_status_and_other_fields
-    red_green_expectation: red before (no delegate), green after
+    test_selector: tests/test_convergence_route_reason.py::test_both_marker_branches_of_the_action_call_the_shared_script
+    red_green_expectation: red before (both branches inline), green after
   - source: scripts/ci/convergence_classify.py
     behavior: --drift-guard emits the recorded route_reason, guard for an old marker, nothing without one
     verification_step: 2
@@ -217,12 +228,26 @@ context:
     gated-apply-drift-guard-predicate, gated-apply-wake-names-refusal, pending-codification-bounded-and-stamped,
     pending-codification-preserves-prior-status, routed-pending-tick-flags-pending-gated,
     stale-gated-red-names-pending-change, write-convergence-record-pending-gated-marker.
-  - "terraform-apply-sandbox.yml is NEAR_CAP (406 of 409): re-measure at build; if main has used the lines, drop a line of the wake step rather than raise the budget."
+  - "terraform-apply-sandbox.yml is NEAR_CAP (406 of 409): re-measure at build; if main has used the 3 lines, stop and return it to this planner, never raise the budget."
 gate_rounds:
   - {gate: wording-check, round: 1, verdict: FAIL, digest: 6e58292910555f8a9662f1d94ffece134f2fe4c0fbc47171e94f3a94e8ff066a, base: ec67fde921b0d9eeaafe48f472cd9976784c9771, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: 6e58292910555f8a9662f1d94ffece134f2fe4c0fbc47171e94f3a94e8ff066a, base: ec67fde921b0d9eeaafe48f472cd9976784c9771, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6d8f076f4f2bd9ba5ac63bfb5c4a68cb4465f3de277c377abfc040e89af8c9fc"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:91868c3339d5e51702150625fcf79b2543a4dc19c3ee08d1c1d5b4351e231001"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157989159553
+    findings:
+      - {id: "12o:verification_plan[3].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[3].graduation", subject: "step 3 is waive with its standing guard named", disposition: fixed}
+      - {id: "12c-1:test_obligations[1]", severity: blocking, origin: judgement, anchor: "test_obligations[1]", subject: "new node asserts both action.yml branches call the shared script; the scope row now says the tests run action.yml's own body", disposition: fixed}
+      - {id: "5d:verification_plan[5].command", severity: nit, origin: judgement, anchor: "verification_plan[5].command", subject: "the log line's shape is pinned in the delegate's scope row and the acceptance node", disposition: fixed}
+      - {id: "5d:tests/test_convergence_classify.py", severity: nit, origin: mechanical, anchor: "scope[tests/test_convergence_classify.py]", subject: "both existing exact-output nodes pass unedited on the prototype: they hold no marker, so no second line is emitted; the scope row says so", disposition: fixed}
+      - {id: "12o:verification_plan[2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[2].graduation_waiver_reason", subject: "reason restated per node group", disposition: fixed}
+      - {id: "12n:context[22]", severity: nit, origin: judgement, anchor: "context[22]", subject: "the relief is stop and return, not a line to drop", disposition: fixed}
+      - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context", subject: "context only; the build re-checks shared files", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
