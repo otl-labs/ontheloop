@@ -12,7 +12,7 @@ verification_tier: V2
 plan_path: docs/plans/PLAN-telemetry-send-stalled-runs.yaml
 phase: >-
   T4.32 (persona foundation): rec-6469, the second half of the split Benjamin asked for on 2026-12-22; rec-6226
-  (PLAN-telemetry-send-hidden-runs) is the first. It closes no T4.32 criterion.
+  (PLAN-telemetry-send-hidden-runs, build merged 06077365) is the first. It closes no T4.32 criterion.
 closes_criteria: []
 cites: [dec:128, dec:235, dec:250, dec:290, dec:298, dec:299]
 amends: []
@@ -21,20 +21,22 @@ scope:
   - file: scripts/personas/telemetry_send.py
     action: Modify
     purpose: >-
-      New constant SETTLE = 6 h. Sweep.one (as rec-6226 leaves it: a not-completed row is skipped right after handled())
-      now skips an unfinished row there only while now - created_at <= SETTLE. Past SETTLE it takes the normal path
-      (baseline, cap, admit), and after admit and before the artifacts read it needs uploads_finished: one jobs GET whose
-      listing holds every ARTIFACTS job (run and run-fallback) with status completed. An absent job is unfinished, because
-      GitHub lists a job only once the jobs it needs have finished. Not finished means the same skip: no line, no counter,
-      no cursor write. Finished means the run is handled exactly like a completed one and recorded, so a later completion
-      at the same attempt reads handled. Both skips add the run id to a new Sweep.skipped set and run_sweep gives
-      unlisted() every listed id minus that set, replacing rec-6226's completed-only filter: a skipped run with an open
-      streak still reds as stage=unlisted, and a stalled run whose read just failed once is not redded in the same sweep.
-      One jobs() helper serves uploads_finished and lost(). LISTING_HOURS, the caps, the reds and every token are unchanged.
+      New constant SETTLE = 6 h. Sweep.one (today a not-completed row is skipped right after handled()) now skips an
+      unfinished row there only while now - created_at <= SETTLE, or when it is one the baseline branch would take
+      (created before baseline_at and over BASELINE_AGE old), so an unfinished run is never baselined (rec-6488). Any
+      other row past SETTLE takes the normal path (cap, admit), and after admit and before the artifacts read it needs
+      uploads_finished: one jobs GET whose listing holds every ARTIFACTS job (run and run-fallback) with status completed.
+      An absent job is unfinished, because GitHub lists a job only once the jobs it needs have finished. Not finished
+      means the same skip: no line, no counter, no cursor write. Finished means the run is handled exactly like a
+      completed one and recorded, so a later completion at the same attempt reads handled. Every skip adds the run id to a
+      new Sweep.skipped set and run_sweep gives unlisted() every listed id minus that set, replacing rec-6226's
+      completed-only filter: a skipped run with an open streak still reds as stage=unlisted, and a stalled run whose read
+      just failed once is not redded in the same sweep. One jobs() helper serves uploads_finished and lost().
+      LISTING_HOURS, the caps, the reds and every token are unchanged.
   - file: tests/personas/test_telemetry_send_unfinished.py
     action: Modify
     purpose: >-
-      Created by rec-6226's build; its nodes keep every assertion. New nodes:
+      rec-6226's nodes keep every assertion. New nodes:
       test_a_stalled_run_is_sent_once_its_upload_jobs_finish (rec-6469 acceptance): status waiting, created 7 h ago, run
       and run-fallback completed, post waiting, a valid rows artifact: sent and recorded, and once completed a second sweep
       reads it handled. test_a_stalled_run_with_an_unfinished_upload_job_is_not_recorded, four cases (run in_progress with
@@ -42,15 +44,19 @@ scope:
       the cursor, and sent on the next sweep once both jobs finish.
       test_an_unfinished_run_is_read_only_past_settle, two cases: at exactly 6 h no GET, just past it sent.
       test_a_stalled_runs_first_transient_fault_does_not_red: a 500 on the jobs read prints transient, no
-      stage=unlisted, exit 0, and the next sweep sends it.
-bundled_recommendations: [rec-6469]
+      stage=unlisted, exit 0, and the next sweep sends it. test_an_old_unfinished_run_is_not_baselined (rec-6488
+      acceptance): waiting, created 30 h ago, no cursor: no line, no GET, not in the cursor; once completed, baselined.
+bundled_recommendations: [rec-6469, rec-6488]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - >-
     bin/venv-python -m pytest
     tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_run_is_sent_once_its_upload_jobs_finish -q passes, and
-    fails against rec-6226's telemetry_send.py.
+    fails against main's telemetry_send.py.
+  - >-
+    bin/venv-python -m pytest tests/personas/test_telemetry_send_unfinished.py::test_an_old_unfinished_run_is_not_baselined
+    -q passes, and fails when an unfinished run reaches the baseline branch.
   - The other new nodes pass and each fails without the behaviour test_obligations names for it.
   - The telemetry send, streak, unfinished, listing, send reconcile and transcript ingest suites pass with no assertion loosened.
   - >-
@@ -60,17 +66,18 @@ acceptance_criteria:
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The four new nodes (eight cases) pass.
+    action: The five new nodes (nine cases) pass.
     command: >-
       bin/venv-python -m pytest
       tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_run_is_sent_once_its_upload_jobs_finish
       tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_run_with_an_unfinished_upload_job_is_not_recorded
       tests/personas/test_telemetry_send_unfinished.py::test_an_unfinished_run_is_read_only_past_settle
-      tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_runs_first_transient_fault_does_not_red -q
-    expected: exit 0, eight cases pass
+      tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_runs_first_transient_fault_does_not_red
+      tests/personas/test_telemetry_send_unfinished.py::test_an_old_unfinished_run_is_not_baselined -q
+    expected: exit 0, nine cases pass
     fix_if: a node fails or is missing; fix the source or create the node, never the assertion
     hermetic: true
-    expected_literals: ["8 passed"]
+    expected_literals: ["9 passed"]
     graduation: graduate
     graduation_check_id: telemetry-send-stalled-runs-units
   - step: 2
@@ -90,7 +97,7 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Live dry read of the one real stalled run (its run record, jobs and artifact listing; nothing is sent, no log or
-      verdict is read). On rec-6226's code the same command prints no end line and exits 1.
+      verdict is read). On main's code the same command prints no end line and exits 1.
     command: >-
       GH_TOKEN=$(gh auth token) bin/venv-python -c "import os; from datetime import datetime, timezone; from pathlib import
       Path; from scripts.personas import telemetry_send as ts; from scripts.telemetry_capture.transport import Budget; repo
@@ -137,7 +144,8 @@ verification_plan:
     fix_if: >-
       No token or no T0 is BLOCKED, recorded, never a pass; unaccounted names a run this change made the sweep miss, fix
       forward; an unfinished run with no end token whose jobs listing shows run and run-fallback completed is a miss, fix
-      forward, and one with an uploading job still open is ledger row 4, recorded with its account_late line; a named-loss
+      forward, and one with an uploading job still open is the loss rec-6569 owns, recorded there with its run id and
+      account_late line; one over 24 h old and created before the cursor's baseline_at is rec-6124's; any other named-loss
       class is recorded on its accepting rec with the run ids.
     hermetic: false
     after_merge: true
@@ -149,7 +157,7 @@ test_obligations:
     behavior: a run unfinished past 6 h whose uploading jobs have finished is sent and recorded like a completed one
     verification_step: 1
     test_selector: tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_run_is_sent_once_its_upload_jobs_finish
-    red_green_expectation: red before (rec-6226's code skips every unfinished run, so nothing is sent), green after
+    red_green_expectation: red before (main skips every unfinished run, so nothing is sent), green after
   - source: scripts/personas/telemetry_send.py
     behavior: a stalled run with an uploading job unfinished or not yet listed is skipped and never recorded, so its rows are sent later
     verification_step: 1
@@ -164,15 +172,21 @@ test_obligations:
     behavior: one transient read fault on a stalled run opens a streak and does not red in the same sweep
     verification_step: 1
     test_selector: tests/personas/test_telemetry_send_unfinished.py::test_a_stalled_runs_first_transient_fault_does_not_red
-    red_green_expectation: red before (never read, so no transient), green after; the build also shows it red when unlisted() keeps rec-6226's completed-only ids
+    red_green_expectation: red before (never read, so no transient), green after; the build also shows it red when unlisted() keeps main's completed-only ids
+  - source: scripts/personas/telemetry_send.py
+    behavior: an unfinished run older than baseline_at and over 24 h old is skipped, never baselined or recorded, until it completes
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send_unfinished.py::test_an_old_unfinished_run_is_not_baselined
+    red_green_expectation: a guard, green on main too (its skip sits ahead of the baseline branch); the build shows it red with the skip bounded by SETTLE alone, the state this change would otherwise create
 item_outcomes:
   pipeline: true
   outcomes:
     - {outcome: "a completed main persona-verdict run: handled as after PLAN-telemetry-send-hidden-runs, every outcome unchanged", ends: delivered}
     - {outcome: "a run unfinished at most 6 h after creation: a non-final skip; a later sweep takes it once it completes or passes 6 h", ends: delivered}
     - {outcome: "a run unfinished past 6 h whose uploading jobs have both finished: handled like a completed run (its rows sent, or an existing outcome); PLAN-telemetry-send-hidden-runs listed this as a loss accepted by rec-6469", ends: delivered}
-    - {outcome: "a run unfinished past 6 h with an uploading job still open: skipped each sweep and read once both finish; if they never do, anything the primary job uploaded expires unsent and the run reds once as account_late in the same job's transcript sweep 24 h after creation", ends: red}
-    - {outcome: "after a lost cursor, a stalled run created before the new baseline and over 24 h old: baselined and recorded unread like a completed one, even with an uploading job open", ends: named_loss, accepted_by: rec-6124}
+    - {outcome: "a run unfinished past 6 h with an uploading job still open: a non-final skip; a later sweep reads it once both have finished", ends: delivered}
+    - {outcome: "ACCEPTED GAP (Benjamin, 2026-12-22): the run job uploaded, then run-fallback never finishes: skipped every sweep, so the primary's rows expire unsent; the transcript sweep still reds the run once as account_late 24 h after creation", ends: named_loss, accepted_by: rec-6569}
+    - {outcome: "after a lost cursor, a stalled run created before the new baseline and over 24 h old: skipped while unfinished, then baselined and recorded unread like any completed one", ends: named_loss, accepted_by: rec-6124}
   drain:
     arrival_per_day: "445 persona-verdict runs on the worst measured day; stalled runs: 1 seen since 2026-12-10"
     capacity_per_pass: "GET_CAP 200 GETs a sweep at 2 to 3 GETs a run, about 66 to 100 runs; a stalled run costs 1 GET a sweep while an upload job is open and 1 more than a completed run when read"
@@ -193,16 +207,19 @@ constraints:
   - Never weaken an existing assertion to land the change (Decision 235); no outcome moves from red to not red (Decision 299).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "rec-6469 (Medium, ours). BUILD ORDER: after rec-6226's build is on main; this plan edits the code and the test file that build creates. rec-6226 may stay open until its proof PR; its merged code is what this build needs."
+  - "rec-6469 (Medium, ours). BUILD ORDER: rec-6226's build, which this one needs, is on main (06077365, 2026-12-22); rec-6226 itself stays open until its proof PR and does not hold this build."
+  - "APPROVED: Benjamin, 2026-12-22: 'write the plan', with the backup-job gap logged as a rec (rec-6569, 'it's low priority though') and listed as an accepted gap."
+  - "rec-6488 (code review of rec-6226's build) is bundled: it pins the line this plan rewrites, and bounding the skip by age alone would have broken what it pins. It costs one condition and one test."
   - "Approach chosen by Benjamin on 2026-12-22 (Read stalled runs after 6 h; a blind consult's option), split from rec-6226 at their word. The upload-jobs check answers the consult's risks: an outcome recorded too early, a pending fallback job, and a re-run, which keeps the old created_at."
   - "Why 6 h: the workflow's job time limits add up to about 3 h (185 min), and the slowest of the last 600 runs took 0.82 h from creation to finish (Actions API, 2026-12-22). A read at 6 h leaves about 18 h before the artifact expires, over the 16 h worst GitHub-cron gap (Decision 250's 2026-11-12 Update)."
   - "Live facts (Actions API, 2026-12-22): 48584788679 is the one stalled run, waiting on post since 2026-12-10 with run and run-fallback skipped, so nothing was lost; an in_progress run lists run but no run-fallback, which is why an absent job counts as unfinished; a re-run's jobs listing holds only the new attempt's jobs (51023226832)."
-  - "Known residual, ends red: if run uploaded and run-fallback then hangs, the primary's rows wait with it and expire. It needs a primary outage and a stall in the same run; the run still reds as account_late at 24 h."
-  - "Accepted: after a lost cursor a stalled run older than 24 h is baselined like a completed one (rec-6124, ledger row 5). A stalled run whose jobs read fails once and next shows an open upload job reds as unlisted: a loud answer for a run that is stuck anyway."
-  - "Prototype on rec-6226's PROTOTYPE.diff (2026-12-22): 10 unfinished-run cases pass, the 164 cases of the other sweep suites pass, ruff is clean, step 3 passes live and every mutant test_obligations names is red. /mnt/project-files/telemetry-send-stalled-runs/PROTOTYPE.diff; the build may start from it and owns every line."
-  - "Size: telemetry_send.py measures 479 SLOC after rec-6226's prototype and 491 of 500 after this one. Unbuilt PLAN-persona-telemetry-aged-out (rec-5984) and PLAN-litellm-tool-call-observations (rec-6102) also edit it, both still waiting on other work (rec-5984 on rec-5972), and rec-5984's plan names its own decomposition past 500. Relief here is execution step 1, never a budget raise (Decision 128)."
-  - "red_overlap at plan time (2026-12-22 14:2xZ): blocked only by slo_breached on rec-6423, rec-6424, rec-6465 and rec-6466, none sharing a file. Deferral: this plan neither touches nor repairs those reds; Benjamin allowed our builds that share no file with them to proceed (2026-12-22 09:10Z); the build re-runs red_overlap and waits only on a shared-file red."
-  - "Decision-scout r1 FLAGS_FOUND (fp v1:f9019c5c): CITE 128, 235, 250, 290, 298, 299; NOTE 298 cl.2 and cl.5 (stalled runs outside step 5's count, the baselined case missing from the ledger): both fixed, step 5 gains the unfinished-run read and the ledger row 5. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "ACCEPTED GAP, owned by rec-6569 (Low): if run uploaded and run-fallback then never finishes, the primary's rows wait with it and expire. It needs a primary outage and a job that never finishes in the same run (a started run-fallback is killed at 75 min); none has been seen, and the run still reds as account_late at 24 h."
+  - "Accepted: after a lost cursor a stalled run older than 24 h is baselined once it completes, like any other (rec-6124). A stalled run whose jobs read fails once and next shows an open upload job reds as unlisted: a loud answer for a run that is stuck anyway."
+  - "Prototype on main c648f2f2 (rec-6226's build merged): 12 unfinished-run cases pass with the other send, streak, listing and reconcile suites (98) and the transcript ingest suites (78), ruff is clean, step 3 passes live and every mutant test_obligations names is red. /mnt/project-files/telemetry-send-stalled-runs/PROTOTYPE-on-main.diff; the build may start from it and owns every line."
+  - "Size: telemetry_send.py measures 479 SLOC on main and 491 of 500 with this change. Unbuilt PLAN-persona-telemetry-aged-out (rec-5984) and PLAN-litellm-tool-call-observations (rec-6102) also edit it, both still waiting on other work (rec-5984 on rec-5972), and rec-5984's plan names its own decomposition past 500. Relief here is execution step 1, never a budget raise (Decision 128)."
+  - "red_overlap (2026-12-22 21:4xZ): blocked by rec-6543 (affected tests shared, no scope file) and rec-6518 disjoint. Deferral: both are faults of the telemetry READER Lambda (src/lambdas/ducklake_telemetry_reader, its deploy gate) with their own plans in this workspace; this plan edits only the sweep that sends rows and its test file, and neither causes nor repairs them. The build re-runs red_overlap and waits only on a red whose fix edits a scope file."
+  - "Graduated shard kept, not edited: telemetry-send-hidden-runs-units names two nodes of test_telemetry_send_unfinished.py; both keep every assertion and pass on the prototype."
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:f9019c5c): CITE 128, 235, 250, 290, 298, 299; NOTE 298 cl.2 and cl.5 (stalled runs outside step 5's count, the baselined case missing from the ledger): both fixed, step 5 gains the unfinished-run read and the ledger a row for it. Decisions triaged: 258 of 258. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
   - "closes_criteria empty: no T4.32 criterion turns on this sweep change."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f9019c5c463c9a5f21afdffc471460a6e7b5e9771197b76017fe3c6a7b7b0909"}
@@ -214,13 +231,13 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - >-
-    Check main: rec-6226's build is merged (tests/personas/test_telemetry_send_unfinished.py exists). Measure
+    Measure
     telemetry_send.py with this change on main: over 500 SLOC (validate_sloc_limits), stop and send the coordinator a
     plan-defect report naming the count; never raise the budget.
-  - telemetry_send.py -- SETTLE, the age-bounded skip, jobs() and uploads_finished(), Sweep.skipped feeding unlisted().
-  - tests -- the four new nodes; show each red limb test_obligations names first.
+  - telemetry_send.py -- SETTLE, the age-bounded skip that also covers the baseline branch, jobs() and uploads_finished(), Sweep.skipped feeding unlisted().
+  - tests -- the five new nodes; show each red limb test_obligations names first.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
 rollback: >-
-  Revert the PR: unfinished runs are skipped until they complete again and a stalled run's rows expire unsent; nothing
+  Revert the PR: unfinished runs are again skipped until they complete and a stalled run's rows expire unsent; nothing
   stored changes shape.
