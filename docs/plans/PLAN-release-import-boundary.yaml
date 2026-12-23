@@ -5,7 +5,8 @@ handoff_policy:
 slug: release-import-boundary
 intent: >-
   A change that makes shipped code import repository-only code fails, so the release classification is enforced, the
-  shipping set can only move toward one that installs on its own (NS.1), and the imports already there can only shrink.
+  shipping set can only move toward one that installs on its own (NS.1), and the imports already there can never grow
+  (removing them is rec-6718).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-release-import-boundary.yaml
@@ -23,28 +24,33 @@ scope:
       The registered check validate_release_import_boundary (repository_only), a --list CLI, and nothing else. An edge is one
       import from a module whose release_table row names a shipping bucket (a bucket row other than repository_only, any
       candidate row, or a split row with a shipping part) to a module whose own row is the repository_only bucket. Importers are the
-      modules of the .importlinter root_packages, read through grimp in a subprocess on one tree, plus every .py under
-      .claude/hooks/ through an AST walk (absolute imports, function-local ones included). Type-checking imports count.
-      The same read runs on the working tree and on the diff base (_common.status_diff_base; root packages, hooks,
+      modules of the .importlinter root_packages, read through grimp in a subprocess on one tree, plus every other Python
+      file whose row ships and that the graph does not hold, wherever it lies (.claude/hooks/, packages/ontheloop-py/src/,
+      a directory without __init__.py), through an AST walk (absolute imports, function-local ones included). So no shipped
+      file is passed over because it lies outside the roots. Type-checking imports count.
+      The same read runs on the working tree and on the diff base (_common.status_diff_base; every Python file,
       .importlinter and the table exported with git archive into a temporary directory), each under its own table. A head
       edge the base lacks fails, naming importer, target and the remedy, unless one base edge that this change removes pays
       for it: each end is the same module, a git-detected move of it (_moves of validate_vendor_sdk_boundary), or a module
       inside the package that a base module became. One base edge pays for one head edge. No list of known edges is
-      committed. A base that does not resolve, a table or linter file that does not load, a root package not at the top of the
+      committed. A base that does not resolve (None, or the RuntimeError status_diff_base raises, caught and reported), a table or linter file that does not load, a root package not at the top of the
       tree, or a graph that cannot be built is a failure naming the side, never a skip. The check prints the head and base
       counts and declares registry.examined on the modules read. An edge to a split or candidate module is not judged.
-      The module docstring names each case the check does not see with the rec that owns it (rec-6720, rec-6718, rec-5820,
-      rec-5815). The function rebinds its root parameter and passes it on as root=root (validate_root_scoped_diff_base).
+      The module docstring names each case the check does not see with the rec that owns it: a module loaded by a string,
+      from a manifest or by importlib.import_module (rec-6720); a split or candidate target (rec-5820, rec-5815); the
+      edges already there (rec-6718). The function rebinds its root parameter and passes it on as root=root (validate_root_scoped_diff_base).
     new_imports: [scripts.checks.contracts.release_table, scripts.checks.deps.validate_vendor_sdk_boundary]
   - file: tests/checks/contracts/test_release_import_boundary.py
     action: Create
     purpose: >-
-      Real git repositories under tmp_path and the real grimp subprocess, no mocks. The acceptance node; split rows and
-      hooks as importers; an edge at the base passes and cannot return once gone; removing one edge never buys an unrelated
+      Real git repositories under tmp_path and the real grimp subprocess, no mocks. The repo fixture sets
+      refs/remotes/origin/main itself and clears GITHUB_EVENT_NAME, GITHUB_EVENT_BEFORE, FULL_TIER_PREV and
+      FULL_TIER_LAST_GREEN. The acceptance node; importers with a split row, in hooks, in packages/ and in a directory
+      without __init__.py; an edge at the base passes and cannot return once gone; removing one edge never buys an unrelated
       one; reclassified rows (repository_only to shipping with its own repository_only import fails until closed, candidate
       to shipping passes, shipping to repository_only fails for each remaining shipped importer); moved importer and target;
       a copy that keeps the old importer fails; a module split into a package keeps one edge, not two; each unreadable
-      side fails; the live tree reads, a real hook edge is seen and the check's own row is repository_only; the manifest Entry
+      side fails; every shipped Python file of the live tree is among the modules read, a real hook edge is seen and the check's own row is repository_only; the manifest Entry
       is ungated in both tiers.
   - file: scripts/checks/contracts/_manifest.py
     action: Modify
@@ -55,8 +61,12 @@ scope:
   - file: docs/contracts/release-classification.yaml
     action: Modify
     purpose: >-
-      One files row, scripts/checks/contracts/release_import_boundary.py, repository_only with basis upstream_release_qa and a
-      why, in the form PLAN-reason-on-row (rec-6460) lands, and one amendment_log row. No pin, split or candidate change.
+      One files row in the form rec-6460 lands, `scripts/checks/contracts/release_import_boundary.py: {repository_only:
+      upstream_release_qa, why: "..."}`, which release_table then resolves to the repository_only bucket (VP step 2), and
+      one terse amendment_log row. About 310 bytes and two lines; rec-6460's acceptance leaves at least 2,048 bytes and
+      about 100 lines. Relief step, run only if a fresh measurement says the two rows do not fit, in Decision 275 cl.3's
+      order - compact amendment_log rows (scripts.checks.contracts.amendment_compact); then cut this file's
+      amendment_log summaries to the plan or rec they cite. No pin, split or candidate change.
   - file: docs/contracts/full-tier-range.yaml
     action: Modify
     purpose: >-
@@ -81,6 +91,7 @@ acceptance_criteria:
   - The check passes on the unchanged tree with no committed list of the imports already there, and prints how many remain.
   - No reclassification, move, copy or package split raises the number of edges.
   - A missing or unreadable diff base fails the check.
+  - Every Python file whose row ships is among the modules read, inside the linter roots or not.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -88,12 +99,13 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest
       tests/checks/contracts/test_release_import_boundary.py::test_planted_core_import_of_repository_only_module_fails
+      tests/checks/contracts/test_release_import_boundary.py::test_split_rows_and_shipped_files_outside_the_roots_are_importers
       tests/checks/contracts/test_release_import_boundary.py::test_removing_one_edge_never_buys_another
       tests/checks/contracts/test_release_import_boundary.py::test_reclassified_rows
       tests/checks/contracts/test_release_import_boundary.py::test_copy_that_keeps_the_old_importer_fails
       tests/checks/contracts/test_release_import_boundary.py::test_module_split_into_a_package_keeps_one_edge
       tests/checks/contracts/test_release_import_boundary.py::test_an_unreadable_base_fails -q
-    expected: exit 0, six nodes passed (red before - the test file does not exist)
+    expected: exit 0, every named node passed (red before - the test file does not exist)
     fix_if: a node fails; fix the check, never the assertion (Decision 235)
     hermetic: true
     graduation: graduate
@@ -190,33 +202,47 @@ constraints:
   - ".importlinter is not edited, and no existing contract, check or test is loosened or removed (Decision 235). test_check_domain_triage.py keeps its pinned-edge node; removing it is rec-6721 and needs the operator."
   - "No committed list, count or snapshot of the remaining imports, in the table or anywhere else."
   - "The check runs the head's own code over the base tree, never code from the base."
-  - "Before writing any row, measure release-classification.yaml: the row and its log row need about 450 bytes and two lines under the 49,152-byte and 500-line caps (Decision 275 cl.1). If they do not fit after rec-6460, stop and report a plan defect; never raise the budget."
+  - "Never write the table row before rec-6460's build is on main: until then release_table refuses a reason on a row and the file has 3 bytes of room (49,149 of 49,152 at 3a9b6340; wc -c docs/contracts/release-classification.yaml). Measure again before writing it; if it does not fit, run the scope row's relief step; never raise the budget (Decision 275 cl.1)."
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Prototype of every scope row but the docstring: /mnt/project-files/release-import-rule/PROTOTYPE.diff, on main 5dffd2da. Its 20 tests pass, the check takes about 1 s, and it failed itself until its own row was added. validate --pre on it failed only on the byte cap (rec-6460) and rec-6492's cap test, once the root=root call was fixed. In a real three-commit leg replay the commit that planted an import failed and the one that removed it passed, about 2.5 s a leg. Its table rows use the old reason form. The build owns every line."
+  - "Prototype of every scope row but the docstring: /mnt/project-files/release-import-rule/PROTOTYPE.diff, on main 5dffd2da. Its 29 tests pass, the check takes about 1.4 s, and it failed itself until its own row was added. validate --pre on it failed only on the byte cap (rec-6460) and rec-6492's cap test, once the root=root call was fixed. In a real three-commit leg replay the commit that planted an import failed and the one that removed it passed, about 2.5 s a leg. Its table rows use the old reason form. The build owns every line."
   - "Measured on 5dffd2da: 156 edges, 75 repository_only targets (EDGES-main-5dffd2da.txt beside the prototype); 142 leave single-bucket rows, 14 leave candidate or split rows; hooks have none."
   - "Fork, decided with notice (blind Fable consult, advisor-brief/ beside the prototype): the rec's text asks for an import-linter contract generated from the table and a shrink-only ignore list. The check instead reads the import graph itself (grimp, import-linter's own engine) and takes the known edges from the diff base. Buckets mix inside packages, so a generated contract would list hundreds of modules in .importlinter and need regenerating with each table row; a 156-line list would conflict between parallel pull requests and go stale. Decision 187 cl.1 is the shape followed; Decision 293's committed list is the alternative considered. The rec carries a dated note."
   - "A move that git does not detect fails (the similarity threshold). Route: move in one change, edit in the next."
   - "Reclassifying a module as shipping needs its own repository_only imports closed in the same change; without that, reclassify out, add an import, reclassify back would slip one in over two changes."
-  - "Known gaps, owned: modules named by string in a shipping _manifest.py (rec-6720); the 156 edges themselves (rec-6718); edges to split or candidate modules (rec-5820, rec-5815). Moving an importer to repository_only removes its edges by design; the table's reason rule polices that. When Decision 292 cl.5 moves code to packages/ontheloop-py/src/, the moving plan extends the root lookup; until then the check fails on a root it cannot find."
+  - "Known gaps, owned: modules named by string, in a shipping _manifest.py or an import_module call (rec-6720); the 156 edges themselves (rec-6718); edges to split or candidate modules (rec-5820, rec-5815). Moving an importer to repository_only removes its edges by design; the table's reason rule polices that. When Decision 292 cl.5 moves a linter root to packages/ontheloop-py/src/, the moving plan extends the root lookup; until then the check fails on a root it cannot find, and a shipped file already there is read by the AST walk."
   - "rec-5961's open question on .importlinter (src.persona_hosts importing scripts.paths) does not touch this plan: scripts/paths/ is core_engine and that file is not edited."
   - "red_overlap 2026-12-23: verdict clear, no reds. selection_budget: breadth_waived, 228 test files (test half 191 to 724 s against 724 s); the manifest and the table select them and neither edit can be dropped."
   - "Size at build time: _manifest.py is NEAR_CAP (486 of 500 SLOC; this adds 7). If main leaves under 7, stop and report a plan defect, never raise the budget. Unbuilt plans editing the same files, no shared rows: batched-main-validate-vehicle, ci-rca-taxonomy-split, dual-run-repository-only, folder-agents-md-prep."
   - "Decision-scout round 1: FLAGS_FOUND, no WARN; CITE 187, 292, 293. Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.1 2/5, indirect (a self-contained core comes first). Both NOTEs adopted: Decision 254 (per_commit, not union) and Decision 275 (the byte stop condition)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ae2f01ca35d7d6c82feb5ae9ef7da4e0837b71c7bd1f7a160d10f385a2ca1ed2"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158630287347
+    findings:
+      - {id: "12n:scope[docs/contracts/release-classification.yaml].purpose", severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/release-classification.yaml].purpose", subject: "relief step in Decision 275 cl.3 order added to the scope row; the stop-only condition is gone", disposition: fixed}
+      - {id: "5d:constraints[5]", severity: blocking, origin: mechanical, anchor: "constraints[5]", subject: "row form, the 2,048 bytes rec-6460 guarantees and the re-measured 310 bytes stated; rec-6460 on main is the precondition of writing the row", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/contracts/release_import_boundary.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/contracts/release_import_boundary.py].purpose", subject: "every shipped Python file the graph does not hold is read by the AST walk; a node plants imports in packages/ and in a directory without __init__.py, another holds the live tree to it; prototyped", disposition: fixed}
+      - {id: "5d:pre_implementation_checklist[5]", severity: nit, origin: mechanical, anchor: "pre_implementation_checklist[5]", subject: "the node is the one PR 3372 adds, so its absence on main is the signal; now said", disposition: fixed}
+      - {id: "5d:scope[tests/checks/contracts/test_release_import_boundary.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/contracts/test_release_import_boundary.py].purpose", subject: "fixture clears the four variables and sets origin/main; the RuntimeError is caught and reported", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/contracts/release_import_boundary.py].purpose/indirect-imports", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/release_import_boundary.py].purpose", subject: "importlib.import_module strings named with rec-6720, whose text now covers them", disposition: fixed}
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "can never grow, removal is rec-6718", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
-  - rec-6460's and rec-6492's builds are on main (release_table reads a reason on its row; TestAffectedSetSurvival::test_survives_one_more_distance_two_test exists)
+  - rec-6460's and rec-6492's builds are on main (release_table reads a reason on its row; TestAffectedSetSurvival::test_survives_one_more_distance_two_test, which PR #3372 adds, exists; test_driver_tests_survive_the_cap was there before it and proves nothing)
   - red_overlap re-run on this plan, its verdict recorded
 execution_steps:
   - "Write tests/checks/contracts/test_release_import_boundary.py; step 1 is red because the module does not exist."
   - "Write release_import_boundary.py. Pre: the table row is absent, so the check on this tree names its own two imports. Post: step 1 is green."
-  - "Add the table row in the row form release-classification.yaml then uses, the manifest Entry, the per_commit row and its basis, the taxonomy row, the two amendment_log rows and the docstring sentence. Post: steps 2 and 3 pass."
+  - "Pre: rec-6460 is on main and release-classification.yaml has room, measured now (else the relief step). Add the table row in the on-row reason form, the manifest Entry, the per_commit row and its basis, the taxonomy row, the two amendment_log rows and the docstring sentence. Post: steps 2 and 3 pass."
   - Execute the rest of the Verification Plan step by step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - "Open the build PR with Resolves: rec-5814 in the squash-merge body; merge on green through scripts.session.merge_pr."
   - "Report: what was implemented, verification results"
