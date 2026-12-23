@@ -436,6 +436,20 @@ class TestSurvey:
     def test_an_argument_it_does_not_know_is_refused(self, argv: list[str], tmp_path: Path) -> None:
         assert mod.main(argv, _tree(tmp_path / "t")) == 2
 
+    @pytest.mark.parametrize("returncode", [0, 1])
+    def test_locked_schema_installs_offline_and_exits_with_a_failed_command_output(
+        self, returncode: int, tmp_path: Path
+    ) -> None:
+        result = type("Result", (), {"returncode": returncode, "stdout": "{}", "stderr": " boom"})
+        with patch.object(mod._common, "run", return_value=result) as run:
+            if returncode:
+                with pytest.raises(SystemExit, match="(?s)terraform init failed for integrations/github 1.2.3:.*boom"):
+                    mod.locked_schema(tmp_path, "1.2.3")
+            else:
+                assert mod.locked_schema(tmp_path, "1.2.3") == "{}"
+        init = run.call_args_list[0].args[0]
+        assert init[-1] == f"-plugin-dir={tmp_path / mod.TF_DIR / '.terraform' / 'providers'}"
+
     def test_survey_clean_exit(self, tmp_path: Path) -> None:
         schema = {
             "provider_schemas": {
