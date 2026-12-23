@@ -8,6 +8,7 @@ PASS. Tree leg (both contexts): the done invariant over declared proof-gated pla
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -17,9 +18,10 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.verification import post_merge_proof as pmp
-from scripts.checks.verification import proof_file
+from scripts.checks.verification import proof_evidence, proof_file
 from scripts.checks.verification.validate_merge_step import _committed_trailer_union
 from scripts.paths.roles import role_table
+from scripts.roadmap import approved_text_provenance as prov
 
 _UNSET: Any = object()
 _CONTRACT_NAME = "post-merge-proof.yaml"
@@ -73,7 +75,38 @@ def _declared(plan: dict[str, Any] | None) -> bool:
     return bool(plan and plan.get("implementation_declared"))
 
 
-def _file_leg(slug: str, root: Path, base: str, in_push: bool, shapes: list[re.Pattern[str]]) -> list[str]:
+class _Evidence:
+    """The read-back context built once per check run: mode, one shared deadline, named shapes and the getter."""
+
+    def __init__(self, mode: str, shapes: proof_evidence.Shapes) -> None:
+        self.mode, self.shapes = mode, shapes
+        self.get = proof_evidence.default_get(prov.Deadline(proof_evidence.DEADLINE_SECONDS))
+
+
+def _evidence_lines(
+    slug: str, root: Path, proof: dict[str, Any], base_proof: dict[str, Any] | None, ev: _Evidence
+) -> list[str]:
+    if ev.mode == prov.SKIP:
+        print(f"proof evidence: skip {slug} (push context reads nothing)")
+        return []
+    merge_time = proof_evidence.merge_committed_at(root, str(proof.get("implementation_merge")))
+    if merge_time is None:
+        return [f"evidence refused: implementation_merge {proof.get('implementation_merge')!r} has no commit time"]
+    old = [r for r in (base_proof or {}).get("rows") or [] if isinstance(r, dict) and r.get("result") == "PASS"]
+    lines: list[str] = []
+    for row in proof.get("rows") or []:
+        if isinstance(row, dict) and row.get("result") == "PASS" and row not in old:
+            lines += proof_evidence.refusals(row, merge_time, ev.get, ev.shapes, slug=slug, mode=ev.mode)
+    if ev.mode == prov.ENFORCE:
+        return lines
+    for line in lines:
+        print(f"  WARN: {proof_file.proof_rel(slug)}: {line}")
+    return []
+
+
+def _file_leg(
+    slug: str, root: Path, base: str, in_push: bool, shapes: list[re.Pattern[str]], ev: _Evidence | None = None
+) -> list[str]:
     where = proof_file.proof_rel(slug)
     plan = _plan_disk(root, slug)
     if plan is None:
@@ -93,7 +126,9 @@ def _file_leg(slug: str, root: Path, base: str, in_push: bool, shapes: list[re.P
     if not errors:
         errors = pmp.implementation_merge_errors(plan, proof, root, ref)
         base_proof = None if in_push else proof_file.load_at(root, base, slug)[0]
-        errors += pmp.row_errors(plan, proof, base_proof, root, "HEAD", shapes)
+        errors += pmp.row_errors(plan, proof, base_proof, root, ref, shapes)
+        if ev is not None:
+            errors += _evidence_lines(slug, root, proof, base_proof, ev)
     return [f"{where}: {e}" for e in errors]
 
 
@@ -276,13 +311,17 @@ def validate_post_merge_proof(
         if deleted.startswith(f"{_plans()}PLAN-") and _gated_declared_at(root, diff_base, slug):
             errors.append(f"{deleted}: a declared proof-gated plan is never deleted")
     shapes: list[re.Pattern[str]] = []
+    ev: _Evidence | None = None
     if slugs:
         try:
             shapes = pmp.evidence_shapes(root)
+            ev = _Evidence(
+                prov.mode(in_push, os.environ.get("GITHUB_EVENT_NAME") == "pull_request"), proof_evidence.named_shapes(root)
+            )
         except ValueError as exc:
             errors.append(str(exc))
     for slug in sorted(slugs):
-        errors += _file_leg(slug, root, diff_base, in_push, shapes) if shapes else []
+        errors += _file_leg(slug, root, diff_base, in_push, shapes, ev) if shapes else []
     if not in_push and proofs:
         if len(slugs & {s for s in map(proof_file.slug_of, proofs) if s}) > 1:
             errors.append("a proof PR carries one plan's proof file")

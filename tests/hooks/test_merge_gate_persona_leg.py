@@ -65,7 +65,7 @@ class _Case:
         return number, sha
 
     def checks(self, sha: str, persona_runs: list[dict] | None) -> None:
-        self.f.set_checks(sha, [*self.f.green_runs(), *(persona_runs or [])])
+        self.f.set_checks(sha, [*self.f.green_runs(fx.VERDICT_APP_ID), *(persona_runs or [])])
 
     def switch_pr(self, persona: str, value: str, persona_runs: list[dict] | None = None) -> tuple[int, str]:
         number = next(self.counter)  # type: ignore[call-overload]
@@ -126,6 +126,15 @@ def test_plan_critic_needs_its_check_on_a_plans_only_pr_and_a_code_pr_is_unaffec
     assert case.go(n, sha).returncode == 0
     n, sha = case.pr(rel="src/code.py")
     assert case.go(n, sha).returncode == 0
+
+
+def test_plan_critic_check_is_not_required_on_a_proof_only_pr(case: _Case) -> None:
+    case.set_main(plan_critic="actions")
+    n, sha = case.pr(rel="docs/plans/proof/x.yaml")
+    r = case.go(n, sha)
+    assert (r.returncode, r.stderr) == (0, "")
+    n, sha = case.pr(rel="docs/plans/PLAN-x.yaml")
+    assert case.go(n, sha).returncode == 2
 
 
 def test_a_mixed_pr_counts_as_code(case: _Case) -> None:

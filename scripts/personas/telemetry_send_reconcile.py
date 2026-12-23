@@ -121,8 +121,9 @@ def warehouse_runs(reader: Any, t0: datetime, t1: datetime) -> set[str]:
 
 def last_tokens(repo: str, token: str, t0: datetime) -> dict[str, str]:
     since = _stamp(t0 - timedelta(hours=1))
-    path = f"/repos/{repo}/actions/workflows/{SEND_WORKFLOW}/runs?branch=main&created=>={since}&status=completed"
-    sweeps = sorted(_collect(path, "workflow_runs", token), key=lambda r: str(r.get("created_at")))
+    path = f"/repos/{repo}/actions/workflows/{SEND_WORKFLOW}/runs?branch=main&created=>={since}"
+    done = [r for r in _collect(path, "workflow_runs", token) if r.get("status") == "completed"]
+    sweeps = sorted(done, key=lambda r: str(r.get("created_at")))
     last: dict[str, str] = {}
     for sweep in sweeps:
         jobs = _collect(f"/repos/{repo}/actions/runs/{int(sweep['id'])}/jobs?filter=all", "jobs", token)

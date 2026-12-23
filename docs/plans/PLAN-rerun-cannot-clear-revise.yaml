@@ -1,0 +1,285 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: rerun-cannot-clear-revise
+implementation_declared: true
+intent: >-
+  Stop a repeated persona run clearing a REVISE (rec-6477). The gate check and the merge-gate hook both judge a persona by
+  its newest verdict on a head, and the models vary, so re-running the job until it reads PROCEED passes the gate with
+  nothing fixed. One shared function makes a BLOCK or REVISE decide its head until a new head or the operator's override;
+  a run that ended without a verdict may still be re-run.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-rerun-cannot-clear-revise.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6477 (High, ws-agents-in-github). Builds after rec-6457 (built, PR #3235, same
+  files) and before rec-6478 (the code_reviewer flip). Not closed here: rec-6517 (the carried scout verdict reads the same
+  rule, before decision_scout's lane reads actions), rec-6362 (a stopped re-run can re-post an earlier attempt's verdict).
+closes_criteria: []
+fallback_reevaluation:
+  reevaluated_on: "2026-12-22"
+  substrate_status: CD.27 state pending; the verdict chain posts check runs from a GitHub Actions workflow_run job (Decision 205 cl.2).
+  verdict: continue_on_current_substrate
+  basis: >-
+    A narrower choice of which posted check run decides; no substrate, CD.27, T4.1, fallback_spec or T4.15 surface changes.
+cites: [dec:181, dec:264, dec:271, dec:276, dec:311]
+amends: [dec:264, dec:271]
+introduces: [rerun-cannot-clear-revise-decision]
+scope:
+  - file: scripts/session/merge_checks.py
+    action: Modify
+    purpose: >-
+      VERDICT_TITLE = "verdict " and standing(runs) -> the check run that decides one persona's check on one head: walking
+      the runs oldest first by _newest_key, a completed failure whose output title starts with VERDICT_TITLE is held; a completed
+      success whose title does not (only post_verdict._override_form writes one, "<verdict> overridden by" or "dispositioned
+      by") releases it; the held run is returned, else the newest, else None. A verdict success and a run without a verdict
+      ("no result", "failed: ...", "re-scout required", "timed out") neither hold nor release. The title counts only when
+      output is a mapping and title a non-empty string; a run without one neither holds nor releases and never raises.
+      verdict() uses standing() for names in pins only, so github-actions checks and an unpinned read keep the newest
+      rule; persona-verdict-gate is pinned but its titles never start with VERDICT_TITLE, so its newest run still decides.
+      When the held run is not the newest, the reason adds that a later run does not clear it. The module docstring's
+      "names and conclusions only" gains the verdict title. No new API read: the hook
+      already fetches filter=all.
+  - file: scripts/personas/gate_check.py
+    action: Modify
+    purpose: >-
+      _newest becomes _runs_of (one persona's runs under the same exact-head and App filters). conclude() keeps Decision
+      311's wait on the newest run by _newest_key: while any applicable or awaited persona's newest run is not completed
+      it returns None, even over an earlier REVISE. Only then does merge_checks.standing() pick the run that judges each
+      applicable persona. planned()'s overlay rows carry output.title from their body, so the run that posts a later
+      PROCEED computes the gate with the earlier REVISE still standing. When a persona fails on a held run that is not its
+      newest, the text says an earlier failing verdict on this head stands and a later run does not clear it; a new commit
+      does, or the operator's override where the persona has one. inputs(), line() and parse() do not change.
+  - file: scripts/personas/override.py
+    action: Modify
+    purpose: >-
+      origin() accepts the check run standing() returns instead of the highest id, over the verdict App's runs read with
+      filter=all (GitHub's default returns only the latest run, so a REVISE followed by a PROCEED could never be
+      overridden). The refusal keeps the words "not the newest" and adds "that decides"; every other origin, approval and
+      digest check is unchanged.
+  - file: scripts/personas/route.py
+    action: Modify
+    purpose: VERDICT_TITLE is read from merge_checks (one definition); no routing change.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      The three approved blocks verbatim: a new numbered direction Decision at the top of the corpus amending Decision 264
+      cl.1 and cl.4 and Decision 271 cl.1, and an Amended-by line on 264 and on 271, each after its Decision 311 one; {{N}} filled with MAX(decision number across
+      DECISIONS.md and DECISIONS_ARCHIVE.md) + 1 after bringing in main and {{DATE}} with the build date. Gated (Decision
+      276 cl.7).
+  - file: docs/plans/approved/rerun-cannot-clear-revise.yaml
+    action: Create
+    purpose: Approved-text sidecar for the three gated DECISIONS.md blocks (Decision 246); merged with this plan.
+  - file: tests/personas/test_gate_check.py
+    action: Modify
+    purpose: >-
+      New nodes test_a_later_proceed_on_the_same_head_does_not_clear_a_revise (the REVISE before a PROCEED, before a no
+      result then a PROCEED, and after an earlier PROCEED -> failure; a no result before a PROCEED, an override after the
+      REVISE, and an override after a REVISE then PROCEED -> success; an override before a REVISE -> failure; the same
+      history on another head or by another App changes nothing), test_a_running_repeat_after_a_revise_still_holds_the_gate_open
+      (a REVISE then an in-progress run, for an applicable and for an awaited persona -> None; once the awaited one completes
+      its standing REVISE still binds nothing) and test_planned_keeps_an_earlier_revise_over_its_own_proceed.
+      Existing nodes unedited.
+  - file: tests/test_session_merge_checks.py
+    action: Modify
+    purpose: >-
+      New nodes test_a_later_proceed_on_the_same_head_does_not_clear_a_revise (the same sequences through verdict() with
+      pins, the reason's added words, and the gate name and an unpinned github-actions check still reading the newest run)
+      and test_post_verdict_titles_hold_or_release_as_the_rule_reads_them (titles taken from post_verdict.judge and
+      _override_form, so a reworded title fails here; route.VERDICT_TITLE is merge_checks.VERDICT_TITLE; a missing, null or
+      non-string title neither holds nor releases). Existing nodes unedited.
+  - file: tests/personas/test_override.py
+    action: Modify
+    purpose: >-
+      New node test_origin_accepts_a_standing_revise_hidden_by_a_later_proceed (its GET asks filter=all; the later PROCEED's
+      own id is refused). Existing nodes unedited.
+bundled_recommendations: [rec-6477]
+followon_recs: [rec-6478, rec-6517]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6477's acceptance passes (both test_a_later_proceed_on_the_same_head_does_not_clear_a_revise nodes)
+  - On the real head 584503dff (REVISE at 12:36Z, PROCEED from a re-run at 16:00Z) the persona check refuses, where main's code clears it
+  - A no-result run followed by a PROCEED on the same head still passes
+  - The operator can override a REVISE that a later PROCEED on the same head hides, and that override clears the gate
+  - While a routed persona's newest run is still going the gate posts nothing, even over an earlier REVISE (Decision 311 cl.1-2)
+  - No existing test is edited
+  - The new Decision and the two Amended-by lines land word for word from the approved sidecar
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6477's acceptance nodes
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_gate_check.py::test_a_later_proceed_on_the_same_head_does_not_clear_a_revise"
+      "tests/test_session_merge_checks.py::test_a_later_proceed_on_the_same_head_does_not_clear_a_revise" -q
+    expected: every sequence passes; red before the change (the newest PROCEED decides)
+    expected_literals: [" passed"]
+    fix_if: a sequence concludes wrongly; fix standing(), never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-revise-stands-on-its-head
+  - step: 2
+    phase: pre-deploy
+    action: the posting run, the kept wait, the override target and the title contract
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_gate_check.py::test_planned_keeps_an_earlier_revise_over_its_own_proceed"
+      "tests/personas/test_gate_check.py::test_a_running_repeat_after_a_revise_still_holds_the_gate_open"
+      "tests/personas/test_override.py::test_origin_accepts_a_standing_revise_hidden_by_a_later_proceed"
+      "tests/test_session_merge_checks.py::test_post_verdict_titles_hold_or_release_as_the_rule_reads_them" -q
+    expected: all pass; red before the change, except the running-repeat node, which pins what main already does (Decision 311) and is red when conclude() waits on standing()
+    expected_literals: [" passed"]
+    fix_if: a new node fails; fix the code, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-revise-override-and-titles
+  - step: 3
+    phase: pre-deploy
+    action: the rule on a real head's check runs (PR 2980, whose REVISE a later test repeat followed with a PROCEED)
+    command: >-
+      bin/venv-python -c 'from scripts.personas import resolve_pr as r; from scripts.session import merge_checks as m;
+      d = r.get_json("/repos/otl-labs/ontheloop/commits/584503dff/check-runs?filter=all&per_page=100", None);
+      n = m.persona_check_name("plan_critic");
+      print("same-head verdict:", m.verdict([n], d["check_runs"], d["total_count"], pins={n: 5817535}).kind)'
+    expected: "same-head verdict: REFUSE (main's code before this change prints CLEAR, read 2026-12-22)"
+    fix_if: CLEAR means the title or order is read wrongly; UNAVAILABLE means the one page no longer holds every check run of that head, so page the read; a failed read is retried once, then reported
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: every gate already posted on recent heads still agrees with the rule
+    command: bin/venv-python -m scripts.personas.gate_audit --since "$(date -u -d '24 hours ago' +%FT%TZ)" --until "$(date -u -d '1 hour ago' +%FT%TZ)"
+    expected: the count line reads inconsistent=0, or each inconsistent head is one whose REVISE a later run followed
+    fix_if: any other inconsistent head is a defect in the rule; fix it
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: fast tier
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: Full tier before hand-off (handoff_policy)
+    command: bin/venv-python -m scripts.validate
+    expected: Validation Summary with no failed checks; verdict read with scripts.checks.validation_result --verify-head
+    fix_if: a failure in a scope file -> fix on the branch; an existing gate, override, route or hook test that fails -> fix the code, never the test (Decision 235); an unrelated red -> name its rec and stop
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: >-
+      The verdict chain still posts gates from main, over a window that ends at least one hour before the read and holds at
+      least five heads, one of them with an actions-lane verdict; the window may be the one rec-6457's proof reads
+    command: bin/venv-python -m scripts.personas.gate_audit --since "$MERGED_AT" --until "$WINDOW_END"
+    expected: the count line reads heads=5 or more, red=0, pending=0, missing=0 and inconsistent=0, and at least one listed head is class=plan (plan_critic is an actions-lane persona)
+    fix_if: a missing gate whose runs all finished is the read race (re-run that head's persona-verdict run once and read again); any other means the chain fails on the new rule, so revert the build PR
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: the verdict chain runs from main, so its posting under the rule shows only after the merge
+test_obligations:
+  - source: scripts/session/merge_checks.py
+    behavior: a failing verdict decides its head until an override; runs without a verdict never hold
+    verification_step: 1
+    test_selector: tests/test_session_merge_checks.py::test_a_later_proceed_on_the_same_head_does_not_clear_a_revise
+    red_green_expectation: red before (the newest run decides), green after
+  - source: scripts/personas/gate_check.py
+    behavior: the gate check reads the standing verdict, including against the PROCEED its own run is about to post
+    verification_step: 2
+    test_selector: tests/personas/test_gate_check.py::test_planned_keeps_an_earlier_revise_over_its_own_proceed
+    red_green_expectation: red before (the overlaid PROCEED wins), green after
+  - source: scripts/personas/override.py
+    behavior: the operator's override can name a standing REVISE that a later PROCEED hides
+    verification_step: 2
+    test_selector: tests/personas/test_override.py::test_origin_accepts_a_standing_revise_hidden_by_a_later_proceed
+    red_green_expectation: red before (refused as not the newest), green after
+  - source: scripts/personas/route.py
+    behavior: route.py keeps no title of its own; the same-head skip reads merge_checks.VERDICT_TITLE (the selector asserts it)
+    verification_step: 2
+    test_selector: tests/test_session_merge_checks.py::test_post_verdict_titles_hold_or_release_as_the_rule_reads_them
+    red_green_expectation: red before (no merge_checks.VERDICT_TITLE), green after; tests/personas/test_route.py stays green unedited
+constraints:
+  - No workflow, ruleset, Environment, IAM or credential change
+  - scripts/personas/rescout.py, scripts/personas/dual_run/ and scripts/persona_contracts/findings_read.py are not edited (dual-run reset sources or watched paths); the carried scout verdict is rec-6517
+  - A repeated run is never blocked from posting (calibration, seed and probe sets repeat heads on purpose)
+  - No existing assert is edited; every GH_TOKEN read stays before the App token mint
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Approach approved by the operator 2026-12-22 18:21Z on a decision card (block re-runs only, over also holding a REVISE across unchanged re-pushes); picking it was his go-ahead to write this plan. The Decision wording is his to approve through the approved-text run."
+  - "Dependency met: the rec-6457 build merged as 5693d9fa (PR #3235, Decision 311) and this plan was re-read on it: gate_check.conclude now also waits for awaited personas (kept on the newest run, never on the standing one), whose verdict still never binds, and persona_pins pins persona-verdict-gate. Its follow-ons sharing files, none changing which run decides: rec-6493 and rec-6519 (merge_gate.py texts), rec-6506 and rec-6520 (gate_check.py text and switch-off base), rec-6494 and rec-6507 (gate_audit.py --merges). rec-6478 (the code_reviewer flip) depends on this."
+  - "Cause: gate_check._newest and merge_checks.verdict take max(runs, key=_newest_key). route._existing_verdict skips a whole-workflow re-run of a judged head but not a job-level re-run."
+  - "Measured 2026-12-22 over 4,364 persona-verdict runs since 2026-12-01: six heads had a REVISE judged again and four later read PROCEED (584503dff plan_critic; 656f07b4b, 5bbfcff78 and c5eb11fe1 code_reviewer), all deliberate repeats, none used to merge. Script: /mnt/project-files/rerun-cannot-clear-revise-rec-6477/measure_reruns.py."
+  - "Re-pushes left open: five pushes since 2026-12-16 re-judged an unchanged plan after a REVISE and one read PROCEED (#3071), after main had moved its scope file."
+  - "Prototype on main at ec67fde9: the gate, audit, override, scout-carry, route, hook and required-check suites pass with no test edited (315 tests); prototype_sequences.py reads right on eleven sequences, four of them with a run still going or an awaited persona; step 3 prints CLEAR on main and REFUSE with it; gate_audit over the last 24 hours (63 heads) read inconsistent=0. Patch: /mnt/project-files/rerun-cannot-clear-revise-rec-6477/prototype.patch; it lacks the reason texts, the route.py edit and all new tests."
+  - "Blind consult: /mnt/project-files/code-reviewer-flip-route/consult/ADVICE.md item 3 (2026-12-22, for rec-6290) set the rule; no second consult was needed."
+  - "code_reviewer has no override route (override.overridable reads plan-class personas), so after rec-6478 a wrong REVISE on code needs a new commit or an operator merge; the operator saw this on the card."
+  - "Unbuilt plans sharing files (plan_obligations 2026-12-22; whichever builds second brings main in and re-reads): persona-chain-onto-resolver (override.py, route.py, tests/personas/test_override.py, tests/test_session_merge_checks.py), declared-folder-move-listing (route.py); DECISIONS.md with api-failure-cause-from-access-log, aws-profile-project-setting, batched-main-validate-vehicle and history-rewrite-cutover ({{N}} is taken at build)."
+  - "Graduated shards kept unchanged (their files gain nodes only): decision-scout-add-route-units kept, merge-checks-persona-functions kept, merge-checks-verdict-app-pin kept, merge-checks-verdicts kept, persona-gate-awaits-advisory kept, persona-gate-concludes kept, persona-gate-wiring kept, persona-verdict-fixture-run-units kept, persona-verdict-scout-carry-units kept, plan-critic-draft-route-units kept, proof-only-diff-routes-no-persona kept."
+  - "red_overlap 2026-12-22 18:4xZ: blocked by SLO-breached reds rec-6465 and rec-6466, no shared path; the operator lets builds carry on past overdue reds that share no file with them (coordinator, 2026-12-22 14:09Z)."
+  - "Decision-scout r1 FLAGS_FOUND (f4ea295d): CITE 264, 271, 276, 181. WARN 181 cl.2 (the drafted Coverage clause named no owner for its residuals) -> fixed: rec-6517 owns the carried scout verdict and rec-6478 the missing code_reviewer override route (its context updated 2026-12-22); the unchanged re-push is the operator's accepted gap. Decisions triaged: 259 of 259. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 4/5."
+  - "Decision-scout r2 FLAGS_FOUND (44027b85), same CITE list and counts. WARN 271 cl.1 (its own words apply 264's rules to the newest such run) -> pivoted: 271 is amended too, in the entry and by its own Amended-by line. NOTE 181 cl.2 (the unchanged re-push has no owning rec) -> kept as the operator's accepted residual, stated as such in the entry."
+  - "Decision-scout r3 FLAGS_FOUND (373c5aa2), same CITE list and counts: only the NOTE 181 cl.2 again, kept as the operator's accepted residual."
+  - "Decision-scout r4 FLAGS_FOUND (2323fe54, on the merged rec-6457 build): CITE 264, 271, 311, 276, 181; only the NOTE 181 cl.2 again, kept as above. Decisions triaged: 260 of 260. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 4/5."
+  - "Decision-scout r5 FLAGS_FOUND (a75b2bba, after critique round 2): same CITE list. NOTE 264 cl.3: a later run whose blocking ids match an older override re-posts it (post_verdict.plan_all) and would release a newer REVISE; main behaves the same way, filed as rec-6535. NOTE 181 cl.2 again, kept as above. Decisions triaged: 260 of 260. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 4/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fe592384e66aa125233655fda62b7af28d53c406e9c7753f78ab8c8079baed73"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1174d610cc93574e9145fde0c9bef19e6c9d0f81449a7aa08e493d2d2029adbb"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3ade1c04dabbd55bea98dfcf787aa64109f83cf3adb3c6d465e19c280906eb5c"}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0ad513dcb7362348b34a273513c2d992908ed8cef2f271697f26800d7866b31d"}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0630026d5a71aed1c1f834f6153aab8eca2feca769447df75601c44140cb13ad"}
+  - {gate: wording-check, round: 1, verdict: PASS, digest: b3e262f9735d238e02c51508d935dd01d38f198383b074f3ba9eb84cbf77e1f5, base: b44aacf31546c38977a974c7d088563adea116e7, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: cd7a90d9f7d6d50baaf34f02932fa8c40d3bc878e5ea2be3ed09cf918b413860, base: b44aacf31546c38977a974c7d088563adea116e7, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: 68fb7d01fe831244ddb9dbc8da122f13cc048dd04ac6dda1de0eb7abbd985124, base: 5693d9fa0d08f65a2b160dbfec5d2f76151dd7d1, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 4, verdict: PASS, digest: 05f1777cdde59d5d1aca12736a6f5009370a6ee34b81b456c60f1352e0f6136b, base: e93e7acc6b4a1e3fb8f3c645e77df6c9b812323f, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157953399154
+    category_consistency: [{entry: 'A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator''s override does (amends Decisions 264 and 271) (Decided)', verdict: PASS}]
+    findings:
+      - {id: "6:scope[scripts/personas/gate_check.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/personas/gate_check.py].purpose", subject: "standing() in place of _newest also replaced conclude()'s wait (Decision 311 cl.1-2); the wait stays on the newest run and standing() only judges, with a new node for a running repeat", disposition: fixed}
+      - {id: "5d:scope[scripts/personas/gate_check.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/personas/gate_check.py].purpose", subject: "same defect as a wrong predicted outcome; same fix", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=scripts/personas/route.py]", severity: nit, origin: judgement, anchor: "test_obligations[source=scripts/personas/route.py]", subject: "the title node now asserts route shares the constant", disposition: fixed}
+      - {id: "12c:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "expected now binds at least five heads, pending=0 and one class=plan head", disposition: fixed}
+      - {id: "12c:verification_plan[step=3]", severity: nit, origin: mechanical, anchor: "verification_plan[step=3]", subject: "fix_if names UNAVAILABLE as a paging limit, not a rule defect", disposition: fixed}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the gate text names the override only where the persona has one", disposition: fixed}
+      - {id: "5d:scope[scripts/session/merge_checks.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/session/merge_checks.py].purpose", subject: "a missing, null or non-string title neither holds nor releases; the prototype released on one", disposition: fixed}
+      - {id: "5b:decision_drafts", severity: nit, origin: mechanical, anchor: "decision_drafts", subject: "the build step waits for the plan file on its branch before landing the entry", disposition: fixed}
+      - {id: "12n:scope[scripts/personas/route.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/route.py].purpose", subject: "re-measure route.py and test_gate_check.py headroom at build; share the run builders if the new nodes near the cap", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157970831105
+    category_consistency: [{entry: 'A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator''s override does (amends Decisions 264 and 271) (Decided)', verdict: PASS}]
+    findings:
+      - {id: "5d:scope[scripts/session/merge_checks.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/session/merge_checks.py].purpose", subject: "the walk order is stated: oldest first, so a later override releases", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "steps 3, 4 and 7 read live data; report each reading with its value, not as a mechanical pass", disposition: build-note}
+      - {id: "5d:execution_steps[2]", severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "the running-repeat node is green on main by design; the step now says so", disposition: applied-wording}
+      - {id: "10:intent", severity: nit, origin: judgement, anchor: "intent", subject: "the /plan critique lane (.claude/commands/plan.md) names no run-selection rule, so a planner could read a later PROCEED the gate ignores; no merge hole, filed as rec-6536", disposition: build-note}
+      - {id: "10:scope[scripts/session/merge_checks.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/session/merge_checks.py].purpose", subject: "a carried failing scout verdict will hold its new head against a fresh pass there once decision_scout reads actions; recorded on rec-6517", disposition: build-note}
+      - {id: "12o:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "steps 5-6 could read graduation: waive (a nested validate exits vacuously) instead of not-applicable; nothing depends on the label", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "merge_checks.py: VERDICT_TITLE, standing() and verdict()'s pinned branch; route.py reads the title from it"
+  - "gate_check.py: _newest, the overlay title and the text; override.py: origin() over standing() with filter=all"
+  - "Tests as scoped; confirm each new node green after and red on origin/main, except the running-repeat node, which pins the wait main already has. Graduation writes the registry shards for steps 1 and 2"
+  - "Land the three approved blocks verbatim from docs/plans/approved/rerun-cannot-clear-revise.yaml ({{N}} and {{DATE}} filled at build), once this plan file is on the build branch from main (the entry's plan field must resolve), and regenerate the index with bin/venv-python -m scripts.decisions_index --write"
+  - "Set implementation_declared: true in this plan in the build PR"
+  - Execute Verification Plan steps 1-6 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55). No Resolves trailer on the build PR (proof-gated plan)
+  - "A later thread runs step 7 and opens the proof PR; its all-PASS merge carries Resolves: rec-6477"
+rollback: >-
+  Revert the build PR: both readers return to the newest verdict on the head. The Decision text is then withdrawn by its own
+  entry, never by editing it out.

@@ -113,8 +113,9 @@ class Fixture:
         write(self.origin / "merge-gate-api", rel, json.dumps(body))
 
     @staticmethod
-    def green_runs() -> list[dict[str, object]]:
-        return [
+    def green_runs(app_id: int | None = None) -> list[dict[str, object]]:
+        """The required checks, green; app_id also adds the verdict App's green persona-verdict-gate."""
+        runs: list[dict[str, object]] = [
             {
                 "id": i,
                 "name": n,
@@ -125,6 +126,10 @@ class Fixture:
             }
             for i, n in ((1, "pr-validate"), (2, "terraform-validate"))
         ]
+        if app_id is not None:
+            app = {"slug": "verdict-app", "id": app_id}
+            runs.append({**runs[0], "id": 3, "name": "persona-verdict-gate", "app": app})
+        return runs
 
     def head_of(self, number: int) -> str:
         return git(self.origin, "rev-parse", f"refs/pull/{number}/head")
@@ -209,6 +214,17 @@ def install_project(project: Path) -> None:
     ci = project / "scripts" / "ci"
     ci.mkdir(parents=True, exist_ok=True)
     shutil.copy2(REAL_ROOT / "scripts/ci/push_scope.py", ci / "push_scope.py")
+    for rel in (
+        "scripts/ops_portal/__init__.py",
+        "scripts/ops_portal/trailer_closure_gate.py",
+        "scripts/paths/__init__.py",
+        "scripts/paths/contracts.py",
+        "scripts/paths/roles.py",
+        "scripts/paths/roots.py",
+    ):
+        dest = project / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REAL_ROOT / rel, dest)
     for pkg in ("scripts", "scripts/session"):
         (project / pkg / "__init__.py").touch()
     venv_bin = project / ".venv" / "bin"

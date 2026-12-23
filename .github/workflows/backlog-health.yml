@@ -7,7 +7,8 @@ name: backlog-health
 # THREE JOBS, split so the untrusted half holds no credential (a Fable advice-consult rejected
 # env-scrubbing as a security control -- with id-token: write, the ACTIONS_ID_TOKEN_REQUEST_*
 # vars are in every step's environment regardless, so the split is structural, not a scrub):
-#   census   (id-token, reader read only)   -- one structural read + classification, no execution.
+#   census   (id-token, reader read only)   -- one structural read + classification, no execution. Hands
+#            the probe job only what it needs: each probeable rec's id, acceptance and its sha256.
 #   probe    (contents: read ONLY, no id-token, persist-credentials: false) -- the ONLY job that
 #            executes rec-authored acceptance commands, under unshare -rmn sandboxed isolation
 #            (see scripts/backlog_health/probe.py). Holds no AWS credential at all: a malicious or
@@ -16,7 +17,7 @@ name: backlog-health
 #            that bind mount and stay writable, but there is nothing of value there (no
 #            credentials, no repo state) on this ephemeral, credential-free runner.
 #   escalate (id-token, portal writes)      -- treats probe's verdict artifact as untrusted input
-#            (schema-validated, rejoined against a fresh read on rec_id + acceptance_sha256),
+#            (schema-validated, rejoined on rec_id + acceptance_sha256), classifies its own fresh read,
 #            files/updates/closes the four class-level rollup recs via
 #            scripts.rec_episode.run_episode. Never touches an individual backlog rec by id.
 #
@@ -52,11 +53,10 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - name: Checkout (full history -- census's recent-commit collector is unbounded)
+      - name: Checkout (credential-free)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - uses: ./.github/actions/aws-region
 
@@ -72,7 +72,7 @@ jobs:
           .venv/bin/pip install -r requirements.txt
 
       - name: Configure AWS credentials (OIDC -- branch role, reader-only usage)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -139,10 +139,11 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - name: Checkout (credential-free)
+      - name: Checkout (full history -- the recent-commit collector is unbounded)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: ./.github/actions/aws-region
 
@@ -158,7 +159,7 @@ jobs:
           .venv/bin/pip install -r requirements.txt
 
       - name: Configure AWS credentials (OIDC -- branch role, portal writes)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:

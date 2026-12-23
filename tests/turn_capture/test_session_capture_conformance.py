@@ -46,7 +46,7 @@ def _litellm(evidence: dict[str, Any], cursor: Any, project_ref: str) -> Pass:
     host = parse_persona_host_run(evidence["host"])
     if host is None or host.project_ref != project_ref:
         raise ValueError("project_ref is not the host-run's")
-    mapped = lp.map_run(evidence["events"], evidence["host"])
+    mapped = lp.map_run(evidence["events"], evidence["host"], evidence.get("content"))
     assert isinstance(mapped, lp.Mapped)
     done = lt.map_transcripts(evidence["events"], evidence["host"], evidence.get("content"))
     assert isinstance(done, lt.Transcripts)
@@ -281,7 +281,7 @@ def test_oracle_is_pinned():
     }
     assert {scenario for _, scenario in sc.PREFIXES} == {"two_calls"}
     assert sc.GAPS["claude_code_transcript"] == frozenset()
-    assert sc.GAPS["litellm_events"] == frozenset({"turn", "tool_call"})
+    assert sc.GAPS["litellm_events"] == frozenset({"turn"})
     assert sc.STATEFUL == {"claude_code_transcript": True, "litellm_events": False}
 
 

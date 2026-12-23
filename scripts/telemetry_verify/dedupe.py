@@ -48,7 +48,8 @@ def compute_generations(session_rows: Iterable[Row]) -> dict[tuple[str, str], in
         if row.get("event_kind") != "open":
             continue
         key = (row["producer"], row["session_id"])
-        generations[key] = max(generations.get(key, row["parser_version"]), row["parser_version"])
+        version: int = row["parser_version"]
+        generations[key] = max(generations.get(key, version), version)
     return generations
 
 

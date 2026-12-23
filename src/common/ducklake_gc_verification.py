@@ -33,6 +33,9 @@ from typing import Any, Sequence
 
 from src.common import ducklake_maintenance as maint
 
+READ_CHECK_MEMORY_LIMIT = "512MB"
+READ_CHECK_TEMP_DIRECTORY = "/tmp/gc-read-check-spill"  # noqa: S108 -- the function's only writable path
+
 
 def referenced_missing(live_paths: set[str], storage_paths: set[str]) -> set[str]:
     """SAFETY: catalog-tracked live paths absent from real storage (the |L \\ S| direction).
@@ -56,6 +59,21 @@ def gc_debt_ratio(storage_bytes: int, live_bytes: int) -> float:
     if live_bytes <= 0:
         raise ValueError(f"gc_debt_ratio: live_bytes must be > 0 (got {live_bytes})")
     return (storage_bytes - live_bytes) / live_bytes
+
+
+def bound_read_check_memory(con: Any) -> None:
+    """Bound verify_read_path's memory (rec-6555).
+
+    DuckDB keeps the bytes of remote Parquet files in its external file cache, up to memory_limit, so an unbounded scan
+    of every table fills the function. Cache off comes first: a limit below what the cache already holds is refused.
+    """
+    try:
+        con.execute("SET enable_external_file_cache=false")
+        con.execute("SET disable_parquet_prefetching=true")
+        con.execute(f"SET memory_limit='{READ_CHECK_MEMORY_LIMIT}'")
+        con.execute(f"SET temp_directory='{READ_CHECK_TEMP_DIRECTORY}'")
+    except Exception as exc:  # noqa: BLE001 -- an untyped error would fail the invoke and re-run the destructive pass
+        raise maint.DuckLakeMaintenanceError(f"bound_read_check_memory: could not bound the read check: {exc}") from exc
 
 
 def verify_read_path(
@@ -85,6 +103,11 @@ def verify_read_path(
         except maint.DuckLakeMaintenanceError:
             raise
         except Exception as exc:  # noqa: BLE001 -- fail-closed re-raise, never a permissive default (rec-3772)
+            if type(exc).__name__ == "OutOfMemoryException":  # DuckDB's own class; duckdb is not imported here
+                raise maint.DuckLakeMaintenanceError(
+                    f"verify_read_path: value-level read at snapshot {snapshot_id} ran out of memory on table {table!r} "
+                    f"(memory_limit {READ_CHECK_MEMORY_LIMIT}); the check did not finish and proves nothing: {exc}"
+                ) from exc
             raise maint.DuckLakeMaintenanceError(
                 f"verify_read_path: value-level read at snapshot {snapshot_id} failed for table "
                 f"{table!r} -- a referenced Parquet file may be missing from storage despite the "

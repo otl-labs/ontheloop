@@ -17,6 +17,7 @@ from typing import Any
 
 API = "https://api.github.com"
 ALLOWED_ROLES = frozenset({"admin", "maintain"})
+AGENT_ROLES = frozenset({"write", "maintain", "admin"})
 OVERRIDE_WORKFLOW = ".github/workflows/persona-verdict-override.yml"
 RESOLUTION = Path("prepared") / "resolution.json"
 BODY_CAP = 64 * 1024
@@ -62,12 +63,42 @@ def _unresolved(head_sha: str, reason: str) -> dict[str, Any]:
     }
 
 
-def is_allowlisted(repo: str, login: str, token: str | None) -> bool:
+def agent_user_id(root: Path | None = None) -> int | None:
+    """The agent account's id from the row under root (default: the checked-out main, never the cwd or the PR head)."""
+    from scripts.paths import contract_rel  # noqa: PLC0415 - keeps the module's import surface stdlib
+    from scripts.session import merge_checks  # noqa: PLC0415
+
+    try:
+        if root is None:
+            workspace = os.environ.get("GITHUB_WORKSPACE")
+            if workspace:
+                root = Path(workspace) / "main"
+            else:
+                from scripts.paths import current  # noqa: PLC0415
+
+                root = current().project_root
+        text = (root / contract_rel("project-configuration.yaml")).read_text(encoding="utf-8")
+        value = merge_checks.positive_int_row(text, merge_checks.AGENT_USER_ROW)
+    except Exception:  # noqa: BLE001 - any error is fail closed
+        return None
+    return value if isinstance(value, int) else None
+
+
+def is_allowlisted(repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None) -> bool:
+    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response."""
     try:
         status, raw = request("GET", f"/repos/{repo}/collaborators/{login}/permission", token)
         if status != 200:
             return False
-        return json.loads(raw).get("role_name") in ALLOWED_ROLES
+        body = json.loads(raw)
+        role = body.get("role_name")
+        if role in ALLOWED_ROLES:
+            return True
+        if author_id is None:
+            author_id = (body.get("user") or {}).get("id")
+        if role not in AGENT_ROLES or not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
+            return False
+        return author_id == (agent_user_id() if root is None else agent_user_id(root))
     except Exception:  # noqa: BLE001 - any error is fail closed
         return False
 
@@ -147,7 +178,8 @@ def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, An
 def _resolved_row(row: dict[str, Any], repo: str, head_sha: str, token: str | None) -> dict[str, Any]:
     author = row.get("user") or {}
     login = str(author.get("login") or "")
-    allowed = bool(login) and is_allowlisted(repo, login, token)
+    author_id = int(author.get("id") or 0)
+    allowed = bool(login) and is_allowlisted(repo, login, token, author_id)
     number = int(row["number"])
     body = str(row.get("body") or "")
     oversized = len(body.encode("utf-8")) > BODY_CAP
@@ -162,7 +194,7 @@ def _resolved_row(row: dict[str, Any], repo: str, head_sha: str, token: str | No
         "author_login": login,
         "author_id": int(author.get("id") or 0),
         "allowlisted": allowed,
-        "reason": "allowlisted" if allowed else "author is not an admin or maintainer",
+        "reason": "allowlisted" if allowed else "author is not an admin, a maintainer or the configured agent account",
         "body": "" if oversized else body,
         "body_oversized": oversized,
     }

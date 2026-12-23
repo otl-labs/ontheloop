@@ -195,6 +195,7 @@ entries:
     description: "Monthly invoice-vs-telemetry cost reconciliation monitor (CD.28 / ULF-08): evaluates the five cost_projection.reevaluation_triggers plus KG.7's programmatic-pool-exhaustion concern against a per-provider cost snapshot and files a rec when a trigger trips or the invoice/telemetry discrepancy exceeds 5%."
     signal_interpretation: "Alarm-not-gate cost signal (Decision 55 / Decision 62) -- deduped one-rec-per-trigger-episode (update_rec on persistence) and auto-closed on clear (update_rec status=closed), mirroring the tf_convergence_stale / ci_rca_probe_health pattern. Volume tracks how often the cost envelope's watched lines breach; it never blocks a merge or auto-remediates."
     added_date: '2026-07-02'
+    acceptance_probes: ["bin/venv-python -m scripts.cost_reconciliation --assert-clear"]
 
   - canonical_id: ci_rca_warn_period_audit
     description: "Phase-4 back-validation CLI (scripts.ops_data_portal --back-validate, T1.13 c2 enabler): re-validates warn-period source=ci_rca recs against the current CI_RCA_STRICT_MODE schema and, with --refile-audit, files one audit rec per non-conformant parent (schema deficiency or a stamped non-schema warn_mode_reject reason), capped at 20/day."
@@ -298,6 +299,7 @@ entries:
     description: "Liveness probe of the platform-security-* IAM-change detector (rec-4044, Decision 202): security-detector-liveness.yml runs scripts.ci.security_detector_probe hourly and fails when a detector alarm is missing, disabled or not targeting the alerts topic, the IAM-event heartbeat alarm is not OK, a detector alarm recorded a failed action in the last 25 hours, the alerts topic carries a KMS key or a Deny policy statement, or no email subscription is confirmed."
     signal_interpretation: "Alarm-not-gate (Decision 55) -- one rec per healthy-to-unhealthy transition of the probe (filed only when the previous completed scheduled run succeeded, or none exists; a failed lookup files anyway). Never auto-closed. Distinct from tf_drift so Decision 190 clause 5's convergence gap check can never be satisfied by it; a persistently red run is also backstopped by loop_liveness_stale. Priority High, not source=ci_rca -- does NOT hard-block the /plan queue."
     added_date: '2026-09-25'
+    acceptance_probes: ["bin/venv-python -m scripts.ci.security_detector_probe --assert-healthy"]
 
   - canonical_id: claude-code-subagent
     description: "A sub-agent spawned by the Claude Code Agent tool that is not a persona run; its raw agentType is carried in telemetry_agents.agent_name (the Claude Code set is open and user-extensible). A persona run carries its persona's registry_key instead (docs/contracts/executor-personas.yaml)."
@@ -311,6 +313,9 @@ entries:
     acceptance_probes:
       - "AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify monitor --no-alarms --assert-zero"
       - "AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify owners --no-alarms --assert-green"
+      - "AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_capture verify --no-alarms --assert-class-zero"
+      - "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ducklake_smoke.lambda_telemetry_causal_chain --no-alarms --assert-pass"
+      - "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ducklake_smoke.lambda_telemetry_golden_gates --no-alarms --assert-zero-mismatches"
 
   - canonical_id: actions_capacity
     description: "GitHub Actions capacity gauge (rec-5022): a convergence-health.yml step that measures this repository's share of GitHub's concurrent-job cap per closed hour from the Actions API (slot demand and main-validate queue p90) against docs/contracts/actions-capacity.yaml's trigger, and whether the gauge itself can see enough hours."
@@ -320,7 +325,7 @@ entries:
 
   - canonical_id: workflow_dispatch_integrity
     description: "Scheduled workflow dispatcher integrity reads (rec-4233, Decision 267 clause 5): each convergence-health.yml tick reads the repository's OIDC subject template, the runs created in the last three hours and every workflow's state, and flags a subject template other than GitHub's default, a run outside the dispatcher's register that its bot dispatched or re-ran, a re-run by github-actions[bot] of any workflow but persona-verdict.yml (or of it past attempt 3) or its dispatch of any workflow but ci-rca.yml, or a disabled workflow."
-    signal_interpretation: "Alarm-not-gate (Decision 55) -- one deduped rec per check class (oidc_subject, off_register_run, disabled_workflow, integrity_blind) updated only when the finding changes; the three breach classes (High) never close automatically and Decision 267's integrity-breach condition has the operator delete the App key first, except that an off_register_run finding naming github-actions[bot] is answered by disabling persona-placement-rerun.yml and, at the operator's call, the other workflows whose jobs hold Actions write (Decision 267's Update of 2026-11-30), and a disabled_workflow finding is first checked with the operator, who may have disabled the workflow (disabled_manually is a normal state elsewhere, sensor_liveness_episodes.py); integrity_blind (Medium: a read failed or the listing was truncated) closes on the first tick whose reads all succeed. Not source=ci_rca -- does NOT hard-block the /plan queue."
+    signal_interpretation: "Alarm-not-gate (Decision 55) -- one deduped rec per check class (oidc_subject, off_register_run, disabled_workflow, integrity_blind) updated only when the finding changes; the three breach classes (High) never close automatically and Decision 267's integrity-breach condition has the operator delete the App key first, except that an off_register_run finding naming github-actions[bot] is answered by disabling, at the operator's call, the workflows whose jobs hold Actions write (Decision 267's Update that retired that job), and a disabled_workflow finding is first checked with the operator, who may have disabled the workflow (disabled_manually is a normal state elsewhere, sensor_liveness_episodes.py); integrity_blind (Medium: a read failed or the listing was truncated) closes on the first tick whose reads all succeed. Not source=ci_rca -- does NOT hard-block the /plan queue."
     added_date: '2026-11-16'
     acceptance_probes: ["bin/venv-python -m scripts.convergence_health --assert-dispatch-integrity"]
 
@@ -347,3 +352,7 @@ entries:
     description: "The canary_persona machinery fixture (docs/contracts/personas/canary_persona.yaml): a fixture-kind persona that tests persona and agent machinery changes."
     signal_interpretation: "telemetry_agents.agent_type of a canary_persona run, a machinery test and never a review; a rec with this source is a machinery defect a canary run found."
     added_date: '2026-11-23'
+  - canonical_id: terraform-plan-review
+    description: "The terraform_plan_reviewer persona (docs/contracts/personas/terraform_plan_reviewer.yaml): reviews a names-only Terraform plan digest before a sandbox apply."
+    signal_interpretation: "telemetry_agents.agent_type of a terraform_plan_reviewer run; a rec with this source is a finding such a review raised."
+    added_date: '2026-12-22'

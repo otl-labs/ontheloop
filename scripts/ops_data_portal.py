@@ -17,7 +17,8 @@ Usage:
 
 CLI:
     python -m scripts.ops_data_portal --file-rec --title "..." --file "..." ...
-    python -m scripts.ops_data_portal --update-rec rec-522 --status closed
+    python -m scripts.ops_data_portal --update-rec rec-522 --status closed --closure-verdict superseded
+        --closure-approval-ref <operator approval ref>
 
 Architecture (Decision 124): this module is a thin facade over the
 scripts.ops_portal package. It KEEPS DEFINED the patch-epicentre
@@ -92,7 +93,7 @@ from scripts.ops_portal.closure_gate import (  # noqa: F401
     WAIVER_CATEGORIES,
     AcceptanceVerdictRefused,
     ClosureArtifactRequired,
-    assert_acceptance_verdict,
+    assert_closure_basis,
     assert_closure_obligation,
     closure_stamps_applicable,
     confirmed_track_stamp,
@@ -539,9 +540,7 @@ def update_rec(
         parse_context_json(existing.get("context_v2_json")),
         parse_context_json(merged.get("context_v2_json")),
     )
-    assert_acceptance_verdict(
-        existing.get("status"), merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, acceptance_verdict
-    )
+    assert_closure_basis(existing, merged, rec_id, closing_sha, acceptance_verdict)
 
     # ops_recommendations always routes to DuckLake (Decision 81 cl.7 / T2.19).
     _ducklake_write("ops_recommendations", merged, action="update_ops", profile=profile)
@@ -590,6 +589,7 @@ def propose_or_close_rec(
     return (
         f"bin/venv-python -m scripts.ops_data_portal --update-rec {rec_id}"
         f' --status closed --resolution "{safe_evidence}"'
+        f" --closure-verdict {verdict} --closure-approval-ref <operator approval ref>"
         f"  # relevance={verdict}; if refused (escape-classified, Decision 186), add --closure-artifact "
         "<kind:ref> --closure-fix-sha <sha>, or --closure-waiver-category <cat> --closure-waiver-reason <text>"
     )

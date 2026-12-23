@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from scripts.checks.misc import sensitive_value_corpus as corpus
-from src.sensitive_values import PROFILES
+from src.sensitive_values import CLASSES, PROFILES
 
 
 def test_case_ids_unique_and_well_formed() -> None:
@@ -44,3 +44,5 @@ def test_no_credential_shape_literals_in_module_source() -> None:
     source = Path(corpus.__file__).read_text(encoding="utf-8")
     assert not re.search(r"(?<![0-9A-Za-z])\d{12}(?![0-9A-Za-z])", source)
     assert not re.search(r"\b(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}\b", source)
+    for class_id in ("PRIVATE_KEY_BLOCK", "JSON_WEB_TOKEN", "PROVIDER_API_KEY", "VENDOR_TOKEN", "BASIC_CREDENTIAL"):
+        assert not CLASSES[class_id].regex.search(source), class_id

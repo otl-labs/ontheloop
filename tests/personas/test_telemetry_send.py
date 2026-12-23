@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from scripts.personas import run_listing
 from scripts.personas import telemetry_send as ts
 from scripts.telemetry_capture.runner import _Stop
 from scripts.telemetry_capture.transport import CaptureUnavailable
@@ -60,6 +61,16 @@ def test_rows_file_is_sent_without_publishing_writer_host(api, writer, tmp_path,
     code, out, err = sweep(tmp_path, capsys)
     assert code == 1 and count(out, "unsent") == 1
     assert HOST not in out + err and "boom" not in out + err
+
+
+def test_a_completed_run_hidden_by_the_status_filter_is_listed(api, writer, tmp_path, capsys):
+    api.add_run(111, filter_hidden=True)
+    api.add_artifact(111, telemetry_zip(111))
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and "end run=111 attempt=1 outcome=sent" in out.splitlines()
+    assert [p["batches"][0]["rows"][0]["workflow_run_id"] for p in writer.payloads if "batches" in p] == ["111"]
+    listings = [p for p in api.paths if "/workflows/" in p]
+    assert listings and all("status=" not in p for p in listings)
 
 
 @pytest.mark.parametrize(
@@ -287,7 +298,7 @@ def test_unreadable_provenance_and_listing_red_and_retry(api, writer, tmp_path, 
         api.fail["/workflows/"] = 500
     elif failure == "pages":
         api.runs[:] = []
-        for n in range(ts.PAGE_SIZE):
+        for n in range(run_listing.PAGE_SIZE):
             api.add_run(900 + n)
         api.fail = {}
         original = api.request
@@ -482,7 +493,7 @@ TRANSIENT_ONCE = {
     "artifacts_500": ("/runs/801/artifacts?", False, 500),
     "jobs_500": ("/runs/801/jobs?", False, 500),
     "urlerror": ("/runs/801/artifacts?", False, urllib.error.URLError("x")),
-    "listing_503": ("/workflows/", False, 503),
+    "listing_503": ("created=>=", False, 503),
     "repo_502": ("/repos/otl-labs/ontheloop", True, 502),
 }
 
@@ -568,3 +579,25 @@ def test_unreadable_cut_or_list_body_counts_and_sweep_continues(api, writer, tmp
     assert code == 1 and count(out, "unreadable") == 1 and count(out, "sent") == (0 if cls == "network" else 1)
     assert f"unreadable run=811 attempt=1 stage=artifacts class={cls} tries=2" in out.splitlines()
     assert "error=" not in out and "://" not in out
+
+
+@pytest.mark.parametrize("version", [(3, "litellm-3"), (2, "litellm-2")])
+def test_current_and_previous_rows_versions_are_accepted(api, writer, tmp_path, capsys, version):
+    api.add_run(301)
+    api.add_artifact(301, telemetry_zip(301, parser_version=version[0], producer_version=version[1]))
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "sent") == 1 and count(out, "invalid") == 0
+
+
+_REFUSED = [(1, "litellm-1"), (4, "litellm-4"), (3, "litellm-2"), (2, "litellm-3"), ([3], "litellm-3"), (2.0, "litellm-2")]
+_REFUSED_DOCS = [{"parser_version": v, "producer_version": p} for v, p in _REFUSED]
+
+
+@pytest.mark.parametrize(
+    "changes", [*_REFUSED_DOCS, {"producer": "claude_code", "parser_version": 2, "producer_version": "litellm-2"}]
+)
+def test_other_rows_versions_are_refused(api, writer, tmp_path, capsys, changes):
+    api.add_run(301)
+    api.add_artifact(301, telemetry_zip(301, **changes))
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and count(out, "invalid") == 1 and writer.payloads == []

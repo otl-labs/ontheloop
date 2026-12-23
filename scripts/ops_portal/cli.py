@@ -16,8 +16,9 @@ and loud-fails for every other action. --update-rec threads every genuinely muta
 via a module-level dest-to-field map (_UPDATE_REC_FIELD_MAP) and loud-fails the flags that
 are not updatable via that path (_UPDATE_REC_REJECTIONS below); Decision 186's four
 closure_* flags thread into update_rec's own keyword parameters instead, via a THIRD table
-(_UPDATE_REC_KWARG_MAP) -- so every dest registered on the two rec argument groups is
-classified by exactly one of the three tables.
+(_UPDATE_REC_KWARG_MAP); a fourth table (_UPDATE_REC_BASIS_FLAGS) lists the close-basis flags that
+scripts.ops_portal.closure_verdict consumes -- so every dest registered on the two rec argument groups is
+classified by exactly one of the four tables.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ import yaml
 from pydantic import ValidationError
 
 from scripts import contract_rules
+from scripts.ops_portal import rec_pause
+from scripts.ops_portal.closure_verdict import cli_close_basis
 from scripts.paths import contract
 from scripts.telemetry_capture.status_line import emit_status
 
@@ -65,6 +68,10 @@ _UPDATE_REC_KWARG_MAP: dict[str, str] = {
     "closure_fix_sha": "closure_fix_sha",
 }
 
+# --update-rec close-basis flags (rec-3096): consumed by closure_verdict.cli_close_basis, never threaded into
+# update_rec as fields or kwargs.
+_UPDATE_REC_BASIS_FLAGS: tuple[str, ...] = ("closure_verdict", "verdict_run", "closure_approval_ref")
+
 _DERIVED_FIELD_REASON = (
     "not updatable via the CLI pending re-derivation (config/agent/data_quality/ops.yaml: "
     "derived, never agent-set -- see follow-on rec-3047)"
@@ -82,6 +89,15 @@ _UPDATE_REC_REJECTIONS: dict[str, tuple[str, str]] = {
         "not updatable via the CLI -- update_rec has no context_v2_json parameter",
     ),
 }
+
+
+def _verdict_choices_text() -> str:
+    from scripts.ops_portal.closure_verdict import close_verdicts  # noqa: PLC0415
+
+    try:
+        return ", ".join(close_verdicts())
+    except ValueError:
+        return "satisfied, superseded, duplicate, contradicted, stale_target, blocked_by_decision, operator_declined"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -163,6 +179,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bump occurrence_count/last_seen on an existing source=ci_rca rec's context_v2_json (CIRCA-03(b))",
     )
 
+    rec_pause.add_arguments(parser, action)
+
     # --find-open-ci-rca-rec fields
     fp_group = parser.add_argument_group("--find-open-ci-rca-rec fields")
     fp_group.add_argument("--fingerprint", help="sha256 hex fingerprint to match against open source=ci_rca recs")
@@ -228,6 +246,21 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     upd.add_argument("--closure-waiver-reason", help="Decision 186: free-text proof for --closure-waiver-category")
     upd.add_argument("--closure-fix-sha", help="Decision 186: fix-commit sha (stamps the existing fixed_by_sha key)")
+    upd.add_argument(
+        "--closure-verdict",
+        help=f"rec-3096: required with --status closed/declined/superseded; one of {_verdict_choices_text()} "
+        "(recommendation-relevance.yaml cli_close_basis)",
+    )
+    upd.add_argument(
+        "--verdict-run",
+        type=int,
+        help="rec-3096: main ci.yml run id whose holds record is the basis of --closure-verdict satisfied "
+        "(one basis; cli_close_basis)",
+    )
+    upd.add_argument(
+        "--closure-approval-ref",
+        help="rec-3096: operator approval reference (no whitespace) for the close; the other basis (cli_close_basis)",
+    )
 
     # file-decision fields
     dec = parser.add_argument_group("--file-decision fields")
@@ -273,6 +306,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    record_dests = (*_UPDATE_REC_FIELD_MAP, *_UPDATE_REC_KWARG_MAP, *_UPDATE_REC_REJECTIONS, *_UPDATE_REC_BASIS_FLAGS)
+    pause_exit = rec_pause.dispatch(args, update_rec, record_dests)
+    if pause_exit is not None:
+        return pause_exit
 
     if args.file_rec:
         required = ["title", "target_file", "rec_context", "acceptance", "effort", "priority", "source"]
@@ -371,6 +409,17 @@ def main(argv: Optional[list[str]] = None) -> int:
             emit_status("ops_portal.update_rec", "failed", "invalid_update")
             return 1
         try:
+            basis = cli_close_basis(
+                args.update_rec,
+                updates.get("status"),
+                updates.get("resolution"),
+                args.closure_verdict,
+                args.verdict_run,
+                args.closure_approval_ref,
+            )
+            if basis.resolution is not None:
+                updates["resolution"] = basis.resolution
+            kwargs.update(basis.update_kwargs)
             update_rec(args.update_rec, updates, profile=args.profile, **kwargs)
         except (ValidationError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)

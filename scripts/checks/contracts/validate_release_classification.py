@@ -7,7 +7,8 @@ repository_only row that overrides a shipping directory default carries one chec
 destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
 from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108).
 The import and wheel-contents legs are later recs (rec-5814, rec-5593); the path-read leg is validate_file_location_roots'
-repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Never raises.
+repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Against the diff base, the count of
+destinations entries outside `stays` never rises (rec-6331). Never raises.
 """
 
 from __future__ import annotations
@@ -43,6 +44,11 @@ _WHY_MAX = 120
 ROADMAP_RELS = ("docs/ROADMAP-PLATFORM.yaml", "docs/ROADMAP-PLATFORM-ARCHIVE.yaml")
 AUDIT_REL = "audits/release-boundary-79f93f087.yaml"
 PROJECT_CONFIGURATION_REL = "docs/contracts/project-configuration.yaml"
+STAYS_HOME = "stays"
+COUNT_FIX = (
+    "a new file, or the extra part of a split, takes its Decision 301 cl.1 home outside config/ in the same change; "
+    f"only this repository's own deployment and development files join config/, under {STAYS_HOME}"
+)
 DEST_FIX = "add it under one home in release-classification.yaml destinations.paths, Decision 301 cl.2"
 
 
@@ -357,6 +363,31 @@ def _base_table(base_text: str | None) -> tuple[Table | None, str]:
     return table, ""
 
 
+def _ledger_sets(data: dict[str, Any]) -> tuple[set[str], set[str]] | None:
+    dest = data.get("destinations")
+    paths = dest.get("paths") if isinstance(dest, dict) else None
+    if not isinstance(paths, dict):
+        return None
+    if not all(isinstance(es, list) and all(isinstance(e, str) for e in es) for es in paths.values()):
+        return None
+    outside = {e for h, es in paths.items() if h != STAYS_HOME for e in es}
+    return outside, set(paths.get(STAYS_HOME, []))
+
+
+def _count_rise(table: Table, base: Table) -> str:
+    """Destinations count leg: entries outside the `stays` home never rise against the base (Decision 301 cl.2)."""
+    head, before = _ledger_sets(table.data), _ledger_sets(base.data)
+    homes = table.data.get("destinations", {}).get("homes") if isinstance(table.data.get("destinations"), dict) else None
+    if head is None or before is None or not isinstance(homes, dict):
+        return ""
+    if STAYS_HOME not in homes and head[0]:
+        return f"destinations.homes has no {STAYS_HOME!r} home, so entries outside it cannot be counted"
+    now, was = len(head[0] - before[1]), len(before[0])
+    if now <= was:
+        return ""
+    return f"destinations: entries outside {STAYS_HOME!r} rose from {was} at the base to {now} ({COUNT_FIX})"
+
+
 def _pin_raises(table: Table, base: Table) -> list[str]:
     base_rows = {**base.directories, **base.files}
     owners = {k: {r.rec for r in base_rows.values() if r.kind == k} for k in ("split", "candidate")}
@@ -429,8 +460,12 @@ def validate_release_classification(
         detail.append("destinations")
     base, why = _base_table(base_text)
     if base is None:
-        print(f"  NOTE: pin-raise half skipped ({why})")
+        print(f"  NOTE: pin-raise half and destinations count leg skipped ({why})")
     else:
+        rise = _count_rise(table, base)
+        if rise:
+            failed.append(f"{name}: {rise}")
+            detail.append("destinations")
         raised = _pin_raises(table, base)
         if raised:
             failed.append(

@@ -367,7 +367,8 @@ def validate_contract_drift(
                     base_doc = _load_contract_from_text(base_text)
                 except ContractValidationError:
                     continue
-                for err in check_amendment_for_diff(base_doc, head_doc):
+                head_resolved = resolve_refs(head_doc, target_dir)  # pass 1 admits only contracts that resolve
+                for err in check_amendment_for_diff(base_doc, head_doc, head_resolved):
                     failed.append(f"Contract drift: {name}: {err}")
                 for err in check_status_transition(base_doc, head_doc):
                     failed.append(f"Contract drift: {name}: {err}")

@@ -296,6 +296,44 @@ class TestDuckLakeTransportHelpers:
             )
         assert len(bodies) == 3
 
+    def test_ducklake_write_untyped_failure_names_api_cause(self, monkeypatch) -> None:
+        """A final untyped failure over the API names the access-log cause; a 409 never looks it up."""
+        import scripts.ops_data_portal as p
+
+        monkeypatch.setattr(
+            _writer_transport_mod,
+            "_resolve_writer_url",
+            lambda *a, **k: "https://abcde12345.execute-api.eu-west-2.amazonaws.com/live/ops/writer",
+        )
+        seen: list = []
+        monkeypatch.setattr(
+            "src.common.ducklake_reader_retry.api_explainer",
+            lambda service, region, session: lambda ids, started: seen.append(list(ids)) or "CAUSE-LINE",
+        )
+        resps = []
+        for i in range(3):
+            resp = _FakeResp(503, text='{"message": "Service Unavailable"}')
+            resp.headers = {"x-amzn-RequestId": f"00000000-0000-0000-0000-00000000000{i}"}
+            resps.append(resp)
+        _patch_writer_transport(monkeypatch, resps, sleeps=[])
+        with pytest.raises(RuntimeError, match=r"HTTP 503.*; CAUSE-LINE"):
+            p._ducklake_write("ops_recommendations", {"status": "open"}, action="file_ops", idempotency_ulid="u3")
+        assert seen == [[f"00000000-0000-0000-0000-00000000000{i}" for i in range(3)]]
+
+        conflict = _FakeResp(409, text="no such rec")
+        conflict.headers = {"x-amzn-RequestId": "00000000-0000-0000-0000-000000000009"}
+        _patch_writer_transport(monkeypatch, [conflict], sleeps=[])
+        with pytest.raises(RuntimeError, match="referential failure"):
+            p._ducklake_write("ops_recommendations", {"id": "rec-1"}, action="update_ops")
+        assert len(seen) == 1
+
+        long_typed = _FakeResp(500, text=json.dumps({"error_type": "unmapped", "detail": "x" * 600}))
+        long_typed.headers = {"x-amzn-RequestId": "00000000-0000-0000-0000-000000000008"}
+        _patch_writer_transport(monkeypatch, [long_typed], sleeps=[])
+        with pytest.raises(RuntimeError, match="HTTP 500") as info:
+            p._ducklake_write("ops_recommendations", {"status": "open"}, action="file_ops")
+        assert "CAUSE-LINE" not in str(info.value) and len(seen) == 1
+
 
 class TestCiRcaSmokeSink:
     """The CI RCA smoke dry-run sink (rec-5493): writes one projected line locally, never reaches the writer."""
