@@ -20,7 +20,7 @@ name: terraform-apply-sandbox
 #     red commit or rec id); a plain push never clears red (auto-allow-descendants is rejected --
 #     on linear-history main every commit is a descendant, so the latch would never latch).
 #   - A read-only pull_request job posts the ADVISORY terraform-converged commit status (NOT a
-#     required check, Decision 83) under the read-only PR role.
+#     required check, Decision 83) under the PR role.
 #   - A best-effort post-merge SHA->PR wake (Decision 76 poll-free; next-planning-session re-check
 #     is the authoritative baseline). Apply failures wire into ci-rca.yml (Decision 72/55).
 #
@@ -48,7 +48,7 @@ name: terraform-apply-sandbox
 #
 # Trust: assumes agent-platform-github-ci-apply, which trusts refs/heads/main ONLY (oidc.tf). A PR
 # or agent/* branch cannot assume it, so auto-apply is reachable only via a merge to main. The
-# advisory PR job assumes the read-only agent-platform-github-ci-pr role (refs/pull/*).
+# advisory and artifact PR jobs assume the agent-platform-github-ci-pr role (refs/pull/*).
 
 on:
   push:
@@ -88,7 +88,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The convergence record lives in its OWN S3 prefix, OUTSIDE tfstate/ (CD.35 5.5c): the read-only
+  # The convergence record lives in its OWN S3 prefix, OUTSIDE tfstate/ (CD.35 5.5c): the
   # PR role gets read on this prefix only and must never gain tfstate read.
   CONVERGENCE_BUCKET: agent-platform-data-lake
   CONVERGENCE_KEY: convergence/personal/sandbox.json
@@ -489,12 +489,12 @@ jobs:
   # DuckLake artifacts job: pull_request ONLY, same-repo gated (Decision 238 cutover, rec-4637).
   # The PR-time terraform plan moved to terraform-plan-trusted.yml (main's pull_request_target
   # workflow under agent-platform-github-ci-trusted-plan). This job only builds the PR's DuckLake
-  # artifacts under the planner role's PR-sub statement and uploads them to the fixed per-sha keys
+  # artifacts under the PR role (agent-platform-github-ci-pr) and uploads them to the fixed per-sha keys
   # (lambda-packages/<PR head sha>/..., plus inputs.json, rec-4372) that the trusted plan's
   # configuration addresses and that the merge-time apply and gated-apply re-verify or fetch
   # (Decision 154 cl.1, rec-2512). It writes no plan.bin, posts no status or comment and runs no
-  # terraform. Fork PRs are excluded by the job-level if: (fork OIDC cannot assume the planner
-  # role's non-reserved-session PR-sub statement). Advisory (Decision 83 / CD.20): never add it to
+  # terraform. Fork PRs are excluded by the job-level if: (a fork run cannot mint the OIDC token
+  # the role's trust asks for). Advisory (Decision 83 / CD.20): never add it to
   # required_status_checks.
   # ---------------------------------------------------------------------------
   ducklake-artifacts:
@@ -502,7 +502,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      id-token: write       # OIDC for the planner role (PR-sub, non-reserved session)
+      id-token: write       # OIDC for the PR role
       contents: read
 
     steps:
@@ -510,19 +510,19 @@ jobs:
 
       - uses: ./.github/actions/aws-region
 
-      - name: Configure AWS credentials (OIDC -- planner role, PR-sub, non-reserved session)
-        # role-session-name is set EXPLICITLY to a NON-reserved value -- it must NOT equal
-        # local.convergence_writer_session_name (terraform/personal/oidc.tf), which the planner's
-        # pr-sub trust statement StringNotEquals-enforces. Best-effort: before the gated apply creates
-        # the planner role (bootstrap window), the assume-role fails. continue-on-error keeps the job
-        # from failing; the build step below is skipped when creds are absent, so the job ends
-        # green-with-skipped rather than hard-failing during the bootstrap window.
+      - name: Configure AWS credentials (OIDC -- PR role)
+        # The role grants this build its two input reads and the upload of its own object names
+        # (rec-6598, terraform/personal/oidc_ci_roles.tf). role-session-name names this job in the
+        # AWS audit trail. Best-effort: continue-on-error keeps the job from failing when the assume
+        # fails; the build step below is then skipped and the next step raises a warning, so a green
+        # job alone does not show an upload: read the assumed role, the session name and the
+        # upload lines in the job log.
         id: oidc_plan
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-planner
-          role-session-name: terraform-plan-pr
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-pr
+          role-session-name: ducklake-artifacts-pr
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Surface a failed assume (no DuckLake artifacts will be uploaded)
@@ -530,7 +530,7 @@ jobs:
         # job is advisory and must not wedge a PR.
         if: steps.oidc_plan.outcome != 'success'
         run: |
-          echo "::warning::OIDC_ASSUME_FAILED could not assume agent-platform-github-ci-planner (PR-sub). The DuckLake artifact build is SKIPPED, so no per-sha artifacts are uploaded for this PR head sha."
+          echo "::warning::OIDC_ASSUME_FAILED could not assume agent-platform-github-ci-pr. The DuckLake artifact build is SKIPPED, so no per-sha artifacts are uploaded for this PR head sha."
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -551,7 +551,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Advisory status job: pull_request ONLY, read-only (CD.35 5.5).
-  # Reads the convergence record under the read-only PR role and posts the ADVISORY
+  # Reads the convergence record under the PR role and posts the ADVISORY
   # terraform-converged commit status. NOT a required check (Decision 83) -- a required status would
   # wedge the autonomous fix-merge once a record is red, or be admin-bypassed anyway. Same-repo only
   # (fork PRs cannot mint the OIDC token / write statuses; mirrors ci-rca.yml's fork gate).
@@ -561,7 +561,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      id-token: write     # OIDC for the read-only PR role
+      id-token: write     # OIDC for the PR role
       contents: read
       statuses: write     # post the advisory terraform-converged commit status
     steps:
@@ -572,7 +572,7 @@ jobs:
 
       - uses: ./.github/actions/aws-region
 
-      - name: Configure AWS credentials (OIDC -- PR read-only role)
+      - name: Configure AWS credentials (OIDC -- PR role, advisory read)
         # Best-effort: this advisory job must NEVER red a PR. Before the oidc.tf trust+read grant is
         # applied (the bootstrap window), or on any transient OIDC hiccup, the assume-role fails --
         # continue-on-error lets the job carry on. Decision 172 PR-2: it no longer carries on to a
