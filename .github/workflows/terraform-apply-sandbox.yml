@@ -38,9 +38,9 @@ name: terraform-apply-sandbox
 # Decision 183: TWO heal verbs reach gated-apply, both fed by Decision 77 artifact identity --
 #   - push: the digest-verified saved plan.bin fetched from S3 (fetch_plan, T2.21/DEP-07).
 #   - workflow_dispatch acknowledge-and-retry, guard-ROUTED: the SAME run's fresh plan.bin the
-#     guard inspected, handed over as a run-scoped SANDBOX_FRESH_PLAN_ARTIFACT (sha256 EMIT in
-#     apply-sandbox, VERIFY in gated-apply -- reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT
-#     pattern, verbatim). The two plan sources are mutually exclusive per run (fetch_plan is
+#     guard inspected, handed over as SANDBOX_FRESH_PLAN_ARTIFACT under tfplan/dispatch/ in the
+#     private bucket (sha256 EMIT in apply-sandbox, VERIFY in gated-apply -- reconcile.yml's
+#     RECONCILE_FRESH_PLAN_ARTIFACT pattern, verbatim). The two plan sources are mutually exclusive per run (fetch_plan is
 #     gated on push AND fresh_plan_pending != 'true'); a saved plan.bin is NEVER fetched on a
 #     dispatch. See docs/contracts/environment-taxonomy.yaml axis_a.sandbox_gated_apply and
 #     docs/contracts/deploy-paths.yaml's reconcile row for the routing rule between this path and
@@ -120,6 +120,7 @@ jobs:
       # mutually exclusive.
       fresh_plan_pending: ${{ steps.upload_fresh_plan_sha256.outcome == 'success' }}
       fresh_plan_sha256: ${{ steps.upload_fresh_plan_sha256.outputs.sha256 }}
+      fresh_plan_key: ${{ steps.store_fresh_plan.outputs.key }}
     permissions:
       id-token: write       # REQUIRED for OIDC token minting
       contents: read
@@ -403,20 +404,18 @@ jobs:
         if: success() && github.event_name == 'workflow_dispatch' && steps.guard.outputs.routed == 'true'
         run: echo "sha256=$(sha256sum ${{ env.WORKDIR }}/plan.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload fresh plan.bin as a run-scoped artifact (SANDBOX_FRESH_PLAN_ARTIFACT)
-        # Decision 183: guard-ROUTE on a workflow_dispatch acknowledge-and-retry (out-of-budget
-        # IAM/trust/destroy) -- hand the fresh plan.bin to gated-apply below via a GitHub-native
-        # run-scoped artifact (workflow token only -- no new IAM, no S3 write) so the episode
-        # completes in THIS SAME dispatch after one Environment approval, instead of stranding
-        # (the dispatch-vs-push deadlock rec-3522/rec-3135/rec-2918 identified). retention-days 2
-        # is the ephemeral_handoff class maximum (docs/contracts/github-actions-evidence.yaml),
-        # giving the human approval two days before the hand-off expires.
+      - name: Store fresh plan.bin for the approved job (SANDBOX_FRESH_PLAN_ARTIFACT)
+        # Decision 277: guard-ROUTE on a workflow_dispatch acknowledge-and-retry (out-of-budget
+        # IAM/trust/destroy) -- hand the fresh plan.bin to gated-apply below through the private
+        # bucket the push route already uses, so the episode completes in THIS SAME dispatch after
+        # one Environment approval, instead of stranding (rec-3522/rec-3135/rec-2918). The write is
+        # create-only and the attempt number names a re-run's own object. The lifecycle rule
+        # dispatch-plan-expiry (terraform/personal/main.tf) gives the approval two days.
+        id: store_fresh_plan
         if: success() && github.event_name == 'workflow_dispatch' && steps.guard.outputs.routed == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sandbox-fresh-plan-${{ github.run_id }}
-          path: ${{ env.WORKDIR }}/plan.bin
-          retention-days: 2
+        env:
+          KEY: tfplan/dispatch/sandbox/${{ github.run_id }}-${{ github.run_attempt }}.bin
+        run: aws s3api put-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" --body "$WORKDIR/plan.bin" --if-none-match '*' >/dev/null && echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       - name: Write convergence record (always-run, red-on-failure)
         id: record_write
@@ -729,21 +728,20 @@ jobs:
           mode: fetch
           artifact-sha: ${{ steps.artifact_sha.outputs.value }}
 
-      - name: Download fresh plan.bin artifact (SANDBOX_FRESH_PLAN_ARTIFACT handoff)
-        # Decision 183: the guard-ROUTEd workflow_dispatch's fresh re-plan was uploaded by
-        # apply-sandbox above -- download the SAME plan.bin it uploaded rather than fetching a
-        # saved plan from S3 (there is none on this route). GitHub-native artifact transport only
-        # (workflow token) -- no new IAM/S3.
+      - name: Fetch fresh plan.bin (SANDBOX_FRESH_PLAN_ARTIFACT handoff)
+        # Decision 277: the guard-ROUTEd workflow_dispatch's fresh re-plan was stored by
+        # apply-sandbox above -- fetch the SAME plan.bin by the key it emitted. An expired or missing
+        # object fails the job; the heal is a new acknowledge-and-retry dispatch.
+        id: fetch_fresh_plan
         if: needs.apply-sandbox.outputs.fresh_plan_pending == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: sandbox-fresh-plan-${{ github.run_id }}
-          path: ${{ env.WORKDIR }}
+        env:
+          KEY: ${{ needs.apply-sandbox.outputs.fresh_plan_key }}
+        run: aws s3api get-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" "$WORKDIR/plan.bin" >/dev/null
 
       - name: Verify downloaded fresh plan.bin sha256 (SANDBOX_FRESH_PLAN_ARTIFACT sha256 download-side VERIFY)
-        # Decision 183, symmetric with apply-sandbox's EMIT: re-derive the artifact's sha256 here
+        # Decision 183, symmetric with apply-sandbox's EMIT: re-derive the file's sha256 here
         # and compare against the job output it emitted, so byte-integrity across the job boundary
-        # is independently checkable, not merely "an artifact was downloaded".
+        # is independently checkable, not merely "an object was fetched".
         id: verify_fresh_plan_sha256
         if: needs.apply-sandbox.outputs.fresh_plan_pending == 'true'
         working-directory: ${{ env.WORKDIR }}

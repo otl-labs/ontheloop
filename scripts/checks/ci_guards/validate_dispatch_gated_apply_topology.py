@@ -5,8 +5,8 @@ rec-2918 identified a dispatch-vs-push deadlock: the workflow_dispatch acknowled
 IAM / trust / destroy) and have nowhere to go -- gated-apply's job-level `if` admitted a push event
 only, so a routed dispatch's fresh plan was silently discarded and the red convergence record
 stayed latched. Decision 183 makes gated-apply DISPATCH-REACHABLE: reachable from EITHER heal verb,
-with the fresh plan.bin handed over as a run-scoped SANDBOX_FRESH_PLAN_ARTIFACT (mirrors
-reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT hand-off verbatim) instead of being fetched from S3.
+with the fresh plan.bin handed over as SANDBOX_FRESH_PLAN_ARTIFACT, one object per run attempt under
+tfplan/dispatch/ in the private bucket (mirrors reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT hand-off).
 
 Thirteen invariants, asserted over the PARSED workflow (never a whole-file grep, matching the sibling
 scripts.verify_ci_workflow._check_recovery_workflow_topology shape this guard is modelled on):
@@ -17,12 +17,13 @@ scripts.verify_ci_workflow._check_recovery_workflow_topology shape this guard is
         Decision 92) and its `apply` step applies plan.bin verbatim; no step in the job re-plans
         (Decision 77 no-TOCTOU -- a `terraform plan` smuggled into gated-apply would defeat the
         guard's inspection of the applied plan).
-  (iii) apply-sandbox declares the three job outputs the hand-off depends on: fresh_plan_pending
-        (derived from the EMIT step's outcome), fresh_plan_sha256, and artifact_sha.
-  (iv)  the upload-artifact step and the sha256 EMIT step are gated on BOTH a workflow_dispatch
-        event and a guard-routed verdict -- the fresh plan.bin must never upload on a push (it
-        already has a saved plan in S3) or on an un-routed dispatch (nothing to hand off).
-  (v)   gated-apply's download-artifact and sha256 VERIFY steps are gated on fresh_plan_pending;
+  (iii) apply-sandbox declares the four job outputs the hand-off depends on: fresh_plan_pending
+        (derived from the EMIT step's outcome), fresh_plan_sha256, fresh_plan_key, and artifact_sha.
+  (iv)  the store step and the sha256 EMIT step are gated on BOTH a workflow_dispatch event and a
+        guard-routed verdict -- the fresh plan.bin must never be stored on a push (it already has a
+        saved plan) or on an un-routed dispatch (nothing to hand off) -- and the store is a
+        create-only write to this run attempt's own key.
+  (v)   gated-apply's fetch step reads the emitted key; it and the sha256 VERIFY step are gated on fresh_plan_pending;
         fetch_plan is gated on ITS NEGATION plus push -- the two plan sources stay mutually
         exclusive and a saved plan.bin is never fetched on a dispatch.
   (vi)  the artifact-sha chain survives the widened reach: gated-apply's artifact_sha step echoes
@@ -64,6 +65,7 @@ _FRESH_PLAN_PENDING = "needs.apply-sandbox.outputs.fresh_plan_pending == 'true'"
 _FRESH_PLAN_NOT_PENDING = "needs.apply-sandbox.outputs.fresh_plan_pending != 'true'"
 _ACK_INPUT = "acknowledge_red_commit"
 _ARTIFACT_MARKER = "SANDBOX_FRESH_PLAN_ARTIFACT"
+_STORE_KEY = "tfplan/dispatch/sandbox/${{ github.run_id }}-${{ github.run_attempt }}.bin"
 _REVISE_DISJUNCT = (
     "github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise'"
 )
@@ -90,6 +92,12 @@ def _find_step(steps: list[dict[str, Any]], step_id: str) -> dict[str, Any] | No
     """A step by its `id`. Steps carrying no id are selected by their name marker at the call
     site instead (invariants (iv)/(v)) -- never positionally."""
     return next((step for step in steps if step.get("id") == step_id), None)
+
+
+def _only_step(steps: list[dict[str, Any]], step_id: str) -> dict[str, Any]:
+    """The one step carrying `step_id`, else an empty step, so an ambiguous id fails its invariant."""
+    matches = [step for step in steps if step.get("id") == step_id]
+    return matches[0] if len(matches) == 1 else {}
 
 
 def _check_invariant_i(failed: list[str], gated_if: str) -> None:
@@ -140,6 +148,12 @@ def _check_invariant_iii(failed: list[str], apply_sandbox_outputs: dict[str, Any
     )
     _report(
         failed,
+        "(iii) apply-sandbox declares fresh_plan_key from the store step",
+        "steps.store_fresh_plan.outputs.key" in str(apply_sandbox_outputs.get("fresh_plan_key", "")),
+        repr(apply_sandbox_outputs.get("fresh_plan_key")),
+    )
+    _report(
+        failed,
         "(iii) apply-sandbox declares artifact_sha",
         "steps.artifact_sha.outputs.value" in str(apply_sandbox_outputs.get("artifact_sha", "")),
         repr(apply_sandbox_outputs.get("artifact_sha")),
@@ -155,33 +169,33 @@ def _check_invariant_iv(failed: list[str], apply_sandbox_steps: list[dict[str, A
         emit_step is not None and _DISPATCH_EVENT in emit_if and "steps.guard.outputs.routed == 'true'" in emit_if,
         repr(emit_if),
     )
-    # Identity-anchored on the artifact marker, never positional: a first-match `next()` over
-    # every actions/upload-artifact step would silently validate an UNRELATED upload added earlier
-    # in the job and let an ungated fresh-plan upload through.
-    uploads = [step for step in apply_sandbox_steps if str(step.get("uses", "")).startswith("actions/upload-artifact")]
-    marked = [step for step in uploads if _ARTIFACT_MARKER in str(step.get("name", ""))]
-    upload_step = marked[0] if len(marked) == 1 else None
-    upload_if = str(upload_step.get("if", "")) if upload_step else ""
+    store_step = _only_step(apply_sandbox_steps, "store_fresh_plan")
+    store_if = str(store_step.get("if", ""))
     _report(
         failed,
-        "(iv) the upload-artifact step is gated on workflow_dispatch AND guard routed",
-        upload_step is not None and _DISPATCH_EVENT in upload_if and "steps.guard.outputs.routed == 'true'" in upload_if,
-        f"{len(marked)} of {len(uploads)} upload step(s) name {_ARTIFACT_MARKER}; if={upload_if!r}",
+        "(iv) the store step is gated on workflow_dispatch AND guard routed",
+        _DISPATCH_EVENT in store_if and "steps.guard.outputs.routed == 'true'" in store_if,
+        repr(store_if),
+    )
+    body, key = str(store_step.get("run", "")), (store_step.get("env") or {}).get("KEY")
+    _report(
+        failed,
+        "(iv) the store step is a create-only write to this run attempt's own key",
+        key == _STORE_KEY and "aws s3api put-object" in body and "--if-none-match '*'" in body,
+        f"KEY={key!r}; run={body!r}",
     )
 
 
 def _check_invariant_v(failed: list[str], gated_steps: list[dict[str, Any]]) -> None:
-    # Identity-anchored for the same reason invariant (iv) is: an unrelated download-artifact
-    # step added earlier in the job must not be validated in the fresh plan's place.
-    downloads = [step for step in gated_steps if str(step.get("uses", "")).startswith("actions/download-artifact")]
-    marked = [step for step in downloads if _ARTIFACT_MARKER in str(step.get("name", ""))]
-    download_step = marked[0] if len(marked) == 1 else None
-    download_if = str(download_step.get("if", "")) if download_step else ""
+    fetch_step = _only_step(gated_steps, "fetch_fresh_plan")
+    fetch_key = str((fetch_step.get("env") or {}).get("KEY", ""))
     _report(
         failed,
-        "(v) gated-apply's download-artifact step is gated on fresh_plan_pending",
-        download_step is not None and _FRESH_PLAN_PENDING in download_if,
-        f"{len(marked)} of {len(downloads)} download step(s) name {_ARTIFACT_MARKER}; if={download_if!r}",
+        "(v) gated-apply's fetch step reads the emitted key and is gated on fresh_plan_pending",
+        _FRESH_PLAN_PENDING in str(fetch_step.get("if", ""))
+        and "needs.apply-sandbox.outputs.fresh_plan_key" in fetch_key
+        and "aws s3api get-object" in str(fetch_step.get("run", "")),
+        f"if={fetch_step.get('if')!r}; KEY={fetch_key!r}",
     )
     verify_step = _find_step(gated_steps, "verify_fresh_plan_sha256")
     verify_if = str(verify_step.get("if", "")) if verify_step else ""
