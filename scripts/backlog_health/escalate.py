@@ -2,12 +2,11 @@
 
 Runs in the CREDENTIALED escalate job (id-token, portal writes). Treats probe.py's verdict
 artifact as UNTRUSTED INPUT produced by a job that executed rec-authored commands with no
-credentials of its own: `_rejoin_probe_verdicts` schema-validates it (only rec_id -> one of
-probe.VERDICTS survives) and rejoins it against census.json's own probe_payload on rec_id +
-acceptance_sha256, so a verdict for a rec_id census never sent to probe, or whose acceptance has
-since changed, is dropped rather than trusted. `build_findings` then intersects every class's
-finding set against a FRESH read of the currently-open recs, so a rec closed or edited between
-census and escalate can never be acted on.
+credentials of its own: `rejoin_probe_verdicts` schema-validates it (only rec_id -> one of
+probe.VERDICTS survives) and rejoins it on rec_id + acceptance_sha256 against both the payload census
+sent and escalate's own read of the open recs, so a verdict for a rec_id census never sent to probe,
+or whose acceptance has since changed, is dropped rather than trusted. classify_all evaluates
+that one read joined to probe.json, so a rec closed or edited between census and escalate can never be acted on.
 
 Four calls to scripts.rec_episode.run_episode, one per defect class, each with its own
 `source` (registered in config/agent/data_quality/source_registry.yaml). Never closes or updates
@@ -56,13 +55,20 @@ def _validate_probe_artifact(probe_artifact: dict[str, Any]) -> dict[str, str]:
     return clean
 
 
-def rejoin_probe_verdicts(census_result: dict[str, Any], probe_artifact: dict[str, Any]) -> dict[str, str]:
-    """Rejoin the (untrusted) probe verdicts against census's own probe_payload on rec_id +
-    acceptance_sha256 -- a verdict for a rec_id census never sent to probe, or whose acceptance
-    has since changed (a stale/tampered acceptance_sha256), is dropped rather than trusted."""
+def rejoin_probe_verdicts(
+    handoff: dict[str, Any], probe_artifact: dict[str, Any], census_result: dict[str, Any]
+) -> dict[str, str]:
+    """Keep an (untrusted) probe verdict only for a rec whose acceptance_sha256 is the same in the
+    payload census handed to probe and in escalate's own census: a verdict for a rec_id never sent,
+    since closed, or whose acceptance has since changed is dropped rather than trusted."""
     clean_verdicts = _validate_probe_artifact(probe_artifact)
-    sent_ids = {entry["id"] for entry in census_result["probe_payload"]}
-    return {rec_id: verdict for rec_id, verdict in clean_verdicts.items() if rec_id in sent_ids}
+    sent = {entry["id"]: entry.get("acceptance_sha256") for entry in handoff["probe_payload"]}
+    current = {entry["id"]: entry["acceptance_sha256"] for entry in census_result["probe_payload"]}
+    return {
+        rec_id: verdict
+        for rec_id, verdict in clean_verdicts.items()
+        if rec_id in current and sent.get(rec_id) == current[rec_id]
+    }
 
 
 def build_findings(
