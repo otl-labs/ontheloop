@@ -1,0 +1,328 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-results-by-attempt
+intent: >-
+  A re-run of a persona-verdict job publishes the verdict that re-run produced, or "no result", and never an earlier
+  attempt's (rec-6362): each attempt uploads its results under a name that carries its number, and the post job asks for
+  the attempt that last ran the uploading job. rec-6478 (code reviewer on DeepSeek) needs this before its build.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-results-by-attempt.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6362 (Medium, ws-agents-in-github), a defect in the T4.32 verdict chain.
+  Closes no criterion.
+closes_criteria: []
+cites: [dec:235, dec:264, dec:271, dec:290, dec:312]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: >-
+      Jobs run and run-fallback each gain the output results_attempt: ${{ github.run_attempt }}, and upload as
+      persona-verdict-results-${{ github.run_attempt }} and persona-verdict-results-fallback-${{ github.run_attempt }}. post
+      downloads persona-verdict-results-${{ needs.run.outputs.results_attempt }} and
+      persona-verdict-results-fallback-${{ needs.run-fallback.outputs.results_attempt }}. A job that did not run has an empty
+      output, so the name matches no artifact and post says "no result"; the name itself is never empty (an empty name
+      downloads every artifact). Nothing else in the file changes.
+  - file: scripts/checks/ci_guards/_persona_verdict_fallback.py
+    action: Modify
+    purpose: >-
+      ATTEMPT = "${{ github.run_attempt }}" and FALLBACK_OUTPUTS = {"results_attempt": ATTEMPT}. The run job's outputs pin
+      gains results_attempt; outputs joins JOB_KEYS and is pinned to exactly FALLBACK_OUTPUTS, with "closed set" in the message.
+  - file: scripts/checks/ci_guards/_persona_verdict_keyed.py
+    action: Modify
+    purpose: RESULTS and RESULTS_FALLBACK, the pinned upload names, end in -{ATTEMPT}.
+  - file: scripts/checks/ci_guards/_persona_verdict_post.py
+    action: Modify
+    purpose: >-
+      RUN_RESULTS and FALLBACK_RESULTS pin the two download names to the producing job's results_attempt output, in ARTIFACTS,
+      OPTIONAL and _kind; a bare name or post's own github.run_attempt is refused.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: >-
+      ARTIFACT_DIRS holds the two upload names (both results) and the two download names (results, results-fallback), from the
+      constants above; UPLOAD_DIRS goes, since upload and download names now differ.
+  - file: docs/contracts/github-actions-evidence.yaml
+    action: Modify
+    purpose: >-
+      The two artifact_uploads rows for persona-verdict-results carry the new names; class and retention stay. A new
+      amendment_log entry (correction) names this plan and rec-6362.
+  - file: scripts/personas/telemetry_send.py
+    action: Modify
+    purpose: >-
+      results_job(name) returns the uploading job of a results artifact named with or without its attempt, else None; the
+      two membership tests and artifact() use it. The bare name stays admitted because runs from before the merge are listed
+      for 72 hours. ARTIFACTS, tokens, counters and exits do not change.
+  - file: scripts/personas/transcript_ingest_account.py
+    action: Modify
+    purpose: Its two membership tests and members() read the job from telemetry_send.results_job; nothing else changes.
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: >-
+      The Actions critique lane reads findings from "that run's highest-numbered persona-verdict-results-<attempt> artifact"
+      and "the persona-verdict-results-fallback-<attempt> artifact's". Two phrases only.
+  - file: tests/ci/test_persona_verdict_results_attempt.py
+    action: Create
+    purpose: >-
+      Replays job-level re-runs over the live workflow's own names and outputs, with the action's rule (highest artifact id of
+      that exact name). Nodes: test_post_job_downloads_only_the_current_attempts_results (run and run-fallback; ids out of
+      attempt order, then a stopped attempt), test_a_re_run_of_post_alone_still_reads_the_verdict_the_run_job_produced,
+      test_an_earlier_fallback_verdict_is_not_read_once_the_fallback_is_skipped.
+  - file: tests/checks/ci_guards/test__persona_verdict_fallback.py
+    action: Modify
+    purpose: Red cases for a run job or a run-fallback job without the results_attempt output; no existing case changes.
+  - file: tests/checks/ci_guards/test__persona_verdict_keyed.py
+    action: Modify
+    purpose: Red case upload-name-without-an-attempt.
+  - file: tests/checks/ci_guards/test__persona_verdict_post.py
+    action: Modify
+    purpose: Red cases results-without-an-attempt and results-of-posts-own-attempt.
+  - file: tests/checks/ci_guards/test_validate_persona_verdict_chain.py
+    action: Modify
+    purpose: >-
+      download-wrong-path expects the new download name and test_stale_evidence_row_is_refused drops the row by the RESULTS
+      constant; both still refuse the same mutation.
+  - file: tests/personas/telemetry_send_fakes.py
+    action: Modify
+    purpose: add_artifact's default name becomes persona-verdict-results-1, so every existing sweep test runs on the new shape.
+  - file: tests/personas/test_telemetry_send.py
+    action: Modify
+    purpose: >-
+      test_upload_step_names_match_the_keyed_check compares ARTIFACTS, each name with -{keyed.ATTEMPT} added, to the keyed pins.
+      No added line: the file is at its 500 limit.
+  - file: tests/personas/test_telemetry_send_attempts.py
+    action: Create
+    purpose: >-
+      Nodes test_results_artifacts_are_admitted_with_or_without_their_attempt and
+      test_every_attempts_results_artifact_is_sent, with the api and writer fixtures of test_telemetry_send_unfinished.py.
+  - file: tests/checks/contracts/test_plan_critic_flip.py
+    action: Modify
+    purpose: New node test_the_actions_lane_names_the_results_artifact_by_attempt.
+bundled_recommendations: [rec-6362]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    rec-6362's acceptance holds: bin/venv-python -m pytest
+    tests/ci/test_persona_verdict_results_attempt.py::test_post_job_downloads_only_the_current_attempts_results -q
+  - >-
+    After a job-level re-run, post reads the results of the attempt that last ran the uploading job, whatever the artifact
+    ids; when that attempt uploaded nothing it reads nothing, so judge() posts "no result".
+  - A re-run of post alone still publishes the verdict the run job produced in the earlier attempt.
+  - An earlier attempt's fallback verdict is not published over a later primary verdict.
+  - The chain check refuses a results upload or download whose name lacks the producing attempt.
+  - >-
+    Both telemetry sweeps read results artifacts named with or without an attempt, and every existing sweep test passes with
+    no assertion loosened.
+  - "Live, after merge: attempt 2 of a re-run job has its own results artifact downloaded by post, and both sweeps account for it."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The re-run replay passes over the live workflow.
+    command: bin/venv-python -m pytest tests/ci/test_persona_verdict_results_attempt.py -q
+    expected: exit 0, four passed
+    fix_if: a node fails; fix the workflow names or outputs, never the replay's highest-id rule
+    hermetic: true
+    expected_literals: ["4 passed"]
+    graduation: graduate
+    graduation_check_id: persona-results-by-attempt-units
+  - step: 2
+    phase: pre-deploy
+    action: The new pins, sweep and lane nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_telemetry_send.py::test_upload_step_names_match_the_keyed_check
+      tests/personas/test_telemetry_send_attempts.py::test_results_artifacts_are_admitted_with_or_without_their_attempt
+      tests/personas/test_telemetry_send_attempts.py::test_every_attempts_results_artifact_is_sent
+      tests/checks/contracts/test_plan_critic_flip.py::test_the_actions_lane_names_the_results_artifact_by_attempt
+      tests/checks/ci_guards/test__persona_verdict_fallback.py::test_run_fallback_shape_is_closed
+      tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_stale_evidence_row_is_refused -q
+    expected: exit 0, six passed
+    fix_if: a node fails or is missing; fix the source or create the node, never loosen an assertion (Decision 235)
+    hermetic: true
+    expected_literals: ["6 passed"]
+    graduation: waive
+    graduation_waiver_reason: step 1 is the standing guard on the behaviour; these nodes already run in both tiers
+  - step: 3
+    phase: pre-deploy
+    action: The chain, sweep and evidence suites pass whole.
+    command: >-
+      bin/venv-python -m pytest tests/checks/ci_guards/test__persona_verdict_keyed.py
+      tests/checks/ci_guards/test__persona_verdict_post.py tests/checks/ci_guards/test__persona_verdict_fallback.py
+      tests/checks/ci_guards/test_validate_persona_verdict_chain.py tests/personas/test_telemetry_send.py
+      tests/personas/test_telemetry_send_attempts.py tests/personas/test_telemetry_send_unfinished.py
+      tests/personas/test_transcript_ingest.py
+      tests/personas/test_transcript_ingest_account.py tests/personas/test_run_listing.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      One real job-level re-run from main. Push one fixture-only head that rewrites
+      tests/fixtures/persona_verdict/fixture_pr/proceed.txt, wait for its persona-verdict run (RUN) to finish, re-run its run
+      job (POST repos/otl-labs/ontheloop/actions/jobs/<run job id>/rerun), wait again, run the command, then close the
+      fixture PR unmerged.
+    command: >-
+      : "${RUN:?set RUN}" && P=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/attempts/2/jobs" --jq
+      '.jobs[] | select(.name == "post") | .id') && L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$P/logs") &&
+      GOT=$(printf '%s\n' "$L" | grep -oE -- '- persona-verdict-results-[0-9]+ \(ID: [0-9]+' | tr -d '\n') && WANT=$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name ==
+      "persona-verdict-results-2") | .id') && echo "got=$GOT want=$WANT" && test "$GOT" = "- persona-verdict-results-2 (ID: $WANT"
+    expected: >-
+      Exit 0 and one got= line that names persona-verdict-results-2 with the id want= shows. Record RUN and both ids.
+    fix_if: >-
+      got= names attempt 1 or is empty: the output did not reach post; revert the build PR and report to this plan's owner
+    hermetic: false
+    after_merge: true
+    after_merge_reason: persona-verdict.yml is a workflow_run workflow, so only main's copy ever runs
+    after_merge_due_days: 3
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Both sweeps account for the re-run. SWEEP is the first persona-telemetry-send run created after RUN's second attempt
+      finished (it runs hourly).
+    command: >-
+      : "${RUN:?set RUN}" "${SWEEP:?set SWEEP}" && J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$SWEEP/jobs" --jq
+      '.jobs[0].id') && L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$J/logs") && printf '%s\n' "$L" | grep -F "end
+      run=$RUN attempt=2 outcome=sent" && printf '%s\n' "$L" | grep -F "account run=$RUN attempt=2 outcome=accounted"
+    expected: Exit 0 and both lines printed.
+    fix_if: >-
+      outcome no_upload or no_artifact: the sweep did not admit the new name; fix results_job. A held or deferred line: read
+      the next hourly sweep
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the sweep reads runs of main's workflow, which carries the new names only after the merge
+    after_merge_due_days: 3
+test_obligations:
+  - source: .github/workflows/persona-verdict.yml
+    behavior: post reads only the attempt that last ran the uploading job, or nothing
+    verification_step: 1
+    test_selector: tests/ci/test_persona_verdict_results_attempt.py::test_post_job_downloads_only_the_current_attempts_results
+    red_green_expectation: red before (attempt 1's verdict is read in attempt 2), green after
+  - source: .github/workflows/persona-verdict.yml
+    behavior: a fallback verdict from an earlier attempt is not published over a later primary verdict
+    verification_step: 1
+    test_selector: tests/ci/test_persona_verdict_results_attempt.py::test_an_earlier_fallback_verdict_is_not_read_once_the_fallback_is_skipped
+    red_green_expectation: red before, green after
+  - source: scripts/checks/ci_guards/_persona_verdict_fallback.py
+    behavior: both producing jobs must expose exactly their attempt as an output
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test__persona_verdict_fallback.py::test_run_fallback_shape_is_closed
+    red_green_expectation: red with the two new cases on main's guard, green after
+  - source: scripts/checks/ci_guards/_persona_verdict_keyed.py
+    behavior: an upload name without its attempt is refused
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test__persona_verdict_keyed.py
+    red_green_expectation: red with the new case on main's guard and workflow (the bare name is today's pin), green after
+  - source: scripts/checks/ci_guards/_persona_verdict_post.py
+    behavior: a download name that is bare or uses post's own attempt is refused
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test__persona_verdict_post.py
+    red_green_expectation: red with the bare-name case on main's guard, green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: each upload and download name keeps its one work directory, and evidence rows match the uploads
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_stale_evidence_row_is_refused
+    red_green_expectation: red before (no attempt-named row to drop), green after
+  - source: docs/contracts/github-actions-evidence.yaml
+    behavior: the declared rows equal the workflow's uploads
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_green_on_an_unedited_copy
+    red_green_expectation: red with the workflow changed and the rows not, green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: every attempt's results artifact is sent, under the new name and the old
+    verification_step: 2
+    test_selector: tests/personas/test_telemetry_send_attempts.py::test_every_attempts_results_artifact_is_sent
+    red_green_expectation: red before (the attempt name is unknown), green after
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: the accounting sweep reads attempt-named results artifacts
+    verification_step: 3
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_status_tokens_end_delivered_red_or_counted
+    red_green_expectation: red before once the fake's default name carries an attempt, green after
+  - source: .claude/commands/plan.md
+    behavior: the lane names the artifact a planner reads findings from
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_plan_critic_flip.py::test_the_actions_lane_names_the_results_artifact_by_attempt
+    red_green_expectation: red before, green after
+constraints:
+  - "No persona image input changes (config/persona_image.yaml build.files and build.copy list none of these files): no re-pin."
+  - No edit to a persona-dual-run.yaml watched path; the decision_scout calibration window does not reset.
+  - No new job, permission, secret, Environment, egress host or IAM grant; no extra CI job.
+  - merge_checks.standing (Decision 312) is untouched; this changes which verdict a re-run posts, never which one stands.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Seen live 2026-12-22: run 51178363450 attempt 2 uploaded its own results (artifact 17599299841), and its post job
+    downloaded attempt 1's (17599340655). Ids are not in attempt order, and download-artifact takes the highest id of a name.
+  - >-
+    rec-6362 suggested post download its own github.run_attempt. That loses the verdict when only post is re-run ("Re-run
+    failed jobs" after a failed post), so the name comes from the producing job's output, which GitHub keeps for jobs a
+    re-run leaves out (docs.github.com, re-run workflows and jobs).
+  - >-
+    Not download by artifact id: download-artifact v8.0.2 first keeps only the highest id per name, then matches ids, so a
+    lower-id attempt cannot be fetched under one shared name (its src/download-artifact.ts, read 2026-12-23).
+  - >-
+    A failed job still sets its outputs: 5 of 5 failed run jobs read (such as 50566251435) log "Evaluate and set job outputs".
+  - >-
+    persona-verdict-prepared and -wheels keep fixed names. prepare is the root job, and a full re-run drops the earlier
+    attempt's artifacts (run 51212083304 lists only attempt 2's), so only a hand re-run of prepare alone could leave two; none
+    of the 13 re-runs among the last 1,000 runs did. wheels is hash-locked and the same in every attempt.
+  - >-
+    Effect on the gate: a re-run that stops before a verdict now ends "no result", where it used to repeat the earlier one. A
+    REVISE still stands (Decision 312); a PROCEED needs a re-run that finishes.
+  - >-
+    Reader outside scope: PLAN-plan-critic-self-consistency step 6 (unproven, owned by rec-6504) selects the bare artifact name.
+    rec-6504 carries the note; its owner amends the selector before that proof. Other plans that name it are proven.
+  - "Prototype: /mnt/project-files/rerun-verdict-attempt-rec-6362/prototype.patch (whole change with tests, on main a7a74038)."
+  - >-
+    Graduated shards kept, their nodes and commands unchanged: litellm-rows-version-transition,
+    persona-proxy-cut-answer-units, persona-verdict-chain-shape, persona-verdict-fallback-run-guards,
+    persona-verdict-fixture-run-guards, persona-verdict-wake-shape, plan-critic-carry-fresh-cases, plan-critic-flip,
+    telemetry-send-hidden-runs-units.
+  - >-
+    Near caps, with the change in place: persona-verdict.yml 498 of 500, telemetry_send.py 498,
+    test_validate_persona_verdict_chain.py 496, test_telemetry_send.py 500 (hence the new test file).
+  - >-
+    selection_budget: breadth_waived (264 modules, test half 259 to 991 s of 991). red_overlap 2026-12-23: clear, no reds.
+gate_rounds: []
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/personas/test_telemetry_send.py::test_upload_step_names_match_the_keyed_check"
+    disposition: planned-change
+    cite: "acceptance_criteria[5]"
+  - candidate: "[assertion-changed] tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_stale_evidence_row_is_refused"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Apply the prototype patch, or re-make it by hand where main has moved; read every hunk against the scope rows.
+  - >-
+    Measure the near-cap files against main first. Past 500, results_job and RESULTS_NAME move to a new
+    scripts/personas/results_names.py through an amendment, never a raise.
+  - Run steps 1 to 4. Commit without a Resolves trailer, since steps 5 and 6 are still owed.
+  - Merge on green, then run steps 5 and 6 the same day and close rec-6362 with a proof PR.
+  - Tell the coordinator on merge, so rec-6478's build can start.
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    Two sweeps learn a new spelling of an artifact name; the runs they take, the outcome each run ends with, their caps and
+    their counters are unchanged.
+rollback: Revert the build PR; the sweeps' admission of both names makes the order safe either way for one day of artifacts.
