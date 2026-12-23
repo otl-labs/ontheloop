@@ -163,6 +163,7 @@ class CiRcaContext(BaseModel):
     repair_track: Optional[str] = Field(default=None, pattern=r"^(test_defect|product_regression)$")
     repair_track_confirmed: Optional[str] = Field(default=None, pattern=r"^(test_defect|product_regression)$")
     workflow_tier: Optional[str] = None
+    class_key: Optional[str] = None
     # Written only by scripts/ci_rca/fallback.py: the agent terminal subtype when the fallback filed the rec.
     agent_failure: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_]{1,40}$")
 
@@ -209,39 +210,28 @@ def is_track_a(context: dict) -> bool:
     )
 
 
-def preventive_deficiency(context: dict) -> list[str]:
-    if context.get("preventive_action") or is_track_a(context):
-        return []
-    return ["preventive_action is required unless the red is Track A (is_track_a)"]
-
-
 def derive_ci_rca_priority(context: dict) -> str:
     return "High" if is_track_a(context) else "Critical"
 
 
-_PORTAL_OWNED_KEYS = ("workflow_tier", "repair_track_confirmed", "regression_of")
+_PORTAL_OWNED_KEYS = ("workflow_tier", "repair_track_confirmed", "regression_of", "class_key")
+
+_UNSPECIFIC_CHECKS = frozenset({"", "unknown", "pytest"})
+
+
+def class_key(bundle: dict) -> Optional[str]:
+    """The failing check that names a red's failure class (red-main-recovery.yaml preventive.class_key)."""
+    check = str(bundle.get("failed_check") or "")
+    if check in _UNSPECIFIC_CHECKS or check.startswith("evidence_insufficient"):
+        if bundle.get("workflow_to_tier_resolution") == "CI":
+            return None
+        return str(bundle.get("workflow_name") or "") or None
+    return check.split("::", 1)[0] if check.startswith("tests/") else check
 
 
 def apply_track_rules(fields: dict, context_v2_json: dict, *, portal_regression: bool, mode: str) -> None:
-    """Derive priority and enforce the conditional preventive_action (Decision 226).
-
-    When the portal itself made the red Track B (it set regression_of, or no verified bundle stamped
-    workflow_tier) the missing preventive is stamped, never raised, so a red is never left unfiled.
-    """
+    """Derive priority from the repair track (Decision 226 cl.1)."""
     fields["priority"] = derive_ci_rca_priority(context_v2_json)
-    deficiency = preventive_deficiency(context_v2_json)
-    if not deficiency:
-        return
-    portal_made_b = context_v2_json.get("repair_track") == "test_defect" and (
-        portal_regression or not context_v2_json.get("workflow_tier")
-    )
-    if portal_made_b:
-        _stamp_warn_mode_reject(context_v2_json, ["preventive_required"])
-        context_v2_json["warn_mode_reject"]["mode_at_write"] = mode
-        return
-    if mode == "strict":
-        raise ValueError("[CI_RCA_SCHEMA] " + "; ".join(deficiency))
-    _stamp_warn_mode_reject(context_v2_json, ["preventive_required"])
 
 
 def _validate_ci_rca_context_v2(context_v2_json: dict) -> list[str]:

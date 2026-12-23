@@ -16,7 +16,6 @@ from scripts.ops_portal.ci_rca_schema import (
     CiRcaContext,
     derive_ci_rca_priority,
     is_track_a,
-    preventive_deficiency,
 )
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS
 from tests.fixtures.ops_rec_rows import reader_rec_row
@@ -80,14 +79,6 @@ class TestRepairTrack:
 
     def test_missing_preventive_action_validates(self) -> None:
         assert CiRcaContext.model_validate(_ctx()).preventive_action is None
-
-    def test_preventive_deficiency(self) -> None:
-        track_a = {"repair_track": "test_defect", "workflow_tier": "CI"}
-        assert preventive_deficiency(track_a) == []
-        assert preventive_deficiency({"preventive_action": "x" * 100}) == []
-        assert preventive_deficiency({"repair_track": "test_defect", "workflow_tier": "unknown"})
-        assert preventive_deficiency({**track_a, "regression_of": "rec-1"})
-        assert preventive_deficiency({})
 
     def test_is_track_a_and_priority(self) -> None:
         assert is_track_a({"repair_track": "test_defect", "workflow_tier": "CI"}) is True
@@ -169,21 +160,18 @@ class TestCiRcaPortalDerivations:
         assert "workflow_tier" not in stored
         assert "repair_track_confirmed" not in stored
 
-    def test_critical_without_preventive_warns_in_warn_mode(self, tmp_path: Path) -> None:
-        _, ctx = self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="product_regression"))
-        assert "preventive_required" in ctx["warn_mode_reject"]["reasons"]
+    @pytest.mark.parametrize("mode", ["warn", "strict"])
+    def test_critical_without_preventive_files_clean(self, tmp_path: Path, mode: str) -> None:
+        written, ctx = self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="product_regression"), mode=mode)
+        assert written["priority"] == "Critical"
+        assert "preventive_required" not in ctx.get("warn_mode_reject", {}).get("reasons", [])
 
-    def test_critical_without_preventive_raises_in_strict_mode(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="preventive_action"):
-            self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="product_regression"), mode="strict")
-
-    def test_portal_found_regression_never_raises_in_strict_mode(self, tmp_path: Path) -> None:
+    def test_portal_found_regression_files_critical_in_strict_mode(self, tmp_path: Path) -> None:
         head = ChainRecord(rec_id="rec-777", status="closed", fixed_by_sha="fixed_sha", last_touched="")
         written, ctx = self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="test_defect"), mode="strict", head=head)
         assert written["priority"] == "Critical"
         assert ctx["regression_of"] == "rec-777"
-        assert ctx["warn_mode_reject"]["mode_at_write"] == "strict"
-        assert "preventive_required" in ctx["warn_mode_reject"]["reasons"]
+        assert "warn_mode_reject" not in ctx
 
     def test_back_validate_classifies_preventive_gaps(self) -> None:
         def row(rec_id: str, ctx: dict) -> dict:
@@ -197,7 +185,7 @@ class TestCiRcaPortalDerivations:
             since="2026-01-01",
         )
         bad = {e["id"] for e in result["non_conformant"]}
-        assert bad == {"rec-1", "rec-2"}
+        assert bad == {"rec-1"}
 
     def test_update_rec_closure_fix_sha_stamps_track_for_ci_rca_only(self, tmp_path: Path) -> None:
         import scripts.ops_data_portal as p

@@ -153,15 +153,12 @@ class TestCorrectRecContext:
         assert call_args[1]["priority"] == "Critical"
         assert json.loads(call_args[1]["context_v2_json"])["repair_track"] == "product_regression"
 
-    def test_retrack_without_preventive_is_refused(self) -> None:
+    def test_retrack_without_preventive_goes_through(self) -> None:
         stored = json.dumps({k: v for k, v in json.loads(_track_ctx()).items() if k != "preventive_action"})
-        with (
-            patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value={"id": "rec-1", "context_v2_json": stored}),
-            patch("scripts.ops_data_portal.update_rec") as mock_update,
-        ):
-            with pytest.raises(RuntimeError, match="preventive_action"):
-                correct_rec_context("rec-1", {"repair_track": "product_regression"})
-        mock_update.assert_not_called()
+        mock_update = _run_correct(stored, {"repair_track": "product_regression"})
+        call_args, _ = mock_update.call_args
+        assert call_args[1]["priority"] == "Critical"
+        assert "preventive_action" not in json.loads(call_args[1]["context_v2_json"])
 
     def test_retrack_cannot_inject_workflow_tier(self) -> None:
         stored = json.dumps(
