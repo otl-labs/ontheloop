@@ -84,7 +84,7 @@ def _row(run_id: str, day: str, ci: str) -> dict[str, Any]:
         "model_call_count": 1,
         "tokens_input_total": 1,
         "tokens_output_total": 1,
-        "transcript_keys": [],
+        "transcript_row_count": 0,
         "derivation_conflicted": False,
     }
 
