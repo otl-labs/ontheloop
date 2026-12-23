@@ -11,6 +11,8 @@ import pytest
 
 from scripts.convergence_health import dispatch_integrity as di
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from src.schemas.rec import RecRecord
+from tests.fixtures.portal_gate import assert_portal_gate_clean
 
 API = "https://api.github.com/repos/x/y"
 BOT = "otl-workflow-dispatcher[bot]"
@@ -182,6 +184,31 @@ def test_update_only_on_changed_finding_set() -> None:
     assert actions["disabled_workflow"] == "unchanged" and portal.calls == []
     actions, portal = _tick(fake, rows=[_open("disabled_workflow", "workflow:b.yml:disabled_manually")])
     assert actions["disabled_workflow"] == "update" and portal.calls[0][0] == "update"
+
+
+@pytest.mark.parametrize(
+    ("cls", "fake"),
+    [
+        ("oidc_subject", Fake(oidc={"use_default": False})),
+        ("off_register_run", Fake(actor_runs=[[_run(5, "reconcile.yml", actor=BOT)]])),
+        ("disabled_workflow", Fake(workflows=[{"path": ".github/workflows/a.yml", "state": "disabled_manually"}])),
+        ("integrity_blind", Fake(all_runs=[RuntimeError("boom")])),
+    ],
+    ids=di.CLASSES,
+)
+def test_every_class_files_and_updates_a_context_the_write_rules_accept(cls: str, fake: Fake) -> None:
+    actions, portal = _tick(fake)
+    ((verb, filed),) = portal.calls
+    assert (verb, actions[cls]) == ("file", "file")
+    assert_portal_gate_clean("ops_recommendations", filed, insert=True)
+    RecRecord.model_validate({**filed, "id": "rec-0", "date": "2026-12-23"})
+    actions, changed = _tick(fake, rows=[_open(cls, "earlier:finding")])
+    ((verb, update),) = changed.calls
+    assert (verb, actions[cls]) == ("update", "update")
+    assert_portal_gate_clean("ops_recommendations", {**filed, "context": update["context"]}, insert=True)
+    stored = {"id": "rec-9", "status": "open", "source": di.SOURCE, "context": filed["context"]}
+    actions, same = _tick(fake, rows=[stored])
+    assert actions[cls] == "unchanged" and same.calls == []
 
 
 def test_breach_episode_is_never_closed_by_the_sensor() -> None:

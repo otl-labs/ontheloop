@@ -282,7 +282,7 @@ def _mirror_source_to_test(source_path: Path) -> Path | None:
     return ROOT / "tests" / mirror_subdir / f"test_{stem}.py"
 
 
-def map_source_to_test(source_path: Path) -> Path | None:
+def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozenset()) -> Path | None:
     """Map a source file path to its expected test file (or test package directory) path.
 
     Two rules, gated by a retiring grandfather-table (Decision 131, amends Decision 104):
@@ -347,7 +347,8 @@ def map_source_to_test(source_path: Path) -> Path | None:
        it: placed earlier it would fail OPEN, silently flipping a still-retiring roster monolith's
        sources to a mirror target that may already exist mid-wave (Decision 131 clause 1 wave
        discipline). A flat home that DOES exist is returned unchanged, so every currently-green
-       source keeps resolving exactly as before.
+       source keeps resolving exactly as before. A mirror in `planned` (resolved paths a plan will create)
+       counts as existing, so plan-time lint reads the same home the full tier measures once both files exist.
 
     Returns None for paths not under src/ or scripts/, or with no grandfathered home (unless
     the path is itself a declared concern-split entry, which is checked independently of
@@ -376,7 +377,7 @@ def map_source_to_test(source_path: Path) -> Path | None:
         return _mirror_source_to_test(source_path)
     if home is not None and not home.exists():
         mirror = _mirror_source_to_test(source_path)
-        if mirror is not None and mirror.exists():
+        if mirror is not None and (mirror.exists() or mirror.resolve() in planned):
             return mirror
     return home
 

@@ -66,6 +66,24 @@ def test_changed_names_compares_values_but_returns_only_names() -> None:
     assert "secret" not in json.dumps(core.changed_names(change))
 
 
+def test_drift_rows_return_address_and_names_only() -> None:
+    sentinel = "SENTINEL-VALUE-9f3a"
+    plan = {
+        "resource_drift": [
+            {
+                "address": "b.two",
+                "change": {"before": {"k3": sentinel}, "after": {"k3": sentinel}, "after_unknown": {"k3": True}},
+            },
+            {"address": "a.one", "change": {"before": {"k1": sentinel, "k2": 1}, "after": {"k1": sentinel + "2", "k2": 2}}},
+            {"address": "c.none"},
+            "not-a-dict",
+        ]
+    }
+    rows = core.drift_rows(plan)
+    assert rows == [("a.one", ["k1", "k2"]), ("b.two", ["k3"]), ("c.none", [])]
+    assert sentinel not in json.dumps(rows)
+
+
 def test_drift_and_output_names() -> None:
     plan = {
         "resource_drift": [{"address": 'aws_x.y["k1"]'}, {"address": 'aws_x.y["k2"]'}, {"address": "aws_a.b"}],

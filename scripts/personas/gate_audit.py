@@ -86,7 +86,7 @@ def _class(number: int) -> str:
     return "mixed" if klass == "code" and route.plan_files(files) else klass
 
 
-def _state(pull: dict[str, Any], gate: dict[str, Any] | None, titled: list[dict[str, Any]]) -> str:
+def _state(pull: dict[str, Any], gate: dict[str, Any] | None, titled: list[dict[str, Any]], runs: list[dict[str, Any]]) -> str:
     if gate is not None:
         return "delivered"
     if any(r.get("status") != "completed" for r in titled):
@@ -102,6 +102,8 @@ def _state(pull: dict[str, Any], gate: dict[str, Any] | None, titled: list[dict[
         and _time(closed_at) < _time(newest.get("updated_at"))
     ):
         return "closed"
+    if any(r.get("status") != "completed" for r in runs):
+        return "pending"
     return "missing"
 
 
@@ -115,7 +117,53 @@ def _consistent(gate: dict[str, Any] | None, runs: list[dict[str, Any]], sha: st
     return "yes" if outcome is not None and outcome[0] == gate.get("conclusion") else "no"
 
 
-def audit(since: datetime, until: datetime, app: int) -> list[str]:
+def _done_by(run: dict[str, Any], sha: str, app: int, landed: datetime) -> bool:
+    return (
+        (run.get("app") or {}).get("id") == app
+        and run.get("head_sha") == sha
+        and run.get("status") == "completed"
+        and bool(run.get("completed_at"))
+        and _time(run.get("completed_at")) <= landed
+    )
+
+
+def _early(sha: str, runs: list[dict[str, Any]], app: int, landed: datetime) -> str | None:
+    """Why the head was merged before its wait ended, or None."""
+    done = [r for r in runs if _done_by(r, sha, app, landed)]
+    gates = [r for r in done if r.get("name") == gate_check.CHECK_NAME and r.get("conclusion") == "success"]
+    if not gates:
+        return "no_green_gate"
+    parsed = gate_check.parse((max(gates, key=merge_checks._newest_key).get("output") or {}).get("summary"))
+    if parsed is None:
+        return "gate_unreadable"
+    finished = {r.get("name") for r in done}
+    routed = (*parsed["applicable"], *parsed.get("awaited", []))
+    late = sorted(p for p in routed if merge_checks.persona_check_name(p) not in finished)
+    return "unfinished:" + ",".join(late) if late else None
+
+
+def merges(pulls: list[dict[str, Any]], since: datetime, until: datetime, app: int, agent: int) -> list[str]:
+    """One merged_early line per pull request merged in the window before its wait ended, then the counts."""
+    lines: list[str] = []
+    early = {"agent": 0, "other": 0}
+    merged = 0
+    for pull in pulls:
+        if not pull.get("merged_at") or not since <= _time(pull["merged_at"]) <= until:
+            continue
+        merged += 1
+        sha = str(pull["head"]["sha"])
+        reason = _early(sha, _check_runs(sha), app, _time(pull["merged_at"]))
+        if reason is None:
+            continue
+        by = api(f"/repos/{REPO}/pulls/{pull['number']}").get("merged_by") or {}
+        who = "agent" if by.get("id") == agent else "other"
+        early[who] += 1
+        lines.append(f"merged_early pr={pull['number']} head={sha} by={by.get('login')} who={who} reason={reason}")
+    lines.append(f"merged_early agent={early['agent']} other={early['other']} merged={merged}")
+    return lines
+
+
+def audit(since: datetime, until: datetime, app: int, agent: int | None = None) -> list[str]:
     pulls = _paged(
         f"/repos/{REPO}/pulls?state=all&base=main&sort=updated&direction=desc",
         None,
@@ -139,7 +187,7 @@ def audit(since: datetime, until: datetime, app: int) -> list[str]:
         mine = [r for r in runs if r.get("name") == gate_check.CHECK_NAME and (r.get("app") or {}).get("id") == app]
         gate = max(mine, key=merge_checks._newest_key) if mine else None
         titled = [r for r in workflow_runs if sha in str(r.get("display_title"))]
-        state = _state(pull, gate, titled)
+        state = _state(pull, gate, titled, runs)
         klass = _class(int(pull["number"]))
         author = str((pull.get("user") or {}).get("login"))
         consistent = _consistent(gate, runs, sha, app)
@@ -154,6 +202,8 @@ def audit(since: datetime, until: datetime, app: int) -> list[str]:
         )
     lines.append(f"heads={heads} " + " ".join(f"{k}={v}" for k, v in counts.items()) + f" inconsistent={inconsistent}")
     lines.append("classes " + " ".join(f"{k}={v}" for k, v in classes.items()))
+    if agent is not None:
+        lines.extend(merges(pulls, since, until, app, agent))
     return lines
 
 
@@ -161,12 +211,20 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="gate_audit")
     parser.add_argument("--since", required=True)
     parser.add_argument("--until", required=True)
+    parser.add_argument("--merges", action="store_true")
     args = parser.parse_args(argv)
     try:
-        app = merge_checks.verdict_app_id(CONFIG.read_text(encoding="utf-8"))
+        text = CONFIG.read_text(encoding="utf-8")
+        app = merge_checks.verdict_app_id(text)
         if not isinstance(app, int) or isinstance(app, bool):
             raise ReadError("no verdict App id in the checkout's configuration")
-        print("\n".join(audit(_time(args.since), _time(args.until), app)))
+        agent: int | None = None
+        if args.merges:
+            row = merge_checks.positive_int_row(text, merge_checks.AGENT_USER_ROW)
+            if not isinstance(row, int):
+                raise ReadError("no agent user id in the checkout's configuration")
+            agent = row
+        print("\n".join(audit(_time(args.since), _time(args.until), app, agent)))
     except (ReadError, OSError, ValueError) as exc:
         print(f"gate_audit FAIL {exc}", file=sys.stderr)
         return 1

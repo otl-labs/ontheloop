@@ -16,13 +16,13 @@ from scripts.paths import roots
 from scripts.personas import override, resolve_pr
 from scripts.session import merge_checks
 
-CHECK_NAME = "persona-verdict-gate"
+CHECK_NAME = merge_checks.GATE_CHECK
 GATE_FILE = "gate.json"
 CONFIG = roots.CONTRACT_REL
 PAGE = 100
 # sorts after every real started_at, so the overlaid body outranks the runs read under merge_checks._newest_key
 OVERLAY_STARTED = "9999-12-31T23:59:59Z"
-_LINE = re.compile(r"^persona-gate applicable=(\S*) refusal=(.*)$", re.MULTILINE)
+_LINE = re.compile(r"^persona-gate applicable=(\S*)(?: awaited=(\S*))? refusal=(.*)$", re.MULTILINE)
 
 
 def _refusal(base_text: str | None, head_text: str | None, touches: bool) -> str | None:
@@ -49,6 +49,9 @@ def _refusal(base_text: str | None, head_text: str | None, touches: bool) -> str
         return "the change switches back to in_session: " + ", ".join(backs)
     if merge_checks.app_id_changed(base_app, head_app):
         return "the change moves the verdict App id"
+    off = merge_checks.runs_switched_off(base_text, head_text)
+    if off:
+        return "the change turns advisory_runs off (the operator merges it): " + ", ".join(off)
     return None
 
 
@@ -60,40 +63,56 @@ def inputs(
         touches = changed is None or CONFIG in set(changed)
         refusal = _refusal(base_text, head_text, touches)
         applicable: list[str] = []
+        awaited: list[str] = []
         if refusal is None and base_text is not None:
             base = merge_checks.verdict_sources(base_text)
             if isinstance(base, dict):
-                applicable = sorted(p for p, v in base.items() if v == "actions" and p in set(routes))
-        return {"applicable": applicable, "refusal": refusal}
+                routed = set(routes)
+                applicable = sorted(p for p, v in base.items() if v == "actions" and p in routed)
+                states = {
+                    p: merge_checks.advisory_runs(base_text, p) for p, v in base.items() if v != "actions" and p in routed
+                }
+                awaited = sorted(p for p, (state, _) in states.items() if state == "enabled")
+                bad = sorted(reason for state, reason in states.values() if state == "bad")
+                refusal = "; ".join([*bad, "only an operator merge repairs a row on main"]) if bad else None
+        return {"applicable": applicable, "refusal": refusal, **({"awaited": awaited} if awaited else {})}
     except Exception as exc:  # noqa: BLE001 - the gate refuses rather than raising
         return {"applicable": [], "refusal": f"the gate inputs failed: {type(exc).__name__}"}
 
 
 def line(gate: dict[str, Any]) -> str:
     ids = ",".join(gate.get("applicable") or []) or "none"
+    waits = f" awaited={','.join(gate['awaited'])}" if gate.get("awaited") else ""
     reason = gate.get("refusal")
     tail = " ".join(str(reason).split("\n")) if reason else "none"
-    return f"persona-gate applicable={ids} refusal={tail}"
+    return f"persona-gate applicable={ids}{waits} refusal={tail}"
 
 
 def parse(summary: str | None) -> dict[str, Any] | None:
     found = _LINE.findall(summary or "")
     if not found:
         return None
-    ids, reason = found[-1]
-    return {"applicable": [] if ids == "none" else ids.split(","), "refusal": None if reason == "none" else reason}
+    ids, waits, reason = found[-1]
+    awaited = {"awaited": waits.split(",")} if waits else {}
+    return {**awaited, "applicable": [] if ids == "none" else ids.split(","), "refusal": None if reason == "none" else reason}
 
 
 def _positive(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _newest(runs: Iterable[dict[str, Any]], persona: str, head_sha: str, app_id: int) -> dict[str, Any] | None:
+def _runs_of(runs: Iterable[dict[str, Any]], persona: str, head_sha: str, app_id: int) -> list[dict[str, Any]]:
     name = merge_checks.persona_check_name(persona)
-    mine = [
+    return [
         r for r in runs if r.get("name") == name and (r.get("app") or {}).get("id") == app_id and r.get("head_sha") == head_sha
     ]
-    return max(mine, key=merge_checks._newest_key) if mine else None
+
+
+def _held_note(held: list[str]) -> str:
+    ways = "a new commit does"
+    if any(override.overridable(p) for p in held):
+        ways += ", or the operator's override where the persona has one"
+    return f"\nAn earlier failing verdict on this head stands for {', '.join(held)}: a later run does not clear it; {ways}."
 
 
 def conclude(
@@ -104,16 +123,20 @@ def conclude(
     if gate.get("refusal"):
         return "failure", "persona gate refused", f"The gate refused: {gate['refusal']}\n\n{tail}"
     applicable = list(gate.get("applicable") or [])
-    if not applicable:
+    awaited = list(gate.get("awaited") or [])
+    if not applicable and not awaited:
         return "success", "no persona applies", f"No actions-lane persona applies to this head.\n\n{tail}"
     if not complete or not _positive(app_id):
         return None
-    newest = {p: _newest(runs, p, head_sha, app_id) for p in applicable}
-    if any(r is None or r.get("status") != "completed" for r in newest.values()):
+    mine = {p: _runs_of(runs, p, head_sha, app_id) for p in (*applicable, *awaited)}
+    if any(not rs or max(rs, key=merge_checks._newest_key).get("status") != "completed" for rs in mine.values()):
         return None
-    bad = [p for p, r in newest.items() if r is not None and r.get("conclusion") != "success"]
+    decides = {p: merge_checks.standing(mine[p]) or {} for p in applicable}
+    bad = [p for p in applicable if decides[p].get("conclusion") != "success"]
     if bad:
-        return "failure", "persona gate failed", f"Did not succeed: {', '.join(bad)}\n\n{tail}"
+        held = [p for p in bad if decides[p] is not max(mine[p], key=merge_checks._newest_key)]
+        note = _held_note(held) if held else ""
+        return "failure", "persona gate failed", f"Did not succeed: {', '.join(bad)}{note}\n\n{tail}"
     return "success", "persona gate passed", f"Every applicable persona succeeded: {', '.join(applicable)}\n\n{tail}"
 
 
@@ -163,7 +186,7 @@ def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str
             return None
         runs: list[dict[str, Any]] = []
         complete = True
-        if not gate.get("refusal") and gate.get("applicable"):
+        if not gate.get("refusal") and (gate.get("applicable") or gate.get("awaited")):
             runs, complete = head_runs(repo, read_token, head_sha)
             for body in bodies:
                 runs.append(
@@ -174,6 +197,7 @@ def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str
                         "status": "completed",
                         "conclusion": body.get("conclusion"),
                         "started_at": OVERLAY_STARTED,
+                        "output": {"title": body.get("title")},
                     }
                 )
         outcome = conclude(gate, runs, complete, head_sha, app_id)

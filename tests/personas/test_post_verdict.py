@@ -71,6 +71,7 @@ def test_other_failure_shapes_are_failures() -> None:
     assert post_verdict.judge(ROOT, route, {"route": route, "failure": "input_unusable"}, True)[0] == "failure"
     assert post_verdict.judge(ROOT, route, _result(route, good, exit_code=1), True)[0] == "failure"
     assert post_verdict.judge(ROOT, route, _result(route, good), False)[1] == "author not on allowlist"
+    assert "the configured agent account" in post_verdict.judge(ROOT, route, _result(route, good), False)[2]
 
 
 def test_unmapped_verdict_values_follow_the_audit_table(monkeypatch: pytest.MonkeyPatch) -> None:

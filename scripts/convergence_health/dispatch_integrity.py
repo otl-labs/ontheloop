@@ -41,6 +41,26 @@ _TITLES = {
     "disabled_workflow": "Dispatcher integrity breach: a workflow is disabled (check with the operator first)",
     BLIND: "Dispatcher integrity reads are blind: a read failed or a run listing was truncated",
 }
+# Fixed wording, each alone longer than the portal's 80-character context floor, so no finding can make a context too short.
+_ADVICE = {
+    "oidc_subject": (
+        "The repository's OIDC subject template, which every AWS trust keys on, is no longer GitHub's default. Tell the "
+        "operator first, then find who changed it; Decision 267 says what follows a breach."
+    ),
+    "off_register_run": (
+        "Each finding is run:<id>:<workflow>, a run that the dispatcher App started or re-ran outside its register, or "
+        "github-actions[bot] when the finding ends in that name. Tell the operator first, then find what started it; "
+        "Decision 267 says what follows a breach by each bot."
+    ),
+    "disabled_workflow": (
+        "Each finding is workflow:<file>:<state>, a workflow that is switched off and no longer runs. Ask the operator "
+        "whether that was meant, and enable the workflow again if it was not."
+    ),
+    BLIND: (
+        "Each check named above could not finish because a GitHub read failed or a run listing was cut short, so a breach "
+        "could go unseen. The acceptance command prints the reason. This rec closes on the first tick whose reads all succeed."
+    ),
+}
 
 
 class ProxyBlocked(RuntimeError):
@@ -196,7 +216,7 @@ def _episode(
     portal: Optional[Callable[[str, dict[str, Any]], Any]],
     rows: list[dict[str, Any]],
 ) -> str:
-    context = f"class={cls} findings={','.join(findings)}"
+    context = f"class={cls} findings={','.join(findings)} {_ADVICE[cls]}"
 
     def build_update(existing: dict[str, Any]) -> Optional[dict[str, Any]]:
         match = _FINDINGS_RE.search(existing.get("context") or "")

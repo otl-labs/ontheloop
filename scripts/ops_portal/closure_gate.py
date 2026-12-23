@@ -1,6 +1,7 @@
 """Closure-time artifact obligation for escape-classified recs (Decision 186); Decision 201's
 trailer-acceptance verdict precondition (ACCEPTANCE_VERDICTS, AcceptanceVerdictRefused,
-assert_acceptance_verdict) shares this module as its single predicate home, beside the closure
+assert_acceptance_verdict, and its closure-basis sibling assert_closure_basis) shares this module as its single
+predicate home, beside the closure
 obligation it is asserted next to at update_rec's own single enforcement site.
 
 Owner-concern: the escape-classified predicate, the `<kind>:<ref>` artifact grammar and its
@@ -28,12 +29,14 @@ import hashlib
 import json
 import re
 import subprocess  # noqa: S404 -- one read-only local `git diff-tree` call; see module docstring
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
 import yaml
 
+from scripts.ops_portal.inactivity_predicate import INACTIVITY_MIN_AGE_DAYS, INACTIVITY_WINDOW_DAYS, is_inactive
 from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
 from scripts.paths.at_ref import FORMER
 
@@ -446,4 +449,60 @@ def assert_acceptance_verdict(
             f"{rec_id}: acceptance_verdict record does not resolve to a holds verdict keyed to this "
             f"rec, its current acceptance text and closing sha {closing_sha!r} -- record={record!r}. "
             "See docs/contracts/git-ops.yaml::trailer_acceptance_gate (Decision 201)."
+        )
+
+
+# A closure BASIS is a second record kind beside the acceptance verdict (a separate axis, Decision 189): a ground the
+# gate can recompute from the stored row alone, so it is never an ACCEPTANCE_VERDICTS member.
+STALE_NO_RECURRENCE = "stale_no_recurrence"
+CLOSURE_BASES: frozenset[str] = frozenset({STALE_NO_RECURRENCE})
+
+
+def basis_record_for(rec_id: str, basis: str = STALE_NO_RECURRENCE) -> dict:
+    return {"rec_id": rec_id, "basis": basis}
+
+
+def assert_closure_basis(
+    existing: dict,
+    merged: dict,
+    rec_id: str,
+    closing_sha: Optional[str],
+    record: Optional[dict],
+    *,
+    now: Optional[datetime] = None,
+) -> None:
+    """update_rec's one acceptance-side gate. A verdict record or no record takes assert_acceptance_verdict
+    unchanged (Decision 201 cl.2). A basis record licenses only a first-hop close and is recomputed from the STORED
+    row (source ci_rca, its own last_seen and created_timestamp meeting the inactivity predicate at write time), never
+    from the write, so a context_v2_json in the same write cannot supply its own proof."""
+    if not isinstance(record, dict) or "basis" not in record:
+        assert_acceptance_verdict(
+            existing.get("status"), merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, record
+        )
+        return
+    refusal = None
+    if merged.get("status") not in _bound_statuses():
+        refusal = "a closure basis licenses only a close"
+    elif set(record) != {"rec_id", "basis"}:
+        refusal = "a basis record carries exactly rec_id and basis"
+    elif record.get("basis") not in CLOSURE_BASES:
+        refusal = f"unknown basis {record.get('basis')!r}"
+    elif record.get("rec_id") != rec_id:
+        refusal = f"the basis record names {record.get('rec_id')!r}"
+    elif closing_sha is not None:
+        refusal = "a basis is not commit-bound (no closing sha)"
+    if refusal is None and existing.get("status") not in _bound_statuses():
+        ctx = parse_context_json(existing.get("context_v2_json"))
+        created = str(existing.get("created_timestamp") or "")
+        if existing.get("source") != "ci_rca":
+            refusal = f"the stored source is {existing.get('source')!r}, not ci_rca"
+        elif not is_inactive(ctx, created, now=now):
+            refusal = (
+                f"the stored row is not inactive (last_seen={ctx.get('last_seen')!r}, created_timestamp={created!r}; "
+                f"needs last_seen older than {INACTIVITY_WINDOW_DAYS} days and age >= {INACTIVITY_MIN_AGE_DAYS} days)"
+            )
+    if refusal is not None:
+        raise AcceptanceVerdictRefused(
+            f"{rec_id}: closure basis refused: {refusal} -- record={record!r}. "
+            "See docs/contracts/ci-rca-lifecycle.yaml::timestamp_inactivity."
         )

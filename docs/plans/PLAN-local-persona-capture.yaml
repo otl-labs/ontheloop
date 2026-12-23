@@ -1,0 +1,444 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: local-persona-capture
+intent: >-
+  A verdict persona run made in a local container delivers its telemetry rows and full transcript to the telemetry writer
+  right after its result is written, so local runs can be replayed and studied like the GitHub Actions ones (NS.6); a run
+  that is not delivered says so with a typed reason and a non-zero exit, and can be sent again from its files.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-local-persona-capture.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6092 (ws-agents-in-github, agent-capture-completeness), the pending
+  local_persona_runs row of config/agents.yaml. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:84, dec:207, dec:212, dec:236, dec:298, dec:300, dec:305, dec:306]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/local_run.py
+    action: Create
+    purpose: >-
+      The one supported way to run a persona in the local container host. It takes every argument of the host CLI, runs it, and
+      once the output directory holds the run's files maps them (map_run, map_transcripts) and sends observations, agents,
+      sessions and transcripts through the capture client (make_client, _describe, _Sender) under the caller's agent_platform
+      identity, large payloads by the writer's content tier. It never changes the run's files; it adds delivery_status.txt with
+      one line, "delivered rows=N blobs=M", "failed <reason>" or "off <switch>" ("failed interrupted" is written first, so a
+      killed delivery reads as failed), and prints that line on stderr. Exit: the host's own code when not 0; 5 when the run is
+      good and its delivery is not; else 0. A transcript loss class (transcript_stage.LOSS_CLASSES, or no content log)
+      sends the other three tables, no transcript rows, and fails naming the class; a log the host found oversize or unreadable
+      is never written to the directory, so it reads as absent. No content log is no loss when the run mapped no model call and
+      content_status.txt reads absent, as transcript_stage._classify decides it: such a run (the input_incomplete fixture) has
+      no transcript and is delivered. Off only for OTL_TURN_CAPTURE=off
+      (environment), GITHUB_ACTIONS=true (github_actions) or capture.yaml enabled false (capture_switch), read in that order and
+      the first match named; any other value of the two variables does not switch delivery off. A capture.yaml that is
+      missing, unreadable or not a bool, and missing credentials, are failures. --resend DIR sends a directory again by hand
+      (rows collapse on identity; no queue, Decision 84 I-4). --resend and --check are hand acts: they ignore the three switches
+      and still need credentials. --check DIR... compares each directory's rows with
+      telemetry_probe's counts and exits 5 when any run is not fully there. Repo paths come from scripts.paths.
+    new_imports: [scripts.paths, scripts.personas.transcript_stage, scripts.telemetry_capture.switch, scripts.telemetry_capture.runner, scripts.telemetry_capture.transport, src.persona_hosts.local_container.cli, src.turn_capture.host_run, src.turn_capture.litellm_producer, src.turn_capture.litellm_transcripts, src.turn_capture.render]
+  - file: src/persona_hosts/local_container/cli.py
+    action: Modify
+    purpose: >-
+      build_parser() is split out of main() for the wrapper; main() keeps its behaviour. Run as a module the file refuses with
+      exit 2 and names scripts.personas.local_run, so no command-line run leaves its telemetry behind. Its usage text and its
+      refusal name only the wrapper, never the former python -m form of this module (step 2 sweeps for it). It still imports nothing from scripts (.importlinter).
+  - file: scripts/ci/persona_image_changed.py
+    action: Modify
+    purpose: >-
+      EXTRA gains scripts/personas/local_run.py, which the conformance suite now launches, so a change to the wrapper runs the
+      suite (tests/ci/test_persona_image_changed.py already fails without it).
+  - file: tests/persona_hosts/local_container/test_cli_capture.py
+    action: Create
+    purpose: >-
+      Two nodes, end to end over the stub provider and the docker shim with a fake writer. rec-6092's acceptance node: all four
+      tables are sent, and every file of the run exists before the first request. And the input_incomplete fixture, a good run
+      with no model call: delivered, exit 0, no transcript rows; the same directory marked oversize_or_unreadable is a loss.
+  - file: tests/personas/test_local_run.py
+    action: Create
+    purpose: >-
+      The wrapper's cases with no subprocess: exit codes, off switches (and a hand re-send past each), a lost transcript, a failed delivery re-sent and read
+      back, and a directory that already held a run.
+  - file: tests/persona_hosts/local_container/test_cli.py
+    action: Modify
+    purpose: One node, the bare module run refuses with exit 2 and names the wrapper; no existing assertion changes.
+  - file: tests/persona_hosts/conformance_suite.py
+    action: Modify
+    purpose: >-
+      The CLI builder launches the wrapper. test_cli_run_is_measured sets OTL_TURN_CAPTURE=off (a fake-model run of a
+      conformance test, never sent), its exact file list gains delivery_status.txt, and the file must read "off environment".
+  - file: tests/persona_hosts/local_capture_proof.py
+    action: Create
+    purpose: >-
+      The live proof, never collected by pytest, and the stub_host and run_argv helpers test_cli_capture.py shares: registers
+      the fixed ref synthetic:local-capture (a repeat registration is a no-op), launches three runs through the wrapper on the stub provider (no model cost), a
+      small one, one whose tool result spills to the blob store and one with its HTTPS route cut, re-sends the third and reads
+      all three back.
+    new_imports: [scripts.telemetry_capture.transport, tests.persona_hosts.conformance_suite]
+  - file: config/agents.yaml
+    action: Modify
+    purpose: >-
+      local_persona_runs goes from pending to captured, adapters [litellm_events], with a comment naming its known gap, a
+      timed-out run (rec-6484). Its module moves to a row of its own, bare_persona_runs (host local, modules
+      [scripts/run_persona.py], pending, owner rec-6485, review_by 2027-01-25, the date the row holds today, so nothing moves
+      later (Decision 306 cl.1)): a start by hand with no compute host stays uncaptured, and the full tier goes red if that
+      lapses (Decision 305 cl.4).
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      One new coupling row (PC-22, or the next free id at build time; location scripts/personas/local_run.py; ports
+      [persona_compute_host, session_capture, ops_verbs]; status open; owning_item rec-6172, whose context takes this row on beside the staging row it already owns) saying the local_container
+      host's delivery lives in the wrapper (Decision 212 cl.3), and its amendment_log line: about 1 KB together, the coupling's one
+      fact and no more, re-measured with wc -c against the 49152 B cap. No existing row changes.
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/persona_hosts/conformance_suite.py::test_cli_run_is_measured"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+bundled_recommendations: [rec-6092]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest
+    tests/persona_hosts/local_container/test_cli_capture.py::test_local_run_sends_rows_and_transcripts_after_the_result -q
+    passes: a local run's observations, agents, sessions and transcripts reach the writer after all its files are on disk.
+  - >-
+    A good run whose delivery fails exits 5 with its files intact and a typed reason in delivery_status.txt; a run that itself
+    failed keeps the host's own exit code; --resend then delivers it.
+  - >-
+    A run whose content log is lost or partial still sends its other three tables, sends no transcript rows and exits 5 naming
+    the loss; a good run that called no model has no transcript to lose, is delivered and exits 0.
+  - >-
+    Delivery is skipped only by OTL_TURN_CAPTURE=off, GITHUB_ACTIONS=true or capture.yaml enabled false, and the status line
+    names which; a switch file that cannot be read, or missing credentials, is a failure. --resend sends past every switch.
+  - >-
+    The conformance suite's CLI run goes through the wrapper with capture off: its exact file list is the former one plus
+    delivery_status.txt reading "off environment", and a change to the wrapper alone triggers that suite in pr-validate.
+  - The bare host CLI module refuses with exit 2 and no caller of it remains.
+  - >-
+    config/agents.yaml records local_persona_runs as captured and a hand-started run_persona.py as its own pending row, and
+    validate_capture_coverage passes.
+  - >-
+    Live, before and after the merge: three runs launched by the proof are three runs held whole by the production telemetry
+    writer, one of them only after a cut route, exit 5 and a re-send.
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "a run whose files are written: every row accepted by the writer (a repeat send collapses on row identity, Decision 207), large payloads through the blob tier; the host's own exit code stands", ends: delivered}
+    - {outcome: "delivery failed (no credentials, no writer address, a refusal, a blob failure, the 180 s budget, evidence the mapper refuses): delivery_status.txt and stderr read failed <reason>, exit 5, or the host's own non-zero code; --resend sends it again", ends: red}
+    - {outcome: "a good run that called no model (its input was incomplete or unusable): its agents and sessions rows are sent, there is no transcript, status delivered, exit 0", ends: delivered}
+    - {outcome: "transcript content lost (model calls but no content log, or a transcript_stage loss class): the other three tables are sent, no transcript row is, and the run reads failed transcripts_<class>, exit 5", ends: red}
+    - {outcome: "killed during delivery: delivery_status.txt still reads failed interrupted and the caller sees the kill", ends: red}
+    - {outcome: "timed out or docker unreachable: the host exits 3 and keeps no evidence, so nothing can be sent (rec-6484 owns keeping it)", ends: red}
+    - {outcome: "run inside GitHub Actions (GITHUB_ACTIONS=true), a public runner with no private path here: not sent, status off github_actions", ends: named_loss, accepted_by: "dec:305"}
+    - {outcome: "capture deliberately switched off (OTL_TURN_CAPTURE=off or capture.yaml enabled false): not sent, status off <switch>, no error (operator, 2026-12-22 21:22Z)", ends: named_loss, accepted_by: rec-6579}
+  denominator: >-
+    The proof's own list of the runs it launched, over one closed window (its first launch to its last exit); the wrapper never
+    supplies it. Deferred from Decision 298 cl.4 and Decision 305 cl.5 on the operator's word (2026-12-22 21:22Z), owned by
+    rec-6579 (open): an ordinary local run has no outside count and answers to its caller by exit code.
+  reconcile_step: 8
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance node, the wrapper's own cases and the bare-module refusal pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/persona_hosts/local_container/test_cli_capture.py::test_local_run_sends_rows_and_transcripts_after_the_result
+      tests/persona_hosts/local_container/test_cli_capture.py::test_a_run_that_called_no_model_is_delivered_with_no_transcript
+      tests/personas/test_local_run.py::test_exit_code_is_the_hosts_unless_only_delivery_failed
+      tests/personas/test_local_run.py::test_only_a_deliberate_switch_is_off
+      tests/personas/test_local_run.py::test_a_lost_transcript_sends_the_other_tables_and_fails
+      tests/personas/test_local_run.py::test_a_failed_delivery_is_typed_then_resent_and_read_back
+      tests/personas/test_local_run.py::test_a_refused_run_delivers_nothing_already_in_the_directory
+      tests/persona_hosts/local_container/test_cli.py::test_the_bare_module_refuses_and_names_the_delivering_wrapper -q
+    expected: exit 0 with every named node collected and passed (15 cases on the prototype, about 8 s)
+    fix_if: a node fails or is missing; fix the source or create the node, never the assertion
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: local-persona-capture-units
+  - step: 2
+    phase: pre-deploy
+    action: Stale-caller sweep - nothing but the refusal's own test runs the bare host CLI module.
+    command: >-
+      git grep -nE "[-]m[\", ]+src[.]persona_hosts[.]local_container[.]cli" -- . ':!docs/plans'
+      ':!tests/persona_hosts/local_container/test_cli.py' ':!ontheloop/verification_registry'; test $? -eq 1
+    expected: exit 0 and no line, a git error failing too (main prints two, the module's own usage text and the conformance suite's launcher)
+    fix_if: a line is printed; point that caller at scripts.personas.local_run
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: local-persona-capture-no-bare-cli-caller
+  - step: 3
+    phase: pre-deploy
+    action: The capture registry and the ports contract pass on the real tree, and the two rows read captured and pending.
+    command: >-
+      bin/venv-python -c "import yaml; from pathlib import Path;
+      from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as a;
+      from scripts.checks.misc.validate_capture_coverage import validate_capture_coverage as b; f = []; a(f); b(f);
+      rows = {r['id']: r['capture']['state'] for r in
+      yaml.safe_load(Path('config/agents.yaml').read_text(encoding='utf-8'))['surfaces']};
+      print('FAILED', f, 'STATE', rows['local_persona_runs'], rows['bare_persona_runs'])"
+    expected: the last line reads FAILED [] STATE captured pending
+    expected_literals: ["FAILED [] STATE captured pending"]
+    fix_if: a finding names either file; fix the row, never the check
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: both checks run on every fast and full tier; the state is a moment claim (Decision 244 cl.4)
+  - step: 4
+    phase: pre-deploy
+    action: Every suite around the host, the wrapper's client and the two contracts passes.
+    command: >-
+      bin/venv-python -m pytest tests/persona_hosts tests/personas/test_local_run.py tests/ci/test_persona_image_changed.py
+      tests/telemetry_capture tests/checks/misc/test_validate_capture_coverage.py
+      tests/checks/contracts/test_validate_ports_contract.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Live proof from the build session, on the branch: three runs through the wrapper against the production telemetry writer
+      under the registered synthetic:local-capture ref (no model cost; one blob and about 11 rows a run, kept for good,
+      Decision 236 cl.1).
+    command: bin/venv-python -m tests.persona_hosts.local_capture_proof
+    expected: >-
+      under the session's agent_platform identity, with OTL_TURN_CAPTURE and GITHUB_ACTIONS cleared for the runs it launches and
+      180 s for each delivery: exit 0 and, in order, "LOCAL_PERSONA_CHECK runs=3 delivered=2 not_delivered=1" (before the
+      re-send), "LOCAL_PERSONA_CHECK runs=3 delivered=3 not_delivered=0" (after it), "launched=3 codes=[0, 0, 5]
+      blob_spilled=True result_kept=True", "check_before_resend=5 resend=0 check_after=0" and "LOCAL_CAPTURE_PROOF PASS"
+      (about 30 s)
+    fix_if: >-
+      a FAIL at register_*, a credential reason on runs one or two, or a blob_proxy, blob_refused or blob_transient reason on
+      run two is BLOCKED (access), recorded, never a pass; run two delivered with blobs=0 never reached the spill threshold, so
+      fix the large input, never the check; any other difference is a wrapper defect
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: needs a session's agent_platform identity and writes to the production writer; step 1's acceptance node guards the same helpers
+  - step: 6
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: the full tier is the hand-off gate itself and cannot run inside the registry it runs (recursion refusal)
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Before the merge, the wrapper ran the real image under real Docker: J is the build PR head's pr-validate job, whose
+      conformance step runs because this diff touches its inputs. Record the job URL as the V3 evidence.
+    command: >-
+      : "${J:?set J}" && test "$(gh api repos/otl-labs/ontheloop/actions/jobs/$J --jq '.steps[] | select(.name |
+      startswith("Persona image conformance")) | .conclusion')" = success && echo "conformance job=$J success"
+    expected: exit 0 and the line naming the job (a skipped step fails this)
+    fix_if: >-
+      skipped means the changed-inputs step printed run=false, so EXTRA lacks a path; a failure is read from the suite's
+      output and fixed in the wrapper, never in the suite's assertions
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: >-
+      After the merge, the same proof from a clean worktree of origin/main, reconciling one closed window (Decision 298 cl.5): the runs it
+      launched equal the runs the production writer holds whole, with none unaccounted.
+    command: >-
+      git fetch origin main --quiet && R="$PWD" && W="$(mktemp -d)/main" && git worktree add -q --detach "$W" origin/main &&
+      (cd "$W" && git log -1 --format=main=%H && OTL_VENV_PYTHON="$R/.venv/bin/python" bin/venv-python -m
+      tests.persona_hosts.local_capture_proof); C=$?; git worktree remove --force "$W"; test $C -eq 0
+    expected: >-
+      same identity, cleared switches and budget as step 5: exit 0, the main commit it ran on, then every line step 5 names,
+      the reconciling one being "LOCAL_PERSONA_CHECK runs=3 delivered=3 not_delivered=0". The output lines are posted as a comment on the build PR, whose URL is the proof row's evidence_url
+    fix_if: >-
+      no module named local_capture_proof means the merge is not on main yet; an access failure is BLOCKED, recorded, never a
+      pass; a last check below delivered=3 is a real loss, fix forward
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs the wrapper merged on main.
+    after_merge_due_days: 3
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/local_run.py
+    behavior: a local run's rows and transcripts are sent after its files are written
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli_capture.py::test_local_run_sends_rows_and_transcripts_after_the_result
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/local_run.py
+    behavior: a good run that called no model is delivered, never read as a lost transcript
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli_capture.py::test_a_run_that_called_no_model_is_delivered_with_no_transcript
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/local_run.py
+    behavior: exit 5 only when a good run is undelivered; a failed run keeps the host's own code
+    verification_step: 1
+    test_selector: tests/personas/test_local_run.py::test_exit_code_is_the_hosts_unless_only_delivery_failed
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/local_run.py
+    behavior: only a named switch is off, an unreadable switch file is a failure, and a hand re-send ignores the switches
+    verification_step: 1
+    test_selector: tests/personas/test_local_run.py::test_only_a_deliberate_switch_is_off
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/local_run.py
+    behavior: a lost transcript never costs the other tables and never reads as delivered
+    verification_step: 1
+    test_selector: tests/personas/test_local_run.py::test_a_lost_transcript_sends_the_other_tables_and_fails
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/local_run.py
+    behavior: a failed delivery is typed, can be re-sent and is read back against the writer's own counts
+    verification_step: 1
+    test_selector: tests/personas/test_local_run.py::test_a_failed_delivery_is_typed_then_resent_and_read_back
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/local_run.py
+    behavior: a run refused because its directory was in use never sends the earlier run found there
+    verification_step: 1
+    test_selector: tests/personas/test_local_run.py::test_a_refused_run_delivers_nothing_already_in_the_directory
+    red_green_expectation: red before (module absent), green after
+  - source: src/persona_hosts/local_container/cli.py
+    behavior: the bare module refuses before anything runs and names the wrapper
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli.py::test_the_bare_module_refuses_and_names_the_delivering_wrapper
+    red_green_expectation: red before (the module runs the persona), green after
+  - source: scripts/ci/persona_image_changed.py
+    behavior: a change to the wrapper alone runs the conformance suite
+    verification_step: 4
+    test_selector: tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step
+    red_green_expectation: red once the suite launches the wrapper and EXTRA lacks it, green after
+  - source: tests/persona_hosts/conformance_suite.py
+    behavior: the CLI run through the wrapper leaves the former files plus an off status, on the real image
+    verification_step: 7
+    command: gh api repos/otl-labs/ontheloop/actions/jobs/$J
+    waiver_reason: the suite needs a Docker daemon, which the build session lacks; pr-validate runs it on the build PR
+  - source: tests/persona_hosts/local_capture_proof.py
+    behavior: three launched runs are read back from the live writer; its helpers also carry the acceptance node
+    verification_step: 5
+    command: bin/venv-python -m tests.persona_hosts.local_capture_proof
+    waiver_reason: a live proof with no hermetic form; its stub_host and run_argv helpers are exercised by the acceptance node
+  - source: tests/persona_hosts/local_container/test_cli_capture.py
+    behavior: the acceptance node itself
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli_capture.py::test_local_run_sends_rows_and_transcripts_after_the_result
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/personas/test_local_run.py
+    behavior: the wrapper's cases
+    verification_step: 1
+    test_selector: tests/personas/test_local_run.py::test_exit_code_is_the_hosts_unless_only_delivery_failed
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/persona_hosts/local_container/test_cli.py
+    behavior: one node added; every existing assertion of the file is unchanged
+    verification_step: 4
+    test_selector: tests/persona_hosts/local_container/test_cli.py
+    waiver_reason: the added node is the evidence for the cli.py row above
+  - source: config/agents.yaml
+    behavior: the surface is on the list as captured, with an adapter that exists
+    verification_step: 3
+    command: from scripts.checks.misc.validate_capture_coverage import validate_capture_coverage as b
+    red_green_expectation: red before (step 3's own row lookup raises KeyError on bare_persona_runs; the check itself passes on main), green after
+  - source: docs/contracts/ports.yaml
+    behavior: the coupling row names declared ports and a legal owner
+    verification_step: 3
+    command: from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as a
+    waiver_reason: a record with no behavior of its own; the contract's own check refuses a malformed row
+constraints:
+  - "Telemetry never costs the result: the run's files are written before the first request and are never changed after it."
+  - "No outbox, queue or automatic retry across runs (Decision 84 I-4): a failed delivery is loud, and --resend is a hand act."
+  - "Prints run ids, counts and fixed tokens only, never a host name, an address, a payload or an exception message (Decision 290 cl.2)."
+  - "Nothing here posts to GitHub or produces a verdict a gate reads: a local run is never a substitute for a required check."
+  - "No persona image input changes (config/persona_image.yaml build.copy), so no re-pin."
+  - "src/persona_hosts imports nothing from scripts (.importlinter)."
+  - Never weaken an existing assertion to land the change (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator: Benjamin approved the approach with 'write the plan' on 2026-12-22 21:22Z (thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyUGwtDcHwJ3g7J56rEFJrMM), accepting that a run with capture switched off is not sent and that ordinary runs have no outside count. He asked that repo CI checks can never run locally with capture off as a way round it: they cannot, see constraints[3]."
+  - "Prototype: /mnt/project-files/local-persona-capture-rec-6092/PROTOTYPE.diff, applies on main d438ddac. Steps 1 to 3 pass on it, and step 5 passes against a stand-in writer. The build may start from it, and owns every line of it."
+  - "UNPROVEN, owned by rec-6092 through step 5: a blob upload under a session's identity (the S3 host answers from a session, read 2026-12-22 21:26Z; no upload was made). Live and read-only so far: describe and telemetry_probe answer 200."
+  - "Decision-scout round 2: FLAGS_FOUND; Decisions triaged: 260 of 260; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE 84, 207, 212, 236, 298, 300, 305, 306. All four flags folded: WARN 298 (rec-6579 owns the missing outside count and the switched-off loss), WARN 305 (bare_persona_runs is its own pending row, date unmoved), WARN 212 (the coupling row is open under rec-6172), NOTE 236 (one fixed ref; the smoke twin cannot carry the proof, because a session's only telemetry writer route is production, Decision 256 cl.2, and telemetry_probe's use here follows the capture CLI's own probe)."
+  - "Consult (Fable, blind): advisor-brief/ADVICE.md beside the prototype, adopted except that the bare host CLI refuses."
+  - "red_overlap at plan time (2026-12-22 21:3xZ): blocked by rec-6543 on 14 selected tests in common, no source file; rec-6518 is disjoint. Deferral: both reds are the telemetry reader's, and this plan calls only the writer (append_telemetry, begin_blobs, telemetry_probe). The build re-runs red_overlap and stops to the coordinator if it still blocks."
+  - "docs/contracts/ports.yaml is also scoped by the unbuilt PLAN-litellm-tool-call-observations (rec-6102), which also gives map_run the run's content and adds rows per tool call: whichever builds second adapts, the wrapper's map_run call included (as keyed_run passes it). The other unbuilt editors plan_obligations names are built and only undeclared (#3240, #2569, #3058)."
+  - "Known limit shared with the Actions route: a content log that lost only lines of its last turn is not seen as a loss."
+  - "Size: the prototype's local_run.py is 150 non-blank lines of 500. The build measures its own; the --check reader is the natural second module."
+  - "Exit 5 is free: run_persona.py exits 0, 2 or 4 and the host CLI adds 2 and 3."
+  - "Breadth: 38 selected test modules on the prototype's --pre, CI-predicted 104 to 338 s, within budget."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - red_overlap re-run on this plan, its verdict recorded
+  - plan_obligations re-run on this plan; an unbuilt plan newly naming a scope file goes to the plan's owner
+execution_steps:
+  - "Write tests/persona_hosts/local_capture_proof.py (helpers first), test_cli_capture.py, test_local_run.py and the test_cli.py node; step 1 is red for the missing module and the missing refusal."
+  - "cli.py: split build_parser(), refuse as a module, correct the usage text. Post: test_cli.py passes whole."
+  - "local_run.py as its scope row says. Post: step 1 is green and .importlinter still holds."
+  - "conformance_suite.py and persona_image_changed.py together, then config/agents.yaml and docs/contracts/ports.yaml (the next free PC id and the build's date). Post: steps 2, 3 and 4 are green."
+  - "Run step 5 once from the session and keep its output lines for the PR body."
+  - Execute the rest of the Verification Plan step by step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55)
+  - "Open the build PR, record step 7's job URL, merge on green. The build merge carries no Resolves trailer (proof-gated); step 8's proof PR (docs/plans/proof/local-persona-capture.yaml) carries Resolves: rec-6092."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the merge: the wrapper goes, the host CLI runs directly again and the agents.yaml row returns to pending under rec-6092
+  (re-opened), which needs the operator's word because the row leaves captured (Decision 306). Rows already sent stay; they are true records of real runs. Nothing deployed changes.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ba2f4255bf795a4e2e42caa295e94e2f988dd2925526c4b1d29e84562e6a1a6f"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a00d90dd0b9b3b809ba22cdfa9f88b7e028d9fb3fb1088613406d7d8837a3966"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158083894653
+    findings:
+      - {id: "5d:scope[9].purpose", severity: blocking, origin: mechanical, anchor: "scope[9].purpose", subject: "the coupling row read as taking PC-19, which exists; the row now names PC-22 or the next free id, its location, and rec-6172 as the owner that took it on", disposition: fixed}
+      - {id: "6:scope[8].purpose", severity: blocking, origin: judgement, anchor: "scope[8].purpose", subject: "bare_persona_runs moved the hand-started surface's review_by from 2027-01-25 to 2027-03-01 with no human gate; it keeps 2027-01-25", disposition: fixed}
+      - {id: "5d:verification_plan[1].command", severity: nit, origin: mechanical, anchor: "verification_plan[1].command", subject: "the scope row now bars the former invocation from cli.py's usage text and refusal", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "other switch values, the order of the switches, and the live steps' identity and budget are stated", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "the proof clears OTL_TURN_CAPTURE and GITHUB_ACTIONS for the runs it launches; step 5 says so", disposition: fixed}
+      - {id: "12n:scope[0].file", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "the prototype's size and the natural split are in context", disposition: fixed}
+      - {id: "6:item_outcomes.denominator", severity: nit, origin: judgement, anchor: "item_outcomes.denominator", subject: "rec-6579 is filed and open, and the denominator says so", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158097721454
+    findings:
+      - {id: "12o:verification_plan[4].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[4].graduation", subject: "step 5 is waived with its reason, no longer not-applicable", disposition: fixed}
+      - {id: "12o:verification_plan[5].graduation", severity: nit, origin: judgement, anchor: "verification_plan[5].graduation", subject: "step 6 is waived with the recursion reason", disposition: fixed}
+      - {id: "5d:verification_plan[4].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[4].fix_if", subject: "a typed blob failure on run two is BLOCKED (access)", disposition: fixed}
+      - {id: "5d:verification_plan[0].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[0].expected_literals", subject: "the case count is no longer asserted; the named nodes are", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "the row count is approximate and the rec-6102 order note covers the wrapper's map_run call", disposition: fixed}
+      - {id: "5d:verification_plan[1].command", severity: nit, origin: mechanical, anchor: "verification_plan[1].command", subject: "the sweep passes only on git grep's exit 1", disposition: fixed}
+      - {id: "12n:scope[9].purpose", severity: nit, origin: judgement, anchor: "scope[9].purpose", subject: "the row and its log line are bounded at about 1 KB and re-measured", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "an oversize or unreadable log reads as absent", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: judgement, anchor: "plan_obligations", subject: "the build re-runs plan_obligations; it evaluated every finding on the planning checkout", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158108304833
+    findings:
+      - {id: "5d:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "a good run that called no model no longer reads as a lost transcript; reproduced on the prototype, fixed there with an end-to-end node that is red without the fix", disposition: fixed}
+      - {id: "5d:scope[9].purpose", severity: nit, origin: mechanical, anchor: "scope[9].purpose", subject: "the coupling row's ports are named", disposition: fixed}
+      - {id: "5d:verification_plan[7].expected", severity: nit, origin: judgement, anchor: "verification_plan[7].expected", subject: "step 5 names both check lines and step 8 expects every line of step 5", disposition: fixed}
+      - {id: "5d:verification_plan[7].command", severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "step 8 runs in a worktree of origin/main and prints its commit", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "--resend and --check ignore the switches and still need credentials", disposition: fixed}
+      - {id: "12c-1:test_obligations[13].red_green_expectation", severity: nit, origin: mechanical, anchor: "test_obligations[13].red_green_expectation", subject: "the red is the step's own lookup, not the check", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158122697230
+    findings:
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "cut run three by HTTPS_PROXY to a dead local port, as the prototype does: the writer address lookup then fails at once, failed no_writer_url (measured 0.3 s, 2026-12-22), before any retry", disposition: build-note}
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: judgement, anchor: "verification_plan[0].expected", subject: "15 cases and 8 s are prototype figures; the named nodes are the check", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the token for model calls with no content log is failed transcripts_content_absent, and a node pins it", disposition: build-note}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "test_local_run.py also asserts failed interrupted while the send runs, the stderr line, and --check against a fake probe, as the prototype's switch and re-send nodes do", disposition: build-note}
+      - {id: "5d:scope[0].purpose#2", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "a Deferred or Refused mapper result is a failure (failed events_deferred, transcripts_refused and so on, exit 5), never delivered rows=0", disposition: build-note}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "read capture.yaml with switch.read_repo_file and test the three switches directly; never call switch.switch_mode, which is off on every machine that is not a cloud session", disposition: build-note}

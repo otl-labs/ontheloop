@@ -44,14 +44,14 @@ def _stream(records, final: bool = True):
 
 
 def test_producer_patterns_equal_the_contract_rules() -> None:
-    sessions, observations = _fields("telemetry_sessions.yaml"), _fields("telemetry_observations.yaml")
+    sessions = _fields("telemetry_sessions.yaml")
     assert (
         SHA_PATTERN
         == sessions["checkout_sha"]["dq_intent"]["pattern"]
         == sessions["checkout_base_sha"]["dq_intent"]["pattern"]
     )
     assert SESSION_KEY_PATTERN == sessions["harness_session_key"]["dq_intent"]["pattern"]
-    assert EFFORT_PATTERN == observations["reasoning_effort"]["dq_intent"]["pattern"]
+    assert EFFORT_PATTERN == _fields("telemetry-model-usage.yaml")["reasoning_effort"]["dq_intent"]["pattern"]
 
 
 def test_pin_facts_parse_the_hook_line_and_reject_everything_else() -> None:

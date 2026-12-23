@@ -2,6 +2,411 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 313: A plan_critic PROCEED carries to a later plan-PR head whose critic inputs are unchanged, with no new run; any change or doubt runs the critic (amends Decision 229) (Decided)
+
+```yaml
+number: 313
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 changes what satisfies the gate a plan merge must pass, from a critique of every head to one critique of
+    unchanged inputs, a weakening the operator chose; undone, every head is critiqued again.
+amends: [229]
+plan: plan-critic-verdict-carry
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 229 cl.4, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note
+    (amendment_forms, considered) cannot change a clause's meaning, and plan.md's critique lane (considered) records
+    the procedure, not what a merge accepts as critiqued.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-313 (per Decision 84 backfill)
+
+**Problem:** Decision 229 cl.4 has the critic run on every head of a plan PR, so recording a PROCEED in the plan, or
+bringing main in, pays for a second critique of the same plan. Between 2026-12-16 and 2026-12-22 that was 69 repeat
+critiques after a PROCEED, about 7 runner-hours (rec-6254).
+
+**Intent:** A plan the critic has passed is not judged again while nothing the verdict rests on has changed.
+
+**Decision:**
+1. **The carry (amends Decision 229 cl.4).** "Runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR
+   carries a plan_critic verdict, from a run on that head or carried to it. When the newest earlier head of the pull
+   request with a plan_critic check holds a standing PROCEED recorded over inputs equal to the new head's, the verdict App
+   posts that PROCEED on the new head, naming the head that was judged, and no model runs. That check satisfies Decision
+   264 cl.4 like any other.
+2. **What must be equal.** The plan apart from its plan-critique rows, its approved wording, the files in its scope as
+   they stand on main, its scout inputs (Decision 288 cl.2's extractor), the context main supplies to the critic, and
+   the critic's image. Applied wording changes the plan, so it is judged afresh.
+3. **PROCEED only, and doubt runs the critic.** A REVISE, a BLOCK, an operator override or a missing verdict is never
+   carried. Inputs that cannot be read or compared run the critic. The scout's own rule is unchanged.
+4. **The loss accepted.** Clause 2 would have skipped 59 of the 69 repeats. Five of those had found a real blocking
+   problem the first critique missed, each of a kind the build's own checks cover. The operator accepts that cost.
+5. **Coverage (Decision 181 cl.2).** Clauses 1-3: scripts/personas/plan_critic_carry.py and its tests. Residuals: a
+   change on main to a Decision the plan does not cite, or to a file outside its scope that the critic opened, does not
+   run the critic; the after-merge sample audit of plan PRs (rec-6278) is where such a miss would show.
+
+**Options considered:** Keeping every repeat: recommended by the planner and a blind consult, rejected by the operator,
+because a critique of an unchanged plan should not reach a different verdict. A critique of only what changed: rejected,
+these heads change nothing the critic would read. Carrying a REVISE too: rejected by the operator (rec-6477), so a new
+commit still gets a fresh critique.
+
+**Related:** Decisions 181, 205, 229 (amended), 235, 264, 271, 276, 288, 311; T4.29, T4.30, T4.32; rec-6254, rec-6278,
+rec-6477.
+
+---
+
+
+## Decision 312: A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator's override does (amends Decisions 264 and 271) (Decided)
+
+```yaml
+number: 312
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    It widens the no-override refusal of Decision 264, a direction entry, to a verdict an agent re-ran away; undone,
+    an agent can clear a REVISE by repeating the review.
+amends: [264, 271]
+plan: rerun-cannot-clear-revise
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes which check run Decision 264 cl.1 and cl.4 and Decision 271 cl.1 judge, ratified clauses that change
+    only by an entry (Decision 276 cl.7); a dated note (amendment_forms, considered) cannot change a clause's meaning.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-312 (per Decision 84 backfill)
+
+**Problem:** Decision 264 judges the newest check run of a name, so a persona's newest verdict on a head decides. The
+models vary: of six heads whose REVISE was judged again in December 2026, four later read PROCEED with nothing changed
+(rec-6477). Repeating the run until it passes would clear a refusal that Decision 264 cl.3 says no agent can override.
+All four were test repeats; no merge has used one.
+
+**Intent:** Only a new commit or the operator clears a failing verdict.
+
+**Decision:**
+1. **A failing verdict stands (amends Decision 264 cl.1 and cl.4 and Decision 271 cl.1).** Once the verdict App posts a BLOCK or REVISE for a
+   persona on a head, that check decides the persona's result on that head, whatever a later run there concludes. A new
+   head is judged afresh.
+2. **What clears it.** Only the operator's recorded override (T4.32 c6) posted after it, which clears every failing
+   verdict of that persona posted before it on that head. The override can name the standing verdict even when a later
+   run passed. An operator merge in the GitHub UI stays the release valve, and there is no agent override.
+3. **What does not stand.** A run that ended without a verdict, such as no result, a timeout or a missing scout verdict,
+   still refuses while it is the newest, and may be re-run. A passing verdict does not stand: a later failing one
+   replaces it.
+4. **Coverage (Decision 181 cl.2).** Clauses 1-3: one function that the gate check, the merge gate and the override all
+   read, and its tests. Residuals: a commit that changes nothing still gets a fresh verdict, left open by the operator
+   because it is rare and is a real second review; the scout verdict carried to a later head still reads the newest run,
+   to change before decision_scout's lane reads actions (rec-6517); code_reviewer has no override route, so once its lane
+   reads actions a wrong REVISE there needs a new commit or an operator merge (rec-6478).
+
+**Options considered:** Refusing to post a second verdict on a head: rejected, calibration and seed tests repeat heads
+on purpose. Taking the majority of repeated verdicts: rejected, it pays for runs and still rewards repeating. Holding a
+REVISE across unchanged re-pushes: rejected by the operator, one of five such pushes read PROCEED, after main had moved.
+
+**Related:** Decisions 181, 264 (amended), 271 (amended), 311; T4.32; rec-6457, rec-6477, rec-6478, rec-6517.
+
+---
+
+
+## Decision 311: An agent merge waits until every routed verdict persona has finished on the exact head, through one required persona-verdict-gate check; an in_session lane's verdict still binds nothing (amends Decisions 264 and 271) (Decided)
+
+```yaml
+number: 311
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    It widens the no-override refusal of Decision 264, a direction entry, from failed verdicts to unfinished ones;
+    undone, agents again merge heads whose review is still running.
+amends: [264, 271]
+plan: merge-gate-awaits-persona-runs
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 264 cl.4 and Decision 271 cl.1, ratified clauses that change only by an entry (Decision 276
+    cl.7); a dated note (amendment_forms, considered) cannot change a clause's meaning, and
+    project-configuration.yaml's advisory_runs rows (considered) record a value, not what a merge waits for.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-311 (per Decision 84 backfill)
+
+**Problem:** While a persona's lane reads in_session, Decision 264 cl.4 adds nothing for it, so a code pull request is
+mergeable the moment CI is green and its Actions reviewer is still reading. #3186 merged six minutes before its reviewer
+posted REVISE. Between 2026-12-20 and 2026-12-21, ten merged code pull requests got their verdict only after the merge
+and four got none (rec-6457).
+
+**Intent:** No agent merges a head that a verdict persona is still reading.
+
+**Decision:**
+1. **The wait (amends Decision 264 cl.4).** A row reading in_session still adds no verdict requirement. But while that
+   persona's gates.<persona>.advisory_runs row on main reads enabled and the verdict chain routes the persona for a
+   head, an agent merge waits until the persona's check run on that exact head has completed. What that run concluded
+   never refuses the merge.
+2. **One check carries it (amends Decision 271 cl.1).** The verdict App posts persona-verdict-gate only once every
+   routed persona, whether its row reads actions or clause 1 waits for it, has completed; only the actions rows decide
+   whether it passes. While main names a verdict App, the merge gate requires that check on every pull request under
+   Decision 264 clauses 1-3, and Decision 271 clauses 1-2 pin it to the App like a persona check. An App row or an
+   advisory_runs row that does not read refuses; a repository that names no App has no gate check to require.
+3. **When a run never finishes.** Re-running the head's verdict run comes first. If the lane is down, setting that
+   persona's advisory_runs to disabled on main ends the wait. Only the operator merges that change: the merge gate
+   and the gate check refuse an agent merge of a pull request that turns such a row off (the Decision 264 cl.5
+   pattern). An operator merge in the GitHub UI stays the release valve for any head, and there is no agent override.
+4. **After a flip.** Once a persona's row reads actions, its verdict binds under Decision 264 cl.4 through the same
+   check, with no further change to this rule.
+5. **Coverage (Decision 181 cl.2).** Clauses 1-3: the gate check, the merge gate and their tests; the re-run in
+   clause 3 is procedural. Residuals: merges in the GitHub UI, until the ruleset requires the check (rec-6294); two verdict runs
+   that each read before the other posts leave a head without the check until one is re-run (rec-6294); a check posted
+   under the old rule stands on heads older than the build.
+
+**Options considered:** Waiting for the code_reviewer flip alone: rejected by the operator, since every persona still in
+session keeps the race until its own flip. Binding the in_session verdicts now: rejected, it is the flip without its
+evidence (Decision 229 cl.4). Reading the Actions run list at merge time: rejected, it adds a slow read inside a
+fail-closed hook, and the list lags. An instruction to wait: rejected, one was in force when #3186 merged.
+
+**Related:** Decisions 181, 205, 229, 235, 264 (amended), 271 (amended), 307; rec-6290, rec-6294, rec-6356, rec-6457.
+
+---
+
+## Decision 310: Human approval is a port -- the engine only reads a recorded approval, every adapter keeps that approval out of any agent's reach, and GitHub Environment approval runs are the chosen adapter (amends Decision 212 clause 6, Decision 233 clause 4 and Decision 246) (Decided)
+
+```yaml
+number: 310
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 sets the property every human approval keeps and clause 5 changes what an adopter can plug in for
+    approvals and how NS.9 reads; undone, approval stays an unregistered GitHub dependency and no entry says why
+    GitHub was acceptable.
+amends: [212, 233, 246]
+serves: [NS.1, NS.9]
+plan: human-approval-port
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 212 cl.6 admits a port only for a verb surface a ratified Decision bounds, and its local-adapter
+    exemption changes only by an entry; ports.yaml (considered) holds the row, not the rule; dated notes on 212, 233
+    and 246 (amendment_forms, considered) cannot change a clause's meaning or carry NS.9's Tier A amendment
+    (Decision 243 cl.6).
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-310 (per Decision 84 backfill)
+
+**Problem:** Every human approval On The Loop relies on, merges aside, is GitHub's record of an Environment approval
+run (Decision 246, read by scripts/roadmap/approved_text_github.py; the persona verdict override, read by
+scripts/personas/override.py). GitHub was chosen because no agent can approve there on
+the operator's behalf (rec-4695), but docs/contracts/ports.yaml registers no approval port: the dependency is
+unacknowledged, each new reader calls GitHub directly, and no entry states the property that made GitHub acceptable.
+
+**Intent:** Humans approve through a gate no agent can approve, edit or skip; GitHub is that gate today, and the
+engine reads it through one port so another gate with the same property can be added as an adapter.
+
+**Decision:**
+1. **Port.** human_approval is a port (Decision 212 cl.6: a verb surface Decision 233 cl.4 bounds, on a cloud
+   service). Its verb, read_approval, is provisional (docs/contracts/ports.yaml): given a subject keyed by an id or
+   digest, never a pull request number (Decision 234 cl.4), it returns who approved it and the record's reference, or
+   that no approval is recorded. It is read-only: approve or deny is never an engine verb (Decision 233 cl.4).
+2. **The property.** An adapter qualifies only where a person approves under their own identity, no credential an
+   agent session, CI job or the engine holds can create, change or skip the approval record, and the engine only
+   reads it. Removing a record is acceptable only where its absence reads as no approval. A leg an adapter holds by a
+   gate rather than by a grant is named in its clause with the rec that owns the residual.
+3. **Chosen adapter.** github_environment (Environment approval runs, Decision 246) is implemented and supported. It
+   meets clause 2's approve and edit legs by grant: required reviewers with admin bypass off
+   (terraform/github/environments.tf) and agent credentials that hold no grant to approve (rec-4695). Actions write,
+   which Decision 267 cl.5 leaves with some CI credentials, can delete a run and so its record; that fails closed,
+   since a missing record reads as no approval (Decision 246). Its skip leg
+   holds for an agent's merge through the main-protection ruleset's required pr-validate check, which fails a pull
+   request whose approved text has no recorded approval and binds agents because they act under a write-role
+   identity on no bypass list (Decision 307 cl.1 and cl.3). Two residuals remain: a commit status from another
+   source can satisfy that check until it is pinned to its source (rec-6288), and a branch that edits the check is
+   judged by its own copy (Decision 246 cl.6, rec-2827). Its reliance on GitHub hosting the
+   repository and running its Actions workflows is an accepted coupling held by this clause (Decision 212 cl.3).
+4. **No local adapter (amends 212 cl.6).** human_approval carries no local-adapter item (Decision 184 cl.2): a record
+   kept locally sits within an agent's reach. Conformance is governed by a suite over recorded, credential-free
+   GitHub API fixtures.
+5. **Authority (amends 233 cl.4 and 246).** Merges and deploy gates stay the forge's (branch protection, required
+   reviewers, Environments on a job), which GitHub enforces; the in-job reviewer preflight
+   (scripts/ci/environment_reviewer_preflight.py) is that gate's own fail-closed proof inside the gated job, not an
+   engine read. Every approval the engine reads is read through the human_approval adapter the deployment selects, github_environment by default and the only one
+   today. Another adapter joins through its own plan, which shows clause 2 holds for it. Decision 246's forge-change
+   remedy reads "add a human_approval adapter for its approval record". NS.9 names this split.
+6. **Coverage (Decision 181 cl.2).** Clauses 1, 3 and 4: validate_ports_contract and
+   tests/checks/contracts/test_ports_human_approval.py; NS.9's wording: validate_tier_a_amendment_guard; the port's
+   suite and moving today's readers onto read_approval: rec-6265; clause 2's skip leg: rec-6288 (the check's source)
+   and rec-2827 (a branch's own copy of the check); clause 2 for a given adapter: advisory until rec-6265's suite.
+
+**Options considered:** a read_approval verb on change_surface (rejected: it ties where people approve to where code
+is hosted, so approvals could not move without moving the forge); keeping NS.9 naming the forge until a second
+adapter is chosen (rejected by the operator on 2026-12-15: NS.9 protects the property, not the vendor); dated notes
+only (rejected: a note cannot change 212 cl.6's exemption or a north star).
+
+```yaml reversal-conditions
+decision: 310
+review_by: 2027-06-15
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: grant-found
+    kind: manual
+    description: "A credential an agent session or CI job holds can create, alter or skip a github_environment approval record: re-decide clause 3."
+  - id: port-unused
+    kind: manual
+    description: "By review_by none of validate_merge_step, the plan sidecar approval check and the persona verdict override reads approvals through read_approval: re-decide clause 1."
+```
+
+**Related:** Decisions 181, 184, 196, 212, 232, 233, 234, 243, 246, 264, 267, 300, 307; rec-2827, rec-4695, rec-6252, rec-6262, rec-6265, rec-6288.
+
+---
+
+## Decision 309: The agent account counts as a maintainer's own identity for an LLM workflow_dispatch (amends Decision 205 clause 1) (Decided)
+
+```yaml
+number: 309
+status: Decided
+decided_date: "2026-12-21"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 205, an entry with no kind (Decision 279 cl.2), and changes who may start an LLM step by
+    workflow_dispatch; undone, agent dispatches of the heal and retry workflows are refused again.
+amends: [205]
+plan: dispatch-gate-agent-identity
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 205 cl.1, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note
+    on 205 (amendment_forms, considered) cannot change a clause's meaning, and project-configuration.yaml's
+    gates.agent_user.id row (considered) records a value, not who may dispatch.
+```
+
+**Status:** Decided
+**Date:** 2026-12-21
+**Warehouse ID:** dec-309 (per Decision 84 backfill)
+
+**Problem:** Decision 307 cl.3 put the threads on their own write-role login, which is not a maintainer, so Decision
+205 cl.1 no longer admits their dispatches of the heal and retry workflows, while the persona dispatch gate admitted
+any user and checked no role.
+
+**Intent:** Agents keep the dispatches they ran under the operator's login, and no other user gains them.
+
+**Decision:**
+1. A workflow_dispatch qualifies under Decision 205 cl.1 when an admin or maintainer of the repository issues it, or
+   the agent account gates.agent_user.id names, matched by numeric user id with a write or maintain role. That account
+   is the agents' own GitHub login (Decision 307 cl.3), not an off-GitHub App or bot. No other user qualifies.
+2. A re-run qualifies only when the original dispatcher and the re-runner each qualify.
+3. The persona dispatch gate enforces this with the persona-verdict author allowlist (T4.2 c9) and refuses on any
+   lookup failure. Decision 158's 2026-11-12 Update reads "a maintainer's own user identity" as this set.
+4. Residual: a dispatch on another branch runs that branch's workflow and gate, so the gate binds only main's copy;
+   rec-5507 owns the server-side fix.
+
+**Options considered:** Admins and maintainers only, agents asking the operator for each dispatch: rejected, it
+takes away the heal and retry dispatches agents ran before Decision 307 and adds an operator step to every red. Any
+write-role user: rejected, it widens LLM spend to every future collaborator. A dated note on Decision 205: rejected,
+a note cannot change a clause's meaning (Decision 276 cl.7). Checking only the original dispatcher: rejected, a
+re-run would let a non-qualifying re-runner reuse a qualifying dispatch.
+
+**Related:** Decisions 158, 205 (amended), 307; rec-6352, rec-5507.
+
+---
+
+
+## Decision 308: The inactivity sweep closes on a named basis that update_rec recomputes from the stored row, and every other update_rec caller is pinned by a census (amends Decision 201 clauses 2 and 3) (Decided)
+
+```yaml
+number: 308
+status: Decided
+decided_date: "2026-12-20"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 201, an entry with no kind (Decision 279 cl.2), and changes what update_rec's closure gate
+    admits; undone, the sweep closes with no checked ground again and nothing stops a new verdict-less closer.
+amends: [201]
+plan: sweep-close-names-its-basis
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 201 cl.2 (what the one enforcement site accepts) and cl.3 (who owns the remaining
+    fail-open), ratified clauses that change only by an entry; git-ops.yaml trailer_acceptance_gate (considered)
+    carries the field semantics, never the rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-20
+**Warehouse ID:** dec-308 (per Decision 84 backfill)
+
+**Problem:** Decision 201 cl.3 left non-trailer update_rec callers failing open, owned by rec-3999. The weekly ci_rca
+inactivity sweep is one: it closes a rec whose failure has not recurred for 30 days with no record at all. No
+acceptance verdict can state its ground, which is that a failure stopped recurring, not that a check holds, and
+running each rec's acceptance inside the sweep's writer-credentialed job would break cl.4's credential split. About
+fifteen other machine closers also close with no record, and nothing stops a new one.
+
+**Intent:** update_rec admits a machine close only on ground its gate can recompute, and every closer that still
+supplies none is listed, so the unchecked set can only shrink.
+
+**Decision:**
+1. **A closure basis is a second record kind, not an acceptance verdict (amends Decision 201 cl.2).** update_rec's
+   gate accepts, in the same argument as a verdict record, a basis record {rec_id, basis}. The one basis is
+   stale_no_recurrence (closure_gate.py CLOSURE_BASES). The gate recomputes it from the stored row, never from the
+   write: it admits a first-hop close of a source=ci_rca rec whose stored last_seen (else created_timestamp) and
+   created_timestamp meet ci-rca-lifecycle.yaml timestamp_inactivity at write time, and refuses it on a non-close,
+   for another rec, with an unknown basis or beside a closing sha. Cl.1's vocabulary and its
+   intersection with vp-red-before.yaml are unchanged: a basis close records that a failure stopped recurring,
+   never that an acceptance holds (Decision 189).
+2. **The inactivity sweep supplies the basis.** Its fail-open under cl.3 ends. A refused close leaves the rec open;
+   the sweep finishes its pass, then fails its run naming each refused rec, because the gate and the sweep
+   disagreeing about one row is a defect or a recurrence that arrived mid-run, never an expected outcome (Decision
+   298 cl.2).
+3. **The remaining fail-open is pinned (amends Decision 201 cl.3).** tests/test_machine_closer_census.py lists every
+   module under scripts/ and src/ that calls update_rec or passes a close funnel as verdict-bound, residual or
+   non-closing, and fails on an unlisted one. The residual (closers that supply no record, a re-close of an already
+   closed rec, a close of a proof-gated rec before its proof, and the CLI's client-side close rule) is owned by
+   rec-6403. Decision 201's reversal condition (b) reads against the census's residual list: it shrinks, never grows.
+4. **Coverage (Decision 181 cl.2).** Clause 1: tests/ops_data_portal/test_closure_gate.py's basis nodes. Clause 2:
+   tests/test_ci_rca_inactivity_sweep.py::test_sweep_close_passes_basis_record_through_gate. Clause 3: the census
+   test, which is lexical: a closer reaching update_rec under another name is not seen, a residual owned by rec-6403.
+   The gate runs in the portal client, beside Decision 186's and 201's sites; moving it into the writer's own
+   transaction (Decision 210 cl.2 and cl.5) is rec-6403's, and a session writing around the portal stays Decision
+   186's declared client-side gap.
+
+**Options considered:** Evaluate each inactive rec's acceptance in the sweep and close on holds -- rejected: the
+writer job would run rec-authored commands (Decision 201 cl.4), and most ci_rca acceptances are junit-routed and
+yield no record there, so stale recs would pile up. A fifth ACCEPTANCE_VERDICTS member -- rejected: it breaks cl.1's
+intersection with vp-red-before.yaml and mixes two axes. The sweep proposes and never closes -- rejected: the
+operator chose unattended closes on dates, rechecked by the gate (2026-12-19).
+
+```yaml reversal-conditions
+decision: 308
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: basis-close-recurs
+    kind: manual
+    description: "More than two ci_rca recs closed on stale_no_recurrence in a quarter see their fingerprint fail again within 30 days: re-decide the window or the basis (clause 1)."
+  - id: census-residual-grows
+    kind: manual
+    description: "The census's residual list is longer at review_by than when this Decision merged: escalate, never re-defer (clause 3; Decision 201 reversal condition (b))."
+```
+
+**Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 298; rec-3999, rec-6403, rec-3096.
+
+---
+
+
 ## Decision 307: Agents act on GitHub under an identity of their own, never a human's or an admin's -- server-side rules are the guarantee, hooks only warn, and the human keeps admin bypass (amends Decision 217 clause 3 and Decision 83) (Decided)
 
 ```yaml
@@ -3102,6 +3507,10 @@ conditions:
 
 > **Update (2026-11-17):** PLAN-persona-verdict-egress re-cut T4.32's egress hint into five plans, and the operator ruled on 2026-11-17 that the verdict App's key gets its own Environment and role. So "PLAN-persona-verdict-egress" in clause 4 and the Coverage line reads as two plans: PLAN-persona-verdict-app-grant holds the App, its key home and the role that reads the key (a separate role, used only by the post job, under its own Decision in the Decision 267 clause 5 form, so Decision 263 clause 2's grant list does not widen), and PLAN-persona-verdict-app-post holds the post job's token mint; the app-key-exposed reversal's "the egress plan's declared readers" reads as PLAN-persona-verdict-app-grant's declared readers, and the gates.verdict_app.app_id row's note in docs/contracts/project-configuration.yaml reads the same way (rec-5351).
 
+> **Amended by Decision 311 (2026-12-22):** Clauses 1-2 also pin persona-verdict-gate, the check every agent merge requires while main names a verdict App (Decision 311 cl.2).
+
+> **Amended by Decision 312 (2026-12-22):** Clause 1's "newest such run" is the run that decides under Decision 312 cl.1-3: a run that concluded BLOCK or REVISE decides its head until the operator's override clears it, and otherwise the newest run does. The App pin is unchanged.
+
 ---
 
 ## Decision 272: The telemetry content reader's deploy channel asks the operator only when the reader's protective code changes (amends Decision 249 clause 2) (Decided)
@@ -3468,6 +3877,8 @@ conditions:
 
 > **Amended by Decision 297 (2026-12-03):** The register is the scheduling port's input under every adapter, and ports.scheduling.adapter in the project settings file picks github_cron (the default while the local_cron adapter is pending) or eventbridge; this repository chooses eventbridge. Clause 1's rules are the eventbridge adapter's rendering of the rows, and its "keeps its on.schedule as the fallback" gives way, when rec-5974 lands, to schedule-triggered jobs standing down under eventbridge except the watchdog; clause 3's allowlist is the register; clause 6's rows come from rec-5113's children after rec-5126 (Decision 297 cl.1, cl.2, cl.4 and cl.5).
 
+> **Update (2026-12-22, PLAN-retire-persona-placement-rerun, rec-6369):** The 2026-11-30 Update's reversal fired: harden-runner v2.24.0 (rec-6364) filters the default-route interface, AWS-placed persona-verdict jobs pass the egress self-check, and persona-placement-rerun.yml is removed, so clause 5's accepted residual covers the dispatcher App alone again. The ticks still count that Update's github-actions[bot] breaches. Their exemption for that bot's re-runs of persona-verdict.yml up to attempt 3 has no job left to use it: it stays until rec-6548 removes it, and from then every re-run that bot starts is a breach. The operator answers a breach naming that bot by disabling, at the operator's call, the workflows whose jobs hold Actions write (today terraform-apply-sandbox.yml), still not by deleting the App key; the rest of that Update's breach handling stands.
+
 ---
 
 ## Decision 266: The 6-hourly merge_ops pass compacts each ops current table in place before merging, under a declared per-table verb, a proof that aborts the pass on mismatch, and a live-file ceiling (amends Decisions 88, 188, 191 and 192) (Decided)
@@ -3675,6 +4086,10 @@ conditions:
 > **Amended by Decision 271 (2026-11-17):** Clauses 1 and 4 count a persona check only from the verdict App that gates.verdict_app.app_id names on origin/main, ignoring same-named runs from any other source, and an agent merge changing that row is refused. Clause 6's residual for a workflow posting a run named like a persona check narrows to custody of the App's key.
 
 > **Update (2026-12-19, PLAN-gh-merge-gate):** Clauses 1-5 also judge a merge sent with scripts.session.merge_pr, its --sha standing for expectedHeadSha: it sends the REST merge or auto-merge call only when the gate allows it. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. Clause 6's residual for agent merges by gh or REST from a shell narrows to commands whose text hides those words and to code outside the hooks' sight, until agents merge as an identity without the admin bypass (Decision 307; owners in its clause 7).
+
+> **Amended by Decision 311 (2026-12-22):** Clause 4's "adds nothing" for a row reading in_session now covers the verdict only: while that persona's advisory_runs row reads enabled, an agent merge also waits for its routed run on the exact head to complete, through the required persona-verdict-gate check (Decision 311 cl.1-3).
+
+> **Amended by Decision 312 (2026-12-22):** Under clauses 1 and 4 a persona check that concluded BLOCK or REVISE decides that persona's result on its head whatever a later run there concludes; only a new head or the operator's override posted after it clears it (Decision 312 cl.1-3).
 
 ---
 
@@ -4087,6 +4502,8 @@ conditions:
 rec-4206, rec-4420.
 
 > **Amended by Decision 270 (2026-11-17):** Clause 2's routes add the telemetry content reader's telemetry/content route; its session consumer is the feedback loop's masked reads.
+
+> **Update (2026-12-21, PLAN-api-failure-cause-from-access-log, rec-6277):** Clause 2's log reads add logs:FilterLogEvents, and only that action, on the DuckLake API's stage access log group (Decision 255 cl.4's caller record). Its session consumer is src/common/ducklake_api_cause.py, the best-effort lookup that names the cause of a failed API answer the Lambda did not type, by the request id API Gateway returns; it never reports the caller field. The read is direct, not a server-side lookup verb, because it explains failures of that same server-side path: a verb behind the failing gateway or Lambda would fail with it. Elsewhere a server-side verb stays the default for agent reads; this exception covers only diagnosing the API path's own failures. No clause changes.
 
 ---
 
@@ -4958,6 +5375,8 @@ conditions:
 > **Amended by Decision 279 (2026-11-16):** Which wording needs a sidecar is now docs/contracts/approval-routing.yaml's gated set; text outside it needs no run, even where an earlier approval bound it (clause 2), and validate_approval_routing is a third check beside clause 3's two.
 
 > **Update (2026-11-12, PLAN-merge-requires-green-checks):** Clause 6's residual "an agent can still merge on red through the admin bypass (rec-4080)" is covered by Decision 264: the merge gate refuses an agent merge whose required checks, pr-validate among them, have not concluded success.
+
+> **Amended by Decision 310 (2026-12-22):** The approval record is read through the human_approval port, this entry's Environment run being its github_environment adapter; the forge-change condition's remedy reads "add a human_approval adapter for its approval record" (Decision 310 cl.3 and cl.5).
 
 ---
 
@@ -5895,6 +6314,8 @@ conditions:
 
 > **Update (2026-12-17, PLAN-agent-own-github-identity):** Clause 4's "free-tier write token (Decision 217 clause 3)" now reads through Decision 307 cl.2: an agent GitHub App on the adopter's own account is the default and that token the labelled weaker fallback; the Apps are GitHub identities, so the free tier still has no identity system of its own.
 
+> **Amended by Decision 310 (2026-12-22):** Clause 4's approval authority: merges and deploy gates stay the forge's, and every approval the engine reads is read through the human_approval port's selected adapter (GitHub Environment approval runs by default), which keeps the approval out of any agent's reach to approve, edit or skip while the engine only reads it (Decision 310 cl.1, cl.2 and cl.5).
+
 ---
 
 ## Decision 232: User archetypes and one human surface -- a persona is an AI role and a user archetype a human target user, the Signaller is served first, and one web UI supervises the loop over the named verbs and GitHub, CLI plus localhost first (Decided)
@@ -6243,6 +6664,8 @@ child criteria; the self-review gap -- rec-4476.
 > a Claude critique of a hash-selected share of merged plan PRs, judged blind) until T4.29 c6's remove plan
 > ends it (operator 2026-12-14). The sample gates nothing. The flip was the operator's discretion on the
 > calibration read-back, not a locked N.
+
+> **Amended by Decision 313 (2026-12-22):** cl.4's "plan-critique runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313 cl.1-3).
 
 ---
 
@@ -7320,6 +7743,8 @@ conditions:
 
 > **Amended by Decision 304 (2026-12-09):** Clause 4's content blobs port also carries the telemetry writer's staged read (read_staged), beyond payloads over 64 KiB, and the writer's own put of a spill (put_blob) (Decision 304 cl.3; coupling PC-17).
 
+> **Amended by Decision 310 (2026-12-22):** human_approval is a port (clause 6) with no local-adapter item, beside verdict_plane and change_surface, and its github_environment adapter's reliance on GitHub hosting is an accepted coupling (clause 3) (Decision 310 cl.1, cl.3 and cl.4).
+
 ---
 
 ## Decision 211: Brownfield adoption model -- otl init attaches to the code and its history, replaces only the change process and builds the verification plane; the house style is an optional profile and autonomy is earned by coverage (Decided)
@@ -7778,6 +8203,8 @@ conditions:
 
 > **Update (2026-11-27):** (PLAN-code-reviewer-add) Clause 2's workflow_run upstream may also be the repository's own CI workflow, which holds secrets of its own. It qualifies because the verdict job reads from it only GitHub-set fields (such as the workflow path, head SHA and conclusion) and the head's check runs as data, never its artifacts or outputs, and the persona role's trust still refuses any pull_request subject (Decision 263 cl.2).
 
+> **Amended by Decision 309 (2026-12-21):** Clause 1's "a maintainer's own identity" also covers the agent account gates.agent_user.id names, by numeric user id with a write or maintain role; a re-run qualifies only when its re-runner does too (Decision 309 cl.1-2).
+
 ---
 
 ## Decision 204: Sanctioned admin-tier partition-layout rewrite for the ops history tables' day-of-month legacy files, human-directed ADMIN-agent execution (amends Decision 81, 126, 192) (Decided)
@@ -8127,6 +8554,8 @@ residuals), 168 (`git-ops.yaml` evaluator binding), 55/72 (no rescue loops). Roa
 rec-3867, rec-3999, rec-4000, rec-4001.
 
 > **Amended by Decision 254 (2026-11-12):** Clause 4's per-push census and closure become range-aware: the covering main-validate run censuses the still-open junit-routed recs (git-ops.yaml trailer_acceptance_gate) of the merge commits in its range; a junit verdict binds to the first completed run whose range holds the merge commit, and clause 2's closing sha is that merge commit (Decision 254 cl.4).
+
+> **Amended by Decision 308 (2026-12-20):** Clause 2's gate also accepts a closure-basis record (stale_no_recurrence), recomputed from the stored row and never an acceptance verdict; the inactivity sweep supplies it, and clause 3's remaining fail-open is pinned by tests/test_machine_closer_census.py and owned by rec-6403 (Decision 308 cl.1-3).
 
 ---
 

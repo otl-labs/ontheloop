@@ -22,8 +22,9 @@ gates.<persona>.verdict_source row ids name exactly the kind-verdict personas of
 docs/contracts/executor-personas.yaml, one row each, each kind project with a null variable and equal local and
 cloud defaults in {in_session, actions}; and a project_file home carrying a gates key while a gates row's
 this_repository.current_home is null is a finding (no reader reads it yet), as is one that does not parse;
-(m) exactly one gates.verdict_app.app_id row, kind project with a null variable, defaults.local equal to
-defaults.cloud, each null or a positive integer (never a bool); (n) the files key, as tests/checks/contracts/
+(m) exactly one gates.verdict_app.app_id row and exactly one gates.agent_user.id row, each kind project with a null
+variable, defaults.local equal to defaults.cloud, each null or a positive integer (never a bool); (n) the files key,
+as tests/checks/contracts/
 test__manifest.py names it; (o) a project or machine row whose homes name project_file or clone_file carries a type
 (string, integer, boolean, list, mapping or a strict {enum}) and any other row carries none, and a list or mapping row
 carries no variable; (p) every non-null default of a typed row is a value of its type, decided by
@@ -387,22 +388,23 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
     return out
 
 
-_APP_ROW = "gates.verdict_app.app_id"
+_ID_ROWS = ("gates.verdict_app.app_id", "gates.agent_user.id")
 
 
-def _check_verdict_app_row(body: ProjectConfigurationBody) -> list[str]:
-    rows = [r for r in body.settings if r.id == _APP_ROW]
-    if not rows:
-        return [f"{_APP_ROW} row is missing"]
+def _check_id_rows(body: ProjectConfigurationBody) -> list[str]:
     out: list[str] = []
-    for row in rows:
-        if row.kind != "project" or row.variable is not None:
-            out.append(f"setting {row.id}: must be kind project with a null variable")
-        local, cloud = row.defaults.local, row.defaults.cloud
-        if local != cloud or type(local) is not type(cloud):
-            out.append(f"setting {row.id}: defaults.local and defaults.cloud must be equal")
-        elif local is not None and (isinstance(local, bool) or not isinstance(local, int) or local <= 0):
-            out.append(f"setting {row.id}: defaults must each be null or a positive integer")
+    for row_id in _ID_ROWS:
+        rows = [r for r in body.settings if r.id == row_id]
+        if len(rows) != 1:
+            out.append(f"{row_id} row is missing" if not rows else f"{row_id} must be exactly one row")
+        for row in rows:
+            if row.kind != "project" or row.variable is not None:
+                out.append(f"setting {row.id}: must be kind project with a null variable")
+            local, cloud = row.defaults.local, row.defaults.cloud
+            if local != cloud or type(local) is not type(cloud):
+                out.append(f"setting {row.id}: defaults.local and defaults.cloud must be equal")
+            elif local is not None and (isinstance(local, bool) or not isinstance(local, int) or local <= 0):
+                out.append(f"setting {row.id}: defaults must each be null or a positive integer")
     return out
 
 
@@ -518,7 +520,7 @@ def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) 
         *_check_semantics(body),
         *_check_trigger(body, root),
         *_check_gate_rows(body, root),
-        *_check_verdict_app_row(body),
+        *_check_id_rows(body),
         *_check_files(body, root),
         *_check_types(body),
         *_check_defaults(body),

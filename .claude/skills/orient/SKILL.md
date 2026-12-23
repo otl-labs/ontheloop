@@ -16,9 +16,9 @@ The `/orient` workflow produces **one deliverable: a chat reply**. It:
 - Makes no roadmap status edits
 - Files no recommendations or decisions (Single Portal Invariant untouched)
 - Issues no git commits or pushes
-- Runs no subprocess except the CI-RCA relevance probe of `.claude/commands/orient.md` Step 3 -- read-only by that step's guard clause, writing no file, rec, or roadmap edit
+- Beyond Inputs' load methods, runs no subprocess except the CI-RCA relevance probe of `.claude/commands/orient.md` Step 3 -- read-only by that step's guard clause, writing no file, rec, or roadmap edit
 
-Status flips remain the verification-earned closing step owned by `/implement` tier-item bookkeeping. Orient reports roadmap state AS AUTHORED -- it never promotes, infers, or corrects status.
+Status flips remain the verification-earned closing step owned by `/implement` tier-item bookkeeping. Orient reports roadmap state AS AUTHORED -- it never promotes, infers or corrects status.
 
 ## Inputs
 
@@ -32,15 +32,16 @@ Status flips remain the verification-earned closing step owned by `/implement` t
 | Realization candidates | `logs/.preflight-report.json` (`platform_roadmap.realization_candidates`) | Read preflight cache |
 | Gate evaluations | `logs/.preflight-report.json` (`platform_roadmap.gate_evaluations`) | Read preflight cache |
 | Best-Practices signals | `logs/.preflight-report.json` (`convergence_health`, `data_quality`, `non_automatable_softcap_breached`, `terraform_pending`) | Read preflight cache |
-| Roadmap detail (`files_in_scope`, `depends_on`) | `docs/ROADMAP-PLATFORM.yaml` | Typed-loader projection: `scripts.roadmap.platform_roadmap.load()` (pure-local, no warehouse I/O -- distinct from the banned `-m scripts.roadmap.platform_roadmap` module entrypoint), returning both a candidate-scoped projection (filtered to the ids already surfaced by the preflight cache) and a roadmap-wide `depends_index` (`{id: depends_on}`, cheap) for reverse-dependency lookups; see the orient command Step 2 for the literal runnable form. Full-file Read only as an error fallback if the extraction fails. |
+| Roadmap detail (`files_in_scope`, `depends_on`) | `docs/ROADMAP-PLATFORM.yaml` | Typed-loader projection: `scripts.roadmap.platform_roadmap.load()` (pure-local, no warehouse I/O -- distinct from the banned `-m scripts.roadmap.platform_roadmap` module entrypoint), returning both a candidate-scoped projection (filtered to the ids already surfaced by the preflight cache) and a roadmap-wide `depends_index` (`{id: depends_on}`, cheap) for reverse-dependency lookups; orient command Step 2 has the runnable form. Full-file Read only as an error fallback. |
 | Recent main activity | `logs/.preflight-report.json` (`recent_main_commits`) | Read preflight cache |
 | Decision reversal-conditions monitor | `logs/.preflight-report.json` (`decision_conditions`: `monitored[]`, `surfaced[]`, `malformed[]`) | Read preflight cache (`scripts.preflight.decision_conditions.preflight_bucket()`, SEQ-02) |
 | Awaiting post-merge proof | `logs/.preflight-report.json` (`awaiting_proof`) | Read preflight cache |
-| Rec `acceptance` string (Step 3 probe) | `ci_rca_unresolved_recs[].acceptance` | Read preflight cache (no portal or reader call) |
+| Rec `acceptance` string (Step 3 probe) | `ci_rca_unresolved_recs[].acceptance` | Read preflight cache |
+| Pauses and blockers | warehouse reader | `.claude/commands/orient.md` Step 2 |
 
-**Read-from-preflight-cache constraint (Decision 88 egress budget; Decision 84 closed boundary):** `/orient` reads the preflight cache -- it must NOT trigger a warehouse reader fan-out. Do not call `bin/venv-python -m scripts.roadmap.platform_roadmap` or any DuckLake reader verb during orient. The preflight script is the only path that may refresh `logs/.preflight-report.json`.
+**Read-from-preflight-cache constraint (Decision 88 egress budget; Decision 84 closed boundary):** `/orient` reads the preflight cache -- it must NOT trigger a warehouse reader fan-out. Never call `bin/venv-python -m scripts.roadmap.platform_roadmap` or a DuckLake reader verb; the one exception is the Inputs pause and blocker read. Only preflight refreshes the cache.
 
-**Full-projection requirement:** `/orient` requires the full preflight projection (`--roadmap-detail full`). If `platform_roadmap.gate_evaluations` is absent from the cached report, re-run preflight with `--roadmap-detail full` before proceeding (the orient command handles this check in Step 1).
+**Full-projection requirement:** `/orient` requires the full preflight projection (`--roadmap-detail full`). If `platform_roadmap.gate_evaluations` is absent from the report, re-run preflight with `--roadmap-detail full` before proceeding (orient command Step 1).
 
 ### In_progress entry fields
 
@@ -65,7 +66,7 @@ Trust roadmap `status` exactly as authored in `docs/ROADMAP-PLATFORM.yaml` (via 
 ## Tier Item Freshness Gate -- Reference
 
 The single authoritative definition of the Tier Item Freshness Gate lives in
-`docs/contracts/tier-item-lifecycle.yaml#tier_item_freshness_gate`. Orient uses the eligible candidates from the preflight cache as its input list. Freshness adjudication (the four checks: silent-completion, stale-reference, supersession, gating-decision) fires per-item inside `/plan` at commitment time, not during orientation.
+`docs/contracts/tier-item-lifecycle.yaml#tier_item_freshness_gate`. Orient uses eligible candidates from the preflight cache as its input list. Freshness adjudication (the four checks: silent-completion, stale-reference, supersession, gating-decision) fires per-item inside `/plan` at commitment time, not during orientation.
 
 Do not re-author the four checks here -- that would be drift by design. `/orient` references the contract; it does not duplicate it.
 

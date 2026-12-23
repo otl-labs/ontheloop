@@ -58,6 +58,8 @@ RED_CAUSE_OUT_OF_BAND_DRIFT = "out_of_band_drift"
 RED_CAUSE_APPLY_FAILURE = "apply_failure"
 
 STALE_GATED_APPROVAL = "stale_gated_approval"
+ROUTE_REASON_GUARD = "guard"
+ROUTE_REASON_REVISE = "reviewer_revise"
 _TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 _RUN_ID_RE = re.compile(r"/runs/(\d+)")
@@ -230,6 +232,18 @@ def _strict_ts(ts: Any) -> Optional[datetime]:
 def _pending_gated(record: dict[str, Any]) -> Optional[dict[str, Any]]:
     pending = record.get("pending_gated")
     return pending if isinstance(pending, dict) and pending else None
+
+
+def pending_route_reason(record_text: str) -> str:
+    """Who sent the pending gated change for approval; "" without a marker or for an unknown value. A marker written
+    before the key existed reads as guard."""
+    try:
+        record = json.loads(record_text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return ""
+    pending = _pending_gated(record) if isinstance(record, dict) else None
+    reason = pending.get("route_reason", ROUTE_REASON_GUARD) if pending is not None else ""
+    return reason if reason in (ROUTE_REASON_GUARD, ROUTE_REASON_REVISE) else ""
 
 
 def _marker_postdates_route(marker: Any, pending: Optional[dict[str, Any]]) -> bool:
@@ -431,6 +445,9 @@ def _cmd_drift_guard() -> int:
             stderr = handle.read()
     refused = drift_guard_refuses(rc, os.environ.get("REC_JSON", ""), stderr)
     line = f"refused={'true' if refused else 'false'}"
+    reason = pending_route_reason(os.environ.get("REC_JSON", ""))
+    if reason:
+        line += f"\nroute_reason={reason}"
     out = os.environ.get("GITHUB_OUTPUT", "")
     if out:
         with open(out, "a", encoding="utf-8") as handle:

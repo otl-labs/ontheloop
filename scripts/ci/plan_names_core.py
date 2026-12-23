@@ -86,6 +86,18 @@ def drift_addresses(plan: dict[str, Any], *, normalise: bool = False) -> list[st
     return sorted({normalise_address(a) for a in raw}) if normalise else sorted(raw)
 
 
+def drift_rows(plan: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    """One (address, changed top-level attribute names) pair per resource_drift entry, sorted by address."""
+    rows = []
+    for entry in plan.get("resource_drift") or []:
+        if not isinstance(entry, dict):
+            continue
+        change = entry.get("change")
+        names = changed_names(change) if isinstance(change, dict) else []
+        rows.append((str(entry.get("address", "")), names))
+    return sorted(rows)
+
+
 def changed_output_names(plan: dict[str, Any]) -> list[str]:
     names = []
     for name, ch in (plan.get("output_changes") or {}).items():
