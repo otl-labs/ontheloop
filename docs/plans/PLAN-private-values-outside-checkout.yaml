@@ -85,13 +85,15 @@ scope:
     The values are already masked in this job by the materialise-tfvars step.
 - file: .github/workflows/terraform-bootstrap-apply.yml
   action: Modify
-  purpose: "The preview plan runs under trusted_plan_env.sh and drops -var-file; the two deletions of the in-tree file go, because nothing writes it."
+  purpose: "The preview plan runs under trusted_plan_env.sh, wrapped as in terraform_bootstrap_apply.sh, and drops -var-file; the two deletions of the in-tree file go, because nothing writes it."
 - file: config/composite_action_body_baseline.yaml
   action: Modify
   purpose: "Drops the row of the deleted 'Delete the tfvars file' step; test_seeded_ceiling_equals_measured fails until it goes. No ceiling rises."
 - file: scripts/ci/terraform_bootstrap_apply.sh
   action: Modify
-  purpose: "Both plan calls run under trusted_plan_env.sh, outside quiet_run.sh, and drop -var-file. Nothing else changes."
+  purpose: >-
+    Both plan calls become bash "$GITHUB_WORKSPACE/scripts/ci/trusted_plan_env.sh" -- bash "$q" "$log" -- terraform ..., path
+    spelled out so the check can read it, and drop -var-file. The unused tfvars= assignment goes. Nothing else changes.
 - file: scripts/ci/trusted_plan_env.sh
   action: Modify
   purpose: "Header line only: it now serves every CI plan that needs the private input values."
@@ -103,8 +105,10 @@ scope:
 - file: scripts/checks/iam_tf/validate_planner_secret_value_reads.py
   action: Modify
   purpose: >-
-    New assertion (8): a personal-root terraform plan outside trusted_plan_env.sh fails, and so does any non-comment line
-    under .github (yml, sh), scripts (sh) or bin (sh) that passes -var-file. Assertions (1) to (7) are untouched.
+    New assertion (8), over every .yml and .sh under .github and every .sh under scripts and bin. A terraform plan in command
+    position (after cd, an env prefix, a wrapper or a -chdir option too) whose own command has no trusted_plan_env.sh -- before it
+    fails, personal and bootstrap root alike; only the GitHub root's three files, named in the check, are exempt, since that root has
+    no private values. A non-comment line passing -var-file fails, and so does a .yml that does not parse. Assertions (1) to (7) stay.
 - file: docs/contracts/terraform-cc-web-operations.yaml
   action: Modify
   purpose: >-
@@ -125,7 +129,7 @@ scope:
     note naming the Actions secret and saying the same id is also a Terraform input value listed in terraform-cc-web-operations.yaml.
 - file: docs/runbooks/ducklake-catalog-operations.md
   action: Modify
-  purpose: "The alerts address sentence names the parameter instead of the in-tree file."
+  purpose: "Both sentences of the SNS subscription paragraph change: the address is alerts_email in the parameter, and the gitignored-file sentence goes."
 - file: tests/checks/contracts/test_credential_store_homes.py
   action: Create
   purpose: >-
@@ -149,7 +153,7 @@ scope:
   purpose: "The exact argv has no -var-file, and a stub wrapper proves both plan calls, and no other call, run inside it."
 - file: tests/checks/iam_tf/test_validate_planner_secret_value_reads.py
   action: Modify
-  purpose: "New: a plan without the values wrapper fails, and a -var-file in a workflow, a scripts file or a bin file fails."
+  purpose: "New: each live plan stripped of its wrapper fails (drift, bootstrap preview, bootstrap script), the command forms, an unreadable workflow, the live files seen, and a -var-file in a workflow, a scripts file or a bin file."
 bundled_recommendations:
 - rec-6728
 - rec-4749
@@ -169,11 +173,11 @@ acceptance_criteria:
 verification_plan:
 - step: 1
   phase: pre-deploy
-  action: rec-6728's acceptance node, and the check that no plan reads a values file.
-  command: bin/venv-python -m pytest tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_live_tree_passes tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_var_file_anywhere_fails -q
-  expected: exit 0, five passed (test_var_file_anywhere_fails covers a workflow, a scripts file and a bin file); red before (the new module and the third node do not exist)
+  action: rec-6728's acceptance node, and the check that every plan takes its values from the wrapper and none reads a values file.
+  command: bin/venv-python -m pytest tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_live_tree_passes tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_var_file_anywhere_fails tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_unwrapped_live_plan_fails -q
+  expected: exit 0, eight passed (the last two nodes have three cases each); red before (the new module and those two nodes do not exist)
   expected_literals:
-  - 5 passed
+  - 8 passed
   fix_if: a home differs from what a script does, or a plan still passes -var-file; fix the script or the contract, never the check
   hermetic: true
   after_merge: false
@@ -197,6 +201,9 @@ verification_plan:
     scripts/ci/terraform_bootstrap_apply.sh@tests/test_terraform_bootstrap_apply_sh.py::test_happy_path_runs_the_exact_argv_in_order
     bin/sync-terraform-assets.sh@tests/test_sync_terraform_assets.py::test_tfvars_mode_writes_outside_the_checkout_in_a_private_folder
     scripts/checks/iam_tf/validate_planner_secret_value_reads.py@tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_var_file_anywhere_fails
+    scripts/checks/iam_tf/validate_planner_secret_value_reads.py@tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_unwrapped_live_plan_fails
+    scripts/ci/terraform_bootstrap_apply.sh@tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_unwrapped_live_plan_fails
+    .github/workflows/terraform-bootstrap-apply.yml@tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_unwrapped_live_plan_fails
     docs/contracts/terraform-cc-web-operations.yaml@tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home
     docs/contracts/terraform-personal-cd.yaml@tests/checks/contracts/test_credential_store_homes.py::test_reconcile_reads_the_values_with_mains_copy
     config/composite_action_body_baseline.yaml@tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured
@@ -204,7 +211,7 @@ verification_plan:
     docs/contracts/project-configuration.yaml@tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home;
     do f=${pair%%@*}; n=${pair#*@}; git -C "$W" checkout --quiet "$B" -- "$f"; (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python"
     -m pytest -q "$n" > /dev/null 2>&1; echo "red $f rc=$?"); git -C "$W" checkout --quiet HEAD -- "$f"; done; git worktree remove --force "$W"
-  expected: The suites pass with no skip and no coverage gap. Fourteen red lines print, each rc=1 (a failed assertion, never 2, since the new tests import only names the base modules already export). The worktree is removed.
+  expected: The suites pass with no skip and no coverage gap. Seventeen red lines print, each rc=1 (a failed assertion, never 2, since the new tests import only names the base modules already export). The worktree is removed.
   fix_if: an rc of 0 (the node does not discriminate; tighten it) or an rc of 2 (a collection error)
   hermetic: false
   after_merge: false
@@ -218,7 +225,7 @@ verification_plan:
     test -z "$(git grep -lE 'terraform/personal/terraform\.personal\.tfvars|terraform/bootstrap/terraform\.bootstrap\.tfvars|var-file=terraform\.' --
     ':!docs/plans' ':!docs/DECISIONS.md' ':!docs/DECISIONS_ARCHIVE.md' ':!docs/decisions-index.json' ':!docs/audit-prompts' ':!docs/REPORT-*' ':!tests/test_materialise_tfvars_delegate.py')"
   expected: exit 0
-  fix_if: a live file still names the path; point it at values_home
+  fix_if: a live file still names the path; point prose at values_home, and delete a leftover variable or flag
   hermetic: true
   after_merge: false
   after_merge_reason: null
@@ -331,9 +338,14 @@ test_obligations:
   test_selector: tests/test_sync_terraform_assets.py::test_tfvars_mode_writes_outside_the_checkout_in_a_private_folder
   red_green_expectation: red with the base script, green after
 - source: scripts/checks/iam_tf/validate_planner_secret_value_reads.py
-  behavior: a values file or an unwrapped plan fails the check
+  behavior: a values file passed to Terraform fails the check
   verification_step: 1
   test_selector: tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_var_file_anywhere_fails
+  red_green_expectation: red with the base check, green after
+- source: scripts/checks/iam_tf/validate_planner_secret_value_reads.py
+  behavior: a plan outside the values wrapper fails the check, in a workflow or a script, personal or bootstrap root
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_unwrapped_live_plan_fails
   red_green_expectation: red with the base check, green after
 - source: docs/contracts/terraform-cc-web-operations.yaml
   behavior: values_home equals what the scripts do
@@ -370,7 +382,7 @@ constraints:
 - "scripts/ci/trusted_plan_env.sh joins no push path of terraform-bootstrap-apply.yml, as quiet_run.sh has none: that workflow's daily run catches a break, and validate_bootstrap_apply pins the list exactly."
 - No rescue agents or workaround loops (Decision 55)
 context:
-- "Prototype on main 22a7d8bb: /mnt/project-files/project-config/rec-6728/build-kit/prototype.patch, with number 315 as a stand-in for this plan's Decision (rec-6326's Decision has since taken it: use the sidecar and the next free number). Its suites pass, thirteen of VP 2's fourteen reversions go red with rc=1 (the current-homes one needs rec-6727's file; its test, run on a stand-in, is beside the patch), and the eight checks of VP 4 are clean."
+- "Prototype on main 22a7d8bb: /mnt/project-files/project-config/rec-6728/build-kit/prototype.patch, with number 315 as a stand-in for this plan's Decision (rec-6326's Decision has since taken it: use the sidecar and the next free number). Its suites pass, sixteen of VP 2's seventeen reversions go red with rc=1 (the current-homes one needs rec-6727's file; its test, run on a stand-in, is beside the patch), and the eight checks of VP 4 are clean."
 - "Approach: a blind consult (/mnt/project-files/project-config/rec-6728/advisor-brief/ADVICE.md) chose the environment wrapper for CI, a copy outside the checkout for the operator, and the vendor-store class over widening vendor_store. The accepted-exception alternative (keep the gitignored file) is the operator's to choose; approving the wording chooses this plan."
 - "Why the wrapper is safe to reuse: terraform-plan-trusted.yml has passed the same parameter through trusted_plan_env.sh to every trusted personal-root plan since Decision 238, so its line grammar is proven on the live values. The bootstrap root declares a subset; Terraform ignores a TF_VAR_ name it does not declare."
 - "Build order: after rec-6737 (moves current homes out of the registry) and rec-6727 (writes the clouds.aws.account_id entry); both are rec-6728's dependencies. project-configuration.yaml is 498 of 500 effective lines on main 2026-12-23; rec-6737's build frees the room this plan's two lines need, so measure it first."
