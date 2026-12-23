@@ -87,7 +87,9 @@ def test_live_key_missing_extra_nonzero_and_value_off_fail() -> None:
 def test_loosened_pattern_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     row = CLASSES["ACCOUNT_ID"]
     monkeypatch.setitem(
-        CLASSES, "ACCOUNT_ID", DetectorClass(row.id, row.family, r"(?<![0-9A-Za-z])\d{13}(?![0-9A-Za-z])", row.kind)
+        CLASSES,
+        "ACCOUNT_ID",
+        DetectorClass(row.id, row.family, r"(?<![0-9A-Za-z])\d{13}(?![0-9A-Za-z])", row.kind, sensitivity="private"),
     )
     assert det.registry_violations(_registered(), det.live_keys())
 

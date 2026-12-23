@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import re
 import shlex
 import subprocess
@@ -382,11 +383,14 @@ def _with_passes(monkeypatch: pytest.MonkeyPatch, extra: dict[tuple[str, bool], 
 def test_seam_cases_are_skipped_and_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     for tree in (
         "corpus:secrets",
+        "corpus:secrets_added_classes",
         "corpus:full_output_omitted_over_cap",
         "verification:resume_with_cost_state",
         "corpus:nope",
     ):
         assert gates.replayable(tree)[0] is None
+    empty = [n for n in gates._cases() if not json.loads((gates.GOLDEN / n).read_text(encoding="utf-8")).get("files")]
+    assert empty == ["secrets.json", "secrets_added_classes.json"]
     _with_passes(monkeypatch, {("corpus:full_output_omitted_over_cap", True): [], ("corpus:secrets", True): []})
     stats, skew = gates.run(Deployment().env())
     assert (stats.seam_skipped, stats.trees, skew) == (2, 1, 0)

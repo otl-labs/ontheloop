@@ -307,4 +307,12 @@ class TestCleanOnLiveFleet:
         assert declaration is not None
         assert declaration.kind == "examined"
         workflows_dir = _common.ROOT / ".github" / "workflows"
-        assert declaration.count == len(list(workflows_dir.glob("*.yml")))
+        main_listing = subprocess.run(
+            ["git", "ls-tree", "--name-only", "origin/main:.github/workflows"],
+            cwd=_common.ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        branch_names = {path.name for path in workflows_dir.glob("*.yml")}
+        assert declaration.count == len(branch_names | {name for name in main_listing if name.endswith(".yml")})

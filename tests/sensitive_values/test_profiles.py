@@ -16,19 +16,33 @@ ADDED = (
     "URL_CREDENTIAL",
     "PASSWORD_ASSIGNMENT",
     "X_AMZ_PARAM",
+    "PRIVATE_KEY_BLOCK",
+    "JSON_WEB_TOKEN",
+    "PROVIDER_API_KEY",
+    "VENDOR_TOKEN",
+    "BASIC_CREDENTIAL",
+    "KEYED_PASSWORD",
+    "PASSWORD_FIELD",
+    "KEYED_SECRET",
     "UNIQUE_ID",
     "ACCOUNT_ID",
     "ASSUMED_ROLE_SESSION",
     "SSO_HUB_PROFILE",
 )
 PINNED_FINGERPRINTS = {
-    "write_time": "write_time@7f9f5851623601e8",
-    "read_masked": "read_masked@7877707e166f59ad",
+    "write_time": "write_time@3ad860f5a503f902",
+    "read_masked": "read_masked@8ad665e710d6f4f3",
 }
 
 
-def test_write_time_is_the_pre_change_class_order() -> None:
-    assert PROFILES["write_time"] == PRE_CHANGE_CLASS_ORDER
+def test_write_time_profile_holds_every_secret_class() -> None:
+    ids = PROFILES["write_time"]
+    assert ids == tuple(row.id for row in CLASSES.values() if row.sensitivity == "secret")
+    assert {"URL_CREDENTIAL", "PASSWORD_ASSIGNMENT", "X_AMZ_PARAM", *PRE_CHANGE_CLASS_ORDER} <= set(ids)
+
+
+def test_write_time_members_are_pinned() -> None:
+    assert PROFILES["write_time"] == PRE_CHANGE_CLASS_ORDER + ADDED[:11]
 
 
 def test_read_masked_is_write_time_then_added() -> None:

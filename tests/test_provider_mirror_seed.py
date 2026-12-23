@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -130,6 +131,13 @@ def test_workflow_step_calls_the_script_with_the_two_env_values() -> None:
     env = wf["jobs"]["seed-mirror"]["env"]
     assert env["MIRROR_PREFIX"] == "tf-provider-mirror" and env["MIRROR_DIR"]
     assert not any("aws s3 sync" in s.get("run", "") for s in steps)
+
+
+def test_a_lockfile_change_on_main_reseeds_the_mirror() -> None:
+    triggers = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[True]
+    asserted = re.search(r"^for lock in (.+); do$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE)
+    assert asserted is not None
+    assert triggers == {"workflow_dispatch": {}, "push": {"branches": ["main"], "paths": asserted.group(1).split()}}
 
 
 @pytest.mark.parametrize("which", ["terraform/personal", "terraform/github"])

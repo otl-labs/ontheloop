@@ -78,8 +78,8 @@ def _good_rows() -> list[dict[str, Any]]:
     ]
 
 
-def _doc(rows: list[dict[str, Any]] | None = None, version: str = "6.12.1") -> dict[str, Any]:
-    return {"schema_version": 1, "surveyed_provider_version": version, "rows": rows if rows is not None else _good_rows()}
+def _doc(rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {"schema_version": 1, "rows": rows if rows is not None else _good_rows()}
 
 
 def _findings(doc: Any = None, tf: str = _REPO_TF, lock: str | None = _LOCK, ids: set[str] | None = None) -> list[str]:
@@ -144,10 +144,6 @@ def test_unhashable_row_fields_are_findings_not_raises() -> None:
 
 def test_good_synthetic_tree_has_no_findings() -> None:
     assert _findings() == []
-
-
-def test_version_mismatch() -> None:
-    assert _has(_findings(_doc(version="6.0.0")), "surveyed_provider_version")
 
 
 def test_lock_without_provider_version() -> None:
@@ -394,20 +390,65 @@ class TestSurvey:
             _row(id="k2", scope="repository", setting="github_repository_ruleset.unmodelled", state="not_used"),
         ]
         root = _tree(tmp_path / "t", doc=_doc(rows))
-        missing, unknown = mod.survey(root, _schema(tmp_path))
+        missing, unknown = mod.survey(root, _schema(tmp_path).read_text())
         assert missing == ["type github_repository_collaborator", "github_repository.description", "github_repository.pages"]
         assert unknown == ["type github_gone", "github_repository.removed", "github_repository_ruleset.modelled_key"]
+
+    def test_new_nested_option_of_a_managed_type_is_missing(self, tmp_path: Path) -> None:
+        rows = [
+            _row(id="r", scope="repository", setting="github_repository", state="not_used"),
+            _row(id="p", scope="repository", setting="github_p", state="managed", address="github_p.this"),
+        ]
+        nested = {"attributes": {"known": {"optional": True}, "new": {"optional": True}, "seen": {"computed": True}}}
+        types = {
+            "github_repository": {"block": {}},
+            "github_repository_ruleset": {"block": {}},
+            "github_p": {"block": {"attributes": {"repository": {}}, "block_types": {"rules": {"block": nested}}}},
+        }
+        dump = json.dumps({"provider_schemas": {"p": {"resource_schemas": types}}})
+        doc = _doc(rows) | {"known_options": {"github_p": ["rules", "rules.known", "rules.gone"]}}
+        root = _tree(tmp_path / "t", doc=doc)
+        assert mod.survey(root, dump) == (["github_p.rules.new"], ["github_p.rules.gone"])
+
+    def test_findings_name_the_change_and_the_rows_that_wait_on_the_provider(self, tmp_path: Path) -> None:
+        waiting = {"scope": "organization", "state": "by_hand", "reason": "r", "ui_path": "u", "verify": "v"}
+        rows = _good_rows() + [
+            _row(id="w1", setting="s", reason_class="provider_gap", **waiting),
+            _row(id="w2", setting="s", reason_class="pending_move", rec="rec-1", **waiting),
+        ]
+        findings = mod.survey_findings(_tree(tmp_path / "t", doc=_doc(rows)), _schema(tmp_path).read_text())
+        assert "new in this provider version: github_repository.pages" in findings
+        assert _has(findings, "no longer as")
+        assert findings[-1].endswith("wait on the provider: w1, w2.")
 
     def test_main_modes(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         root = _tree(tmp_path / "t")
         assert mod.main(["--lookup", "collaborator"], root) == 0
         assert mod.main(["--survey", str(_schema(tmp_path))], root) == 1
         assert mod.main([], root) == 0
-        (root / mod.LOCK_PATH).write_text(_LOCK.replace("6.12.1", "1.0.0"), encoding="utf-8")
+        (root / mod.LOCK_PATH).write_text("provider {}", encoding="utf-8")
         assert mod.main([], root) == 1
         out = capsys.readouterr().out
-        assert "survey_missing=" in out
+        assert "new in this provider version: github_repository.pages" in out
         assert "address: github_repository_collaborator.agent" in out
+
+    @pytest.mark.parametrize("argv", [["--surveys"], ["--survey", "a.json", "b.json"], ["--lookup"]])
+    def test_an_argument_it_does_not_know_is_refused(self, argv: list[str], tmp_path: Path) -> None:
+        assert mod.main(argv, _tree(tmp_path / "t")) == 2
+
+    @pytest.mark.parametrize("returncode", [0, 1])
+    def test_locked_schema_installs_offline_and_exits_with_a_failed_command_output(
+        self, returncode: int, tmp_path: Path
+    ) -> None:
+        result = type("Result", (), {"returncode": returncode, "stdout": "{}", "stderr": " boom"})
+        with patch.object(mod._common, "run", return_value=result) as run:
+            if returncode:
+                with pytest.raises(SystemExit, match="(?s)terraform init failed for integrations/github 1.2.3:.*boom"):
+                    mod.locked_schema(tmp_path, "1.2.3")
+            else:
+                assert mod.locked_schema(tmp_path, "1.2.3") == "{}"
+        init = run.call_args_list[0].args[0]
+        assert init[-1] == f"-plugin-dir={tmp_path / mod.TF_DIR / '.terraform' / 'providers'}"
 
     def test_survey_clean_exit(self, tmp_path: Path) -> None:
         schema = {
