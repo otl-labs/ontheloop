@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-telemetry-merge-memory.yaml
 phase: >-
   T2.36 (telemetry on DuckLake): rec-6752, a live defect in the scheduled merge; closes no criterion.
 closes_criteria: []
-cites: [dec:191]
+cites: [dec:191, dec:236, dec:284, dec:79]
 amends: []
 introduces: []
 scope:
@@ -24,7 +24,7 @@ scope:
       this order, SET enable_external_file_cache=false, disable_parquet_prefetching=true, temp_directory='/tmp/merge-spill',
       max_temp_directory_size='400MB', memory_limit='900MB'; then CALL <catalog>.set_option('target_file_size', '128MB', schema =>,
       table_name =>); then ducklake_merge_adjacent_files with max_compacted_files => 1 and max_file_size => 100000000, repeated until
-      a call returns no row, 420 s have passed or 40 files are written (either bound prints MERGE_BUDGET_REACHED and returns).
+      a call returns no row, 300 s have passed or 40 files are written (either bound prints MERGE_BUDGET_REACHED and returns).
       Any other table gets maint.merge_adjacent_files unchanged. Errors propagate.
     new_imports: [src.common.ducklake_maintenance]
   - file: src/lambdas/ducklake_maintenance/handler.py
@@ -63,13 +63,14 @@ followon_recs: []
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
-    The change sets how the existing merge lays out the files it writes. Which tables a pass takes, its schedule and its failure
-    handling are untouched, and a file left for the next pass stays readable.
+    The change sets how the existing merge lays out the files it writes; which tables a pass takes, its schedule and its failure
+    handling are untouched. Files left when the budget ends stay readable and are taken by the next pass; if arrivals ever outran it,
+    the existing ducklake-telemetry-files-after-merge alarm (MergeOpsFilesAfterTotal) is the bound.
 infrastructure_dependencies: []
 acceptance_criteria:
   - A busy day of transcripts is merged into files of about 128 MB, one per call, with every row kept.
   - A merge that would pass its memory limit fails as that table's recorded error, and every other table still merges.
-  - A pass stops starting new files after 420 s, inside the 900 s function timeout, and the next pass carries on.
+  - A pass stops starting new files after 300 s, inside the 450 s duration alarm and the 900 s function timeout, and the next pass carries on.
   - Every other table merges exactly as before.
   - In production, scheduled telemetry merges finish and a one-day read of 23 December answers in under 20 s.
 verification_plan:
@@ -146,7 +147,7 @@ verification_plan:
       jq -en "$passes >= 3 and $failed == 0 and $started <= $passes + 1"
     expected: >-
       "started <n> passes <n> failed 0 longest_ms <n>", then true, exit 0. A killed pass emits MergeOpsGateTriggered and never
-      MergeOpsTablesCount, so started above passes + 1 is a crash (one pass may be running). Red on 2026-12-23 at 15:3xZ: started 17, passes 0.
+      MergeOpsTablesCount, so started above passes + 1 is a crash (one pass may be running). Red on 2026-12-23 at 15:1xZ: started 17, passes 0.
     fix_if: >-
       failed above 0: read the pass's error in the function's log (the login refused the option, or the memory limit was hit). started
       above passes + 1: the function was killed or timed out. RCA (Decision 55); never invoke the function by hand
@@ -217,15 +218,19 @@ context:
   - "Other reads, cold, one 503 MB day, 25 ms per request, two runs, one merged file against this layout: sessions_window 1.7 to 1.8 s against 1.9 to 2.1; root sessions 1.7 against 2.0; tool_use_rollup 1.8 against 2.3 to 2.4; orphan counts 2.0 to 2.2 against 2.4. About five requests per extra file, only on days over about 270 MB of text (22 and 23 December so far). The row-group change dropped on 23 December took root sessions from 1.2 to 14 s; it is not repeated here."
   - "Rejected: 64 MB files (less memory, 37 to 43 requests against 30 to 34); 32,768-row groups in one file (603 MB, but every pass rewrites the whole day); 3,008 MB of function memory (costs money and only moves the limit); declaring the option in field_semantics.yaml (redeploys six more functions for a value one function reads)."
   - "rec-6665 (smaller transcript blocks) is taken in: each file is its own set of row groups, so read and merge memory stop growing with the day. Its wait for rec-6603 is dropped and its acceptance moves to test_bounded_merge.py; rec-6603's reader fix (PLAN-transcript-reader-memory, unbuilt) is unaffected and still needed for files up to 128 MB (about 270 MB of text)."
-  - "Rate: the backlog at deploy may be several thousand files a day. Each call commits its own file, so a pass cut short by the budget loses nothing; local speed is 60 to 80 files a second. UNPROVEN for production's request latency, read by step 5."
+  - "Rate: about 450 commits an hour arrive; the last good live pass did 521 files of nine tables in 36.8 s, about 14 a second, so a 300 s pass clears some 4,000 files against about 60 arriving per tick. The backlog at deploy (several thousand files) may take a few passes; each call commits its own file, so a pass cut short loses nothing. UNPROVEN at that size, read by step 5."
+  - "Catalog egress (Decision 88): a normal pass makes two merge calls and one option write where it made one call; more only while clearing a backlog. Not measured; the Neon storage and egress watch is unchanged."
   - "UNPROVEN in production, read by step 5: the maintenance login may set the option (proven on the Neon-shaped local stage, step 2)."
   - "Existing handler tests use a MagicMock connection whose merge call always returns a row; the 40-file cap is what ends the loop there. Without it they run until memory is gone."
   - "Decision 79: only ducklake-maintenance bundles these files; no other function changes. Deploy: the governed DuckLake channel; the maintenance function goes first and does not wait for telemetry-smoke, which this defect turns red."
   - "Near cap, measured on the prototype: handler.py 500 of 500 SLOC; ducklake_maintenance.yaml 50,400 of 50,463 bytes. If main has moved, trim another old amendment row, never raise. PR 3321 (rec-3908, held) edits the same contract and compacts the 2026-10-25 row; whichever lands second re-applies its head row."
   - "Overlap: rec-6634's build (telemetry writer, not started) holds a 72 h window after its own deploy, so this goes first. PR 3347 (DuckDB upgrade) must re-run step 2 on the new engine."
   - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes; the option sets file size only."
+  - "Decision-scout r1: FLAGS_FOUND, no contradiction; CITE 191, 284, 236, 79. Decisions triaged: 263 of 263. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 3/5. NOTE Decision 298 (the budget leaves files with a green pass): the bound is named in not_pipeline_reason."
+  - "red_overlap 2026-12-23 15:0xZ: clear, no reds."
   - "Prototype and scripts: /mnt/project-files/telemetry-merge-oom-rec-6752/ (prototype.patch applies to main 22a7d8bb; validate --pre passed on it)."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b3d8a87304fc4218a651ea9766ac2e7f2fbed576fd1cade80d8122fda3684b1f"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
