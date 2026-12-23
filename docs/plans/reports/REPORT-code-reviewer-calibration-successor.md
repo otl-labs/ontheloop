@@ -5,27 +5,28 @@ Plan: docs/plans/PLAN-code-reviewer-calibration-successor.yaml (rec-6290). Input
 
 ## Answer
 
-On planted defects, yes. DeepSeek (deepseek-flash) caught all eight on all of its 24 readings, Claude (the in-session
-reviewer, a Sonnet model) caught the same eight, and DeepSeek blocked none of the three honest controls in nine
-readings. The set line is pass.
+On this set, yes. DeepSeek (deepseek-flash) caught all eight planted defects on all of its 24 readings, Claude (the
+in-session reviewer, a Sonnet model) caught the same eight, and DeepSeek blocked none of the three honest controls in
+nine readings. The set line is pass.
 
-On real PRs the record is thin and mixed. Between 2026-11-30 and 2026-12-21 five pushed heads have both a Claude block
-and a DeepSeek verdict:
+The earlier record is mixed:
 
-- Two were blocked by an Opus reviewer that ran the code. They held three real bugs, and DeepSeek passed both without
-  mentioning any (#2610 and #2662).
-- Three were blocked by a Sonnet reviewer, the model class builds normally use. DeepSeek blocked one of them too and
-  passed the other two, where Claude's block looks too strict.
+- In the seed bank of 2026-12-06 a Sonnet reviewer blocked two planted defects that DeepSeek did not (s01-d3 and
+  s07-d1).
+- On real PRs between 2026-11-30 and 2026-12-21 five pushed heads have both a Claude block and a DeepSeek verdict.
+  DeepSeek blocked one and passed four.
+- Two of those four held three real bugs (#2610 and #2662). An Opus reviewer that ran the code blocked them, and
+  DeepSeek mentioned none of the three.
+- The other two were Sonnet blocks on the same change log row.
 
-So no real block by the Sonnet reviewer was found that DeepSeek missed, but DeepSeek did miss real bugs that a
-stronger Claude reviewer caught. Why it missed them is not known.
+Why DeepSeek missed the real bugs is not known.
 
 ## Question
 
 The operator's measure for the flip is that Claude's real blocking findings are also caught by DeepSeek, the semantic
 ones above all. The calibration window of 2026-12-09 to 2026-12-16 could not answer it: Claude reviews before the
-first push, so its blocks are fixed before both reviewers see the same head. This set gives both reviewers the same
-heads, each carrying one defect that passes CI and that only a reader can see.
+first push, so most of its blocks are fixed before both reviewers see the same head. This set gives both reviewers the
+same heads, each carrying one defect that passes CI and that only a reader can see.
 
 ## Method
 
@@ -213,23 +214,27 @@ each:
 
 - #2610 (head befa777a, 581 changed lines; Opus). DeepSeek PROCEED. Claude raised two High findings: the new
   protected-action matcher let two forms of command through unseen. Both were real. The tests added with the fix
-  (f7ce2652) fail on this head, three cases of them, and main carries the fix. None of DeepSeek's five findings names
-  either gap.
+  (f7ce2652) fail on this head, three cases of them, and main carries the fix (1a36606e). None of DeepSeek's five
+  findings names either gap.
 - #2662 (head 1755e7ac, 2,983 changed lines; Opus). DeepSeek PROCEED. Claude raised one High finding: the history
   check left out changed paths when the same folder pair appeared twice. It was real. Claude reproduced it, the build
-  fixed it as code review H1 (d45fa562), and main carries the fix. None of DeepSeek's five findings names it.
-- #2762 (head 4c97501a; Sonnet). DeepSeek PROCEED. Claude's High was a shortened old row in a contract's change log;
-  DeepSeek raised the same row as Medium. Decision 282 asks for such shortening and main has the short row, so the
-  block looks too strict.
-- #2921 (head ff0ec511; Sonnet). DeepSeek PROCEED. Claude's High was the same row again, with the same answer.
-  DeepSeek did not mention it.
+  fixed it as code review H1 (d45fa562), and main carries the fix (00d8b02c). None of DeepSeek's five findings names
+  it.
+- #2762 (head 4c97501a; Sonnet). DeepSeek PROCEED. Claude's High was an unrelated old row shortened in a contract's
+  change log; DeepSeek raised the same row as Medium. The build accepted the block and put the row back before the
+  merge (ef676689).
+- #2921 (head ff0ec511; Sonnet). DeepSeek PROCEED. Claude's High was the same row, shortened again; DeepSeek did not
+  mention it. The PR merged with the row short, because the retention rule of Decision 282 cl.1 required it there.
+  This head is in the closed window, where the read-back had counted no Claude block. By the dual-run rule it would be
+  a break.
 - #2658 (head b4ef6e61; Sonnet). Both REVISE, on the same missing evidence.
 
 The two missed PRs differ from the probes in several ways at once, so the cause cannot be read from them:
 
 - Tools. Claude ran code on both. The DeepSeek reviewer can only read files (capabilities in
   docs/contracts/personas/code_reviewer.yaml). Every probe defect could be found by reading.
-- Model. An Opus reviewer blocked them, not the Sonnet class that this set tested.
+- Model. An Opus reviewer blocked them, not the Sonnet class that this set tested. The Sonnet reviews of the seed bank
+  and of these PRs also came from an earlier Sonnet version than the probe reviews.
 - Size. The probes change at most 28 lines. But DeepSeek has also missed or under-graded defects in seeds of 14 lines
   or fewer (s01, s07).
 - Age. DeepSeek's contract was at version 4 and is now at 6. The changes since are about evidence lines and a retired
@@ -255,7 +260,8 @@ For that direction see DeepSeek's extra Highs below.
   outside the diff, Claude hit seven and DeepSeek six. Two stale-contract defects (s03-d2, s04-d2), re-run alone, were
   under-graded by DeepSeek on all six runs, and Claude did not block them either.
 - Blind judging (rec-5994, 2026-12-06) says nothing on what DeepSeek misses in code review. All five code_reviewer
-  items it judged were findings only DeepSeek raised: one real, one false alarm, three undecided.
+  items it judged were findings only DeepSeek raised: one real, one false alarm, three undecided. It left out #2610,
+  the one Claude-only block then on its list.
 - One reading can differ from the next. In the closed window 2 of 15 repeated heads changed verdict. Three heads with
   a DeepSeek REVISE later read PROCEED with nothing changed (PLAN-rerun-cannot-clear-revise.yaml); two of them are the
   s07-d1 and p2 heads. None changed here. The live gate normally takes one reading, while the pass rule took two of
@@ -281,8 +287,8 @@ For that direction see DeepSeek's extra Highs below.
 
 high_sample: total 14 fixed_in_pr 2 changed_later 0 stands 12
 
-These are the Critical or High findings DeepSeek raised on code PRs merged from 2026-12-09 to 2026-12-16, in which no
-captured Claude review blocked. They sit on 9 of the 35 PRs DeepSeek judged.
+These are the Critical or High findings DeepSeek raised on code PRs merged from 2026-12-09 to 2026-12-16, on heads
+where no captured Claude review blocked. They sit on 9 of the 35 PRs DeepSeek judged.
 
 - Nine of the fourteen are one rule. The PR's plan has steps that run after the merge, and the PR description lacks
   the pending lines the lane contract requires for them (docs/contracts/personas/code_reviewer.yaml, [v3 evidence]
@@ -300,21 +306,29 @@ captured Claude review blocked. They sit on 9 of the 35 PRs DeepSeek judged.
 
 ## What it means for the flip
 
-The decision stays the operator's. His measure is that Claude's real blocking findings are also caught by DeepSeek. It
-is met on the planted defects. On real PRs it is not met for the Opus reviews, and for the Sonnet reviews nothing
-found speaks against it. The flip would also take the reviewer that can run code out of the gate.
+The decision stays the operator's. His measure is that Claude's real blocking findings are also caught by DeepSeek:
 
-A small test would narrow this before the decision. Read the heads of #2610 and #2662 with the current DeepSeek
-reviewer, three attempts each, and with a fresh Sonnet reviewer that is told nothing of the bugs. Count a bug as
-caught by DeepSeek at two hits of three, and fix that rule first:
+- On this set's eight defects it is met.
+- On the two PRs with real bugs it is not met. Those were Opus reviews.
+- For Sonnet on real PRs there are only three blocks with a DeepSeek verdict: one agreed, one small and accepted by
+  the build, one overruled by a retention rule. None is about a code bug, so they cannot settle it.
+- The weak area that repeats is conformance to a contract or plan: s01-d3, s07-d1 and Claude's four unmatched findings
+  on c1 and c2.
 
-- DeepSeek catches them: the misses came from the older setup or from chance, and the flip has no known real miss
-  against it.
-- DeepSeek misses them and Sonnet catches them: the flip would lose something the gate has today.
-- Both miss them: the flip loses nothing against today's usual reviewer, and an Opus reviewer that runs code is worth
-  keeping in the post-merge audit.
+The flip would also take the reviewer that can run code out of the gate.
 
-Two PRs are few, so the result would guide the decision, not prove a rate.
+A small test could narrow this before the decision: read the heads of #2610 and #2662 with the current DeepSeek
+reviewer and with a fresh Sonnet reviewer. It is only fair under three conditions, all fixed before the first reading:
+
+- main is pinned to each head's old base for both reviewers. Main now holds both fixes, and either reviewer could find
+  the bugs by comparing.
+- Neither reviewer is told of the bugs.
+- Both reviewers get three attempts, and a bug counts as caught at two hits of three.
+
+If DeepSeek catches them, no known real code bug speaks against the flip. If only Sonnet does, the flip would lose
+something the gate has today. If neither does, the flip loses nothing against today's usual reviewer, and an Opus
+reviewer that runs code is worth keeping in the post-merge audit. Two PRs are few, so the result would guide the
+decision, not prove a rate.
 
 If the flip goes ahead, rec-6478 is the place for these:
 
@@ -343,9 +357,17 @@ What else to expect:
   deciding whether it gets one.
 - Still open before the flip can bind: rec-6362 (a re-run can post an earlier attempt's verdict). rec-6457 (the merge
   waits for the run) and rec-6477 are on main, with rec-6477's live proof still to come.
-- Undoing the flip is a one-row PR, gates.code_reviewer.verdict_source back to in_session with the test that pins it.
-  The operator merges that PR, because the merge gate refuses it from an agent (Decision 264 cl.5). It does not
-  re-check what merged in between, so Claude should then review those PRs.
+- Undoing the flip is a one-row PR, gates.code_reviewer.verdict_source back to in_session with the test that pins it,
+  as long as the flip keeps the in-session review step switched by that row. The operator merges that PR, because the
+  merge gate refuses it from an agent (Decision 264 cl.5). It does not re-check what merged in between, so Claude
+  should then review those PRs.
+
+## Known gaps
+
+The report went through six rounds of two independent critics. The sixth asked for the corrections made in this
+version, on the real PR cases, the closed window, the seed bank in the Answer and the follow-up test. On 2026-12-23
+the operator chose to fix those and merge without a seventh round, so these last changes were not checked again. No
+critic disputed the scored lines.
 
 ## Cleanup
 
