@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import _manifest
-from scripts.checks.contracts.validate_ports_contract import PortsBody, _check_clouds
+from scripts.checks.contracts.validate_ports_contract import PortsBody, _check_clouds, _rule_findings
 
 _REPO = Path(__file__).resolve().parents[3]
 _PORTS = "docs/contracts/ports.yaml"
@@ -47,6 +47,13 @@ def test_rejects_adapter_with_unknown_cloud(root: Path) -> None:
     data = _data()
     _adapter(data, "scheduling.eventbridge")["cloud"] = "no_such_cloud"
     (finding,) = _findings(root, data)
+    assert "scheduling.eventbridge" in finding and "'no_such_cloud'" in finding
+
+
+def test_the_ports_rules_run_the_cloud_rule() -> None:
+    data = _data()
+    _adapter(data, "scheduling.eventbridge")["cloud"] = "no_such_cloud"
+    (finding,) = _rule_findings(PortsBody.model_validate(data), _REPO)
     assert "scheduling.eventbridge" in finding and "'no_such_cloud'" in finding
 
 
