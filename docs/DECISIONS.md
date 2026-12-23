@@ -2,6 +2,77 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 314: A prevention is owed when a failing check comes back, not on every red (amends Decision 226 clause 5) (Decided)
+
+```yaml
+number: 314
+status: Decided
+decided_date: "2026-12-23"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 226, an entry with no kind (Decision 279 cl.2), and changes when a red owes prevention work;
+    undone, every Track B red must name a prevention again and nothing counts which checks keep failing.
+amends: [226]
+delegates:
+  - key: docs/contracts/red-main-recovery.yaml#recovery_policy.preventive
+    change_rule: contract_amendment
+    bounds: {text: "window_days 30 to 180; threshold 2 or 3 separate failures; class_key stays clause 1's rule. Anything wider is a new Decision."}
+plan: ci-rca-failure-class-tally
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 226 cl.5, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note on
+    226 (amendment_forms, considered) cannot change a clause's meaning, and red-main-recovery.yaml (considered) holds
+    the key's definition, not when a prevention is owed.
+```
+
+**Status:** Decided
+**Date:** 2026-12-23
+**Warehouse ID:** dec-314 (per Decision 84 backfill)
+
+**Problem:** Decision 226 cl.5 keyed a failure class on the failing check and its escape attribution, and kept a
+mandatory preventive_action on every Track B red until a tally landed after rec-4428. Of 106 reds from 2026-09-01 to
+2026-12-22, escape attribution read the same on nearly all, so it separates nothing. Keyed on the failing check, 12
+checks came back after a fix and held 69 of the reds, while 29 Critical reds that never came back each had to name a
+prevention.
+
+**Intent:** Prevention work goes to the failures that keep coming back, and gets built.
+
+**Decision:**
+1. The class key is the failing check alone, computed in code from the verified bundle: the test file for a pytest
+   failure, else the check. Outside the CI tier, a red whose bundle names no check is keyed on its workflow.
+   red-main-recovery.yaml holds the window (90 days) and the threshold (2).
+2. The threshold counts separate failures: a red filed when no earlier red of its key was still open. Repeat filings
+   of one failure count once.
+3. When a class comes back, code files its one class-level rec, High, and raises it to Critical if the class comes back
+   again while that rec is open. It is not a source=ci_rca rec, so it halts no work.
+4. No single red owes a preventive_action, on either track. The tally does not wait for rec-4428.
+5. Accepted loss: a red with no key (a CI-tier red whose bundle names no check, a red with no bundle, or one filed
+   before the key existed) is never counted.
+
+**Coverage (Decision 181 cl.2):** clauses 1-4 -- the tally tests red-main-recovery.yaml names under cl5_class_tally.
+Residual, unenforced: one cause that fails several checks, such as a tool update, is not joined; whoever plans the
+class recs joins them.
+
+**Options considered:** Escape attribution in the key: rejected, it splits three classes and joins none. Counting
+filings: rejected, it makes six classes out of single failures. A block on other work until the class rec is built:
+rejected, it lengthens reds. A dated note on Decision 226: rejected (Decision 276 cl.7).
+
+```yaml reversal-conditions
+decision: 314
+review_by: 2027-06-22
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: class-rec-ignored
+    kind: manual
+    description: "A class rec is open 30 days and its check fails again: re-decide clause 3's priority-only pressure."
+```
+
+**Related:** Decisions 226 (amended), 142, 186, 217, 276; rec-4441, rec-4428.
+
+---
+
 ## Decision 313: A plan_critic PROCEED carries to a later plan-PR head whose critic inputs are unchanged, with no new run; any change or doubt runs the critic (amends Decision 229) (Decided)
 
 ```yaml
@@ -6887,6 +6958,8 @@ conditions:
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
 > **Amended by Decision 254 (2026-11-12):** Clause 3's overlap test, fail-closed reads and Track A clear stay, and a named culprit's diff supplies the red's file; clause 3's L6 pause sentence lapses, since a red never blocks a merge. Clause 4: past the SLO an alarm to the operator replaces the block on all new plans and dispatch; a deterministic job opens, never merges, the revert PR of a Track B culprit the per-commit pair named, outside terraform/** and governed deploy paths, so "manual" and "when the fix is not obvious" no longer bind it (Decision 254 cl.3, cl.6).
+
+> **Amended by Decision 314 (2026-12-23):** Clause 5's class key is the failing check alone and its threshold counts separate failures; code files the class-level rec when a class comes back, no single red owes a preventive_action, a red with no key is never counted, and the tally does not wait for rec-4428 (Decision 314 cl.1-5).
 
 ---
 
