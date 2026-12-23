@@ -151,7 +151,7 @@ class TestDeferralMapStateClassification:
                 result.stdout = ""
                 result.stderr = ""
             elif "--timeout-method=thread" in cmd and runnable_file in cmd and not seen_primary:
-                # primary invocation (the FIRST verbose run naming the file; the reactive survivor
+                # primary invocation (the FIRST --timeout-method=thread run naming the file; the reactive survivor
                 # re-run is the second): fails with a lazily-imported heavy dep signature
                 seen_primary = True
                 result.returncode = 1
