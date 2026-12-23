@@ -72,20 +72,6 @@ def test_rejects_null_cloud_on_an_adapter_that_imports_the_vendor_sdk(root: Path
 
 
 @pytest.mark.parametrize(
-    ("rel", "key", "value", "message"),
-    [
-        (_INPUTS[1], "clouds", "aws", "project-configuration.yaml: clouds is not a list"),
-        (_INPUTS[0], "family_adapters", ["aws"], "import-boundary.yaml: family_adapters is not a mapping"),
-    ],
-)
-def test_rejects_a_cloud_input_of_the_wrong_shape(root: Path, rel: str, key: str, value: object, message: str) -> None:
-    body = yaml.safe_load((root / rel).read_text(encoding="utf-8"))
-    body[key] = value
-    (root / rel).write_text(yaml.safe_dump(body), encoding="utf-8")
-    assert _findings(root, _data()) == [message]
-
-
-@pytest.mark.parametrize(
     "ref",
     ["scheduling.eventbridge", "persona_compute_host.fargate", "orchestration_host.step_functions"],
 )

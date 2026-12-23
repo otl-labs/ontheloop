@@ -333,3 +333,17 @@ def test_skips_persona_rule_without_run_persona_port(root: Path) -> None:
     failed: list[str] = []
     validate_ports_contract(failed, root=root)
     assert failed == []
+
+
+@pytest.mark.parametrize(
+    ("name", "key", "value", "needle"),
+    [
+        ("project-configuration.yaml", "clouds", "aws", "project-configuration.yaml: clouds is not a list"),
+        ("import-boundary.yaml", "family_adapters", ["aws"], "import-boundary.yaml: family_adapters is not a mapping"),
+    ],
+)
+def test_rejects_a_cloud_input_of_the_wrong_shape(
+    root: Path, capsys: pytest.CaptureFixture[str], name: str, key: str, value: object, needle: str
+) -> None:
+    _mutate(root, lambda d: d.update({key: value}), rel=f"docs/contracts/{name}")
+    _expect_failure(root, capsys, needle)
