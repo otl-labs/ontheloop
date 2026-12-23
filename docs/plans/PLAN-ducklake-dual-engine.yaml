@@ -140,17 +140,19 @@ verification_plan:
     phase: pre-deploy
     action: >-
       The engine test files on real DuckDB 1.5.4, then on real DuckDB 2.0.1 in a throwaway copy of the venv, whose version file
-      declares 2.0.1 through DUCKLAKE_VERSION_CONFIG. Start a local Postgres 16 first, so the scoped logins and grants are real.
+      declares 2.0.1 through DUCKLAKE_VERSION_CONFIG. Start a local Postgres 16 first, so the scoped logins and grants are real; the files that use it share login names, so they run in one process.
     command: >-
       bash -euo pipefail -c '
       : "${DUCKLAKE_TEST_PG_ADMIN_DSN:?}"; W=$(mktemp -d);
       F=$(git grep -lE "duckdb|ducklake" -- "tests/common/test_*.py" "tests/telemetry/test_*.py" "tests/lambdas/**/test_*.py"
       "tests/test_ducklake_*.py" "tests/test_sync_ducklake_version.py" | grep -v test_ducklake_maintenance_storage.py);
+      P=$(grep -lE "ducklake_pg_stage|PG_ADMIN_DSN" $F); N=$(grep -LE "ducklake_pg_stage|PG_ADMIN_DSN" $F);
       cp -rL .venv "$W/venv"; "$W/venv/bin/python" -m pip install -q duckdb==2.0.1;
       sed "s/1\.5\.4/2.0.1/g" config/lambda/ducklake/version.yaml > "$W/v.yaml";
-      bin/venv-python -m pytest -q -n 2 $F;
-      DUCKLAKE_VERSION_CONFIG="$W/v.yaml" "$W/venv/bin/python" -m pytest -q -n 2 $F'
-    expected: both pytest runs exit 0
+      bin/venv-python -m pytest -q -n 2 $N; bin/venv-python -m pytest -q $P;
+      export DUCKLAKE_VERSION_CONFIG="$W/v.yaml";
+      "$W/venv/bin/python" -m pytest -q -n 2 $N; "$W/venv/bin/python" -m pytest -q $P'
+    expected: all four pytest runs exit 0
     fix_if: a node fails on one engine only; fix the code so both pass, never skip a node on one engine and never lower an assertion
     hermetic: false
     graduation: not-applicable
