@@ -70,3 +70,19 @@ def test_run_stops_when_no_project_is_above(outside: Path, monkeypatch: pytest.M
     with patch("scripts.postflight._common.subprocess.run") as run, pytest.raises(ProjectRootNotFound):
         _common._run(["git", "status"])
     run.assert_not_called()
+
+
+def test_log_housekeeping_reads_the_project_logs(
+    fixture_project: Path,  # noqa: F811
+    outside: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    clean = MagicMock(returncode=0, stdout="")
+    with patch("scripts.postflight._common.subprocess.run", return_value=clean) as run:
+        assert housekeeping.run_log_housekeeping() == 0
+        assert "No logs/ directory found." in capsys.readouterr().out
+        run.assert_not_called()
+        (fixture_project / "logs").mkdir()
+        assert housekeeping.run_log_housekeeping() == 0
+    assert "No uncommitted log files found." in capsys.readouterr().out
+    assert run.call_args.kwargs["cwd"] == fixture_project
