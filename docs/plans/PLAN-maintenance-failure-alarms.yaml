@@ -11,7 +11,8 @@ plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-maintenance-failure-alarms.yaml
 phase: >-
-  T2.18 / T2.36 (DuckLake maintenance): rec-3908, bundling rec-4117; closes no criterion.
+  rec-3908, bundling rec-4117: alarms on the DuckLake maintenance function that T2.36 (complete) put in production; closes no
+  criterion.
 closes_criteria: []
 cites: [dec:193, dec:236, dec:275, dec:283, dec:39]
 amends: []
@@ -46,7 +47,7 @@ scope:
     purpose: >-
       The telemetry audit invariant drops its stale alarm counts and names the four alarms; one terse
       amendment_log row at the head. Paid for by turning the 2026-10-25 row terse with its pointers kept (Decision 282 cl.3), so
-      the file ends no larger than main's 50,392 bytes at 84b766a5 (Decision 275 cl.3), no raise.
+      the file ends no larger than main's copy at build time (50,392 bytes on 84b766a5; Decision 275 cl.3), no raise.
 bundled_recommendations: [rec-3908, rec-4117]
 followon_recs: []
 item_outcomes:
@@ -75,6 +76,7 @@ verification_plan:
       tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_a_changed_stuck_alarm_is_red
       tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_an_ops_alarm_with_a_telemetry_dimension_is_red
       tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py::TestMergeOpsPassFailedAlarm::test_alarm_watches_merge_ops_pass_failed
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_catalog_metrics_is_the_closed_alarm_input_set
       -q
     expected: exit 0 with every test passing; red before (the Terraform file and the nodes are absent)
     fix_if: an alarm lost an operand, a dimension, an action or its threshold, or a red case stays green
@@ -100,7 +102,7 @@ verification_plan:
       echo "$deployed" | jq -r '.MetricAlarms | sort_by(.AlarmName)[] | "\(.AlarmName) \(.MetricName // "expression") \([.Dimensions[]?.Value] | join(",")) \(.ComparisonOperator) \(.Threshold) \(.TreatMissingData) actions=\(.ActionsEnabled) \(.AlarmActions | length)/\(.OKActions | length) \(.StateValue)"'
       test "$(echo "$deployed" | jq '[.MetricAlarms[] | select(.ActionsEnabled and (.AlarmActions | length) == 1 and (.OKActions | length) == 1)] | length')" = 4 || exit 1
       expression=$(echo "$deployed" | jq -c '.MetricAlarms[] | select(.AlarmName == "ducklake-maintenance-function-failures") | .Metrics')
-      replay() { cw get-metric-data --start-time "$1T04:00:00Z" --end-time "$1T05:00:00Z" --metric-data-queries "$expression" | jq '.MetricDataResults[0].Values | add // 0'; }
+      replay() { cw get-metric-data --start-time "$1T04:00:00Z" --end-time "$1T05:00:00Z" --metric-data-queries "$expression" | jq '[.MetricDataResults[] | select(.Id == "e1") | .Values[]] | add // 0'; }
       failed=$(replay 2026-12-20); healthy=$(replay 2026-11-22)
       echo "failed_sunday $failed healthy_sunday $healthy"
       jq -en "$failed > 0 and $healthy == 0"
@@ -121,12 +123,13 @@ verification_plan:
     command: |
       points=$(aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace DuckLakeMaintenance --metric-name GcDrainCutoffDays --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "$(date -u -d '8 days ago' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 3600 --statistics Minimum --output json | jq -c '[.Datapoints[] | {at: .Timestamp, days: .Minimum}] | sort_by(.at)')
       echo "telemetry $points"
-      echo "$points" | jq -e 'length > 0'
+      echo "$points" | jq -e 'length > 0' >/dev/null || { echo "WAIT: no telemetry pass on the build yet"; exit 1; }
+      echo "$points" | jq -e 'map(.days) | min >= 7' || { echo "STUCK: a pass deleted nothing"; exit 1; }
     expected: >-
-      One point within an hour of a Sunday 04:05 UTC pass with days 7 or more, then true, exit 0. No point is a wait until the first Sunday after
+      One point within an hour of a Sunday 04:05 UTC pass with days 7 or more, then true, exit 0. WAIT is a wait until the first Sunday after
       the governed deploy ships the build: before this change the series does not exist for this catalog.
     fix_if: >-
-      no point after a Sunday pass that ran on the build (read that pass's log and the deploy record), or days -1, a really stuck
+      no point after a Sunday pass that ran on the build (read that pass's log and the deploy record), or STUCK (days -1), a really stuck
       cleanup: the alarm must have fired, so check its email reached the alerts address and tell the coordinator
     hermetic: false
     graduation: not-applicable
@@ -135,10 +138,20 @@ verification_plan:
     after_merge_due_days: 10
 test_obligations:
   - source: terraform/personal/ducklake_maintenance_failure_alarms.tf
-    behavior: a crashed, timed-out or dropped run, a cleanup that deleted nothing, and a failed ops merge each have an alarm that emails
+    behavior: a crashed, timed-out or dropped run has an alarm that emails
     verification_step: 1
     test_selector: tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_function_failure_alarm_sums_errors_and_dropped_events
     red_green_expectation: red before (the file is absent), green after
+  - source: terraform/personal/ducklake_maintenance_failure_alarms.tf
+    behavior: a cleanup that deleted nothing has an alarm that emails, one per catalog
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ducklake_maintenance_failure_alarms.py::test_stuck_cleanup_alarms_fire_on_the_nothing_fits_sentinel
+    red_green_expectation: red before (the file is absent), green after
+  - source: terraform/personal/ducklake_maintenance_failure_alarms.tf
+    behavior: an ops merge pass with a failed or unclassified table has an alarm that emails
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py::TestMergeOpsPassFailedAlarm::test_alarm_watches_merge_ops_pass_failed
+    red_green_expectation: red before (the node and the file are absent), green after
   - source: src/lambdas/ducklake_maintenance/_shared.py
     behavior: the telemetry catalog's passes emit GcDrainCutoffDays
     verification_step: 1
@@ -177,6 +190,21 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a6f4036f75d3e9ec5bfb1b146becf0e9647025b12306de3c099eaf87dab666f2"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:3e8d4b9739e943e7dcc9fe7aaeaeaa585f37e7e1044a2469c27d24ba0b1a37ef"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158151263894
+    findings:
+      - {id: "12l:closes_criteria", severity: blocking, origin: mechanical, anchor: "closes_criteria", subject: "phase named the in-progress T2.18 while closing none of its criteria; it now names only the recs and the complete T2.36", disposition: fixed}
+      - {id: "12c:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "step 4 asserts days 7 or more and tells WAIT from STUCK", disposition: fixed}
+      - {id: "12c:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "step 3 selects the expression's series by its Id, e1", disposition: fixed}
+      - {id: "8:scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]", severity: nit, origin: judgement, anchor: "scope[4].file", subject: "BUILD NOTE: rec-4117's acceptance pins this module, so the node stays here; the prototype leaves it at 461 of 500 lines of code", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the Terraform obligation is split, one row per behaviour and node", disposition: fixed}
+      - {id: "12n:scope[5].purpose", severity: nit, origin: mechanical, anchor: "scope[5].purpose", subject: "the byte target reads main's copy at build time; main 84b766a5 measures 50,392, the figure 50,445 is this branch's older base", disposition: applied-wording}
+      - {id: "12c:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "step 1 runs the test__shared node the plan edits", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "BUILD NOTE: the replay figures were read 2026-12-22 with read-only CloudWatch calls (EVIDENCE.md); steps 3 and 4 measure again", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
