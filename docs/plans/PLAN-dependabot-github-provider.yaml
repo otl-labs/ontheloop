@@ -52,8 +52,8 @@ scope:
     after the github-actions entry), and so does test_pip_update_with_no_groups_key_is_skipped_not_examined's config;
     both assert a clean run. test_updates_key_not_a_list_yields_no_pip_updates now expects one finding, the new leg's.
     TestPassPath::test_dependabot_watches_the_github_provider reads the live file (rec-6570's acceptance). New class
-    TestGithubProviderLeg: a missing entry fails; an ignore rule, an allow list, open-pull-requests-limit 0, a monthly,
-    an empty and a null schedule each fail.
+    TestGithubProviderLeg: a missing entry fails, and test_a_setting_that_could_silence_it_fails is parametrized over an
+    ignore rule, an allow list, open-pull-requests-limit 0, a monthly, an empty and a null schedule.
 - file: scripts/checks/_terraform.py
   action: Modify
   purpose: >-
@@ -77,7 +77,7 @@ scope:
     own .terraform/providers, which that root's init just filled) and dumps the schema there; a failed command exits
     non-zero with its output, a match prints "integrations/github <version> matches <list>.". --survey <file> still reads a
     recorded dump. The surveyed_provider_version comparison goes; a lock without an integrations/github version stays a
-    finding. 414 of 500 SLOC in the prototype.
+    finding. 417 of 500 SLOC in the prototype.
   new_imports: []
 - file: tests/validate/test_terraform_provider_survey.py
   action: Create
@@ -154,7 +154,8 @@ acceptance_criteria:
 - A push to main that changes either mirrored root's lock file starts terraform-provider-mirror-seed.
 - >-
   After merge, Dependabot opens the pull request for the waiting provider release (6.13.0 on 2026-12-22) with only the
-  lock file changed and terraform-validate green, and its merge starts the mirror seed and the apply preview.
+  lock file changed and terraform-validate green, or red naming a real provider change, which is reported to the operator;
+  its merge starts the mirror seed and the apply preview.
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -234,7 +235,10 @@ verification_plan:
     preview. Read-only REST through gh, as step 4. The row's evidence_url is the seed run.
   command: |-
     R=repos/otl-labs/ontheloop; n=$(gh api -X GET search/issues -f q='repo:otl-labs/ontheloop is:pr is:merged author:app/dependabot in:title "integrations/github"' --jq '.items[0].number // empty'); [ -n "$n" ] && m=$(gh api "$R/pulls/$n" --jq .merge_commit_sha) && for w in terraform-provider-mirror-seed terraform-github-apply; do gh api "$R/actions/workflows/$w.yml/runs?head_sha=$m" --jq '.workflow_runs[] | "\(.name) \(.event) \(.status) \(.conclusion) \(.head_sha) \(.html_url)"'; done
-  expected: one push run of each workflow on the merge commit, both completed success
+  expected: >-
+    one push run of each workflow on the merge commit, both completed success (the apply job is skipped when the preview
+    lists no change); an apply run waiting for approval means its preview lists a change, which is reported to the
+    operator and is not a failure
   fix_if: >-
     a workflow has no push run (the merge was made by a token, or the path filter is wrong) or the seed failed (its log
     names the step); an unmerged pull request at the due date is UNPROVEN, never PASS
@@ -352,6 +356,19 @@ gate_rounds:
   - {id: "5c:scope[scripts/checks/ci_guards/validate_dependabot_config.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_dependabot_config.py]", subject: "a terraform entry for another directory is not decided", disposition: fixed}
   - {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "a check still in progress reads as a missing survey", disposition: fixed}
 - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:247dc9a01ca9ce9b3c6c8cacac1f81ce786b3b9dcbeb642a7a0089c88e986e86"}
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  blocking: 0
+  nits: 5
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158198357073"
+  category_consistency: []
+  findings:
+  - {id: "5d:verification_plan[step=6].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=6].expected", subject: "step 6 says how to read an apply run that waits for approval", disposition: applied-wording}
+  - {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "in step 4, read the newest terraform-validate check run on the head; while one is still running, wait for it instead of reading an empty result as a missing survey", disposition: build-note}
+  - {id: "12c-1:test_obligations[scripts/checks/ci_guards/validate_dependabot_config.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/ci_guards/validate_dependabot_config.py]", subject: "the test file's scope row names the obligation's node", disposition: applied-wording}
+  - {id: "10:scope[scripts/checks/iam_tf/validate_github_settings_coverage.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_github_settings_coverage.py]", subject: "main() refuses arguments it does not know (exit 2, usage line, a test); the docstring drops the version-stamp sentence and describes --survey without a file. prototype.patch has both", disposition: build-note}
+  - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "criterion 4 agrees with step 5 on a red terraform-validate that names a real provider change", disposition: applied-wording}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
