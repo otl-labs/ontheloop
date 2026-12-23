@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_metadata_keys as check
 from scripts.checks.contracts._manifest import ENTRIES
@@ -47,7 +49,14 @@ def test_registry_matches_every_golden_key_set() -> None:
     declared = {(r["producer"], r["observation_type"], r["event_kind"], r["key"]) for r in rows if "until" not in r}
     assert declared == found
     litellm = [r for r in rows if r["producer"] == "litellm"]
-    assert len(litellm) == 2 and all(r["since"] == 1 for r in litellm)
+    tool_keys = ("tool_call_id", "turn", "timing", "round_calls")
+    required = {("model_call", "point", key, 1) for key in ("error", "loss")}
+    required |= {("tool_call", kind, key, 3) for kind in ("open", "close") for key in tool_keys}
+    required.add(("tool_call", "close", "outcome_basis", 3))
+    assert required <= {(r["observation_type"], r["event_kind"], r["key"], r["since"]) for r in litellm}
+    versions = yaml.safe_load((ROOT / "config/session_capture/parser_versions.yaml").read_text(encoding="utf-8"))
+    current = versions["producers"]["litellm"]["current"]
+    assert all(type(r["since"]) is int and 1 <= r["since"] <= current for r in litellm)
 
 
 def test_synthetic_world_is_green() -> None:
