@@ -14,7 +14,7 @@ phase: >-
   T2.36 (telemetry on DuckLake: the write path's cost; closes no criterion). rec-6634, improvement OPT-14 of the telemetry
   read/write audit.
 closes_criteria: []
-cites: []
+cites: [dec:107, dec:207, dec:210, dec:214, dec:236, dec:249, dec:79, dec:82]
 amends: []
 introduces: []
 scope:
@@ -25,7 +25,8 @@ scope:
       unnest(from_json_strict(CAST(? AS JSON), '<structure>')) AS d), so one table has one statement text whatever the row
       count. The structure is a constant built from the spec's own column types: a TIMESTAMP WITH TIME ZONE travels as text and
       is cast in the SELECT, VARCHAR[] is a list, every other type is named as it is. New _rows_document dumps every declared
-      column of every row (a missing one as null) with allow_nan false and datetimes as ISO text. execute_prepared binds three
+      column of every row (a missing one as null) with
+      ensure_ascii false (see the constraints), allow_nan false and datetimes as ISO text. execute_prepared binds three
       parameters: the document and the two day bounds. The grain ON clause, the day bounds, the conflict arm, the
       insert-only arm, the typed errors and every public name stay as they are. The module docstring names the new source.
   - file: tests/telemetry/test_prepare.py
@@ -41,7 +42,8 @@ scope:
       absent columns. test_merge_binds_one_document_parameter_per_table (rec-6634's acceptance): one row and many give the same
       text and three parameters. test_every_column_type_is_stored_as_one_parameter_per_cell_stored_it: stored exactly as a plain
       INSERT with one typed parameter per cell stores them, and sent again onto rows stored that way they insert nothing.
-      test_a_value_its_type_cannot_hold_is_an_error_never_a_null. A new file because test_append.py is at 495 of 500 SLOC.
+      test_a_value_its_type_cannot_hold_is_an_error_never_a_null.
+      test_an_unencodable_string_is_refused_without_quoting_the_document. A new file because test_append.py is at 495 of 500 SLOC.
   - file: tests/telemetry/test_append.py
     action: Modify
     purpose: >-
@@ -183,8 +185,8 @@ verification_plan:
       WARM_WRITE_OK, exit 0. Before the change the same command, from 2026-12-20T00:00:00Z, read 5,810 warm appends, a wall p95
       of 2,617 ms and a commit p95 of 9,858 ms at 200 rows or more, and exited 1.
     fix_if: >-
-      WAIT is a wait. Under 1,000 warm appends: move START's window on by a day and say so. p95 at or over 2,000 ms: compare
-      commit time by row count with rec-6634's figures; if it still grows by about 7 ms a row the new form is not live, and if it
+      WAIT is a wait. Under 1,000 warm appends: move START's window on by a day and say so. p95 at or over 2,000 ms: rule out
+      a catalog move inside the window first (Decision 253), then compare commit time by row count with rec-6634's figures; if it still grows by about 7 ms a row the new form is not live, and if it
       does not, the cause is elsewhere: record FAIL with a new rec that owns it and tell the planner. Never move the budget
       (Decision 82).
     hermetic: false
@@ -213,6 +215,11 @@ test_obligations:
     verification_step: 2
     test_selector: tests/telemetry/test_append_document.py::test_a_value_its_type_cannot_hold_is_an_error_never_a_null
     red_green_expectation: green before and after; red when from_json replaces from_json_strict (checked on the prototype)
+  - source: src/telemetry/append.py
+    behavior: a string that cannot be encoded is refused with an error that carries nothing of the document
+    verification_step: 2
+    test_selector: tests/telemetry/test_append_document.py::test_an_unencodable_string_is_refused_without_quoting_the_document
+    red_green_expectation: green before and after; red when the document is dumped with ASCII escapes (checked on the prototype)
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/telemetry/test_append.py::TestMergeShapeAndBounds::test_values_use_multi_row_source_never_string_interpolation"
     disposition: planned-change
@@ -220,7 +227,9 @@ weakening_dispositions:
 constraints:
   - The MERGE stays (insert-only, day bounds, loud refusal of a differing row, Decision 207); no inlining and no INSERT form (rec-5291, Decision 107).
   - No change to the request caps, the retry budget, the 2,000 ms budget (Decision 82) or the function's memory size (rec-6640).
-  - No value ever reaches the statement text, and no error message is logged or returned beyond its class, as today.
+  - >-
+    No value ever reaches the statement text. An unmapped error's first line is logged (ducklake_handler_errors.redact), so no
+    engine error may quote the document: ensure_ascii stays false, which refuses a lone surrogate before DuckDB parses it.
   - No fallback to the per-cell form and no switch between the two.
   - No rescue agents or workaround loops (Decision 55).
 context:
@@ -237,7 +246,9 @@ context:
   - "Overlaps 2026-12-23: no open PR edits these files. rec-6603 (PR 3309) edits maintenance and reader files only. rec-5077 (a loop record journal's writer) and rec-5291 name append.py and are unplanned."
   - "selection_budget 2026-12-23: breadth_waived, 69 test files, 69-261 s of 261 s."
   - "red_overlap 2026-12-23: verdict clear, no reds."
-gate_rounds: []
+  - "Decision-scout verdict NO_FLAGS; CITE 79, 82, 107, 207, 210, 214, 236, 249. Decisions triaged: 262 of 262. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.6 3/5, held to a pre-stated metric, threshold and command with a recorded failing baseline."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7ab5d76d2eaacf3808a171d6b8790b0ed27a2069d9ed536b51ab1ad0fc5b72bf"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
