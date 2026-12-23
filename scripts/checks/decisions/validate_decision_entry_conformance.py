@@ -37,9 +37,9 @@ from typing import Optional
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.decisions import envelope_rules
-from scripts.checks.decisions._baseline import BaselineReaderFn
+from scripts.checks.decisions._baseline import BaselineReaderFn, decision_rels
 from scripts.checks.decisions._baseline import baseline_decision_numbers as _default_baseline_decision_numbers
 from scripts.decisions_md import (
     _BOLD_STATUS_RE,
@@ -53,11 +53,11 @@ from scripts.decisions_md import (
     status_is_superseded,
 )
 from scripts.north_star_models import load_north_star
+from scripts.paths import contract_rel, current, role_rel
 
-_CONTRACT_REL_PATH = "docs/contracts/decision-entry.yaml"
-_KIND_CONTRACT_REL_PATH = "docs/contracts/decision-kind.yaml"
-_COMPACTION_CONTRACT_REL_PATH = "docs/contracts/decision-compaction.yaml"
-_DECISIONS_REL_PATHS = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
+_CONTRACT_REL_PATH = contract_rel("decision-entry.yaml")
+_KIND_CONTRACT_REL_PATH = contract_rel("decision-kind.yaml")
+_COMPACTION_CONTRACT_REL_PATH = contract_rel("decision-compaction.yaml")
 
 _BOLD_DATE_RE = re.compile(r"\*\*Date:\*\*\s*(.+)")
 
@@ -69,7 +69,7 @@ def _current_decision_entries(root: Path) -> dict[int, str]:
     scripts.decisions_md.parse_decisions_md's dedup rule.
     """
     entries: dict[int, str] = {}
-    for rel in _DECISIONS_REL_PATHS:
+    for rel in decision_rels():
         path = root / rel
         if not path.exists():
             continue
@@ -221,7 +221,7 @@ def _load_north_star_doc(root: Path, rel: str, failed: list[str] | None):
 
 def _placeholder_heading_issues(root: Path) -> list[str]:
     issues: list[str] = []
-    for rel in _DECISIONS_REL_PATHS:
+    for rel in decision_rels():
         path = root / rel
         if path.exists():
             for m in iter_placeholder_headings(path.read_text(encoding="utf-8", errors="replace")):
@@ -330,7 +330,7 @@ def _delegation_plan_issues(envelope: dict, grammar: dict, root: Path) -> list[s
 
 
 def _plan_warnings(envelope: dict, root: Path) -> list[str]:
-    return envelope_rules.plan_warnings(envelope, lambda slug: (root / "docs" / "plans" / f"PLAN-{slug}.yaml").exists())
+    return envelope_rules.plan_warnings(envelope, lambda slug: (root / role_rel("plans") / f"PLAN-{slug}.yaml").exists())
 
 
 def _new_entry_conformance_issues(
@@ -419,11 +419,11 @@ def validate_decision_entry_conformance(
     """Enforce the decision-entry authoring grammar on new-in-diff decision numbers only.
 
     root / baseline_reader are test/dogfood injection seams (mirrors the vp_replay /
-    graduation_completeness precedents) -- default to _common.ROOT and a real
+    graduation_completeness precedents) -- default to the active project root and a real
     `git show origin/main:...` reader respectively.
     """
     print("\n=== Decision-entry authoring-grammar conformance (DAF-03) ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     baseline_reader = baseline_reader or _default_baseline_decision_numbers
 
     baseline_numbers = baseline_reader(root)

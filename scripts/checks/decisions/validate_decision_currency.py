@@ -21,7 +21,7 @@ consumer contract rather than a restatement of status prose:
      absence, so the prose branch cannot be silently reintroduced.
 
 root is a test/dogfood injection seam (mirrors validate_decision_entry_conformance's own root
-parameter) -- defaults to _common.ROOT. Reads currency values from the COMMITTED
+parameter) -- defaults to the active project root. Reads currency values from the COMMITTED
 docs/decisions-index.json, never scripts.decisions_index.build_index() (which takes no arguments
 and hardcodes its own paths, so it cannot be pointed at a fixture tree); status markers from
 scripts.decisions_md.parse_decisions_md(paths=[...]); live scoping from
@@ -36,13 +36,11 @@ from pathlib import Path
 
 import yaml
 
-from scripts.checks import _common, registry
-from scripts.decisions_md import bold_status, decision_header_numbers, parse_decisions_md, status_is_superseded
+from scripts.checks import registry
+from scripts.decisions_md import bold_status, decision_header_numbers, decision_rels, parse_decisions_md, status_is_superseded
+from scripts.paths import contract_rel, current, release_root, role_rel
 
-_CONTRACT_REL_PATH = "docs/contracts/decision-entry.yaml"
-_INDEX_REL_PATH = "docs/decisions-index.json"
-_LIVE_REL_PATH = "docs/DECISIONS.md"
-_ARCHIVE_REL_PATH = "docs/DECISIONS_ARCHIVE.md"
+_CONTRACT_REL_PATH = contract_rel("decision-entry.yaml")
 _SKILL_REL_PATH = ".claude/skills/decision-scout/SKILL.md"
 
 _GUARD_NAME = "Decision currency invariants"
@@ -58,18 +56,19 @@ _RETIRED_STATUS_PROSE = "whose status is active"
 
 
 def _load_index_decisions(root: Path, failed: list[str]) -> list[dict] | None:
-    index_path = root / _INDEX_REL_PATH
+    index_rel = role_rel("decisions_index")
+    index_path = root / index_rel
     if not index_path.exists():
-        failed.append(f"{_GUARD_NAME}: {_INDEX_REL_PATH} not found")
+        failed.append(f"{_GUARD_NAME}: {index_rel} not found")
         return None
     try:
         data = json.loads(index_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        failed.append(f"{_GUARD_NAME}: could not parse {_INDEX_REL_PATH}: {exc}")
+        failed.append(f"{_GUARD_NAME}: could not parse {index_rel}: {exc}")
         return None
     decisions = data.get("decisions") if isinstance(data, dict) else None
     if not isinstance(decisions, list):
-        failed.append(f"{_GUARD_NAME}: {_INDEX_REL_PATH} has no 'decisions' list")
+        failed.append(f"{_GUARD_NAME}: {index_rel} has no 'decisions' list")
         return None
     return decisions
 
@@ -139,10 +138,12 @@ def _check_i4(blocks: dict[int, str], live_numbers: set[int], failed: list[str])
         print("  I4 PASS: no live Reversed/Deferred entry outside the grandfather hook.")
 
 
-def _check_i5(root: Path, failed: list[str]) -> None:
+def _check_i5(root: Path, failed: list[str], release: Path) -> None:
     skill_path = root / _SKILL_REL_PATH
     if not skill_path.exists():
-        failed.append(f"{_GUARD_NAME} I5: {_SKILL_REL_PATH} not found")
+        skill_path = release / _SKILL_REL_PATH
+    if not skill_path.exists():
+        failed.append(f"{_GUARD_NAME} I5: {_SKILL_REL_PATH} not found in {root} or in the engine copy under {release}")
         return
     text = skill_path.read_text(encoding="utf-8")
     issues: list[str] = []
@@ -162,25 +163,29 @@ def _check_i5(root: Path, failed: list[str]) -> None:
 def validate_decision_currency(failed: list[str], root: Path | None = None) -> None:
     """Enforce the five decision-corpus currency invariants (I1-I5, see module docstring)."""
     print("\n=== Decision currency invariants ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
 
     decisions = _load_index_decisions(root, failed)
     if decisions is None:
+        registry.skipped(f"{role_rel('decisions_index')} unreadable")
         return
     vocabulary = _load_currency_vocabulary(root, failed)
     if vocabulary is None:
+        registry.skipped(f"{_CONTRACT_REL_PATH} currency vocabulary unreadable")
         return
 
-    rows = parse_decisions_md(paths=[root / _LIVE_REL_PATH, root / _ARCHIVE_REL_PATH])
+    live_rel, archive_rel = decision_rels()
+    rows = parse_decisions_md(paths=[root / live_rel, root / archive_rel])
     blocks = {row["decision_id"]: row["raw_block"] for row in rows}
-    live_numbers = decision_header_numbers(paths=[root / _LIVE_REL_PATH])
+    live_numbers = decision_header_numbers(paths=[root / live_rel])
 
     before = len(failed)
     _check_i1(decisions, blocks, live_numbers, failed)
     _check_i2(decisions, failed)
     _check_i3(decisions, vocabulary, failed)
     _check_i4(blocks, live_numbers, failed)
-    _check_i5(root, failed)
+    _check_i5(root, failed, release_root())
 
     if len(failed) == before:
         print(f"  PASS: all five currency invariants hold ({len(live_numbers)} live entries).")
+    registry.examined(len(decisions), unit="decisions")
