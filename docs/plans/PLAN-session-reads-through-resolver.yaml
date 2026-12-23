@@ -31,12 +31,15 @@ scope:
       _layout(root, rev) shows ROLES_REL at rev, parses it with parse_roles and gives rev's own place (at_ref.rel_in_table)
       for plans and TREE_ROLES = decisions, decisions_archive, roadmap, roadmap_archive; a rev with no table, or a table
       without the role, keeps this checkout's place; an unparseable table is _Unavailable naming the rev. _judge reads
-      the head's layout first (the plan pathspec, plan_path_re and the sidecar path follow it) and returns CLEAR no-plan
-      with no other layout read, no deadline and no scripts.roadmap import. For a plan PR it reads the merge base's and
-      base's layouts, and the two quiet diffs and the conflict guard watch every place any of the three names (the guard
-      ROLES_REL too). _materialise copies each tree role from where the ref keeps it, the merged tree by its own table, to
-      role_rel(name), where plan_fingerprint reads it. _check_assumed: when some of the three refs hold a table and some do
-      not, a ref without one that lacks a tree file at the assumed place is _Unavailable. The files no role locates
+      the head's and the merge base's layouts and lists plans under both plans directories, so a PR whose own table points
+      plans elsewhere hides none (the sidecar path follows each plan's directory); with none listed it returns CLEAR
+      no-plan with no deadline and no scripts.roadmap import. For a plan PR it also reads the base's layout, and the two
+      quiet diffs and the conflict guard watch every place any of the three names (the guard ROLES_REL too). _materialise
+      copies each tree role from where the ref keeps it, the merged tree by its own table, to role_rel(name), where
+      plan_fingerprint reads it. When the head's table gives a tree role another place than the merge base's, _compare runs
+      a second time with that role read at the old place wherever the head or the merged tree still holds a file there
+      (_kept), so a table that points a role at a copy does not hide main's edit; either difference is STALE.
+      _check_assumed: when some of the three refs hold a table and some do not, a ref without one that lacks a tree file at the assumed place is _Unavailable. The files no role locates
       (north-star.yaml) are tree_files() minus the four roles. --root defaults to None and main() resolves it to
       current().project_root after argparse; ProjectRootNotFound there prints the UNAVAILABLE line, exit 2. The module
       docstring says when plan_fingerprint is imported.
@@ -139,10 +142,13 @@ scope:
       case holds from an unrelated cwd with OTL_PROJECT_ROOT unset; a PR that moves decisions is STALE when main edited a
       cited Decision at the old path and CLEAR (computed) for an uncited one; main moving decisions is CLEAR (computed) with
       equal content and STALE with a cited edit; a PR that moves the plans directory is judged from a checkout of main; an
-      unparseable table at the head refuses a plan PR and a code PR, at the base a plan PR only; a role table both sides
+      unparseable table at the head refuses a plan PR and a code PR, at the base (main's tip) a plan PR only; a role table both sides
       changed refuses; a ref older than the table whose decisions sit elsewhere refuses. Guards that pass before and after:
-      a code PR is CLEAR (no-plan) whatever the base's table is; a repository with no table at any ref judges STALE and
-      CLEAR as today; a PR that only adds a role is CLEAR.
+      a head table that points plans elsewhere hides no plan (STALE); one that points decisions at a copy is STALE for a
+      cited edit of the original and CLEAR for an uncited one; a code PR is CLEAR (no-plan) whatever main's table has become; a repository with no table at any ref judges STALE and
+      CLEAR as today; a PR that only adds a role is CLEAR. The file measured
+      483 of 500 SLOC in the prototype; if it would cross 500, the role-table helpers go to
+      tests/fixtures/merge_overlap_repos.py, never a raise.
   - file: tests/fixtures/merge_overlap_repos.py
     action: Modify
     purpose: >-
@@ -189,7 +195,7 @@ acceptance_criteria:
   - Every tracked scripts/session module holds no module-location root and no gated, unexcused repository-path site the counter sees.
   - The location constants of the migrated scripts/session modules no longer exist and nothing refers to them.
   - Session CLI root defaults, metrics paths, the default router, the readiness probes and the dispatcher probe follow the resolved project from a cwd outside both trees.
-  - The merge gate's scout-input predicate resolves its root argument, finds the plans, decisions and roadmap files at each ref by that ref's own role table and compares only content, so a moved file with an equal fingerprint never refuses; a root with no settings file, or a role table that does not parse, reads UNAVAILABLE.
+  - The merge gate's scout-input predicate resolves its root argument, finds the plans, decisions and roadmap files at each ref by that ref's own role table and compares only content, so a moved file with an equal fingerprint never refuses and a PR's own table never hides a plan or an edit of main's; a root with no settings file, or a role table that does not parse, reads UNAVAILABLE.
   - postflight re-invokes itself with -m and imports with no sys.path bootstrap.
 verification_plan:
   - step: 1
@@ -263,7 +269,7 @@ verification_plan:
     phase: pre-deploy
     action: Run the real command lines from a subdirectory of the checkout; each must find the project by the walk up.
     command: >-
-      d=$(mktemp -d) && cd docs
+      git fetch -q origin main && d=$(mktemp -d) && cd docs
       && fr=$(PYTHONPATH=.. ../bin/venv-python -m scripts.session.file_router plan 2>&1; true)
       && tf=$(PYTHONPATH=.. ../bin/venv-python -m scripts.session.telemetry_facts branch 2>&1; true)
       && mo=$(PYTHONPATH=.. ../bin/venv-python -m scripts.session.merge_overlap check --head HEAD 2>&1; true)
@@ -328,6 +334,16 @@ test_obligations:
     verification_step: 1
     test_selector: tests/test_session_merge_scout_inputs.py::test_a_conflicting_role_table_refuses_a_plan_pr
     red_green_expectation: red before (the refusal does not name the table), green after
+  - source: scripts/session/merge_scout_inputs.py
+    behavior: A head table that points plans elsewhere does not hide a plan added at the merge base's place.
+    verification_step: 2
+    test_selector: tests/test_session_merge_scout_inputs.py::test_a_head_table_that_points_plans_elsewhere_hides_no_plan
+    waiver_reason: A guard on today's behaviour; the literal pathspec finds the plan too, so it passes before and after.
+  - source: scripts/session/merge_scout_inputs.py
+    behavior: A head table that points decisions at a copy does not hide main's edit of the original.
+    verification_step: 2
+    test_selector: tests/test_session_merge_scout_inputs.py::test_a_head_table_that_points_decisions_at_a_copy_hides_no_edit
+    waiver_reason: A guard on today's behaviour; the literal path reads the original too, so it passes before and after.
   - source: scripts/session/merge_scout_inputs.py
     behavior: The predicate resolves its root argument, not the cwd.
     verification_step: 1
@@ -417,10 +433,10 @@ constraints:
 context:
   - "Replaces the draft plan PR 2730 (merge-base 7df983fb, 2026-12-03): plan_fingerprint.tree_files() landed with no paths argument, scripts/paths/at_ref.py exists, the region moved into the settings file (rec-5587), and the old .mcp.json excuse and release-classification rows are dropped."
   - "Census on main 5dffd2da, preflight.py aside: 9 module-location roots and 18 gated paths (merge_scout_inputs 7; coordinator_copy, decision_renumber and rebase_resolve 2 each; deployment_approval_probe, file_router, github_readiness, handoff_evidence and telemetry_facts 1 each)."
-  - "Prototype of this scope on 5dffd2da: /mnt/project-files/resolver-migrations/rec-5952/prototype.patch. Every case of step 1 failed there against the unmigrated modules and passes with the change; five mutations of the per-ref reads each turn a step 1 node red. It is an aid; this plan governs, and the build records its own red run of step 1."
+  - "Prototype of this scope on 5dffd2da: /mnt/project-files/resolver-migrations/rec-5952/prototype.patch. Every case of step 1 failed there against the unmigrated modules and passes with the change; eight mutations of the per-ref reads each turn a node of tests/test_session_merge_scout_inputs.py red. It is an aid; this plan governs, and the build records its own red run of step 1."
   - "Consult 1 (blind): drop github_readiness's .mcp.json condition rather than widen EXTERNAL_PATHS; one excuse row for deployment_approval_probe now, both probes repository_only later (rec-5814, whose build then removes the row). Advice: /mnt/project-files/resolver-migrations/rec-5952/advisor-brief/ADVICE.md."
   - "Consult 2 (blind, after plan-critique round 1), replacing consult 1's refusal on any layout difference: locate each file per ref and compare content. Its pairing of moved plans with their old names is left out: Decision 288 cl.1 and the re-scout barrier (--no-renames) both count a plan at a new path as added. Advice: /mnt/project-files/resolver-migrations/rec-5952/advisor-brief-2/ADVICE.md."
-  - "Decision 288 as written holds: a main change that leaves the fingerprint equal never refuses, moved file or not (cl.2), and an unreadable tree refuses (cl.3). The one refusal that can reach a code PR is a head whose role table does not parse: the gate cannot tell whether that PR holds a plan, the same class as today's failed git diff before the kind is known, and such a head is red in CI because every role read fails. A project that tracks no role table is judged in the running release's layout, so nothing waits on T4.24. scripts/paths/roles.py reserves a settings row for overriding a role's path; none exists today, and _layout's docstring says the change that adds one must read the ref's settings there."
+  - "Decision 288 as written holds: a main change that leaves the fingerprint equal never refuses, moved file or not (cl.2), and an unreadable tree refuses (cl.3). The one refusal that can reach a code PR is a head or merge base whose role table does not parse: the gate cannot tell whether that PR holds a plan, the same class as today's failed git diff before the kind is known; such a head is red in CI because every role read fails, and a branch update clears such a merge base. A project that tracks no role table is judged in the running release's layout, so nothing waits on T4.24. scripts/paths/roles.py reserves a settings row for overriding a role's path; none exists today, and _layout's docstring says the change that adds one must read the ref's settings there."
   - "Behaviour change, stated: run from outside any project, these commands fail with ProjectRootNotFound where they used to read their own checkout (Decision 295 cl.3); the three merge commands report it and exit 2."
   - "Decision-scout round 1: FLAGS_FOUND. CITE 208, 211, 224, 288, 292, 295. CONTRADICT 288 WARN (refusing code PRs when any of five roles moved) -- pivoted: before the no-plan return only plans is compared; the comparison itself went after plan-critique round 1. Decisions triaged: 262 of 262. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 3/5."
   - "Shared rows: rec-5953 also adds a structural-assumptions row; the unbuilt plans approved-text-resolver, decisions-checks-onto-resolver, persona-chain-onto-resolver and small-check-domains-onto-resolver edit that file too, aws-profile-literals-use-resolver edits postflight.py and scout-pairing-judged-head edits test_plan_fingerprint.py: whichever builds second rebases. rec-5960 (persona-chain) changes workflow_dispatcher_probe's App id read; built second, it passes current().project_root."
@@ -459,6 +475,18 @@ gate_rounds:
       - {id: "5d:scope[9]", severity: nit, origin: judgement, anchor: "scope[9]", subject: "the scope row now says role_rel is read with no explicit paths; tests/test_session_decision_renumber.py stays untouched", disposition: applied-wording}
       - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "run git fetch origin main before step 4, so an unresolved origin/main is not read as a migration fault", disposition: build-note}
       - {id: "5d:verification_plan[0]", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "step 1's action now names the unmigrated modules as the red run", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158684256458"
+    category_consistency: []
+    findings:
+      - {id: "5c:scope[scripts/session/merge_scout_inputs.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/session/merge_scout_inputs.py].purpose", subject: "plans are listed under the head's and the merge base's directories, and a tree role the head re-points is compared at its old place too; two guard nodes", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "leave closes_criteria empty and report that c19 stays open until rec-5955 flips it", disposition: build-note}
+      - {id: "12n:scope[tests/test_session_merge_scout_inputs.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_session_merge_scout_inputs.py]", subject: "the scope row states the measured size, 483 of 500, and where the helpers go", disposition: fixed}
+      - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "step 4 now fetches origin main first", disposition: fixed}
 weakening_dispositions:
   - {candidate: "[assertion-changed] tests/test_session_merge_scout_inputs.py::test_plan_path_rule_equals_the_barrier", disposition: refactor, cite: "tests/test_session_merge_scout_inputs.py::test_plan_path_rule_equals_the_barrier"}
   - {candidate: "[assertion-changed] tests/test_session_merge_scout_inputs.py::test_git_diff_failures_and_junk_lines_are_handled", disposition: refactor, cite: "tests/test_session_merge_scout_inputs.py::test_git_diff_failures_and_junk_lines_are_handled"}
