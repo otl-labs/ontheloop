@@ -1,0 +1,225 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: shipped-contract-form
+intent: >-
+  One function returns the form of a contract that a release may ship: the same content with every change-history list
+  emptied, and a refusal while the contract still holds a block that is this repository's own. The tree keeps the history.
+  45 contracts would ship today with 285 KB of it and nothing takes it out (rec-6738, second child of rec-5589; T4.40 c32;
+  release-boundary audit RB-17 and answer Q10 l).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-shipped-contract-form.yaml
+phase: T4.40 (c32, second child of rec-5589; closes no criterion, c32 flips when rec-5589's last child closes)
+cites:
+- dec:235
+- dec:247
+- dec:275
+- dec:282
+- dec:290
+- dec:292
+- dec:301
+amends: []
+introduces: []
+scope:
+- file: scripts/release/__init__.py
+  action: Create
+  purpose: "Package for this repository's own release-build steps; a one-line docstring that says nothing in it ships."
+- file: scripts/release/shipped_contract.py
+  action: Create
+  purpose: >-
+    shipped_form(name, text, rules=None) -> str is pure: parse with contract_rules.parse_yaml, refuse, empty the lists, then
+    yaml.safe_dump(sort_keys=False, allow_unicode=True, width=120). It raises NotShippable (a ValueError) that names the contract
+    and the path for: text that does not parse or has no top-level contract mapping; a value present at one of the
+    contract's own_blocks paths, null included; a declared history path that holds something other than a list; a
+    non-empty list under a history key's name at any other path. shipped_contract(name, paths=None) -> str is what a build
+    calls: it reads the contract through scripts.paths and refuses one whose release-classification row is absent or is
+    anything but the plain bucket release_schema_defaults, then returns shipped_form. load_rules(paths=None) reads the
+    shipped_form key. Nothing reads a file at import.
+  new_imports:
+  - scripts.contract_rules
+  - scripts.checks.contracts.release_table
+  - scripts.paths
+- file: docs/contracts/contract-population.yaml
+  action: Modify
+  purpose: >-
+    New top-level key shipped_form beside amendment_log_retention: path_grammar; history [amendment_log, previous_versions,
+    fields.*.amendment_log] with history_rule; own_blocks {project-configuration.yaml: [settings.*.this_repository]} with
+    own_blocks_rule. One terse amendment_log row (field_add). At most 410 of 500 effective lines after.
+- file: tests/release/__init__.py
+  action: Create
+  purpose: Empty package file, as in the sibling test folders. Keep the file that exists if rec-5593's build landed first.
+- file: tests/release/test_shipped_contract_form.py
+  action: Create
+  purpose: >-
+    The acceptance node and seven more, listed in test_obligations. The set under test is every docs/contracts YAML file
+    whose classification row is release_schema_defaults or a split that names it, less personas/ (templates with no contract
+    header and no history, copied as they stand), asserted to be at least 40.
+bundled_recommendations:
+- rec-6738
+closes_criteria: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- For every contract all or part of which ships, the parsed shipped form equals the parsed source with its history lists empty and nothing else changed (VP 1).
+- Every shipped Class A, B and C contract loads and resolves its references, and every Class D contract's own evaluator passes in a repository that holds the shipped forms (tests/release/test_shipped_contract_form.py).
+- A contract that holds a block named in own_blocks is refused, and the message names the contract and the path (VP 2).
+- History the declaration does not name is refused, never shipped (VP 2).
+- shipped_contract refuses a contract whose row is split, candidate, repository_only or absent (VP 2).
+- No contract in the tree loses a history row (VP 3).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: rec-6738's acceptance node passes.
+  command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_every_shipped_contract_drops_its_history -q
+  expected: exit 0, one passed
+  fix_if: a contract carries history at a path the declaration does not name; add the path to shipped_form.history, never skip the contract
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the node runs in the fast tier on every change to a contract or the module, and in the full tier
+- step: 2
+  phase: pre-deploy
+  action: >-
+    The whole module passes with every line of shipped_contract.py covered. Then, in a worktree of HEAD, each refusal and the
+    empty-list rule is broken in turn and its node goes red; the unbroken module is the control.
+  command: |-
+    set -e; bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q
+    bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/release/shipped_contract.py
+    R=$(pwd); W=$(mktemp -d); git worktree add --detach "$W" HEAD --quiet; F=scripts/release/shipped_contract.py; set +e
+    while IFS='|' read -r label edit node; do
+      sed -i "$edit" "$W/$F"; git -C "$W" diff --quiet && echo "unchanged $label"
+      (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q "tests/release/test_shipped_contract_form.py::$node" > /dev/null 2>&1; echo "$label rc=$?")
+      git -C "$W" checkout --quiet HEAD -- "$F"
+    done <<'EDITS'
+    control|s/a/a/|test_every_shipped_contract_passes_its_own_evaluator
+    key-removed|s/holder\[key\] = \[\]/del holder[key]/|test_every_shipped_contract_passes_its_own_evaluator
+    own-block|s/^    if own:/    if False:/|test_what_cannot_ship_is_refused
+    stray-list|s/^    for path in _lists_named.*/    for path in ():/|test_what_cannot_ship_is_refused
+    not-a-list|s/if not isinstance(holder\[key\], list):/if False:/|test_what_cannot_ship_is_refused
+    row|s/^    if row is None or .*/    if row is None:/|test_the_build_ships_only_a_contract_classified_as_shipping
+    EDITS
+    git worktree remove --force "$W"
+  expected: >-
+    The module passes with no skip and no coverage gap. "unchanged control" and "control rc=0" print, then five lines with rc=1 and no
+    other "unchanged" line. The worktree is removed.
+  fix_if: an "unchanged" line for another label (the source line reads differently; adapt the sed edit so that it makes the same break); rc 0 on a break (the node does not discriminate; tighten it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a mutation probe of this build's own lines; the nodes it reddens stay in both tiers
+- step: 3
+  phase: pre-deploy
+  action: contract-population.yaml passes its own check, no contract in the tree was rewritten, and the new module is classified as repository_only.
+  command: >-
+    git fetch origin main --quiet && B=$(git merge-base HEAD origin/main) && test "$(git diff --name-only "$B" HEAD -- docs/contracts)" = docs/contracts/contract-population.yaml
+    && bin/venv-python -c "import importlib; f = []; importlib.import_module('scripts.checks.contracts.validate_contract_drift').validate_contract_drift(f); assert not f, f"
+    && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/release/shipped_contract.py && bin/venv-python -c "from pathlib import Path;
+    from scripts.checks.structural.size_limits import effective_lines; n = effective_lines(Path('docs/contracts/contract-population.yaml').read_text());
+    assert n <= 410, n; print('population_lines', n)"
+  expected: exit 0; prints scripts/release/shipped_contract.py repository_only, then population_lines with a number of at most 410
+  fix_if: another contract in the diff (a shipped form was written into the tree; restore it); a drift finding (run the amendment_compact command it prints)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged; validate_contract_drift runs in both tiers
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/release/__init__.py
+  behavior: makes scripts.release importable; a docstring and no code
+  verification_step: 1
+  command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_every_shipped_contract_drops_its_history -q
+  waiver_reason: a docstring-only package file; every node of the module imports through it
+- source: scripts/release/shipped_contract.py
+  behavior: the parsed shipped form is the parsed source with empty history lists, for every contract that ships
+  verification_step: 1
+  test_selector: tests/release/test_shipped_contract_form.py::test_every_shipped_contract_drops_its_history
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/shipped_contract.py
+  behavior: shipping a shipped form again changes nothing
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_a_second_pass_changes_nothing
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/shipped_contract.py
+  behavior: every shipped Class A, B and C contract loads and its references resolve among the shipped forms
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_every_ritual_contract_still_loads
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/shipped_contract.py
+  behavior: >-
+    each Class D contract's evaluator.check passes, run by the code of a temporary repository that holds this one's tracked files with the
+    shipped forms in place; the four checks whose models require amendment_log report enforced
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_every_shipped_contract_passes_its_own_evaluator
+  red_green_expectation: red with the keys removed instead of emptied (glossary, persona, ports and settings checks fail), green after
+- source: scripts/release/shipped_contract.py
+  behavior: an own block, undeclared history, a history value that is no list, unparseable text and a file with no contract header are each refused with the path named
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_what_cannot_ship_is_refused
+  red_green_expectation: red with any one refusal taken out, green after
+- source: scripts/release/shipped_contract.py
+  behavior: an own-block path binds only the contract that declares it, and a history name that holds a string is content
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_a_block_is_refused_only_in_the_contract_that_names_it
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/shipped_contract.py
+  behavior: the build entry ships a plain release_schema_defaults row and refuses repository_only, split and candidate rows
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_the_build_ships_only_a_contract_classified_as_shipping
+  red_green_expectation: red with the row rule taken out, green after
+- source: scripts/release/shipped_contract.py
+  behavior: a contract with no classification row is refused
+  verification_step: 2
+  test_selector: tests/release/test_shipped_contract_form.py::test_an_unclassified_contract_is_refused
+  red_green_expectation: red before (no such module), green after
+- source: docs/contracts/contract-population.yaml
+  behavior: the declared paths cover every history list in the contracts that ship
+  verification_step: 1
+  test_selector: tests/release/test_shipped_contract_form.py::test_every_shipped_contract_drops_its_history
+  red_green_expectation: red with the base file (KeyError on shipped_form), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    No workflow, trigger or item flow changes. The function has no caller until the release build (rec-5593) exists.
+weakening_dispositions: []
+constraints:
+- "The history keys stay as empty lists. rec-6738 says 'dropped', and four strict models (glossary, persona, ports and settings) require amendment_log, so taking the key out would mean relaxing them. The rows go; the key stays."
+- Never write a shipped form into the tree. The lost-row guard (Decision 275 cl.4, Decision 282) reads the history there, and a shipped form is build output.
+- "Decision 301 cl.1 and Decision 292 cl.7: this step takes out history and refuses own blocks. It moves no instance content: the contracts whose rows are split stay split until rec-6739 to rec-6742 move theirs, and shipped_contract refuses them until then. RB-17 is not closed by this change."
+- "The mark is a path, not a key name: glossary.yaml defines a term called this_repository, which is content. The one path declared today is the block rec-6737 moves out; it stays listed so that the block cannot come back unseen."
+- "The build comes after rec-6737's build. Before it, project-configuration.yaml still holds its own blocks and the acceptance node fails on the refusal."
+- No caller is wired here. rec-5593's release build calls shipped_contract; whichever lands second wires them. Its test folder is also tests/release/.
+- "Comments do not ship: the output is dumped from the parsed content. About 70 comment lines in these files cite a plan or a rec. Prose inside a value that says 'see amendment_log' does ship; rec-6739 and rec-6740 correct it where they edit those contracts."
+- "Persona templates (docs/contracts/personas/*.yaml) are not contracts in this sense: their bytes are hashed for the persona lane, so shipped_form refuses them and a build copies them. No persona image, prompt, lane or workflow changes."
+- No edit to docs/contracts/release-classification.yaml (3 bytes under its cap); scripts/release/ and tests/release/ inherit repository_only.
+- contract_schema() in scripts/paths/contracts.py does not change; it finds a file, and this makes one.
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "Decision-scout: pending."
+- "Measured on a prototype on top of rec-6737's prototype at 28700355 (/mnt/project-files/project-config/rec-6738/build-kit/prototype.patch): 45 contracts, 1,143,274 bytes in and 818,594 out, of which history is 284,842; 19 test cases passed in 48 s, 100% line coverage of the module, five breaks red and the control green. The evaluator node takes 27 s of that."
+- "History found in the 45: amendment_log at the top of every one, previous_versions at the top of 22, fields.*.amendment_log in 116 fields, and no other list under those names. contract-population.yaml's change_detection.amendment_log is a string, so it is content."
+- "What the evaluator node proves is bounded: in a repository with an empty diff, validate_plan_item_outcomes and validate_vp_replay examine nothing and validate_data_model_standard skips. Their contracts are still covered by the parsed-equality node."
+- "Approach: a blind consult (/mnt/project-files/project-config/rec-6738/advisor-brief/ADVICE.md) chose the module's home, parse and dump, empty lists, declared paths and the row rule. Its duplicate-key refusal is left out: every reader of the tree already takes the last of two equal keys, so the shipped form says what the tree's readers see."
+- "Why V2 and no after-merge step: the module has no caller and nothing deployed reads the new key."
+- "Selection breadth (declared): 5 paths select 13 test modules; predicted test half 30-114s of a 180s allowance (within_budget)."
+- "Open pull requests on 2026-12-23: 3153 also edits contract-population.yaml (one amendment row). Whichever is second merges main. None touches the other paths."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- rec-6737's build has merged
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- docs/contracts/contract-population.yaml - add shipped_form and the amendment row.
+- scripts/release/__init__.py and scripts/release/shipped_contract.py.
+- tests/release/__init__.py and tests/release/test_shipped_contract_form.py.
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results and the number of contracts that ship'
+gate_rounds: []
