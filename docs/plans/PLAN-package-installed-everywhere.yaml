@@ -112,7 +112,7 @@ scope:
 - file: .github/workflows/subagent-review-smoke.yml
   action: Modify
   purpose: >-
-    The persona dispatch gate step already sets PYTHONPATH; it gets packages/ontheloop-py/src on it. The gate script does not change.
+    The package argument on the persona dispatch gate step's own pip install. The gate script does not change.
 - file: .github/workflows/telemetry-arrival.yml
   action: Modify
   purpose: >-
@@ -222,7 +222,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
 - A job that runs moved or moving code without installing the package fails the registered dependency-install check, by name (VP 1).
 - Every live job that runs such code installs the package, and taking any one of the added arguments out again is noticed (VP 2).
-- A bare interpreter with only pyyaml, pydantic and the package argument imports the package from this checkout, and the persona dispatch gate starts under both changed PYTHONPATH forms (VP 3).
+- A bare interpreter with only pyyaml, pydantic and the package argument imports the package from this checkout, and the persona dispatch gate starts from it and from a second checkout (VP 3).
 - A session on an older snapshot gets the package at start, and a missing package stops the validator with the command to run (VP 2, VP 3).
 - No job, step, trigger, permission or schedule is added or changed, and no persona image input changes (VP 4).
 verification_plan:
@@ -272,13 +272,13 @@ verification_plan:
   phase: pre-deploy
   action: >-
     The premise holds for real: the install line of the leanest jobs works in an empty environment, the session script installs
-    and then rests, and the persona dispatch gate starts under both PYTHONPATH forms.
+    and then rests, and the persona dispatch gate starts from that environment and from a second checkout.
   command: |-
     set -e; R=$(pwd); V=$(mktemp -d); bin/venv-python -m venv "$V/v"
     time "$V/v/bin/pip" install -q pyyaml pydantic -c requirements.txt -e packages/ontheloop-py
     "$V/v/bin/python" -c "import ontheloop; print(ontheloop.__file__)"
     bash bin/sync-deps.sh && bash bin/sync-deps.sh --check
-    PYTHONPATH=.:packages/ontheloop-py/src bin/venv-python scripts/ci/persona_dispatch_gate.py --root .
+    PYTHONPATH=. "$V/v/bin/python" scripts/ci/persona_dispatch_gate.py --root .
     git worktree add --detach "$V/tool" HEAD --quiet; (cd / && PYTHONPATH="$V/tool:$V/tool/packages/ontheloop-py/src" "$R/bin/venv-python" "$V/tool/scripts/ci/persona_dispatch_gate.py" --root "$V/tool")
     git worktree remove --force "$V/tool"; rm -rf "$V"
   expected: >-
@@ -522,7 +522,7 @@ weakening_dispositions: []
 constraints:
 - "No new job, step, trigger, permission, secret or schedule. The argument goes on an install the job already runs: one pip start fewer than a separate step, and pip then checks the package's own dependencies against the pins beside it."
 - "Editable install, never a line in requirements.txt, whose use as a -c file refuses editable lines, and not strict editable mode, where the root ontheloop/ folder would shadow the package (Decision 292 cl.3)."
-- "PYTHONPATH carries the package only for the persona dispatch gate steps that already run their scripts that way. In reconcile.yml those scripts come from a second checkout, so an install of the first one would pair new code with an old package. scripts/checks/_range_legs.py already does the same for its two trees."
+- "One exception to Decision 292 cl.3's editable install: reconcile.yml's two persona dispatch gate steps run their scripts from a second checkout through PYTHONPATH, and get that checkout's package source on the same PYTHONPATH. An install names one checkout, so there it would pair one tree's code with the other's package. scripts/checks/_range_legs.py already does the same for its two trees."
 - "Both extras (Decision 292 cl.4) are named in every environment that installs a requirements file: sessions, the CI-shaped environment and 32 workflow lines, as packages/ontheloop-py[aws,github]. The requirements files pin boto3 already, so this adds no download. A job that installs only named packages takes the bare core."
 - "The check is about the editable install of this checkout. When rec-5594 brings the pinned build for shipped checks (Decision 296 cl.3, Decision 301 cl.7), it adds that form to the accepted installs."
 - "pip builds the editable wheel with setuptools at the floor packages/ontheloop-py/pyproject.toml names, fetched unpinned per install. In 18 jobs that follows the AWS login, as those jobs' own pip installs already do; reconcile.yml's race guard already installs boto3 and requests unpinned there. Move no step."
@@ -539,20 +539,21 @@ context:
 - "red_overlap 2026-12-23 (main ab7cb6ad): blocked, slo_breached, by rec-6518 and rec-6784. Deferral rationale: both are telemetry defects owned by another workspace, neither has a file here in its scope, and this plan-only change touches no code. The build starts only after red_overlap reads clear or the operator defers them."
 - "Approach: the consult settled one editable install per environment and a clear stop (/mnt/project-files/installable-package/advisor-brief/ADVICE.md, point 4); a prototype on ab7cb6ad plus part 1 gave the job list and the numbers (/mnt/project-files/installable-package/rec-6815/prototype.patch). The eight parts: /mnt/project-files/installable-package/SPLIT.md."
 - "Code-owner review, read from .github/CODEOWNERS on ab7cb6ad: deploy-telemetry-content.yml, persona-image-publish.yml, reconcile.yml and terraform-drift.yml. Ask once, on the final green head."
-- "Open work on the same files: PR 3370 and PR 3358 (reconcile.yml), PR 3336 (action versions in most workflows), PR 2897 (ci.yml), and the rec-6823 build (dedup-probe.yml, reconcile.yml, terraform-drift.yml). The coordinator sets the order; whichever goes second updates from main before asking for review."
+- "Open work on the same files: PR 3370 and PR 3358 (reconcile.yml), PR 3336 (action versions in most workflows), PR 2897 (ci.yml), the rec-6823 build (dedup-probe.yml, reconcile.yml, terraform-drift.yml) and the rec-6827 build (the dependency-install check). The coordinator sets the order; whichever goes second updates from main before asking for review."
 - "What the merge starts by itself, as every merge to main does: CI, rec-autoclose, notice-digest, the CI RCA smoke (one short model run, because ci-rca.yml changes) and, by its path filter, decision-census. Each uses the new argument, so each is a live proof. The deploy and image gates run after CI and find no watched path changed (VP 4). terraform-apply-sandbox.yml starts only for terraform/personal/**, which is untouched; terraform-drift.yml runs on its schedule."
 - "Why V2 and no after-merge step: pr-validate and terraform-validate run the new install on the build's own pull request, the check covers every job statically, and no step here starts a workflow. reconcile.yml, terraform-drift.yml and the content deploy show it at their next ordinary run; ci-rca watches them."
 - "Install time added per job, measured 2026-12-23 in a session on 4 busy cores with pip 24.0: 1.9 s inside the job's own install (2.2 s as a separate pip call), nearly all of it pip fetching setuptools and building the editable wheel. The steps that use PYTHONPATH add nothing. The build reads the runner's own number from its pull request."
 - "Three existing tests pin the changed lines and are edited, none loosened: test_notice_digest and test_validate_rec_autoclose_trailer_gate expect the new text exactly, and test_persona_dispatch_gate accepts one more path entry from the same checkout only."
-- "Selection breadth, declared and kept whole (Decision 208 cl.1): about 390 test modules, predicted test half 330 to 1290 s against the 1110 s cap, so selection_budget prints breach on its worst case. Pull requests with the same prediction ran well inside it on 2026-12-23: run 51413898548 took 530 s and run 51346648109 took 267 s. A split would leave main with a check that names jobs nobody has fixed, or with installs that nothing guards. If the build's own pr-validate breaches the cap, stop and report it; never edit an allowance."
+- "Selection breadth, declared and kept whole: 380 test modules, predicted test half 332 to 1267 s against the 1110 s cap, so selection_budget prints breach on its worst case. This departs from its split reading of a breach (Decision 208 cl.1), for two reasons. Pull requests with the same prediction ran well inside it on 2026-12-23: run 51413898548 took 530 s and run 51346648109 took 267 s. A split would leave main with a check that names jobs nobody has fixed, or with installs that nothing guards. If the build's own pr-validate breaches the cap, stop and report it; never edit an allowance."
 - "Decision-scout round 1 (d113ad82): FLAGS_FOUND, two WARN and one NOTE, all taken. Decision 292 cl.4 WARN: both extras are now named where a requirements file is installed. Decision 208 WARN: the breadth line cites cl.1 and says what the build does on a breach. Decision 296 NOTE: a constraint says rec-5594 extends the accepted install forms. Decisions triaged: 264 of 264. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Cite: 208, 247, 292, 296. Serves: NS.7 2/5 (an installable, adopter-owned core needs code to move into the package; this plan only keeps CI and sessions working while it moves)."
+- "Decision-scout round 2 (863f453e): FLAGS_FOUND, one WARN and one NOTE, both taken. Decision 292 cl.3 WARN: subagent-review-smoke.yml now installs the package in the pip line it already has, and reconcile.yml's second checkout is named as the one exception. Decision 208 NOTE: the breadth line says it departs from the split reading, and why. Counts, cites and north star as in round 1."
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
 - only the plan-cited decision sections
 - red_overlap reads clear, or the operator has deferred the reds it names
 - rec-6812 is closed (the package installs and its tests are on main)
-- the coordinator has said that the shared workflow files are free
+- the coordinator has said that the shared workflow files are free, that the rec-6823 and rec-6827 builds are not running, and that the workspace that owns the verdict personas agrees to the edits to the persona dispatch gate steps and to persona-image-publish.yml
 - All files in scope located and readable
 - Acceptance criteria understood and verifiable
 execution_steps:
@@ -567,3 +568,7 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:947cca1be1eb5144f4275b2ee86a39b2ce18cf322d652217d0865d6dcf15deb0  # pragma: allowlist secret
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:04bcc4e962ef430a57a915cd0c6e4998ad63d53a00b95ff92faaf405786163a4  # pragma: allowlist secret
