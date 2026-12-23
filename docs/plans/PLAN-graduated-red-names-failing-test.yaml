@@ -1,0 +1,193 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: graduated-red-names-failing-test
+intent: >-
+  When a graduated verification record is re-run and goes red, the validation summary and the CI RCA evidence bundle name the
+  test that failed. Today both say only "Command exited 1", so the RCA agent or a person has to reproduce the run to find it
+  (rec-5944, rec-6140).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-graduated-red-names-failing-test.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6146 (High, ws-release-prep), the unbuilt preventive of rec-5944 and rec-6140.
+  No tier_item is claimed.
+closes_criteria: []
+cites: [dec:142, dec:244, dec:290]
+amends: []
+introduces: []
+scope:
+  - file: scripts/verification_checks.py
+    action: Modify
+    purpose: >-
+      CommandExitZeroCheck.run's failure `actual` becomes stdout then stderr, each stripped, joined by a newline, empty ones left
+      out. Today it is stderr, or stdout only when stderr is empty; pytest-asyncio's deprecation warning fills stderr on
+      every run here, so pytest's own report never arrives. No cap here (rec-2670 owns that question). Other slots unchanged.
+  - file: scripts/checks/verification/_graduated_rerun_nodes.py
+    action: Modify
+    purpose: >-
+      New failure_summary(output) -> str: "failing: <id>, <id> (+N more); 1 failed, 2 passed", either half alone when the
+      other is missing, "" when both are. Ids come from the FAILED and ERROR lines after the last "short test summary info" banner
+      (a pytest run nested in a test's captured output prints an earlier one), sorted, at most 5, each cut at 300 characters
+      with "...". An id keeps its whole parameter part, spaces and " - " included; the message after it is dropped, because it can
+      echo values and CI logs are public. The count half is the last count line without its bars and duration, or "no tests ran". Never
+      prints the words FAILED or ERROR, which taxonomy.yaml's log patterns match. The docstring's first line covers both jobs.
+  - file: scripts/checks/verification/validate_graduated_rerun.py
+    action: Modify
+    purpose: >-
+      _run_in_process's red detail is the message's first line, as today, then "; " and failure_summary(result.actual) when that is
+      not empty; its return shape stays (bool, str), so the child's JSON payload keeps its two keys.
+      validate_graduated_rerun also calls registry.failure_detail with one item per entry it appends to `failed`, headed by
+      "<check_id>: " (or "known_red.yaml: " when the list itself is missing or malformed), and does not call it when nothing failed. The
+      texts it appends to `failed` keep their wording; only a red record's detail grows.
+  - file: scripts/checks/verification/validate_graduated_rerun_plan_readers.py
+    action: Modify
+    purpose: The same registry.failure_detail items for the two failures this check reports.
+  - file: scripts/ci_rca/evidence/__init__.py
+    action: Modify
+    purpose: >-
+      generate_bundles copies a check's declared items onto its bundle as failed_check_detail, before the bundle is hashed, and
+      only when the check declared any. The signature, the fingerprint and affected_nodeids are computed as before.
+  - file: tests/test_verification_checks.py
+    action: Modify
+    purpose: New TestCommandExitZeroCheck::test_failure_keeps_both_streams, over a real command that writes to both, and one that writes to stderr alone.
+  - file: tests/checks/verification/test__graduated_rerun_nodes.py
+    action: Modify
+    purpose: >-
+      New class TestFailureSummary, four tests: ids with parameters and messages, a nested run's summary ignored, bounds in count
+      and length, and output with no ids.
+  - file: tests/checks/verification/test_validate_graduated_rerun.py
+    action: Modify
+    purpose: >-
+      New TestHelpers::test_red_pytest_command_detail_names_failing_node (rec-6146's acceptance): real child runs of a real failing
+      pytest file, with a warning on stderr, in the command_exit_zero and command_output_matches slots; pins both whole details. New
+      TestRerun::test_every_failure_is_declared_under_a_stable_head, covering each bookkeeping failure and a green run.
+  - file: tests/checks/verification/test_validate_graduated_rerun_plan_readers.py
+    action: Modify
+    purpose: New test_failures_are_declared_under_the_record_id.
+  - file: tests/ci_rca/evidence/test_fingerprint.py
+    action: Modify
+    purpose: >-
+      New test_bundle_carries_the_checks_own_detail: the item is on the bundle, two failing tests of one record share a
+      fingerprint, affected_nodeids stays empty, and the key is absent when nothing was declared.
+bundled_recommendations: [rec-6146]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A failure message and one evidence field grow; nothing new takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A red graduated record that ran pytest names up to five failing tests and the count of failures in the validation summary.
+  - That holds when the run also wrote to stderr, and in both command slots that run pytest today.
+  - No assertion message reaches the detail.
+  - The CI RCA bundle for such a red carries the same detail, and two seeds that fail different tests of one record share a fingerprint.
+  - Which records are red, load-sensitive or listed does not change.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A red pytest record names its failing test through the real child run, in both command slots, with a warning on stderr.
+    command: bin/venv-python -m pytest tests/checks/verification/test_validate_graduated_rerun.py::TestHelpers::test_red_pytest_command_detail_names_failing_node -q
+    expected: exit 0; red before (the test does not exist, and with only verification_checks.py unchanged the detail is still "Command exited 1").
+    fix_if: the detail lacks the node id (stdout is being dropped again) or carries the assertion message
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: graduated-red-names-failing-test
+  - step: 2
+    phase: pre-deploy
+    action: The summary reader's edge cases, and both streams kept on a failed command.
+    command: >-
+      bin/venv-python -m pytest tests/checks/verification/test__graduated_rerun_nodes.py::TestFailureSummary
+      tests/test_verification_checks.py::TestCommandExitZeroCheck::test_failure_keeps_both_streams -q
+    expected: exit 0; red before (neither the class nor the test exists).
+    fix_if: an id is cut at a space or " - ", a nested run's id appears, or a stream is missing
+    hermetic: true
+    expected_literals: ["5 passed"]
+    graduation: waive
+    graduation_waiver_reason: Unit edge cases of the path step 1 graduates end to end, with stderr written; the suite runs them on every full tier.
+  - step: 3
+    phase: pre-deploy
+    action: Both checks declare each failure under a stable head, and the evidence bundle carries the item without changing its grouping.
+    command: >-
+      bin/venv-python -m pytest tests/ci_rca/evidence/test_fingerprint.py::test_bundle_carries_the_checks_own_detail
+      tests/checks/verification/test_validate_graduated_rerun.py::TestRerun::test_every_failure_is_declared_under_a_stable_head
+      tests/checks/verification/test_validate_graduated_rerun_plan_readers.py::test_failures_are_declared_under_the_record_id -q
+    expected: exit 0; red before (none of the three exists).
+    fix_if: a failing test's id reaches an item's head, so one record mints a rec per seed, or the bundle drops the item
+    hermetic: true
+    expected_literals: ["3 passed"]
+    graduation: graduate
+    graduation_check_id: graduated-red-detail-reaches-rca-bundle
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0, its graduated re-run reports the same reds as main, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 3 carry the durable regressions.
+test_obligations:
+  - source: scripts/verification_checks.py
+    behavior: a failed command's output keeps both streams, stdout first
+    verification_step: 2
+    test_selector: tests/test_verification_checks.py::TestCommandExitZeroCheck::test_failure_keeps_both_streams
+    red_green_expectation: red before (only stderr is kept), green after
+  - source: scripts/checks/verification/_graduated_rerun_nodes.py
+    behavior: failing ids and counts are read whole from pytest's last summary, bounded, without messages
+    verification_step: 2
+    test_selector: tests/checks/verification/test__graduated_rerun_nodes.py::TestFailureSummary
+    red_green_expectation: red before (no such function), green after
+  - source: scripts/checks/verification/validate_graduated_rerun.py
+    behavior: a red pytest record's failure line names the failing test
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_graduated_rerun.py::TestHelpers::test_red_pytest_command_detail_names_failing_node
+    red_green_expectation: red before (the detail is "Command exited 1"), green after
+  - source: scripts/checks/verification/validate_graduated_rerun_plan_readers.py
+    behavior: each failure is declared under its record id
+    verification_step: 3
+    test_selector: tests/checks/verification/test_validate_graduated_rerun_plan_readers.py::test_failures_are_declared_under_the_record_id
+    red_green_expectation: red before (nothing is declared), green after
+  - source: scripts/ci_rca/evidence/__init__.py
+    behavior: the bundle carries the check's declared items and its fingerprint ignores their tails
+    verification_step: 3
+    test_selector: tests/ci_rca/evidence/test_fingerprint.py::test_bundle_carries_the_checks_own_detail
+    red_green_expectation: red before (the bundle has no such key), green after
+constraints:
+  - Do not change which records run, their timeout, the solo confirm run, known_red.yaml or any stored record (Decision 244).
+  - Do not put failing ids into affected_nodeids. scripts/ci_rca/fallback.py turns those into the rec's acceptance, and an order-dependent test passes when run alone, so the rec would close unfixed.
+  - No existing assertion is edited or removed; every test change is an addition (Decision 235).
+  - No persona, prompt, workflow or contract file changes.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Measured 2026-12-23 on 5dffd2da: a failing `bin/venv-python -m pytest` writes its FAILED and count lines to stdout and a PytestDeprecationWarning to stderr. rec-6146 assumed CheckResult.actual already held them."
+  - "717 of 2,082 live records are re-run; 190 of those run pytest (about 124 command_exit_zero, 65 command_output_matches, 1 test_selector). A few pipe or discard pytest's output; those keep today's text."
+  - "Readers of CheckResult.actual: validate_graduated_rerun.py and verification_graduation.py:444 (test_selector only) and :472 (only with no message). No reader in src/; the one in tests/ pins the test_selector slot."
+  - "Prototype with every test above: /mnt/project-files/graduated-rerun-names/prototype.patch (outside the repo; steps 1 to 3 prove its claims). The three verification modules measured 100 percent line coverage with it."
+  - "Grouping is by record on purpose (Decision 142): seeds that fail different tests of one order-dependent record share a cause. Accepted residual: a second, unrelated defect in a record that already has an open rec only bumps that rec. It is still finer than today's key, the last log line. No open ci_rca rec carries the old signature (preflight 2026-12-23: only rec-6518, another check), so no chain is orphaned."
+  - "Decision-scout round 1 FLAGS_FOUND: one NOTE on Decision 142, folded as the grouping item above; the approach is unchanged. CITE 142, 244, 290 (290 cl.2: CI logs are public, so assertion messages stay out). Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.4 2/5, the RCA agent gets the failing test's name without reproducing the run."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Blind consult 2026-12-23 settled: both streams, record id as the head, own reader beside the static node-id helpers, five ids. Differs from it on one point: it put the bundle field in a child rec; rec-6146's goal names the bundle, so it is here."
+  - "Left as is: the text of a red that did not run pytest; rec-4884 (a crash inside _run_in_process, same function) and rec-2670 (a cap on TestSelectorCheck.actual) stay open."
+  - "Graduated shards kept, their nodes and commands unchanged: ci-rca-evidence-single-check-no-fanout, graduated-rerun-child-rg-absent, graduated-rerun-known-red-strict, graduated-rerun-node-ids-resolve, graduated-rerun-serial-confirm, graduated-rerun-unlisted-red-fails, syspath-injection-test-under-polluted-path."
+  - "Overlaps 2026-12-23: no open PR edits these files. No new first-party imports. red_overlap: verdict clear, no reds."
+  - "selection_budget 2026-12-23: breadth_waived, 222-844 s of 844 s."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6902de2fbe0e0a3fcf8d2c0bad6e91b292274f9b1a071ea7c47acc5d0b5ecd48"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 8, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158627233697", findings: [{id: "12k:bundled_recommendations", severity: nit, origin: judgement, anchor: "bundled_recommendations", subject: "rec-6146 is the only rec this build closes; rec-5944 and rec-6140 are history that intent cites, so put neither in the Resolves trailer.", disposition: build-note}, {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "The bundle half reaches production through ci-rca.yml passing --validation-result when main-validate's artifact exists; leave that wiring alone, and say so in the report if it has changed on main.", disposition: build-note}, {id: "10:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "A run with junit cause groups keeps the junit branch, so the record's own bundle and signature appear only when junit yields no group; do not change that precedence.", disposition: build-note}, {id: "10:context.rca-prompt", severity: nit, origin: judgement, anchor: "context.rca-prompt", subject: "The RCA prompt's list of bundle fields does not name failed_check_detail; leave the prompt unchanged and name this residual in the build report.", disposition: build-note}, {id: "11:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "Read step 4 as: exit 0 when main is green; if main carries a red, the graduated re-run's red set must equal main's, and the report lists each inherited red.", disposition: build-note}, {id: "12n:scope[4]", severity: nit, origin: mechanical, anchor: "scope[4]", subject: "evidence/__init__.py has 64 SLOC of headroom; add the field inside generate_bundles' existing loop, with no new module or restructuring, and let --pre confirm the size and complexity limits.", disposition: build-note}, {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "Make test_failure_keeps_both_streams assert the order too: the stdout text comes before the stderr text.", disposition: build-note}, {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "The record counts and the no-orphaned-chain statement are planning-time measurements; re-run red_overlap on the build head and re-measure a count before relying on it.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Tests first in the five test files; see each fail for the reason the plan gives.
+  - scripts/verification_checks.py -- both streams in CommandExitZeroCheck's failure output.
+  - _graduated_rerun_nodes.py failure_summary, then _run_in_process and the failure_detail items in both checks.
+  - scripts/ci_rca/evidence/__init__.py -- failed_check_detail on the bundle.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with "Resolves rec-6146" in the form its trailer rule gives; read the rec back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes; bundles written meanwhile keep one extra key.
