@@ -544,3 +544,29 @@ class TestStagingRuleExemption:
             _assert_no_current_version_expiration_rule("\n".join(governed))
         with pytest.raises(AssertionError):
             _assert_staging_rule_exact(block)
+
+
+class TestMergeOpsPassFailedAlarm:
+    """rec-4117: a merge pass reports a failed table in a 500 body, which a scheduled invocation discards.
+
+    It sits in this module because rec-4117's acceptance names this node.
+    """
+
+    def test_alarm_watches_merge_ops_pass_failed(self) -> None:
+        text = (_TERRAFORM_PERSONAL_DIR / "ducklake_maintenance_failure_alarms.tf").read_text(encoding="utf-8")
+        block = find_resource_block(text, "aws_cloudwatch_metric_alarm", "ducklake_maintenance_merge_ops_failed")
+        fields = dict(re.findall(r"^\s*(\w+)\s*=\s*(\S.*?)\s*$", block, re.MULTILINE))
+        expected = {
+            "metric_name": '"MergeOpsPassFailed"',
+            "namespace": '"DuckLakeMaintenance"',
+            "statistic": '"Maximum"',
+            "comparison_operator": '"GreaterThanOrEqualToThreshold"',
+            "threshold": "1",
+            "evaluation_periods": "1",
+            "period": "3600",
+            "treat_missing_data": '"notBreaching"',
+            "alarm_actions": "[aws_sns_topic.alerts.arn]",
+            "ok_actions": "[aws_sns_topic.alerts.arn]",
+        }
+        assert {key: fields.get(key) for key in expected} == expected
+        assert "dimensions" not in block, "the ops series is undimensioned (Decision 236 cl.5)"
