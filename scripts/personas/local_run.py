@@ -70,11 +70,12 @@ def build(out: Path) -> tuple[str, str, Batches, str | None]:
     if host is None:
         raise _Undelivered("bad_sidecar")
     events = json.loads((out / "events.json").read_text(encoding="utf-8"))
-    mapped = map_run(events, sidecar)
+    log = out / "content.jsonl"
+    content = log.read_text(encoding="utf-8") if log.is_file() else None
+    mapped = map_run(events, sidecar, content)
     if not isinstance(mapped, Mapped):
         raise _Undelivered("no_events" if events is None else f"events_{type(mapped).__name__.lower()}")
-    content = out / "content.jsonl"
-    transcripts = map_transcripts(events, sidecar, content.read_text(encoding="utf-8") if content.is_file() else None)
+    transcripts = map_transcripts(events, sidecar, content)
     if not isinstance(transcripts, Transcripts):
         raise _Undelivered(f"transcripts_{type(transcripts).__name__.lower()}")
     loss = next((name for name in LOSSES if transcripts.diagnostics.get(name)), None)

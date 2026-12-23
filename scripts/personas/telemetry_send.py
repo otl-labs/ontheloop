@@ -45,7 +45,7 @@ from scripts.telemetry_capture.ci_pass import project_ref_home
 from scripts.telemetry_capture.runner import _describe, _Sender, _Stop
 from scripts.telemetry_capture.state import CaptureState
 from scripts.telemetry_capture.transport import Budget, CaptureUnavailable, make_client
-from src.turn_capture.litellm_producer import PARSER_VERSION, PRODUCER, PRODUCER_VERSION
+from src.turn_capture.litellm_producer import PARSER_VERSION, PREVIOUS_VERSIONS, PRODUCER, PRODUCER_VERSION
 from src.turn_capture.observations import OBSERVATION_COLUMNS
 from src.turn_capture.sessions import AGENT_COLUMNS, SESSION_COLUMNS
 
@@ -442,7 +442,9 @@ class Sweep:
 def _validate(doc: Any, rid: str, job: str, agent: str | None) -> list[tuple[str, dict[str, Any]]] | None:
     if not isinstance(doc, dict) or set(doc) != DOC_KEYS or not isinstance(doc["batches"], list):
         return None
-    if (doc["producer"], doc["parser_version"], doc["producer_version"]) != (PRODUCER, PARSER_VERSION, PRODUCER_VERSION):
+    version = (doc["parser_version"], doc["producer_version"])
+    admitted = ((PARSER_VERSION, PRODUCER_VERSION), *PREVIOUS_VERSIONS)
+    if doc["producer"] != PRODUCER or type(version[0]) is not int or version not in admitted:
         return None
     order = [name for name, _ in TABLES]
     columns = dict(TABLES)

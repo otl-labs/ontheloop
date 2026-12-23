@@ -14,8 +14,7 @@ from scripts.telemetry_capture.transport import Budget, CaptureUnavailable, enco
 from src.telemetry.request import RequestError, parse_append_request
 from src.turn_capture.litellm_producer import Mapped, Refused
 from tests.fixtures.telemetry_append_fakes import shapes
-
-GOLDEN = Path(__file__).resolve().parents[1] / "fixtures/turn_capture/golden/litellm_transcripts/tool_round_with_repair.json"
+from tests.fixtures.turn_capture_litellm_cases import load_litellm_case
 
 HOST_RUN = {
     "schema_version": 1,
@@ -67,13 +66,13 @@ def writer(monkeypatch: pytest.MonkeyPatch) -> Writer:
 
 
 def _write(out: Path, *, content: bool = True) -> None:
-    case = json.loads(GOLDEN.read_text(encoding="utf-8"))["cases"][0]
+    files = load_litellm_case("tool_round_with_repair.json")[0]
     out.mkdir(parents=True, exist_ok=True)
-    (out / "events.json").write_text(json.dumps(case["events"]), encoding="utf-8")
+    (out / "events.json").write_text(files["events.json"], encoding="utf-8")
     (out / "host_run.json").write_text(json.dumps(HOST_RUN), encoding="utf-8")
     (out / "result.json").write_text("{}\n", encoding="utf-8")
     if content:
-        (out / "content.jsonl").write_text(case["content"], encoding="utf-8")
+        (out / "content.jsonl").write_text(files["content.jsonl"], encoding="utf-8")
 
 
 def _host(monkeypatch: pytest.MonkeyPatch, out: Path, code: int = 0, *, content: bool = True) -> None:
@@ -209,8 +208,8 @@ def test_no_model_call_is_a_loss_only_when_the_log_was_not_simply_absent(
     (out / "content_status.txt").write_text(content_status + "\n", encoding="utf-8")
     real = local_run.map_run
 
-    def no_calls(events: Any, sidecar: bytes) -> Any:
-        mapped = real(events, sidecar)
+    def no_calls(events: Any, sidecar: bytes, content: str | None) -> Any:
+        mapped = real(events, sidecar, content)
         return Mapped([(table, [] if table == "telemetry_observations" else rows) for table, rows in mapped.batches])
 
     monkeypatch.setattr(local_run, "map_run", no_calls)
