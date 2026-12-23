@@ -226,7 +226,19 @@ def class_key(bundle: dict) -> Optional[str]:
         if bundle.get("workflow_to_tier_resolution") == "CI":
             return None
         return str(bundle.get("workflow_name") or "") or None
-    return check.split("::", 1)[0] if check.startswith("tests/") else check
+    return _test_file(check) if check.startswith("tests/") else check
+
+
+def _test_file(check: str) -> str:
+    """The file of a node id. A junit report with no file attribute spells a class as a path segment
+    (tests/test_a/TestB.py::test_c), so trailing capitalised segments are class names, not files."""
+    path, sep, _ = check.partition("::")
+    if not sep or not path.endswith(".py"):
+        return path
+    parts = path[: -len(".py")].split("/")
+    while len(parts) > 1 and parts[-1][:1].isupper():
+        parts.pop()
+    return "/".join(parts) + ".py"
 
 
 def apply_track_rules(fields: dict, context_v2_json: dict, *, portal_regression: bool, mode: str) -> None:
