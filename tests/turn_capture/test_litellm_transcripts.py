@@ -105,7 +105,7 @@ def test_each_turn_emits_thinking_response_and_tool_input_rows(tmp_path):
         ("prompt", "harness", "go", one),
         ("thinking", "agent", "think one", one),
         ("tool_input", "agent", CANON, one),
-        ("tool_result", "tool", "file text", two),
+        ("tool_result", "tool", "file text", f"{calls.session}/call/1/tool/0"),
         ("response", "agent", "done", two),
     ]
     assert dict(done.diagnostics) == {"content_assistant_lines": 1}
@@ -125,7 +125,7 @@ def test_rows_carry_the_hung_on_call_columns_and_are_scrubbed_hashed(tmp_path):
         assert row["source_ordinal"] == call_row["source_ordinal"]
         assert row["event_timestamp"] == call_row["event_timestamp"]
         assert row["model"] == call_row["model"] and row["event_kind"] == "point"
-        assert (row["producer"], row["producer_version"], row["parser_version"]) == ("litellm", "litellm-2", 2)
+        assert (row["producer"], row["producer_version"], row["parser_version"]) == ("litellm", "litellm-3", 3)
         assert row["content_sha256"] == hashlib.sha256(row["content"].encode("utf-8")).hexdigest()
         assert row["content_bytes"] == len(row["content"].encode("utf-8")) and "content_omitted_reason" not in row
     ordinals = [r["source_ordinal"] for r in done.rows]
@@ -317,3 +317,25 @@ def test_refused_and_deferred_match_map_run(tmp_path):
 def test_an_empty_content_line_yields_no_row(tmp_path):
     content = _log(tmp_path, [({"role": "tool", "tool_call_id": "c", "content": ""}, 1)])
     assert _map(_events([_turn(1)]), content).rows == []
+
+
+def test_tool_result_rows_reference_their_tool_call(tmp_path):
+    events, content = _round(tmp_path)
+    done = _map(events, content)
+    calls = lp.call_refs(events, HOST)
+    assert isinstance(calls, lp.CallRefs)
+    (result,) = [r for r in done.rows if r["purpose"] == "tool_result"]
+    assert result["observation_ref"] == f"{calls.session}/call/1/tool/0"
+    assert "tool_result_unmatched" not in done.diagnostics
+    other = content.replace('"tool_call_id": "call_1"', '"tool_call_id": "call_9"')
+    assert other != content
+    done = _map(events, other)
+    (result,) = [r for r in done.rows if r["purpose"] == "tool_result"]
+    assert result["observation_ref"] == calls.turns[2].success["entity_ref"]
+    assert done.diagnostics["tool_result_unmatched"] == 1
+
+
+def test_tool_refs_skip_turns_without_an_integer_number():
+    message = {"tool_calls": [{"id": "a"}]}
+    events = {"turns": [None, {"turn": "1", "message": message}, {"turn": 2, "message": message}]}
+    assert lt._tool_refs(events, "s") == {(3, "a"): "s/call/2/tool/0"}

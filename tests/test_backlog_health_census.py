@@ -155,6 +155,12 @@ class TestReadOpenRecs:
         with pytest.raises(RuntimeError, match="missing required key"):
             census.read_open_recs(rows=rows)
 
+    def test_a_missing_key_error_names_the_row_by_id_only(self) -> None:
+        with pytest.raises(RuntimeError) as raised:
+            census.read_open_recs(rows=[{"id": "rec-1", "title": "a title"}])
+        assert "'rec-1'" in str(raised.value) and "status" in str(raised.value)
+        assert "a title" not in str(raised.value)
+
     def test_passthrough_of_injected_rows(self) -> None:
         rows = [{"id": "rec-1", "status": "open"}]
         assert census.read_open_recs(rows=rows) == rows

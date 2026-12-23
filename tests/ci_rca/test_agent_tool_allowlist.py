@@ -69,3 +69,25 @@ def test_ci_rca_read_verbs_are_registered_agent_facing() -> None:
     for word in ("since_ts", "14 days", "count", "final", "related"):
         assert word in section
     assert re.search(r"\b\d+ read\b", section)
+
+
+def test_ci_rca_bash_blocks_never_read_outside_checkout() -> None:
+    for block in re.findall(r"```bash\n(.*?)```", PROMPT, re.S):
+        for cmd in re.sub(r"\\\n\s*", " ", block).splitlines():
+            if cmd.strip().startswith("#"):
+                continue
+            assert "<bundle_local_path>" not in cmd, cmd
+            assert not any(token.strip("\"'<>=").startswith("/") for token in cmd.split()), cmd
+    for step in ("Step 1", "Step 2"):
+        m = re.search(rf"^### {step}:[^\n]*\n(.*?)(?=^###? |\Z)", PROMPT, re.S | re.M)
+        assert m and "`Read`" in m.group(1), step
+
+
+def test_ci_rca_prompt_states_the_workflow_turn_cap() -> None:
+    section = " ".join(_section("Turn Budget").split())
+    cap = re.search(r"--max-turns (\d+)", _step_run())
+    stated = re.search(r"cut off after (\d+) turns", section)
+    filing = re.search(r"by turn (\d+) at the latest", section)
+    assert cap and stated and filing
+    assert stated.group(1) == cap.group(1)
+    assert int(filing.group(1)) <= int(cap.group(1)) - 8

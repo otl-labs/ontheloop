@@ -169,15 +169,14 @@ def origin(repo: str, token: str | None, head_sha: str, route: str, check_run_id
         and prod.get("display_title") == f"persona-verdict pull_request {head_sha}"
     ):
         raise Refused("the record's producing run is not a verdict run for this head")
-    listed = _get(f"/repos/{repo}/commits/{head_sha}/check-runs?check_name=persona-verdict%2F{route}&per_page=100", token)
+    listed = _get(
+        f"/repos/{repo}/commits/{head_sha}/check-runs?check_name=persona-verdict%2F{route}&filter=all&per_page=100", token
+    )
     rows = listed.get("check_runs") if isinstance(listed, dict) else None
-    ids = [
-        int(r["id"])
-        for r in rows or []
-        if isinstance(r, dict) and isinstance(r.get("id"), int) and (r.get("app") or {}).get("id") == verdict_app
-    ]
-    if not ids or max(ids) != check_run_id:
-        raise Refused("the check run is not the newest persona-verdict check of that name on the head")
+    mine = [r for r in rows or [] if isinstance(r, dict) and (r.get("app") or {}).get("id") == verdict_app]
+    decides = merge_checks.standing(mine)
+    if decides is None or decides.get("id") != check_run_id:
+        raise Refused("the check run is not the newest persona-verdict check that decides that name on the head")
     return rec, text
 
 

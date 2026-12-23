@@ -218,6 +218,7 @@ def gc_ops(
 
     read_path: dict[str, dict[str, Any]] | None = None
     if not dry_run:
+        gcver.bound_read_check_memory(con)
         read_path = gcver.verify_read_path(con, snapshot_id, tables, catalog=catalog)
 
     return {

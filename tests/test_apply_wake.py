@@ -61,6 +61,23 @@ def test_gated_apply_green_message() -> None:
     assert render_message("gated-apply", "success", "", SHA, HEAD) == GATED_GREEN
 
 
+def test_gated_apply_green_message_names_the_plan_reviewer_when_it_sent_the_change() -> None:
+    message = render_message("gated-apply", "success", "", SHA, HEAD, route_reason="reviewer_revise")
+    assert "plan reviewer" in message and "REVISE" in message and "IAM/trust/destroy" not in message
+    assert "converged GREEN for headsha" in message and "commit_sha and plan_sha" in message
+    for reason in ("", "guard"):
+        assert render_message("gated-apply", "success", "", SHA, HEAD, route_reason=reason) == GATED_GREEN
+
+
+def test_main_passes_the_route_reason_from_the_environment() -> None:
+    with (
+        patch.dict(os.environ, _env(ROUTE_REASON="reviewer_revise"), clear=False),
+        patch("subprocess.run", side_effect=[_completed("12\n"), _completed()]) as run,
+    ):
+        assert main(["--job", "gated-apply"]) == 0
+    assert "plan reviewer" in run.call_args_list[1].args[0][-1]
+
+
 def test_gated_apply_red_message() -> None:
     assert render_message("gated-apply", "failure", "", SHA, HEAD) == GATED_RED
 

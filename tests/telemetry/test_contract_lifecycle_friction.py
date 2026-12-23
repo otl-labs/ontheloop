@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.contracts import load_contract
+from scripts.contracts import load_contract, resolve_refs
 
 _CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 _TABLES = ("telemetry_sessions", "telemetry_observations", "telemetry_agents", "telemetry_transcripts")
@@ -34,6 +34,10 @@ def _norm(text: str) -> str:
 
 def _doc(table: str):
     return load_contract(_CONTRACTS_DIR / f"{table}.yaml")
+
+
+def _resolved(table: str):
+    return resolve_refs(_doc(table), _CONTRACTS_DIR)
 
 
 def _raw(table: str) -> dict:
@@ -174,7 +178,7 @@ def test_friction_rollups_read_the_rules_file() -> None:
     assert "rules file" in _norm(observations.fields["time_lost_seconds"].semantics)
     assert _has(observations.fields["time_lost_seconds"].amendment_log, "prose_improvement", False)
 
-    for table in _TABLES:
+    for table in (*_TABLES, "telemetry-model-usage"):
         doc = _doc(table)
         for text in _live_strings(yaml.safe_load((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"))):
             normalised = _norm(text)
@@ -215,7 +219,7 @@ def test_process_event_parentage_declared() -> None:
 
 
 def test_cost_usd_inputs_are_effective_dated() -> None:
-    field = _doc("telemetry_observations").fields["cost_usd"]
+    field = _resolved("telemetry_observations")["cost_usd"]
     assert "event_timestamp" in field.derivation["inputs"] and "provider" in field.derivation["inputs"]
     assert "effective at event_timestamp" in field.derivation["formula"]
     text = _norm(field.semantics)
@@ -244,6 +248,9 @@ def test_no_stale_enforcement_premise() -> None:
         "target-state",
         "no generated artifact",
     )
+    for text in _live_strings(_raw("telemetry-model-usage")):
+        for phrase in banned:
+            assert phrase not in _norm(text), ("telemetry-model-usage", phrase)
     for table in _TABLES:
         raw = yaml.safe_load((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"))
         for text in _live_strings(raw):
@@ -289,6 +296,6 @@ def test_no_stale_enforcement_premise() -> None:
         "smoke_test",
     ]
     assert "closed and write-enforced" in _norm(trigger.semantics)
-    observations = _doc("telemetry_observations")
-    assert "closed set would be declared here and enforced at write" in _norm(observations.fields["provider"].semantics)
-    assert _has(observations.fields["provider"].amendment_log, "prose_improvement", False)
+    observations = _resolved("telemetry_observations")
+    assert "closed set would be declared here and enforced at write" in _norm(observations["provider"].semantics)
+    assert _has(observations["provider"].amendment_log, "prose_improvement", False)

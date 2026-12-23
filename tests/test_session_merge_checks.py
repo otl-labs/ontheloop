@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 import yaml
 
+from scripts.personas import execute, post_verdict, route
 from scripts.session import merge_checks as mc
 
 REQ = ["pr-validate", "terraform-validate"]
@@ -384,3 +389,78 @@ def test_advisory_runs_reads_enabled_disabled_absent_and_bad_rows() -> None:
     assert mc.runs_switched_off("settings: []\n", _advisory(off)) == ["code_reviewer"]
     for base, head in ((_advisory(off), _advisory(on)), (_advisory(off), _advisory(off)), (bad, bad)):
         assert mc.runs_switched_off(base, head) == []
+
+
+_CRITIC = "persona-verdict/plan_critic"
+
+
+def _judged(ident: int, title: str, conclusion: str) -> dict[str, object]:
+    return app_run(_CRITIC, conclusion=conclusion, run_id=ident, started=f"2026-12-0{ident}T10:00:00Z") | {
+        "output": {"title": title}
+    }
+
+
+_REVISE = ("verdict REVISE", "failure")
+_PROCEED = ("verdict PROCEED", "success")
+_NO_RESULT = ("no result", "failure")
+_OVERRIDDEN = ("REVISE overridden by op", "success")
+
+
+@pytest.mark.parametrize(
+    ("history", "kind"),
+    [
+        ((_REVISE, _PROCEED), mc.REFUSE),
+        ((_REVISE, _NO_RESULT, _PROCEED), mc.REFUSE),
+        ((_PROCEED, _REVISE, _PROCEED), mc.REFUSE),
+        ((_NO_RESULT, _PROCEED), mc.CLEAR),
+        ((_REVISE, _OVERRIDDEN), mc.CLEAR),
+        ((_REVISE, _PROCEED, _OVERRIDDEN), mc.CLEAR),
+        ((_OVERRIDDEN, _REVISE), mc.REFUSE),
+    ],
+)
+def test_a_later_proceed_on_the_same_head_does_not_clear_a_revise(history: tuple[tuple[str, str], ...], kind: str) -> None:
+    runs = [_judged(i, title, conclusion) for i, (title, conclusion) in enumerate(history, 1)]
+    result = mc.verdict([_CRITIC], runs, len(runs), pins={_CRITIC: _APP})
+    assert result.kind == kind
+    held = kind == mc.REFUSE and history[-1][1] == "success"
+    assert any("a later run does not clear it" in r for r in result.reasons) == held
+
+
+def test_only_a_pinned_persona_check_holds_an_earlier_verdict() -> None:
+    gate = [
+        dict(_judged(1, *_REVISE), name=mc.GATE_CHECK),
+        dict(_judged(2, "persona gate passed", "success"), name=mc.GATE_CHECK),
+    ]
+    gate[0]["output"] = {"title": "persona gate failed"}
+    assert mc.verdict([mc.GATE_CHECK], gate, 2, pins={mc.GATE_CHECK: _APP}).kind == mc.CLEAR
+    unpinned = [run("pr-validate", "failure", run_id=1) | {"output": {"title": "verdict REVISE"}}]
+    unpinned.append(run("pr-validate", started="2026-12-02T10:00:00Z", run_id=2) | {"output": {"title": "verdict PROCEED"}})
+    assert mc.verdict(["pr-validate"], unpinned, 2).kind == mc.CLEAR
+
+
+def test_post_verdict_titles_hold_or_release_as_the_rule_reads_them() -> None:
+    root = Path(__file__).resolve().parents[1]
+    assert route.VERDICT_TITLE is mc.VERDICT_TITLE
+
+    def judged(verdict: str) -> str:
+        result = {"route": "canary_persona", "exit_code": 0, "stdout": json.dumps({"verdict": verdict})}
+        with patch.object(execute, "schema_for", return_value={"type": "object"}):
+            return post_verdict.judge(root, "canary_persona", result, True)[1]
+
+    approved = {"approver": "op", "approved_at": "2026-12-22T00:00:00Z", "url": "u", "run_id": "1"}
+    released = post_verdict._override_form(approved, "REVISE", ["x"], "record")[0]
+    dispositioned = post_verdict._override_form(approved, "FLAGS_FOUND", ["x"], "record")[0]
+    revise = _judged(1, judged("REVISE"), "failure")
+    assert judged("REVISE").startswith(mc.VERDICT_TITLE) and judged("PROCEED").startswith(mc.VERDICT_TITLE)
+    assert not post_verdict.judge(root, "canary_persona", None, True)[1].startswith(mc.VERDICT_TITLE)
+    for title in (released, dispositioned):
+        later = _judged(2, title, "success")
+        assert mc.standing([revise, later]) is later
+    assert mc.standing([revise, _judged(2, judged("PROCEED"), "success")]) is revise
+    for output in (None, "x", {"title": None}, {"title": 5}):
+        untitled = _judged(2, "", "success") | {"output": output}
+        assert mc.standing([revise, untitled]) is revise
+        bare = revise | {"output": output}
+        later = _judged(2, judged("PROCEED"), "success")
+        assert mc.standing([bare, later]) is later
+    assert mc.standing([]) is None
