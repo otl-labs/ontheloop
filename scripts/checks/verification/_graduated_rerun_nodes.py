@@ -35,6 +35,8 @@ _VALUED_FLAGS = frozenset(
 _TRIVIAL_BASES = frozenset({"object", "TestCase", "unittest.TestCase"})
 _SUMMARY_BANNER_RE = re.compile(r"^=+ short test summary info =+$")
 _COUNT_LINE_RE = re.compile(r"^(?:=+ )?((?:\d+ [a-z ]+(?:, )?)+|no tests ran) in [\d.]+s\b")
+# Under CI pytest prints a multi-line message whole in the summary, so a line counts only when it has a node id's shape.
+_NODE_ID_RE = re.compile(r"^[^\s:\[\]]+\.py(?:::[\w.]+)*(?:\[.*\])?$")
 _MAX_FAILING = 5
 _MAX_ID_CHARS = 300
 
@@ -47,8 +49,8 @@ def _failing_id(line: str) -> str | None:
     head = rest.split(" - ", 1)[0]
     if "[" in head and not head.endswith("]"):
         param, closed, _ = rest.partition("] - ")
-        return param + "]" if closed else rest
-    return head
+        head = param + "]" if closed else rest
+    return head if _NODE_ID_RE.match(head) else None
 
 
 def failure_summary(output: str) -> str:
@@ -58,8 +60,13 @@ def failure_summary(output: str) -> str:
     """
     lines = [line.rstrip() for line in output.splitlines()]
     banners = [i for i, line in enumerate(lines) if _SUMMARY_BANNER_RE.match(line)]
-    ids = {found for line in lines[banners[-1] :] if (found := _failing_id(line))} if banners else set()
-    counts = [match.group(1) for line in lines if (match := _COUNT_LINE_RE.match(line))]
+    counted = [(i, match.group(1)) for i, line in enumerate(lines) if (match := _COUNT_LINE_RE.match(line))]
+    ids: set[str] = set()
+    if banners:
+        # The summary ends at its count line; stderr is appended after it.
+        end = max((i for i, _ in counted if i > banners[-1]), default=len(lines))
+        ids = {found for line in lines[banners[-1] : end] if (found := _failing_id(line))}
+    counts = [text for _, text in counted]
     parts: list[str] = []
     if ids:
         shown = [i if len(i) <= _MAX_ID_CHARS else i[:_MAX_ID_CHARS] + "..." for i in sorted(ids)[:_MAX_FAILING]]

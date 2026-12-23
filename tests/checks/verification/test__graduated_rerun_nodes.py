@@ -176,6 +176,17 @@ class TestFailureSummary:
         outer = [BANNER, "FAILED tests/a.py::test_outer - assert 1", "1 failed, 4 passed in 2.00s"]
         assert nodes.failure_summary("\n".join(inner + outer)) == "failing: tests/a.py::test_outer; 1 failed, 4 passed"
 
+    def test_message_lines_and_trailing_output_are_not_ids(self) -> None:
+        lines = [
+            BANNER,
+            "FAILED tests/a.py::test_raises - RuntimeError: child output:",
+            "ERROR db password is hunter2",
+            "FAILED to reach host.internal",
+            "1 failed in 1.00s",
+            "ERROR tests/c.py::test_logged_on_stderr_later",
+        ]
+        assert nodes.failure_summary("\n".join(lines)) == "failing: tests/a.py::test_raises; 1 failed"
+
     def test_bounded_in_count_and_length(self) -> None:
         lines = [BANNER, *(f"FAILED tests/a.py::test_{i}" for i in range(7)), "7 failed in 1.00s"]
         text = nodes.failure_summary("\n".join(lines))
