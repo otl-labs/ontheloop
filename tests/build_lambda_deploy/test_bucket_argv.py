@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 import scripts.build_lambda_deploy as bd
+from tests.build_lambda_deploy.packages import make_packages
 
 pytestmark = pytest.mark.unit
 
@@ -103,20 +104,22 @@ class TestProfilelessArgv:
         argv = mock_run.call_args[0][0]
         assert "--profile" not in argv
 
-    def test_update_lambda_functions_omits_profile_when_empty(self):
+    def test_update_lambda_functions_omits_profile_when_empty(self, tmp_path):
+        packages, sha = make_packages(tmp_path)
         # Shared return_value covers BOTH the update-function-code call and (only_ducklake=True)
         # the deploy-record s3-cp write call, so it must carry a parseable CodeSha256 stdout.
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"CodeSha256": "sha"}), stderr="")
-            bd.update_lambda_functions("bucket", "", "eu-west-2", only_ducklake=True)
+            mock_run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"CodeSha256": sha}), stderr="")
+            bd.update_lambda_functions("bucket", "", "eu-west-2", packages=packages, only_ducklake=True)
         assert mock_run.call_args_list
         for call in mock_run.call_args_list:
             assert "--profile" not in call[0][0]
 
-    def test_update_lambda_functions_includes_profile_when_set(self):
+    def test_update_lambda_functions_includes_profile_when_set(self, tmp_path):
+        packages, sha = make_packages(tmp_path)
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"CodeSha256": "sha"}), stderr="")
-            bd.update_lambda_functions("bucket", "agent_platform", "eu-west-2", only_ducklake=True)
+            mock_run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"CodeSha256": sha}), stderr="")
+            bd.update_lambda_functions("bucket", "agent_platform", "eu-west-2", packages=packages, only_ducklake=True)
         assert mock_run.call_args_list
         for call in mock_run.call_args_list:
             assert "--profile" in call[0][0]
