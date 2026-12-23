@@ -127,8 +127,8 @@ verification_plan:
     export GH_TOKEN="${GH_TOKEN:-$(gh auth token)}"; test -n "$GH_TOKEN" && AWS_PROFILE=agent_platform bin/venv-python - <<'PY'
     import os, re, sys
     from collections import Counter
+    from datetime import datetime, timezone
     from scripts.convergence_health import budget_ingest as bi
-    from scripts.rec_episode import find_recs
     from src.common.ducklake_reader_client import make_reader
     t0, t1 = os.environ["T0"], os.environ["T1"]
     page = bi._make_github_caller(os.environ["GH_TOKEN"])
@@ -143,13 +143,17 @@ verification_plan:
     scan = bi.collect_budget_episodes(gh_caller=lambda url: {"artifacts": window}, per_page=max(len(window), 1))
     breaches = [e for e in scan["episodes"] if e["outcome"] in bi.INGESTED_OUTCOMES]
     rows = make_reader(profile="agent_platform").current_state("ops_recommendations", row_filter="source = 'budget_breach'")
+    def at(raw):
+        d = datetime.fromisoformat(str(raw))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
     def ending(e):
-        marks, at = (f"Branch: {e['branch']}.", f"Dominant phase: {e['dominant_phase']}."), bi._stamp(e["created_at"], bi._NEWEST)
+        marks, breach = (f"Branch: {e['branch']}.", f"Dominant phase: {e['dominant_phase']}."), at(e["created_at"])
         hits = [r for r in rows if all(m in (r.get("context") or "") for m in marks)]
-        named = [m.group(1) for r in hits if (m := re.search(r"Latest breach: (\S+) ", r["context"]))]
-        if any(bi._stamp(x, bi._OLDEST) >= at for x in [*named, *(r["created_timestamp"] for r in hits)]):
+        named = [m.group(1) for r in hits if (m := re.search(r"Latest breach: ([0-9]\S+) ", r["context"]))]
+        if any(at(x) >= breach for x in [*named, *(r["created_timestamp"] for r in hits)]):
             return "delivered"
-        return "dropped" if bi._last_write(hits) >= at else "unaccounted"
+        closed = [r["last_updated_timestamp"] for r in hits if r["status"] in bi.RESOLVED_REC_STATUSES]
+        return "dropped" if any(at(x) >= breach for x in closed) else "unaccounted"
     ends = [(ending(e), e) for e in breaches]
     n = Counter(end for end, _ in ends)
     other = sum(e["outcome"] == "non_test_breach" for e in scan["episodes"])
@@ -239,13 +243,14 @@ constraints:
 - "Decision 298 cl.3, deferred by name: arrivals can outrun the one page of 100 artifacts, and this plan does not change that. The page design is rec-6003's, open before this plan and owned by Agents in GitHub, and its loss stands until that lands. Bundling it would make two outcomes of one plan. This plan makes the loss no larger: what it changes happens after an artifact is listed."
 - "Do not rename _build_ingest_context, _outcome_label or _build_ingest_rec_fields: tests/ops_portal/test_acceptance_closable.py patches them by name, and rec-6823's build edits that file."
 - "Left as they are, with owners: up to an hour between a breach and the tick; breaches past the newest 100 artifacts (rec-6003, Agents in GitHub); non_test_breach, which files no rec by design (Decision 182 cl.6); one unreadable artifact (rec-6829)."
-- "convergence-health.yml's header comment stays: it says an episode whose rec was resolved is never re-filed, which still holds for the artifacts that rec covered."
+- "convergence-health.yml's header comment is not edited here. Its 'never re-files an episode whose rec has been resolved' narrows to the breaches that rec covered; the module docstring states the full rule, and the build report names the sentence so that the next edit of the workflow qualifies it."
 - No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
 context:
 - "Decision-scout r1 (181bf519) and r2 (b4b70a4b): FLAGS_FOUND, all taken. r1: Decision 298 WARN (item ledger and step 6 added), Decision 131 NOTE (no import across test packages). r2: Decision 298 WARN (cl.3 deferral named, 9.8 h gap, step 6 counts each ending). Decisions triaged: 264 of 264. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Cite: 88, 103, 128, 182, 235, 298. Serves: NS.6 3/5 -- A budget_breach rec closes on a probe. This stops that probe reading clear over a breach the ingest has read, so the closure is proven rather than asserted."
 - "Step 6 was tried on 2026-12-22T00:00Z to 2026-12-23T00:00Z: 333 artifacts, 0 breaches, 0 unreadable, 0 unaccounted, 4 min 37 s."
 - "Reproduced on main 8dc511cc: a rec last written 33 days ago, a one-day-old breach artifact of the same branch and phase, and an old open rec of another branch: action drop, no portal call, probe exit 0."
 - "Approach: blind consult, /mnt/project-files/writer-acceptance/rec-6804/advisor-brief/BRIEF.md and ADVICE.md. Rejected: the probe reads CI artifacts (needs a token at closure, network); the repeat is written on the closed rec (a live breach nobody works); a new breach table (too large). Adapted: the new rec keeps window-wide figures, so that the next tick finds nothing to change."
+- "rec-6804's stored acceptance, read from the warehouse on 2026-12-23, is exactly the first node of VP 1."
 - "Missing or unparseable stamps file, the fail-closed direction of ci_rca_lifecycle.classify_closed_head. Live check: all 86 budget_breach recs have two stamps that parse, so the case is defensive."
 - "Several resolved recs per key is real: 15 of the (branch, phase) keys have two or more, up to 8."
 - "rec-6003 is live today, not theoretical: on 2026-12-23 100 artifacts arrived in about 2 h, and a run gap of 8 h fell on 2026-12-22/23 (9.8 h in the week to 2026-12-03). Its loss leaves the same false clear, so it should follow soon; Agents in GitHub owns it."
@@ -271,3 +276,15 @@ execution_steps:
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:7d3f82768010a16a8941e0b330aae52f7ec05731fc20b6ca201b7b750698aea0'}  # pragma: allowlist secret
 - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:57071d0b83bee567e4b5b61bd200f5cc999645d85713cbc7622e981c84c0a3a6'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159006441253"
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:verification_plan[6]", severity: blocking, origin: judgement, anchor: "verification_plan[6]", subject: "step 6 read private names no scope row creates; it now parses stamps itself and uses only names that are on main", disposition: fixed}
+  - {id: "5d:constraints[9]", severity: nit, origin: judgement, anchor: "constraints[9]", subject: "the workflow header sentence is stated as narrowed, and the build report names it", disposition: applied-wording}
+  - {id: "5d:verification_plan[6]-last-write", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "the dropped ending now counts resolved recs only, as the ledger row says", disposition: fixed}
+  - {id: "5d:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "context records that the stored acceptance is the first node of VP 1", disposition: applied-wording}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "kept empty; the phase text says it closes no criterion", disposition: applied-wording}
