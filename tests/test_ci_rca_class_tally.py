@@ -14,6 +14,7 @@ import yaml
 
 from scripts.ci_rca import class_tally
 from scripts.ci_rca.fingerprint import error_signature_from_junit
+from scripts.ci_rca.taxonomy import load_taxonomy
 from scripts.ops_portal.ci_rca_runtime import _run_ci_rca_cross_check
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, class_key
 from tests.fixtures.portal_project import use_portal_root
@@ -221,6 +222,28 @@ def test_reconcile_exits(capsys: pytest.CaptureFixture[str]) -> None:
         class_tally.main(["--reconcile"])
 
 
+_NAMES_NO_CHECK = (
+    "pytest",
+    "pytest_collection_error",
+    "pytest_vacuous",
+    "import_error",
+    "yaml_parse_error",
+    "terraform_error",
+    "assertion_error",
+    "mass_failure",
+    "Validate fast tier (ruff lint, ruff format, mypy, prompt checks)",
+    "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)",
+)
+_NAMES_A_CHECK = (
+    "arrival_missing",
+    "arrival_unreadable",
+    "convergence_refused",
+    "convergence_read_error",
+    "subagent_starved",
+    "Terraform validate + fmt (both roots via validate.py)",
+)
+
+
 @pytest.mark.parametrize(
     "bundle,expected",
     [
@@ -235,27 +258,18 @@ def test_reconcile_exits(capsys: pytest.CaptureFixture[str]) -> None:
         ({"failed_check": "evidence_insufficient_refusal", "workflow_name": "Apply"}, "Apply"),
         ({"workflow_name": "Apply"}, "Apply"),
         ({}, None),
+        *[({"failed_check": c, "workflow_name": "CI", "workflow_to_tier_resolution": "CI"}, None) for c in _NAMES_NO_CHECK],
+        *[({"failed_check": c, "workflow_name": "CI", "workflow_to_tier_resolution": "CI"}, c) for c in _NAMES_A_CHECK],
     ],
 )
 def test_class_key_is_the_failing_check_alone(bundle: dict, expected: str | None) -> None:
     assert class_key(bundle) == expected
+    taxonomy = load_taxonomy()
+    labels = {*taxonomy["step_name_to_category"], *(e["check_name"] for e in taxonomy["log_pattern_to_category"])}
+    assert not labels - {*_NAMES_NO_CHECK, *_NAMES_A_CHECK}, "class each new taxonomy label as naming a check or not"
 
 
-@pytest.mark.parametrize(
-    "check",
-    [
-        "Validate fast tier (ruff lint, ruff format, mypy, prompt checks)",
-        "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)",
-        "Terraform validate + fmt (both roots via validate.py)",
-        "pytest_collection_error",
-        "pytest_vacuous",
-        "import_error",
-        "yaml_parse_error",
-        "terraform_error",
-        "assertion_error",
-        "mass_failure",
-    ],
-)
+@pytest.mark.parametrize("check", _NAMES_NO_CHECK)
 def test_a_step_name_or_generic_label_names_no_check(check: str) -> None:
     assert class_key({"failed_check": check, "workflow_to_tier_resolution": "CI", "workflow_name": "CI"}) is None
     assert class_key({"failed_check": check, "workflow_name": "Apply"}) == "Apply"
