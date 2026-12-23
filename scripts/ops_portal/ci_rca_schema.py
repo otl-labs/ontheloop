@@ -216,17 +216,24 @@ def derive_ci_rca_priority(context: dict) -> str:
 
 _PORTAL_OWNED_KEYS = ("workflow_tier", "repair_track_confirmed", "regression_of", "class_key")
 
-_UNSPECIFIC_CHECKS = frozenset({"", "unknown", "pytest"})
+# Log-pattern and collapse labels that say how a run failed, not which check did.
+_UNSPECIFIC_CHECKS = frozenset(
+    {"", "unknown", "pytest", "pytest_collection_error", "pytest_vacuous", "import_error", "yaml_parse_error"}
+    | {"terraform_error", "assertion_error", "mass_failure"}
+)
 
 
 def class_key(bundle: dict) -> Optional[str]:
     """The failing check that names a red's failure class (red-main-recovery.yaml preventive.class_key)."""
     check = str(bundle.get("failed_check") or "")
-    if check in _UNSPECIFIC_CHECKS or check.startswith("evidence_insufficient"):
+    if check.startswith("tests/"):
+        return _test_file(check)
+    # A check name is one token. A spaced one is the job step an unattributed red failed in.
+    if check in _UNSPECIFIC_CHECKS or " " in check or check.startswith("evidence_insufficient"):
         if bundle.get("workflow_to_tier_resolution") == "CI":
             return None
         return str(bundle.get("workflow_name") or "") or None
-    return _test_file(check) if check.startswith("tests/") else check
+    return check
 
 
 def _test_file(check: str) -> str:

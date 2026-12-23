@@ -241,6 +241,26 @@ def test_class_key_is_the_failing_check_alone(bundle: dict, expected: str | None
     assert class_key(bundle) == expected
 
 
+@pytest.mark.parametrize(
+    "check",
+    [
+        "Validate fast tier (ruff lint, ruff format, mypy, prompt checks)",
+        "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)",
+        "Terraform validate + fmt (both roots via validate.py)",
+        "pytest_collection_error",
+        "pytest_vacuous",
+        "import_error",
+        "yaml_parse_error",
+        "terraform_error",
+        "assertion_error",
+        "mass_failure",
+    ],
+)
+def test_a_step_name_or_generic_label_names_no_check(check: str) -> None:
+    assert class_key({"failed_check": check, "workflow_to_tier_resolution": "CI", "workflow_name": "CI"}) is None
+    assert class_key({"failed_check": check, "workflow_name": "Apply"}) == "Apply"
+
+
 def test_two_classes_of_one_file_share_a_key_from_a_junit_report(tmp_path: Path) -> None:
     case = '<testcase classname="tests.a.test_b.{}" name="test_d"><failure type="E" message="{}"/></testcase>'
     report = tmp_path / "junit.xml"
