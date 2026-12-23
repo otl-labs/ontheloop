@@ -1,0 +1,350 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dispatch-plan-private-handoff
+intent: >-
+  A manually started Terraform run whose plan needs approval hands the plan file to its approved job through the bucket
+  that already holds the saved plans, and no GitHub artifact or cache carries a plan or state file. What is applied stays
+  byte for byte what the guard judged, and every route, approval and record stays as it is (Decision 277).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-dispatch-plan-private-handoff.yaml
+phase: >-
+  ad_hoc_rec (rec-4230, High, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped.
+closes_criteria: []
+cites: [dec:158, dec:192, dec:235, dec:277, dec:279, dec:283, dec:303]
+amends: [dec:158]
+introduces: []
+scope:
+  - file: .github/workflows/terraform-apply-sandbox.yml
+    action: Modify
+    purpose: >-
+      apply-sandbox's upload step becomes store_fresh_plan, one inline aws s3api put-object with --if-none-match '*' to
+      tfplan/dispatch/sandbox/<run id>-<run attempt>.bin in CONVERGENCE_BUCKET, behind the same gate (a guard-routed
+      workflow_dispatch); it emits key, which the new job output fresh_plan_key carries. gated-apply's download step becomes
+      fetch_fresh_plan, one get-object of that key behind the same gate. The sha256 EMIT and VERIFY steps, their ids and
+      gates, every route and every record write are untouched. Comments follow. Net line growth is zero; the file is two
+      lines under its structural cap.
+  - file: .github/workflows/reconcile.yml
+    action: Modify
+    purpose: >-
+      The same two steps and output for the recovery lane, with keys under tfplan/dispatch/reconcile/. They are inline
+      because the job's checkout is the red commit, not main.
+  - file: scripts/checks/ci_guards/validate_actions_evidence.py
+    action: Modify
+    purpose: >-
+      One more rule: a job that runs Terraform (setup-terraform, the fetch-saved-plan or materialise-tfvars action, or a
+      terraform command that reads or writes a plan or state) saves no cache, and uploads only an artifact that the contract
+      key terraform_job_uploads names, from a folder of its own under runner.temp. It looks through local composite actions to
+      any depth. A local action with no manifest, a named artifact no such job uploads and a tree with no such job all fail.
+  - file: docs/contracts/github-actions-evidence.yaml
+    action: Modify
+    purpose: >-
+      artifact_uploads loses the two plan-file rows, terraform_job_uploads (an empty list) states the rule and is where a
+      later plan names an exception, and the amendment_log gains one row.
+  - file: scripts/checks/ci_guards/validate_dispatch_gated_apply_topology.py
+    action: Modify
+    purpose: >-
+      Invariants iii to v read the new steps by id: the fresh_plan_key output comes from the store step; the store is gated
+      on a routed workflow_dispatch and is a create-only write to this run attempt's own key; the fetch is gated on
+      fresh_plan_pending and reads the emitted key. The other invariants are unchanged.
+  - file: scripts/verify_ci_workflow/_apply.py
+    action: Modify
+    purpose: >-
+      _check_recovery_workflow_topology holds reconcile.yml to the same: store_fresh_plan joins the fallthrough steps, the
+      key output is declared, and the approved job's fetch step is gated and reads that key.
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: Four rows of one line each, one for each new run body, in the file's order.
+  - file: terraform/personal/ducklake_lambdas.tf
+    action: Modify
+    purpose: The local dispatch_plan_data_prefix, beside the other data-prefix locals the lifecycle tests read.
+  - file: terraform/personal/main.tf
+    action: Modify
+    purpose: >-
+      The data-lake lifecycle configuration gains the rule dispatch-plan-expiry on that prefix (current versions 2 days,
+      noncurrent 1, incomplete uploads 1), and the comment above the rules names both hand-off rules.
+  - file: docs/contracts/terraform-personal-cd.yaml
+    action: Modify
+    purpose: The dispatch line of plan_sha says where a routed run's plan waits; one amendment_log row.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      Approved text only: the dated Update on Decision 158 from docs/plans/approved/dispatch-plan-private-handoff.yaml,
+      which lands with this plan and the build never edits.
+  - file: docs/contracts/environment-taxonomy.yaml
+    action: Modify
+    purpose: >-
+      Approved text only: axis_a.sandbox_gated_apply names the new hand-off (Decision 277 delegates this key under the
+      operator's approval), and one amendment_log row.
+  - file: ontheloop/verification_registry/entries/reconcile-fresh-plan-artifact-handoff.yaml
+    action: Delete
+    purpose: >-
+      The graduated guard counts the retired upload and download steps in reconcile.yml, so it cannot hold. Step 1's
+      graduated tests replace it and cover both workflows by running the steps.
+  - file: ontheloop/verification_registry/entries/deprecated/reconcile-fresh-plan-artifact-handoff.yaml
+    action: Create
+    purpose: Its retired copy, unchanged, in the folder the loader skips.
+  - file: tests/ci/test_dispatch_plan_handoff.py
+    action: Create
+    purpose: >-
+      Runs both workflows' own store and fetch step bodies in bash against a stand-in aws that honours --if-none-match: the
+      approved job gets the stored bytes; a stored plan is never replaced; a missing or empty key fails the approved job
+      and leaves no plan file; and the key lies under the prefix the clean-up rule names.
+  - file: tests/checks/ci_guards/test_validate_actions_evidence.py
+    action: Modify
+    purpose: >-
+      New class TestTerraformJobUploads: main's tree passes; each way of sharing and each sign of Terraform is judged; only a
+      named upload from its own folder passes; an upload inside a local action is found; a missing manifest, a dropped rule
+      and an empty tree fail.
+  - file: tests/checks/ci_guards/test_validate_dispatch_gated_apply_topology.py
+    action: Modify
+    purpose: >-
+      Invariants iv and v: a store or fetch step with a loose gate, a shared key, a replacing write or no step at all is
+      red. The two decoy cases go with the name match they tested, since the steps are now found by id.
+  - file: tests/verify_ci_workflow/test_apply_and_terraform.py
+    action: Modify
+    purpose: The recovery fixture carries the new steps and output, and the ungated-download case becomes the ungated-fetch case.
+  - file: tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py
+    action: Modify
+    purpose: >-
+      The one exempt clean-up rule (Decision 303 cl.4) becomes a list of two, each pinned exactly by prefix local, id and
+      days; every other rule keeps the no-expiry, delete-marker and SNAPSHOT_RETAIN_DAYS assertions.
+bundled_recommendations: [rec-4230]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283). Expected trusted plan on the build PR: 0 to import, 0
+    to add, 1 to change, 0 to destroy; aws_s3_bucket_lifecycle_configuration.data_lake gains one rule. No IAM, trust,
+    resource policy or destroy, so the guard passes it and the merge applies it with no approval.
+  - >-
+    The apply role needs no new grant: it already gets and puts any object in the bucket (DataLakeObjectIO,
+    terraform/bootstrap/github_ci_apply_policy.tf:25-32, live policy read 2026-12-22), and holds
+    s3:PutLifecycleConfiguration (:76). A conditional put needs s3:PutObject only.
+  - >-
+    Every other identity a session or a pull request can hold is already denied tfplan/* (agent_session_user.tf:129-138,
+    github_ci_apply_boundary.tf:315-328, platform_dev_policies.tf:167-176, oidc_ci_roles.tf:75-92), with standing tests; the
+    trusted plan role writes tfplan/personal/* only (oidc_trusted_plan_role.tf:65).
+acceptance_criteria:
+  - >-
+    No job that runs Terraform uploads an artifact or saves a cache, itself or through a local action. The check refuses one
+    that would, unless terraform_job_uploads names the artifact; the list is empty.
+  - On both lanes the approved job applies the bytes the guard judged, found by the key the storing job emitted and checked by the unchanged sha256 pair.
+  - A stored plan is never replaced, and a missing or expired one fails the approved job before its apply.
+  - >-
+    One lifecycle rule deletes stored dispatch plans (2 days, then 1 for the noncurrent version). It is the second and last
+    exempt rule: every other rule keeps its assertions.
+  - Routes, approvals, IAM and convergence record writes are unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The hand-off's own steps run end to end on both lanes, and no Terraform job shares a file the contract does not name.
+    command: >-
+      bin/venv-python -m pytest
+      tests/ci/test_dispatch_plan_handoff.py::test_the_approved_job_gets_the_stored_bytes
+      tests/ci/test_dispatch_plan_handoff.py::test_a_stored_plan_is_never_replaced
+      tests/ci/test_dispatch_plan_handoff.py::test_a_missing_plan_fails_the_approved_job
+      tests/ci/test_dispatch_plan_handoff.py::test_the_clean_up_rule_covers_the_stored_plan
+      tests/checks/ci_guards/test_validate_actions_evidence.py::TestTerraformJobUploads -q
+    expected: exit 0, every node passes
+    fix_if: a node fails or is missing; fix the workflow or the check, never the assertion
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: dispatch-plan-private-handoff
+  - step: 2
+    phase: pre-deploy
+    action: Both workflows meet the topology guards, and the two exempt clean-up rules are pinned exactly.
+    command: >-
+      bin/venv-python -m pytest tests/checks/ci_guards/test_validate_dispatch_gated_apply_topology.py
+      tests/verify_ci_workflow/test_apply_and_terraform.py tests/test_reconcile_reachability.py
+      tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py -q
+    expected: exit 0, no failures
+    fix_if: a guard or a lifecycle node fails; fix the workflow or the HCL, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Standing suites the fast tier selects for these files; step 1 graduates the new behaviour.
+  - step: 3
+    phase: pre-deploy
+    action: The old hand-off is gone from both workflows, the evidence contract and the live registry, and its retired record is kept.
+    command: >-
+      ! grep -nE 'actions/(upload|download)-artifact@' .github/workflows/terraform-apply-sandbox.yml
+      .github/workflows/reconcile.yml && ! grep -nE '(sandbox|reconcile)-fresh-plan-' docs/contracts/github-actions-evidence.yaml
+      && test ! -e ontheloop/verification_registry/entries/reconcile-fresh-plan-artifact-handoff.yaml
+      && test -e ontheloop/verification_registry/entries/deprecated/reconcile-fresh-plan-artifact-handoff.yaml
+      && echo OLD_HANDOFF_GONE
+    expected: exit 0 and the line OLD_HANDOFF_GONE
+    expected_literals: ["OLD_HANDOFF_GONE"]
+    fix_if: a line of the old hand-off is printed; remove it
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: A one-time sweep of the retired surface; the evidence check refuses its return.
+  - step: 4
+    phase: pre-deploy
+    action: Provider-free Terraform checks on the two touched files (Decision 119), as the trusted plan's screen runs them.
+    command: >-
+      terraform fmt -check terraform/personal/ducklake_lambdas.tf terraform/personal/main.tf && python3 -I
+      scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
+    expected: exit 0 and PASS
+    fix_if: a format or screen finding; fix the HCL, never the screen
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: CI runs both on every pull request that touches terraform/personal.
+  - step: 5
+    phase: pre-deploy
+    action: The Decision and taxonomy text equals the approved sidecar.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug dispatch-plan-private-handoff --base origin/main
+    expected: every block verifies; only the date placeholders differ
+    fix_if: a block differs; restore the approved words, or get a new approval run (Decision 246)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_merge_step runs the same check on every pull request that carries the sidecar.
+  - step: 6
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: pre-deploy
+    action: The build PR's trusted plan for its head changes only the bucket's lifecycle configuration, and the guard passes it.
+    command: >-
+      N=<build PR number>; H=<build PR head SHA>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100"
+      --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body |
+      @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/dph-plan.txt && grep -qF "0 to import, 0 to add, 1 to change,
+      0 to destroy (0 replaced)." /tmp/dph-plan.txt && grep -qF "| aws_s3_bucket_lifecycle_configuration.data_lake | update |"
+      /tmp/dph-plan.txt && grep -qF "Predicted guard verdict: PASS" /tmp/dph-plan.txt && echo PLAN_ROWS_OK
+    expected: exit 0 and the line PLAN_ROWS_OK
+    fix_if: another row, a replace or destroy, or a BLOCKED verdict; stop and report to the plan's owner
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: The merge's own apply run succeeded, so the clean-up rule is live.
+    command: >-
+      M=<merge sha>; gh api
+      "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq
+      '.workflow_runs[] | "\(.id) \(.status) \(.conclusion)"' | grep -E '^[0-9]+ completed success$'
+    expected: one push run on the merge sha, completed with success
+    fix_if: no successful run; read the failing job and report its error to the plan's owner, never apply by hand
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply starts from the merge commit, so nothing can show it earlier.
+    after_merge_due_days: 3
+test_obligations:
+  - source: .github/workflows/terraform-apply-sandbox.yml
+    behavior: the store step writes once to this attempt's key behind the routed-dispatch gate, and the approved job fetches that key
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_dispatch_gated_apply_topology.py::TestPassPath::test_passes_against_the_real_committed_workflow
+    red_green_expectation: red while the workflow uploads an artifact, green after
+  - source: .github/workflows/reconcile.yml
+    behavior: the recovery lane's store and fetch steps carry the same bytes, once, by the emitted key
+    verification_step: 1
+    test_selector: tests/ci/test_dispatch_plan_handoff.py::test_the_approved_job_gets_the_stored_bytes
+    red_green_expectation: red before (no such steps), green after
+  - source: scripts/checks/ci_guards/validate_actions_evidence.py
+    behavior: a job that runs Terraform and uploads an unnamed artifact or saves a cache is refused, also through a local action
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_actions_evidence.py::TestTerraformJobUploads::test_each_way_of_sharing_is_judged
+    red_green_expectation: red before (no such rule), green after
+  - source: docs/contracts/github-actions-evidence.yaml
+    behavior: the rule cannot be dropped from the contract, and only an artifact it names passes, from a folder of its own
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_actions_evidence.py::TestTerraformJobUploads::test_only_a_named_upload_from_its_own_folder_passes
+    red_green_expectation: red before (no such key), green after
+  - source: scripts/checks/ci_guards/validate_dispatch_gated_apply_topology.py
+    behavior: a loose gate, a shared key or a replacing write on the store step is red
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_dispatch_gated_apply_topology.py::TestPerInvariantNegatives::test_invariant_iv_fails_when_the_store_step_drifts
+    red_green_expectation: red before (the step is unknown), green after
+  - source: scripts/verify_ci_workflow/_apply.py
+    behavior: an ungated fetch step in reconcile.yml's approved job is red
+    verification_step: 2
+    test_selector: tests/verify_ci_workflow/test_apply_and_terraform.py::TestRecoveryWorkflowTopologyFailPath::test_recovery_workflow_topology_rejects_ungated_fetch_step
+    red_green_expectation: red before (the step is unknown), green after
+  - source: config/composite_action_body_baseline.yaml
+    behavior: every run body in the two workflows has a recorded size
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    red_green_expectation: red while a new run body has no row, green with the four rows
+  - source: terraform/personal/ducklake_lambdas.tf
+    behavior: the stored plan's key lies under the prefix the clean-up rule names
+    verification_step: 1
+    test_selector: tests/ci/test_dispatch_plan_handoff.py::test_the_clean_up_rule_covers_the_stored_plan
+    red_green_expectation: red before (no such local), green after
+  - source: terraform/personal/main.tf
+    behavior: the new clean-up rule has exactly its own prefix, 2 days, 1 noncurrent day and 1 abort day, and no other rule may expire current versions
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py::TestDataLakeLifecycleGoverned::test_no_current_version_expiration_rule
+    red_green_expectation: red before (no such rule), green after
+  - source: docs/contracts/environment-taxonomy.yaml
+    behavior: the axis_a text is the approved text
+    verification_step: 5
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug dispatch-plan-private-handoff --base origin/main
+    waiver_reason: Prose under the operator's approval; validate_merge_step compares it with the approved sidecar.
+  - source: docs/contracts/terraform-personal-cd.yaml
+    behavior: one line of prose names where the plan waits
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: Prose only; validate_terraform_personal_cd reads the file's structure, which does not change.
+  - source: ontheloop/verification_registry/entries/deprecated/reconcile-fresh-plan-artifact-handoff.yaml
+    behavior: the retired record is out of the live registry and kept in the folder the loader skips
+    verification_step: 3
+    command: echo OLD_HANDOFF_GONE
+    red_green_expectation: red before (the record is still live), green after
+constraints:
+  - >-
+    One check is loosened, named here under Decision 235 cl.1 and approved with the Decision 158 text: the data-lake guard that
+    lets no lifecycle rule expire current versions exempts a second rule, dispatch-plan-expiry, pinned exactly like the first.
+    No catalog row references the prefix, so Decision 192's rule for lakehouse prefixes stands. Nothing else is loosened.
+  - No IAM, trust, permissions-boundary or bucket-policy change, and no terraform/bootstrap file.
+  - The sha256 EMIT and VERIFY steps, the route signals, the tf-gated-apply Environment and the closed pre-apply failure list stay as they are.
+  - tests/test_reconcile_reachability.py stays untouched; its old step list is a frozen historical extract.
+  - Agents never run terraform apply, and nobody starts either workflow to test this (Decision 283).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "APPROVED: Benjamin, 2026-12-22 23:28 UTC, on a decision card (Private storage): the plan file waits in the private bucket, in a folder of its own, never overwritten, cleaned up automatically within about five days, with a check that refuses a workflow that uploads a plan; this plan merges, and the build merges once its checks pass."
+  - "WHAT BENJAMIN DOES: on this plan pull request, approves the approved-text run (Decision 158's Update and the axis_a text), asked for after the critique's PROCEED; on the build pull request, gives the GitHub code-owner approval (both workflow files are code-owned). No AWS step, no secret."
+  - "Reference implementation, tested, with design notes: /mnt/project-files/dispatch-plan-handoff/. The build starts from it and owns every line."
+  - "UNPROVEN until the next routed manual run: the live put and get. Both jobs already use the same role, bucket and aws s3api calls (the convergence record); the CLI sends If-None-Match for --if-none-match (checked 2026-12-22). A failure ends the run red with nothing applied, and the heal is a new dispatch. Owner: rec-6607."
+  - "CLEAN-UP TIMING: S3 rounds a rule to the next midnight UTC and runs it once a day, so 2 days current and 1 day noncurrent can reach about five. An approval after the plan is gone fails closed at the fetch. There is no delete step: on a versioned bucket it only adds a marker, and the role holds no version delete."
+  - "Not in this plan: the saved plans under tfplan/personal/ have no clean-up rule, and expiring them changes what an old pull request can apply. Owner: rec-6608."
+  - "The rec's smaller second point, test reports as artifacts, needs no change: 500 live pytest-junit and validation-result reports read on 2026-12-23 hold no account id."
+  - "rec-4161 (parity of the two hand-offs): one parametrized test and one clean-up rule now cover both lanes, so its hand-off half ends here; its stale-signature half stays open. rec-5213 waits on this rec."
+  - "ORDER: this plan and PLAN-trusted-plan-screen-tightening (#3294) may merge, and their builds land, in either order: its stricter screen passes this plan's Terraform (tried on the reference). rec-6599 edits only the ducklake-artifacts job of terraform-apply-sandbox.yml, so either may land first; rec-6600 waits for this build."
+  - "rec-6563 (PLAN-trusted-plan-digest-handover, draft #3274) gives the trusted plan job one upload, a digest of names and counts. Its build names that artifact in terraform_job_uploads if this one is on main first; otherwise this build does. Tried on its prototype: refused unnamed, accepted named."
+  - "OVERLAP: the unbuilt plans plan_obligations lists for this scope, open PRs #2897 and #3153 and the draft plans in #2331, #3278, #3283, #3303 and #3304 edit other rows of the baseline and the two contracts, other entries of DECISIONS.md and another class of the lifecycle test file; whichever lands second takes main in."
+  - "GRADUATED CHECKS KEPT, as every node they run stays: actions-evidence-critical-step-arity-guard, actions-evidence-day-bounds-type-guard, actions-evidence-governance, ci-rca-workflow-and-artifact-guards-green, convergence-review-outcome-callsite-pairing, data-lake-lifecycle-per-rule-invariants, deploy-record-history-never-reclaimed, reconcile-starved-filing-job-shape, sandbox-revise-route-topology. Also kept: gc-ops-enablement-baseline-fixture-gate and maintenance-alarm-descriptions-threshold-free, whose nodes are already missing on main (known_red.yaml)."
+  - "TEST BREADTH, declared on measurement: selection_budget (2026-12-22) says breach for this scope: 402 test files, predicted CI test half 384 to 1,471 s, cap 1,110 s. Measured, validate --pre on the reference tree took 457 s for that half on 4 cores (412 files, 10,965 tests, all passing); CI took 324 s for #3276's 220 files. The workflows, their guards and both contracts fail without each other, so no half of a split is green. Non-test half: 165 to 228 s in five recent CI runs, cap 270 s."
+  - "RED MAIN (red_overlap, 2026-12-23 00:19 UTC): blocked by rec-6518 and rec-6543, both over their repair time; neither shares a test with this scope. Deferred: both are faults of the telemetry reader Lambda with their own merged plans, and this plan touches no reader file. The build re-runs it at its start and waits for both to close, never overrides."
+gate_rounds:
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: a6d753ca43fa2d884406d1450269033a1b318998802be80ed11794f55cac43b8, base: 886ecc75ab61ebb17da716e382439970c18f6be8, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 5d5d63310e73a671ba0024434e0b28827f429782f5079ffd8c77e27474d48dad, base: 886ecc75ab61ebb17da716e382439970c18f6be8, selection: complete}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Apply the reference implementation on current main; copy the approved text word for word and fill only the date.
+  - Tests -- show each red limb test_obligations names first, then green.
+  - >-
+    Terraform and workflow in one pull request: the workflow change is live at the merge and the clean-up rule in the merge's
+    own apply run minutes later. The rule also covers a file stored in between.
+  - >-
+    In the build pull request, record each line validate_weakening_candidates prints in this plan's weakening_dispositions
+    (the wording check refuses them before the code exists): refactor, citing the test that replaces it, for each removed or
+    renamed test; planned-change, cite "acceptance_criteria[3]", for the two TestDataLakeLifecycleGoverned assertions. Any
+    other candidate is a plan defect to report.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - >-
+    After the merge, step 8, then the proof pull request (docs/plans/proof/dispatch-plan-private-handoff.yaml), which alone
+    carries Resolves for the bundled rec; tell the coordinator that the hand-off change is live.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Fix forward. A plain revert is refused by the new check and drops the clean-up rule, so it needs its own plan. Until a fix
+  lands, a routed manual run ends red with nothing applied.
