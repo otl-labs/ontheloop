@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_metadata_keys as check
@@ -46,7 +49,14 @@ def test_registry_matches_every_golden_key_set() -> None:
     declared = {(r["producer"], r["observation_type"], r["event_kind"], r["key"]) for r in rows if "until" not in r}
     assert declared == found
     litellm = [r for r in rows if r["producer"] == "litellm"]
-    assert len(litellm) == 2 and all(r["since"] == 1 for r in litellm)
+    tool_keys = ("tool_call_id", "turn", "timing", "round_calls")
+    required = {("model_call", "point", key, 1) for key in ("error", "loss")}
+    required |= {("tool_call", kind, key, 3) for kind in ("open", "close") for key in tool_keys}
+    required.add(("tool_call", "close", "outcome_basis", 3))
+    assert required <= {(r["observation_type"], r["event_kind"], r["key"], r["since"]) for r in litellm}
+    versions = yaml.safe_load((ROOT / "config/session_capture/parser_versions.yaml").read_text(encoding="utf-8"))
+    current = versions["producers"]["litellm"]["current"]
+    assert all(type(r["since"]) is int and 1 <= r["since"] <= current for r in litellm)
 
 
 def test_synthetic_world_is_green() -> None:
@@ -147,3 +157,15 @@ def test_wrapper_reports_row_errors(monkeypatch) -> None:
     failed: list[str] = []
     check.validate_telemetry_metadata_keys(failed, root=ROOT)
     assert len(failed) == 1 and "ghost" in failed[0] and "(K2)" in failed[0]
+
+
+def test_dangling_ref_reports_inputs_unreadable(tmp_path: Path) -> None:
+    shutil.copytree(ROOT / "docs/contracts", tmp_path / "docs/contracts")
+    for rel in (role_rel("parser_versions"), role_rel("field_semantics"), role_rel("roadmap")):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
+    shutil.copytree(ROOT / "tests/fixtures/turn_capture/golden", tmp_path / "tests/fixtures/turn_capture/golden")
+    (tmp_path / "docs/contracts/telemetry-model-usage.yaml").unlink()
+    failed: list[str] = []
+    check.validate_telemetry_metadata_keys(failed, root=tmp_path)
+    assert len(failed) == 1 and "inputs unreadable" in failed[0]
