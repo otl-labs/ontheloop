@@ -1,0 +1,131 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-rca-watchdog-get-retry
+intent: >-
+  One brief GitHub API error no longer turns the CI RCA watchdog red. It repeats a failed read twice before giving up;
+  a lasting outage, a refused request and every write still fail as they do today (rec-6404).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ci-rca-watchdog-get-retry.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6404 (Low, ws-agents-in-github). No tier_item is claimed.
+cites: []
+implementation_declared: false
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: scripts/ci_rca/watchdog.py
+  action: Modify
+  purpose: >-
+    gh_api() makes up to 3 attempts for a GET, waiting 5 then 10 seconds, and still raises GhError after the last one.
+    It stops at once when gh's stderr names an HTTP 4xx status. Every other method keeps exactly one attempt, because a
+    repeated POST or PATCH could post an issue or comment twice. Each repeated attempt prints one stderr line with the
+    path and gh's error, so a glitch stays visible in the job log. New module constants GET_ATTEMPTS, RETRY_SECONDS and
+    _REFUSED, and the standard library's time; one comment says why the rule excludes 4xx instead of listing 5xx.
+  new_imports: []
+- file: tests/test_ci_rca_watchdog.py
+  action: Modify
+  purpose: >-
+    New parametrized node test_gh_api_retries_transient_5xx_on_get_only with a faked subprocess.run and the standard
+    library's time.sleep patched by name, so the four one-attempt cases also pass on the unfixed file. A GET that fails
+    once with "HTTP 502", or once with "unexpected end of JSON input", returns its data on call 2; a GET that answers
+    502 three times raises after call 3, having waited 5 and 10 seconds; a GET answered 404 or 403 and a POST or PATCH
+    that fails raise after call 1. Existing nodes are unchanged.
+bundled_recommendations:
+- rec-6404
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- One failed read that carries no HTTP 4xx status does not end the watchdog; the repeated read's data is used and the failure is printed in the job log.
+- A read that fails three times, any read answered with a 4xx, and any failed write still end the watchdog with exit 1.
+- No write is ever sent twice.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: rec-6404 acceptance - reads are repeated on a brief failure, writes and refused requests are not.
+  command: >-
+    bin/venv-python -m pytest
+    tests/test_ci_rca_watchdog.py::test_gh_api_retries_transient_5xx_on_get_only -q
+  expected: exit 0; red before (once the node exists, 3 of its 7 cases fail on the unfixed gh_api, which raises after one call)
+  expected_literals:
+  - 7 passed
+  fix_if: a case fails; fix gh_api, never the assertion
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: ci-rca-watchdog-get-retry
+- step: 2
+  phase: pre-deploy
+  action: The whole watchdog suite passes with no existing node edited, the import-closure and gh_api shape nodes included.
+  command: bin/venv-python -m pytest tests/test_ci_rca_watchdog.py -q
+  expected: exit 0
+  fix_if: an existing node fails; fix the code, never the pinned assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: The suite already runs in both tiers; step 1 graduates the new behaviour.
+- step: 3
+  phase: pre-deploy
+  action: The changed watchdog reads the live repository end to end and posts nothing.
+  command: bin/venv-python -m scripts.ci_rca.watchdog --dry-run
+  expected: 'exit 0 and a last line that starts "watchdog: reds="'
+  fix_if: a GhError names a lasting GitHub outage (wait and re-run) or a wrong request (fix gh_api)
+  hermetic: false
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, one background task with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: any failure; fix and rerun the full tier from the start
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/ci_rca/watchdog.py
+  behavior: a brief GitHub error on a read is repeated, a lasting one still fails, and no write is sent twice
+  verification_step: 1
+  test_selector: tests/test_ci_rca_watchdog.py::test_gh_api_retries_transient_5xx_on_get_only
+  red_green_expectation: red before (3 of 7 cases, GhError after one call), green after
+constraints:
+- Only the standard library, yaml and scripts.repo_identity may be imported (test_import_closure_is_stdlib_and_yaml_only), so the retry stays inside gh_api.
+- What the watchdog watches, lists and posts is unchanged; the operator decided on 2026-12-22 to keep CI RCA as it is.
+- No rescue agents or workaround loops (Decision 55)
+context:
+- >-
+  Evidence, both read from the job logs 2026-12-23 - run 50573343214 failed on one read with "gh: Server Error (HTTP
+  502)"; run 50842164073 on one read with "unexpected end of JSON input" and no status. Both had a successful rca job,
+  and the next watchdog run read the same window cleanly.
+- >-
+  Why the rule excludes 4xx instead of listing 5xx - gh prints no status when an error answer's body is not valid JSON,
+  as in the second run, so a list of 5xx codes would miss it.
+- >-
+  A lasting outage still reds the run after one read's three attempts (15 seconds of waiting plus the attempts), inside
+  the job's 10-minute limit.
+- >-
+  rec-5999 (CI Reform, no plan yet) will also edit this file, in _watched_reds and sweep, not gh_api; no order is needed.
+- >-
+  Prototype, 2026-12-23 - the new node fails 3 of 7 cases without the change and passes all 7 with it; the suite, ruff,
+  mypy and a live dry run (reds=8 ok=8) pass. watchdog.py 326 and the test
+  file 396 non-blank lines of 500.
+- >-
+  Step 1 graduates to a new shard, ontheloop/verification_registry/entries/ci-rca-watchdog-get-retry.yaml; no existing
+  shard names the watchdog or its suite. red_overlap 2026-12-23 - clear, no reds.
+- >-
+  Sign-off: the operator asked on 2026-12-23 for unclaimed CI failures to be claimed and resolved in this workspace;
+  this fix has no cost, loosened check or gated wording, so nothing further is asked of them.
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Add the test node to tests/test_ci_rca_watchdog.py and run step 1; the two recovery cases and the three-failure case fail.
+- Change gh_api in scripts/ci_rca/watchdog.py as its scope row says.
+- Execute the Verification Plan; loop until it passes.
+- Graduate step 1, set implementation_declared, and put the Resolves trailer for rec-6404 on the implementation commit.
+- 'Report: what was implemented, verification results'
+rollback: Revert the change; one brief GitHub error reds the watchdog again.
