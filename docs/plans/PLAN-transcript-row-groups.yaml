@@ -12,7 +12,7 @@ plan_path: docs/plans/PLAN-transcript-row-groups.yaml
 phase: >-
   T2.36 (telemetry on DuckLake): rec-6603, a defect in the masked transcript reads; closes no criterion.
 closes_criteria: []
-cites: []
+cites: [dec:191, dec:249, dec:272, dec:282, dec:284]
 amends: []
 introduces: []
 scope:
@@ -43,7 +43,7 @@ scope:
     action: Modify
     purpose: >-
       action_merge_ops's loop calls maint.merge_table in place of maint.merge_adjacent_files, inside the same try, so a refused
-      option is that table's merge failure. One line replaced, none added (the file is at 499 of 500 SLOC).
+      option is a failure of that table's own merge step (Decision 191 cl.3's isolation, no new site). One line replaced, none added (the file is at 499 of 500 SLOC).
   - file: docs/contracts/ducklake_maintenance.yaml
     action: Modify
     purpose: >-
@@ -134,14 +134,14 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
   - step: 4
     phase: post-deploy
-    action: The governed deploy shipped the maintenance function with the build, and its smoke gates passed.
+    action: One governed run deployed the maintenance, ops and telemetry functions with the build, and their smoke gates passed.
     command: |
       git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-transcript-row-groups.yaml) && test -n "$build" || exit 1
       ok=
       for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[].id'); do
         jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
         job=$(echo "$jobs" | sed -n 's/^deploy-maintenance //p'); test -n "$job" || continue
-        echo "$jobs" | grep -q '^maintenance-smoke ' || continue
+        for gate in maintenance-smoke smoke telemetry-smoke; do echo "$jobs" | grep -q "^$gate " || continue 2; done
         deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
         echo "run $id deployed $deployed"
         git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
@@ -151,7 +151,7 @@ verification_plan:
     expected: >-
       "run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure.
     fix_if: >-
-      the deploy failed, or maintenance-smoke is red on this build's change: read deploy-paths.yaml's code-deploy recovery and RCA
+      the deploy failed, or a smoke gate is red on this build's change: read deploy-paths.yaml's code-deploy recovery and RCA
       (Decision 55), never break-glass by default
     hermetic: false
     graduation: not-applicable
@@ -228,7 +228,7 @@ test_obligations:
     test_selector: tests/lambdas/ducklake_maintenance/handler/test_merge_ops_discovery.py::test_each_table_merges_under_its_declared_storage_options
     red_green_expectation: red before (no set_option is issued), green after
 constraints:
-  - No agent runs a merge or any maintenance action (Decision 81 cl.6); the scheduled passes apply and prove the change.
+  - No agent runs a merge or any maintenance action (Decision 284 cl.4); the scheduled passes apply and prove the change.
   - No change to the content reader, its memory or its deploy; that function ships only on the operator's approval (Decision 272).
   - The merge schedule, the backlog gate, the function's memory and all Terraform stay as they are.
   - This repository is public; no transcript text in tests, logs, evidence or comments.
@@ -242,13 +242,17 @@ context:
   - "UNPROVEN, read by step 5: the maintenance login may set a catalog option in production. It owns the catalog and the merge already writes the same metadata schema. The option is set on every pass, so a rebuilt catalog gets it too; setting it adds no snapshot (measured)."
   - "UNPROVEN: a day file above DuckLake's 512 MB target stops merging and keeps the layout it has. The busiest measured stand-in is 417 MB; a day merged under the option is safe at any size."
   - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes; the option sets the Parquet layout only."
-  - "Decision 79: every src module here is already in ducklake_maintenance's manifest (scope is in the smoke sibling's too); no new module. Deploy: the governed DuckLake channel (Decision 249). field_semantics.yaml is bundled by the content reader but is outside its protective set (code_drift.py TELEMETRY_CONTENT_SOURCE_PATHSPECS), so this merge asks for no content deploy."
+  - "Decision 79: every src module here is already in ducklake_maintenance's manifest (scope is in the smoke sibling's too); no new module. Deploy: the governed DuckLake channel (Decision 249); step 4 covers the six functions that bundle field_semantics.yaml and deploy there. Only merge_ops reads the new key, so for the other five it is inert."
+  - "Decision 79 deferral, content reader: it bundles field_semantics.yaml too, outside its protective set (code_drift.py TELEMETRY_CONTENT_SOURCE_PATHSPECS), so this merge asks for no content deploy (Decision 272 cl.1). It never reads the key and takes the file with its next approved deploy, which rec-6463 and rec-6557 need anyway; rec-5333 (open) owns the general rule. No deploy is dispatched for this plan."
+  - "maintenance-smoke does not exercise set_option (the smoke function calls merge_adjacent_files directly); step 5 is its first live proof."
+  - "Decision-scout r1: FLAGS_FOUND, no BLOCK; CITE 191, 249, 272, 282, 284. Decisions triaged: 261 of 261. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.6 3/5. WARN Decision 79 (deploy steps for every function that bundles the file): folded into step 4 and the deferral above."
   - "Near cap: handler.py 499 of 500 SLOC (one line replaced); ducklake_maintenance.yaml 50,392 of 50,463 bytes, prototype 50,352. PLAN-maintenance-failure-alarms (rec-3908, PR 3283, unbuilt) also edits that contract, compacting a different row; whichever lands second re-applies its head row."
   - "Kept graduated shards (additive edits to the files they name): ducklake-adapter-block-readers, ducklake-merge-ops-smoke-harness-and-outcome-metrics, ducklake-partition-normalizer-and-verbs, ducklake-scope-smoke-harness-registry, maintenance-scope-predicates-discriminate, merge-ops-discovery-and-loud-isolation, rewrite-current-deletes-declared, ducklake-rewrite-explicit-threshold, maintenance-helpers-raise-on-introspection-error."
   - "Coverage home tests/test_schema_to_field_semantics.py kept: its generate() tests reach the new line, and it sits at its SLOC budget."
   - "rec-6276's build (cross-day search) waits for step 5: it reads the same day files."
   - "red_overlap 2026-12-23 00:15Z: clear, no reds."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fddaf7e85776329af8c115275a3a9b8a14ee36e13f130f5b7511a89e2facab6c"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
