@@ -1,0 +1,245 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: closure-record-kinds
+intent: >-
+  update_rec's close gate accepts two more records that rec-6403 needs before it can refuse a close that carries none: the
+  synthetic_probe basis (the dedup probe closing its own test rec, recomputed from the stored row) and an attested operator
+  approval, recorded as exactly that. The monitors' basis, monitor_cleared, lands with the monitors in rec-6403's build.
+  A supplied record is checked on every write into a bound status, not only on the first close, and the CLI's approval
+  route starts to pass one. A new Decision amends Decisions 201 and 308. An absent record still passes (rec-6736).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-closure-record-kinds.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6736 (Medium, ws-release-prep), split of rec-6403, lands first. No
+  tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:201, dec:308, dec:186, dec:189, dec:210, dec:181, dec:103, dec:163, dec:208, dec:246, dec:275]
+amends: [dec:201, dec:308]
+introduces: [closure-record-kinds-decision]
+scope:
+  - file: scripts/ops_portal/closure_basis.py
+    action: Create
+    purpose: >-
+      The record kinds beside the holds verdict: a leaf that raises nothing and uses no git, network or subprocess
+      (Decision 210 cl.1), so rec-6733 can move it into the writer. STALE_NO_RECURRENCE (moved from closure_gate.py),
+      SYNTHETIC_PROBE = "synthetic_probe"; CLOSURE_BASES = frozenset of the two;
+      basis_record_for(rec_id, basis=STALE_NO_RECURRENCE) (moved); OPERATOR_APPROVAL = "operator_approval";
+      attested_record_for(rec_id, approval_ref, closure_verdict) -> {rec_id, attested, approval_ref, closure_verdict};
+      MAX_REF = 200 and valid_approval_ref(ref) (moved from closure_verdict.py). attested_refusal(record) ->
+      Optional[str] refuses keys other than exactly those four, an unknown attested value, a reference that is not a
+      whitespace-free token of 1 to MAX_REF characters, and a closure_verdict that is not a non-empty string.
+      basis_refusal(basis, existing, stored_ctx, *, now=None) -> Optional[str] decides from the stored row.
+      stale_no_recurrence keeps today's rule and refusal text (source ci_rca, is_inactive). synthetic_probe needs source
+      ci_rca and
+      stored_ctx["fingerprint"] == SYNTHETIC_PROBE_FINGERPRINT (the sha256 of b"dedup-probe-synthetic-marker", the value
+      dedup-probe.yml stamps; rec-6403's build makes the workflow import it). Any other basis, monitor_cleared included, is unknown.
+    new_imports: [scripts.ops_portal.inactivity_predicate]
+  - file: scripts/ops_portal/closure_gate.py
+    action: Modify
+    purpose: >-
+      assert_acceptance_verdict returns when record is None or new_status is not in bound_statuses(); otherwise the record
+      must hold (holds_record_for and the closing sha) whatever the existing status, so a re-close is checked too.
+      assert_closure_basis keeps its name and signature. A record that is not a dict, or has neither a "basis" nor an
+      "attested" key, goes to assert_acceptance_verdict; any other record is refused, in this order, on a non-close, when
+      it names another rec, beside a closing sha, by attested_refusal(record) when "attested" is present, when its keys are
+      not exactly {rec_id, basis}, then by basis_refusal(record["basis"], existing, stored context, now=now), on every
+      hop. A record carrying both keys is refused by attested_refusal's exact-key rule. The basis names move to
+      closure_basis.py and stay importable here (noqa F401: inactivity_sweep.py and test_closure_gate.py import them
+      from here). The module docstring and both predicates' docstrings state the new rule and that an absent record passes
+      until rec-6403. 408 of 500 effective lines at planning; the scratch build shrinks it.
+    new_imports: [scripts.ops_portal.closure_basis]
+  - file: scripts/ops_portal/closure_verdict.py
+    action: Modify
+    purpose: >-
+      cli_close_basis's last return (the --closure-approval-ref route) also carries update_kwargs {"acceptance_verdict":
+      attested_record_for(rec_id, approval_ref, closure_verdict)}, which cli.py already forwards to update_rec. _valid_ref
+      and _MAX_REF go; closure_basis.py's public names replace them and the error text is unchanged. The module docstring
+      says both CLI routes now pass a record; the absent-verdict refusal for other callers stays rec-6403's.
+    new_imports: [scripts.ops_portal.closure_basis]
+  - file: docs/contracts/git-ops.yaml
+    action: Modify
+    purpose: >-
+      trailer_acceptance_gate only: residual (i) says a close supplying no record fails open except where its caller
+      supplies a closure basis or an attested approval (scripts/ops_portal/closure_basis.py; the new Decision), and the
+      refusal semantics say a supplied record is checked on every write into a bound status. A terse amendment_log row.
+      Byte budget 54,542 with 54,516 used at planning (config/structural_size_budgets.yaml byte_budgets), so the edit and
+      its row together may add 26 bytes: shorten the words this edit replaces, then the "TWO DECLARED RESIDUALS" sentence,
+      by citing the new Decision (Decision 275 cl.3); measure raw bytes, never raise. approved_text_binding is not touched.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      The new numbered direction Decision at the top of the corpus (block decision-new) and the matching Amended-by lines on
+      Decisions 308 and 201, verbatim from the approved sidecar, {{N}} filled with MAX(decision number across DECISIONS.md
+      and DECISIONS_ARCHIVE.md) + 1 after bringing in origin/main and {{DATE}} with the build date. Gated.
+  - file: docs/plans/approved/closure-record-kinds.yaml
+    action: Create
+    purpose: Approved-text sidecar for the three gated DECISIONS.md blocks (Decision 246).
+  - file: tests/ops_portal/test_closure_basis.py
+    action: Create
+    purpose: >-
+      Mirror home of closure_basis.py, over a stored-row dict and the real source registry. rec-6736's acceptance node
+      test_each_record_kind_closes_through_update_rec: the real update_rec with only the reader fetch, the writer and the
+      cache refresh patched; for stale_no_recurrence, synthetic_probe and an attested approval, a matching row lands
+      exactly one write and a row that does not match (a recent recurrence, another fingerprint, a reference with a space)
+      raises AcceptanceVerdictRefused and writes nothing. Also test_synthetic_probe_refused_for_other_source_or_fingerprint,
+      test_unknown_basis_refused (monitor_cleared among the unknown names until rec-6403's build),
+      test_attested_refusal (parametrised: missing key, extra key, a basis key beside it, unknown attested value,
+      whitespace, over-long and empty reference, empty verdict; one accepted record), and
+      test_fingerprint_matches_the_dedup_probe_workflow (the workflow's marker literal hashes to the constant).
+  - file: tests/ops_data_portal/test_closure_gate.py
+    action: Modify
+    purpose: >-
+      Three nodes pinned the first-close-only rule this plan ends, and are inverted with it: in TestAcceptanceVerdict,
+      test_status_preserving_write_with_invalid_record_is_a_noop becomes test_invalid_record_refused_on_reclose and
+      test_second_hop_into_bound_status_with_invalid_record_is_a_noop becomes test_invalid_record_refused_on_second_hop;
+      test_basis_reclose_is_noop becomes test_basis_rechecked_on_reclose. New: test_attested_record_accepted_on_close,
+      test_attested_record_for_other_rec_refused, test_attested_record_with_closing_sha_refused,
+      test_attested_record_on_non_close_refused, test_synthetic_probe_ignores_write_supplied_context (the stored
+      fingerprint is another's, the write supplies the probe's: refused). test_absent_record_returns_none and
+      test_verdict_record_path_unchanged keep passing unedited. 456 of 500 effective lines at planning.
+  - file: tests/ops_data_portal/test_closure_verdict.py
+    action: Modify
+    purpose: >-
+      test_semantic_verdict_needs_approval_ref expects the attested record in update_kwargs; new
+      test_every_accepted_cli_close_carries_a_record (each allowed verdict, each bound status it accepts, both routes:
+      update_kwargs always holds acceptance_verdict) and test_cli_approval_close_lands_through_update_rec (the CLI with the
+      real update_rec, reader and writer patched: one write).
+  - file: tests/ops_data_portal/test_cli_status_lines.py
+    action: Modify
+    purpose: >-
+      test_update_rec_done's expected line names acceptance_verdict among the written inputs, as the --verdict-run route's
+      line already does.
+bundled_recommendations: [rec-6736]
+followon_recs: [rec-6403, rec-6732, rec-6733]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "synthetic_probe closes only a ci_rca rec whose stored fingerprint is the dedup probe's; a write cannot supply its own proof, and any basis other than it and stale_no_recurrence is refused."
+  - "An attested approval is accepted only with exactly its four keys, its own rec id, a well-shaped reference and no closing sha; every close the CLI accepts carries a record."
+  - "A supplied record is refused when it does not hold, on a first close, a re-close and a move between bound statuses alike; an absent record passes as before."
+  - "The new Decision and the Amended-by lines on Decisions 201 and 308 carry the sidecar's blocks verbatim, approved through its GitHub approval run (Decision 246)."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6736's acceptance, every new record kind through the real update_rec.
+    command: bin/venv-python -m pytest tests/ops_portal/test_closure_basis.py::test_each_record_kind_closes_through_update_rec -q
+    expected: exit 0; red before (the module and the node are absent on main)
+    fix_if: the node fails; fix closure_basis.py or closure_gate.py, never the expectation
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closure-record-kinds
+  - step: 2
+    phase: pre-deploy
+    action: The refusals of each kind, the every-hop rule and the CLI's records.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_portal/test_closure_basis.py::test_synthetic_probe_refused_for_other_source_or_fingerprint"
+      "tests/ops_portal/test_closure_basis.py::test_unknown_basis_refused"
+      "tests/ops_portal/test_closure_basis.py::test_attested_refusal"
+      "tests/ops_portal/test_closure_basis.py::test_fingerprint_matches_the_dedup_probe_workflow"
+      "tests/ops_data_portal/test_closure_gate.py::TestAcceptanceVerdict::test_invalid_record_refused_on_reclose"
+      "tests/ops_data_portal/test_closure_gate.py::TestAcceptanceVerdict::test_invalid_record_refused_on_second_hop"
+      "tests/ops_data_portal/test_closure_gate.py::test_basis_rechecked_on_reclose"
+      "tests/ops_data_portal/test_closure_gate.py::test_attested_record_accepted_on_close"
+      "tests/ops_data_portal/test_closure_gate.py::test_attested_record_with_closing_sha_refused"
+      "tests/ops_data_portal/test_closure_gate.py::test_synthetic_probe_ignores_write_supplied_context"
+      "tests/ops_data_portal/test_closure_verdict.py::test_every_accepted_cli_close_carries_a_record"
+      "tests/ops_data_portal/test_closure_verdict.py::test_cli_approval_close_lands_through_update_rec" -q
+    expected: exit 0; red before (the nodes are absent on main)
+    fix_if: a node fails; fix the code, never the expected text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closure-record-refusals
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Every existing suite that closes a rec, and the closer census, still pass. hermetic: false under rule (v): the step
+      needs the whole files, because it guards every existing node in them.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal tests/ops_portal tests/ci_rca/test_close_recs_from_trailer.py
+      tests/test_ci_rca_inactivity_sweep.py tests/test_ci_rca_lifecycle.py tests/test_rec_trailer_acceptance.py
+      tests/test_session_merge_step_closure.py tests/test_machine_closer_census.py -q -n 4
+    expected: exit 0
+    fix_if: an existing node other than the three this plan inverts fails; fix the code
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs these suites; the graduated shards already guard the new nodes
+  - step: 4
+    phase: pre-deploy
+    action: The contract names the new kinds inside its byte budget.
+    command: >-
+      grep -q "closure_basis.py" docs/contracts/git-ops.yaml && test "$(wc -c < docs/contracts/git-ops.yaml)" -le 54542
+    expected: exit 0; red before (git-ops.yaml does not name closure_basis.py)
+    fix_if: the grep fails (wording missing) or the file is over budget (shorten by citation)
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the size budget has its own check and the wording changes again with rec-6403's build
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/closure_basis.py
+    behavior: each new record kind closes a matching rec through the real update_rec and refuses one that does not match
+    verification_step: 1
+    test_selector: tests/ops_portal/test_closure_basis.py::test_each_record_kind_closes_through_update_rec
+    red_green_expectation: red before (module and node absent), green after
+  - source: scripts/ops_portal/closure_gate.py
+    behavior: a supplied record that does not hold is refused on a move between bound statuses
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_closure_gate.py::TestAcceptanceVerdict::test_invalid_record_refused_on_second_hop
+    red_green_expectation: red before (that write passes unchecked on main), green after
+  - source: scripts/ops_portal/closure_verdict.py
+    behavior: every close the CLI accepts carries a record, the approval route an attested one
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_closure_verdict.py::test_every_accepted_cli_close_carries_a_record
+    red_green_expectation: red before (the approval route passes none), green after
+  - source: docs/contracts/git-ops.yaml
+    behavior: the acceptance gate's text names the record kinds' home
+    verification_step: 4
+    command: >-
+      grep -q "closure_basis.py" docs/contracts/git-ops.yaml && test "$(wc -c < docs/contracts/git-ops.yaml)" -le 54542
+    red_green_expectation: red before, green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    This changes which record a single update_rec write may carry. No scope file takes items from a source: no monitor,
+    sweep or workflow is edited, and which recs they select or how their runs end is unchanged.
+constraints:
+  - "An absent record still passes: the refusal is rec-6403's, in the change that gives every closer its record. No closer other than the CLI changes here."
+  - "Decision 201 cl.1's vocabulary and its intersection with vp-red-before.yaml are unchanged; a basis or an attested approval is never an ACCEPTANCE_VERDICTS member."
+  - "Decision 186 is untouched: assert_closure_obligation runs first as today, with its own first-hop rule."
+  - "update_rec's signature and scripts/ops_data_portal.py are unchanged (495 of 500 effective lines; rec-6381 adds two)."
+  - "Nothing here verifies an approval reference (rec-6347) or decides whether a chat OK is enough (rec-6402)."
+context:
+  - "Split: rec-6403 is planned next (PLAN-every-close-carries-a-record) and depends on rec-6736. One build of both overruns the fast tier's test-half cap (selection_budget 2026-12-23: 1210.3 s against 1110 s, breach). This plan alone reads breadth_waived, the declared breadth (255-980 s). monitor_cleared goes to rec-6403's build because the registry-probe matcher it needs sits in acceptance_lint.py, whose import chain would add two manifest globs or a leaf extraction here and breach the cap."
+  - "Build order: rec-6381 and rec-5956 first (both planners know); this build shares no code file with either."
+  - "Blind consult 2026-12-23: /mnt/project-files/ci-red-closure/rec-6403/ADVICE.md (Q3 an honestly named attested kind, Q8 a new numbered Decision). A scratch build is beside it (PROTOTYPE.diff, closure_basis.prototype.py): a reference, not a source to copy unread; it also carries rec-6403's refusal and monitor_cleared, which this plan leaves out."
+  - "The three inverted nodes are planned-change weakening candidates citing this plan's acceptance_criteria[3]: each asserts a refusal where it asserted a no-op, so the check is stronger."
+  - "Graduated shards naming tests/ops_data_portal/test_closure_gate.py are kept: their node ids survive, and trailer-acceptance-verdict-refuses-non-holds runs the whole TestAcceptanceVerdict class: ci-rca-confirmed-repair-track, cli-close-basis-rules (it names test_closure_verdict.py), closure-basis-gate-and-census, closure-stamp-containment, closure-stamp-contract-parity, trailer-acceptance-verdict-refuses-non-holds, trailer-gate-merge-leg-predicate. status-line-cli-emitters names test_cli_status_lines.py and is kept too."
+  - "red_overlap 2026-12-23: clear, reds []."
+pre_implementation_checklist:
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Bring in origin/main, re-run scripts.ci_rca.red_overlap, and confirm the sidecar's approval run is recorded."
+  - "Tests first, per scope[6] to scope[9]; then closure_basis.py, closure_gate.py and closure_verdict.py; run VP 1-3."
+  - "git-ops.yaml per scope[3]; run VP 4. DECISIONS.md blocks verbatim from the sidecar, {{N}} and {{DATE}} filled; regenerate the decisions index."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and code review on the final head, then scripts.session.merge_pr with Resolves: rec-6736 in the squash body."
+  - "Report: what was implemented and the verification results; tell the coordinator, because rec-6403's build waits on it."
+rollback: >-
+  Revert the build PR before rec-6403's build merges (after it, revert that one first): the gate accepts one basis, checks
+  only a first close, and the CLI's approval route passes no record. Revert the Decision only through a new entry.
