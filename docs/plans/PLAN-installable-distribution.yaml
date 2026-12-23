@@ -1,0 +1,221 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: installable-distribution
+intent: >-
+  The ontheloop package builds into a wheel and an sdist, installs into a clean environment and answers `otl --version`
+  from outside this repository, and a test fails if either archive holds a file that is not tracked, not allowed to ship or
+  missing. Today it is a name reservation that nobody has shown to install, and later changes are about to move code into
+  it (rec-6812, first of eight children of rec-5593; T4.40 c36).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-installable-distribution.yaml
+phase: T4.40 (c36, first child of rec-5593; closes no criterion, c36 flips when rec-5593's last child closes)
+cites:
+- dec:247
+- dec:289
+- dec:292
+- dec:294
+amends: []
+introduces: []
+scope:
+- file: packages/ontheloop-py/pyproject.toml
+  action: Modify
+  purpose: >-
+    Add `dependencies = []`, the extras aws = ["boto3>=1.45.5"] (the floor requirements.in has) and github = [] with a comment
+    that the code host is reached over plain HTTPS, the script otl = "ontheloop.cli:main", and [dependency-groups]
+    dev = ["build", "pytest"]. name, version 0.0.0, licence, description and the Repository URL stay as they are.
+- file: packages/ontheloop-py/src/ontheloop/cli.py
+  action: Create
+  purpose: >-
+    main(argv=None) -> int with argparse, prog otl. --version prints "otl <version>", read through importlib.metadata; no
+    argument prints the help and returns 0. Standard library only.
+- file: packages/ontheloop-py/src/ontheloop/__main__.py
+  action: Create
+  purpose: python -m ontheloop runs cli.main.
+- file: packages/ontheloop-py/src/ontheloop/py.typed
+  action: Create
+  purpose: The empty PEP 561 marker. setuptools 69 and later put it in the wheel without a package-data entry.
+- file: scripts/release/__init__.py
+  action: Create
+  purpose: >-
+    Package for this repository's own release-build steps; a one-line docstring that says nothing in it ships. Keep the file
+    that exists if rec-6738's build landed first.
+- file: scripts/release/distribution.py
+  action: Create
+  purpose: >-
+    build(dest, root=None) -> (wheel, sdist) copies the files git knows under packages/ontheloop-py/ into a scratch folder and
+    runs `python -m build --no-isolation` there, so a build writes nothing into the tree, takes no ignored file and needs no
+    network; a refusal raises BuildFailedError with the end of the output. content_problems(wheel, sdist, root=None,
+    table=None) -> list[str] compares both archives with the tracked files both ways, byte for byte, and names every packaged
+    file whose release-classification row does not ship, and every data file with no exact release_schema_defaults row.
+  new_imports:
+  - scripts.checks
+  - scripts.checks.contracts
+- file: tests/release/__init__.py
+  action: Create
+  purpose: Empty package file. Keep the file that exists if rec-6738's build landed first.
+- file: tests/release/test_distribution.py
+  action: Create
+  purpose: The acceptance node and seven more, listed in test_obligations.
+bundled_recommendations:
+- rec-6812
+closes_criteria: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- The wheel installs into an empty virtual environment with no network, and `python -I -m ontheloop --version`, `otl --version` and `otl` answer from a folder outside the repository, with the import resolved inside that environment (VP 1).
+- Both archives hold exactly the tracked package, and a stray, missing or changed file is named (VP 2).
+- A contract or config file copied into the package folder is refused unless it has its own release_schema_defaults row (VP 2).
+- Installing the core pulls no vendor SDK, the extras aws and github are declared, and the boto3 version this repository runs satisfies the aws extra (VP 2).
+- Nothing about publishing changes, and the package keeps its name, version 0.0.0 and licence (VP 3).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: rec-6812's acceptance node passes.
+  command: bin/venv-python -m pytest tests/release/test_distribution.py::test_installed_wheel_answers_version_outside_the_tree -q
+  expected: exit 0, one passed
+  fix_if: "the build refuses because build or setuptools is absent from the interpreter: install requirements-dev.txt; never skip the node"
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the node runs in the full tier on every commit to main and in the fast tier when the module or the package manifest changes
+- step: 2
+  phase: pre-deploy
+  action: >-
+    The whole module passes with every line of distribution.py covered. Then, in a worktree of HEAD, the manifest and each rule
+    is broken in turn and its node goes red; the unbroken tree is the control.
+  command: |-
+    set -e; bin/venv-python -m pytest tests/release/test_distribution.py -q --cov=scripts/release --cov-report=term-missing --cov-fail-under=100
+    R=$(pwd); W=$(mktemp -d); git worktree add --detach "$W" HEAD --quiet; P=packages/ontheloop-py/pyproject.toml; D=scripts/release/distribution.py; set +e
+    while IFS='|' read -r label file edit node; do
+      sed -i "$edit" "$W/$file"; git -C "$W" diff --quiet && echo "unchanged $label"
+      (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q "tests/release/test_distribution.py::$node" > /dev/null 2>&1; echo "$label rc=$?")
+      git -C "$W" checkout --quiet HEAD -- "$file"
+    done <<EDITS
+    control|$P|s/a/a/|test_installed_wheel_answers_version_outside_the_tree
+    no-command|$P|/^otl = /d|test_installed_wheel_answers_version_outside_the_tree
+    core-sdk|$P|s/^dependencies = .*/dependencies = ["boto3"]/|test_core_needs_no_vendor_sdk_and_the_extras_match_this_repository
+    extra|$D|s/^    extra = .*/    extra = []/|test_a_wheel_that_differs_from_the_tree_is_named
+    absent|$D|s/^    absent = .*/    absent = []/|test_a_wheel_that_differs_from_the_tree_is_named
+    changed|$D|s/if held\[name\] != tracked\[name\]/if False/|test_a_wheel_that_differs_from_the_tree_is_named
+    row|$D|s/^    if row is None or .*/    if row is None:/|test_a_data_file_ships_only_with_its_own_row
+    data-row|$D|s/^    if not is_code and .*/    if False:/|test_a_data_file_ships_only_with_its_own_row
+    EDITS
+    git worktree remove --force "$W"
+  expected: >-
+    The module passes with no skip, and pytest-cov prints 100% for scripts/release/distribution.py (exit 1 below 100). "unchanged control" and "control rc=0" print, then seven lines with rc=1 and no
+    other "unchanged" line. The worktree is removed. Commit the scope files first, because the probe reads HEAD.
+  fix_if: an "unchanged" line for another label or an rc other than 0 or 1 (the source line reads differently; adapt the sed edit so that it makes the same break); rc 0 on a break (the node does not discriminate; tighten it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a mutation probe of this build's own lines; the nodes it reddens stay in both tiers
+- step: 3
+  phase: pre-deploy
+  action: No publishing surface changed, the placeholder guards still hold, the package passes strict typing, and the release module does not ship.
+  command: >-
+    git fetch origin main --quiet && git diff --quiet $(git merge-base HEAD origin/main) HEAD -- .github docs/contracts packages/ontheloop-py/src/ontheloop/__init__.py
+    && bin/venv-python -m pytest tests/test_ontheloop_placeholder_packages.py -q && bin/venv-python -m mypy --strict packages/ontheloop-py/src
+    && test "$(bin/venv-python -m scripts.checks.contracts.release_table --path scripts/release/distribution.py)" = "scripts/release/distribution.py repository_only" && echo publishing_untouched
+  expected: exit 0 and the last line is publishing_untouched
+  fix_if: a workflow, a contract or __init__.py in the diff (restore it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged; the placeholder guards are already graduated
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: packages/ontheloop-py/pyproject.toml
+  behavior: the built metadata declares exactly the extras aws and github, a core with no vendor SDK, and an aws extra that accepts the boto3 pinned in requirements.txt
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_core_needs_no_vendor_sdk_and_the_extras_match_this_repository
+  red_green_expectation: red before (no extras), green after
+- source: packages/ontheloop-py/pyproject.toml
+  behavior: every tool in the dev dependency group is one that requirements-dev.txt installs here
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_the_development_group_is_what_this_repository_installs
+  red_green_expectation: red before (no dependency group), green after
+- source: packages/ontheloop-py/src/ontheloop/cli.py
+  behavior: the installed command prints the version of the installed distribution, and the usage when it is given nothing
+  verification_step: 1
+  test_selector: tests/release/test_distribution.py::test_installed_wheel_answers_version_outside_the_tree
+  red_green_expectation: red before (no such command), green after
+- source: packages/ontheloop-py/src/ontheloop/__main__.py
+  behavior: python -m ontheloop gives the same answer as otl
+  verification_step: 1
+  test_selector: tests/release/test_distribution.py::test_installed_wheel_answers_version_outside_the_tree
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/__init__.py
+  behavior: makes scripts.release importable; a docstring and no code
+  verification_step: 1
+  command: bin/venv-python -m pytest tests/release/test_distribution.py::test_installed_wheel_answers_version_outside_the_tree -q
+  waiver_reason: a docstring-only package file; every node of the module imports through it
+- source: scripts/release/distribution.py
+  behavior: the two archives of this repository's package hold exactly its tracked files, py.typed among them
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_both_archives_hold_exactly_the_tracked_package
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/distribution.py
+  behavior: a stray, a missing and a changed file in the wheel are each named
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_a_wheel_that_differs_from_the_tree_is_named
+  red_green_expectation: red with any one comparison taken out, green after
+- source: scripts/release/distribution.py
+  behavior: a data file with an inherited, code, split or repository_only row is refused and one with its own release_schema_defaults row passes
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_a_data_file_ships_only_with_its_own_row
+  red_green_expectation: red with either row rule taken out, green after
+- source: scripts/release/distribution.py
+  behavior: a tracked data file that the manifest does not declare is reported missing from both archives
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_an_undeclared_data_file_is_reported_missing
+  red_green_expectation: red before (no such module), green after
+- source: scripts/release/distribution.py
+  behavior: a build the backend refuses raises with the backend's own words
+  verification_step: 2
+  test_selector: tests/release/test_distribution.py::test_a_refused_build_reports_the_backend_output
+  red_green_expectation: red before (no such module), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    No workflow, trigger or item flow changes. The module builds two files for a test and has no other caller yet.
+weakening_dispositions: []
+constraints:
+- "Never publish, register a name or start a release workflow, and change no workflow. The publish workflow still builds this folder: until rec-5683 cuts a release, the reviewer on its environment and PyPI's refusal to take a file name twice (0.0.0 is there) keep a dispatch from shipping anything."
+- "__init__.py is not edited: two standing guards require it to hold no import, and its version 0.0.0 and licence pins stay. The version is read in cli.py."
+- "The Repository URL and the description still name the old repository. The merged plan retired-repo-identity-sweep (rec-3903) owns those two lines and the pins that track them (_retired_identity.py SWEEP_PINS); editing them here would leave its pins stale. The words an adopter reads on PyPI are the operator's, at rec-5683."
+- "package-registry-reservation.yaml is not edited: its neutral_placeholder text stays true while the package holds no platform code. The first part that moves code in (rec-6817) amends it."
+- "The package imports nothing from scripts or src (Decision 292 cl.5). The import-linter contract comes with the first move, and rec-6814 makes the type checker, coverage, test selection and import rules see this folder. Until then a new file here selects tests/release only by its base name in the fast tier, and the full tier on main catches the rest. rec-6814 lands before any code moves in."
+- "No contract is packaged (rec-6783 first; Decision 294 cl.4). The data-row rule is what stops one from slipping in, because the folder's inherited row is core_engine."
+- "The tests run without network and never skip: build and setuptools are in this repository's development requirements, build by its pin and setuptools through pip-tools."
+- "The child processes drop every PYTHON* variable. A range leg puts the package source on PYTHONPATH (scripts/checks/_range_legs.py), which would answer in place of the installed wheel."
+- No edit to requirements files, docs/contracts/release-classification.yaml or any CI job; scripts/release/ and tests/release/ inherit repository_only.
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "red_overlap 2026-12-23 (main 441bcd33): blocked, slo_breached, by rec-6518 and rec-6784, shared paths none for either. Deferral rationale: both are telemetry defects (a reader deploy gate and an arrival check) owned by another workspace; no file here is in their scope, and this plan-only change touches no code. The build starts only after red_overlap reads clear or the operator defers them."
+- "Approach: a blind consult (/mnt/project-files/installable-package/advisor-brief/ADVICE.md), then a prototype on 441bcd33 (/mnt/project-files/installable-package/rec-6812/prototype.patch). The eight parts and what each waits for: /mnt/project-files/installable-package/SPLIT.md."
+- "This part gives Decision 292 cl.1, cl.4 and cl.7 their installed-wheel test; rec-6819 runs a real check from the installed wheel on a sample project (rec-5593's own acceptance)."
+- "Why V2 and no after-merge step: nothing deployed changes, and the module has no caller but its tests."
+- "github is an empty extra because docs/contracts/import-boundary.yaml declares no GitHub library family; declaring the name now keeps an adopter's install line stable."
+- "rec-6738's merged plan (shipped-contract-form) creates the same two __init__.py files; whichever builds second keeps what it finds."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- red_overlap reads clear, or the operator has deferred the reds it names
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- packages/ontheloop-py/pyproject.toml, src/ontheloop/cli.py, src/ontheloop/__main__.py and src/ontheloop/py.typed.
+- scripts/release/__init__.py and scripts/release/distribution.py.
+- tests/release/__init__.py and tests/release/test_distribution.py.
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results and the time the new test module takes'
+gate_rounds: []
