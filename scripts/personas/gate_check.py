@@ -101,12 +101,18 @@ def _positive(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _newest(runs: Iterable[dict[str, Any]], persona: str, head_sha: str, app_id: int) -> dict[str, Any] | None:
+def _runs_of(runs: Iterable[dict[str, Any]], persona: str, head_sha: str, app_id: int) -> list[dict[str, Any]]:
     name = merge_checks.persona_check_name(persona)
-    mine = [
+    return [
         r for r in runs if r.get("name") == name and (r.get("app") or {}).get("id") == app_id and r.get("head_sha") == head_sha
     ]
-    return max(mine, key=merge_checks._newest_key) if mine else None
+
+
+def _held_note(held: list[str]) -> str:
+    ways = "a new commit does"
+    if any(override.overridable(p) for p in held):
+        ways += ", or the operator's override where the persona has one"
+    return f"\nAn earlier failing verdict on this head stands for {', '.join(held)}: a later run does not clear it; {ways}."
 
 
 def conclude(
@@ -122,12 +128,15 @@ def conclude(
         return "success", "no persona applies", f"No actions-lane persona applies to this head.\n\n{tail}"
     if not complete or not _positive(app_id):
         return None
-    newest = {p: _newest(runs, p, head_sha, app_id) for p in (*applicable, *awaited)}
-    if any(r is None or r.get("status") != "completed" for r in newest.values()):
+    mine = {p: _runs_of(runs, p, head_sha, app_id) for p in (*applicable, *awaited)}
+    if any(not rs or max(rs, key=merge_checks._newest_key).get("status") != "completed" for rs in mine.values()):
         return None
-    bad = [p for p in applicable if (newest[p] or {}).get("conclusion") != "success"]
+    decides = {p: merge_checks.standing(mine[p]) or {} for p in applicable}
+    bad = [p for p in applicable if decides[p].get("conclusion") != "success"]
     if bad:
-        return "failure", "persona gate failed", f"Did not succeed: {', '.join(bad)}\n\n{tail}"
+        held = [p for p in bad if decides[p] is not max(mine[p], key=merge_checks._newest_key)]
+        note = _held_note(held) if held else ""
+        return "failure", "persona gate failed", f"Did not succeed: {', '.join(bad)}{note}\n\n{tail}"
     return "success", "persona gate passed", f"Every applicable persona succeeded: {', '.join(applicable)}\n\n{tail}"
 
 
@@ -188,6 +197,7 @@ def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str
                         "status": "completed",
                         "conclusion": body.get("conclusion"),
                         "started_at": OVERLAY_STARTED,
+                        "output": {"title": body.get("title")},
                     }
                 )
         outcome = conclude(gate, runs, complete, head_sha, app_id)
