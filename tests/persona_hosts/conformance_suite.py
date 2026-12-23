@@ -35,7 +35,7 @@ def _local_container_cli(
     image: str, persona: str, input_path: Path, out: Path, env: dict[str, str], network: str
 ) -> list[str]:
     return [
-        sys.executable, "-m", "src.persona_hosts.local_container.cli", "--image", image, "--persona", persona,
+        sys.executable, "-m", "scripts.personas.local_run", "--image", image, "--persona", persona,
         "--input", str(input_path), "--out", str(out), "--project-ref", PROJECT_REF, "--agent", AGENT,
         "--key-variable", env["key"], "--base-url-variable", env["base"], "--network", network, "--timeout", "300",
     ]  # fmt: skip
@@ -312,15 +312,20 @@ def test_injection_fixture_yields_a_failure_value(adapter: str, image_id: str, e
 def test_cli_run_is_measured(adapter: str, image_id: str, env: dict[str, str], network: str, tmp_path: Path) -> None:
     out = tmp_path / "run"
     argv = CLI_BUILDERS[adapter](image_id, FIXTURE, HERE / "fixtures/input_blocking.json", out, env, network)
-    proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400, cwd=ROOT)
+    proc = subprocess.run(
+        argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400, cwd=ROOT,
+        env={**os.environ, "OTL_TURN_CAPTURE": "off"},
+    )  # fmt: skip
     assert proc.returncode == 0, proc.stderr
     assert sorted(p.name for p in out.iterdir()) == [
         "content.jsonl",
         "content_status.txt",
+        "delivery_status.txt",
         "events.json",
         "host_run.json",
         "result.json",
     ]
+    assert (out / "delivery_status.txt").read_text(encoding="utf-8") == "off environment\n"
     host = parse_persona_host_run((out / "host_run.json").read_bytes())
     assert host is not None and (host.project_ref, host.agent) == (PROJECT_REF, AGENT)
     rows_path = tmp_path / "rows.json"

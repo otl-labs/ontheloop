@@ -275,10 +275,7 @@ def _key(i: int, producer: str = "claude_code") -> dict[str, Any]:
         "event_id": f"E{i}",
         "parser_version": 3,
         "purpose": "response",
-        "origin": "agent",
         "event_timestamp": "2026-10-01T00:00:00.000000+00:00",
-        "source_ordinal": i,
-        "external_ref": None,
     }
 
 
@@ -299,7 +296,8 @@ def _prun(run_id: str, producer: str, keys: list[dict[str, Any]], day: str = "20
         "model_call_count": 2,
         "tokens_input_total": 10,
         "tokens_output_total": 5,
-        "transcript_keys": keys,
+        "transcript_row_count": len(keys),
+        "_keys": keys,
         "derivation_conflicted": False,
         **over,
     }
@@ -308,8 +306,12 @@ def _prun(run_id: str, producer: str, keys: list[dict[str, Any]], day: str = "20
 class Lister:
     def __init__(self, rows: list[dict[str, Any]], errors: dict[tuple[str, str], Exception] | None = None) -> None:
         self.rows, self.errors, self.calls = rows, errors or {}, []
+        self.key_reads: list[str] = []
 
     def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
+        if verb == "session_transcript_keys":
+            self.key_reads.append(p["session_id"])
+            return [{**k, "conflicted": False} for r in self.rows if r["session_id"] == p["session_id"] for k in r["_keys"]]
         assert verb == "persona_runs_window"
         self.calls.append((p["persona"], p["day_from"], p["day_to"]))
         if (p["day_from"], p["day_to"]) in self.errors:
@@ -373,8 +375,8 @@ def test_persona_halves_windows_on_413_504_and_reader_oom() -> None:
 
 
 def test_persona_read_litellm_uses_the_session_verb_once() -> None:
-    items = [_item(3, "hello", producer="litellm", purpose="response"), _item(9, "other", producer="litellm")]
-    fake = Fake([{**i, "event_id": f"E{n}"} for n, i in ((3, items[0]), (9, items[1]))])
+    items = [_item(3, "hello", producer="litellm", purpose="response", session_id=f"{SID}L"), _item(9, "other")]
+    fake = Fake(items)
     code, out = _persona([*_DAY, "--producer", "litellm", "--read"], Lister(_RUNS), fake)
     assert code == 0 and "hello" in out and "other" not in out
     assert [v for v, _ in fake.calls] == ["session_transcript_masked"]
@@ -389,8 +391,25 @@ def test_persona_read_claude_code_fetches_only_its_keys() -> None:
     assert "run R1 persona=code-review producer=claude_code transcript_rows=2 rows_read=2" in out
 
 
+def test_persona_listing_counts_rows_and_reads_no_keys() -> None:
+    for mode in ([], ["--counts"], ["--search", "run"]):
+        lister = Lister(_RUNS)
+        code, out = _persona([*_DAY, *mode], lister, SearchFake([]))
+        assert code == 0 and "transcript_rows=3" in out
+        assert lister.key_reads == []
+
+
+def test_persona_read_reads_one_sessions_keys_per_claude_code_run(capsys: pytest.CaptureFixture[str]) -> None:
+    lister = Lister(_RUNS)
+    fake = Fake([_item(3, "lite", session_id=f"{SID}L", producer="litellm")], row_texts={"E1": "one", "E2": "two"})
+    code, out = _persona([*_DAY, "--read"], lister, fake)
+    assert code == 0 and "one" in out and "lite" in out
+    assert lister.key_reads == [SID]
+    assert "read_summary runs=2 transcript_rows=3 rows_read=3 " in capsys.readouterr().err
+
+
 def test_persona_read_prints_the_call_count_and_honours_max_runs(capsys: pytest.CaptureFixture[str]) -> None:
-    runs = [*_RUNS, _prun("R4", "claude_code", [], session_id="empty"), _prun("R5", "claude_code", [_key(5)])]
+    runs = [*_RUNS, _prun("R4", "claude_code", [], session_id="empty"), _prun("R5", "claude_code", [_key(5)], session_id="s5")]
     fake = Fake([], row_texts={"E1": "one", "E2": "two", "E5": "five"})
     code, out = _persona([*_DAY, "--producer", "claude_code", "--read", "--max-runs", "1"], Lister(runs), fake)
     err = capsys.readouterr().err
@@ -480,14 +499,14 @@ def _hit(i: int, snippet: str = "needle") -> dict[str, Any]:
 
 
 class SearchFake:
-    def __init__(self, hits: list[dict[str, Any]], **over: Any) -> None:
-        self.hits, self.over, self.calls = hits, over, []
+    def __init__(self, hits: list[dict[str, Any]], by_session: dict[str, Any] | None = None, **over: Any) -> None:
+        self.hits, self.by_session, self.over, self.calls = hits, by_session or {}, over, []
 
     def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
         self.calls.append((verb, p))
         return [
             {
-                "hits": [] if p.get("max_hits") == 0 else self.hits,
+                "hits": [] if p.get("max_hits") == 0 else self.by_session.get(p["session_id"], self.hits),
                 "counts": {"total": 9, "per_purpose": {}, "rows_matched": 3},
                 "mask_counts": {},
                 "rows_scanned": 7,
@@ -533,15 +552,18 @@ def test_search_command_frames_hits_and_prints_the_truncation_line() -> None:
 
 
 def test_persona_search_calls_once_per_session_and_splits_hits_by_run() -> None:
-    runs = [_prun("R1", "claude_code", [_key(1)]), _prun("R2", "claude_code", [_key(2)])]
-    fake = SearchFake([_hit(1, "first-run"), _hit(2, "second-run"), _hit(8, "parent-session")])
+    runs = [_prun(run, "claude_code", [_key(1)], session_id=sid) for run, sid in (("R1", "s1"), ("R2", "s2"), ("R3", "s1"))]
+    by_session = {"s1": [_hit(1, "first-run")], "s2": [_hit(2, "second-run")]}
+    fake = SearchFake([_hit(8, "parent-session")], by_session)
     code, out = _persona([*_DAY, "--search", "run"], Lister(runs), fake)
-    assert code == 0 and [p["session_id"] for _, p in fake.calls] == [SID]
-    first, second = out.split("run R2 ")
-    assert "first-run" in first and "second-run" not in first and "second-run" in second and "parent-session" not in out
-    assert "returned=2" in out.splitlines()[-1] and out.splitlines()[-1].endswith("content_calls=1")
+    assert code == 0 and [p["session_id"] for _, p in fake.calls] == ["s1", "s2"]
+    first, rest = out.split("run R2 ")
+    second, third = rest.split("run R3 ")
+    assert "first-run" in first and "second-run" not in first and "second-run" in second and "first-run" in third
+    assert "parent-session" not in out
+    assert "returned=3" in out.splitlines()[-1] and out.splitlines()[-1].endswith("content_calls=2")
     assert fake.calls[0][1]["max_hits"] == 200 and "complete=true" in out.splitlines()[-1]
-    capped = SearchFake([_hit(1, "first-run")], truncated=True, next_from_row=6)
+    capped = SearchFake([], {"s1": [_hit(1, "first-run")]}, truncated=True, next_from_row=6)
     code, out = _persona([*_DAY, "--search", "run", "--max-hits", "3"], Lister(runs), capped)
     assert code == 0 and capped.calls[0][1]["max_hits"] == 3
     assert "hits=0 complete=false next_from_row=6" in out and out.splitlines()[-1].startswith("complete=false truncated=true ")

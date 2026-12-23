@@ -38,6 +38,7 @@ _DUCKLAKE_CODE_PATHSPECS: tuple[str, ...] = (
     "src/common/ducklake_*.py",
     "src/row_rules",
     "src/telemetry",
+    "src/sensitive_values",
 )
 _DUCKLAKE_ASSET_ROLES: tuple[str, ...] = ("field_semantics", "field_semantics_static", "ducklake_version")
 

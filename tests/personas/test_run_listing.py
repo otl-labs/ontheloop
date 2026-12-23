@@ -81,3 +81,12 @@ def test_slices_are_disjoint_and_cover_the_window(hours: int) -> None:
             assert upper - start <= timedelta(hours=SLICE_HOURS)
         upper = start
     assert upper is not None and _stamp(upper) == _stamp(now - timedelta(hours=hours))
+
+
+def test_shorter_slices_are_disjoint_and_cover_the_window() -> None:
+    now = datetime(2026, 11, 28, 12, 0, 7, tzinfo=UTC)
+    assert created_slices(now, 1, timedelta(minutes=25)) == [
+        ">=2026-11-28T11:35:07Z",
+        "2026-11-28T11:10:07Z..2026-11-28T11:35:06Z",
+        "2026-11-28T11:00:07Z..2026-11-28T11:10:06Z",
+    ]

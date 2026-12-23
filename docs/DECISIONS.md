@@ -2,6 +2,207 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 315: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
+
+```yaml
+number: 315
+status: Decided
+decided_date: "2026-12-23"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 224, an entry with no kind (Decision 279 cl.2), and moves where a setting lives and which source
+    wins; undone, the shared profile name goes back to each clone and AWS_PROFILE is no longer read as input.
+amends: [224]
+plan: aws-profile-project-setting
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 224 cl.1 and cl.3, ratified clauses older than Decision 276 that change only by an entry
+    (cl.7): a dated note on 224 (amendment_forms, considered) cannot change a clause, and project-configuration.yaml
+    (considered) carries the rows, never the rule (Decision 224 cl.6).
+```
+
+**Status:** Decided
+**Date:** 2026-12-23
+**Warehouse ID:** dec-315 (per Decision 84 backfill)
+
+**Problem:** Decision 224 cl.1 gives "a profile name" as a machine setting, one clone's own choice. This repository's
+AWS profile name is not one: every clone and agent session signs in through the same name, which today is a constant
+in scripts/aws_profile.py copied in about twenty places (rec-6317). Cl.3 says a vendor variable is never read as input,
+yet the protected-action gate reads the session's own profile from AWS_PROFILE.
+
+**Intent:** A name every clone of a repository uses lives once, in the tracked settings file, and a session can still
+name its profile in AWS_PROFILE, where the gate sees it.
+
+**Decision:**
+1. **A shared profile name is a project setting (amends Decision 224 cl.1).** Cl.1's machine example "a profile name"
+   means one clone's own choice. A profile name every clone of a repository uses is a project setting: on the AWS cloud,
+   clouds.aws.profile in ontheloop/project.yaml, with OTL_AWS_PROFILE as its override variable, so a clone that needs
+   another name sets the variable or its clone file (cl.3's precedence).
+2. **AWS_PROFILE stays an input (amends Decision 224 cl.3).** A set AWS_PROFILE is read as input and wins over
+   clouds.aws.profile and its override variable, because the protected-action gate reads the session's own profile
+   from it (docs/contracts/protected-actions.yaml). No other vendor variable is read as input to the setting. Turn
+   capture is the one exception: it signs under the setting and never reads AWS_PROFILE, so a session that names an
+   admin profile is still captured under the shared name; capture is no protected action and the gate does not see
+   its SDK calls.
+3. **Coverage (Decision 181 cl.2).** validate_project_configuration holds the row's kind, homes and variable;
+   tests/settings/test_aws_profile_setting.py holds clause 1's precedence (the clone file and OTL_AWS_PROFILE over the
+   project file). Clause 2's order, AWS_PROFILE over the setting, is a residual owned by rec-6327, which makes
+   scripts/aws_profile.py read the setting and tests that order, and whose tests/telemetry_capture/test_capture_profile.py
+   holds clause 2's capture exception. The other readers move under rec-6328 (Python copies)
+   and rec-6329 (shell readers); until rec-6327 lands, the same test holds the constant in scripts/aws_profile.py equal
+   to the setting (Decision 301 cl.4).
+
+**Options considered:** An OTL_AWS_PROFILE value in each environment's variable field, the name never tracked --
+rejected: one manual step per environment, capture lost without warning while it is unset, and the gate cannot see it.
+A dated note on Decision 224 -- rejected: a note cannot change a ratified clause (Decision 276 cl.7).
+
+```yaml reversal-conditions
+decision: 315
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: profile-name-diverges
+    kind: manual
+    description: "Clones of one repository need different AWS profile names for routine work: re-decide whether the name is a project or a machine setting."
+```
+
+**Related:** Decisions 181, 224 (amended), 256, 276, 279, 295, 301; rec-6317, rec-6326, rec-4707.
+
+---
+
+
+## Decision 314: A prevention is owed when a failing check comes back, not on every red (amends Decision 226 clause 5) (Decided)
+
+```yaml
+number: 314
+status: Decided
+decided_date: "2026-12-23"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 226, an entry with no kind (Decision 279 cl.2), and changes when a red owes prevention work;
+    undone, every Track B red must name a prevention again and nothing counts which checks keep failing.
+amends: [226]
+delegates:
+  - key: docs/contracts/red-main-recovery.yaml#recovery_policy.preventive
+    change_rule: contract_amendment
+    bounds: {text: "window_days 30 to 180; threshold 2 or 3 separate failures; class_key stays clause 1's rule. Anything wider is a new Decision."}
+plan: ci-rca-failure-class-tally
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 226 cl.5, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note on
+    226 (amendment_forms, considered) cannot change a clause's meaning, and red-main-recovery.yaml (considered) holds
+    the key's definition, not when a prevention is owed.
+```
+
+**Status:** Decided
+**Date:** 2026-12-23
+**Warehouse ID:** dec-314 (per Decision 84 backfill)
+
+**Problem:** Decision 226 cl.5 keyed a failure class on the failing check and its escape attribution, and kept a
+mandatory preventive_action on every Track B red until a tally landed after rec-4428. Of 106 reds from 2026-09-01 to
+2026-12-22, escape attribution read the same on nearly all, so it separates nothing. Keyed on the failing check, 12
+checks came back after a fix and held 69 of the reds, while 29 Critical reds that never came back each had to name a
+prevention.
+
+**Intent:** Prevention work goes to the failures that keep coming back, and gets built.
+
+**Decision:**
+1. The class key is the failing check alone, computed in code from the verified bundle: the test file for a pytest
+   failure, else the check. Outside the CI tier, a red whose bundle names no check is keyed on its workflow.
+   red-main-recovery.yaml holds the window (90 days) and the threshold (2).
+2. The threshold counts separate failures: a red filed when no earlier red of its key was still open. Repeat filings
+   of one failure count once.
+3. When a class comes back, code files its one class-level rec, High, and raises it to Critical if the class comes back
+   again while that rec is open. It is not a source=ci_rca rec, so it halts no work.
+4. No single red owes a preventive_action, on either track. The tally does not wait for rec-4428.
+5. Accepted loss: a red with no key (a CI-tier red whose bundle names no check, a red with no bundle, or one filed
+   before the key existed) is never counted.
+
+**Coverage (Decision 181 cl.2):** clauses 1-4 -- the tally tests red-main-recovery.yaml names under cl5_class_tally.
+Residual, unenforced: one cause that fails several checks, such as a tool update, is not joined; whoever plans the
+class recs joins them.
+
+**Options considered:** Escape attribution in the key: rejected, it splits three classes and joins none. Counting
+filings: rejected, it makes six classes out of single failures. A block on other work until the class rec is built:
+rejected, it lengthens reds. A dated note on Decision 226: rejected (Decision 276 cl.7).
+
+```yaml reversal-conditions
+decision: 314
+review_by: 2027-06-22
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: class-rec-ignored
+    kind: manual
+    description: "A class rec is open 30 days and its check fails again: re-decide clause 3's priority-only pressure."
+```
+
+**Related:** Decisions 226 (amended), 142, 186, 217, 276; rec-4441, rec-4428.
+
+---
+
+## Decision 313: A plan_critic PROCEED carries to a later plan-PR head whose critic inputs are unchanged, with no new run; any change or doubt runs the critic (amends Decision 229) (Decided)
+
+```yaml
+number: 313
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 changes what satisfies the gate a plan merge must pass, from a critique of every head to one critique of
+    unchanged inputs, a weakening the operator chose; undone, every head is critiqued again.
+amends: [229]
+plan: plan-critic-verdict-carry
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 229 cl.4, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note
+    (amendment_forms, considered) cannot change a clause's meaning, and plan.md's critique lane (considered) records
+    the procedure, not what a merge accepts as critiqued.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-313 (per Decision 84 backfill)
+
+**Problem:** Decision 229 cl.4 has the critic run on every head of a plan PR, so recording a PROCEED in the plan, or
+bringing main in, pays for a second critique of the same plan. Between 2026-12-16 and 2026-12-22 that was 69 repeat
+critiques after a PROCEED, about 7 runner-hours (rec-6254).
+
+**Intent:** A plan the critic has passed is not judged again while nothing the verdict rests on has changed.
+
+**Decision:**
+1. **The carry (amends Decision 229 cl.4).** "Runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR
+   carries a plan_critic verdict, from a run on that head or carried to it. When the newest earlier head of the pull
+   request with a plan_critic check holds a standing PROCEED recorded over inputs equal to the new head's, the verdict App
+   posts that PROCEED on the new head, naming the head that was judged, and no model runs. That check satisfies Decision
+   264 cl.4 like any other.
+2. **What must be equal.** The plan apart from its plan-critique rows, its approved wording, the files in its scope as
+   they stand on main, its scout inputs (Decision 288 cl.2's extractor), the context main supplies to the critic, and
+   the critic's image. Applied wording changes the plan, so it is judged afresh.
+3. **PROCEED only, and doubt runs the critic.** A REVISE, a BLOCK, an operator override or a missing verdict is never
+   carried. Inputs that cannot be read or compared run the critic. The scout's own rule is unchanged.
+4. **The loss accepted.** Clause 2 would have skipped 59 of the 69 repeats. Five of those had found a real blocking
+   problem the first critique missed, each of a kind the build's own checks cover. The operator accepts that cost.
+5. **Coverage (Decision 181 cl.2).** Clauses 1-3: scripts/personas/plan_critic_carry.py and its tests. Residuals: a
+   change on main to a Decision the plan does not cite, or to a file outside its scope that the critic opened, does not
+   run the critic; the after-merge sample audit of plan PRs (rec-6278) is where such a miss would show.
+
+**Options considered:** Keeping every repeat: recommended by the planner and a blind consult, rejected by the operator,
+because a critique of an unchanged plan should not reach a different verdict. A critique of only what changed: rejected,
+these heads change nothing the critic would read. Carrying a REVISE too: rejected by the operator (rec-6477), so a new
+commit still gets a fresh critique.
+
+**Related:** Decisions 181, 205, 229 (amended), 235, 264, 271, 276, 288, 311; T4.29, T4.30, T4.32; rec-6254, rec-6278,
+rec-6477.
+
+---
+
+
 ## Decision 312: A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator's override does (amends Decisions 264 and 271) (Decided)
 
 ```yaml
@@ -6606,6 +6807,8 @@ child criteria; the self-review gap -- rec-4476.
 > ends it (operator 2026-12-14). The sample gates nothing. The flip was the operator's discretion on the
 > calibration read-back, not a locked N.
 
+> **Amended by Decision 313 (2026-12-22):** cl.4's "plan-critique runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313 cl.1-3).
+
 ---
 
 ## Decision 228: A telemetry session's end is read from its turns -- idle at rest reads the last turn's outcome, idle mid-turn reads abandoned, and a producer close row is optional evidence (amends Decision 199 clause 1) (Decided)
@@ -6827,6 +7030,8 @@ conditions:
 
 > **Amended by Decision 254 (2026-11-12):** Clause 3's overlap test, fail-closed reads and Track A clear stay, and a named culprit's diff supplies the red's file; clause 3's L6 pause sentence lapses, since a red never blocks a merge. Clause 4: past the SLO an alarm to the operator replaces the block on all new plans and dispatch; a deterministic job opens, never merges, the revert PR of a Track B culprit the per-commit pair named, outside terraform/** and governed deploy paths, so "manual" and "when the fix is not obvious" no longer bind it (Decision 254 cl.3, cl.6).
 
+> **Amended by Decision 314 (2026-12-23):** Clause 5's class key is the failing check alone and its threshold counts separate failures; code files the class-level rec when a class comes back, no single red owes a preventive_action, a red with no key is never counted, and the tally does not wait for rec-4428 (Decision 314 cl.1-5).
+
 ---
 
 ## Decision 225: CI identities hold no IAM grant on PlatformDev or PlatformAdmin (elects Decision 180 reversal condition (a)'s re-narrow ahead of its trigger; amends Decision 180 clauses 1-2) (Decided)
@@ -6982,6 +7187,8 @@ conditions:
 > **Amended by Decision 300 (2026-12-06):** Clause 4 does not reach session_capture: its adapter follows each session's evidence, so `otl init` writes none for it (Decision 300 cl.4).
 
 > **Update (2026-12-17):** Clause 7's first move is made: the region is clouds.aws.region in ontheloop/project.yaml and config/aws-region is gone (rec-5587, T4.40 c30). T4.40 c22 created `ontheloop/`, so read "once T4.24 creates `ontheloop/`" as done; T4.40 c33 moves the remaining rows.
+
+> **Amended by Decision 315 (2026-12-23):** Clause 1's "a profile name" means one clone's own choice; a profile name every clone shares is a project setting, and AWS_PROFILE stays an input above it, an exception to clause 3 (Decision 315 cl.1-2).
 
 ---
 

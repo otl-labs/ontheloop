@@ -502,7 +502,7 @@ def test_finalization_cuts_are_recorded_once_and_survive_a_reset() -> None:
     stale = dataclasses.replace(first.next_cursor, parser_version=PARSER_VERSION - 1)
     re_emitted = capture(files, stale, final=True)
     assert [r["event_kind"] for r in re_emitted.sessions].count("close") == 1 and re_emitted.next_cursor.finalize_cuts == cuts
-    assert PRODUCER_VERSION == "turn-capture-11" and PARSER_VERSION == 11
+    assert PRODUCER_VERSION == "turn-capture-12" and PARSER_VERSION == 12
 
 
 def test_resend_tree_re_emits_every_row_keeping_pins_and_cuts() -> None:

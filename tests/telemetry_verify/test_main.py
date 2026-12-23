@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import runpy
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,15 @@ MONITOR_LINE = re.compile(
 @pytest.fixture(autouse=True)
 def _early_v4_day(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(read_route.CATALOG_ENV, read_route.DEFAULT_CATALOG)
+
+
+@pytest.fixture(autouse=True)
+def _own_logging_level() -> Iterator[None]:
+    """The entry-point test ends with logging disabled for its whole process; later tests on the worker get theirs back."""
+    previous = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    yield
+    logging.disable(previous)
 
 
 PLANTED = "PLANTED-body-7f3a https://planted-host.lambda-url.eu-west-2.on.aws"
@@ -113,7 +123,6 @@ def test_monitor_command_prints_the_pinned_grammar_only(
 def test_a_reader_error_prints_class_and_status_only(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    logging.disable(logging.NOTSET)
     logging.getLogger("planted").warning(PLANTED)
     failing = ReaderInvokeError("named_read", 502, PLANTED, {"error": PLANTED})
     assert _run(monkeypatch, ["monitor"], failing) == 1
@@ -126,7 +135,6 @@ def test_a_reader_error_prints_class_and_status_only(
     refused = Portal(ConnectionError(PLANTED))
     assert _run(monkeypatch, ["monitor"], _report(orphan_quiescent={"j1": 1}), portal=refused) == 1
     assert "ALARMS_FAILED class=ConnectionError status=none" in capsys.readouterr().out
-    logging.disable(logging.CRITICAL)
 
 
 def test_assert_zero_needs_a_completed_run_and_a_denominator(
@@ -188,6 +196,7 @@ def test_the_entry_point_builds_its_own_reader(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(SystemExit) as exited:
         runpy.run_module("scripts.telemetry_verify", run_name="__main__")
     assert exited.value.code in (0, 1)
+    assert logging.root.manager.disable == logging.CRITICAL, "a late warning at interpreter exit would be printed"
 
 
 def test_monitor_and_arrival_build_the_routed_reader(
@@ -229,7 +238,7 @@ def _arrival(monkeypatch: pytest.MonkeyPatch, status: str) -> list[dict[str, Any
     calls: list[dict[str, Any]] = []
 
     def fake(root: Path, reader: Any, now: datetime, **kw: Any) -> Any:
-        calls.append({"now": now, **kw})
+        calls.append({"now": now, "disabled": logging.root.manager.disable, **kw})
         return cli.session_presence.ArrivalResult(status=status, judged=2, missing=1 if status == "red" else 0)
 
     monkeypatch.setattr(cli.session_presence, "run", fake)
@@ -271,10 +280,27 @@ def test_arrival_rejects_a_malformed_instant_and_keeps_logging_disabled(
     with pytest.raises(SystemExit):
         cli.main(["arrival", "--as-of", "yesterday"], reader=FakeReader(), now=NOW)
     assert "expected an ISO instant" in capsys.readouterr().err
-    _arrival(monkeypatch, "green")
-    logging.disable(logging.NOTSET)
+    calls = _arrival(monkeypatch, "green")
     cli.main(["arrival"], reader=FakeReader(), now=NOW)
-    assert logging.root.manager.disable == logging.CRITICAL
+    assert calls[0]["disabled"] == logging.CRITICAL
+
+
+def test_main_restores_the_logging_disable_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    """rec-6491: a main() that leaves logging disabled silences every later test on the same worker."""
+    logging.disable(logging.WARNING)
+    during: list[int] = []
+
+    def command(*a: Any, **k: Any) -> int:
+        during.append(logging.root.manager.disable)
+        raise RuntimeError("unhandled")
+
+    calls = _arrival(monkeypatch, "green")
+    assert cli.main(["arrival"], reader=FakeReader(), now=NOW) == 0
+    assert calls[0]["disabled"] == logging.CRITICAL and logging.root.manager.disable == logging.WARNING
+    monkeypatch.setattr(cli, "run_monitor_command", command)
+    with pytest.raises(RuntimeError):
+        cli.main(["monitor"], reader=FakeReader(), now=NOW)
+    assert during == [logging.CRITICAL] and logging.root.manager.disable == logging.WARNING
 
 
 def test_arrival_naive_as_of_is_utc_and_the_junit_directory_is_created(

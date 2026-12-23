@@ -1,0 +1,323 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: trusted-plan-screen-tightening
+intent: >-
+  The static screen that runs before a trusted Terraform plan lists what a pull request's Terraform may contain, instead
+  of only what it may not. Every argument must fit a short grammar and read only listed values, and a protected value may
+  be read only by the statements that carry one today, word for word. Decision 238 cl.4's containment then also covers
+  Terraform nobody has thought of, with no new rule each time.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-trusted-plan-screen-tightening.yaml
+phase: >-
+  ad_hoc_rec (rec-5443, High, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped. CI
+  Python and registration rows only: no .tf file, no Lambda-packaged file, no deploy.
+closes_criteria: []
+cites: [dec:235, dec:238, dec:257]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/terraform_hcl_expressions.py
+    action: Create
+    purpose: >-
+      The grammar, stdlib only, never evaluating anything. statements() splits a lexed file into arguments; a token that
+      belongs to neither a block header nor an argument is refused. tree_findings(files, policy) checks each argument in the
+      form its place allows and returns (rule, file, line) for the first thing that does not fit.
+      value: a literal; "text ${value}"; [value, ...]; {literal_key = value}; [for name in value : value]; jsonencode,
+      flatten and length; file() of a listed path; try(yamldecode(file(listed path)).key, literal); a listed reference.
+      key step: .name, ["literal"], [0], or [var.X] with X in the row's index_variables.
+      number: + - * / and ceil() over number literals, and over locals and listed resource arguments whose own text in the
+      screened files is a number.
+      condition (resource precondition and postcondition, variable validation only): values joined by comparison and
+      logical operators, with jsondecode, regex and can as well.
+      names and types Terraform never evaluates: depends_on, ignore_changes, moved, removed, import to, a variable's type.
+      A reference is listed when it is an open variable, a local the screened files define and no fixed statement does,
+      path.module, the arn, id or name of an allowlisted resource type, or a type.attribute on the row; every other root
+      name is refused, so a new Terraform reference form starts refused. A statement on the row's fixed_statements passes when
+      its tokens equal the row's text, and that is the only way a protected value is read. Rule ids: statement_form,
+      expression_form, value_not_listed, call_form, index_form, object_key_form, arithmetic_form.
+    new_imports: [scripts.ci.terraform_hcl_lexer, scripts.ci.terraform_hcl_screen_policy]
+  - file: scripts/ci/terraform_hcl_screen_policy.py
+    action: Modify
+    purpose: >-
+      Policy gains four required fields: open_variables (input variables any argument may read), index_variables,
+      readable (type.attribute reads beyond arn, id and name) and fixed_statements (block, argument, expression). Each
+      row holds what its root on main reads at build time, found by running the grammar over the root, and one line more:
+      the alert email endpoint as PLAN-terraform-company-emails-closing (approved, its PR 3 unbuilt) restores it, so that PR
+      needs no row first. terraform/personal's fixed statements are the catalog DSN, its document and its parameter, the
+      Neon organisation id, the alert email endpoint and that one line. terraform/github has none.
+  - file: scripts/ci/terraform_hcl_screen.py
+    action: Modify
+    purpose: >-
+      screen_tree adds tree_findings(files, policy) to its findings. No existing rule changes, so everything refused today
+      stays refused, and both CLI verbs keep their arguments, output shape and exit codes.
+    new_imports: [scripts.ci.terraform_hcl_expressions]
+  - file: scripts/checks/ci_guards/validate_trusted_plan_screen.py
+    action: Modify
+    purpose: >-
+      The failure line names the two ways forward: use a listed form, or first merge a PR that adds the row to
+      scripts/ci/terraform_hcl_screen_policy.py. The docstring says why the row merges first: the trusted job screens with
+      main's policy, so a PR that adds both gets no saved plan.
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: >-
+      validate_trusted_plan_screen's three terraform_hcl_* pre_globs rows become the one glob scripts/ci/terraform_hcl_*.py,
+      which also covers the new module. The file is at its 500-line limit on main, so this is its relief too.
+  - file: scripts/checks/ci_guards/validate_bootstrap_apply.py
+    action: Modify
+    purpose: >-
+      PUSH_PATHS gains the new module, as it holds every module the bootstrap workflow's screen imports.
+  - file: .github/workflows/terraform-bootstrap-apply.yml
+    action: Modify
+    purpose: The push path filter gains the new module (validate_bootstrap_apply requires the two lists to match).
+  - file: .github/CODEOWNERS
+    action: Modify
+    purpose: >-
+      The new module joins the rec-4637 block, whose files the trusted plan job executes or imports
+      (validate_trusted_plan_environment predicate (h)). Approved text only: the one block of
+      docs/plans/approved/trusted-plan-screen-tightening.yaml, which lands with this plan and the build never edits.
+  - file: tests/ci/test_terraform_hcl_expressions.py
+    action: Create
+    purpose: >-
+      On a made-up policy row: each listed form passes; anything else is refused with its rule id; arithmetic passes only
+      over numbers; condition operators and calls pass only in the three condition places; static names and types; a fixed
+      statement passes only word for word and in its own place, and its local is read nowhere else; stray tokens; the file
+      and line a finding names; main-only files are not read. On both real roots with their own rows: the root passes, and
+      in each file that reads an input variable, swapping one for an unlisted name is refused at that file. Every branch of
+      the module is covered.
+  - file: tests/test_terraform_hcl_screen.py
+    action: Modify
+    purpose: >-
+      New node test_the_closed_grammar_runs_in_the_screen: an unlisted read is refused through screen_tree and through the
+      CLI under python -I, as "REFUSED value_not_listed a.tf:2". Three accept cases read made-up names the grammar does not
+      list, so they read listed ones instead: var.x and var.v become var.environment, self.name becomes var.environment,
+      and the format() local goes (format is now accepted only inside a fixed statement). Every refusal case is unchanged.
+  - file: tests/checks/ci_guards/test_validate_trusted_plan_screen.py
+    action: Modify
+    purpose: >-
+      New node test_an_unlisted_read_is_red_and_names_the_policy_file; test_manifest_pre_globs_cover_both_roots expects the
+      glob in place of the policy file's own row.
+  - file: tests/checks/ci_guards/test_validate_bootstrap_apply.py
+    action: Modify
+    purpose: >-
+      New node test_push_paths_hold_every_module_the_hcl_screen_imports, so a later module cannot be left off the list.
+bundled_recommendations: [rec-5443]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The bootstrap workflow only gains one path in its push filter; its schedule, jobs and steps are untouched, and the screen
+    reads Terraform text and takes no items from a source.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Both roots on main pass the screen in the workflows' own invocation, and so does every tree of either root merged since 2026-11-25.
+  - An argument outside the grammar, or one that reads an unlisted value, is refused with a rule id, a file and a line.
+  - A protected value (one a row's fixed statements hold) is accepted only in such a statement, word for word and in its own place.
+  - Every text the screen refuses today is still refused; no existing rule or refusal case changes.
+  - The trusted plan's workflow files, its role and its comment are unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The grammar's refusal, fixed-statement and real-root nodes, and its wiring into the screen and the check.
+    command: >-
+      bin/venv-python -m pytest
+      tests/ci/test_terraform_hcl_expressions.py::test_listed_values_pass
+      tests/ci/test_terraform_hcl_expressions.py::test_anything_else_is_refused
+      tests/ci/test_terraform_hcl_expressions.py::test_arithmetic_over_anything_else_is_refused
+      tests/ci/test_terraform_hcl_expressions.py::test_fixed_statement_passes_only_word_for_word_and_in_place
+      tests/ci/test_terraform_hcl_expressions.py::test_real_roots_pass_and_any_unlisted_read_in_them_fails
+      tests/test_terraform_hcl_screen.py::test_the_closed_grammar_runs_in_the_screen
+      tests/checks/ci_guards/test_validate_trusted_plan_screen.py::test_an_unlisted_read_is_red_and_names_the_policy_file -q
+    expected: exit 0, every node passes
+    fix_if: a node fails or is missing; fix the module or the row, never the assertion
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: trusted-plan-screen-closed-grammar
+  - step: 2
+    phase: pre-deploy
+    action: The two trusted plan workflows' own screen commands, their python3 -I form included, on both roots.
+    command: >-
+      python3 -I scripts/ci/terraform_hcl_screen.py screen --root terraform/personal && python3 -I
+      scripts/ci/terraform_hcl_screen.py screen --root terraform/github --policy terraform/github
+    expected: exit 0 and PASS for each root
+    fix_if: a REFUSED line; the row lacks something main's root uses, so add it to the row
+    hermetic: true
+    expected_literals: ["PASS"]
+    graduation: waive
+    graduation_waiver_reason: Green on main too; it shows main's roots still pass, which validate_trusted_plan_screen already guards.
+  - step: 3
+    phase: pre-deploy
+    action: The new screen over every tree of either root merged since 2026-11-25 (9 on 2026-12-22), so ordinary changes still pass.
+    command: |-
+      bin/venv-python -c "
+      import subprocess
+      from scripts.ci import terraform_hcl_screen as screen, terraform_hcl_screen_policy as policies
+      git = lambda *a: subprocess.run(['git', *a], capture_output=True, text=True, check=True).stdout
+      seen = refused = 0
+      for root, policy in sorted(policies.POLICIES.items()):
+          for sha in git('log', '--first-parent', '--format=%H', '--since=2026-11-25', 'origin/main', '--', root).split():
+              names = [n for n in git('ls-tree', '--name-only', sha, root + '/').split() if n.endswith('.tf')]
+              found = screen.screen_tree({n.rsplit('/', 1)[1]: git('show', sha + ':' + n) for n in names}, policy)
+              seen, refused = seen + 1, refused + bool(found)
+              if found:
+                  print(sha[:8], root, found[:3])
+      print('TREES', seen, 'REFUSED', refused)
+      raise SystemExit(1 if refused or not seen else 0)
+      "
+    expected: exit 0 and a TREES line with at least 9 trees and REFUSED 0
+    fix_if: >-
+      a refused tree; if main still reads that way, the row lacks it; if a later merge removed it, name the tree in the build
+      report and leave the row narrow
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time look at history; the standing guard is validate_trusted_plan_screen on every PR.
+  - step: 4
+    phase: pre-deploy
+    action: The suites that read the screen, its policy, the overlay and the bootstrap apply.
+    command: >-
+      bin/venv-python -m pytest tests/ci/test_terraform_hcl_expressions.py tests/test_terraform_hcl_screen.py
+      tests/checks/ci_guards/test_validate_trusted_plan_screen.py
+      tests/checks/ci_guards/test_validate_trusted_plan_environment.py
+      tests/checks/ci_guards/test_validate_bootstrap_apply.py tests/checks/iam_tf/test_scheduled_workflow_dispatch.py
+      tests/test_trusted_plan_overlay.py tests/test_terraform_bootstrap_apply_gate.py
+      tests/test_terraform_bootstrap_apply_gate_check.py -q
+    expected: exit 0, no failures
+    fix_if: >-
+      an existing node fails other than the three accept cases and the pre_globs node the scope names; fix the source, never
+      the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Standing suites CI already selects for these files; adds no new guard.
+  - step: 5
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/ci/terraform_hcl_expressions.py
+    behavior: every form outside the grammar and every unlisted read is refused, and a fixed statement passes only word for word in its place
+    verification_step: 1
+    test_selector: tests/ci/test_terraform_hcl_expressions.py::test_anything_else_is_refused
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/ci/terraform_hcl_screen_policy.py
+    behavior: each row lists what its root reads and no more, so an unlisted name in any file is refused
+    verification_step: 1
+    test_selector: tests/ci/test_terraform_hcl_expressions.py::test_real_roots_pass_and_any_unlisted_read_in_them_fails
+    red_green_expectation: red before (the rows lack the fields), green after
+  - source: scripts/ci/terraform_hcl_screen.py
+    behavior: the screen and its CLI report the grammar's findings
+    verification_step: 1
+    test_selector: tests/test_terraform_hcl_screen.py::test_the_closed_grammar_runs_in_the_screen
+    red_green_expectation: red before (the text passes), green after
+  - source: scripts/checks/ci_guards/validate_trusted_plan_screen.py
+    behavior: a refusal on main's tree names the policy file and that its row merges first
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_trusted_plan_screen.py::test_an_unlisted_read_is_red_and_names_the_policy_file
+    red_green_expectation: red before (no such finding or wording), green after
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: a PR that edits only the new module runs validate_trusted_plan_screen
+    verification_step: 4
+    test_selector: tests/checks/ci_guards/test_validate_trusted_plan_screen.py::test_manifest_pre_globs_cover_both_roots
+    red_green_expectation: red before (the glob is absent), green after
+  - source: scripts/checks/ci_guards/validate_bootstrap_apply.py
+    behavior: the bootstrap apply's path list holds every module its screen imports
+    verification_step: 4
+    test_selector: tests/checks/ci_guards/test_validate_bootstrap_apply.py::test_push_paths_hold_every_module_the_hcl_screen_imports
+    red_green_expectation: red while PUSH_PATHS lacks the new module, green with it
+  - source: .github/workflows/terraform-bootstrap-apply.yml
+    behavior: the push path filter equals the check's list, so a change to the new module runs the workflow
+    verification_step: 4
+    test_selector: tests/checks/ci_guards/test_validate_bootstrap_apply.py::test_real_tree_passes_every_predicate
+    red_green_expectation: red while only PUSH_PATHS holds the new module, green when the workflow does too
+  - source: .github/CODEOWNERS
+    behavior: every module the trusted plan job imports is code-owned, the new one included
+    verification_step: 4
+    test_selector: tests/checks/ci_guards/test_validate_trusted_plan_environment.py::test_real_tree_is_green
+    red_green_expectation: red while the new module has no code owner, green with its row
+constraints:
+  - Decision 238 cl.3 and cl.4 stand as written; this narrows what the static screen accepts and changes no role, trust or comment.
+  - The bootstrap workflow's push filter gains the new module and nothing else; its approval step (Decision 257 cl.1) is untouched.
+  - No .tf file changes, so the build pull request starts no trusted plan.
+  - The screen stays stdlib only and runs under python3 -I from main's checkout.
+  - Never weaken an existing refusal case to land the change (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "APPROVED: Benjamin, 2026-12-22 21:34 UTC, on a decision card (allow only known-safe uses): stored secrets stay readable only in the few lines that need them today, anything unlisted is refused, this plan merges, and the build merges once its checks pass."
+  - "Decision-scout r1 (head 246b4bcc) FLAGS_FOUND; Decisions triaged: 260 of 260; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.9 3/5. CITE: 235, 238, 257. WARN 279 (a CODEOWNERS line is gated wording): folded, approved-text sidecar added; no hashed input moved."
+  - "WHAT BENJAMIN DOES: on this plan pull request, approves the approved-text run for the one CODEOWNERS line (Decisions 246 and 279), asked for after the critique's PROCEED; on the build pull request, gives the GitHub code-owner approval (the new module, the screen, the policy and the bootstrap workflow are code-owned). No AWS step, no secret."
+  - "Reference implementation, tested, with its design notes: /mnt/project-files/trusted-plan-screen/ (REFERENCE.patch, DESIGN-NOTES.md). The build starts from it, owns every line, and keeps its PR text as general as this plan."
+  - "Measured on it, 2026-12-22: both roots pass; all 9 trees merged since 2026-11-25 pass; earlier trees since 2026-10-20 differ only in statements later merges removed. Against Terraform 1.10.5's own parser (hcl 2.23.0) and evaluator, about 385,000 generated texts gave no disagreement. The 7,920 tests the fast tier selected for it pass."
+  - "COST FOR LATER TERRAFORM WORK: a new input variable, attribute read or expression form needs a policy row in a PR that merges first; four merged changes since 2026-10-20 would have needed one. Until that row is on main, a refused PR gets no saved plan and waits."
+  - "The rec's second part is dropped, not deferred: with protected values held to fixed statements it would change nothing (design notes, section 5)."
+  - "OVERLAP: open PR #3150 (PLAN-folder-agents-md-prep) adds one name to DOC_FILES in terraform_hcl_screen.py and one test beside it; unbuilt PLAN-ci-rca-taxonomy-split and PLAN-persona-host-onto-resolver edit other _manifest.py rows, PLAN-history-rewrite-cutover other CODEOWNERS rows. Different lines each time, so whichever lands second takes main in."
+  - "Unbuilt PLAN-bootstrap-trusted-pr-plan (rec-5168, CI Reform) adds a policy row: if it builds second its row fills the four new fields, if first this build fills them for it. rec-4619 (High) takes the catalog password out of Terraform; its build then removes the fixed statements."
+  - "rec-6563 (PLAN-trusted-plan-digest-handover, #3274) waits for this plan to merge and its build for this build."
+  - "The merge starts one terraform-bootstrap-apply preview (its path filter); with nothing to apply it asks for nothing."
+  - "Tier V2: the screen is a pure text check, and step 2 runs the workflows' exact command on both roots."
+  - "TEST BREADTH, declared: selection_budget 2026-12-22 on these 12 paths says 236 test files, breadth_waived, predicted CI elapsed 257 to 921 s. Each changed screen or check file selects about 225 of them alone, because the manifest tests import every check, so a split would not cut it."
+  - "Graduated checks trusted-plan-screen and trusted-plan-screen-main kept: every node they run stays."
+  - "RED MAIN (red_overlap, 2026-12-22 23:13 UTC): blocked by rec-6518 (over its repair time) and rec-6543 (shares tests that _manifest.py selects). Deferred: both are faults of the telemetry reader Lambda with their own merged plans, rec-6543's build is on main (#3290) awaiting its closure, and this plan touches no reader file."
+gate_rounds:
+  - {gate: wording-check, round: 1, verdict: PASS, digest: 134e223c080c3a42361bcbfe9be144317913740886517df03f8e403e36d235ee, base: 5444f84ad940f272f1525b8505a3675296eec43a, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1a10145fa4ec41b16f379348f2552befe627febf86263814d9891a33f04d6e54"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158142782024
+    findings:
+      - id: "6:verification_plan.step[2].command"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan.step[2].command"
+        subject: the step's action says the workflows' own python3 -I form is what it runs
+        disposition: applied-wording
+      - id: "11:acceptance_criteria[3]"
+        severity: nit
+        origin: judgement
+        anchor: "acceptance_criteria[3]"
+        subject: the criterion defines a protected value as one a row's fixed statements hold
+        disposition: applied-wording
+      - id: "10:context[14]"
+        severity: nit
+        origin: judgement
+        anchor: "context[14]"
+        subject: "BUILD NOTE: re-run red_overlap on this plan at build start; if it still blocks, wait for rec-6543 and rec-6518 to close, never override"
+        disposition: build-note
+      - id: "12c-1:test_obligations[0]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[0]"
+        subject: "BUILD NOTE: the fixed-statement half is test_fixed_statement_passes_only_word_for_word_and_in_place; keep both nodes in step 1's command"
+        disposition: build-note
+      - id: "5d:verification_plan.step[3]"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan.step[3]"
+        subject: "BUILD NOTE: complete each row from its root on main at build time, then steps 2 and 3 re-measure both roots and the tree count"
+        disposition: build-note
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Apply the reference implementation, then run the grammar over both roots on current main and add to the rows only what main reads now.
+  - Tests -- the four test files in scope; show each red limb test_obligations names first.
+  - Registration rows -- CODEOWNERS (the approved line, word for word), the check's pre_globs, the bootstrap workflow's path filter and PUSH_PATHS.
+  - >-
+    In the build pull request, add weakening_dispositions to this plan (the wording check refuses it before the code
+    exists): "[assertion-changed] tests/checks/ci_guards/test_validate_trusted_plan_screen.py::test_manifest_pre_globs_cover_both_roots",
+    planned-change, cite "test_obligations[4]". Any other candidate is a plan defect to report.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the PR: the screen goes back to its list of refused constructs. Nothing stored changes shape, and no open pull
+  request needs an edit.

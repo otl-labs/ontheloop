@@ -22,7 +22,7 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.contracts import ContractValidationError, validate_status_transition
-from scripts.contracts_schema import ChangeClass, ContractClass, ContractDocument, ContractStatus
+from scripts.contracts_schema import ChangeClass, ContractClass, ContractDocument, ContractStatus, FieldSpec
 
 _REQUIRED_INLINE_KEYS: tuple[str, ...] = ("description", "semantics", "populated_by", "dq_intent")
 
@@ -52,7 +52,9 @@ def check_required_inline_fields(doc: ContractDocument) -> list[str]:
     return errors
 
 
-def check_amendment_for_diff(base_doc: ContractDocument, head_doc: ContractDocument) -> list[str]:
+def check_amendment_for_diff(
+    base_doc: ContractDocument, head_doc: ContractDocument, head_resolved: dict[str, FieldSpec] | None = None
+) -> list[str]:
     """Return error strings for description/semantics changes lacking a valid amendment entry.
 
     Category 6 (INTENT Invariant 3/4, Part 9I): any change to contract.description or a field's
@@ -62,6 +64,9 @@ def check_amendment_for_diff(base_doc: ContractDocument, head_doc: ContractDocum
     semantic_break: true (a genuine redefinition through the ritual). Both a bare diff (no new
     entry) and a mislabelled entry (prose_improvement with semantic_break: true, or a non-prose
     change_class with semantic_break: false) are rejected.
+
+    A field inline at the base and a $ref at the head is compared with its head_resolved definition, when given, so a
+    verbatim move behind a $ref is no change.
     """
     errors: list[str] = []
 
@@ -78,6 +83,8 @@ def check_amendment_for_diff(base_doc: ContractDocument, head_doc: ContractDocum
         base_spec = base_fields.get(name)
         if base_spec is None:
             continue
+        if head_resolved and base_spec.ref is None and head_spec.ref is not None:
+            head_spec = head_resolved.get(name, head_spec)
         attr_changed = any(getattr(base_spec, attr) != getattr(head_spec, attr) for attr in ("description", "semantics"))
         if attr_changed:
             base_field_log = [e.model_dump() for e in (base_spec.amendment_log or [])]

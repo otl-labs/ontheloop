@@ -114,7 +114,7 @@ def print_list(rows: list[dict[str, Any]], out: TextIO) -> None:
         print(
             f"{_day(r)} {r['persona']} {r['producer']} {r['model'] or '-'} {r['outcome'] or 'open'} {r['session_id']} {where} "
             f"calls={r['model_call_count']} in={num(r['tokens_input_total'])} out={num(r['tokens_output_total'])} "
-            f"rows={len(r['transcript_keys'])}",
+            f"rows={r['transcript_row_count']}",
             file=out,
         )
     print_totals(rows, out)
@@ -122,8 +122,8 @@ def print_list(rows: list[dict[str, Any]], out: TextIO) -> None:
 
 def print_totals(rows: list[dict[str, Any]], out: TextIO) -> None:
     conflicted = sum(1 for r in rows if r["derivation_conflicted"])
-    keys = sum(len(r["transcript_keys"]) for r in rows)
-    print(f"totals runs={len(rows)} transcript_rows={keys} conflicted={conflicted}", file=out)
+    count = sum(r["transcript_row_count"] for r in rows)
+    print(f"totals runs={len(rows)} transcript_rows={count} conflicted={conflicted}", file=out)
 
 
 def print_counts(rows: list[dict[str, Any]], out: TextIO) -> None:
@@ -134,7 +134,7 @@ def print_counts(rows: list[dict[str, Any]], out: TextIO) -> None:
         group = groups[key]
         per_session = {r["session_id"]: r for r in group}.values()
         tokens = {k: sum(r[f"tokens_{k}_total"] or 0 for r in per_session) for k in ("input", "output")}
-        with_rows = sum(1 for r in group if r["transcript_keys"])
+        with_rows = sum(1 for r in group if r["transcript_row_count"])
         print(
             f"{' '.join(key)} runs={len(group)} with_transcript={with_rows} in={tokens['input']} out={tokens['output']}",
             file=out,

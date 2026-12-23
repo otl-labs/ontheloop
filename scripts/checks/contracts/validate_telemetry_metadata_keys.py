@@ -21,6 +21,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import _population
 from scripts.checks.contracts.validate_telemetry_field_realization import load_inputs
+from scripts.contracts import ContractValidationError
 from scripts.paths import contract_rel, current, role_rel
 
 _REGISTRY_REL = contract_rel("telemetry-metadata-keys.yaml")
@@ -119,7 +120,7 @@ def validate_telemetry_metadata_keys(failed: list[str], *, root: Path | None = N
     root = root if root is not None else current().project_root
     try:
         errors, examined = metadata_key_errors(*load_registry_inputs(root))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError, ContractValidationError) as exc:
         errors, examined = [f"inputs unreadable: {exc!r}"], 0
     registry.examined(examined, unit="key rows")
     for err in errors:

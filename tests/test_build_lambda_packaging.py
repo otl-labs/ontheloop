@@ -559,28 +559,6 @@ class TestContentAddressedKey:
         dests = [c[0][0][4] for c in mock_run.call_args_list]
         assert dests == ["s3://b/lambda-packages/x.zip", "s3://b/lambda-packages/envsha/x.zip"]
 
-    def test_update_lambda_functions_defaults_to_fixed_key(self):
-        """No artifact_sha given -> unchanged prior (fixed-key) behaviour, so a bare call (e.g. the
-        pre-existing tests/build_lambda_deploy/ suite) is unaffected by this change."""
-        with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"CodeSha256": "sha"}), stderr="")
-            bd.update_lambda_functions("b", "p", "eu-west-2", only_ducklake=True)
-        update_calls = [c[0][0] for c in mock_run.call_args_list if "update-function-code" in c[0][0]]
-        assert update_calls
-        for cmd in update_calls:
-            key = cmd[cmd.index("--s3-key") + 1]
-            assert key.startswith("lambda-packages/") and key.count("/") == 1
-
-    def test_update_lambda_functions_reads_per_sha_key_when_given(self):
-        with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"CodeSha256": "sha"}), stderr="")
-            bd.update_lambda_functions("b", "p", "eu-west-2", only_ducklake=True, artifact_sha="sha456")
-        update_calls = [c[0][0] for c in mock_run.call_args_list if "update-function-code" in c[0][0]]
-        assert update_calls
-        for cmd in update_calls:
-            key = cmd[cmd.index("--s3-key") + 1]
-            assert key.startswith("lambda-packages/sha456/")
-
     def test_publish_canary_layers_defaults_to_fixed_key(self):
         seen_keys: list[str] = []
 

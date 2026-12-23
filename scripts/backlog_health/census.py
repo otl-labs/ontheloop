@@ -1,7 +1,7 @@
 """Backlog-health census (PLAN-backlog-health-detection, Decision 62 2026-06-16 amendment / CD.12).
 
-One structural read of every open recommendation -- `current_state("ops_recommendations",
-row_filter="status = 'open'")` -- followed by CLASSIFICATION ONLY: every open rec's `acceptance`
+One read of every open recommendation -- the `open_recs_page` named verb, page by page, carrying only
+the columns this package uses -- followed by CLASSIFICATION ONLY: every open rec's `acceptance`
 command is sorted into one of five buckets without executing anything. classify.py and probe.py
 consume this module's output; neither this module nor classify.py ever runs a rec-authored
 command (see probe.py's module docstring for the sole-executor invariant this package holds to).
@@ -42,8 +42,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
-
-_TABLE = "ops_recommendations"
 
 PROBEABLE = "probeable"
 PROSE_ONLY = "prose_only"
@@ -205,30 +203,40 @@ def _make_reader(profile: Optional[str] = None) -> Any:
     return make_reader(profile=profile)
 
 
+def _read_every_page(reader: Any) -> list[dict[str, Any]]:
+    """Every open rec, one open_recs_page call per 5000; a page that ends short of its own total raises, never truncates."""
+    rows: list[dict[str, Any]] = []
+    while page := reader.named("open_recs_page", after_id=rows[-1]["id"] if rows else ""):
+        rows.extend(page)
+        if len(page) >= page[0]["total"]:
+            return rows
+    if rows:
+        raise RuntimeError(f"backlog_health.census: no page after {rows[-1]['id']!r}, short of its total")
+    return rows
+
+
 def read_open_recs(
     *,
     rows: Optional[list[dict[str, Any]]] = None,
     reader: Any = None,
     profile: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """The one structural read: `current_state("ops_recommendations", row_filter="status =
-    'open'")`. `rows` is the test-injection seam (treated as if it were already the read's
-    result). Asserts every returned row's `status` is literally "open" -- a cheap standing
-    invariant against a filter mis-bind (mirrors scripts.rec_episode's anti-silent-None
-    guarantee for its own scoped reads)."""
+    """Every open rec, read through the `open_recs_page` verb. `rows` is the test-injection seam (treated as if it were
+    already the read's result). Asserts every returned row's `status` is literally "open" -- a cheap standing invariant
+    against a filter mis-bind (mirrors scripts.rec_episode's anti-silent-None guarantee for its own scoped reads)."""
     live_rows = rows
     if live_rows is None:
         live_reader = reader if reader is not None else _make_reader(profile)
-        live_rows = live_reader.current_state(_TABLE, row_filter="status = 'open'")
+        live_rows = _read_every_page(live_reader)
 
     for row in live_rows:
         missing = [k for k in _REQUIRED_KEYS if k not in row]
         if missing:
-            raise RuntimeError(f"backlog_health.census: row is missing required key(s) {missing}: {row!r}")
+            raise RuntimeError(f"backlog_health.census: row {row.get('id')!r} is missing required key(s) {missing}")
         if row.get("status") != "open":
             raise RuntimeError(
                 f"backlog_health.census: row {row.get('id')!r} has status={row.get('status')!r}, "
-                "expected 'open' -- the row_filter='status = ''open''' read returned a row it "
+                "expected 'open' -- open_recs_page returned a row it "
                 "should never have projected."
             )
     return live_rows
@@ -278,8 +286,9 @@ def run_census(
     repo_root: Path = ROOT,
 ) -> dict[str, Any]:
     """Full census: read every open rec, classify each into a bucket, and emit the probe-input
-    payload (probeable set only, each entry stamped with an acceptance_sha256 escalate.py rejoins
-    verdicts against) plus the recent-commit list classify.py's satisfied-vs-vacuous split needs.
+    payload (probeable set only: id, acceptance and the acceptance_sha256 escalate.py rejoins verdicts
+    against, the only rec fields the probe stage reads) plus the recent-commit list classify.py's
+    satisfied-vs-vacuous split needs.
     """
     open_rows = read_open_recs(rows=rows, reader=reader, profile=profile)
     bucket_rows: dict[str, list[dict[str, Any]]] = {b: [] for b in BUCKETS}
@@ -290,7 +299,6 @@ def run_census(
     probe_payload = [
         {
             "id": row["id"],
-            "file": row.get("file"),
             "acceptance": row.get("acceptance"),
             "acceptance_sha256": hashlib.sha256((row.get("acceptance") or "").encode("utf-8")).hexdigest(),
         }
