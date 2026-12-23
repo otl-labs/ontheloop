@@ -155,7 +155,7 @@ def replayable(tree: str) -> tuple[dict[str, str] | None, str]:
     if kind != "corpus" or f"{name}.json" not in _cases():
         return None, name
     body = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
-    if name == "secrets" or "full_output_cap_bytes" in body:
+    if not body.get("files") or "full_output_cap_bytes" in body:
         return None, name
     return body["files"], name
 

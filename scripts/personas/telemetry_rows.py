@@ -1,6 +1,6 @@
 """Entry point: map one run_persona events file and its host-run sidecar to telemetry rows in a rows file (sends nothing).
 
-Usage: bin/venv-python -m scripts.personas.telemetry_rows --events PATH --host-run PATH --out PATH
+Usage: bin/venv-python -m scripts.personas.telemetry_rows --events PATH --host-run PATH --out PATH [--content PATH]
 Exit 0 rows file written; 2 refused; 3 deferred (no file); 4 producer HALT (no file).
 """
 
@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--events", required=True, type=Path)
     parser.add_argument("--host-run", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--content", type=Path)
     args = parser.parse_args(argv)
     try:
         events = json.loads(args.events.read_text(encoding="utf-8"))
@@ -58,8 +59,14 @@ def main(argv: list[str] | None = None) -> int:
         host_run: bytes | None = args.host_run.read_bytes()
     except OSError:
         host_run = None
+    content: str | None = None
+    if args.content is not None:
+        try:
+            content = args.content.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            pass
     try:
-        result = map_run(events, host_run)
+        result = map_run(events, host_run, content)
     except ProducerHalt as exc:
         print(f"halt: {exc}", file=sys.stderr)
         return 4

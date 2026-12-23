@@ -126,5 +126,15 @@ PERSONA_RUN_FIELDS = (
     "tokens_cache_read_total",
     "tokens_cache_creation_total",
     "usage_missing_count",
-    "transcript_keys",
+    "transcript_row_count",
+)
+
+TRANSCRIPT_KEY_FIELDS = (
+    "session_id",
+    "producer",
+    "event_id",
+    "parser_version",
+    "purpose",
+    "event_timestamp",
+    "conflicted",
 )

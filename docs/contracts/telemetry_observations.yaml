@@ -52,7 +52,7 @@ fields:
     $ref: telemetry-event-envelope.yaml#/contract/fields/entity_ref
     dq_intent_local: {not_null: true}
     governance_notes_local: >-
-      Per observation_type: tool_call entity_ref = its toolUseId; turn entity_ref = '<session entity_ref>/<promptId>' (a sub-agent record may reuse the parent's promptId); process_event entity_ref = its own external_ref; phase/step entity_ref = the producer's own stable label for that node.
+      Per observation_type: tool_call entity_ref = its toolUseId (litellm: '<session>/call/<turn>/tool/<i>'); turn entity_ref = '<session entity_ref>/<promptId>' (a sub-agent record may reuse the parent's promptId); process_event entity_ref = its own external_ref; phase/step entity_ref = the producer's own stable label for that node.
       observation_ref (below) carries this row's OWN reference when the row is instead referencing (rather than defining) an observation.
   producer:
     $ref: telemetry-event-envelope.yaml#/contract/fields/producer
@@ -83,7 +83,7 @@ fields:
   parent_observation_id:
     $ref: parent-observation-id.yaml#/contract/fields/parent_observation_id
     governance_notes_local: >-
-      FOREIGN KEY self-reference building the in-session tree: a step's parent is its phase; a tool_call's parent is its turn. NULL = a root observation directly under the session. Derived using the enclosing node's own domain tag over this row's parent_observation_ref. A process_event's parent is
+      FOREIGN KEY self-reference building the in-session tree: a step's parent is its phase; a tool_call's parent is its turn (NULL for a producer without turn rows, litellm). NULL = a root observation directly under the session. Derived using the enclosing node's own domain tag over this row's parent_observation_ref. A process_event's parent is
       the tool_call the hook gated when that call is in the stream, else the enclosing turn, else NULL (a root). That parentage is a cross-row fact, so it is prose only here: its DQ intent belongs to rec-4101 (Decision 210 cl.2), whose monitor, the reader's telemetry_orphan_counts verb alarmed daily by the telemetry-verification workflow, checks that the parent exists in the tree; which node a process_event parents to is a residual owned by rec-4439. The claude_code producer's gate:<check> and precommit:<hook> process_events are not hook-gated: each parents to the Bash tool_call whose output carried its marker.
       From parser_version 7 a hook process_event is ONE row per hook RUN: the twin records Claude Code writes for a stdout-printing hook run (rule HG-1: a heldContent copy and a plain copy sharing toolUseID, hookEvent, hookName, command and durationMs) never become rows, and the first copy in file order is the row. A SessionStart startup, clear or resume hook record never has an enclosing turn, so its parent is NULL even when Claude Code wrote it after a prompt record (on any surface); the DQ intent for the process_event parentage is rec-4439's (PLAN-telemetry-late-hook-records, rec-4633).
     joins:
@@ -144,7 +144,7 @@ fields:
     nullable: true
     description: Ordinal position of the node among its siblings under the same parent (0/1-based).
     semantics: Deterministic sibling ordering independent of ULID time-order. Null for kinds without an intrinsic order (process_event, model_call).
-    populated_by: the claude_code producer.
+    populated_by: the claude_code and litellm producers.
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded populated_by wording to the write-boundary model; field meaning unchanged."}
@@ -254,9 +254,11 @@ fields:
     iceberg_type: string
     nullable: true
     description: "How a tool call's output was captured: not_persisted | captured | omitted_oversize | unavailable | no_result."
-    semantics: "On a tool_call close. captured = the harness persisted it and a tool_output transcript row holds it; omitted_oversize = persisted above the cap (an omission row); unavailable = persisted but unreadable; no_result = the synthetic interrupted close."
-    populated_by: the claude_code producer, at the tool_call close.
+    semantics: "On a tool_call close. captured = the harness persisted it and a tool_output transcript row holds it; omitted_oversize = persisted above the cap (an omission row); unavailable = persisted but unreadable, or (litellm, every close but the interrupted one) reply text never in the public rows file, held only in the private transcript when logged (Decision 290 cl.2); no_result = the synthetic interrupted close."
+    populated_by: the claude_code and litellm producers, at the tool_call close.
     dq_intent: {required_when: {event_kind: [close], observation_type: [tool_call]}, accepted_values: {values: [not_persisted, captured, omitted_oversize, unavailable, no_result]}}
+    amendment_log:
+      - {date: "2026-12-23", semantic_break: true, change_class: governance_note_add, summary: "PLAN-litellm-tool-call-observations (rec-6102): unavailable also marks a litellm tool_call close whose reply text is withheld from the public rows file; no value added.", migration_story: "No litellm tool_call row existed before parser_version 3."}
   output_bytes:
     type: int
     iceberg_type: bigint
@@ -315,7 +317,7 @@ fields:
       - {date: "2026-11-12", semantic_break: true, change_class: governance_note_add, summary: "PLAN-persona-run-identity-contract (rec-4433, Decision 222's typed-columns choice): prompt_hash leaves the STEP and MODEL_CALL key lists; a definition hash is the typed telemetry_agents.definition_sha256.", migration_story: "No stored row changes: no telemetry producer ever wrote metadata.prompt_hash (src/turn_capture writes no such key), so no stored row carries it."}
       - {date: "2026-09-24", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): dropped rec-id/rec_filed cross-references now covered by the typed rec_id column, and updated the promoted-fields list to name the four token classes; the JSON bag's role is otherwise unchanged."}
 realization:
-  produced: {write_boundary: [event_id, created_timestamp, tenant_id, project_id, session_id, parent_observation_id, observation_id], claude_code: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, observation_type, name, sequence, outcome, severity, model, tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, billing_shape, output_capture, output_bytes, output_sha256, output_lines, reasoning_visibility, reasoning_tokens, usage_final, usage_source, requested_model, reasoning_effort, cache_creation_1h_tokens, cache_creation_5m_tokens, metadata], litellm: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, observation_type, name, outcome, model, tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, attempt, provider, persona_backend, billing_shape, reasoning_visibility, reasoning_tokens, usage_final, usage_source, requested_model, reasoning_effort, cache_creation_1h_tokens, cache_creation_5m_tokens, metadata]}
+  produced: {write_boundary: [event_id, created_timestamp, tenant_id, project_id, session_id, parent_observation_id, observation_id], claude_code: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, observation_type, name, sequence, outcome, severity, model, tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, billing_shape, output_capture, output_bytes, output_sha256, output_lines, reasoning_visibility, reasoning_tokens, usage_final, usage_source, requested_model, reasoning_effort, cache_creation_1h_tokens, cache_creation_5m_tokens, metadata], litellm: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, observation_type, name, sequence, output_capture, outcome, model, tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, attempt, provider, persona_backend, billing_shape, reasoning_visibility, reasoning_tokens, usage_final, usage_source, requested_model, reasoning_effort, cache_creation_1h_tokens, cache_creation_5m_tokens, metadata]}
   unproduced: {rec-4031: [cost_usd_reported], rec-5483: [exit_code]}
   retired: {rec-4600: [acceptance_passed, time_lost_seconds, rec_id]}
 governance:
@@ -332,6 +334,7 @@ governance_notes: >-
   from a Class C baseline keeps `nullable: true` at the column axis with a declared `not_null` at the DQ axis; the event projection emits NOT NULL from the DQ axis for such keys. Provisioned in the production telemetry catalog (Decision 230). KNOWN GAPS: rec-4032 (the later
   materialised friction-labels form of the reader's rules file), rec-4031 (the cost_usd effective-dated price-mapping reader).
 amendment_log:
+  - {date: "2026-12-23", semantic_break: false, change_class: governance_note_add, summary: "PLAN-litellm-tool-call-observations: litellm emits tool_call rows."}
   - {date: "2026-12-22", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-model-usage-contract (rec-6454): 16 model_call usage and cost fields moved verbatim to telemetry-model-usage.yaml behind per-field $refs."}
   - {date: "2026-10-27", semantic_break: true, change_class: accepted_values_extend, summary: "PLAN-billing-shape-local (rec-4561, Decision 234 clause 4): billing_shape admits local and cost_usd derives NULL for it, operator-approved 2026-10-27; per-field changes are on their own fields' logs."}
   - {date: "2026-10-25", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-production-catalog: status statements say provisioned in the production catalog (Decision 230)."}
