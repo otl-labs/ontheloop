@@ -1,0 +1,189 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: postflight-reads-through-resolver
+intent: >-
+  Move the scripts/postflight package off its own file location (rec-5968, a child of rec-5576): its git calls, log pruning
+  and max-age read find the project through the path resolver at call time, so the session close follows the resolved
+  project root and the package holds zero module-location roots. The root constant and the two log-folder constants
+  derived from it are deleted, and the tests that patched them move to the fixture_project override point.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-postflight-reads-through-resolver.yaml
+phase: >-
+  T4.40 c19 (partial: one of four children of rec-5576; the hooks child rec-5955 builds last and flips c19, so
+  closes_criteria is empty here).
+closes_criteria: []
+cites: [dec:235, dec:292, dec:295]
+amends: []
+introduces: []
+scope:
+- file: scripts/postflight/_common.py
+  action: Modify
+  purpose: >-
+    Delete ROOT, LOGS_DIR and ARCHIVE_DIR; no replacement constant, alias or module __getattr__, so a stale patch of any of
+    them raises AttributeError. _run's default cwd becomes current().project_root, read at call time; an explicit cwd
+    still wins. The docstring says paths resolve at call time. ProjectRootNotFound is not caught here or in any caller.
+  new_imports: [scripts.paths]
+- file: scripts/postflight/housekeeping.py
+  action: Modify
+  purpose: >-
+    prune_telemetry_logs and run_log_housekeeping join "logs" (and "archive" under it) onto current().project_root once per
+    call; logs/ is untracked state, so a join and no role. _load_max_age_days joins config/config.yaml onto it the same
+    way, resolved before its try block so its broad except never hides an unresolved project. run_metrics is unchanged:
+    its scripts/session/metrics.py argv stays (rec-6716).
+  new_imports: [scripts.paths]
+- file: scripts/session/postflight.py
+  action: Modify
+  purpose: >-
+    Only the re-export block changes: it drops ROOT, LOGS_DIR and ARCHIVE_DIR. Its _ROOT bootstrap, usage docstring and
+    self-reinvocation belong to rec-5952.
+- file: tests/session/postflight/test_postflight_reads_through_resolver.py
+  action: Create
+  purpose: >-
+    test_postflight_package_holds_zero_sites (acceptance): every .py under scripts/postflight/ has no module-location root
+    (root_sites) and no gated repository path (_repo_paths over the live tables), and the module list is not empty.
+    test_deleted_root_constants_absent: none of the three names is an attribute of scripts.postflight._common or of the
+    facade. test_run_defaults_to_the_project_root: with subprocess.run patched, inside fixture_project and from a cwd
+    outside it, _run passes the fixture root as cwd, and an explicit cwd is passed through.
+    test_logs_and_max_age_follow_the_project: from the same outside cwd, a planted config/config.yaml is what
+    _load_max_age_days reads, a planted old log line is pruned into the fixture's logs/archive, and the cwd gains no logs/.
+- file: tests/session/postflight/test_metrics_housekeeping.py
+  action: Modify
+  purpose: >-
+    The seven tests that patch LOGS_DIR, ARCHIVE_DIR or ROOT plant their files under fixture_project instead; every
+    assertion stays. test_prune_handles_no_logs_dir also asserts that no logs/ folder is created.
+- file: tests/test_session_postflight_decomposition.py
+  action: Modify
+  purpose: >-
+    FROZEN_EXPORTS drops the three deleted names and pins every other name as before.
+    test_common_logs_dir_intercepts_moved_prune keeps its name and assertions and plants its log under fixture_project;
+    the module and class docstrings say the fixture project steers it. The self-reinvocation tests belong to rec-5952.
+bundled_recommendations: [rec-5968]
+followon_recs: [rec-6716, rec-6717]
+infrastructure_dependencies: []
+acceptance_criteria:
+- scripts/postflight holds no module-location root and no gated repository path.
+- ROOT, LOGS_DIR and ARCHIVE_DIR no longer exist in the package or its facade, and no test names them.
+- Postflight's git calls, log pruning and max-age read follow the fixture project from a cwd outside it.
+- From a cwd with no project above it and no OTL_PROJECT_ROOT, postflight stops with ProjectRootNotFound instead of acting on its own checkout.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The acceptance node and the three resolution nodes pass; each is red on origin/main.
+  command: >-
+    bin/venv-python -m pytest
+    tests/session/postflight/test_postflight_reads_through_resolver.py::test_postflight_package_holds_zero_sites
+    tests/session/postflight/test_postflight_reads_through_resolver.py::test_deleted_root_constants_absent
+    tests/session/postflight/test_postflight_reads_through_resolver.py::test_run_defaults_to_the_project_root
+    tests/session/postflight/test_postflight_reads_through_resolver.py::test_logs_and_max_age_follow_the_project -q
+  expected: exit 0; all four nodes pass
+  expected_literals:
+  - 4 passed
+  fix_if: a node fails; fix the migration, never the assertion
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: graduate
+  graduation_check_id: postflight-reads-through-resolver
+- step: 2
+  phase: pre-deploy
+  action: Every touched or neighbouring suite passes.
+  command: >-
+    bin/venv-python -m pytest tests/session/postflight tests/test_session_postflight_decomposition.py
+    tests/session/test_session_cli_retired.py tests/test_session_postflight_evidence.py
+    tests/checks/hygiene/test_validate_file_location_roots.py -q
+  expected: exit 0
+  fix_if: a failure; fix inside scope, and a fix outside scope is a plan defect
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: The fast tier selects these files when their sources change.
+- step: 3
+  phase: pre-deploy
+  action: The live roots check passes and no reference to a deleted name is left.
+  command: >-
+    bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots
+    && ! git grep -nE "_common\.(ROOT|LOGS_DIR|ARCHIVE_DIR)\b|_common, \"(ROOT|LOGS_DIR|ARCHIVE_DIR)\"" -- scripts/postflight
+    scripts/session/postflight.py tests/session/postflight tests/test_session_postflight_decomposition.py
+    && ! git grep -nE "scripts\.postflight\._common\.(ROOT|LOGS_DIR|ARCHIVE_DIR)\b|session_postflight\.(ROOT|LOGS_DIR|ARCHIVE_DIR)\b"
+    -- scripts src tests .claude ontheloop && echo STALE_SWEEP_OK
+  expected: the roots check exits 0 and STALE_SWEEP_OK prints
+  fix_if: a finding or a stale reference; migrate it, never widen a gate
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: validate_file_location_roots and its zero lock run in the fast tier on every PR; the grep is a one-time retirement sweep.
+- step: 4
+  phase: pre-deploy
+  action: >-
+    The real command works from a subdirectory and, with OTL_PROJECT_ROOT set, from /tmp; from /tmp without it, it stops.
+  command: >-
+    mkdir -p logs; r="$PWD"; run() { PYTHONPATH="$r" "$r/bin/venv-python" -m scripts.session.postflight --log-housekeeping 2>&1; };
+    (cd docs && run | grep -q "No uncommitted") && (cd /tmp && OTL_PROJECT_ROOT="$r" run | grep -q "No uncommitted")
+    && (cd /tmp && unset OTL_PROJECT_ROOT && run | grep -q "ProjectRootNotFound: no project root") && echo REAL_RUN_OK
+  expected: REAL_RUN_OK prints (on origin/main the last run finds the checkout, so it does not)
+  fix_if: a run reports the wrong root or a caught error; fix the source
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: not-applicable
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/postflight/_common.py
+  behavior: _run starts commands in the resolved project unless a cwd is given
+  verification_step: 1
+  test_selector: tests/session/postflight/test_postflight_reads_through_resolver.py::test_run_defaults_to_the_project_root
+  red_green_expectation: red before (cwd is the checkout), green after
+- source: scripts/postflight/housekeeping.py
+  behavior: log pruning and the max-age read use the resolved project's logs/ and config/
+  verification_step: 1
+  test_selector: tests/session/postflight/test_postflight_reads_through_resolver.py::test_logs_and_max_age_follow_the_project
+  red_green_expectation: red before (the checkout's folders are read), green after
+- source: scripts/session/postflight.py
+  behavior: the facade no longer exports the deleted names
+  verification_step: 1
+  test_selector: tests/session/postflight/test_postflight_reads_through_resolver.py::test_deleted_root_constants_absent
+  red_green_expectation: red before (the names exist), green after
+constraints:
+- No behaviour change in this repository when postflight runs from anywhere inside the checkout.
+- No new path role, structural-assumptions row or setting; scripts/session/metrics.py is not edited (rec-5952's scope).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- "Tier Item Freshness Gate (T4.40 c19): open; the census on main 5dffd2da shows scripts/postflight roots=1 and no gated path; no sibling absorbs it."
+- "Siblings of rec-5576: rec-5953 (preflight), rec-5952 (session tools), rec-5955 (hooks, waits on all three). Default build order rec-5953, rec-5952, rec-5968, agreed with both planners on 2026-12-23, but this plan needs neither: it can build in any free gap, and whoever builds second rebases."
+- "Shared files with rec-5952 (draft PR 2730): scripts/session/postflight.py (its bootstrap, docstring and reinvocation; ours the re-export block) and tests/test_session_postflight_decomposition.py (its reinvocation tests; ours FROZEN_EXPORTS and the prune test)."
+- "Decided with notice, by blind consult 2026-12-23 (/mnt/project-files/resolver-migrations/rec-5968/advisor-brief/ADVICE.md): the metrics call stays as it is. Run with -m, scripts/session/metrics.py starts the whole suite with no timeout, before --auto's commit; the call and the suite run are fixed together in rec-6716. The unregistered max-age setting is rec-6717. rec-5968's title and context were narrowed to match; its acceptance is unchanged."
+- "Prototype on main 5dffd2da: /mnt/project-files/resolver-migrations/rec-5968/prototype.patch. The four new nodes fail without the source change and pass with it; the touched suites pass (102); validate_weakening_candidates lists none. The build writes its own change and its own red run."
+- "Selection budget 2026-12-23: 10 modules, predicted CI test half 7-23 s, within budget. Every scope file has at least 98 SLOC of headroom."
+- "The graduated shard session-cli-retired-tombstone names tests/test_session_postflight_decomposition.py (its flag-surface node) and is kept unchanged."
+- "PLAN-aws-profile-literals-use-resolver (rec-6328, unbuilt) deletes _SSO_PROFILE from the same _common.py, facade block and FROZEN_EXPORTS; whichever builds second rebases, and neither touches the other's names."
+- "red_overlap 2026-12-23: clear, no open red."
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Write test_postflight_reads_through_resolver.py and see its four nodes fail.
+- Move _common.py and housekeeping.py onto current().project_root, delete the three constants, and drop them from the facade's re-export block.
+- Move the seven tests in test_metrics_housekeeping.py and the prune test in test_session_postflight_decomposition.py onto fixture_project; narrow FROZEN_EXPORTS by the three names.
+- 'The squash commit body carries "Resolves: rec-5968".'
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the three constants and their patches come back together.
