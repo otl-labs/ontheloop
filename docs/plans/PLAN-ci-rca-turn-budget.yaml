@@ -1,0 +1,190 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-rca-turn-budget
+intent: >-
+  Solves rec-5519. The CI RCA prompt stops sending the agent to Bash for files the CLI always refuses, and tells the
+  agent its 30-turn limit and the turn by which it must start filing, so a run that cannot prove a cause files its best
+  diagnosis instead of being cut off with nothing. Prompt text and tests only: no tool grant, model, CLI pin, turn cap
+  or workflow change.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ci-rca-turn-budget.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5519 (High, ws-agents-in-github). The operator accepted it on
+  2026-12-22 as the one exception to leaving CI RCA as it is. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:226, dec:55, dec:72]
+amends: []
+introduces: []
+scope:
+  - file: .claude/agents/scheduled/ci-rca.md
+    action: Modify
+    purpose: >-
+      (a) Steps 1 and 2 open /tmp/ci-rca-failed.log and the local bundle path with the Read tool; their two bash fences
+      (cat /tmp/ci-rca-failed.log, cat <bundle_local_path>) go. (b) After the Tools Allowed list, one line: "Files under
+      `/tmp` open only with `Read` or `Grep`: Bash refuses a path outside the checkout even for a granted command such
+      as `cat`, and the refusal costs a turn." (c) A new `## Turn Budget` section before Read Verbs: "The run is cut off
+      after 30 turns (one turn is one reply, whatever number of tool calls it holds), and a run cut off before
+      `--file-rec` loses the whole diagnosis. Finish any recurrence reads and start Step 3 by turn 20 at the latest, with whatever you
+      have (sooner when there are several bundles). If the cause is still unproven, file your best-supported diagnosis with
+      `rca_confidence` low, or `undetermined` where Step 4 requires it, and say in `context` what would settle it. Once a
+      bundle has reached Step 3, do not go back to investigating it. Send independent reads together in one reply."
+      Nothing else changes.
+    new_imports: []
+  - file: tests/ci_rca/test_agent_tool_allowlist.py
+    action: Modify
+    purpose: >-
+      New node test_ci_rca_bash_blocks_never_read_outside_checkout: no command in any bash fence of the prompt names an
+      absolute path or the <bundle_local_path> placeholder, and Steps 1 and 2 each name the Read tool. New node
+      test_ci_rca_prompt_states_the_workflow_turn_cap: the Turn Budget section's cap equals the agent step's --max-turns
+      literal read from ci-rca.yml, and its filing turn is at least 8 below that cap. Existing nodes are unchanged.
+bundled_recommendations: [rec-5519]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - No bash fence in the prompt reads a path outside the checkout, and Steps 1 and 2 name the Read tool.
+  - The prompt states the same turn cap the workflow sets, so a later change to either reds a test until both agree.
+  - The allow list, model, effort, turn cap and CLI pin are unchanged, because neither workflow file nor config/claude-cli-version is in scope.
+  - A real model run on the merge commit files its diagnosis with no refused Bash read of a /tmp path.
+  - In the 14 days after merge no real CI RCA run ends at the turn limit.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5519 acceptance plus the turn-cap agreement.
+    command: >-
+      bin/venv-python -m pytest
+      tests/ci_rca/test_agent_tool_allowlist.py::test_ci_rca_bash_blocks_never_read_outside_checkout
+      tests/ci_rca/test_agent_tool_allowlist.py::test_ci_rca_prompt_states_the_workflow_turn_cap -q --no-cov
+    expected: exit 0; red before (both fences cat a path outside the checkout and no turn budget exists)
+    expected_literals:
+      - 2 passed
+    fix_if: a node fails; fix the prompt, never the node
+    hermetic: true
+    after_merge: false
+    after_merge_reason: null
+    graduation: graduate
+    graduation_check_id: ci-rca-turn-budget
+  - step: 2
+    phase: pre-deploy
+    action: The existing prompt, allow-list, entrypoint and smoke-wiring suites pass with no existing node edited.
+    command: >-
+      bin/venv-python -m pytest tests/test_ci_rca_prompt_contract.py tests/ci_rca/test_agent_tool_allowlist.py
+      tests/ci_rca/test_rca_agent_entrypoint.py tests/ci_rca/test_ci_rca_smoke_wiring.py -q --no-cov
+    expected: exit 0
+    fix_if: an existing node fails; fix the prompt, never the pinned assertion
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: These suites already run in both tiers; step 1 graduates the new behaviour.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 4
+    phase: post-deploy
+    action: Real run - the CI RCA Smoke run on the build's merge commit files its diagnosis with no refused /tmp read.
+    command: >-
+      git fetch -q origin main &&
+      SHA=$(git log origin/main --first-parent -1 --format=%H -S"## Turn Budget" -- .claude/agents/scheduled/ci-rca.md) &&
+      RUN=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca-smoke.yml/runs -f head_sha="$SHA" --jq '.workflow_runs[0].id') &&
+      JOB=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "smoke") | .id') &&
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB" --jq '"sha=" + .head_sha + " job=" + .conclusion' &&
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" | grep '"permission_denials"' | sed 's/^[^{]*//' |
+      jq -r '.subtype + " tmp_refusals=" + ([.permission_denials[] | select(.tool_name == "Bash") | .tool_input.command | select(test("/tmp/"))] | length | tostring)'
+    expected: job=success, then success tmp_refusals=0
+    fix_if: >-
+      tmp_refusals above 0: read the refused commands and sharpen the Tools Allowed line in a fix PR. A red job: read its
+      Verify line; revert the build if the smoke cannot be made green the same day
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the smoke runs only on a push to main
+    after_merge_due_days: 2
+  - step: 5
+    phase: post-deploy
+    action: Every real CI RCA run in the 14 days after merge files for itself, none at the turn limit.
+    command: >-
+      git fetch -q origin main &&
+      SINCE=$(TZ=UTC git log origin/main --first-parent -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd -S"## Turn Budget" -- .claude/agents/scheduled/ci-rca.md) &&
+      echo "since=$SINCE" &&
+      for C in success failure; do for P in 1 2 3; do gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca.yml/runs -f status=$C -f per_page=100 -f page=$P -f created=">=$SINCE" --jq '.workflow_runs[].id'; done; done | sort -u |
+      while read -r RUN; do
+      JOB=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(any(.steps[]?; .name == "Run ci-rca agent" and .conclusion != "skipped")) | .id' < /dev/null);
+      [ -n "$JOB" ] || continue;
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" < /dev/null | grep '"permission_denials"' | sed 's/^[^{]*//' |
+      jq -r --arg r "$RUN" '"run=" + $r + " " + .subtype + " turns=" + (.num_turns | tostring) + " tmp_refusals=" + ([.permission_denials[] | select(.tool_name == "Bash") | .tool_input.command | select(test("/tmp/"))] | length | tostring)'; done
+    expected: at least 5 run lines, every one success, none error_max_turns
+    fix_if: >-
+      error_max_turns: read that run's transcript for the turn at which it began Step 3; if it ignored the budget, take
+      the choice between a higher cap and a reminder from the workflow to the operator. Fewer than 5 lines: wait, re-run
+    hermetic: false
+    after_merge: true
+    after_merge_reason: only later failures on main start a real CI RCA run
+    after_merge_due_days: 14
+test_obligations:
+  - source: .claude/agents/scheduled/ci-rca.md
+    behavior: no refused read is instructed, and the stated turn cap is the workflow's
+    verification_step: 1
+    test_selector: tests/ci_rca/test_agent_tool_allowlist.py::test_ci_rca_bash_blocks_never_read_outside_checkout
+    red_green_expectation: red before (Steps 1 and 2 cat paths outside the checkout), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    Prompt text only. Every failed run is still filed, by the agent or by the unchanged fallback step, and no routing,
+    trigger or filing code changes.
+constraints:
+  - No tool grant is added or removed, so the agent can read and run exactly what it can today.
+  - The agent call stays equal in ci-rca.yml and ci-rca-smoke.yml; neither workflow is edited.
+  - No existing test node is loosened.
+  - "Outcome shift the operator accepted (Decisions 299 and 235 cl.1; 'write the plan', 2026-12-22 23:20Z): a run that proves no cause files a low-confidence rec and ends green, where it used to end red with a 'not diagnosed' fallback rec."
+  - No dollar figure enters the repository (Decision 221 cl.1).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 260 of 260; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 2/5. CITE: 72, 55, 226. Resolved: 298 NOTE -> item_outcomes; 142 RELATED (two wording clashes with Steps 4 and 5) -> Turn Budget text reworded; 299 NOTE -> next item."
+  - "Low-confidence recs stay visible in preflight's CI-RCA Abstention Review; the outcome shift itself is a constraint above."
+  - "Evidence, 2026-11-23 to 2026-12-22 (job logs of all 37 runs that started the agent): every run had 1 to 5 refused Bash calls. In the 33 runs whose transcripts were read by step, they cost about one whole turn a run, because the refused calls are sent together. Successful runs began filing between turn 10 and 28."
+  - "Correction to rec-5519: the refusals do not explain the 3 runs that filed nothing (47018862600, 47893383884, 48173111532). Each lost one or two turns to refusals and spent the rest investigating a validate_graduated_rerun red whose log says only 'Command exited 1'; each reached turn 30 without calling --file-rec. The prompt never tells the agent it has a limit. The fallback step filed an undiagnosed rec for all three (rec-5936, rec-6140, rec-6177)."
+  - "The turn-20 line is a judgement: Step 3 to the final marker takes 3 to 6 turns, plus a retry or two when the portal refuses a field. UNPROVEN that the agent obeys it: the smoke's fixture is easy (13 to 18 rounds), so only step 5 tests it, and at the past rate (3 in 37) a clean fortnight is supporting evidence, not proof."
+  - "Not chosen: --add-dir /tmp (puts the step's trusted inputs in redirect reach, rec-5519), a higher turn cap (costs more on every hard red and leaves the agent unaware of it), dropping Bash(cat:*) (edits both workflows for no saved turn)."
+  - "Neighbours: PLAN-ci-rca-smoke-direct-inputs (rec-6542, built in PR 3286) shares no file and keeps ci-rca.md as a smoke input (pinned in tests/test_ci_rca_smoke.py), so the build's merge starts the step 4 run. rec-4441, when planned, edits this prompt's preventive_action text, not these lines."
+  - "Registry shard ci-rca-prompt-allowlist-agree is kept as it is; its suite only gains nodes."
+  - "Selection budget 2026-12-22: within_budget."
+  - "red_overlap at plan write (2026-12-22 23:25Z): blocked by rec-6543 (telemetry reader out-of-memory red; overlap through selected tests only) and rec-6518 (same subsystem, past its 4 h SLO, no shared file). Deferral (Decision 226): this plan edits neither red's files; rec-6543's fix merged in PR 3290 and rec-6518's repair is planned in PR 3282. The build re-runs red_overlap."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d7852a982c1bf6ba0718dee672d2c86bbb05d4b6fdc8ac16cdd682852309c71a"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158140838351
+    findings:
+      - {id: "12c:verification_plan[step=5].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "in the proof, print the number of runs in the window; if fewer than 5 started, keep the step open and re-run it later, and name any run that crashed or timed out before printing a result line", disposition: build-note}
+      - {id: "5d:verification_plan[step=4].command", severity: nit, origin: mechanical, anchor: "verification_plan[step=4].command", subject: "when running steps 4 and 5, read the list as (.permission_denials // [])[] so a null list counts as zero refusals", disposition: build-note}
+      - {id: "5d:verification_plan[step=5].command", severity: nit, origin: mechanical, anchor: "verification_plan[step=5].command", subject: "the created filter takes the full timestamp (tested 2026-12-22, 203 runs); if a later run refuses it, pass the date alone and drop runs older than the merge", disposition: build-note}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[0].test_selector", subject: "the obligation is met only when both step 1 nodes pass; the turn-cap node is not optional", disposition: build-note}
+      - {id: "12c-1:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "assert the backticked tool name `Read` inside the body of each of Steps 1 and 2, since the bare word Read is already there on main; see that leg fail before the edit", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "two wording points in the prompt text", disposition: applied-wording}
+      - {id: "6:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "the outcome shift moved to a constraint", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "the criterion says why the unchanged settings hold", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/ci_rca/test_agent_tool_allowlist.py - add the two nodes and see both fail on the unchanged prompt
+  - .claude/agents/scheduled/ci-rca.md - make the three edits in the scope row's words
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the prompt returns to its earlier text.

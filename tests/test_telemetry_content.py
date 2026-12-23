@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 from typing import Any
 
 import pytest
@@ -546,3 +547,33 @@ def test_persona_search_calls_once_per_session_and_splits_hits_by_run() -> None:
     assert "hits=0 complete=false next_from_row=6" in out and out.splitlines()[-1].startswith("complete=false truncated=true ")
     code, out = _persona([*_DAY, "--search", "run"], Lister([]), fake)
     assert code == 0 and out.splitlines()[-1].endswith("total_hits=0 returned=0 content_calls=0")
+
+
+def test_persona_accepts_canonical_id_and_filters_by_pr() -> None:
+    sha = "a" * 40
+    pr = {"head": {"ref": "f", "repo": {"full_name": "otl-labs/ontheloop"}}, "created_at": "2026-10-01T10:00:00Z"}
+    run = {
+        "id": 5,
+        "event": "workflow_run",
+        "head_branch": "main",
+        "display_title": f"persona-verdict pull_request {sha}",
+        "created_at": "2026-10-01T11:00:00Z",
+    }
+
+    def get(path: str) -> tuple[int, bytes]:
+        if "/pulls/" in path:
+            body: Any = {**pr, "closed_at": "2026-10-01T12:00:00Z"}
+        elif "/activity" in path:
+            body = [{"timestamp": "2026-10-01T09:00:00Z", "after": sha}]
+        else:
+            body = {"workflow_runs": [run], "total_count": 1}
+        return 200, json.dumps(body).encode()
+
+    mine = _prun("R7", "litellm", [], persona="plan-critique", workflow_run_id=5, host_run_ref="gha:5")
+    other = _prun("R8", "litellm", [], persona="plan-critique", workflow_run_id=6, host_run_ref="gha:6")
+    lister, out = Lister([mine, other]), io.StringIO()
+    code = cli.main(["persona", "plan_critic", "--pr", "7"], reader=Fake([]), out=out, lister=lister, get=get)
+    assert code == 0 and "gha:5" in out.getvalue() and "gha:6" not in out.getvalue()
+    assert [c[0] for c in lister.calls] == ["plan-critique"]
+    with pytest.raises(SystemExit):
+        cli.main(["persona", "all", "--pr", "7"], reader=Fake([]), lister=lister)
