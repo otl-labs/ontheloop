@@ -1,0 +1,203 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: decision-reader-defaults-from-roles
+intent: >-
+  The shared decision-file reader, scripts/decisions_md.py, finds the decision files it reads by default through path
+  roles against the active project instead of from its own file location (rec-6816). Installed in site-packages it would
+  otherwise look for docs/ beside the Python libraries and report an empty decision set, so this precedes its move into
+  the ontheloop package (rec-6819, Decision 292 cl.5). Every path it resolves in this repository stays the same.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-decision-reader-defaults-from-roles.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6816, part 3 of rec-5593 under T4.40 c36; closes no criterion)
+closes_criteria: []
+cites: [dec:292]
+amends: []
+introduces: []
+scope:
+  - file: scripts/decisions_md.py
+    action: Modify
+    purpose: >-
+      _REPO_ROOT and _DECISIONS_MD_PATHS are deleted. A new public decision_paths() -> list[Path] returns [live, archive],
+      both through role() ("decisions", "decisions_archive") on one current() call. parse_decisions_md and
+      decision_header_numbers use it when paths is None; the latter's docstring says the default is the active project's
+      two files. The scripts.paths import stays inside each function, as in decision_rels() and for its reason (the
+      consolidation_inventory fixture repository carries this module without scripts/paths). An explicit paths argument
+      never resolves a project, and a named file that is missing is still skipped.
+    new_imports: [scripts.paths]
+  - file: scripts/ops_portal/decisions.py
+    action: Modify
+    purpose: >-
+      _live_decision_ids reads role("decisions") (role is already imported at module level) in place of picking
+      DECISIONS.md by file name out of the deleted list; the name assertion goes with it. A missing live file still gives
+      an empty set.
+  - file: scripts/preflight/decision_conditions.py
+    action: Modify
+    purpose: evaluate() defaults to decision_paths(), imported from scripts.decisions_md in place of the deleted list; its docstring names the function.
+  - file: scripts/preflight/reversal_reviews.py
+    action: Modify
+    purpose: run() defaults to decision_paths(), imported in place of the deleted list.
+  - file: scripts/decisions_index.py
+    action: Modify
+    purpose: >-
+      Keeps reading and writing beside its own file. It gains _ARCHIVE_PATH next to _LIVE_PATH, and both
+      parse_decisions_md() calls (build_index, build_excerpts) pass paths=[_LIVE_PATH, _ARCHIVE_PATH]. Without this it
+      would take its rows from the active project and its live ids and export path from its own checkout.
+  - file: tests/decisions_md/test_default_paths.py
+    action: Create
+    purpose: >-
+      test_reader_default_paths_follow_the_project_not_the_module_file (rec-6816's acceptance): inside a fixture project
+      holding decisions 9001 (live) and 9002 (archive), decision_paths(), parse_decisions_md() and
+      decision_header_numbers() see those two and nothing of this checkout.
+      test_no_project_raises_instead_of_reading_an_empty_corpus: with no project at the working directory and no
+      OTL_PROJECT_ROOT, both readers raise ProjectRootNotFound.
+  - file: tests/decisions_md/test_decision_rels.py
+    action: Modify
+    purpose: The one node compares current().project_root joined with each decision_rels() entry to decision_paths(), in place of the two deleted constants.
+  - file: tests/decisions_md/test_parse.py
+    action: Modify
+    purpose: >-
+      The import and five uses of _DECISIONS_MD_PATHS become decision_paths(). The byte-reconstruction node is
+      parametrised over the indexes 0 and 1 with the ids DECISIONS.md and DECISIONS_ARCHIVE.md, so its node ids stay and
+      collection resolves no project.
+  - file: tests/test_decisions_index.py
+    action: Modify
+    purpose: >-
+      New node TestLiveField::test_index_reads_its_own_checkout_whatever_the_active_project: inside an empty fixture
+      project, build_index and build_excerpts still return this checkout's live decisions.
+  - file: tests/test_decisions_index_envelope_fields.py
+    action: Modify
+    purpose: The helper patches decisions_index._ARCHIVE_PATH beside _LIVE_PATH in place of the reader's deleted list; assertions unchanged.
+  - file: tests/test_ops_data_portal_decisions.py
+    action: Modify
+    purpose: >-
+      The two _live_decision_ids nodes take the fixture_project fixture this file already imports, in place of patching
+      the deleted list. Both keep their names and assertions; the by-name node puts decision 7 in the live file and 8 in
+      the archive and still expects {7}.
+  - file: tests/checks/ops_governance/test_validate_reversal_stanzas.py
+    action: Modify
+    purpose: The four patches of decision_conditions._DECISIONS_MD_PATHS become patches of decision_conditions.decision_paths returning the same list; assertions unchanged.
+  - file: tests/test_reversal_reviews.py
+    action: Modify
+    purpose: >-
+      New node test_default_files_are_the_active_projects: a dry run with no paths, inside a fixture project whose live
+      file holds one overdue stanza, reports that stanza alone.
+bundled_recommendations: [rec-6816]
+followon_recs: []
+infrastructure_dependencies:
+  - None. No scope file is Lambda-packaged, no Terraform changes, and no workflow or persona image input changes.
+acceptance_criteria:
+  - With no paths argument, the reader returns the active project's live and archived decisions, not the decisions beside its own file.
+  - With no project to resolve, the reader raises instead of returning an empty decision set.
+  - The decision portal and the two preflight readers take the files from path roles; nothing under scripts/ names the deleted constants.
+  - The decisions index is byte-identical and still describes the checkout its generator sits in, whatever project is active.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The reader's defaults follow the active project and fail loudly without one.
+    command: >-
+      bin/venv-python -m pytest
+      tests/decisions_md/test_default_paths.py::test_reader_default_paths_follow_the_project_not_the_module_file
+      tests/decisions_md/test_default_paths.py::test_no_project_raises_instead_of_reading_an_empty_corpus
+      tests/decisions_md/test_decision_rels.py::test_decision_rels_names_the_modules_own_files -q
+    expected: The selected nodes pass.
+    fix_if: A node fails; fix decision_paths() or a default, never the assertion (Decision 235).
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: decision-reader-defaults-from-roles
+  - step: 2
+    phase: pre-deploy
+    action: The callers read the project's files and the index keeps reading its own checkout.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_decisions_index.py::TestLiveField::test_index_reads_its_own_checkout_whatever_the_active_project
+      tests/test_decisions_index_envelope_fields.py::TestServesKindBand
+      tests/test_ops_data_portal_decisions.py::TestFidelityHelpers
+      tests/checks/ops_governance/test_validate_reversal_stanzas.py::TestGateModeAndCeiling
+      tests/test_reversal_reviews.py::test_default_files_are_the_active_projects -q &&
+      bin/venv-python -m scripts.decisions_index --check
+    expected: The selected nodes pass and the committed index is current with no regeneration.
+    fix_if: A node fails or the index reads stale; a caller still mixes two roots.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the full tier runs every one of these nodes and validate_decisions_index_freshness on each run, so a standing record would repeat them
+  - step: 3
+    phase: pre-deploy
+    action: Stale-reference sweep; no code names the deleted list and the reader derives nothing from its own location.
+    command: >-
+      test -z "$(git grep -l _DECISIONS_MD_PATHS -- 'scripts/*.py' 'tests/*.py' ':!tests/checks/test__marker_guard.py')" &&
+      test -z "$(grep -n -e __file__ -e _REPO_ROOT scripts/decisions_md.py)"
+    expected: Neither search lists anything.
+    fix_if: A reader or a patch still names the list; re-point it.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: importing or patching the deleted name fails loudly in the tests, and validate_file_location_roots already stops a location root from returning to this file
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Fast tier on the PR head (advisory locally, PR CI decides), then the full tier in the background from the top-level
+      session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0 and the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse into the tier that runs it
+test_obligations:
+  - source: scripts/decisions_md.py
+    behavior: the default files come from the active project's roles, and no project raises
+    verification_step: 1
+    test_selector: tests/decisions_md/test_default_paths.py::test_reader_default_paths_follow_the_project_not_the_module_file
+    red_green_expectation: red before (the reader returns this checkout's decisions), green after
+  - source: scripts/ops_portal/decisions.py
+    behavior: the live ids come from the file the decisions role names, never the archive
+    verification_step: 2
+    test_selector: tests/test_ops_data_portal_decisions.py::TestFidelityHelpers::test_live_decision_ids_resolves_live_path_by_name_not_position
+    red_green_expectation: red before (the fixture project is ignored and this checkout's ids return), green after
+  - source: scripts/preflight/decision_conditions.py
+    behavior: evaluate() reads decision_paths() when no paths are given
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_reversal_stanzas.py::TestGateModeAndCeiling::test_date_over_the_ceiling_fails_and_names_the_command
+    red_green_expectation: red before (the module has no decision_paths to patch), green after
+  - source: scripts/preflight/reversal_reviews.py
+    behavior: run() without paths reads the active project's stanzas
+    verification_step: 2
+    test_selector: tests/test_reversal_reviews.py::test_default_files_are_the_active_projects
+    red_green_expectation: red before (the run reads this checkout's stanzas), green after
+  - source: scripts/decisions_index.py
+    behavior: rows, live ids and export all come from the generator's own checkout
+    verification_step: 2
+    test_selector: tests/test_decisions_index.py::TestLiveField::test_index_reads_its_own_checkout_whatever_the_active_project
+    red_green_expectation: red when the reader's default moves without this file's change (the fixture project has no decisions), green after
+constraints:
+  - No rescue agents or workaround loops (Decision 55).
+  - No path role, contract, release-classification row or size budget changes.
+  - The reader's grammar and output are untouched; only where its two default files are looked up changes.
+  - docs/contracts/marker-grammar.yaml authorization_mechanics is gated wording and stays as it is; rec-6822 carries its one stale name.
+context:
+  - "Design settled by a blind consult, 2026-12-23: /mnt/project-files/installable-package/rec-6816/advisor-brief/ADVICE.md. The operator delegated mechanical forks to a consult on 2026-12-23."
+  - "Taken from it: one accessor for the pair, and the index stays with its own checkout. rec-6821 moves the index and its freshness check onto the project later, because two callers run the index in another tree and must pin OTL_PROJECT_ROOT first."
+  - "Not taken: raising when the project has no live decision file. It would change what a new project with no decisions sees, beyond rec-6816; the wrong-root harm already raises. rec-6819, which writes the shipped check, meets that question."
+  - "Build order against the two merged, unbuilt plans: any order. rec-5823 builds scripts/decisions/ids.py and rec-6026 consumes decision_rels(); neither edits a file in this scope, and decision_rels() keeps its name and result. rec-5956 also edits scripts/ops_portal/decisions.py and tests/test_ops_data_portal_decisions.py on other lines: whichever builds second updates from main. rec-6819 waits for this build."
+  - "seed_counters in scripts/sync/recommendations.py wraps its parse in a broad except, but resolves the project before it, so a missing project still stops it."
+  - "Near caps on the trial: scripts/decisions_md.py 487, tests/test_ops_data_portal_decisions.py 497 and tests/decisions_md/test_parse.py 491 of 500 non-comment lines. Re-measure after merging main; over the cap is a plan defect, never a raise."
+  - "The build records one weakening_dispositions entry: [assertion-changed] tests/decisions_md/test_decision_rels.py::test_decision_rels_names_the_modules_own_files, disposition refactor, cite the same node; it compares the same two paths through the new accessor."
+  - "Selection breadth, declared: selection_budget predicts a test half of 320 to 1,245 s against 1,110 s, so its high end reads breach. scripts/decisions_md.py alone predicts up to 1,075 s, and deleting the list forces its readers into the same PR, so no smaller unit exists. The trial's real fast tier took 386 s (tests 206 s, reported as budget waived); pr-validate on PR 3424, which also edited this file, took under 8 minutes."
+  - "Kept graduated records, none edited (every node they name stays): decision-excerpts-cli, decisions-index-compacted-stub-skeletons, decisions-index-envelope-borne-edges, decisions-index-live-count-matches-file, decisions-index-serves-kind-band, decisions-index-slim-rows."
+  - "red_overlap 2026-12-23: blocked by rec-6518 (telemetry reader deploy gate) and rec-6784 (telemetry arrival check), both past the repair limit with no shared file. Deferral rationale: both reds are in the telemetry reader's response size and deadline, this scope reads no telemetry and deploys nothing, and each has its own rec; the plan neither hides nor delays them. The build runs red_overlap again before it starts."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/decisions_md.py first (the accessor, the two defaults, the deletions), then its three readers and scripts/decisions_index.py.
+  - Write tests/decisions_md/test_default_paths.py and the index node, then re-point the existing tests.
+  - Execute the Verification Plan; loop until pass; an unrecoverable failure stops for RCA (Decision 55).
+  - "Report: what was implemented, verification results. The squash carries Resolves: rec-6816."
+rollback: Revert the build commit; no data, role or contract changes with it.
