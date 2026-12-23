@@ -27,6 +27,7 @@ current_state read returns every column, so a live row always carries both keys.
 from __future__ import annotations
 
 import os
+import shlex
 import sys
 from typing import Any
 
@@ -110,6 +111,19 @@ def build_budget_record(
         "rec_filed": rec_filed,
         "rec_skipped_reason": rec_skipped_reason,
     }
+
+
+def breach_acceptance(phase: str) -> str:
+    """The registered quiet probe for one dominant phase; shared by both breach filers."""
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('budget_breach', '--assert-breach-quiet')} {shlex.quote(phase)}"
+
+
+def bypass_acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe("budget_bypass", "--assert-bypass-quiet")
 
 
 def _is_open_budget_breach_row(rec: dict) -> bool:
@@ -214,7 +228,7 @@ def _file_budget_breach_rec(elapsed_s: float, diff_manifest: list[str], dominant
                 "effort": "S",
                 "priority": "Medium",
                 "context": context,
-                "acceptance": "bin/venv-python -m scripts.validate --pre",
+                "acceptance": breach_acceptance(dedup_phase),
                 "risk": "low",
                 "automatable": False,
             }
@@ -279,7 +293,7 @@ def _file_budget_bypass_rec(
                 "effort": "S",
                 "priority": "Low",
                 "context": context,
-                "acceptance": "bin/venv-python -m scripts.validate --pre",
+                "acceptance": bypass_acceptance(),
                 "risk": "low",
                 "automatable": False,
             }

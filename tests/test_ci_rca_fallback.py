@@ -14,8 +14,9 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.ci_rca import fallback
-from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command, registered_probe
 from scripts.ops_portal.ci_rca_schema import CiRcaContext
+from scripts.ops_portal.rec_write_guidance import validate_source
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = {
@@ -352,7 +353,43 @@ def test_jobs_without_steps_and_helpers(tmp_path: Path) -> None:
     assert fallback._citation(ROOT).startswith(".github/workflows/ci-rca.yml:")
     assert fallback._citation(tmp_path) == "scripts/ci_rca/fallback.py:1"
     assert "pytest" in fallback._acceptance({"affected_nodeids": ["tests/a.py::t"]}, "x.yml")
-    assert "gh run list --workflow ci.yml" in fallback._acceptance(None, ".github/workflows/ci.yml")
+    assert (
+        fallback._acceptance(None, ".github/workflows/ci.yml")
+        == registered_probe("ci_rca", "--assert-workflow-green") + " ci.yml"
+    )
+
+
+def test_broken_registry_still_files(tmp_path: Path) -> None:
+    env = Env(tmp_path, [make_bundle()])
+    with patch("scripts.ops_portal.acceptance_lint.registered_probe", side_effect=ValueError("broken")):
+        env.run()
+    assert len(env.filed) == 1
+    fields = env.filed[0]["fields"]
+    assert fields["acceptance"] == f"bin/venv-python -m pytest {fallback._REGISTRY_GUARD_NODE} -q"
+    assert "registry was unreadable" in fields["context"]
+    ok, msg = lint_acceptance_command(fields["acceptance"], require_discrimination=True, require_decidable=True)
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "registry",
+    ["entries: [\n  - canonical_id: ci_rca\n bad", "- canonical_id: ci_rca\n", "entries:\n  - canonical_id: manual\n"],
+    ids=["unparseable", "list-root", "no-ci_rca-entry"],
+)
+def test_unusable_registry_is_loud_and_files_nothing(tmp_path: Path, capsys: pytest.CaptureFixture, registry: str) -> None:
+    path = tmp_path / "source_registry.yaml"
+    path.write_text(registry, encoding="utf-8")
+    env = Env(tmp_path, [make_bundle()])
+
+    def filer(fields: dict, context_v2_json: dict) -> Any:
+        validate_source(fields["source"])
+        return env.filer(fields, context_v2_json)
+
+    with patch("scripts.ops_portal.rec_write_guidance._default_registry", return_value=path):
+        marked, code = env.run(filer=filer)
+    assert (marked, code) == (False, 1)
+    assert env.filed == []
+    assert "CI RCA fallback: filing failed" in capsys.readouterr().err
 
 
 def test_pairs_dedupes_and_tolerates_absent_out(tmp_path: Path) -> None:
