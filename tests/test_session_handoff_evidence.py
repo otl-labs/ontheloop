@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
@@ -12,7 +13,6 @@ import yaml
 from scripts.checks import _common, validation_result
 from scripts.session import handoff_evidence
 from scripts.session.handoff_push_parse import ParsedPush, parse_canonical
-from tests.fixtures.worktree_root import worktree_root
 
 _GIT_ENV = ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
@@ -70,7 +70,7 @@ def _commit_file(worktree: Path, rel_path: str, content: str, message: str = "ch
 def _write_real_evidence(worktree: Path, *, ok: bool = True) -> None:
     """Use 2a's REAL clear()/write_completed() against `worktree`'s own evidence path."""
     path = validation_result.evidence_path_for(worktree)
-    with worktree_root(worktree):
+    with mock.patch.object(validation_result._common, "ROOT", worktree):
         validation_result.clear(path)
         validation_result.write_completed_visible(
             started_at=validation_result.utc_now(),
@@ -141,7 +141,7 @@ class TestPushDecision:
         sha = _commit_file(wt, "src/thing.py", "print(1)\n")
         (wt / "uncommitted.txt").write_text("dirty\n", encoding="utf-8")
         path = validation_result.evidence_path_for(wt)
-        with worktree_root(wt):
+        with mock.patch.object(validation_result._common, "ROOT", wt):
             validation_result.clear(path)
             (wt / "uncommitted.txt").unlink()
             validation_result.write_completed_visible(

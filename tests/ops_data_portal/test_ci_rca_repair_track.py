@@ -10,13 +10,12 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.ops_portal.ci_rca_lifecycle import ChainRecord
+from scripts.ops_portal.ci_rca_lifecycle import ChainRecord, correct_rec_context
 from scripts.ops_portal.ci_rca_runtime import _run_ci_rca_cross_check, back_validate_ci_rca
 from scripts.ops_portal.ci_rca_schema import (
     CiRcaContext,
     derive_ci_rca_priority,
     is_track_a,
-    preventive_deficiency,
 )
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS
 from tests.fixtures.ops_rec_rows import reader_rec_row
@@ -80,14 +79,6 @@ class TestRepairTrack:
 
     def test_missing_preventive_action_validates(self) -> None:
         assert CiRcaContext.model_validate(_ctx()).preventive_action is None
-
-    def test_preventive_deficiency(self) -> None:
-        track_a = {"repair_track": "test_defect", "workflow_tier": "CI"}
-        assert preventive_deficiency(track_a) == []
-        assert preventive_deficiency({"preventive_action": "x" * 100}) == []
-        assert preventive_deficiency({"repair_track": "test_defect", "workflow_tier": "unknown"})
-        assert preventive_deficiency({**track_a, "regression_of": "rec-1"})
-        assert preventive_deficiency({})
 
     def test_is_track_a_and_priority(self) -> None:
         assert is_track_a({"repair_track": "test_defect", "workflow_tier": "CI"}) is True
@@ -169,21 +160,18 @@ class TestCiRcaPortalDerivations:
         assert "workflow_tier" not in stored
         assert "repair_track_confirmed" not in stored
 
-    def test_critical_without_preventive_warns_in_warn_mode(self, tmp_path: Path) -> None:
-        _, ctx = self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="product_regression"))
-        assert "preventive_required" in ctx["warn_mode_reject"]["reasons"]
+    @pytest.mark.parametrize("mode", ["warn", "strict"])
+    def test_critical_without_preventive_files_clean(self, tmp_path: Path, mode: str) -> None:
+        written, ctx = self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="product_regression"), mode=mode)
+        assert written["priority"] == "Critical"
+        assert "preventive_required" not in ctx.get("warn_mode_reject", {}).get("reasons", [])
 
-    def test_critical_without_preventive_raises_in_strict_mode(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="preventive_action"):
-            self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="product_regression"), mode="strict")
-
-    def test_portal_found_regression_never_raises_in_strict_mode(self, tmp_path: Path) -> None:
+    def test_portal_found_regression_files_critical_in_strict_mode(self, tmp_path: Path) -> None:
         head = ChainRecord(rec_id="rec-777", status="closed", fixed_by_sha="fixed_sha", last_touched="")
         written, ctx = self._file(tmp_path, self._bundle_ctx(tmp_path, repair_track="test_defect"), mode="strict", head=head)
         assert written["priority"] == "Critical"
         assert ctx["regression_of"] == "rec-777"
-        assert ctx["warn_mode_reject"]["mode_at_write"] == "strict"
-        assert "preventive_required" in ctx["warn_mode_reject"]["reasons"]
+        assert "warn_mode_reject" not in ctx
 
     def test_back_validate_classifies_preventive_gaps(self) -> None:
         def row(rec_id: str, ctx: dict) -> dict:
@@ -197,7 +185,7 @@ class TestCiRcaPortalDerivations:
             since="2026-01-01",
         )
         bad = {e["id"] for e in result["non_conformant"]}
-        assert bad == {"rec-1", "rec-2"}
+        assert bad == {"rec-1"}
 
     def test_update_rec_closure_fix_sha_stamps_track_for_ci_rca_only(self, tmp_path: Path) -> None:
         import scripts.ops_data_portal as p
@@ -239,3 +227,66 @@ class TestCiRcaPortalDerivations:
             p.file_rec({**_VALID_FIELDS, "priority": "Medium"}, context_v2_json={"workflow_tier": "CI"})
         assert json.loads(mock_write.call_args[0][1]["context_v2_json"]) == {"workflow_tier": "CI"}
         assert mock_write.call_args[0][1]["priority"] == "Medium"
+
+
+_TRACK_A = {"repair_track": "test_defect", "workflow_tier": "CI"}
+_TRACK_B = {"repair_track": "product_regression"}
+
+
+class TestUpdateRecPriorityRule:
+    def _update(self, tmp_path: Path, updates: dict, *, context: object, source: str = "ci_rca", stored: str = "Medium"):
+        import scripts.ops_data_portal as p
+
+        blob = json.dumps(context) if isinstance(context, dict) else context
+        existing = reader_rec_row(source=source, priority=stored, context_v2_json=blob)
+        with (
+            patch.object(p, "_fetch_rec_from_reader", return_value=existing),
+            patch.object(p, "_ducklake_write", return_value={"ok": True}) as mock_write,
+            patch.object(p, "RECS_JSONL", tmp_path / "recs.jsonl"),
+            patch.object(p, "_sync_table"),
+        ):
+            try:
+                p.update_rec("rec-4001", updates)
+            except ValueError:
+                mock_write.assert_not_called()
+                raise
+        return mock_write.call_args[0][1]
+
+    @pytest.mark.parametrize(("context", "derived", "other"), [(_TRACK_A, "High", "Critical"), (_TRACK_B, "Critical", "High")])
+    def test_only_the_derived_priority_is_accepted(self, tmp_path: Path, context: dict, derived: str, other: str) -> None:
+        assert self._update(tmp_path, {"priority": derived}, context=context)["priority"] == derived
+        with pytest.raises(ValueError, match=f"Decision 226.*derives {derived}, not {other}.*correct_rec_context"):
+            self._update(tmp_path, {"priority": other}, context=context)
+
+    def test_blanking_the_context_does_not_avoid_the_rule(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="derives Critical"):
+            self._update(tmp_path, {"priority": "Low", "context_v2_json": "{}"}, context=_TRACK_B)
+
+    def test_derived_value_repairs_a_mismatched_row(self, tmp_path: Path) -> None:
+        assert self._update(tmp_path, {"priority": "Critical"}, context=_TRACK_B, stored="Low")["priority"] == "Critical"
+
+    @pytest.mark.parametrize("context", [None, "{}", "not json"])
+    def test_row_without_usable_context_keeps_passed_priority(self, tmp_path: Path, context: object) -> None:
+        assert self._update(tmp_path, {"priority": "Low"}, context=context)["priority"] == "Low"
+
+    def test_other_source_keeps_passed_priority(self, tmp_path: Path) -> None:
+        assert self._update(tmp_path, {"priority": "Low"}, context=_TRACK_B, source="planning")["priority"] == "Low"
+
+    def test_update_without_priority_carries_the_stored_one(self, tmp_path: Path) -> None:
+        written = self._update(tmp_path, {"title": "A new title for this rec"}, context=_TRACK_B, stored="Low")
+        assert written["priority"] == "Low"
+
+    def test_correct_rec_context_can_retrack_and_reprioritise_at_once(self, tmp_path: Path) -> None:
+        import scripts.ops_data_portal as p
+
+        existing = reader_rec_row(
+            source="ci_rca", priority="High", context_v2_json=json.dumps(_ctx(fingerprint=_FP, **_TRACK_A))
+        )
+        with (
+            patch.object(p, "_fetch_rec_from_reader", return_value=existing),
+            patch.object(p, "_ducklake_write", return_value={"ok": True}) as mock_write,
+            patch.object(p, "RECS_JSONL", tmp_path / "recs.jsonl"),
+            patch.object(p, "_sync_table"),
+        ):
+            correct_rec_context("rec-4001", dict(_TRACK_B))
+        assert mock_write.call_args[0][1]["priority"] == "Critical"

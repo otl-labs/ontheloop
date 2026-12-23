@@ -1,0 +1,554 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: budget-audit-fallback-probes
+intent: >-
+  The last four machine filers write, as each rec's acceptance, a read-only --assert probe registered on their source
+  and read through registered_probe, so the closable acceptance rule (rec-6320) admits every machine filer and
+  PENDING_FILERS is deleted: the budget breach filers (local and the convergence ingest), the budget bypass filer, the
+  CI RCA warn-period audit and the CI RCA fallback placeholder. The budget and audit probes follow the operator's
+  2026-12-20 rulings; the fallback placeholder stops shelling out to gh. test_no_machine_filer_is_pending replaces the
+  pending list, and the two graduated records that pinned exact counts move to non-count claims (Decision 244 cl.4).
+  This is C2 of rec-6346's split and the last piece of rec-6321.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-budget-audit-fallback-probes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6400 (Medium, ws-release-prep), child C2 of rec-6346's split
+  (2026-12-20), itself the last child of rec-6321's split of rec-4001. No tier_item is targeted and no exit criterion
+  closes.
+closes_criteria: []
+cites: [dec:88, dec:103, dec:201, dec:235, dec:244, dec:293, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: config/agent/data_quality/source_registry.yaml
+    action: Modify
+    purpose: >-
+      Four new acceptance_probes. budget_bypass gains ["AWS_PROFILE=agent_platform bin/venv-python -m
+      scripts.preflight.budget_quiet --assert-bypass-quiet"]; budget_breach gains ["AWS_PROFILE=agent_platform
+      bin/venv-python -m scripts.preflight.budget_quiet --assert-breach-quiet"]; ci_rca_warn_period_audit gains
+      ["AWS_PROFILE=agent_platform bin/venv-python -m scripts.ops_portal.cli --back-validate --assert-conformant"] (the
+      module that declares the flag; scripts.ops_data_portal only re-exports cli.main, so both run the same main);
+      ci_rca gains a second probe beside --assert-dedup-clear: "bin/venv-python -m scripts.ci_rca.workflow_green
+      --assert-workflow-green" (a distinct whole token, so the one-token-per-source rule holds). No canonical_id changes.
+  - file: tests/checks/ops_governance/test_check_source_registry.py
+    action: Modify
+    purpose: >-
+      Decision 244 cl.4: the literal probe-count pin ("24 acceptance probe(s) checked" on main since rec-6399's build, 28 after
+      this one) becomes growth-safe. test_real_registry_acceptance_probes_are_well_formed parses N from "N acceptance
+      probe(s) checked" and asserts N equals an independent raw-text count of the quoted entries under each
+      acceptance_probes key in source_registry.yaml, flow-style on the key's line or block-style on the "- " lines that
+      follow it (not a re-parse through load_source_registry), and N >= 28; the docstring that names
+      "the twenty-four registered probes" becomes count-free. Disposition growth-safe-pin.
+  - file: scripts/preflight/budget_quiet.py
+    action: Create
+    purpose: >-
+      Entry point (python -m) with two read-only modes, one guard around each body, exit 0 clear / 1 not clear / 2
+      UNMEASURABLE. --assert-bypass-quiet: 0 when fewer than 3 budget_bypass recs were filed in the last 7 days (the
+      alert threshold BUDGET_BYPASS_ALERT_THRESHOLD, imported from scripts/preflight/alerts.py per scope[4], not
+      restated), 1 at 3 or more, 2 on any reader error. It
+      reads the named verb budget_bypass_recent directly and never calls _check_budget_bypass_alert, which returns None
+      on a reader error. --assert-breach-quiet PHASE: 0 when no budget_breach rec whose context carries "Dominant phase:
+      PHASE." has created_timestamp or last_updated_timestamp within the last 7 days, 1 otherwise, 2 on a reader error, a
+      missing PHASE, a PHASE that no budget_breach rec of any age carries (an unknown or mistyped phase is never clear),
+      or an unparseable timestamp on a matching row. It makes exactly one source-scoped read
+      (current_state on ops_recommendations, row_filter source = 'budget_breach', through the reader client) and filters
+      every status client-side; find_recs is not called per status (Decision 88). The dominant-phase marker is read
+      through alerts._dominant_phase_from_context. Output is the mode, the number of recs scanned, the matching
+      count and a verdict word. No portal import, no write.
+  - file: tests/session/preflight/test_budget_quiet.py
+    action: Create
+    purpose: >-
+      TestAssertBypassQuiet: test_two_in_seven_days_is_clear, test_three_in_seven_days_is_not_clear,
+      test_reader_error_is_unmeasurable, test_never_calls_the_alert_helper, test_bypass_threshold_is_the_alert_constant.
+      TestAssertBreachQuiet:
+      test_quiet_phase_is_clear, test_filed_within_seven_days_is_not_clear, test_updated_within_seven_days_is_not_clear,
+      test_other_phase_is_ignored, test_reader_error_or_missing_phase_is_unmeasurable, test_breach_probe_reads_once,
+      test_no_portal_import (reader
+      and clock injected; hermetic).
+  - file: scripts/preflight/alerts.py
+    action: Modify
+    purpose: >-
+      BUDGET_BYPASS_ALERT_THRESHOLD = 3 and BUDGET_ALERT_WINDOW_DAYS = 7 become module constants (budget_quiet imports both;
+      no timedelta(days=7) restated there), and _check_budget_bypass_alert compares against it in
+      place of its literal, and _derive_budget_bypass_recent and _derive_budget_breach_recent use BUDGET_ALERT_WINDOW_DAYS in
+      place of their timedelta(days=7) literals, so alerts.py and the probe have one home for each number (Decision 301
+      cl.4). Behaviour unchanged.
+  - file: scripts/checks/_budget_recs.py
+    action: Modify
+    purpose: >-
+      Two acceptance functions, the one home for both sources: breach_acceptance(phase) returns
+      registered_probe("budget_breach", "--assert-breach-quiet") plus the shell-quoted phase; bypass_acceptance()
+      returns registered_probe("budget_bypass", "--assert-bypass-quiet"). _file_budget_breach_rec writes
+      breach_acceptance(dedup_phase) and _file_budget_bypass_rec writes bypass_acceptance() in place of "scripts.validate
+      --pre". Update legs stay title and context only, so the 7 open budget_breach recs keep their stored acceptance.
+      registered_probe is imported inside the two functions.
+    new_imports: [scripts.ops_portal.acceptance_lint]
+  - file: scripts/convergence_health/budget_ingest.py
+    action: Modify
+    purpose: >-
+      _build_ingest_rec_fields writes breach_acceptance(group["dominant_phase"]), imported beside
+      _find_open_budget_breach_rec from scripts.checks._budget_recs (466 SLOC; net change 0 lines).
+  - file: scripts/ops_portal/ci_rca_runtime.py
+    action: Modify
+    purpose: >-
+      The per-row bucket decision in back_validate_ci_rca's loop moves into classify_ci_rca_row(row) -> (bucket,
+      failing_checks), used by the report loop and by the probe, so both read one classifier. The --refile-audit
+      acceptance becomes registered_probe("ci_rca_warn_period_audit", "--assert-conformant") plus the parent id,
+      replacing the grep over the retired logs/.recommendations-log.jsonl cache. 423 SLOC; stays under 440.
+    new_imports: [scripts.ops_portal.acceptance_lint]
+  - file: scripts/ops_portal/warn_period_probe.py
+    action: Create
+    purpose: >-
+      assert_conformant(parent_id, since, profile, rows=None) -> int: reads the one parent through
+      fetch_recs_by_ids (no source-wide scan; Decision 88), then classify_ci_rca_row. 0 when the parent is conformant or
+      legacy (no context_v2_json; the operator's audit ruling; an audited parent carried context when flagged, and no
+      writer removes context_v2_json, so at the default --since, which the stored acceptance uses, legacy is reachable only by a direct warehouse edit; an operator passing an earlier --since reaches rows filed before the schema, clear by the same ruling; a stated residual), 1 when non-conformant, 2 when the parent is missing, is not source=ci_rca, falls
+      before --since, or the reader raises. Prints the parent id and a verdict word only. No portal write.
+  - file: scripts/ops_portal/cli.py
+    action: Modify
+    purpose: >-
+      --back-validate fields gain --assert-conformant PARENT_ID. With it the CLI calls assert_conformant and returns its
+      exit code; with --refile-audit or --json too it is refused (exit 2, message; the probe has no JSON form). The import is function-local inside main(),
+      "from scripts.ops_portal.warn_period_probe import assert_conformant", beside the facade import block, so nothing is
+      re-exported through the ops_data_portal.py facade (495 SLOC, not edited).
+    new_imports: [scripts.ops_portal.warn_period_probe]
+  - file: tests/ops_portal/test_warn_period_probe.py
+    action: Create
+    purpose: >-
+      TestAssertConformant: test_conformant_parent_is_clear, test_legacy_parent_is_clear,
+      test_non_conformant_parent_is_not_clear, test_missing_or_foreign_parent_is_unmeasurable,
+      test_parent_before_since_is_unmeasurable, test_reader_error_is_unmeasurable,
+      test_report_and_probe_share_the_classifier, test_cli_returns_the_probe_exit_code
+      (cli.main with a conformant, a non-conformant and a missing parent returns 0, 1 and 2), test_refused_with_refile_audit and test_refused_with_json (through cli.main),
+      test_refile_acceptance_is_the_registered_probe.
+  - file: scripts/ci_rca/workflow_green.py
+    action: Create
+    purpose: >-
+      Entry point: --assert-workflow-green WORKFLOW reads the newest completed run of that workflow file on main through
+      the existing GitHub caller (convergence_health.approvals._make_github_caller; repo from repo_identity.resolve), no gh
+      subprocess. 0 when its conclusion is success, 1 for any other conclusion, 2 with no GH_TOKEN/GITHUB_TOKEN, no
+      completed run, or any request error. Read-only.
+  - file: tests/test_ci_rca_workflow_green.py
+    action: Create
+    purpose: >-
+      The module's mirror test (coverage gate). TestAssertWorkflowGreen: test_success_is_clear,
+      test_failure_is_not_clear, test_no_token_is_unmeasurable, test_no_completed_run_is_unmeasurable,
+      test_request_error_is_unmeasurable (caller injected; hermetic).
+  - file: scripts/ci_rca/fallback.py
+    action: Modify
+    purpose: >-
+      _acceptance keeps its node-id branch first. The placeholder becomes registered_probe("ci_rca",
+      "--assert-workflow-green") plus the quoted workflow file name. When registered_probe raises (a failing commit whose
+      registry is broken; fallback.py and the registry come from the same checkout), _acceptance never raises: the
+      acceptance falls back to the discriminating, decidable node id "bin/venv-python -m pytest
+      tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed -q",
+      which cannot hold while the registry is unparseable or a probe is malformed (a bare file path is refused by file_rec's discrimination lint; a well-formed registry that only lacks this probe can leave the node passing, a stated residual). The rec is then filed when the registry still parses and lists ci_rca; otherwise file_rec's own validate_source, which reads the same file and is not changed here, refuses it, and the run stays red with the existing "filing failed" error (rec-6763); and the context says the registry was unreadable at filing. The
+      corrective_action text names "the workflow-green placeholder" in place of "the gh run list placeholder".
+  - file: tests/test_ci_rca_fallback.py
+    action: Modify
+    purpose: >-
+      test_jobs_without_steps_and_helpers' placeholder pin (the gh run list string) becomes the registered probe
+      prefix plus "ci.yml". New test_broken_registry_still_files: with registered_probe raising, compose returns fields
+      whose acceptance is the registry guard node id and passes lint_acceptance_command(require_discrimination=True,
+      require_decidable=True), and file_rec is called (not swallowed). New
+      test_unusable_registry_is_loud_and_files_nothing, over an unparseable registry, a list root and a registry with no
+      ci_rca entry: run_file with a filer that calls the real validate_source on that registry files nothing, prints
+      "CI RCA fallback: filing failed" and returns exit code 1.
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Modify
+    purpose: >-
+      C2_SITES (source, token, sample). Every sample is the acceptance a filer really writes: budget_breach and
+      budget_bypass call _budget_recs._file_budget_breach_rec and _file_budget_bypass_rec with scripts.ops_data_portal's
+      file_rec and the dedupe read patched and CI unset (both filers return early when CI is "true", as it is in PR CI),
+      and return the captured fields' acceptance; budget_breach also comes from budget_ingest._build_ingest_rec_fields;
+      ci_rca_warn_period_audit captures file_rec from back_validate_ci_rca(refile_audit=True) over one non-conformant
+      row; ci_rca comes from fallback._acceptance(None, ...). A sample that captures no file_rec call fails the row; spread into CONFORMING_SITES (29 -> 34 rows). New
+      test_budget_audit_and_fallback_templates_are_closable over C2_SITES (closable and starts with the registered
+      probe). PENDING_FILERS and test_pending_filers_are_known_sites are deleted. New test_no_machine_filer_is_pending:
+      every source carrying acceptance_probes has a row in CONFORMING_SITES, and every registered probe's -m target
+      resolves to the file -m executes (scripts/<path>.py, or scripts/<pkg>/__main__.py for a package) and that file's
+      text declares its --assert token (catches an alias typo); the module has
+      no PENDING_FILERS name.
+  - file: ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml
+    action: Modify
+    purpose: >-
+      Decision 244 cl.4: primitive_slot command_output_matches with an exact "N passed" becomes command_exit_zero over
+      test_machine_filer_templates_are_closable and test_no_machine_filer_is_pending (test_pending_filers_are_known_sites
+      is gone). The claim "every machine filer template is closable" is kept; only the count pin goes.
+      test_no_machine_filer_is_pending is absent at origin/main, so the registry differential admits the modified row.
+  - file: ontheloop/verification_registry/entries/registered-probe-helper.yaml
+    action: Modify
+    purpose: >-
+      Same move: command_exit_zero over test_registered_probe_selects_by_assert_token,
+      test_machine_filer_templates_are_closable and test_no_machine_filer_is_pending; the deleted pending node leaves the
+      command. The new node is absent at origin/main, so the modified row fails on the base and the registry differential
+      admits it (both nodes alone would pass at main: tautological, refused).
+  - file: docs/contracts/verification-registry.yaml
+    action: Modify
+    purpose: >-
+      Provenance for the two in-place record repairs, at 500 of 500 effective lines, so net zero lines (relief valve 2,
+      defer detail to the owning plan by citation). governance_notes gains one line after the PLAN-settings-file-rename
+      paragraph: "PLAN-budget-audit-fallback-probes (rec-6400, Decision 244 cl.4-cl.5): two count-pinned records repaired
+      in place, claim-preserving (see the plan)." amendment_log gains one terse governance_note_add row (semantic_break false, at most 160 characters)
+      naming the plan and rec-6400. Relief: the PLAN-retired-executor-lambda-leftovers paragraph (4 lines) becomes 2: its
+      retirement and replacement ids stay, and its T5.6-leg and declared-residual detail is replaced by "residual and legs
+      in the plan". The build measures effective lines before and after; above 500 stops the build as a plan defect.
+  - file: ontheloop/verification_registry/entries/budget-audit-fallback-closable.yaml
+    action: Create
+    purpose: >-
+      Graduated shard for VP 1 (check_id budget-audit-fallback-closable, plan_slug budget-audit-fallback-probes, guard_target tests/ops_portal/test_acceptance_closable.py, guard_symbol null) over tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable and ::test_no_machine_filer_is_pending; the slot follows
+      the step's command (test_selector for one node, command_exit_zero for several).
+  - file: ontheloop/verification_registry/entries/budget-quiet-probes.yaml
+    action: Create
+    purpose: >-
+      Graduated shard for VP 2 (check_id budget-quiet-probes, plan_slug budget-audit-fallback-probes, guard_target scripts/preflight/budget_quiet.py, guard_symbol null) over tests/session/preflight/test_budget_quiet.py::TestAssertBypassQuiet and ::TestAssertBreachQuiet; the slot follows
+      the step's command (test_selector for one node, command_exit_zero for several).
+  - file: ontheloop/verification_registry/entries/warn-period-assert-conformant.yaml
+    action: Create
+    purpose: >-
+      Graduated shard for VP 3 (check_id warn-period-assert-conformant, plan_slug budget-audit-fallback-probes, guard_target scripts/ops_portal/warn_period_probe.py, guard_symbol null) over tests/ops_portal/test_warn_period_probe.py::TestAssertConformant; the slot follows
+      the step's command (test_selector for one node, command_exit_zero for several).
+  - file: ontheloop/verification_registry/entries/ci-rca-workflow-green-placeholder.yaml
+    action: Create
+    purpose: >-
+      Graduated shard for VP 4 (check_id ci-rca-workflow-green-placeholder, plan_slug budget-audit-fallback-probes, guard_target scripts/ci_rca/workflow_green.py, guard_symbol null) over tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen tests/test_ci_rca_fallback.py::test_broken_registry_still_files and ::test_unusable_registry_is_loud_and_files_nothing; the slot follows
+      the step's command (test_selector for one node, command_exit_zero for several).
+bundled_recommendations: [rec-6400, rec-6346, rec-6321]
+followon_recs: [rec-6763]
+infrastructure_dependencies: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The filers keep their items, dedupe, grouping and outcomes; only the acceptance text of a filed rec changes. The one
+    new way an ingest tick can stop, an unreadable source registry, ends as a red convergence-health run and drops no
+    breach: the next tick re-reads the same CI artifacts, which GitHub keeps for 14 days, and the broken registry itself
+    reds check_source_registry in both tiers.
+acceptance_criteria:
+  - "The budget breach (both filers), budget bypass, warn-period audit and fallback placeholder recs carry a registered --assert probe for their source, read through registered_probe, and pass the closable rule."
+  - "Each new probe exits 0 clear, 1 not clear and 2 unmeasurable as scope states, never writes, and never reads a read error as clear."
+  - "PENDING_FILERS is gone; test_no_machine_filer_is_pending fails when a probe source has no filer row or a probe module does not declare its token."
+  - "When the source registry parses and lists ci_rca but the workflow-green probe is missing or malformed, the fallback still files one rec whose acceptance is the registry guard node id (a registry that only lacks the probe can leave that node passing, the residual scope[13] states). When the registry does not parse, its root is not a mapping or it has no ci_rca entry, file_rec's validate_source refuses the write: no rec is filed, the fallback prints '::error::CI RCA fallback: filing failed' and the run exits 1 (rec-6763)."
+  - "Neither graduated record pins an exact count."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The four filers write their registered probes, and no machine filer is pending.
+    command: >-
+      bin/venv-python -m pytest "tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable"
+      "tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending" -q
+    expected: exit 0; red before (both nodes absent; no probes registered for these tokens)
+    fix_if: a row fails; fix the probe, the registry entry or the filer, never the row's expected source or token
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: budget-audit-fallback-closable
+  - step: 2
+    phase: pre-deploy
+    action: The budget probes follow the operator's 7-day rulings and read reader errors as unmeasurable.
+    command: >-
+      bin/venv-python -m pytest "tests/session/preflight/test_budget_quiet.py::TestAssertBypassQuiet"
+      "tests/session/preflight/test_budget_quiet.py::TestAssertBreachQuiet" -q
+    expected: exit 0; red before (module absent)
+    fix_if: a node fails; fix the probe, never the expected exit code
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: budget-quiet-probes
+  - step: 3
+    phase: pre-deploy
+    action: The warn-period probe shares the report's classifier and refuses --refile-audit.
+    command: bin/venv-python -m pytest "tests/ops_portal/test_warn_period_probe.py::TestAssertConformant" -q
+    expected: exit 0; red before (module absent; --assert-conformant is not a known argument)
+    fix_if: a node fails; fix the probe or the classifier extraction, never the expected exit code
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: warn-period-assert-conformant
+  - step: 4
+    phase: pre-deploy
+    action: The workflow-green probe reads the newest main run, the fallback files when only the probe is broken, and an unusable registry is a loud red.
+    command: >-
+      bin/venv-python -m pytest "tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen"
+      "tests/test_ci_rca_fallback.py::test_broken_registry_still_files"
+      "tests/test_ci_rca_fallback.py::test_unusable_registry_is_loud_and_files_nothing" -q
+    expected: exit 0; red before (module and nodes absent)
+    fix_if: a node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: ci-rca-workflow-green-placeholder
+  - step: 5
+    phase: pre-deploy
+    action: The suites of every changed module and of the closable rule pass.
+    command: >-
+      bin/venv-python -m pytest tests/ops_portal/test_acceptance_closable.py tests/checks/ops_governance/test_check_source_registry.py
+      tests/session/preflight/test_budget_quiet.py tests/session/preflight/test_alerts.py tests/checks/test__budget_recs.py
+      tests/convergence_health/budget_ingest tests/test_ci_rca_back_validate.py tests/ops_portal/test_warn_period_probe.py
+      tests/ops_data_portal/test_cli.py tests/test_ci_rca_workflow_green.py tests/test_ci_rca_fallback.py
+      tests/ops_data_portal/test_acceptance_lint.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never a pinned assertion other than those scope names (registry count pin made growth-safe, the fallback placeholder pin, the deleted pending node)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-4 graduate the new behaviour.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: config/agent/data_quality/source_registry.yaml
+    behavior: the four new probes are what the filers write, so those filers pass the rule
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable
+    red_green_expectation: red before (no probes registered for these tokens), green after
+  - source: tests/checks/ops_governance/test_check_source_registry.py
+    behavior: the probe count is checked against an independent raw-text count, with no exact literal
+    verification_step: 5
+    test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed
+    red_green_expectation: with the four new probes registered, red under the old "24 acceptance probe(s) checked" pin, green after
+  - source: scripts/preflight/budget_quiet.py
+    behavior: the bypass and breach probes exit on the 7-day rulings and read reader errors as unmeasurable
+    verification_step: 2
+    test_selector: tests/session/preflight/test_budget_quiet.py::TestAssertBreachQuiet::test_reader_error_or_missing_phase_is_unmeasurable
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/checks/_budget_recs.py
+    behavior: both local filers, called through file_rec, write the registered budget probes
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable
+    red_green_expectation: red before (the acceptance is scripts.validate --pre), green after
+  - source: scripts/convergence_health/budget_ingest.py
+    behavior: the ingest filer writes the registered breach probe for its group's phase
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable
+    red_green_expectation: red before (the acceptance is scripts.validate --pre), green after
+  - source: scripts/ops_portal/ci_rca_runtime.py
+    behavior: the report and the probe share one classifier (the refile acceptance is test_refile_acceptance_is_the_registered_probe, same step)
+    verification_step: 3
+    test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_report_and_probe_share_the_classifier
+    red_green_expectation: red before (no shared classifier), green after
+  - source: scripts/ops_portal/warn_period_probe.py
+    behavior: --assert-conformant exits 0/1/2 on the parent's bucket and read failures
+    verification_step: 3
+    test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_reader_error_is_unmeasurable
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/ops_portal/cli.py
+    behavior: --assert-conformant returns the probe's exit code (its refusal with --refile-audit is test_refused_with_refile_audit, same step)
+    verification_step: 3
+    test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_cli_returns_the_probe_exit_code
+    red_green_expectation: red before (unknown argument), green after
+  - source: scripts/ci_rca/workflow_green.py
+    behavior: --assert-workflow-green exits on the newest completed main run and reads missing tokens or errors as unmeasurable
+    verification_step: 4
+    test_selector: tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen::test_no_token_is_unmeasurable
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/ci_rca/fallback.py
+    behavior: the placeholder is the registered probe, and a registry whose probe is missing or malformed still files with a guard-node acceptance
+    verification_step: 4
+    test_selector: tests/test_ci_rca_fallback.py::test_broken_registry_still_files
+    red_green_expectation: red before (registered_probe is not called; node absent), green after
+  - source: tests/test_ci_rca_fallback.py
+    behavior: with a registry validate_source cannot use, nothing is filed, the error is printed and the exit code is 1
+    verification_step: 4
+    test_selector: tests/test_ci_rca_fallback.py::test_unusable_registry_is_loud_and_files_nothing
+    red_green_expectation: red before (node absent; the behaviour itself predates this plan and is pinned here), green after
+  - source: ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml
+    behavior: the repaired record's command names only live nodes, passes at head and fails at origin/main
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_verification_registry (runs a modified record's command at head and at origin/main) and validate_graduated_rerun (resolves its pinned nodes, which the full test run executes) are its standing checks; no test reads the record file.
+  - source: ontheloop/verification_registry/entries/registered-probe-helper.yaml
+    behavior: the repaired record's command names only live nodes, passes at head and fails at origin/main
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_verification_registry (runs a modified record's command at head and at origin/main) and validate_graduated_rerun (resolves its pinned nodes, which the full test run executes) are its standing checks; no test reads the record file.
+  - source: scripts/preflight/alerts.py
+    behavior: the alert and the bypass probe read one threshold constant
+    verification_step: 2
+    test_selector: tests/session/preflight/test_budget_quiet.py::TestAssertBypassQuiet::test_bypass_threshold_is_the_alert_constant
+    red_green_expectation: red before (no constant; module absent), green after
+  - source: ontheloop/verification_registry/entries/budget-audit-fallback-closable.yaml
+    behavior: Registry shard for the graduated check budget-audit-fallback-closable.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_graduation_completeness and validate_verification_registry (pre and full tiers) are its standing checks.
+  - source: ontheloop/verification_registry/entries/budget-quiet-probes.yaml
+    behavior: Registry shard for the graduated check budget-quiet-probes.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_graduation_completeness and validate_verification_registry (pre and full tiers) are its standing checks.
+  - source: ontheloop/verification_registry/entries/warn-period-assert-conformant.yaml
+    behavior: Registry shard for the graduated check warn-period-assert-conformant.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_graduation_completeness and validate_verification_registry (pre and full tiers) are its standing checks.
+  - source: ontheloop/verification_registry/entries/ci-rca-workflow-green-placeholder.yaml
+    behavior: Registry shard for the graduated check ci-rca-workflow-green-placeholder.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_graduation_completeness and validate_verification_registry (pre and full tiers) are its standing checks.
+  - source: docs/contracts/verification-registry.yaml
+    behavior: a provenance note and one amendment_log row land at net zero effective lines
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: Provenance prose only; the contract size, amendment_log and byte-budget checks in the pre and full tiers are its standing checks.
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed"
+    disposition: growth-safe-pin
+    cite: "tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending"
+  - candidate: "[test-removed] tests/ops_portal/test_acceptance_closable.py::test_pending_filers_are_known_sites"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/test_ci_rca_fallback.py::test_jobs_without_steps_and_helpers"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+constraints:
+  - "rec-6399's build has merged (#3148, 419cae4e), so its blocking prerequisite is met. The build recounts on main before editing: registry probes 24, CONFORMING_SITES 29 rows, PENDING_FILERS the four paths this plan empties. A different start stops the build as a plan defect, never a silent re-pin."
+  - "Every registry read goes through registered_probe; no direct open of source_registry.yaml, no fallback literal of a probe (the fallback's guard node is a pytest node id, not a probe)."
+  - "Every probe is read-only: no portal write, no file_rec/update_rec, no S3 write. A probe that cannot measure exits 2 and says UNMEASURABLE; it never reads absence or a read error as clear."
+  - "New probes stay out of scripts.convergence_health _dispatch (rec-4100 and rec-3598 own its flag handling)."
+  - "Stored recs are not rewritten: the 7 open budget_breach recs keep scripts.validate --pre (update legs send title and context only). The count is a warehouse read at plan time: re-measure it at build start (rec_episode.find_recs) and record it in the report."
+  - "No new source, no change to the closable rule or its binding (rec-6322), no workflow edit (ci-rca.yml, convergence-health and validate workflows stay as they are)."
+  - "Decision 293: no new boto3 import; the reader goes through src.common.ducklake_reader_client and GitHub through the existing urllib caller."
+  - "SLOC: scripts/convergence_health/budget_ingest.py (466) and tests/checks/test__budget_recs.py (487) do not grow; new budget tests go in the new file. ci_rca_runtime.py (423) stays under 440, cli.py (470) under 485 (about 12 lines: a one-line add_argument and a compact branch), fallback.py (392) under 410; ops_data_portal.py (495) is not edited. Crossing 500 stops the build as a plan defect, never a budget raise."
+  - "Residual (stated, not fixed): on a broken registry, the local budget breach and bypass filers (_budget_recs.py) raise inside their existing broad try/except, so that one breach or bypass is not filed and the filer prints its existing 'NOT filed' warning; the convergence ingest (budget_ingest.py) has no per-group guard, so the raise aborts ingest_budget_breaches, main_budget_ingest prints 'budget_ingest FAILED' and exits 1, losing that tick's whole ingestion with a red convergence-health step (loud, re-run next tick). The broken registry itself reds check_source_registry in both tiers. Only the CI RCA fallback, whose job is filing undiagnosed reds, gets the node-id fallback, and it files only while the registry still parses and lists ci_rca; otherwise validate_source refuses the write and the run is red (rec-6763). validate_source is not changed by this plan."
+  - "Restate scan: the new modules' usage, help and error text never spells a full '-m <probe module> <--assert token>' pair outside a docstring, or test_no_filer_restates_a_registered_probe reds VP 5."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Amendment 1 (2026-12-23, build plan-defect report): the merged acceptance_criteria[3] said the fallback files when the registry is unreadable. Measured with the build's patch and the real validate_source: probe missing or malformed, one rec filed; registry unparseable, list root or no ci_rca entry, none filed, error printed, exit 1. main behaves the same there. The text now states both outcomes and VP 4 gains a test for the second. No test, step or check is removed or loosened, and nothing was red. Making the old text true needs validate_source to accept what it refuses, or a workflow edit constraints[5] excludes; rec-6763 owns that choice. A blind consult read the change as a correction, outside Decision 235 cl.1's class, and asked that the operator be told; that is done as notice."
+  - "Critique run on head 0991a1c9 (check 158613206876) returned no verdict: 'unparseable output', so that head is no round. Its raw output held two blocking findings and six nits, all checked against the code and applied rather than re-run on a head known to need changes: the budget samples now go through the filers, and the removed test's disposition key is [test-removed]."
+  - "Decision-scout round 4 (after main moved) FLAGS_FOUND: CONTRADICT WARN on Decision 298 cl.1 (no item_outcomes) fixed by the item_outcomes block; SPIRIT NOTE on Decision 308 answered in the next line; its terse-row recommendation applied in scope[18]. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
+  - "Decision 308: 'quiet for 7 days' is the acceptance the operator ruled for budget recs, not a closure basis. This plan adds no machine closer and no CLOSURE_BASES entry; a future machine close on budget quiet needs its own ruling under that Decision."
+  - "Decision-scout round 3 FLAGS_FOUND, one CONTRADICT NOTE on Decision 244 cl.4: the source-registry probe-count literal (19 -> 24 -> 28 across three plans) is an exact count; fixed in scope[1] (growth-safe: parsed N equals an independent raw-text count, N >= 28; disposition growth-safe-pin). Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
+  - "Decision-scout round 2 FLAGS_FOUND, one SPIRIT NOTE on Decision 88: the breach probe must not re-read per status; fixed in scope[2] (one source-scoped read, statuses filtered client-side) with test_breach_probe_reads_once in scope[3]. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
+  - "Decision-scout round 1 NO_FLAGS. CITE: Decisions 244, 201, 103, 293, 301, plus 235 (record edit outside cl.1, recorded as claim-preserving repair); 88 cited from RELATED. Recommendations applied: registry provenance (scope[18]), growth-safe-pin disposition, find_recs every-status note. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
+  - "Split (2026-12-20, operator card 'Split the last writer acceptance plan into two plans?', answer 'Two plans, in order'): rec-6346 -> rec-6399 (C1, plan merged #3138 09170add) then rec-6400 (this plan, C2). 'Write the plan' for rec-6321's plans given 2026-12-18 14:05Z. Approach and blind consult (Fable): project shared folder writer-acceptance/rec-6346 (APPROACH.md, advisor-brief/ADVICE.md)."
+  - "Budget ruling (operator card 2026-12-20, answer 'Quiet for 7 days'): budget_bypass acceptance --assert-bypass-quiet = fewer than 3 budget_bypass recs filed in 7 days (the existing alert threshold, read through budget_bypass_recent; reader error -> 2); budget_breach acceptance --assert-breach-quiet PHASE = no budget_breach rec for that dominant phase filed or updated in 7 days. Update column confirmed at planning: current_state rows carry last_updated_timestamp beside created_timestamp. Limits: quiet can mean nobody exercised the phase; a status-only update also counts as updated, which errs toward not clear."
+  - "Audit ruling (operator card 2026-12-20, answer 'Add a check'): keep --refile-audit; its acceptance becomes the --assert-conformant probe (0 conformant or legacy, 1 non-conformant, 2 parent missing, outside --since or reader failure). A parent flagged for a stamped non-schema warn_mode_reject reason stays at 1 until its marker is rewritten; those recs close by hand when the warn-to-strict decision is taken. The strict-mode flag is still warn. This filer has never filed a rec."
+  - "Fallback broken-registry choice (contested in the consult, planner's call): fall back to the registry's own guard node rather than letting the raise skip filing. The fallback exists so a failure with no agent diagnosis is still filed; a broken registry on the failing commit is a cause the guard node discriminates, and corrective_action already requires replacing the placeholder with the fix's own test before any Resolves trailer (Decision 201)."
+  - "Graduated records (Decision 244 cl.4-cl.5): an exact count is a claim later work makes false, so both records move to command_exit_zero over the same nodes, a claim-preserving repair (check_id kept, no retirement), disposition growth-safe-pin (implement-scope-boundary.yaml review_dispositions) citing tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending as the lasting rule. Outside Decision 235 cl.1's class (scout round 1; precedents in verification-registry.yaml governance_notes: settings-file-rename, licensed-work-mark-and-historical-split); provenance lands in governance_notes per scope[18]. The full tier resolves both records' node ids and the suite runs the tests."
+  - "Closure reality: budget, audit and fallback recs still close by hand; the trailer gate's no-network sandbox records exit 2 as fails (a refusal, never a wrong close). Residual owned by rec-6403 (rec-3999 has closed). The closure node of rec-6400, rec-6346 and rec-6321 (test_no_machine_filer_is_pending, with test_no_filer_restates_a_registered_probe for rec-6321) lands in this build, so the build's Resolves trailer names all three."
+  - "Known gap, not fixed here: check_source_registry SCANNED_PATHS omits several filers (fallback.py, budget_ingest.py and C1's filers); test_no_machine_filer_is_pending covers the probe side. Filed as a follow-on at build if still open; that rec also names T1.6 c7 (config/agent/data_quality retirement) so the probes move with the registry."
+  - "Overlaps (rebase-level): rec-6399's build of the same test_acceptance_closable.py, source_registry.yaml and graduated records is on main; rec-6322 binds the rule at the writer after this and should know the 7 budget_breach and the telemetry_verify open recs keep old-form acceptances."
+  - "Graduated shards kept unchanged (their nodes keep passing; none removed or renamed): actions-capacity-evaluator-and-steps, backlog-health-package-suite, closable-acceptance-rule, registered-probe-not-restated, self-closing-sensor-probes-closable, source-registry-guard-producer-scan, source-registry-probe-shape (count node pinned in scope[1]), source-registry-probe-token-unique, telemetry-security-cost-closable. Graduated shards edited: machine-filer-acceptance-closable and registered-probe-helper (scope[16]-[17])."
+  - "New imports reach gated --pre Entries (validate_differential_gate_baseline, validate_graduated_rerun_plan_readers, validate_hermeticity_flags, validate_presubmit_tool_pin_escalation, validate_verification_registry) through _budget_recs.py, ci_rca_runtime.py and cli.py, and their globs already cover scripts/ops_portal/**, so no _manifest.py edit is expected. Measured 2026-12-23 with this plan's import edges and new modules in a scratch tree: validate_pre_glob_closure and validate_sandbox_runner_test_deps both pass with no manifest edit. The build runs both before and after the edits; if one demands a manifest line, that is a plan defect for the planner to amend."
+  - "Coverage homes: tests/checks/test__budget_recs.py kept (its breach and bypass cases call both filers, so they reach the new acceptance lines) and tests/convergence_health/budget_ingest kept (test_ingest.py builds the ingest fields and lints the acceptance); VP 5 runs both."
+  - "red_overlap (2026-12-23, after merging main): verdict blocked by the SLO-breached red rec-6518 alone (reader deploy gate, no shared paths); rec-6261 and rec-6361 from the 2026-12-20 run have closed. Deferral: this plan neither touches nor worsens it. The build re-runs red_overlap at start and waits for them to close or the operator's override, recording which."
+  - "No Lambda-packaged file, no gated wording, no Decision drafted."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2aefe123d3682ec7224a1eae30f382b9a710b0eb70421816957d331d193fcb5a"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6cbf85e215d7fe4d7d536962241eddc8c18e437e4ebe45794b451d32414567fa"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156323826512
+    findings:
+      - {id: "5d:scope[16]", severity: blocking, origin: mechanical, anchor: "scope[17]", subject: "registered-probe-helper command adds test_no_machine_filer_is_pending so the differential admits the repaired row", disposition: fixed}
+      - {id: "5d:scope[0]", severity: blocking, origin: mechanical, anchor: "scope[0]", subject: "audit probe registered as -m scripts.ops_portal.cli, the module that declares --assert-conformant", disposition: fixed}
+      - {id: "5d:scope[2]", severity: blocking, origin: mechanical, anchor: "scope[2]", subject: "BUDGET_BYPASS_ALERT_THRESHOLD added to alerts.py (scope[4]) and imported by the probe", disposition: fixed}
+      - {id: "5b:scope", severity: blocking, origin: mechanical, anchor: "scope", subject: "four graduated shards added as Create rows scope[19]-[22]", disposition: fixed}
+      - {id: "5d:scope[8]", severity: nit, origin: mechanical, anchor: "scope[9]", subject: "cli import is function-local, no facade re-export", disposition: fixed}
+      - {id: "10:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "rec-6399 build merge is a blocking prerequisite confirmed by the dispatcher and recorded", disposition: fixed}
+      - {id: "5d:tests/checks/ops_governance/test_check_source_registry.py", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "probe-count docstring made count-free", disposition: fixed}
+      - {id: "8:context[7]", severity: nit, origin: judgement, anchor: "context", subject: "SCANNED_PATHS follow-on also names T1.6 c7", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fb4dfaf5e7ac227ea2e66963dfd75372f00e56f3f577062b1b76aad5c712b42c"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156332336344
+    findings:
+      - {id: "5d:scope[13]", severity: blocking, origin: mechanical, anchor: "scope[13]", subject: "broken-registry acceptance is the guard node id (discriminating, decidable); test asserts both lints and that file_rec is called", disposition: fixed}
+      - {id: "5d:scope[15]", severity: nit, origin: mechanical, anchor: "scope[15]", subject: "token check reads the file -m executes (module.py or package __main__.py)", disposition: fixed}
+      - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "raw count covers flow-style and block-style acceptance_probes lists", disposition: fixed}
+      - {id: "5d:scope[5]", severity: nit, origin: judgement, anchor: "scope[5]", subject: "budget filers' broken-registry residual stated in constraints", disposition: fixed}
+      - {id: "5d:scope[2]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "unknown phase is unmeasurable; output shows recs scanned", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156337769273
+    findings:
+      - {id: "12c-1:test_obligations[source=scripts/preflight/alerts.py].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[source=scripts/preflight/alerts.py].test_selector", subject: "threshold node listed under TestAssertBypassQuiet in scope[3], matching the selector", disposition: applied-wording}
+      - {id: "5d:context[14]", severity: nit, origin: judgement, anchor: "context[14]", subject: "run validate_pre_glob_closure after the edits too; a one-line pre_globs addition for an unnamed entry is in scope, not a stop", disposition: build-note}
+      - {id: "5d:scope[2]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "7-day window is BUDGET_ALERT_WINDOW_DAYS in alerts.py, imported by budget_quiet", disposition: applied-wording}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156343134204
+    findings:
+      - {id: "5d:constraints[8]", severity: blocking, origin: mechanical, anchor: "constraints[8]", subject: "residual now states the ingest's real disposition: a raise aborts the tick, budget_ingest FAILED, exit 1", disposition: fixed}
+      - {id: "5d:context[14]", severity: nit, origin: judgement, anchor: "context[14]", subject: "pre_globs line for the plan's own import edges is in scope, run before and after", disposition: fixed}
+      - {id: "5d:scope[9]", severity: nit, origin: judgement, anchor: "scope[9]", subject: "restate-scan constraint for new usage and help text", disposition: fixed}
+      - {id: "5c:scope[8]", severity: nit, origin: judgement, anchor: "scope[8]", subject: "legacy = 0 per the audit ruling; reachable only by a direct warehouse edit, stated residual", disposition: fixed}
+      - {id: "12n:scope[4]", severity: nit, origin: mechanical, anchor: "scope[4]", subject: "both _derive_* helpers use BUDGET_ALERT_WINDOW_DAYS", disposition: fixed}
+      - {id: "12b:scope[19]", severity: nit, origin: mechanical, anchor: "scope[19]", subject: "guard_target and guard_symbol named for the four new shards", disposition: fixed}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0e7ec9497c287765669b9bee8ed1bda04ef482caecc748e9a472fc113508792c"}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158622506685
+    findings:
+      - {id: "12c-1:test_obligations[source=ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml]", severity: blocking, origin: mechanical, anchor: "test_obligations[source=ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml]", subject: "both repaired-record rows name their standing registry checks with a waiver_reason, not a test that never reads the record", disposition: fixed}
+      - {id: "12n:scope[9]", severity: nit, origin: judgement, anchor: "scope[9]", subject: "cli.py growth stated as about 12 lines, under 485", disposition: fixed}
+      - {id: "5d:scope[8]", severity: nit, origin: judgement, anchor: "scope[8]", subject: "legacy residual stated against the default --since", disposition: fixed}
+      - {id: "5c:scope[9]", severity: nit, origin: judgement, anchor: "scope[9]", subject: "--json beside --assert-conformant is refused with exit 2", disposition: fixed}
+      - {id: "12c-1:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "obligation row added for the growth-safe count test", disposition: fixed}
+      - {id: "5d:context[14]", severity: nit, origin: judgement, anchor: "context[14]", subject: "no manifest edit expected (measured); a demanded line is a plan amendment", disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158635064213
+    findings:
+      - {id: "5d:context[14]", severity: nit, origin: judgement, anchor: "context[14]", subject: "manifest line contingency stays a plan amendment; both guards measured passing", disposition: build-note}
+      - {id: "5d:scope[11]", severity: nit, origin: judgement, anchor: "scope[11]", subject: "the probe passes the workflow file name, not its path, to the GitHub URL, with a test on the URL", disposition: build-note}
+      - {id: "12n:scope[18]", severity: nit, origin: mechanical, anchor: "scope[18]", subject: "the relief line names docs/plans/PLAN-retired-executor-lambda-leftovers.yaml", disposition: build-note}
+      - {id: "12c-1:scope[3]", severity: nit, origin: mechanical, anchor: "scope[3]", subject: "new test files are obligated under their production modules; the build report says so", disposition: build-note}
+      - {id: "12n:scope[9]", severity: nit, origin: judgement, anchor: "scope[9]", subject: "485 is a self-limit; the binding cap is 500", disposition: build-note}
+  - gate: plan-critique
+    round: 7
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158690133539
+    findings:
+      - {id: "5d:verification_plan[step 2]", severity: nit, origin: judgement, anchor: "verification_plan[step 2]", subject: "steps 2-4 assert the new modules' exit codes at build time", disposition: build-note}
+      - {id: "12c-1:scope[15]", severity: nit, origin: mechanical, anchor: "scope[15]", subject: "the closable guard test is red before (node absent), green after; the build report says so", disposition: build-note}
+      - {id: "12n:scope[18]", severity: nit, origin: mechanical, anchor: "scope[18]", subject: "flow-style amendment_log row; plan_obligations re-measures before and after", disposition: build-note}
+      - {id: "12o:verification_plan[step 5]", severity: nit, origin: judgement, anchor: "verification_plan[step 5]", subject: "the build report names the tier selection that runs the step 5 suites", disposition: build-note}
+      - {id: "5d:scope[13]", severity: nit, origin: judgement, anchor: "scope[13]", subject: "410 for fallback.py is a target; the binding cap is 500", disposition: build-note}
+      - {id: "10:context[18]", severity: nit, origin: judgement, anchor: "context[18]", subject: "the build report records the red_overlap result and the wait or override", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Re-run red_overlap, plan_obligations and the import-closure guards (validate_pre_glob_closure, validate_sandbox_runner_test_deps) and each touched package's boundary test before any edit; record results in the report."
+  - "source_registry.yaml probes per scope[0]; the probe-count pin per scope[1]."
+  - "Budget probes, acceptances and tests per scope[2]-[6]; run VP 2."
+  - "Warn-period classifier, probe, CLI and tests per scope[7]-[10]; run VP 3."
+  - "Workflow-green probe, fallback and tests per scope[11]-[14]; run VP 4."
+  - "test_acceptance_closable.py, both graduated records and the registry provenance per scope[15]-[18]; run VP 1, then VP 5."
+  - "The four new graduated shards per scope[19]-[22]."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6400, rec-6346, rec-6321; rebase on origin/main; VP 6; push; open the PR; code review on the final head; merge with bin/venv-python -m scripts.session.merge_pr on code review PROCEED and green CI, Resolves: rec-6400, rec-6346, rec-6321 in the squash body."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; stored recs keep their old commands, which still run.

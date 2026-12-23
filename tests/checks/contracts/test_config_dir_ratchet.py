@@ -34,7 +34,6 @@ def contract(paths: dict[str, Any]) -> str:
         "exact_only": list(mod.REQUIRED_EXACT_ONLY),
         "pins": {"split_max": 0, "candidate_max": 0},
         "reason_bases": {"dev_environment": "x"},
-        "reasons": {},
         "directories": {"config/": "repository_only"},
         "files": {},
         "destinations": {"homes": HOMES, "paths": paths},
@@ -75,5 +74,5 @@ def test_live_ledger_retires_the_data_quality_files() -> None:
 
 def test_config_claude_md_carries_the_approved_block() -> None:
     block = yaml.safe_load(SIDECAR.read_text(encoding="utf-8"))["blocks"][0]
-    text = (_common.ROOT / block["file"]).read_text(encoding="utf-8")
+    text = (_common.ROOT / block["file"]).with_name("AGENTS.md").read_text(encoding="utf-8")
     assert block["after"] in text and block["before"] not in text

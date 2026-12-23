@@ -19,7 +19,6 @@ from unittest.mock import patch
 import pytest
 
 from scripts.session.protected_action_match import EDIT_TOOLS
-from tests.fixtures.worktree_root import worktree_root
 
 _REPO_ROOT = Path(__file__).parent.parent.parent
 _HOOK_PATH = _REPO_ROOT / ".claude" / "hooks" / "handoff_evidence_gate.py"
@@ -80,7 +79,7 @@ def _write_real_evidence(worktree: Path) -> None:
     from scripts.checks import validation_result
 
     path = validation_result.evidence_path_for(worktree)
-    with worktree_root(worktree):
+    with patch.object(validation_result._common, "ROOT", worktree):
         validation_result.clear(path)
         validation_result.write_completed_visible(
             started_at=validation_result.utc_now(), exit_code=0, failed_checks=[], path=path
@@ -202,7 +201,7 @@ class TestAdapterRouting:
         from scripts.checks import validation_result
 
         path = validation_result.evidence_path_for(wt)
-        with worktree_root(wt):
+        with patch.object(validation_result._common, "ROOT", wt):
             validation_result.clear(path)
             validation_result.write_completed_visible(
                 started_at=validation_result.utc_now(), exit_code=1, failed_checks=["x"], path=path

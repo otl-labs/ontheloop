@@ -31,7 +31,7 @@ BASES = {
     )
 }
 HOMES = {"settings": {"to": "s", "holds_settings": True}, "instance": {"to": "i", "holds_settings": False}}
-OK_REASON = {"basis": "operator_deployment", "why": "x"}
+OK_REASON = {RO: "operator_deployment", "why": "x"}
 
 
 def split(parts: list[str], rec: str = "rec-1") -> dict[str, Any]:
@@ -45,7 +45,6 @@ def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: An
         "exact_only": EXACT if exact is None else exact,
         "pins": pins or {"split_max": 0, "candidate_max": 0},
         "reason_bases": BASES,
-        "reasons": {},
         "directories": dirs,
         "files": files,
         "destinations": {"homes": HOMES, "paths": {}},
@@ -66,10 +65,11 @@ def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = Non
     return failed
 
 
-def reasoned(reasons: Any, dirs: dict | None = None, files: dict | None = None, **extra: Any) -> str:
-    d = {"src/": CE, "src/data/": RO} if dirs is None else dirs
-    f = {"src/a.py": RO} if files is None else files
-    return mk(d, f, reasons=reasons, **extra)
+def reasoned(rows: dict[str, Any], **extra: Any) -> str:
+    """A table with one overriding file and one overriding directory, whose rows are bare unless `rows` replaces them."""
+    d = {"src/": CE, "src/data/": RO} | {k: v for k, v in rows.items() if k.endswith("/")}
+    f = {"src/a.py": RO} | {k: v for k, v in rows.items() if not k.endswith("/")}
+    return mk(d, f, **extra)
 
 
 PATHS = ["src/a.py", "src/data/x.py"]
@@ -288,25 +288,54 @@ def test_manifest_entry_runs_on_every_pr() -> None:
 
 def test_override_without_reason_fails(tmp_path: Path) -> None:
     failed = run(tmp_path, reasoned({}), PATHS)
-    assert len(failed) == 1 and "src/a.py" in failed[0] and "src/data/" in failed[0] and "under reasons" in failed[0]
+    assert len(failed) == 1 and "src/a.py" in failed[0] and "src/data/" in failed[0] and "{repository_only:" in failed[0]
     assert run(tmp_path, reasoned(BOTH), PATHS) == []
     only_file = run(tmp_path, reasoned({"src/a.py": OK_REASON}), PATHS)
     assert len(only_file) == 1 and "src/data/" in only_file[0] and "src/a.py" not in only_file[0]
 
 
 def test_orphan_reason_fails(tmp_path: Path) -> None:
-    plain = mk({"docs/": RO}, {"docs/a.md": CE}, reasons={"docs/a.md": OK_REASON})
-    failed = run(tmp_path, plain, ["docs/a.md"])
-    assert len(failed) == 1 and "docs/a.md" in failed[0] and "no repository_only override" in failed[0]
+    no_parent = mk({"docs/": RO}, {"a.md": OK_REASON})
+    failed = run(tmp_path, no_parent, ["a.md", "docs/b.md"])
+    assert len(failed) == 1 and "a.md" in failed[0] and "no repository_only override" in failed[0]
+    under_exact_only = mk({"docs/": RO}, {"docs/contracts/a.yaml": OK_REASON})
+    failed = run(tmp_path, under_exact_only, ["docs/contracts/a.yaml", "docs/b.md"])
+    assert len(failed) == 1 and "docs/contracts/a.yaml" in failed[0] and "no repository_only override" in failed[0]
     failed = run(tmp_path, reasoned({**BOTH, "src/ghost.py": OK_REASON}), PATHS)
-    assert len(failed) == 1 and "src/ghost.py" in failed[0]
+    assert len(failed) == 1 and "src/ghost.py" in failed[0] and "stale" in failed[0]
     split_row = mk({"src/": CE}, {"src/a.py": split([CE, RO])}, pins={"split_max": 1, "candidate_max": 0})
     assert run(tmp_path, split_row, ["src/a.py"]) == []
 
 
-def one_shape_failure(tmp_path: Path, reasons: Any, **extra: Any) -> str:
-    failed = run(tmp_path, reasoned(reasons, **extra), PATHS)
-    assert len(failed) == 1 and "shape" in failed[0], (reasons, failed)
+def test_reasoned_row_equal_to_its_default_is_redundant(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO}, {"docs/a.md": OK_REASON}), ["docs/a.md"])
+    assert any("redundant" in f and "docs/a.md" in f for f in failed)
+
+
+def test_retired_reasons_key_fails(tmp_path: Path) -> None:
+    for old in ({}, None, [], {"src/a.py": {"basis": "one_off", "why": "x"}}, {3: OK_REASON}):
+        assert "top-level reasons is retired" in one_shape_failure(tmp_path, BOTH, reasons=old), old
+
+
+def test_base_in_the_retired_shape_keeps_both_base_legs(tmp_path: Path) -> None:
+    dirs = {"config/": RO, "src/": CE, "src/data/": RO}
+    old_reasons = {k: {"basis": "operator_deployment", "why": "x"} for k in BOTH}
+    stays = {"homes": SH, "paths": {"stays": ["config/a.yaml"]}}
+    base = mk(dirs, {"src/a.py": RO}, reasons=old_reasons, destinations=stays)
+    head = mk(
+        {**dirs, "src/data/": OK_REASON},
+        {"src/a.py": OK_REASON, "src/b.py": split([CE, RO], "rec-9")},
+        pins={"split_max": 1, "candidate_max": 0},
+        destinations={"homes": SH, "paths": {"instance": ["config/b.yaml"], "stays": ["config/a.yaml"]}},
+    )
+    failed = run(tmp_path, head, [*PATHS, "src/b.py", "config/a.yaml", "config/b.yaml"], base_text=base)
+    assert len(failed) == 2
+    assert any("rose from 0 at the base to 1" in f for f in failed) and any("src/b.py" in f and "rec-9" in f for f in failed)
+
+
+def one_shape_failure(tmp_path: Path, rows: Any, **extra: Any) -> str:
+    failed = run(tmp_path, reasoned(rows, **extra), PATHS)
+    assert len(failed) == 1 and "shape" in failed[0], (rows, extra, failed)
     return failed[0]
 
 
@@ -315,24 +344,21 @@ def test_reason_shape_is_checked(tmp_path: Path) -> None:
         return {"src/a.py": {**OK_REASON, **kw}, "src/data/": OK_REASON}
 
     cases = [
-        (entry(basis="nope"), "basis"),
-        (entry(basis=["operator_deployment"]), "basis"),
+        (entry(**{RO: "nope"}), "basis"),
+        (entry(**{RO: ["operator_deployment"]}), "basis"),
         (entry(why=""), "why"),
         (entry(why="x" * 121), "why"),
         (entry(why=3), "why"),
         (entry(why="a\nb"), "why"),
         (entry(extra=1), "exactly"),
-        ({"src/a.py": {"basis": "one_off"}, "src/data/": OK_REASON}, "exactly"),
-        ({"src/a.py": "text", "src/data/": OK_REASON}, "mapping"),
+        ({"src/a.py": {RO: "one_off"}, "src/data/": OK_REASON}, "exactly"),
+        ({"src/a.py": "text", "src/data/": OK_REASON}, "unknown bucket"),
         (entry(until="rec-1"), "until"),
         (entry(until={"tier_item": ""}), "non-empty"),
         (entry(until={"rec": "rec-1", "tier_item": "T1"}), "until"),
-        (None, "mapping"),
-        ([], "mapping"),
-        ({3: OK_REASON}, "string keys"),
     ]
-    for reasons, word in cases:
-        assert word in one_shape_failure(tmp_path, reasons), reasons
+    for rows, word in cases:
+        assert word in one_shape_failure(tmp_path, rows), rows
     assert run(tmp_path, reasoned(entry(why="x" * 120)), PATHS) == []
     assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={})
     assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={3: "x"})
@@ -348,8 +374,8 @@ def test_until_forms(tmp_path: Path) -> None:
     kw: dict[str, Any] = {"roadmap_paths": [roadmap, archive], "audit_path": audit}
 
     def go(until: Any, basis: str = "operator_deployment") -> list[str]:
-        reasons = {"src/a.py": {"basis": basis, "why": "x", "until": until}, "src/data/": OK_REASON}
-        return run(tmp_path, reasoned(reasons), PATHS, **kw)
+        rows = {"src/a.py": {RO: basis, "why": "x", "until": until}, "src/data/": OK_REASON}
+        return run(tmp_path, reasoned(rows), PATHS, **kw)
 
     for ok in (
         {"rec": "rec-5"},
@@ -373,9 +399,13 @@ def test_until_forms(tmp_path: Path) -> None:
 
 
 def test_reasons_must_be_sorted(tmp_path: Path) -> None:
-    unsorted = {"src/data/": OK_REASON, "src/a.py": OK_REASON}
-    failed = run(tmp_path, reasoned(unsorted), PATHS)
-    assert len(failed) == 1 and "sorted" in failed[0] and "reasons" in failed[0]
+    dirs = {"src/": CE, "src/data/": OK_REASON}
+    files = mk(dirs, {"src/b.py": OK_REASON, "src/a.py": OK_REASON})
+    failed = run(tmp_path, files, [*PATHS, "src/b.py"])
+    assert len(failed) == 1 and "sorted" in failed[0] and "files" in failed[0]
+    directories = mk({"src/": CE, "src/data/": OK_REASON, "src/bin/": OK_REASON}, {"src/a.py": OK_REASON})
+    failed = run(tmp_path, directories, [*PATHS, "src/bin/x.py"])
+    assert len(failed) == 1 and "sorted" in failed[0] and "directories" in failed[0]
 
 
 CFG = ["config/a.yaml", "config/d/x.yaml", "config/d/y/z.yaml"]

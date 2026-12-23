@@ -50,6 +50,8 @@ _MET = {
     "rec-5563": "release-classification-table",
     "rec-5565": "release-namespace-decision",
     "rec-5566": "decision-id-prefixes",
+    "rec-5567": "released-version-rule-per-plane",
+    "rec-5568": "sloc-decompose-first-text",
     "rec-5569": "persona-guidance-slots",
     "rec-5570": "instruction-surface-boundary",
     "rec-5571": "vendor-sdk-import-freeze",
@@ -101,6 +103,14 @@ def test_closed_slices_are_recorded_met() -> None:
     for rec, slug in _MET.items():
         (crit,) = _citing(live, rec)
         assert crit["status"] == "met" and crit["met_by"] == slug, (rec, crit)
+
+
+def test_c5_names_the_pin_as_decision_301_amended_it() -> None:
+    (crit,) = _citing(_items()[_ITEM], "rec-5567")
+    text = crit["text"]
+    for phrase in ("Decision 296", "Decision 185 clause 3", "Decision 301 clause 7", "Decision 196 clause 8"):
+        assert phrase in text, phrase
+    assert "pin file" not in text, text
 
 
 def test_cloud_binding_waits_on_the_promotion_train_and_executor() -> None:
