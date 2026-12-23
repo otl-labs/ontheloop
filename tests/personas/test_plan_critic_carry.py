@@ -238,3 +238,15 @@ def test_the_gate_check_concludes_on_a_carried_head(tmp_path: Path, main: Path, 
     assert gate_check.planned(work, "o/r", "t", []) is None
     out = gate_check.planned(work, "o/r", "t", [body])
     assert out is not None and out["head_sha"] == B and out["conclusion"] == "success"
+
+
+def test_a_posted_fresh_critic_check_carries_prepares_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = {PLAN: "v1:" + "0" * 64}
+    (tmp_path / "prepared").mkdir()
+    (tmp_path / "prepared" / "resolution.json").write_text(json.dumps(RES))
+    doc = {"routes": [CRITIC], "carried": [], "rescout_blocked": [], "critic_keys": keys}
+    (tmp_path / "prepared" / "routes.json").write_text(json.dumps(doc))
+    monkeypatch.setattr(post_verdict, "success_output", lambda *a: {"verdict": "PROCEED"})
+    body = post_verdict.plan_all(ROOT, tmp_path, "o/r", "t")[0]
+    rec = rescout.parse_input(body["text"])
+    assert rec and rec["route"] == CRITIC and rec["head_sha"] == B and rec["fingerprints"] == keys
