@@ -1,0 +1,236 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: arrival-check-on-the-clock
+intent: >-
+  The telemetry arrival check starts every 3 hours from our own clock instead of after every merge, so its cost stops growing
+  with the number of merges (about 80 runs a week in place of about 300) and a lost session is seen within about four hours of
+  its merge, day or night. Same judgement, same red rules, no reader change (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-arrival-check-on-the-clock.yaml
+phase: >-
+  No tier item: improvement OPT-16 of the telemetry read and write audit (audits/telemetry-read-write-3f83aead.md), rec-6635.
+closes_criteria: []
+cites: [dec:250, dec:297]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/telemetry-arrival.yml
+    action: Modify
+    purpose: >-
+      Drop the workflow_run trigger and its job-guard legs (event, branch and same-repository). Keep schedule and
+      workflow_dispatch, and the guard schedule or workflow_dispatch on refs/heads/main. on.schedule becomes '29 */3 * * *'
+      (minute 17 already starts terraform-drift every hour). The header says a 3-hourly clock starts it, the EventBridge
+      dispatcher as workflow_dispatch and GitHub's cron as the fallback (Decision 297), that each run judges every merge past
+      its SLA, and that the cadence is set in the register row. Drop the "three workflow_run levels" sentence. Steps,
+      permissions, concurrency and timeout unchanged.
+  - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    action: Modify
+    purpose: >-
+      Row telemetry-arrival, the one home of the cadence: cron "29 */3 * * *", aws_cron "cron(29 0/3 * * ? *)",
+      alarm_period_seconds 10800; alarm_evaluation_periods stays 2 and skip_window_seconds 900. No liveness_floor (rec-5974).
+  - file: terraform/personal/scheduled_workflow_dispatch_subdaily.tf
+    action: Modify
+    purpose: >-
+      The rule workflow_dispatch_telemetry_arrival takes the row's aws_cron and the alarm
+      workflow_dispatch_not_fired_telemetry_arrival its period (10800), as literals (the trusted-plan screen allows no file
+      read). Two in-place updates; nothing else.
+  - file: tests/test_telemetry_arrival_workflow.py
+    action: Modify
+    purpose: >-
+      New module-level test_the_check_runs_on_the_clock_not_on_every_merge: the triggers are exactly schedule and
+      workflow_dispatch; the cron equals the register row's; its period is between 1 hour and the old 12-hour backstop
+      (43200 s), both ends allowed. test_triggers_and_job_guard keeps its node id (a graduated record names it) and pins the
+      two triggers, the one cron, and the exact job guard text. No test holds the cadence itself, so changing it later edits no test. The
+      module docstring says two triggers.
+bundled_recommendations: [rec-6635]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    When a read-only check starts: nothing here takes items from a source and acts on each. The scheduling register's own
+    outcomes stay with PLAN-eventbridge-rules-for-register-rows.
+infrastructure_dependencies:
+  - >-
+    terraform/personal (CI-applied, Decision 283): one EventBridge rule and one CloudWatch alarm updated in place; no IAM,
+    create or destroy, so terraform-apply-sandbox applies the PR's saved plan at merge with no gated job (step 4 reads the
+    predicted verdict). Nobody dispatches an apply by hand.
+  - >-
+    data-pipeline Lambda (Decision 79): schedules.yaml ships in its zip, so deploy-prod-lambdas.yml runs by itself after
+    main is green. The dispatcher ignores cron fields and the row names do not change, so the old and new zip behave the same;
+    step 5 reads the deploy and its smoke.
+acceptance_criteria:
+  - No arrival run starts from a merge or a CI run; the check starts from the clock and by dispatch on main only.
+  - The register row, the workflow's cron, the EventBridge rule and the alarm period agree, and changing the cadence later edits no test.
+  - Over two closed days after the apply every 3-hourly slot has an arrival run, and arrival runs number at most 30.
+  - The judgement is untouched; an unreadable source or a missing session is still red.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The workflow starts on the clock only, at the register's cadence, with the exact guard.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_telemetry_arrival_workflow.py::test_the_check_runs_on_the_clock_not_on_every_merge
+      tests/test_telemetry_arrival_workflow.py::test_triggers_and_job_guard
+      tests/test_telemetry_arrival_workflow.py::test_permissions_concurrency_and_timeout_are_scoped
+      tests/test_telemetry_arrival_workflow.py::test_ci_rca_watches_the_workflow_by_name -q
+    expected: exit 0 with every test passing; red before (the new node is absent and the workflow still has workflow_run)
+    fix_if: the workflow and the register row differ, or a workflow_run leg is left in the trigger or the guard
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      The graduated record telemetry-arrival-workflow-structure already runs test_triggers_and_job_guard, which this build
+      moves to the two triggers and the exact guard.
+  - step: 2
+    phase: pre-deploy
+    action: Register, workflow cron, rule and alarm agree, and the red-on-unreadable rules still hold.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
+      tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch
+      tests/checks/misc/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row
+      tests/telemetry_verify/test_session_presence.py::test_merged_session_absent_after_sla_fails -q
+    expected: exit 0
+    fix_if: a cron, aws_cron or alarm period names a row; set it to the register's rendering, never loosen the check
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The graduated record scheduled-workflow-dispatch-stack runs the stack file; validate_schedule_register runs in both tiers.
+  - step: 3
+    phase: pre-deploy
+    action: The fast tier, then the full tier before hand-off (background task, 2 h limit).
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the fast tier exits 0 and verify-head reports a completed full run for HEAD with exit 0
+    fix_if: diagnose and fix on the branch; never skip, disable or loosen a test (Decision 235)
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Read the PR's trusted Terraform plan comment for the current head.
+    command: >-
+      PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') && test -n "$PR" &&
+      HEAD=$(git rev-parse HEAD) && gh api "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100"
+      --jq "[.[] | select(.body | contains(\"terraform/personal speculative plan (trusted\")) | select(.body | contains(\"$HEAD\"))] | last | .body // \"NO_COMMENT_FOR_HEAD\""
+      | grep -E "NO_COMMENT_FOR_HEAD|^State:|^Predicted guard verdict:|to import, |^Drift detected|^[|] aws_"
+    expected: >-
+      State: CHANGES, Predicted guard verdict: PASS, 0 to import, 0 to add, 2 to change, 0 to destroy, and exactly two rows:
+      aws_cloudwatch_event_rule.workflow_dispatch_telemetry_arrival and
+      aws_cloudwatch_metric_alarm.workflow_dispatch_not_fired_telemetry_arrival, both update
+    fix_if: >-
+      NO_COMMENT_FOR_HEAD: wait for this head's comment. Any other address, a create, a destroy or BLOCKED: stop and report
+      to the planner; never dispatch an apply or a reconcile by hand
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: The merge's own apply and the covering dispatcher deploy both succeeded.
+    command: |
+      git fetch -q origin main && M=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-arrival-check-on-the-clock.yaml) && test -n "$M" || exit 1
+      gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&per_page=20" --jq '.workflow_runs[] | select(.event=="push") | "APPLY \(.conclusion) \(.html_url)"' | tee /dev/stderr | grep -q '^APPLY success' || exit 1
+      ok=
+      for r in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=100' --jq '.workflow_runs[] | "\(.id),\(.head_sha)"' | tac); do
+        git merge-base --is-ancestor "$M" "${r#*,}" 2>/dev/null || continue
+        gh api "repos/otl-labs/ontheloop/actions/runs/${r%,*}/jobs" --jq '.jobs[] | select(.name == "smoke") | .conclusion' | grep -q success && echo "DEPLOY ${r%,*} smoke success" && ok=1 && break
+      done
+      test -n "$ok"
+    expected: '"APPLY success <url>" for the build''s merge, then "DEPLOY <run> smoke success", exit 0'
+    fix_if: >-
+      the apply waits behind an earlier unapproved terraform/personal apply: report it and wait. A failed apply or deploy:
+      report it; recovery is deploy-paths.yaml's row for it and the operator's word, never a hand-started run
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs on the merge commit and the deploy after main is green.
+    after_merge_due_days: 3
+  - step: 6
+    phase: post-deploy
+    action: Over the last closed 48 hours every slot had an arrival run, none started from a merge, and the runs and their read seconds fell.
+    command: |
+      git fetch -q origin main && M=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-arrival-check-on-the-clock.yaml) && test -n "$M" && export M && bin/venv-python -c "
+      import collections, datetime as dt, os, re, subprocess, json, yaml
+      R = 'repos/otl-labs/ontheloop/actions/'
+      gh = lambda path: subprocess.run(['gh', 'api', path], capture_output=True, text=True, check=True).stdout
+      when = lambda s: dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
+      applied = min(when(r['updated_at']) for r in json.loads(gh(R + 'workflows/terraform-apply-sandbox.yml/runs?head_sha=' + os.environ['M']))['workflow_runs'] if r['event'] == 'push' and r['conclusion'] == 'success')
+      minute, hour = yaml.safe_load(open('config/lambda/scheduled_workflow_dispatcher/schedules.yaml'))['schedules']['telemetry-arrival']['cron'].split()[:2]
+      step = int(hour[2:]) if hour.startswith('*/') else 1
+      now = dt.datetime.now(dt.timezone.utc)
+      end = now.replace(hour=now.hour // step * step, minute=0, second=0, microsecond=0)
+      start = end - dt.timedelta(hours=48)
+      assert start >= applied, 'WINDOW_BEFORE_APPLY %s %s' % (start, applied)
+      runs = [r for r in json.loads(gh(R + 'workflows/telemetry-arrival.yml/runs?per_page=100'))['workflow_runs'] if start - dt.timedelta(minutes=15) <= when(r['created_at']) < end]
+      slots = [start + dt.timedelta(hours=h, minutes=int(minute)) for h in range(0, 48, step)]
+      clock = [when(r['created_at']) for r in runs if r['event'] in ('schedule', 'workflow_dispatch') and r['conclusion'] not in ('skipped', 'cancelled')]
+      missed = [s for s in slots if not any(-900 <= (c - s).total_seconds() <= 600 for c in clock)]
+      secs = 0.0
+      for r in runs:
+          for j in json.loads(gh(R + 'runs/%s/jobs' % r['id']))['jobs']:
+              secs += sum(map(float, re.findall(r'ARRIVAL status.* elapsed_s=([0-9.]+)', gh(R + 'jobs/%s/logs' % j['id']))))
+      merged = sum(r['event'] == 'workflow_run' for r in runs)
+      print('SLOTS', len(slots), 'MISSED', len(missed), 'FROM_MERGES', merged, 'RUNS', len(runs), dict(collections.Counter(r['conclusion'] for r in runs)), 'READ_SECONDS_A_WEEK', round(secs * 3.5))
+      raise SystemExit(0 if not missed and not merged and len(runs) <= 30 else 1)"
+    expected: >-
+      exit 0: SLOTS 16 MISSED 0 FROM_MERGES 0, RUNS at most 30 (16 slots plus GitHub's own late cron runs until rec-5974).
+      READ_SECONDS_A_WEEK is recorded on the PR beside about 7,300 before; about 3,000 is expected, and it decides nothing.
+      A failure count is recorded, not judged: a red run is the check doing its job
+    fix_if: >-
+      MISSED: read the not-fired alarm and the dispatcher's log for that minute, then RCA (Decision 55). FROM_MERGES above 0:
+      the workflow on main still has the old trigger. WINDOW_BEFORE_APPLY: wait until two days after the apply
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs two closed days of the applied rule.
+    after_merge_due_days: 6
+test_obligations:
+  - source: .github/workflows/telemetry-arrival.yml
+    behavior: the check starts from the clock or a dispatch on main, never from a merge or a CI run
+    verification_step: 1
+    test_selector: tests/test_telemetry_arrival_workflow.py::test_the_check_runs_on_the_clock_not_on_every_merge
+    red_green_expectation: red before (the node is absent, and workflow_run is a trigger), green after
+  - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    behavior: the row's cadence is the workflow's, and its alarm period fits it
+    verification_step: 1
+    test_selector: tests/test_telemetry_arrival_workflow.py::test_the_check_runs_on_the_clock_not_on_every_merge
+    red_green_expectation: red once the workflow alone changes, green after the row follows
+  - source: terraform/personal/scheduled_workflow_dispatch_subdaily.tf
+    behavior: the rule and its not-fired alarm equal the register row
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
+    red_green_expectation: red once the row changes and the HCL does not, green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/test_telemetry_arrival_workflow.py::test_triggers_and_job_guard"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+constraints:
+  - session_presence.py, config/telemetry/arrival.yaml, the 60 minute SLA, judge_days and the red rules stay as they are (Decision 250 cl.2).
+  - Nobody dispatches a Terraform apply or reconcile by hand; the merge's own run applies the saved plan.
+  - No new workflow, job, permission or reader verb.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Why the clock: PLAN-arrival-expectations asked for hourly and used the CI trigger only because GitHub then ran hourly crons about every 5.9 hours ('tighten after rec-4233'). rec-4233 is closed and the dispatcher already holds this workflow's row (Decisions 267, 297)."
+  - "Measured 2026-12-23 over 14 days, 349 merges, time from merge to the first run able to judge it: today median 1.2 h, p90 2.2, worst 8.9. Replayed every 3 hours: 2.3 / 3.7 / 4.0. Every hour: 1.5 / 1.9 / 2.0. Runs in the last 7 days: about 300, mean 91 s of runner time and 24 s of reader time each."
+  - "What changed from the rec: no presence verb, no remembered keys, no daily walk. Remembering would let a run pass with no warehouse read (Decision 250 cl.2), the verb needs two ordered builds and a deploy, and neither saves runner time. rec-6635's title, acceptance and verification are updated to this plan. The unused verb: /mnt/project-files/arrival-presence-rec-6635/."
+  - "Blind consult (ADVICE.md, same folder): clock, no reader change; it preferred hourly. The coordinator chose every 3 hours on 2026-12-23; Benjamin is told that evening, and this plan merges only after they have had the chance to object."
+  - "Cadence later: the register row is the setting. GitHub needs a literal cron in the workflow and the Terraform screen refuses file reads, so the same value is repeated in both; validate_schedule_register and the stack test name any copy that differs, and no test names the value."
+  - "Liveness: the sensor's threshold stays 24 h for this cadence (staleness_threshold_seconds clamps to a 24 h floor), so the change files no false stale rec. The not-fired alarm may send one email if the apply lands more than 6 h after the last 12-hourly tick; it clears at the first new tick."
+  - "After rec-5974 GitHub's cron stands down and a dispatcher outage would stop this check; its not-fired alarm, the Lambda's errors alarm and the liveness sensor report that (Decision 250 cl.3)."
+  - "Between the merge and the apply the rule still ticks every 12 hours, beside GitHub's cron. terraform/personal merges queue behind any apply awaiting approval."
+  - "rec-5972, rec-5973 and rec-5974 (CI Reform) own the register's rollout; rec-5972's 7-day reconcile was recorded 2026-12-15, so this row's new slots change no pending count there."
+  - "PLAN-persona-call-reconcile (rec-5986, unbuilt, waits on rec-5984) adds a step here for every non-merge run, written for two runs a day; whichever builds second adapts: its step then needs its own once-a-day limit, and its weakening row for the permissions test still stands."
+  - "red_overlap 2026-12-23: clear, no open red overlaps. selection_budget: within budget (69-204 s)."
+  - "Coverage home: tests/test_telemetry_arrival_workflow.py (existing)."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_telemetry_arrival_workflow.py first; see step 1 fail for the reason the plan gives.
+  - .github/workflows/telemetry-arrival.yml, then the register row, then the two Terraform literals.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml; the trailer follows post-merge-proof.yaml; then steps 5 and 6 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the merge's own apply restores the 12-hourly rule and the CI trigger returns. No data or schema change.
