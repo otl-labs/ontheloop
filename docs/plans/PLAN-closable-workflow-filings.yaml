@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-closable-workflow-filings.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6823 (Medium, ws-release-prep), leftovers of rec-6320 and rec-6321 that rec-6322
   depends on. No tier_item is targeted and no exit criterion closes.
-cites: [dec:55, dec:181, dec:201, dec:208, dec:235, dec:293, dec:301]
+cites: [dec:55, dec:181, dec:201, dec:208, dec:235, dec:277, dec:293, dec:301]
 amends: []
 introduces: []
 bundled_recommendations: [rec-6823]
@@ -33,8 +33,8 @@ scope:
     action: Modify
     purpose: >-
       main_assert_record(state, s3_client): a read-only probe over the stored convergence record. States green, no-pending-gated
-      and no-pending-codification. Exit 0 held, 1 not held, 2 for an unknown or missing state, no record or a failed read. It
-      needs no GitHub token.
+      and no-pending-codification. Each needs status green, and the last two also need their marker absent. Exit 0 held, 1 not
+      held, 2 for an unknown or missing state, no record or a failed read. It needs no GitHub token.
   - file: scripts/convergence_health/__main__.py
     action: Modify
     purpose: Route --assert-record with exactly one state. _route_assert_converged becomes one helper that builds the S3 client for both record probes.
@@ -50,28 +50,35 @@ scope:
   - file: .github/workflows/terraform-drift.yml
     action: Modify
     purpose: >-
-      The four --acceptance values become the registered probe - green for the escalated and the out-of-band rec, no-pending-gated
-      and no-pending-codification for the other two. No trigger, job, step or permission changes.
+      The step's file_rec shell function takes the record state first, reads the probe with registered_probe('tf_drift',
+      '--assert-record') and files "<probe> <state>"; a failed lookup fails the step. Its four callers name the state in place of
+      --acceptance - green for the escalated and the out-of-band rec, no-pending-gated and no-pending-codification for the other
+      two. No trigger, job, step or permission changes.
   - file: .github/workflows/reconcile.yml
     action: Modify
-    purpose: The starved-reviewer rec's acceptance becomes the registered probe with green, in one string literal. Nothing else changes.
+    purpose: The starved-reviewer rec's acceptance becomes registered_probe('reconcile_starved', '--assert-record') with green, plus the import. Nothing else changes.
   - file: config/composite_action_body_baseline.yaml
     action: Modify
-    purpose: The ceiling of that reconcile.yml step goes down from 36 to 35 lines, because the literal is one line shorter.
+    purpose: Both filing steps get shorter, so their ceilings go down - reconcile.yml's from 36 to 34 lines, terraform-drift.yml's from 80 to 78.
   - file: .github/workflows/dedup-probe.yml
     action: Modify
     purpose: The synthetic ci_rca rec's acceptance ("N/A -- ...") becomes the node tests/test_ci_rca_dedup.py::TestDecide::test_all_bundles_matched_dedupes.
+  - file: tests/fixtures/workflow_filings.py
+    action: Create
+    purpose: >-
+      step_filings(run), the one reader of a workflow step's filings - (source, acceptance) of each, shell or inline Python, with
+      registered_probe lookups resolved. It parses, and never runs, the text. The three test files below use it.
   - file: tests/ops_portal/test_closable_filings.py
     action: Create
     purpose: >-
-      Every workflow filing, shell and inline Python, judged for its own source, with tf_drift, reconcile_starved and ci_rca
-      required among them; shell syntax and help flags refused in both shapes; plain quoted arguments legal; the refusal's advice.
+      Every workflow filing judged for its own source, with four from tf_drift and both reconcile_starved and ci_rca required; the
+      drift step's own file_rec function run in bash with a stub portal, and filing nothing when the lookup fails; shell syntax and help flags refused in both shapes; plain quoted arguments legal; the refusal's advice.
   - file: tests/telemetry_capture/test_verify_latest_tree.py
     action: Create
     purpose: latest resolves to the newest transcript, none exits 2, and the stored command uses it.
   - file: tests/convergence_health/test_assert_probes.py
     action: Modify
-    purpose: TestAssertRecord, the three states held and not held, and every unmeasurable case.
+    purpose: TestAssertRecord - the three states held and not held, a red record made by the real escalation holding none of them, and every unmeasurable case.
   - file: tests/convergence_health/test___main__.py
     action: Modify
     purpose: test_assert_record_routes_one_state_with_a_client, with a missing and a surplus state.
@@ -80,14 +87,15 @@ scope:
     purpose: CONFORMING_SITES rows for tf_drift and reconcile_starved, which test_no_machine_filer_is_pending requires.
   - file: tests/test_terraform_drift_acceptance.py
     action: Modify
-    purpose: The escalated branch is pinned to --assert-record green in place of the grep.
+    purpose: The escalated branch is pinned to "file_rec green" in place of the grep, and the acceptance sweep reads through step_filings, so it now covers inline Python filings too.
   - file: tests/verify_ci_workflow/test_apply_and_terraform.py
     action: Modify
-    purpose: test_acceptance_passes_the_live_portal_linter lints with closable_for_source="reconcile_starved" (one line, in place).
+    purpose: test_acceptance_passes_the_live_portal_linter lints with closable_for_source="reconcile_starved", and _extract_acceptance reads through step_filings. The file gets shorter (498 lines today).
 acceptance_criteria:
   - Every rec that a workflow files itself passes the closable rule for its own source (VP 1).
   - The rule refuses shell syntax and help flags in both shapes, keeps plain quoted arguments legal, and says what to write instead (VP 1).
-  - The convergence record probe exits 0, 1 or 2 by the stored record alone (VP 2).
+  - The convergence record probe exits 0, 1 or 2 by the stored record alone, and a red record never exits 0 (VP 2).
+  - Both workflows read the probe from the registry when they file (VP 1).
   - The capture alarm's stored command carries no shell expansion and checks the newest transcript (VP 3).
 verification_plan:
   - step: 1
@@ -95,6 +103,7 @@ verification_plan:
     action: Every workflow filing is closable, and the rule admits plain commands only.
     command: >-
       bin/venv-python -m pytest "tests/ops_portal/test_closable_filings.py::test_every_workflow_filing_is_closable"
+      "tests/ops_portal/test_closable_filings.py::test_the_drift_helper_files_the_registered_probe"
       "tests/ops_portal/test_closable_filings.py::test_shell_syntax_is_refused_in_both_shapes"
       "tests/ops_portal/test_closable_filings.py::test_a_help_flag_is_refused"
       "tests/ops_portal/test_closable_filings.py::test_plain_quoted_arguments_stay_legal"
@@ -161,10 +170,10 @@ test_obligations:
   - {source: scripts/telemetry_capture/__main__.py, behavior: latest resolves to the newest transcript, verification_step: 3, test_selector: "tests/telemetry_capture/test_verify_latest_tree.py::test_latest_resolves_to_the_newest_transcript", red_green_expectation: "red before (latest is read as a path), green after"}
   - {source: scripts/telemetry_capture/verify.py, behavior: the stored command carries no shell expansion, verification_step: 3, test_selector: "tests/telemetry_capture/test_verify_latest_tree.py::test_the_stored_command_uses_latest", red_green_expectation: "red before, green after"}
   - {source: config/agent/data_quality/source_registry.yaml, behavior: both sources have a probe and a filer row, verification_step: 3, test_selector: "tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending", red_green_expectation: "red with the probes and without the rows, green after"}
-  - {source: .github/workflows/terraform-drift.yml, behavior: each filing is closable for tf_drift, verification_step: 1, test_selector: "tests/ops_portal/test_closable_filings.py::test_every_workflow_filing_is_closable", red_green_expectation: "red before (an S3 read piped to grep), green after"}
+  - {source: .github/workflows/terraform-drift.yml, behavior: "each filing carries the registered probe, and a failed lookup files nothing", verification_step: 1, test_selector: "tests/ops_portal/test_closable_filings.py::test_the_drift_helper_files_the_registered_probe", red_green_expectation: "red before (each filing is an S3 read piped to grep), green after"}
   - {source: .github/workflows/reconcile.yml, behavior: the filing is closable for reconcile_starved, verification_step: 1, test_selector: "tests/ops_portal/test_closable_filings.py::test_every_workflow_filing_is_closable", red_green_expectation: "red before, green after"}
   - {source: .github/workflows/dedup-probe.yml, behavior: the filing is closable for ci_rca, verification_step: 1, test_selector: "tests/ops_portal/test_closable_filings.py::test_every_workflow_filing_is_closable", red_green_expectation: "red before (prose), green after"}
-  - {source: config/composite_action_body_baseline.yaml, behavior: the ceiling equals the measured body, verification_step: 4, test_selector: "tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured", red_green_expectation: "red with the shorter step and the old ceiling, green after"}
+  - {source: config/composite_action_body_baseline.yaml, behavior: the two ceilings equal the measured bodies, verification_step: 4, test_selector: "tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured", red_green_expectation: "red with the shorter steps and the old ceilings, green after"}
 weakening_dispositions:
   - {candidate: "[assertion-changed] tests/test_terraform_drift_acceptance.py::test_drift_workflow_escalation_files_drift_run_url_rec", disposition: planned-change, cite: "acceptance_criteria[0]"}
 item_outcomes:
@@ -178,10 +187,12 @@ constraints:
     it, and its plan waits for this merge.
   - >-
     --assert-converged is not reused: it passes on a fresh red record and needs a GitHub token. The new probe answers what the
-    greps asked. Like them it needs AWS, so the merge trailer's sandbox, which has no network, reads it as unmeasurable and the
-    rec closes by its own route, as today (Decision 201).
+    greps asked. Like them it needs AWS, and the merge trailer's sandbox has no network, so there it exits 2, which the trailer
+    reads as fails (scripts/rec_trailer_acceptance.py). These five filings are therefore closable in shape only, and each closes by
+    its own route, as today (Decision 201).
   - >-
-    Two of the old greps never discriminated: grep -qv passes on any line without the word. The new states read the named marker.
+    Two of the old greps never discriminated: grep -qv passes on any line without the word. The new states read the named marker
+    and need status green, because an escalation removes the marker as it turns the record red (Decision 277 cl.2).
   - >-
     Decision 293: no new boto3 import and no new S3 call. The probe reads through read_convergence_record with the client that
     --assert-converged already builds in __main__.py.
@@ -192,12 +203,20 @@ constraints:
     terraform-drift.yml and reconcile.yml are code-owned: the build PR needs the operator's GitHub review on its final head. The PR
     description says that no trigger, permission, job or step changes there.
   - >-
-    The registry stays the one home of each probe (Decision 301). Workflows cannot import it, so they carry the literal and
-    test_every_workflow_filing_is_closable binds each to its source's entry.
+    The registry is the one home of each probe (Decision 301 cl.4). Both steps run Python on the checkout, so they read it through
+    registered_probe and carry no copy. The record state is the caller's argument, not part of the registered probe.
+  - >-
+    Hard wait: this build does not start before the build of rec-4255 (plan PR 3352, the same terraform-drift.yml step) has merged and
+    the coordinator has passed on the go-ahead of the workspace that owns it. It then merges main, and 3370 and 3358 if they landed.
+  - >-
+    Merging starts no workflow. terraform-drift.yml runs hourly and on dispatch, dedup-probe.yml weekly and on dispatch, reconcile.yml on
+    dispatch only. The next scheduled run uses the new text, and no proof here needs a run of any of them.
   - Decision 235 - one pinned string changes with the command it pins; weakening_dispositions names it.
   - No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
 context:
-  - "Decision-scout verdict + CITE list: pending round 1."
+  - >-
+    Decision-scout verdict + CITE list: round 1 FLAGS_FOUND (301 WARN, 201 and 277 NOTE, all folded in); cite dec:55, dec:181, dec:201,
+    dec:208, dec:235, dec:277, dec:293, dec:301.
   - >-
     Why a rec of its own: rec-6321 converted the filers in scripts/ and missed these, and rec-6322 context items 3 and 4 want the
     shell holes decided before binding. One PR with the binding would also breach the test-selection budget (Decision 208): 334 modules,
@@ -209,7 +228,7 @@ context:
     prototype after it.
   - >-
     Prototype on 441bcd33: /mnt/project-files/writer-acceptance/rec-6322/build-kit/1-closable-filings.patch (git apply --3way). VP 1 to
-    VP 4 pass on it. The session's credentials cannot read the record's bucket, so the probe was run live only up to UNMEASURABLE (2).
+    VP 4 pass on it (3,061 nodes with the neighbouring suites). The session's credentials cannot read the record's bucket, so the probe was run live only up to UNMEASURABLE (2).
   - >-
     The old and the new capture command were both run in this session and printed the same status line.
   - >-
@@ -219,8 +238,8 @@ context:
     convergence-health-assert-aliases, convergence-health-self-closing-probes. Their nodes untouched: drift-workflow-routed-pending-dispatch,
     convergence-review-outcome-callsite-pairing. The same lint with the rule: reconcile-starved-filing-job-shape.
   - >-
-    Open PRs on the same files: 3370 and 3358 (reconcile.yml), 3336 (action versions in the three workflows), 2897 (source_registry.yaml).
-    None edits these lines; whichever lands second merges main.
+    Open PRs on the same files: 3352 (the hard wait above; one of its rec texts sits beside a line this plan edits), 3370 and 3358
+    (reconcile.yml, other lines), 3336 (action versions in the three workflows), 2897 (source_registry.yaml).
   - >-
     Unbuilt plans on the same files, other lines; whichever builds second merges main: agent-ids-defined-once, batched-main-validate-vehicle
     and dispatched-loop-liveness-floor (source_registry.yaml); artifact-job-role-switch and dispatch-plan-private-handoff (reconcile.yml);
@@ -236,7 +255,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Re-run the overlap checks (rec tags, open PRs, red_overlap after preflight) and list the filers added since 441bcd33 - every workflow with --file-rec or file_rec, and every acceptance_for in scripts/. A filer the rule would refuse and this plan does not name is a plan defect.
+  - Confirm the hard wait is over, then re-run the overlap checks (rec tags, open PRs, red_overlap after preflight) and list the filers added since 441bcd33 - every workflow with --file-rec or file_rec, and every acceptance_for in scripts/. A filer the rule would refuse and this plan does not name is a plan defect.
   - The record probe, its route and its tests; then the registry rows and their sample rows.
   - The three workflows, the step ceiling and the two workflow test pins.
   - The capture verifier's latest option and its command.
@@ -245,4 +264,5 @@ execution_steps:
   - Open the PR with a Resolves trailer for rec-6823, get it green, then ask for the operator's review once, on the final head.
   - 'Report: what was implemented, verification results, and any filer found on main that the plan does not name'
 rollback: Revert the squash commit; the filers write their old text again and nothing refuses it.
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9a33d9dc432640b9939bb67e1c1fd02dac045a1be04b5cd0a45b34773eca8c16"}
