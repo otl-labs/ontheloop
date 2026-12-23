@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ import pytest
 from scripts.checks import registry
 from scripts.checks.iam_tf import _manifest
 from scripts.checks.iam_tf import validate_ci_branch_state_fence as mod
+from scripts.ci_rca import evidence
 
 _ROOT = Path(__file__).resolve().parents[3]
 _B = "${aws_s3_bucket.data_lake.arn}"
@@ -129,3 +132,97 @@ def test_entry_point(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str 
 def test_red_when_role_policy_mapping_absent() -> None:
     problems = mod.fence_problems(_hcl().split("resource ")[0])
     assert any("cannot resolve" in p for p in problems)
+
+
+_WRITE = [f"{_B}/{p}" for p in mod.WRITE_PATTERNS]
+_PACKAGE_KEYS = (
+    "lambda-packages/ducklake-writer.zip",
+    "lambda-packages/0123abc/ducklake-writer.zip",
+    "ducklake-extensions/v1.0.0/ducklake.duckdb_extension",
+    "ducklake-pgclient/pg_dump16",
+    "deploy-records/ducklake/agent-platform-ducklake-writer.json",
+)
+
+
+def _live_text() -> str:
+    return mod._vir._read_root_text(_ROOT / "terraform" / "personal")
+
+
+def _allow(actions: str = '["s3:PutObject"]', resources: list[str] | None = None, extra: str = "") -> str:
+    """The baseline role document plus one more Allow statement."""
+    res = ", ".join(f'"{r}"' for r in (_WRITE if resources is None else resources))
+    stmt = f'statement {{\n sid = "Extra"\n effect = "Allow"\n actions = {actions}\n resources = [{res}{extra}]\n}}'
+    return _hcl(source=stmt)
+
+
+def _live_write_patterns() -> list[str]:
+    text = mod._COMMENT_LINE_RE.sub("", _live_text())
+    docs = mod._cwi._parse_full_policy_documents(text)
+    allows = [s for s in mod._vir._resolve_statements("github_ci_branch", docs) if s["effect"] == "Allow"]
+    puts = [s["resources_raw"] for s in allows if any(fnmatchcase("s3:PutObject", a) for a in s["actions"])]
+    return [r.removeprefix(f"{_B}/") for raw in puts for r in mod._vir._QUOTED_RE.findall(raw)]
+
+
+def test_branch_role_cannot_write_package_prefixes() -> None:
+    assert mod.write_problems(_live_text()) == []
+    patterns = _live_write_patterns()
+    assert patterns
+    assert [k for k in _PACKAGE_KEYS if any(fnmatchcase(k, p) for p in patterns)] == []
+
+
+def test_branch_role_may_write_the_objects_its_jobs_write() -> None:
+    workflow = (_ROOT / ".github" / "workflows" / "cost-reconciliation.yml").read_text(encoding="utf-8")
+    report = re.search(r"s3://agent-platform-data-lake/(cost-reconciliation-reports/\S+?)\"", workflow)
+    assert report
+    keys = [report.group(1).replace("${MONTH}", "2026-12"), f"{evidence._EVIDENCE_PREFIX}/{'0' * 64}.json"]
+    patterns = _live_write_patterns()
+    assert [k for k in keys if not any(fnmatchcase(k, p) for p in patterns)] == []
+
+
+def test_the_write_list_itself_is_green() -> None:
+    assert mod.write_problems(_hcl()) == []
+    assert mod.write_problems(_allow()) == []
+
+
+@pytest.mark.parametrize("prefix", ["*", "lambda-packages/*", "tf-provider-mirror/*", "ci-rca-evidence/*"])
+def test_red_on_a_write_outside_the_list(prefix: str) -> None:
+    assert mod.write_problems(_allow(resources=[*_WRITE, f"{_B}/{prefix}"]))
+
+
+@pytest.mark.parametrize(
+    "action", ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:Put*", "s3:*", "*", "S3:PutObject", "s3:PutObjectAcl"]
+)
+def test_red_on_any_other_write_action(action: str) -> None:
+    assert mod.write_problems(_allow(actions=f'["{action}"]'))
+
+
+def test_red_on_a_literal_arn_resource() -> None:
+    assert mod.write_problems(_allow(resources=[f"arn:aws:s3:::agent-platform-data-lake/{mod.WRITE_PATTERNS[0]}"]))
+
+
+def test_red_on_a_computed_resource_beside_the_list() -> None:
+    assert mod.write_problems(_allow(extra=", local.more"))
+
+
+@pytest.mark.parametrize("actions", ['concat(["s3:GetObject"], local.more)', '["s3:GetObject", local.more]', "local.more"])
+def test_red_on_a_computed_actions_list(actions: str) -> None:
+    assert any("cannot parse" in p for p in mod.write_problems(_allow(actions=actions)))
+
+
+@pytest.mark.parametrize("kind", ["aws_iam_role_policy", "aws_iam_role_policy_attachment"])
+def test_red_on_a_second_policy_on_the_role(kind: str) -> None:
+    second = f'resource "{kind}" "more" {{\n role = aws_iam_role.github_ci_branch.name\n}}\n'
+    assert any("policy resources" in p for p in mod.write_problems(_hcl() + second))
+
+
+def test_write_list_fails_loud_when_the_document_is_unreadable() -> None:
+    missing = "source_policy_documents = [data.aws_iam_policy_document.missing.json]"
+    assert any("unresolvable" in p for p in mod.write_problems(_hcl(source=missing)))
+    assert any("cannot resolve" in p for p in mod.write_problems(_hcl().split("resource ")[0]))
+
+
+def test_entry_point_reports_a_write_outside_the_list(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(mod._common, "ROOT", _tree(tmp_path, _allow(resources=[f"{_B}/*"])))
+    failed: list[str] = []
+    mod.validate_ci_branch_state_fence(failed)
+    assert len(failed) == 1 and "s3:PutObject" in failed[0]
