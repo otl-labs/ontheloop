@@ -14,7 +14,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6362 (Medium, ws-agents-in-github), a defect in the T4.32 verdict chain.
   Closes no criterion.
 closes_criteria: []
-cites: [dec:235, dec:264, dec:271, dec:290, dec:312]
+cites: [dec:235, dec:264, dec:298, dec:312]
 amends: []
 introduces: []
 scope:
@@ -49,7 +49,7 @@ scope:
     action: Modify
     purpose: >-
       The two artifact_uploads rows for persona-verdict-results carry the new names; class and retention stay. A new
-      amendment_log entry (correction) names this plan and rec-6362.
+      amendment_log entry (correction, at most 160 characters, Decision 282) names this plan and rec-6362.
   - file: scripts/personas/telemetry_send.py
     action: Modify
     purpose: >-
@@ -117,7 +117,9 @@ acceptance_criteria:
   - >-
     Both telemetry sweeps read results artifacts named with or without an attempt, and every existing sweep test passes with
     no assertion loosened.
-  - "Live, after merge: attempt 2 of a re-run job has its own results artifact downloaded by post, and both sweeps account for it."
+  - >-
+    Live, after merge: attempt 2 of a re-run job has its own results artifact downloaded by post, both sweeps account for it,
+    and one closed 24 h window reconciles.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -207,6 +209,27 @@ verification_plan:
     after_merge: true
     after_merge_reason: the sweep reads runs of main's workflow, which carries the new names only after the merge
     after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Reconcile one closed window with the repository's outside checks (Decision 298 cl.5). T0 is the first full UTC hour
+      after the first sweep that follows the merge; run at least 8 h after T0 + 24 h.
+    command: >-
+      : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK" &&
+      for M in transcript_ingest_reconcile telemetry_send_reconcile; do OUT=$(GH_TOKEN="$TOK" bin/venv-python -m
+      scripts.personas.$M --repo otl-labs/ontheloop --from "$T0" --to "$T1"); RC=$?; echo "$OUT"; echo "$M rc=$RC"; test
+      "$RC" -eq 0 && echo "$OUT" | awk '/ listed=/ {for (i = 1; i <= NF; i++) {split($i, a, "="); v[a[1]] = a[2]}} END {exit
+      !(v["delivered"] > 0 && v["loss_rec_5785"] * 100 <= v["listed"])}' || exit 1; done
+    expected: >-
+      Exit 0. Both tools print rc=0, so no run is unaccounted, held or deferred, and the no-artifact class (loss_rec_5785) is
+      at most 1 percent of listed runs. Record T0, T1 and both lines.
+    fix_if: >-
+      error=read_failed or too_early is BLOCKED, recorded, never a pass. loss_rec_5785 over 1 percent means a sweep does not
+      know a new name: fix results_job. Any other failing class is recorded on its accepting rec with the run ids
+    hermetic: false
+    after_merge: true
+    after_merge_reason: needs a closed 24 h window of runs that uploaded under the new names
+    after_merge_due_days: 5
 test_obligations:
   - source: .github/workflows/persona-verdict.yml
     behavior: post reads only the attempt that last ran the uploading job, or nothing
@@ -273,8 +296,8 @@ context:
     failed jobs" after a failed post), so the name comes from the producing job's output, which GitHub keeps for jobs a
     re-run leaves out (docs.github.com, re-run workflows and jobs).
   - >-
-    Not download by artifact id: download-artifact v8.0.2 first keeps only the highest id per name, then matches ids, so a
-    lower-id attempt cannot be fetched under one shared name (its src/download-artifact.ts, read 2026-12-23).
+    Not by artifact id: download-artifact v8.0.2 keeps only the highest id per name before it matches ids
+    (src/download-artifact.ts).
   - >-
     A failed job still sets its outputs: 5 of 5 failed run jobs read (such as 50566251435) log "Evaluate and set job outputs".
   - >-
@@ -285,9 +308,8 @@ context:
     Effect on the gate: a re-run that stops before a verdict now ends "no result", where it used to repeat the earlier one. A
     REVISE still stands (Decision 312); a PROCEED needs a re-run that finishes.
   - >-
-    Reader outside scope: PLAN-plan-critic-self-consistency step 6 (unproven, owned by rec-6504) selects the bare artifact name.
-    rec-6504 carries the note; its owner amends the selector before that proof. Other plans that name it are proven.
-  - "Prototype: /mnt/project-files/rerun-verdict-attempt-rec-6362/prototype.patch (whole change with tests, on main a7a74038)."
+    Reader outside scope: PLAN-plan-critic-self-consistency step 6 selects the bare name; rec-6504, its owner, carries the fix.
+  - "Prototype: /mnt/project-files/rerun-verdict-attempt-rec-6362/prototype.patch (on main a7a74038)."
   - >-
     Graduated shards kept, their nodes and commands unchanged: litellm-rows-version-transition,
     persona-proxy-cut-answer-units, persona-verdict-chain-shape, persona-verdict-fallback-run-guards,
@@ -297,15 +319,23 @@ context:
     Near caps, with the change in place: persona-verdict.yml 498 of 500, telemetry_send.py 498,
     test_validate_persona_verdict_chain.py 496, test_telemetry_send.py 500 (hence the new test file).
   - >-
-    selection_budget: breadth_waived (264 modules, test half 259 to 991 s of 991). red_overlap 2026-12-23: clear, no reds.
-gate_rounds: []
+    selection_budget: breadth_waived (264 modules, 259 to 991 s of 991). red_overlap: clear.
+  - >-
+    Step 7's baseline, main before this change, 2026-12-22 (24 h): both tools exit 0 with listed=775, delivered 311 and 310,
+    loss_rec_5785=1. Sweeps that missed the new names would put about 310 runs in that class.
+  - >-
+    Decision-scout round 1: FLAGS_FOUND, one WARN on dec:298 (the plan called the sweeps no pipeline), folded as the
+    item_outcomes ledger and step 7. CITE dec:235, dec:264, dec:312. Decisions triaged: 262 of 262. Roadmap items
+    intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 2/5.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:ef268e89d5002fe9246b8d4b53970c7e998ed4707d88b1c59f2bc579c6ca47da
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/personas/test_telemetry_send.py::test_upload_step_names_match_the_keyed_check"
     disposition: planned-change
     cite: "acceptance_criteria[5]"
-  - candidate: "[assertion-changed] tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_stale_evidence_row_is_refused"
-    disposition: planned-change
-    cite: "acceptance_criteria[4]"
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -317,12 +347,23 @@ execution_steps:
   - >-
     Measure the near-cap files against main first. Past 500, results_job and RESULTS_NAME move to a new
     scripts/personas/results_names.py through an amendment, never a raise.
-  - Run steps 1 to 4. Commit without a Resolves trailer, since steps 5 and 6 are still owed.
-  - Merge on green, then run steps 5 and 6 the same day and close rec-6362 with a proof PR.
+  - Run steps 1 to 4. Commit without a Resolves trailer, since steps 5 to 7 are still owed.
+  - Merge on green, run steps 5 and 6 the same day and step 7 within 5 days, then close rec-6362 with a proof PR.
   - Tell the coordinator on merge, so rec-6478's build can start.
 item_outcomes:
-  pipeline: false
-  not_pipeline_reason: >-
-    Two sweeps learn a new spelling of an artifact name; the runs they take, the outcome each run ends with, their caps and
-    their counters are unchanged.
+  pipeline: true
+  outcomes:
+    - outcome: >-
+        a main persona-verdict run whose results artifacts are named with their attempt, or without it (uploaded before the
+        merge): admitted by results_job and handed to the ledgers of PLAN-persona-telemetry-transient-streak and
+        PLAN-transcript-ingest-sweep, whose delivered, red and named-loss rows apply unchanged
+      ends: delivered
+    - outcome: >-
+        a results artifact under a name the sweeps do not know: it cannot be uploaded from main, because the chain check pins
+        both upload names and test_upload_step_names_match_the_keyed_check ties them to ARTIFACTS, so CI fails first
+      ends: red
+  denominator: >-
+    GitHub's own listing of main's persona-verdict.yml runs over one closed 24 h window, read by the two reconcile tools
+    and never by the sweeps.
+  reconcile_step: 7
 rollback: Revert the build PR; the sweeps' admission of both names makes the order safe either way for one day of artifacts.
