@@ -428,3 +428,70 @@ def test_planned_overlays_its_own_awaited_body(tmp_path: Path, monkeypatch: pyte
     assert gate_check.planned(work, "o/r", "t", []) is None
     out = gate_check.planned(work, "o/r", "t", [_body(CODE, "failure")])
     assert out is not None and out["conclusion"] == "success"
+
+
+def _judged(ident: int, title: str, conclusion: str | None, **kw: Any) -> dict:
+    run = _run(kw.pop("persona", CRITIC), conclusion, f"2026-01-0{ident}T00:00:00Z", id=ident, **kw)
+    return run | {"output": {"title": title}}
+
+
+def _revise(ident: int, **kw: Any) -> dict:
+    return _judged(ident, "verdict REVISE", "failure", **kw)
+
+
+def _proceed(ident: int, **kw: Any) -> dict:
+    return _judged(ident, "verdict PROCEED", "success", **kw)
+
+
+def _no_result(ident: int) -> dict:
+    return _judged(ident, "no result", "failure")
+
+
+def _overridden(ident: int) -> dict:
+    return _judged(ident, "REVISE overridden by op", "success")
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([_revise(1), _proceed(2)], "failure"),
+        ([_revise(1), _no_result(2), _proceed(3)], "failure"),
+        ([_proceed(1), _revise(2), _proceed(3)], "failure"),
+        ([_no_result(1), _proceed(2)], "success"),
+        ([_revise(1), _overridden(2)], "success"),
+        ([_revise(1), _proceed(2), _overridden(3)], "success"),
+        ([_overridden(1), _revise(2)], "failure"),
+        ([_revise(1, sha=OTHER_SHA), _proceed(2)], "success"),
+        ([_revise(1, app=15368), _proceed(2)], "success"),
+    ],
+)
+def test_a_later_proceed_on_the_same_head_does_not_clear_a_revise(runs: list[dict], expected: str) -> None:
+    out = gate_check.conclude(_gate(CRITIC), runs, True, SHA, APP)
+    assert out is not None and out[0] == expected
+    held = expected == "failure" and runs[-1]["conclusion"] == "success"
+    assert ("a later run does not clear it" in out[2]) == held
+    assert gate_check.parse(out[2]) == _gate(CRITIC)
+
+
+def test_a_running_repeat_after_a_revise_still_holds_the_gate_open() -> None:
+    running = _judged(3, "", None)
+    assert gate_check.conclude(_gate(CRITIC), [_revise(1), running], True, SHA, APP) is None
+    assert gate_check.conclude(_gate(CRITIC), [_revise(1), _proceed(2), running], True, SHA, APP) is None
+    gate = {"applicable": [CRITIC], "awaited": [CODE], "refusal": None}
+    waiting = [_proceed(1), _revise(2, persona=CODE), _judged(3, "", None, persona=CODE)]
+    assert gate_check.conclude(gate, waiting, True, SHA, APP) is None
+    done = [_proceed(1), _revise(2, persona=CODE), _proceed(3, persona=CODE)]
+    out = gate_check.conclude(gate, done, True, SHA, APP)
+    assert out is not None and out[0] == "success"
+
+
+def test_planned_keeps_an_earlier_revise_over_its_own_proceed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(override, "app_id", lambda: APP)
+    listed = {"total_count": 1, "check_runs": [_revise(1)]}
+    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: listed)
+    own = _body(CRITIC, "success") | {"title": "verdict PROCEED"}
+    out = gate_check.planned(_work(tmp_path, gate=_gate(CRITIC)), "o/r", "t", [own])
+    assert out is not None and out["conclusion"] == "failure"
+    released = own | {"title": "REVISE overridden by op"}
+    out = gate_check.planned(_work(tmp_path / "override", gate=_gate(CRITIC)), "o/r", "t", [released])
+    assert out is not None and out["conclusion"] == "success"

@@ -2,6 +2,121 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 313: A plan_critic PROCEED carries to a later plan-PR head whose critic inputs are unchanged, with no new run; any change or doubt runs the critic (amends Decision 229) (Decided)
+
+```yaml
+number: 313
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 changes what satisfies the gate a plan merge must pass, from a critique of every head to one critique of
+    unchanged inputs, a weakening the operator chose; undone, every head is critiqued again.
+amends: [229]
+plan: plan-critic-verdict-carry
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 229 cl.4, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note
+    (amendment_forms, considered) cannot change a clause's meaning, and plan.md's critique lane (considered) records
+    the procedure, not what a merge accepts as critiqued.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-313 (per Decision 84 backfill)
+
+**Problem:** Decision 229 cl.4 has the critic run on every head of a plan PR, so recording a PROCEED in the plan, or
+bringing main in, pays for a second critique of the same plan. Between 2026-12-16 and 2026-12-22 that was 69 repeat
+critiques after a PROCEED, about 7 runner-hours (rec-6254).
+
+**Intent:** A plan the critic has passed is not judged again while nothing the verdict rests on has changed.
+
+**Decision:**
+1. **The carry (amends Decision 229 cl.4).** "Runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR
+   carries a plan_critic verdict, from a run on that head or carried to it. When the newest earlier head of the pull
+   request with a plan_critic check holds a standing PROCEED recorded over inputs equal to the new head's, the verdict App
+   posts that PROCEED on the new head, naming the head that was judged, and no model runs. That check satisfies Decision
+   264 cl.4 like any other.
+2. **What must be equal.** The plan apart from its plan-critique rows, its approved wording, the files in its scope as
+   they stand on main, its scout inputs (Decision 288 cl.2's extractor), the context main supplies to the critic, and
+   the critic's image. Applied wording changes the plan, so it is judged afresh.
+3. **PROCEED only, and doubt runs the critic.** A REVISE, a BLOCK, an operator override or a missing verdict is never
+   carried. Inputs that cannot be read or compared run the critic. The scout's own rule is unchanged.
+4. **The loss accepted.** Clause 2 would have skipped 59 of the 69 repeats. Five of those had found a real blocking
+   problem the first critique missed, each of a kind the build's own checks cover. The operator accepts that cost.
+5. **Coverage (Decision 181 cl.2).** Clauses 1-3: scripts/personas/plan_critic_carry.py and its tests. Residuals: a
+   change on main to a Decision the plan does not cite, or to a file outside its scope that the critic opened, does not
+   run the critic; the after-merge sample audit of plan PRs (rec-6278) is where such a miss would show.
+
+**Options considered:** Keeping every repeat: recommended by the planner and a blind consult, rejected by the operator,
+because a critique of an unchanged plan should not reach a different verdict. A critique of only what changed: rejected,
+these heads change nothing the critic would read. Carrying a REVISE too: rejected by the operator (rec-6477), so a new
+commit still gets a fresh critique.
+
+**Related:** Decisions 181, 205, 229 (amended), 235, 264, 271, 276, 288, 311; T4.29, T4.30, T4.32; rec-6254, rec-6278,
+rec-6477.
+
+---
+
+
+## Decision 312: A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator's override does (amends Decisions 264 and 271) (Decided)
+
+```yaml
+number: 312
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    It widens the no-override refusal of Decision 264, a direction entry, to a verdict an agent re-ran away; undone,
+    an agent can clear a REVISE by repeating the review.
+amends: [264, 271]
+plan: rerun-cannot-clear-revise
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes which check run Decision 264 cl.1 and cl.4 and Decision 271 cl.1 judge, ratified clauses that change
+    only by an entry (Decision 276 cl.7); a dated note (amendment_forms, considered) cannot change a clause's meaning.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-312 (per Decision 84 backfill)
+
+**Problem:** Decision 264 judges the newest check run of a name, so a persona's newest verdict on a head decides. The
+models vary: of six heads whose REVISE was judged again in December 2026, four later read PROCEED with nothing changed
+(rec-6477). Repeating the run until it passes would clear a refusal that Decision 264 cl.3 says no agent can override.
+All four were test repeats; no merge has used one.
+
+**Intent:** Only a new commit or the operator clears a failing verdict.
+
+**Decision:**
+1. **A failing verdict stands (amends Decision 264 cl.1 and cl.4 and Decision 271 cl.1).** Once the verdict App posts a BLOCK or REVISE for a
+   persona on a head, that check decides the persona's result on that head, whatever a later run there concludes. A new
+   head is judged afresh.
+2. **What clears it.** Only the operator's recorded override (T4.32 c6) posted after it, which clears every failing
+   verdict of that persona posted before it on that head. The override can name the standing verdict even when a later
+   run passed. An operator merge in the GitHub UI stays the release valve, and there is no agent override.
+3. **What does not stand.** A run that ended without a verdict, such as no result, a timeout or a missing scout verdict,
+   still refuses while it is the newest, and may be re-run. A passing verdict does not stand: a later failing one
+   replaces it.
+4. **Coverage (Decision 181 cl.2).** Clauses 1-3: one function that the gate check, the merge gate and the override all
+   read, and its tests. Residuals: a commit that changes nothing still gets a fresh verdict, left open by the operator
+   because it is rare and is a real second review; the scout verdict carried to a later head still reads the newest run,
+   to change before decision_scout's lane reads actions (rec-6517); code_reviewer has no override route, so once its lane
+   reads actions a wrong REVISE there needs a new commit or an operator merge (rec-6478).
+
+**Options considered:** Refusing to post a second verdict on a head: rejected, calibration and seed tests repeat heads
+on purpose. Taking the majority of repeated verdicts: rejected, it pays for runs and still rewards repeating. Holding a
+REVISE across unchanged re-pushes: rejected by the operator, one of five such pushes read PROCEED, after main had moved.
+
+**Related:** Decisions 181, 264 (amended), 271 (amended), 311; T4.32; rec-6457, rec-6477, rec-6478, rec-6517.
+
+---
+
+
 ## Decision 311: An agent merge waits until every routed verdict persona has finished on the exact head, through one required persona-verdict-gate check; an in_session lane's verdict still binds nothing (amends Decisions 264 and 271) (Decided)
 
 ```yaml
@@ -3394,6 +3509,8 @@ conditions:
 
 > **Amended by Decision 311 (2026-12-22):** Clauses 1-2 also pin persona-verdict-gate, the check every agent merge requires while main names a verdict App (Decision 311 cl.2).
 
+> **Amended by Decision 312 (2026-12-22):** Clause 1's "newest such run" is the run that decides under Decision 312 cl.1-3: a run that concluded BLOCK or REVISE decides its head until the operator's override clears it, and otherwise the newest run does. The App pin is unchanged.
+
 ---
 
 ## Decision 272: The telemetry content reader's deploy channel asks the operator only when the reader's protective code changes (amends Decision 249 clause 2) (Decided)
@@ -3760,6 +3877,8 @@ conditions:
 
 > **Amended by Decision 297 (2026-12-03):** The register is the scheduling port's input under every adapter, and ports.scheduling.adapter in the project settings file picks github_cron (the default while the local_cron adapter is pending) or eventbridge; this repository chooses eventbridge. Clause 1's rules are the eventbridge adapter's rendering of the rows, and its "keeps its on.schedule as the fallback" gives way, when rec-5974 lands, to schedule-triggered jobs standing down under eventbridge except the watchdog; clause 3's allowlist is the register; clause 6's rows come from rec-5113's children after rec-5126 (Decision 297 cl.1, cl.2, cl.4 and cl.5).
 
+> **Update (2026-12-22, PLAN-retire-persona-placement-rerun, rec-6369):** The 2026-11-30 Update's reversal fired: harden-runner v2.24.0 (rec-6364) filters the default-route interface, AWS-placed persona-verdict jobs pass the egress self-check, and persona-placement-rerun.yml is removed, so clause 5's accepted residual covers the dispatcher App alone again. The ticks still count that Update's github-actions[bot] breaches. Their exemption for that bot's re-runs of persona-verdict.yml up to attempt 3 has no job left to use it: it stays until rec-6548 removes it, and from then every re-run that bot starts is a breach. The operator answers a breach naming that bot by disabling, at the operator's call, the workflows whose jobs hold Actions write (today terraform-apply-sandbox.yml), still not by deleting the App key; the rest of that Update's breach handling stands.
+
 ---
 
 ## Decision 266: The 6-hourly merge_ops pass compacts each ops current table in place before merging, under a declared per-table verb, a proof that aborts the pass on mismatch, and a live-file ceiling (amends Decisions 88, 188, 191 and 192) (Decided)
@@ -3969,6 +4088,8 @@ conditions:
 > **Update (2026-12-19, PLAN-gh-merge-gate):** Clauses 1-5 also judge a merge sent with scripts.session.merge_pr, its --sha standing for expectedHeadSha: it sends the REST merge or auto-merge call only when the gate allows it. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. Clause 6's residual for agent merges by gh or REST from a shell narrows to commands whose text hides those words and to code outside the hooks' sight, until agents merge as an identity without the admin bypass (Decision 307; owners in its clause 7).
 
 > **Amended by Decision 311 (2026-12-22):** Clause 4's "adds nothing" for a row reading in_session now covers the verdict only: while that persona's advisory_runs row reads enabled, an agent merge also waits for its routed run on the exact head to complete, through the required persona-verdict-gate check (Decision 311 cl.1-3).
+
+> **Amended by Decision 312 (2026-12-22):** Under clauses 1 and 4 a persona check that concluded BLOCK or REVISE decides that persona's result on its head whatever a later run there concludes; only a new head or the operator's override posted after it clears it (Decision 312 cl.1-3).
 
 ---
 
@@ -6543,6 +6664,8 @@ child criteria; the self-review gap -- rec-4476.
 > a Claude critique of a hash-selected share of merged plan PRs, judged blind) until T4.29 c6's remove plan
 > ends it (operator 2026-12-14). The sample gates nothing. The flip was the operator's discretion on the
 > calibration read-back, not a locked N.
+
+> **Amended by Decision 313 (2026-12-22):** cl.4's "plan-critique runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313 cl.1-3).
 
 ---
 

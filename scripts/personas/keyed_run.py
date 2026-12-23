@@ -409,7 +409,9 @@ def launcher_result(raw: bytes) -> dict[str, Any] | None:
     return data
 
 
-def _telemetry(env: Mapping[str, str], work: Path, results: Path, route: str, events: Any, root: Path) -> None:
+def _telemetry(
+    env: Mapping[str, str], work: Path, results: Path, route: str, events: Any, root: Path, content: Any = None
+) -> None:
     if not isinstance(events, dict):
         return
     status = results / f"telemetry-{route}.status"
@@ -433,6 +435,12 @@ def _telemetry(env: Mapping[str, str], work: Path, results: Path, route: str, ev
         "--out",
         str(results / f"telemetry-{route}.json"),
     ]
+    if isinstance(content, str):
+        try:
+            (staging / "content.jsonl").write_bytes(content.encode("utf-8"))
+            argv += ["--content", str(staging / "content.jsonl")]
+        except (OSError, UnicodeEncodeError):
+            pass
     try:
         code = telemetry_rows.main(argv)
     except Exception:  # noqa: BLE001 - recorded, never raised
@@ -514,7 +522,8 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
     if result is None:
         put(route, {"route": route, "failure": "launcher_no_result", "reads_unknown": True})
         return 0
-    _telemetry(env, work, results, route, result.get("events"), root)
+    content = result.get("content") if result.get("content_status") == "ok" else None
+    _telemetry(env, work, results, route, result.get("events"), root, content)
     try:
         slots = execute.guidance_slots(root, route)
     except ValueError:

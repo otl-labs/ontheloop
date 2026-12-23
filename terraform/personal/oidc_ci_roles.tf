@@ -1,4 +1,4 @@
-# GitHub Actions OIDC CI roles (branch write + PR read-only) -- split from oidc.tf
+# GitHub Actions OIDC CI roles (branch write + PR reads and artifact upload) -- split from oidc.tf
 # (Decision 166 terraform-class grandfather drain, PLAN-terraform-decompose-oidc-rename).
 #
 # ---------------------------------------------------------------------------
@@ -285,7 +285,7 @@ resource "aws_iam_role_policy" "github_ci_branch" {
 }
 
 # ---------------------------------------------------------------------------
-# PR role (read-only): refs/pull/* context
+# PR role (reads, plus the DuckLake artifact upload): pull_request and refs/pull/* context
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role" "github_ci_pr" {
@@ -309,10 +309,11 @@ resource "aws_iam_role" "github_ci_pr" {
           StringLike = {
             # A pull_request-triggered job presents sub = repo:OWNER/REPO:pull_request -- NOT
             # refs/pull/* (that is the `ref` claim, not `sub`). The advisory terraform-converged
-            # status job (terraform-apply-sandbox.yml, pull_request) assumes this read-only role, so
+            # status job (terraform-apply-sandbox.yml, pull_request) assumes this role, so
             # the pull_request sub MUST be trusted. refs/pull/* is retained for any ref-scoped or
-            # customized-sub consumer. This role stays read-only (convergence-record and mirror
-            # reads, no tfstate, no writes), so trusting the PR sub does not widen blast radius.
+            # customized-sub consumer. The role reads the convergence record, the provider mirror and
+            # the DuckLake build inputs, and its only S3 write is that build's own object names under
+            # lambda-packages/ (rec-6598). It reads no tfstate.
             # Dual-slug transition (Decision 171): flatten over local.github_repos so both the
             # pre- and post-rename slugs are trusted for each PR-context sub pattern.
             "token.actions.githubusercontent.com:sub" = flatten([
@@ -338,7 +339,7 @@ data "aws_iam_policy_document" "github_ci_pr" {
   source_policy_documents = [data.aws_iam_policy_document.ci_ssm_refresh_read.json]
 
   statement {
-    # CD.35 / T2.20 advisory terraform-converged PR status. The read-only PR role reads the
+    # CD.35 / T2.20 advisory terraform-converged PR status. The PR role reads the
     # convergence record at PR time to derive the advisory status. Granted on the record prefix
     # ONLY (convergence/personal/*) -- NOT tfstate/: the "github_ci_pr cannot read tfstate"
     # invariant must stay cleanly auditable, which is precisely why the record lives in its own
@@ -359,6 +360,30 @@ data "aws_iam_policy_document" "github_ci_pr" {
     effect    = "Allow"
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.data_lake.arn}/tf-provider-mirror/*"]
+  }
+
+  statement {
+    # The pull request DuckLake artifact build (rec-6598): its vendored build inputs, read-only.
+    sid     = "DucklakeBuildInputsRead"
+    effect  = "Allow"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${aws_s3_bucket.data_lake.arn}/ducklake-pgclient/*",
+      "${aws_s3_bucket.data_lake.arn}/ducklake-extensions/*"
+    ]
+  }
+
+  statement {
+    # The same build's upload (rec-6598, Decision 143 cl.1): only the object names it writes, which are
+    # each ducklake-*.zip at the fixed key and under the PR head sha, and that sha's inputs.json.
+    sid     = "DucklakeLambdaPackagesWrite"
+    effect  = "Allow"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.data_lake.arn}/lambda-packages/ducklake-*.zip",
+      "${aws_s3_bucket.data_lake.arn}/lambda-packages/*/ducklake-*.zip",
+      "${aws_s3_bucket.data_lake.arn}/lambda-packages/*/inputs.json"
+    ]
   }
 
   statement {

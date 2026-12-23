@@ -579,3 +579,25 @@ def test_unreadable_cut_or_list_body_counts_and_sweep_continues(api, writer, tmp
     assert code == 1 and count(out, "unreadable") == 1 and count(out, "sent") == (0 if cls == "network" else 1)
     assert f"unreadable run=811 attempt=1 stage=artifacts class={cls} tries=2" in out.splitlines()
     assert "error=" not in out and "://" not in out
+
+
+@pytest.mark.parametrize("version", [(3, "litellm-3"), (2, "litellm-2")])
+def test_current_and_previous_rows_versions_are_accepted(api, writer, tmp_path, capsys, version):
+    api.add_run(301)
+    api.add_artifact(301, telemetry_zip(301, parser_version=version[0], producer_version=version[1]))
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "sent") == 1 and count(out, "invalid") == 0
+
+
+_REFUSED = [(1, "litellm-1"), (4, "litellm-4"), (3, "litellm-2"), (2, "litellm-3"), ([3], "litellm-3"), (2.0, "litellm-2")]
+_REFUSED_DOCS = [{"parser_version": v, "producer_version": p} for v, p in _REFUSED]
+
+
+@pytest.mark.parametrize(
+    "changes", [*_REFUSED_DOCS, {"producer": "claude_code", "parser_version": 2, "producer_version": "litellm-2"}]
+)
+def test_other_rows_versions_are_refused(api, writer, tmp_path, capsys, changes):
+    api.add_run(301)
+    api.add_artifact(301, telemetry_zip(301, **changes))
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and count(out, "invalid") == 1 and writer.payloads == []

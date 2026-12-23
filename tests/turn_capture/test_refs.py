@@ -48,3 +48,7 @@ def test_litellm_refs() -> None:
     assert refs.litellm_call_ref(root, 2, "probe") == root + "/call/2/probe"
     for ref in (root, refs.litellm_run_ref(root), refs.litellm_call_ref(root, 1, "probe")):
         assert canonical_ref(ref) == ref
+
+
+def test_litellm_tool_ref_grammar():
+    assert refs.litellm_tool_ref("litellm:gha:1/1/j/1", 2, 0) == "litellm:gha:1/1/j/1/call/2/tool/0"

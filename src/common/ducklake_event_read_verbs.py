@@ -152,9 +152,9 @@ FRICTION_SIGNATURE_SQL = sql.compose(
 )
 
 # persona_runs_window: one row per persona agent run (telemetry_agents.agent_type is a persona registry key) whose tree started
-# in the window, with the run session's model-call totals and its transcript row keys (never content). The key order is
-# session_transcript_masked's within one session (src/common/ducklake_content_read_verbs.py, copied: that module is the content
-# reader's protective set and is not bundled by the telemetry reader).
+# in the window, with the run session's model-call totals and its transcript row count. session_transcript_keys lists one
+# session's row keys (never content) in session_transcript_masked's order (src/common/ducklake_content_read_verbs.py, copied:
+# that module is the content reader's protective set and is not bundled by the telemetry reader).
 _PURPOSE_RANK = (
     "CASE t.purpose WHEN 'prompt' THEN 0 WHEN 'system' THEN 1 WHEN 'thinking' THEN 2 WHEN 'response' THEN 3 "
     "WHEN 'tool_input' THEN 4 WHEN 'tool_result' THEN 5 WHEN 'tool_output' THEN 6 ELSE 7 END"
@@ -178,12 +178,8 @@ _PERSONA_RUN_CTES = (
     "sum(tokens_cache_creation) AS tokens_cache_creation_total, "
     "count(*) FILTER (WHERE tokens_input IS NULL OR tokens_output IS NULL) AS usage_missing_count "
     "FROM o WHERE observation_type = 'model_call' GROUP BY session_id), "
-    "tkeys AS (SELECT session_id, list(struct_pack(producer := t.producer, event_id := t.event_id, "
-    "parser_version := t.parser_version, purpose := t.purpose, origin := t.origin, "
-    "event_timestamp := strftime(timezone('UTC', t.event_timestamp), '%Y-%m-%dT%H:%M:%S.%f+00:00'), "
-    "source_ordinal := t.source_ordinal, external_ref := t.external_ref) "
-    f"ORDER BY t.event_timestamp, coalesce(t.source_ordinal, -1), {_BLOCK_INDEX}, {_FULL_ROLE}, {_PURPOSE_RANK}, "
-    "t.producer, t.event_id, t.parser_version) AS transcript_keys FROM t GROUP BY session_id)"
+    "trows AS (SELECT session_id, count(DISTINCT row(producer, event_id)) AS n FROM t_live "
+    "WHERE session_id IN (SELECT session_id FROM pr) GROUP BY session_id)"
 )
 PERSONA_RUNS_SQL = sql.compose(
     (sql.AGENTS, sql.SESSIONS, sql.OBSERVATIONS, sql.TRANSCRIPTS),
@@ -199,12 +195,22 @@ PERSONA_RUNS_SQL = sql.compose(
     "mc.tokens_output_total AS tokens_output_total, mc.tokens_cache_read_total AS tokens_cache_read_total, "
     "mc.tokens_cache_creation_total AS tokens_cache_creation_total, "
     "coalesce(mc.usage_missing_count, 0) AS usage_missing_count, "
-    "coalesce(tkeys.transcript_keys, []) AS transcript_keys, "
+    "coalesce(trows.n, 0) AS transcript_row_count, "
     + sql._TREE_STAMPS
     + " FROM pr JOIN tx ON (pr.tenant_id, pr.project_id, pr.session_started_at) = "
     "(tx.tenant_id, tx.project_id, tx.session_started_at) LEFT JOIN mc ON mc.session_id = pr.session_id "
-    "LEFT JOIN tkeys ON tkeys.session_id = pr.session_id "
+    "LEFT JOIN trows ON trows.session_id = pr.session_id "
     "ORDER BY tx.session_started_at, tx.root_session_id NULLS LAST, pr.opened_at NULLS LAST, pr.agent_run_id",
+)
+
+SESSION_TRANSCRIPT_KEYS_SQL = sql.compose(
+    (sql.TRANSCRIPTS,),
+    "SELECT t.session_id AS session_id, t.producer AS producer, t.event_id AS event_id, t.parser_version AS parser_version, "
+    "t.purpose AS purpose, strftime(timezone('UTC', t.event_timestamp), '%Y-%m-%dT%H:%M:%S.%f+00:00') AS event_timestamp, "
+    "c.event_id IS NOT NULL AS conflicted FROM t LEFT JOIN conflicts c "
+    "ON (c.producer, c.event_id, c.parser_version) = (t.producer, t.event_id, t.parser_version) "
+    f"ORDER BY t.event_timestamp, coalesce(t.source_ordinal, -1), {_BLOCK_INDEX}, {_FULL_ROLE}, {_PURPOSE_RANK}, "
+    "t.producer, t.event_id, t.parser_version",
 )
 
 _PRODUCTION = "Reads the production telemetry catalog through the telemetry reader."
@@ -397,8 +403,19 @@ EVENT_READS: dict[str, EventRead] = {
             description=_derived_rows_note(
                 "Verdict-persona runs, one row per persona agent run (persona is a registry key or all) of real-purpose "
                 "projects whose tree started in the window, with the run session's model-call count and token totals "
-                "(per run session) and transcript_keys, its transcript row keys in content-reader order; no row carries "
-                "content" + _TREE_NOTE
+                "(per run session) and transcript_row_count, the number of keys session_transcript_keys returns for that "
+                "session; no row carries content" + _TREE_NOTE
+            ),
+        ),
+        EventRead(
+            verb="session_transcript_keys",
+            tables=(sql.TRANSCRIPTS, sql.SESSIONS),
+            sql=SESSION_TRANSCRIPT_KEYS_SQL,
+            params=("session_id",),
+            binding="session",
+            description=_derived_rows_note(
+                "One session's transcript row keys (producer, event_id, parser_version, purpose, event_timestamp), one per "
+                "deduped row in content-reader order; conflicted is true when the key holds differing rows (Decision 207)."
             ),
         ),
         EventRead(

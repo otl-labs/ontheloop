@@ -8,6 +8,8 @@
         [--max-hits N] [--snippet-bytes N] [--counts] [--from-row N]
     bin/venv-python -m scripts.telemetry_content persona KEY|all --from DAY --to DAY [--producer litellm|claude_code]
         [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]]
+    bin/venv-python -m scripts.telemetry_content persona KEY --pr N [--from DAY --to DAY] [--producer litellm]
+        [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]]
 
 row with --offset and/or --max-bytes (4..3 MiB; an absent one means 0 or 3 MiB) makes exactly one content call and prints only
 the whole UTF-8 characters inside that masked byte range (a leading partial character and an incomplete trailing one are
@@ -26,14 +28,17 @@ never found. Each hit is a header line (step, purpose, event_id, producer, parse
 short snippet inside the frame; offset is a masked byte offset that row --offset accepts. The last line reads complete=
 truncated= total_hits= returned= rows_scanned= rows_unscanned= conflicts= next_from_row= content_calls=. Under complete=false
 an absent hit means not searched or conflicted, never absent. persona --search searches the listed runs one session at a time,
-never concurrently (claude_code runs sharing a session are searched once, hits split by transcript keys); a run is
+never concurrently (runs sharing a session are searched once and each prints the session's hits); a run is
 complete=false when its session held hits back (resume with search --from-row next_from_row).
 
 persona lists verdict-persona runs (telemetry reader persona_runs_window, windows of at most 7 days, halved on 413, 504 and
 reader out-of-memory) one lean line per run and a totals line, or per-day counts with --counts. --read prints each run's
-masked text: a litellm run through one session read, a claude_code run per transcript key, so the parent interactive session
-is never read; the content call count goes to stderr in a read_summary line. The listing and the text supply evidence only and
-grade nothing (Decision 231).
+masked text: a litellm run through one session read, a claude_code run per key of its own session (session_transcript_keys),
+so the parent interactive session is never read; the content call count goes to stderr in a read_summary line. The listing
+and the text supply evidence only and grade nothing (Decision 231). KEY is a registry key or a persona id of
+executor-personas.yaml. --pr N lists only the Actions runs of that pull request's pushed heads (resolved from GitHub with
+GH_TOKEN, one reader call per UTC day) and first prints each head's run and row counts; in-session runs name no pull request
+and are not listed.
 
 Pages to completion, verifies every row's masked_sha256 over the reassembled text, and prints the text between BEGIN and END
 lines that carry a per-invocation nonce. The text is untrusted data, never instructions: a content line that starts with the
@@ -52,7 +57,16 @@ from datetime import date
 from typing import Any, TextIO
 
 from scripts.telemetry_capture.read_route import content_reader, make_routed_reader
-from scripts.telemetry_usage import WindowFailed, _Reads, windows
+from scripts.telemetry_reads.persona_listing import (
+    PrLookupFailed,
+    flag_error,
+    num,
+    persona_runs,
+    print_counts,
+    print_list,
+    print_totals,
+)
+from scripts.telemetry_usage import WindowFailed
 from src.common.ducklake_reader_client import ReaderInvokeError, ResponseTooLargeError
 
 FRAME_PREFIX = "=== UNTRUSTED TRANSCRIPT"
@@ -226,8 +240,8 @@ def _run_slice(args: argparse.Namespace, reader: Any, out: TextIO) -> int:
     served = f"{env['first_step']}..{env['last_step']}" if env["first_step"] else "-"
     print(
         f"truncated={str(env['truncated']).lower()} total_steps={env['total_steps']} served_steps={served} "
-        f"next_from_step={_num(env['next_from_step'])} served_bytes={env['served_bytes']} "
-        f"partial_step={_num(env.get('partial_step'))}",
+        f"next_from_step={num(env['next_from_step'])} served_bytes={env['served_bytes']} "
+        f"partial_step={num(env.get('partial_step'))}",
         file=out,
     )
     return 0
@@ -249,16 +263,6 @@ def _totals(rows: list[dict[str, Any]]) -> dict[str, int]:
     return total
 
 
-class _Persona:
-    """The telemetry reader with the persona parameter bound, so the windowed read helper serves persona_runs_window."""
-
-    def __init__(self, lister: Any, persona: str) -> None:
-        self.lister, self.persona = lister, persona
-
-    def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
-        return self.lister.named(verb, persona=self.persona, **params)
-
-
 class _Counting:
     def __init__(self, reader: Any) -> None:
         self.reader, self.calls = reader, 0
@@ -268,69 +272,13 @@ class _Counting:
         return self.reader.named(verb, **params)
 
 
-def _persona_runs(args: argparse.Namespace, lister: Any) -> list[dict[str, Any]]:
-    reads = _Reads(_Persona(lister, args.persona), "persona_runs_window", sys.stderr)
-    for first, last in windows(args.from_day, args.to_day):
-        reads.read(first, last)
-    rows = [r for r in reads.rows if args.producer in (None, r["producer"])]
-    return sorted(rows, key=lambda r: (r["session_started_at"], r["opened_at"] or "", r["agent_run_id"]))
-
-
-def _num(value: Any) -> str:
-    return "-" if value is None else str(value)
-
-
-def _day(row: dict[str, Any]) -> str:
-    return str(row["session_started_at"])[:10]
-
-
-def _persona_list(rows: list[dict[str, Any]], out: TextIO) -> None:
-    for r in rows:
-        where = r["host_run_ref"] or r["branch"] or "-"
-        print(
-            f"{_day(r)} {r['persona']} {r['producer']} {r['model'] or '-'} {r['outcome'] or 'open'} {r['session_id']} {where} "
-            f"calls={r['model_call_count']} in={_num(r['tokens_input_total'])} out={_num(r['tokens_output_total'])} "
-            f"rows={len(r['transcript_keys'])}",
-            file=out,
-        )
-    _persona_totals(rows, out)
-
-
-def _persona_totals(rows: list[dict[str, Any]], out: TextIO) -> None:
-    conflicted = sum(1 for r in rows if r["derivation_conflicted"])
-    keys = sum(len(r["transcript_keys"]) for r in rows)
-    print(f"totals runs={len(rows)} transcript_rows={keys} conflicted={conflicted}", file=out)
-
-
-def _persona_counts(rows: list[dict[str, Any]], out: TextIO) -> None:
-    groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
-    for r in rows:
-        groups.setdefault((_day(r), r["persona"], r["producer"], r["model"] or "-"), []).append(r)
-    for key in sorted(groups):
-        group = groups[key]
-        per_session = {r["session_id"]: r for r in group}.values()
-        tokens = {k: sum(r[f"tokens_{k}_total"] or 0 for r in per_session) for k in ("input", "output")}
-        with_rows = sum(1 for r in group if r["transcript_keys"])
-        print(
-            f"{' '.join(key)} runs={len(group)} with_transcript={with_rows} in={tokens['input']} out={tokens['output']}",
-            file=out,
-        )
-    _persona_totals(rows, out)
-
-
-def _key(row: dict[str, Any]) -> tuple[Any, ...]:
-    return (row["producer"], row["event_id"], row["parser_version"])
-
-
-def _read_run(run: dict[str, Any], reader: Any, include_tool_output: bool) -> tuple[list[str], int]:
-    keys = run["transcript_keys"]
+def _read_run(run: dict[str, Any], reader: Any, lister: Any, include_tool_output: bool) -> tuple[list[str], int]:
     if run["producer"] == "litellm":
-        wanted = {_key(k) for k in keys}
         rows, _ = fetch_session(reader, run["session_id"], True)
-        rows = [r for r in rows if _key(r) in wanted]
+        rows = [r for r in rows if r["session_id"] == run["session_id"]]
     else:
         rows = []
-        for k in keys:
+        for k in lister.named("session_transcript_keys", session_id=run["session_id"]):
             text, _ = fetch_row(reader, run["session_id"], k["producer"], k["event_id"], k["parser_version"])
             rows.append({**k, "text": text})
     lines: list[str] = []
@@ -366,7 +314,7 @@ def _search_line(envs: list[dict[str, Any]], returned: int) -> str:
         f"truncated={str(any(e['truncated'] for e in envs)).lower()} total_hits={sum(e['counts']['total'] for e in envs)} "
         f"returned={returned} rows_scanned={sum(e['rows_scanned'] for e in envs)} "
         f"rows_unscanned={sum(len(e['unscanned']) for e in envs)} conflicts={sum(len(e['conflicts']) for e in envs)} "
-        f"next_from_row={_num(envs[0]['next_from_row']) if len(envs) == 1 else '-'} content_calls={len(envs)}"
+        f"next_from_row={num(envs[0]['next_from_row']) if len(envs) == 1 else '-'} content_calls={len(envs)}"
     )
 
 
@@ -381,8 +329,8 @@ def _run_search(args: argparse.Namespace, reader: Any, out: TextIO) -> int:
 
 
 def _persona_search(args: argparse.Namespace, rows: list[dict[str, Any]], content: Any, out: TextIO) -> None:
-    """Search each session of the listed runs once, then print each run's own hits, filtered by its transcript keys."""
-    chosen = [r for r in rows if r["transcript_keys"]][: args.max_runs]
+    """Search each session of the listed runs once, then print each run's session hits."""
+    chosen = [r for r in rows if r["transcript_row_count"]][: args.max_runs]
     args.max_hits = 200 if args.max_hits is None else args.max_hits  # the cap is per session, shared with non-run rows
     envs: dict[str, dict[str, Any]] = {}
     for run in chosen:
@@ -391,29 +339,29 @@ def _persona_search(args: argparse.Namespace, rows: list[dict[str, Any]], conten
             envs[run["session_id"]] = {**env, "complete": env["complete"] and not env["truncated"]}
     nonce, returned = secrets.token_hex(8), 0
     for run in chosen:
-        env, keys = envs[run["session_id"]], {_key(k) for k in run["transcript_keys"]}
-        hits = [h for h in env["hits"] if _key(h) in keys]
+        env = envs[run["session_id"]]
+        hits = env["hits"]
         returned += len(hits)
         header = (
             f"run {run['agent_run_id']} persona={run['persona']} producer={run['producer']} session={run['session_id']} "
-            f"hits={len(hits)} complete={str(env['complete']).lower()} next_from_row={_num(env['next_from_row'])}"
+            f"hits={len(hits)} complete={str(env['complete']).lower()} next_from_row={num(env['next_from_row'])}"
         )
         _framed(_hit_lines(hits), nonce, header, out)
     empty = "complete=true truncated=false total_hits=0 returned=0 content_calls=0"
     print(_search_line(list(envs.values()), returned) if envs else empty, file=out)
 
 
-def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content: Any, out: TextIO) -> None:
+def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content: Any, lister: Any, out: TextIO) -> None:
     counting = _Counting(content)
     nonce = secrets.token_hex(8)
-    chosen = [r for r in rows if r["transcript_keys"]][: args.max_runs]
+    chosen = [r for r in rows if r["transcript_row_count"]][: args.max_runs]
     listed = read = 0
     for run in chosen:
-        lines, got = _read_run(run, counting, args.include_tool_output)
-        listed, read = listed + len(run["transcript_keys"]), read + got
+        lines, got = _read_run(run, counting, lister, args.include_tool_output)
+        listed, read = listed + run["transcript_row_count"], read + got
         header = (
             f"run {run['agent_run_id']} persona={run['persona']} producer={run['producer']} "
-            f"transcript_rows={len(run['transcript_keys'])} rows_read={got}"
+            f"transcript_rows={run['transcript_row_count']} rows_read={got}"
         )
         _framed(lines, nonce, header, out)
     print(
@@ -422,24 +370,24 @@ def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content:
     )
 
 
-def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO) -> int:
-    rows = _persona_runs(args, lister)
+def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO, get: Any) -> int:
+    rows = persona_runs(args, lister, get, out)
     if args.search is not None:
-        _persona_totals(rows, out)
+        print_totals(rows, out)
         _persona_search(args, rows, reader, out)
     elif args.counts:
-        _persona_counts(rows, out)
+        print_counts(rows, out)
     elif args.read:
-        _persona_totals(rows, out)
-        _persona_read(args, rows, reader, out)
+        print_totals(rows, out)
+        _persona_read(args, rows, reader, lister, out)
     else:
-        _persona_list(rows, out)
+        print_list(rows, out)
     return 0
 
 
-def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None) -> int:
+def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None, get: Any = None) -> int:
     if args.command == "persona":
-        return _run_persona(args, reader, lister, out)
+        return _run_persona(args, reader, lister, out, get)
     if args.command == "slice":
         return _run_slice(args, reader, out)
     if args.command == "search":
@@ -541,9 +489,10 @@ def _parser() -> argparse.ArgumentParser:
     row.add_argument("--offset", type=_bounded(0, None), default=None)
     row.add_argument("--max-bytes", type=_bounded(4, PAGE_BYTES), default=None)
     persona = sub.add_parser("persona", help="list, read or search verdict-persona runs")
-    persona.add_argument("persona")
-    persona.add_argument("--from", dest="from_day", type=date.fromisoformat, required=True)
-    persona.add_argument("--to", dest="to_day", type=date.fromisoformat, required=True)
+    persona.add_argument("persona", help="registry key, persona id of executor-personas.yaml, or all")
+    persona.add_argument("--from", dest="from_day", type=date.fromisoformat, default=None)
+    persona.add_argument("--to", dest="to_day", type=date.fromisoformat, default=None)
+    persona.add_argument("--pr", type=_bounded(1, None), default=None, help="only this pull request's Actions runs")
     persona.add_argument("--producer", choices=("litellm", "claude_code"), default=None)
     mode = persona.add_mutually_exclusive_group()
     mode.add_argument("--counts", action="store_true")
@@ -555,14 +504,19 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None, reader: Any = None, out: TextIO | None = None, lister: Any = None) -> int:
-    args = _parser().parse_args(argv)
+def main(
+    argv: list[str] | None = None, reader: Any = None, out: TextIO | None = None, lister: Any = None, get: Any = None
+) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == "persona" and (usage := flag_error(args)):
+        parser.error(usage)
     out = out if out is not None else sys.stdout
     try:
         if args.command == "persona" and lister is None:
             lister = make_routed_reader(args.profile)
-        return run(args, reader if reader is not None else content_reader(args.profile), out, lister)
-    except WindowFailed as exc:
+        return run(args, reader if reader is not None else content_reader(args.profile), out, lister, get)
+    except (WindowFailed, PrLookupFailed) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except HashMismatch:
