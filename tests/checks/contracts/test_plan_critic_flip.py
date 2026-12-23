@@ -69,6 +69,18 @@ def test_plan_md_step_9_has_the_actions_lane() -> None:
     assert "mark-ready starts no new critic run" in text
 
 
+def test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun() -> None:
+    lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
+    assert (
+        'title starts with one of a closed list for a run that broke: "no result", "timed out", "persona exited non-zero", '
+        '"unparseable output", "output failed its schema", or "failed: " with budget_exhausted, schema_invalid or '
+        "launcher_no_result."
+    ) in lane
+    assert "The one retry is a full re-run (`POST repos/{owner}/{repo}/actions/runs/{run_id}/rerun`)" in lane
+    assert "(review_incomplete, an input failure, injection_suspected) is answered in the plan or by the coordinator" in lane
+    assert "never by a re-run" in lane
+
+
 def test_coordinator_rows_read_the_draft_flow() -> None:
     doc = yaml.safe_load(_text("docs/contracts/coordinator.yaml"))
     steps = {s["step"]: s["rule"] for s in doc["lifecycle"]["steps"]}
@@ -130,3 +142,26 @@ def test_decisions_record_the_sample_standing() -> None:
 def test_planning_skill_defers_to_the_actions_lane() -> None:
     text = _flat(".claude/skills/planning/SKILL.md")
     assert "when `gates.plan_critic.verdict_source` reads actions, plan.md Step 9's Actions critique lane replaces it" in text
+
+
+def test_plan_md_lane_says_when_a_proceed_is_carried() -> None:
+    lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
+    for phrase in (
+        "differs from the last PROCEED head only in plan-critique `gate_rounds` rows",
+        "gets that PROCEED carried with no run",
+        "`verdict PROCEED (carried from <sha>)`, Decision 313",
+        "Applied wording, another gate's row, a changed sidecar or a scope file moved on main is judged afresh",
+        "needs an Actions PROCEED of its own, run or carried, for the merge gate",
+    ):
+        assert phrase in lane, phrase
+
+
+def test_roadmap_and_decision_229_record_the_carry() -> None:
+    roadmap = yaml.safe_load(_text("docs/ROADMAP-PLATFORM.yaml"))
+    items = {i.get("id"): i for i in _items(roadmap)}
+    for item_id, crit_id in (("T4.29", "c1"), ("T4.30", "c1"), ("T4.32", "c4")):
+        text = {c["id"]: c for c in items[item_id]["exit_criteria"]}[crit_id]["text"]
+        assert "rec-6254, operator 2026-12-22" in text and "(Decision 313)" in text, item_id
+    decisions = _flat("docs/DECISIONS.md").replace(" > ", " ")
+    assert "## Decision 313: A plan_critic PROCEED carries to a later plan-PR head" in decisions
+    assert "**Amended by Decision 313 (2026-12-22):** cl.4's" in decisions

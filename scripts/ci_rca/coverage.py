@@ -130,12 +130,16 @@ class Coverage:
         return set(self._declared_list(key))
 
     def workflow_inputs(self, workflow: str) -> set[str]:
-        """Every smoke step's inputs plus the workflow file itself, for scripts.ci_rca.smoke select."""
+        """What selects the smoke: each smoke step's direct and declared inputs plus the workflow file itself.
+
+        The import closure is left out on purpose (rec-6542); a break deep in imported code is caught by PR tests,
+        then by CI RCA's next real run, its deterministic fallback and the watchdog.
+        """
         if workflow != self.table.get("smoke_workflow"):
             return set()
         out = {workflow}
         for key in self.smoke:
-            out |= self.inputs(key)
+            out |= self.direct(key) | self.declared(key)
         return out
 
     def inputs(self, key: str) -> set[str]:

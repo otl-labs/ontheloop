@@ -16,6 +16,7 @@ contract:
     agent_surface: .claude/commands/implement.md
 
 amendment_log:
+  - {date: "2026-12-22", semantic_break: false, change_class: field_add, summary: "PLAN-plan-critic-sample-batch (rec-6278): samples.plan_critic gains a batch of 30 with a pause rule and turn_warning."}
   - {date: "2026-12-19", semantic_break: false, change_class: correction, summary: "PLAN-scout-pairing-judged-head (rec-6350): decision_scout pairs the clean in-session round that judged the same head; stale_scout is main moving the scout inputs; calibrating with n unset, so nothing resets."}
   - {date: "2026-12-15", semantic_break: false, change_class: field_add, summary: "PLAN-plan-critic-flip (rec-6253): plan_critic row closed; samples.plan_critic registers the post-merge sample (T4.29 c4 holds the figures)."}
   - {date: "2026-12-16", semantic_break: false, change_class: correction, summary: "PLAN-scout-seed-bank amendment 1 (rec-5808): decision_scout seed_key_sha256 re-set to the re-authored nine-seed key (one planted defect per seed); variance_note states the seed variance rule; calibrating with n unset, so nothing resets."}
@@ -393,17 +394,59 @@ samples:
     strata:
       higher: "the plan at the merge sha lists 12 or more scope rows, or verification_tier V3, or a non-empty amends or introduces, or an approved-text sidecar at docs/plans/approved/<slug>.yaml"
       small: every other plan
-    selection: "the 40-hex squash-merge sha as an integer, sha256, mod k equals 0; k is 3 for higher and 10 for small (operator card 2026-12-14 21:40 UTC)"
+    selection: >-
+      population: a first-parent merge on main that adds or modifies one docs/plans/PLAN-*.yaml and touches no path outside
+      docs/plans/ (a build that flips its own plan is not a plan merge; a merge with two or more plan files is reported as
+      multi_plan and never picked). Pick: sha256 over the 40 lowercase hex characters of the squash-merge sha (UTF-8, no
+      newline), the digest read as a big-endian integer, mod k equals 0; k is 3 for higher and 10 for small (operator card
+      2026-12-14 21:40 UTC); nothing else picks within the population
     k: {higher: 3, small: 10}
-    refit: "the stratum is recorded on every audit; the rule is re-fitted after 30 audits"
-    run_protocol: "a pinned worktree at the merge sha, the in-session critic's served model at sample time (never the original's), no persona-check reads"
+    refit: "the stratum is recorded on every audit; the rule is re-read at each batch's report"
+    batch:
+      size: 30
+      pause_at_misses: 3
+      fallback_start: "2026-12-29"
+      start: >-
+        the first main commit whose config/persona_image.yaml source_commit descends from 6d7262c9 (rec-6285's prompt); with
+        none by fallback_start, the first main commit on or after that date (UTC), which a later re-pin does not move; when
+        PLAN-plan-critic-sample-batch's build merges later than the commit so resolved, its merge. The start is resolved
+        once, before the first audit, and every record carries it
+      miss: "one audited plan with at least one blocking finding the judge rules real; a plan counts once"
+      outcomes:
+        running: fewer than size audits and fewer than pause_at_misses misses
+        paused: >-
+          pause_at_misses misses; no further pick until the operator chooses, each miss routed per routing
+        owner_choice: >-
+          size audits with fewer misses; the operator chooses ending (T4.29 c6's remove plan) or another batch registered
+          with its own start
+      report: one report to the operator at paused or owner_choice, none before
+    turn_warning: >-
+      a merge-head critic run whose model-call count reached the notice (plan_critic.yaml max turns minus
+      wrap_up.notice_turns_left, 102 of 120) is recorded as critic_turn_warned (read on the judged head when the verdict is
+      carried) and reported beside the count; a warning alone picks no plan
+    run_protocol: >-
+      a pinned worktree at the merge sha; the plan-critique skill in a fresh-context subagent; one served model for the whole
+      batch (never the original critic's), a change named in the report; the first audit is run and recorded alone, later
+      ones at most three at a time, all by the batch's one worker; the only persona-check read is the start time of the
+      verdict App's persona-verdict/plan_critic check on the merge head (Decision 271), or on the head its carried_from
+      names when the verdict is carried (rec-6254, unbuilt), and a plan whose check started before the batch start is
+      excluded and named in the report; no critic finding is read before the audit and its rulings are recorded
     starter: >-
       An interactive worker the coordinator starts at most weekly (coordinator.yaml coordinator_operations.persona_samples).
       It selects the merged PRs not yet audited from origin/main and the audits directory, since the coordinator cannot read
-      the repository. Not a scheduled agent (Decision 302).
-    judge: the blind single-judge pass of the rec-5994 dual-run disposition pipeline
+      the repository. Not a scheduled agent (Decision 302). One worker may run the whole batch, continued by a coordinator
+      message and never by a timer; while it runs no second worker is started; it ends at paused or owner_choice.
+    judge: >-
+      one fresh-context subagent per audited plan with blocking findings, on a served model other than the auditor's, given
+      the plan at the merge sha and each finding's claim in shuffled order without severity, verdict or source; it rules
+      each real (blocking under plan-critique's rule, with a quote or checked output), minor, not_real or cannot_tell
     run_surface: "config/agents.yaml interactive_sessions (captured, Decision 305)"
     routing:
       intent: "a miss the judge calls an intent miss is tallied toward a DeepSeek plan_critic prompt tweak"
       mechanics: "a mechanics miss becomes a rec for the deterministic-checks owner"
-    records: "audits/dual-run/plan_critic/ in the disposition shape of the personas.plan_critic.disposition key"
+    records:
+      path: "audits/dual-run/plan_critic_sample/<first 12 of merge_sha>.yaml"
+      append_only: true
+      ruling: [real, minor, not_real, cannot_tell]
+      nature: [intent, mechanics]
+      fields: [merge_sha, plan, stratum, batch_start, audit_verdict, critic_turn_warned, audit_run_ref, judge_run_ref, findings, audited_on, registration_sha256]

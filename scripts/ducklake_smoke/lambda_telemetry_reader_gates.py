@@ -155,10 +155,26 @@ def _check_persona_runs(url: str, profile: str | None, region: str, today: str) 
     columns = set(cast(tuple[str, ...], VERB_FIELDS["persona_runs_window"]))
     if not isinstance(rows, list) or any(set(row) != columns for row in rows):
         raise _fail("persona_runs_window rows do not carry exactly the declared columns")
+    _check_session_keys(url, profile, region, rows)
     bad = read(_UNREGISTERED_PERSONA)
     if _UNREGISTERED_PERSONA in bad.text:
         raise _fail(f"an unregistered persona was echoed status={bad.status_code}")
     _expect_400(bad, "unregistered persona", "named_read_input")
+
+
+def _check_session_keys(url: str, profile: str | None, region: str, runs: list[dict[str, Any]]) -> None:
+    """One session_transcript_keys read: the listed run with the fewest rows, else an absent session that must answer none."""
+    counted = [r for r in runs if isinstance(r["transcript_row_count"], int) and r["transcript_row_count"] > 0]
+    session_id = min(counted, key=lambda r: r["transcript_row_count"])["session_id"] if counted else None
+    params = {"session_id": session_id or lambda_ec_gates._ABSENT_SESSION}
+    payload = {"action": "named_read", "verb": "session_transcript_keys", "params": params}
+    body = _expect_ok(_invoke(url, payload, profile, region), "session_transcript_keys")
+    keys = body.get("rows")
+    columns = set(cast(tuple[str, ...], VERB_FIELDS["session_transcript_keys"]))
+    if not isinstance(keys, list) or any(set(key) != columns for key in keys):
+        raise _fail("session_transcript_keys rows do not carry exactly the declared columns")
+    if session_id is None and keys:
+        raise _fail("session_transcript_keys returned rows for an absent session")
 
 
 def _check_sessions(url: str, profile: str | None, region: str) -> None:

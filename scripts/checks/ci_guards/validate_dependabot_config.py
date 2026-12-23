@@ -42,6 +42,9 @@ The action name is read from the config, never restated here. Known unguarded pa
 entry is not read, and one that drops the action would silence its standalone PR. examined() counts pip groups by
 design, so this leg does not change the count.
 
+Fourth leg (rec-6570): exactly one terraform entry watches /terraform/github, weekly and with no other key, so no ignore,
+allow, cooldown, zero pull-request limit or bad schedule can silence the pull request that says the GitHub provider moved.
+
 Filesystem-only: no subprocess, no network, matching every sibling ci_guards module.
 
 Decision 170 (MANDATORY declaration obligation): calls registry.examined() on every reachable exit
@@ -194,6 +197,25 @@ def _assert_actions_exclusion(failed: list[str], config: Any) -> None:
             _report(failed, f"no github-actions ignore rule covers {action}", False, f"got {covering!r}")
 
 
+_PROVIDER_ENTRY = {"package-ecosystem": "terraform", "directory": "/terraform/github", "schedule": {"interval": "weekly"}}
+
+
+def _assert_github_provider_entry(failed: list[str], config: Any) -> None:
+    """rec-6570: the terraform/github provider keeps its unfiltered weekly Dependabot entry."""
+    updates = config.get("updates") if isinstance(config, dict) else None
+    entries = [
+        u
+        for u in (updates if isinstance(updates, list) else [])
+        if isinstance(u, dict) and all(u.get(key) == _PROVIDER_ENTRY[key] for key in ("package-ecosystem", "directory"))
+    ]
+    _report(
+        failed,
+        "one terraform entry watches /terraform/github, weekly and with no other key",
+        entries == [_PROVIDER_ENTRY],
+        f"got {entries!r}",
+    )
+
+
 @registry.register("validate_dependabot_config", owner="platform")
 def validate_dependabot_config(failed: list[str]) -> None:
     """Every denylisted dependency stays excluded from every pip group. See module docstring."""
@@ -233,4 +255,5 @@ def validate_dependabot_config(failed: list[str]) -> None:
 
     _assert_actions_cooldown(failed, config)
     _assert_actions_exclusion(failed, config)
+    _assert_github_provider_entry(failed, config)
     registry.examined(examined_count, unit="dependabot_pip_groups")
