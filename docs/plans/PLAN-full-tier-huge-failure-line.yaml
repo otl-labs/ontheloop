@@ -1,0 +1,243 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: full-tier-huge-failure-line
+intent: >-
+  Main's full test run always finishes and names the test that failed. Today one slow telemetry test fails on slow machines, its
+  report prints a 48 MB line, and the GitHub runner freezes on that line until the job is killed at 95 minutes, so a red reads
+  as cancelled. The report's lines become bounded and the slow scan behind the failure gets about three times faster.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-full-tier-huge-failure-line.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6574 (High, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:181, dec:249, dec:254, dec:272, dec:79]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_scaffolding.py
+    action: Modify
+    purpose: >-
+      _build_unit_test_cmd drops its "-v". pyproject.toml's addopts already pass one, and two make pytest's verbosity 2, where an
+      assertion's values print in full whatever their size; at 1 each value is cut at 2,400 characters. The docstring says so in one line.
+  - file: scripts/checks/_pytest_diff.py
+    action: Modify
+    purpose: The fast tier's two pytest commands (the primary run and the reactive re-run) drop the same second "-v".
+  - file: src/telemetry/request.py
+    action: Modify
+    purpose: >-
+      _lone_surrogate becomes the public has_lone_surrogate over one compiled [\ud800-\udfff] search in place of a
+      per-character generator. Same answer for every string; the two callers here follow the name.
+  - file: src/telemetry/blobs.py
+    action: Modify
+    purpose: Its identical copy of _lone_surrogate goes; _unclean calls has_lone_surrogate, imported from src.telemetry.request beside the names it already imports.
+  - file: tests/checks/verification/test_validate_hermeticity_flags.py
+    action: Modify
+    purpose: >-
+      New TestBuildUnitTestCmd::test_a_failing_test_on_a_huge_value_prints_bounded_lines (rec-6574's acceptance): runs the real
+      full-tier command, aimed at a temporary failing test on a 1.2 MB dataclass and without its coverage and junit flags, and holds every output line under 10,000 characters.
+  - file: tests/telemetry/test_request.py
+    action: Modify
+    purpose: >-
+      New test_the_surrogate_scan_costs_the_same_calls_for_any_length: counts profiler events (no clock), equal for 1 and 10,000
+      characters, and pins the range's edges on both sides.
+  - file: tests/validate/test_pytest_diff_coverage.py
+    action: Modify
+    purpose: >-
+      Two tests recognise the tier's own runs by "--timeout-method=thread" instead of "-v";
+      test_reactive_survivor_rerun_carries_no_cov_flags also asserts that neither command carries "-v".
+bundled_recommendations: [rec-6574]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A string check and two command lines change; nothing new takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    Lambda gating (Decision 79): compute_affected_artifacts names ducklake_telemetry_writer and ducklake_telemetry_content_reader.
+    The writer ships through the governed deploy-ducklake-lambdas channel, behind telemetry-twin-smoke, with telemetry-smoke after
+    it (step 5). The content reader's operator-gated channel does not start on these paths
+    (code_drift.TELEMETRY_CONTENT_SOURCE_PATHSPECS), so this build asks for no approval; the reader gets the same-answer code with its next
+    approved deploy (Decision 272, step 7). No Terraform, IAM, schema, workflow or model change.
+acceptance_criteria:
+  - A failing test on a value of any size prints bounded lines through the full tier's own command.
+  - Neither tier passes pytest a second verbosity flag.
+  - The surrogate check gives the same answer for every string and runs no Python code per character.
+  - tests/common/test_ducklake_telemetry_ingest.py is unchanged, its 60 second bound included.
+  - After the merge, ten full main runs in a row finish without reaching the 90 minute limit.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The full tier's own command prints bounded lines for a failing test on a huge value.
+    command: bin/venv-python -m pytest tests/checks/verification/test_validate_hermeticity_flags.py::TestBuildUnitTestCmd::test_a_failing_test_on_a_huge_value_prints_bounded_lines -q
+    expected: exit 0; red before (the test does not exist, and with the second -v the longest line is 1,200,128 characters).
+    fix_if: a second verbosity flag still reaches pytest, or the target's assertion no longer prints its value
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: full-tier-failure-lines-bounded
+  - step: 2
+    phase: pre-deploy
+    action: The surrogate scan runs no code per character and keeps its answers.
+    command: bin/venv-python -m pytest tests/telemetry/test_request.py::test_the_surrogate_scan_costs_the_same_calls_for_any_length -q
+    expected: exit 0; red before (has_lone_surrogate does not exist, and the old scan makes at least one call per character).
+    fix_if: the call count grows with the text, or an edge of the range changed sides
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: telemetry-surrogate-scan-no-char-loop
+  - step: 3
+    phase: pre-deploy
+    action: Both fast-tier commands without the second flag, and the 48 MiB test's own time under coverage as the full tier runs it.
+    command: >-
+      bin/venv-python -m pytest tests/validate/test_pytest_diff_coverage.py tests/telemetry/test_blobs.py tests/telemetry/test_package_boundary.py -q &&
+      bin/venv-python -c "import duckdb" &&
+      bin/venv-python -m pytest tests/common/test_ducklake_telemetry_ingest.py -k 48_mib --cov=src --cov-report= --cov-fail-under=0 --durations=1
+      && git diff --exit-code origin/main -- tests/common/test_ducklake_telemetry_ingest.py
+    expected: >-
+      every test passes and the last diff is empty. The 48 MiB call took 33.1 s before and 11.5 s on the prototype, on one CC-web machine; expect about
+      a third of a before-figure taken on the same machine.
+    fix_if: the call is not at least twice as fast as on origin/main on the same machine; never edit the bound
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-file re-runs of scoped tests, and a timing that needs duckdb and depends on the machine; steps 1 and 2 carry the durable regressions.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
+  - step: 5
+    phase: post-deploy
+    action: The governed deploy shipped the production telemetry writer with the build, and its two smoke gates are green.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-full-tier-huge-failure-line.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select((.name=="deploy-telemetry" or .name=="telemetry-twin-smoke" or .name=="telemetry-smoke") and .conclusion=="success") | .name + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^telemetry-smoke ' && echo "$jobs" | grep -q '^telemetry-twin-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before that run exists is a wait, not a failure.'
+    fix_if: >-
+      the deploy failed or was held: read deploy-paths.yaml's code-deploy recovery, never break-glass by default. A red
+      telemetry-twin-smoke on the lone_surrogate vector is this build's to RCA (Decision 55).
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 5
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Full main runs created after the build merged no longer freeze. Counts each main-validate job of 15 minutes or more, and as stalled each one cancelled
+      after 90 minutes.
+    command: |
+      if test -z "$SINCE"; then git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-full-tier-huge-failure-line.yaml) && test -n "$build" || exit 1; SINCE=$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build"); fi
+      gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs -f event=push -f branch=main -f created=">=$SINCE" -f per_page=100 --jq '.workflow_runs[] | select(.status=="completed") | .id' |
+        xargs -P 8 -I{} gh api "repos/otl-labs/ontheloop/actions/runs/{}/jobs?per_page=100" --jq '.jobs[] | select((.name | startswith("main-validate")) and .started_at and .completed_at) | "\(.run_id) \(.conclusion) \(((.completed_at|fromdate)-(.started_at|fromdate))/60|floor)"' |
+        awk '$3 >= 15 {n++} $2 == "cancelled" && $3 >= 90 {s++; print "STALLED", $1} END {print "full runs", n+0, "stalled", s+0; if (n >= 10 && s == 0) print "NO_STALL"; else exit 1}'
+    expected: >-
+      "full runs N stalled 0" with N at least 10, then NO_STALL, exit 0. Before the change the same command with
+      SINCE=2026-12-22T20:00:00Z read 32 full runs, 13 stalled, and exited 1; at that rate ten clean runs in a row have under a 1 percent chance.
+    fix_if: >-
+      fewer than 10 full runs is a wait. A STALLED run: read its log for a line of a megabyte or more and for the 48 MiB test's result, record FAIL,
+      and tell the planner; never raise the limit or skip a test.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Reads main's own runs after the build is on main.
+    after_merge_due_days: 5
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader: its next deploy the operator approves (this build never dispatches one) ships a
+      commit containing the build. Waits on the operator; if none came by the proof PR, its row reads UNPROVEN under rec-5333.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-full-tier-huge-failure-line.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge (wait, never dispatch), or the deploy failed (the content channel's own recovery)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: scripts/checks/_scaffolding.py
+    behavior: the full tier's command prints bounded lines when a test fails on a huge value
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_hermeticity_flags.py::TestBuildUnitTestCmd::test_a_failing_test_on_a_huge_value_prints_bounded_lines
+    red_green_expectation: red before (a 1,200,128 character line), green after
+  - source: scripts/checks/_pytest_diff.py
+    behavior: neither fast-tier pytest command repeats the verbosity flag
+    verification_step: 3
+    test_selector: tests/validate/test_pytest_diff_coverage.py::TestPrimaryInvocationCarriesCoverageFlags::test_reactive_survivor_rerun_carries_no_cov_flags
+    red_green_expectation: red before (both commands carry -v), green after
+  - source: src/telemetry/request.py
+    behavior: the surrogate scan costs the same calls for any length and refuses exactly the surrogate range
+    verification_step: 2
+    test_selector: tests/telemetry/test_request.py::test_the_surrogate_scan_costs_the_same_calls_for_any_length
+    red_green_expectation: red before (no such function), green after
+  - source: src/telemetry/blobs.py
+    behavior: a lone surrogate in any blob request string is still refused as invalid_unicode
+    verification_step: 3
+    test_selector: tests/telemetry/test_blobs.py::test_errors_never_carry_a_value
+    red_green_expectation: green before and after (it pins the refusal while the copy is removed)
+constraints:
+  - Do not edit tests/common/test_ducklake_telemetry_ingest.py; its bound, assertion and size stay (Decision 181).
+  - No new CI job, no sharding, no change to a timeout, a runner image or any workflow file.
+  - pyproject.toml's addopts keep their "-v"; plan steps that list test ids depend on it (PLAN-vp-collect-only-verbosity-lint).
+  - Do not touch src/sensitive_values/ (CODEOWNERS); the masking half of the test's time stays as it is.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Graduated shards kept, their nodes and commands unchanged: telemetry-append-request-grammar, telemetry-blob-contracts."
+  - "Cause, evidence 2026-12-23: all 53 stalled main-validate and canary jobs since 12-14 logged FAILED for test_a_48_mib_object_prepares_within_a_bounded_time; none of 162 finished runs did. Job 158475625733's log kept the line: 48,476,683 characters, 35 minutes to print, failing at 61.4 s against 60."
+  - "A probe run (51311064494) saw Runner.Worker hold one thread at 100 percent CPU from the moment pytest ended, with 11 GB of memory free. The 83 percent in rec-6574 is only the last uploaded log block."
+  - "Prototype: /mnt/project-files/stalled-full-tier-rec-6574/prototype.patch (outside the repo; steps 1 to 3 prove its claims)."
+  - "Failure detail kept: with CI set, pytest does not truncate an assertion's explanation at verbosity 1, only each value's repr; the full diff of two collections still prints. Dropped: identical items of a dict diff."
+  - "UNPROVEN: the CI time of the 48 MiB test after the change, about 21 s where it took 61 s (scaled from 33.1 to 11.5 s here). Step 6 judges the outcome."
+  - "Residual: comparing two huge strings with == still prints their diff in full. No test does so on a failure path seen so far; step 6's fix_if looks for it."
+  - "Left as is: src/common/ducklake_telemetry_txn.py invalid_string_field, a per-character check on short identifiers; sharing the helper would add request.py to two maintenance bundles."
+  - "Decided with notice: drop the flag in the three commands, not in addopts; and fix the scan rather than the test, since raising the bound would loosen it."
+  - "rec-6189 and rec-6190 (Low) name the same ingest test file and stay open; this plan does not edit it."
+  - "Overlaps 2026-12-23: no open PR edits these files. Unbuilt plans naming _scaffolding.py or _pytest_diff.py (PLAN-aws-profile-literals-use-resolver, PLAN-personal-detail-commit-guards, PLAN-small-check-domains-onto-resolver): whichever builds second merges main. _pytest_diff.py is at 496 of 500 SLOC and this change adds no line."
+  - "red_overlap 2026-12-23: verdict clear, no reds."
+  - "selection_budget 2026-12-23: breadth_waived, 113-433 s of 433 s."
+  - "Decision-scout round 1 FLAGS_FOUND: WARN on Decision 79 (no step for the content reader), folded as step 7; the approach is unchanged. CITE 181, 249, 254, 272. Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: mission 2/5, a full tier that always finishes and names its failure."
+  - "Operator sign-off: Benjamin 2026-12-23 09:40Z (project thread), plan, build and merge without asking while it costs nothing, loosens no test, adds no job and touches no file needing his approval."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:90361bc98ab588d61961ba354678755b0bb28ee260cfab9560121a6e1043d509"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 11, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158580403700", findings: [{id: "12n:scope[tests/validate/test_pytest_diff_coverage.py]", severity: nit, origin: mechanical, anchor: "scope[tests/validate/test_pytest_diff_coverage.py].purpose", subject: "measure both near-cap files at build (496 and 476 of 500; the edits add 0 and a few lines); if main has used the headroom, move a helper out, never raise", disposition: build-note}, {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "read it as: neither tier passes pytest a second -v; the collect-only and probe commands keep their -q", disposition: build-note}, {id: "11:acceptance_criteria[4]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[4]", subject: "read it as step 6 measures it: at least ten full runs since the build and none cancelled at or past 90 minutes", disposition: build-note}, {id: "12c:verification_plan[step=3].command", severity: nit, origin: mechanical, anchor: "verification_plan[step=3].command", subject: "if the last diff reds only because main moved that test file, compare against git merge-base origin/main HEAD and report it; the branch must not touch the file", disposition: build-note}, {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "the inner pytest gets -c <repo>/pyproject.toml and cwd at the repo root, as in the prototype, so addopts' own -v applies; see the long line before the fix", disposition: build-note}, {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "GitHub prints a job's env in each step's log header, so the literal is there; if it is ever absent, read the source commit from the deploy record instead", disposition: build-note}, {id: "5d:scope[src/telemetry/request.py].purpose", severity: nit, origin: judgement, anchor: "scope[src/telemetry/request.py].purpose", subject: "the 2,400 character cut is _get_maxsize_for_saferepr in _pytest/assertion/rewrite.py; step 1 is the proof", disposition: build-note}, {id: "12k:execution_steps[4]", severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "no Resolves trailer on the build merge; the proof PR's all-PASS merge carries it", disposition: build-note}, {id: "6:context[1]", severity: nit, origin: mechanical, anchor: "context[1]", subject: "both figures hold: the limit is 90 minutes and the frozen job ends 5 minutes later, after GitHub's cancel grace", disposition: build-note}, {id: "6:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "the reason to keep addopts' -v is that the collect-only lint computes each plan step's net verbosity from it", disposition: build-note}, {id: "5b:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "at closure read rec-6574's acceptance back (2026-12-23 it runs exactly this selector); if it differs, point the rec at the selector", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Tests first in the three test files; see each new assertion fail for the reason the plan gives.
+  - src/telemetry/request.py and blobs.py -- one has_lone_surrogate over a compiled search.
+  - scripts/checks/_scaffolding.py and _pytest_diff.py -- drop the second "-v" from the three commands.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 5 to 7 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the next governed deploy restores the old scan. No stored data changes under either.
