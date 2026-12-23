@@ -138,6 +138,8 @@ def test_a_scope_row_that_is_a_directory_on_main_runs_the_critic(main: Path, api
     api.checks[A] = [_check(main)]
     (main / SCOPED).unlink()
     (main / SCOPED).mkdir()
+    with pytest.raises(rescout.Unreadable):
+        plan_critic_carry.keys(_inputs(_plan()), main)
     assert _decide(main, _plan())[:2] == ([CRITIC], [])
 
 
