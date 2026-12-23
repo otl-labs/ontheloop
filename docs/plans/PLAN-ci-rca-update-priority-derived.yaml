@@ -14,17 +14,19 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6381 (Medium, ws-release-prep, split of rec-3096). No tier_item is
   claimed; T2.29 c1 keeps this rule when it realizes the whole source priority map.
 closes_criteria: []
-cites: [dec:226, dec:210]
+cites: [dec:210, dec:226]
 amends: []
 introduces: []
 scope:
   - file: scripts/ops_portal/ci_rca_schema.py
     action: Modify
     purpose: >-
-      New assert_derived_priority(updates: dict, merged: dict) -> None beside derive_ci_rca_priority. It returns without
-      a word unless all three hold: "priority" is a key of updates, merged["source"] is ci_rca, and
-      parse_context_json(merged["context_v2_json"]) is a non-empty dict. Then it raises ValueError when
-      updates["priority"] differs from derive_ci_rca_priority over that merged context. The message names the derived
+      New assert_derived_priority(updates: dict, existing: dict, merged: dict) -> None beside derive_ci_rca_priority. The
+      context it reads is the merged row's context_v2_json through parse_context_json, or the existing row's when the
+      merged one parses to an empty dict, so an update cannot blank the context to escape the rule (Decision 186 point 1
+      reads both the same way). It returns without a word unless all three hold: "priority" is a key of updates,
+      merged["source"] is ci_rca, and that context is non-empty. Then it raises ValueError when
+      updates["priority"] differs from derive_ci_rca_priority over that context. The message names the derived
       value, the value passed, Decision 226 and correct_rec_context as the way to change the track. Binding on the key
       in updates, not on the merged row, is load-bearing: update_rec carries the stored priority forward, so an
       unconditional comparison would refuse every later update of the 4 closed rows whose stored priority already
@@ -34,7 +36,7 @@ scope:
   - file: scripts/ops_data_portal.py
     action: Modify
     purpose: >-
-      update_rec calls assert_derived_priority(updates, merged) on the line before its gate_write call, after the
+      update_rec calls assert_derived_priority(updates, existing, merged) on the line before its gate_write call, after the
       closure stamps are merged; the name joins the existing ci_rca_schema import list. Two added lines, 495 to 497 of
       500 SLOC (measured); relief if main has grown: stop, never a raise. Nothing else in the file changes. main() already prints a ValueError as ERROR and exits 1, so
       scripts/ops_portal/cli.py is not edited.
@@ -51,8 +53,9 @@ scope:
     purpose: >-
       New class TestUpdateRecPriorityRule, calling update_rec directly with the reader and writer patched. Nodes: a
       Track A context accepts High and refuses Critical, and a Track B context the reverse, each refusal naming the
-      derived value and writing nothing; the derived value is accepted when the stored one differs (the repair path for
-      an old mismatched row); a row with no context, "{}" or unparseable context keeps the passed priority; a source
+      derived value and writing nothing; an update that blanks the context ("{}") and passes Low on a Track B row is
+      refused; the derived value is accepted when the stored one differs (the repair path for
+      an old mismatched row); a stored row with no context, "{}" or an unparseable one keeps the passed priority; a source
       other than ci_rca keeps it; an update that passes no priority succeeds on a row whose stored priority differs
       from the derived one and re-sends the stored value; correct_rec_context moving a Track A row to
       product_regression still writes Critical. The file has no duckdb guard, so the class runs in PR CI.
@@ -61,8 +64,8 @@ scope:
     purpose: >-
       priority.derivation.source_rules.ci_rca, edited in place on its one line: it adds that update_rec refuses a passed
       priority that differs (assert_derived_priority), that a row with no context_v2_json keeps the priority it was
-      given, and the Decision 210 cl.3 exemption: the writer does not enforce the rule, owner rec-6722, review_by
-      2027-03-31. "derive_ci_rca_priority", "Decision 226" and realized false stay. One amendment_log row
+      given, and the Decision 210 cl.3 exemption with its reason: the writer's row rules cannot yet evaluate a rule over
+      the context_v2_json blob, so the writer does not enforce it; owner rec-6722, review_by 2027-03-31. "derive_ci_rca_priority", "Decision 226" and realized false stay. One amendment_log row
       (governance_note_add). The file has a 556-line budget, so no other line is added; config/ops_verbs/field_semantics.yaml
       does not project this key and stays byte-identical.
   - file: docs/contracts/red-main-recovery.yaml
@@ -70,7 +73,7 @@ scope:
     purpose: >-
       recovery_policy.priority: "a passed priority never survives it" becomes true and precise - file_rec and
       correct_rec_context overwrite a passed priority, update_rec refuses one that differs, and a row with no
-      context_v2_json is outside the rule. coverage.cl1_track_and_priority gains
+      context_v2_json is outside the rule; a context that forges the portal-owned keys is rec-4444's residual. coverage.cl1_track_and_priority gains
       tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule. One amendment_log row.
   - file: tests/ci_rca/test_recovery_policy_surfaces.py
     action: Modify
@@ -81,7 +84,7 @@ bundled_recommendations: [rec-6381]
 followon_recs: [rec-6722]
 infrastructure_dependencies: []
 acceptance_criteria:
-  - An update passing a ci_rca rec a priority other than the derived one is refused before any write, from the command line and from a direct update_rec call, and the message names the derived value.
+  - An update passing a ci_rca rec a priority other than the one its context derives is refused before any write, from the command line and from a direct update_rec call, and the message names the derived value. Blanking the context in the same update does not avoid it.
   - An update passing the derived value is written, also when the stored value differs.
   - A ci_rca rec with no usable context_v2_json, and every other source, takes the passed priority as today.
   - An update that passes no priority behaves as today, also on a row whose stored priority differs from the derived one.
@@ -197,7 +200,16 @@ context:
     83 have no context (the newest is ci_rca_gauges.py's own High alert), and none has an unparseable one. Only cli.py
     and correct_rec_context pass a priority to update_rec for a ci_rca row; the second passes the derived value.
   - >-
-    Prototype of the first two scope rows in a scratch tree: 777 passed in VP 4's suites; validate_pre_glob_closure,
+    Declared residuals. (1) The writer does not enforce the rule: rec-6722 (Decision 210 cl.3). Its review date is prose
+    that no check reads (validate_temporary_exemption_review covers dq_intent.write_time_exemptions only, and that grammar
+    refuses an undeclared rule kind), so rec-6722 carries it. (2) A direct update_rec call whose own context sets
+    repair_track and workflow_tier derives from those forged keys: rec-4444. The command line cannot pass a context.
+  - >-
+    Decision-scout r1 FLAGS_FOUND, both answered in the scope rows: 210 WARN (exemption reason added, review date limit
+    stated), 226 NOTE (blanked context now refused, forged keys are rec-4444's). CITE 210, 226. Decisions triaged: 262 of
+    262. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 15. Serves: NS.5 3/5.
+  - >-
+    Prototype of the first two scope rows in a scratch tree: 778 passed in VP 4's suites; validate_pre_glob_closure,
     validate_sandbox_runner_test_deps and validate_import_contracts clean.
   - >-
     Order: this build goes before rec-6403 (same function, 3 SLOC left after it) and rec-5956 (another function of
@@ -213,7 +225,8 @@ context:
     portal-cli-file-rec-risk-optional, portal-cli-update-rec-field-fidelity, red-main-recovery-surfaces.
   - "Fast tier: selection_budget predicts breadth_waived (134 test files, through ops_data_portal.py), declared. red_overlap 2026-12-23: clear, no reds."
   - "Sign-off: the operator's 2026-12-23 ruling lets ws-release-prep plans go ahead on a critique PROCEED; no cost, loosened check or gated wording here (the two contracts are notice class)."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6b3a36a2bc2641f9367c207fbbb614904d51eb320736b0713c4417e48c91adbb"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
