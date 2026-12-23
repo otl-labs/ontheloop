@@ -120,12 +120,13 @@ verification_plan:
   phase: post-deploy
   action: >-
     Reconcile one closed window (Decision 298 cl.5). T0 is a full UTC hour after the build merge, T1 is T0 + 24 h, and the step runs
-    at least 3 h after T1. GitHub's own artifact listing says which breaches there were; each must have a rec of its branch and phase
-    written at or after it. Read-only, from a thread session.
+    at least 3 h after T1. GitHub's own artifact listing says which breaches there were; each must be delivered (a rec of its branch and
+    phase was filed at or after it, or names it or a newer one) or dropped (a resolved one was written at or after it). Read-only, from a thread session.
   command: |-
     : "${T0:?set T0, ISO-8601 UTC}"; export T0 T1="${T1:-$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ)}"
     export GH_TOKEN="${GH_TOKEN:-$(gh auth token)}"; test -n "$GH_TOKEN" && AWS_PROFILE=agent_platform bin/venv-python - <<'PY'
-    import os, sys
+    import os, re, sys
+    from collections import Counter
     from scripts.convergence_health import budget_ingest as bi
     from scripts.rec_episode import find_recs
     from src.common.ducklake_reader_client import make_reader
@@ -142,19 +143,26 @@ verification_plan:
     scan = bi.collect_budget_episodes(gh_caller=lambda url: {"artifacts": window}, per_page=max(len(window), 1))
     breaches = [e for e in scan["episodes"] if e["outcome"] in bi.INGESTED_OUTCOMES]
     rows = make_reader(profile="agent_platform").current_state("ops_recommendations", row_filter="source = 'budget_breach'")
-    def recorded(e):
-        marks = (f"Branch: {e['branch']}.", f"Dominant phase: {e['dominant_phase']}.")
+    def ending(e):
+        marks, at = (f"Branch: {e['branch']}.", f"Dominant phase: {e['dominant_phase']}."), bi._stamp(e["created_at"], bi._NEWEST)
         hits = [r for r in rows if all(m in (r.get("context") or "") for m in marks)]
-        return bi._last_write(hits) >= bi._stamp(e["created_at"], bi._NEWEST)
-    lost = [e for e in breaches if not recorded(e)]
-    print(f"BUDGET_RECONCILE from={t0} to={t1} artifacts={len(window)} breaches={len(breaches)} unreadable={scan['unreadable']} expired={scan['expired']} unaccounted={len(lost)}")
-    for e in lost:
-        print("UNACCOUNTED", e["branch"], e["dominant_phase"], e["run_id"], e["created_at"])
-    sys.exit(1 if lost or scan["unreadable"] or scan["expired"] or not window else 0)
+        named = [m.group(1) for r in hits if (m := re.search(r"Latest breach: (\S+) ", r["context"]))]
+        if any(bi._stamp(x, bi._OLDEST) >= at for x in [*named, *(r["created_timestamp"] for r in hits)]):
+            return "delivered"
+        return "dropped" if bi._last_write(hits) >= at else "unaccounted"
+    ends = [(ending(e), e) for e in breaches]
+    n = Counter(end for end, _ in ends)
+    other = sum(e["outcome"] == "non_test_breach" for e in scan["episodes"])
+    print(f"BUDGET_RECONCILE from={t0} to={t1} artifacts={len(window)} breaches={len(breaches)} delivered={n['delivered']}",
+          f"dropped={n['dropped']} unaccounted={n['unaccounted']} unreadable={scan['unreadable']} expired={scan['expired']} non_test_breach={other}")
+    for end, e in ends:
+        if end != "delivered":
+            print(end.upper(), e["branch"], e["dominant_phase"], e["run_id"], e["created_at"])
+    sys.exit(1 if n["unaccounted"] or scan["unreadable"] or scan["expired"] or not window else 0)
     PY
   expected: >-
-    exit 0 and a BUDGET_RECONCILE line with artifacts above 0 and unreadable, expired and unaccounted all 0. The line, T0 and T1 go
-    into the proof. breaches=0 is a true equality but shows no breach being filed; say so in the proof, VP 1 and 2 carry that case.
+    exit 0 and a BUDGET_RECONCILE line with artifacts above 0, breaches equal to delivered plus dropped, and unreadable, expired and
+    unaccounted all 0. The line, T0 and T1 go into the proof; each DROPPED line is also recorded on rec-6805. breaches=0 is a true equality but shows no breach being filed; say so in the proof, VP 1 and 2 carry that case.
     It reads one artifact at a time and takes several minutes, so run it in the background.
   fix_if: >-
     No T0 or no token is BLOCKED and recorded, never a pass. For an UNACCOUNTED line, count the artifacts newer than it at the next
@@ -208,14 +216,15 @@ item_outcomes:
   - {outcome: "never listed: more than 100 newer artifacts landed before the next successful tick", ends: named_loss, accepted_by: rec-6003}
   - {outcome: "non_test_breach: not ingested, it reds the run and the step summary reports it", ends: named_loss, accepted_by: "dec:182"}
   drain:
-    arrival_per_day: "420 artifacts on the worst measured day; the fastest 100 took 2 h 4 min"
+    arrival_per_day: "420 artifacts on the worst measured day; the fastest 100 took 2.1 h"
     capacity_per_pass: "100, one page (DEFAULT_ARTIFACT_PAGE)"
-    passes_per_day: "20 successful runs on the slowest full day; the worst gap between two was 8 h"
+    passes_per_day: "20 successful runs on the slowest full day; the worst gap between two was 9.8 h"
     deadline: "the next 100 artifacts, about 2 h at the worst rate; past it rec-6003 owns the loss"
     measured:
     - "420 selection-manifest-artifacts-api 2026-12-23"
     - "20 convergence-health-runs-api-day-2026-12-22 2026-12-23"
-    - "8 worst-gap-hours-convergence-health-runs-api 2026-12-23"
+    - "2.1 hours-for-the-fastest-100-artifacts-api 2026-12-23"
+    - "9.8 worst-gap-hours-audits/background-pipeline-silent-loss-c2700fdf.yaml 2026-12-03"
   denominator: >-
     GitHub's listing of selection-manifest artifacts created in the window, every page, kept to those whose budget block reads breach
     or forced_ceiling_breach. The step lists them itself; the ingest reads only the newest page.
@@ -227,17 +236,19 @@ constraints:
 - "The probe, its one warehouse read and its stored acceptance text do not change, so catalog egress does not grow (Decision 88), and no GitHub read is added to it: a closure venue may hold no token."
 - "The new rec reports the whole scanned window (run count, worst run), as the update leg does on the next tick. Counting only the new runs would rewrite the rec one hour later."
 - "One rec per (branch, phase) that breaches again after its rec was closed, declined or superseded. The local filer already does this, since it looks at open recs only."
+- "Decision 298 cl.3, deferred by name: arrivals can outrun the one page of 100 artifacts, and this plan does not change that. The page design is rec-6003's, open before this plan and owned by Agents in GitHub, and its loss stands until that lands. Bundling it would make two outcomes of one plan. This plan makes the loss no larger: what it changes happens after an artifact is listed."
 - "Do not rename _build_ingest_context, _outcome_label or _build_ingest_rec_fields: tests/ops_portal/test_acceptance_closable.py patches them by name, and rec-6823's build edits that file."
 - "Left as they are, with owners: up to an hour between a breach and the tick; breaches past the newest 100 artifacts (rec-6003, Agents in GitHub); non_test_breach, which files no rec by design (Decision 182 cl.6); one unreadable artifact (rec-6829)."
 - "convergence-health.yml's header comment stays: it says an episode whose rec was resolved is never re-filed, which still holds for the artifacts that rec covered."
 - No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
 context:
-- "Decision-scout: r2 pending."
+- "Decision-scout r1 (181bf519) and r2 (b4b70a4b): FLAGS_FOUND, all taken. r1: Decision 298 WARN (item ledger and step 6 added), Decision 131 NOTE (no import across test packages). r2: Decision 298 WARN (cl.3 deferral named, 9.8 h gap, step 6 counts each ending). Decisions triaged: 264 of 264. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Cite: 88, 103, 128, 182, 235, 298. Serves: NS.6 3/5 -- A budget_breach rec closes on a probe. This stops that probe reading clear over a breach the ingest has read, so the closure is proven rather than asserted."
+- "Step 6 was tried on 2026-12-22T00:00Z to 2026-12-23T00:00Z: 333 artifacts, 0 breaches, 0 unreadable, 0 unaccounted, 4 min 37 s."
 - "Reproduced on main 8dc511cc: a rec last written 33 days ago, a one-day-old breach artifact of the same branch and phase, and an old open rec of another branch: action drop, no portal call, probe exit 0."
 - "Approach: blind consult, /mnt/project-files/writer-acceptance/rec-6804/advisor-brief/BRIEF.md and ADVICE.md. Rejected: the probe reads CI artifacts (needs a token at closure, network); the repeat is written on the closed rec (a live breach nobody works); a new breach table (too large). Adapted: the new rec keeps window-wide figures, so that the next tick finds nothing to change."
 - "Missing or unparseable stamps file, the fail-closed direction of ci_rca_lifecycle.classify_closed_head. Live check: all 86 budget_breach recs have two stamps that parse, so the case is defensive."
 - "Several resolved recs per key is real: 15 of the (branch, phase) keys have two or more, up to 8."
-- "rec-6003 is live today, not theoretical: on 2026-12-23 100 artifacts arrived in about 2 h, and a run gap of 8 h fell on 2026-12-22/23. Its loss leaves the same false clear, so it should follow soon; Agents in GitHub owns it."
+- "rec-6003 is live today, not theoretical: on 2026-12-23 100 artifacts arrived in about 2 h, and a run gap of 8 h fell on 2026-12-22/23 (9.8 h in the week to 2026-12-03). Its loss leaves the same false clear, so it should follow soon; Agents in GitHub owns it."
 - "First live effect: the newest 100 artifacts on 2026-12-23 hold no breach, so nothing files or updates at the merge. The new context sentence rewrites an open rec once, and only one with a breach in the window."
 - "Prototype: /mnt/project-files/writer-acceptance/rec-6804/prototype.patch on 8dc511cc, exactly this scope. The two suites pass, validate_test_coverage reads the module at 100%, 8 new cases fail with the source change taken out, taking the reference from the first match only fails 2, and the SLOC limits pass."
 - "A pytest run with --cov=scripts.convergence_health.budget_ingest fails test_rec_fields_pass_the_real_acceptance_linter_and_write_time_validators with a YAML ConstructorError on main too. The repository's own check uses --cov=scripts/convergence_health and passes; use that form."
@@ -257,4 +268,6 @@ execution_steps:
 - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
 - 'Report: what was implemented, verification results and the actions of the live dry run'
 - After the merge, run step 6 on a closed window and open the proof PR (docs/plans/proof/new-breach-after-close-files.yaml), which carries the Resolves trailer for rec-6804; the build PR carries none
-gate_rounds: []
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:7d3f82768010a16a8941e0b330aae52f7ec05731fc20b6ca201b7b750698aea0'}  # pragma: allowlist secret
+- {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:57071d0b83bee567e4b5b61bd200f5cc999645d85713cbc7622e981c84c0a3a6'}  # pragma: allowlist secret
