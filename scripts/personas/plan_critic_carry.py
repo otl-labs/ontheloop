@@ -31,6 +31,8 @@ def _digest(root: Path, rel: str) -> str | None:
     path = root / rel
     if not path.resolve().is_relative_to(root.resolve()):
         raise rescout.Unreadable("a scope path leaves the tree")
+    if path.is_dir():
+        raise rescout.Unreadable("a directory scope row cannot be keyed")
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 

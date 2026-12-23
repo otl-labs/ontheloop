@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import urllib.parse
 from pathlib import Path
@@ -126,9 +127,17 @@ def test_a_changed_plan_or_sidecar_runs_the_critic(main: Path, api: Api, change:
 def test_a_changed_input_on_main_runs_the_critic(main: Path, api: Api, rel: str) -> None:
     api.checks[A] = [_check(main)]
     text = (main / rel).read_text(encoding="utf-8")
-    changed = text.replace('digest: "sha256:6', 'digest: "sha256:7') if "image" in rel else text + "\n# changed\n"
+    pinned = re.sub(r"(?m)^digest: .*$", f'digest: "sha256:{"0" * 64}"', text)
+    changed = pinned if "image" in rel else text + "\n# changed\n"
     assert changed != text
     (main / rel).write_text(changed, encoding="utf-8")
+    assert _decide(main, _plan())[:2] == ([CRITIC], [])
+
+
+def test_a_scope_row_that_is_a_directory_on_main_runs_the_critic(main: Path, api: Api) -> None:
+    api.checks[A] = [_check(main)]
+    (main / SCOPED).unlink()
+    (main / SCOPED).mkdir()
     assert _decide(main, _plan())[:2] == ([CRITIC], [])
 
 
