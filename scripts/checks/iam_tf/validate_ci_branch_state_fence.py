@@ -6,8 +6,8 @@ object verbs on tfstate/*, tfplan/* and ci-rca-evidence/review-transcripts/*. An
 (Decision 129 clause 4). Credential-free text parsing; the live-IAM proof is the post-deploy simulate in the plan.
 
 The role may change S3 objects only by PutObject on WRITE_PATTERNS, the object names its jobs write; any other grant
-that is not a read is a finding, whatever prefix it names, and so is a second policy on the role or a list this text
-parser cannot read whole.
+that is not a read is a finding, whatever prefix it names, and so is a second grant path on the role or a list or
+document this text parser cannot read whole.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from fnmatch import fnmatchcase
 from scripts.checks import _common, registry
 from scripts.checks.iam_tf import validate_convergence_writer_isolation as _cwi
 from scripts.checks.iam_tf import validate_invoke_implies_resolve as _vir
+from scripts.checks.iam_tf import validate_planner_secret_value_reads as _planner
 
 FENCE_SID = "DenyStatePlanAndReviewTranscriptIO"
 FENCE_ACTIONS = frozenset({"s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion"})
@@ -31,6 +32,11 @@ _UNPARSED_RE = re.compile(r'\b(?:not_resources|not_actions|override_policy_docum
 _COMPUTED_ACTIONS_RE = re.compile(r'\bactions\s*=(?!\s*\[\s*(?:"[^"$]*"\s*,?\s*)*\])')
 _POLICY_RESOURCE_RE = re.compile(r'resource\s+"aws_iam_(?:role_polic\w+|policy_attachment)"\s+"\w+"\s*\{')
 _ROLE_REF_RE = re.compile(rf"\baws_iam_role\.{_ROLE}\.|agent-platform-github-ci-branch\"")
+
+_ROLE_BLOCK_RE = re.compile(rf'resource\s+"aws_iam_role"\s+"{_ROLE}"\s*\{{')
+_ROLE_ATTR_RE = re.compile(r"^[ \t]*(roles?)[ \t]*=[ \t]*(\[[^\]]*\]|[^\n]*)", re.MULTILINE)
+_DIRECT_ROLE = r'(?:aws_iam_role\.\w+\.(?:id|name)|"[^"$]*")'
+_DIRECT_ROLE_RE = re.compile(rf"\s*(?:{_DIRECT_ROLE}|\[\s*(?:{_DIRECT_ROLE}\s*,?\s*)+\])\s*")
 
 
 def _is_fence(stmt: dict) -> bool:
@@ -83,6 +89,22 @@ def _document_bodies(text: str, doc_name: str, docs: dict[str, dict]) -> list[st
     return [_vir._extract_block(text, m.end() - 1) for m in _vir._DATA_BLOCK_RE.finditer(text) if m.group("name") in names]
 
 
+def _grant_path_problems(text: str) -> list[str]:
+    bodies = [_vir._extract_block(text, m.end() - 1) for m in _POLICY_RESOURCE_RE.finditer(text)]
+    problems = []
+    policies = sum(bool(_ROLE_REF_RE.search(b)) for b in bodies)
+    if policies != 1:
+        problems.append(f"{_ROLE} has {policies} policy resources; the check reads exactly one")
+    for body in bodies:
+        attrs = _ROLE_ATTR_RE.findall(body)
+        if not attrs or not all(_DIRECT_ROLE_RE.fullmatch(value) for _, value in attrs):
+            problems.append("a role policy resource names its role indirectly, so it may be a second policy on " + _ROLE)
+    role = _ROLE_BLOCK_RE.search(text)
+    if role and _planner._ROLE_INLINE_RE.search(_vir._extract_block(text, role.end() - 1)):
+        problems.append(f"aws_iam_role.{_ROLE} sets inline_policy or managed_policy_arns, a grant the check cannot see")
+    return problems
+
+
 def write_problems(text: str) -> list[str]:
     """Every way the role could change an S3 object other than PutObject on WRITE_PATTERNS."""
     text = _COMMENT_LINE_RE.sub("", text)
@@ -95,11 +117,11 @@ def write_problems(text: str) -> list[str]:
     if unresolved:
         return [f"{_ROLE} references unresolvable policy document(s) {sorted(set(unresolved))!r}"]
     problems = []
-    if any(_UNPARSED_RE.search(b) or _COMPUTED_ACTIONS_RE.search(b) for b in _document_bodies(text, doc_name, docs)):
-        problems.append(f"{_ROLE}'s policy documents hold a construct or a computed actions list the check cannot parse")
-    policies = [m for m in _POLICY_RESOURCE_RE.finditer(text) if _ROLE_REF_RE.search(_vir._extract_block(text, m.end() - 1))]
-    if len(policies) != 1:
-        problems.append(f"{_ROLE} has {len(policies)} policy resources; the check reads exactly one")
+    if any(_UNPARSED_RE.search(b) or _COMPUTED_ACTIONS_RE.search(b) for b in _document_bodies(text, doc_name, docs)) or (
+        _planner._unparsed_documents(doc_name, _planner._parse_documents(text))
+    ):
+        problems.append(f"{_ROLE}'s policy documents hold a construct, source or actions list the check cannot parse")
+    problems += _grant_path_problems(text)
     allowed = {f"{_BUCKET_REF}/{p}" for p in WRITE_PATTERNS}
     for stmt in statements:
         if stmt["effect"] != "Allow":

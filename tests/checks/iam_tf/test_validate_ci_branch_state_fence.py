@@ -215,6 +215,34 @@ def test_red_on_a_second_policy_on_the_role(kind: str) -> None:
     assert any("policy resources" in p for p in mod.write_problems(_hcl() + second))
 
 
+@pytest.mark.parametrize("attribute", ["inline_policy {\n }", 'managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonS3FullAccess"]'])
+def test_red_on_a_grant_inside_the_role_block(attribute: str) -> None:
+    role = f'resource "aws_iam_role" "github_ci_branch" {{\n {attribute}\n}}\n'
+    assert any("grant the check cannot see" in p for p in mod.write_problems(_hcl() + role))
+
+
+@pytest.mark.parametrize(
+    "attribute", ["role = local.x", 'role = "${local.x}"', "roles = [aws_iam_role.github_ci_pr.name, local.x]", "role = var.r"]
+)
+def test_red_on_a_policy_resource_naming_its_role_indirectly(attribute: str) -> None:
+    second = f'resource "aws_iam_role_policy_attachment" "more" {{\n {attribute}\n}}\n'
+    assert any("indirectly" in p for p in mod.write_problems(_hcl() + second))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "source_policy_documents = [data.aws_iam_policy_document.ci_ssm_refresh_read.json, local.extra]",
+        "source_policy_documents = concat([data.aws_iam_policy_document.ci_ssm_refresh_read.json], local.more)",
+        "source_json = local.extra",
+        "override_json = local.extra",
+    ],
+)
+def test_red_on_a_source_the_check_cannot_read(source: str) -> None:
+    shared = 'data "aws_iam_policy_document" "ci_ssm_refresh_read" {\n}\n'
+    assert any("cannot parse" in p for p in mod.write_problems(_hcl(source=source) + shared))
+
+
 def test_write_list_fails_loud_when_the_document_is_unreadable() -> None:
     missing = "source_policy_documents = [data.aws_iam_policy_document.missing.json]"
     assert any("unresolvable" in p for p in mod.write_problems(_hcl(source=missing)))
