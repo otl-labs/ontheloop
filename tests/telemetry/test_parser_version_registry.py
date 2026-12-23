@@ -7,6 +7,7 @@ make --pre's data-edge channel select this module when only a golden case file c
 from __future__ import annotations
 
 import copy
+import hashlib
 import inspect
 import json
 import os
@@ -19,7 +20,7 @@ import pytest
 import yaml
 
 from scripts.paths import role_rel
-from src.turn_capture import litellm_producer
+from src.turn_capture import litellm_producer, litellm_transcripts
 from src.turn_capture import record_turn as record_turn_module
 from src.turn_capture.record_turn import FULL_OUTPUT_CAP_BYTES, PARSER_VERSION, PRODUCER, record_turn
 from tests.fixtures.turn_capture_corpus import (
@@ -36,6 +37,7 @@ from tests.fixtures.turn_capture_litellm_cases import (
     LITELLM_BUILDERS,
     LITELLM_GOLDEN_DIR,
     litellm_case_names,
+    litellm_case_rows,
     load_litellm_case,
 )
 
@@ -65,6 +67,7 @@ CASES = (
     "large_tool_result_over_64k.json",
     "observed_real_shapes.json",
     "secrets.json",
+    "secrets_added_classes.json",
     "hooks_before_first_record.json",
     "mcp_overflow_saved_output.json",
     "full_output_omitted_over_cap.json",
@@ -117,6 +120,10 @@ LITELLM_CASES = (
     "aborted_transport.json",
     "partial_no_end.json",
     "local_container_run.json",
+    "tool_round_outcomes.json",
+    "tool_round_no_content.json",
+    "tool_round_with_repair.json",
+    "system_hash_mismatch.json",
 )
 
 
@@ -309,10 +316,7 @@ def _litellm_digests() -> tuple[str, str]:
     recomputed: dict[str, list] = {}
     committed: dict[str, list] = {}
     for name in names:
-        files = LITELLM_BUILDERS[name]()
-        mapped = litellm_producer.map_run(json.loads(files["events.json"]), files["host-run.json"].encode())
-        assert isinstance(mapped, litellm_producer.Mapped)
-        recomputed[name] = normalise(mapped.batches)
+        recomputed[name] = litellm_case_rows(LITELLM_BUILDERS[name]())[0]
         committed[name] = load_litellm_case(name)[1]
     return golden_digest(recomputed, names), golden_digest(committed, names)
 
@@ -449,3 +453,38 @@ def test_full_output_cap_agrees_with_contract() -> None:
     contract = yaml.safe_load((ROOT / "docs/contracts/telemetry_transcripts.yaml").read_text(encoding="utf-8"))
     ceiling = contract["fields"]["content"]["dq_intent"]["full_output_cap_bytes"]
     assert entry["full_output_cap_bytes"] == FULL_OUTPUT_CAP_BYTES <= ceiling
+
+
+def test_litellm_golden_covers_transcript_rows() -> None:
+    contentless, transcript_rows = [], 0
+    for name in litellm_case_names():
+        body = json.loads((LITELLM_GOLDEN_DIR / name).read_text(encoding="utf-8"))
+        files = LITELLM_BUILDERS[name]()
+        rows, diagnostics = litellm_case_rows(files)
+        assert rows == body["expected_rows"] and diagnostics == body["expected_diagnostics"], name
+        if "content.jsonl" not in files:
+            contentless.append(name)
+            assert diagnostics["content_absent"] == 1, name
+        events, content = json.loads(files["events.json"]), files.get("content.jsonl")
+        mapped = litellm_transcripts.map_transcripts(events, files["host-run.json"].encode(), content)
+        assert isinstance(mapped, litellm_transcripts.Transcripts)
+        transcript_rows += sum(r.get("table") == "telemetry_transcripts" for r in body["expected_rows"])
+        for row in mapped.rows:
+            if "content" in row:
+                assert row["content_sha256"] == hashlib.sha256(row["content"].encode("utf-8")).hexdigest(), name
+            assert row["producer_version"] == "litellm-3", name
+    assert contentless == [
+        "single_call.json",
+        "anthropic_thinking.json",
+        "fail_over_probe.json",
+        "deadline_cancelled.json",
+        "repair_loss_markers.json",
+        "aborted_transport.json",
+        "partial_no_end.json",
+        "local_container_run.json",
+        "tool_round_no_content.json",
+    ]
+    assert transcript_rows > 0
+    repair = json.loads((LITELLM_GOLDEN_DIR / "tool_round_with_repair.json").read_text(encoding="utf-8"))
+    loss = ("content_log_short", "content_seq_gap", "content_unreadable_line", "content_turn_unmapped")
+    assert not any(repair["expected_diagnostics"].get(n) for n in (*loss, "assistant_turn_unmapped", "system_hash_mismatch"))

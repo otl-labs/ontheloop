@@ -1,0 +1,415 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transcript-reader-memory
+intent: >-
+  Every masked read of a stored transcript works on a busy day, and one read that runs out of memory costs only that read. Today
+  every read of a session that began on 17, 21 or 22 December fails, so the runs the verdict personas are judged on cannot be
+  read (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-transcript-reader-memory.yaml
+phase: >-
+  T2.36 (telemetry on DuckLake): rec-6603, a defect in the masked transcript content reader; closes no criterion.
+closes_criteria: []
+cites: [dec:239, dec:272, dec:55, dec:88]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      CONTENT_MEMORY_LIMIT = "500MB" and CONTENT_READER_SETTINGS = ("enable_external_file_cache=false",
+      "disable_parquet_prefetching=true"), with why. SESSION_TRANSCRIPT_SQL reads text last: composed with without="content", a page
+      CTE orders and pages the tree's rows (_TREE_ORDER, today's eleven sort expressions, _BLOCK_INDEX
+      among them, plus row_number as rn), a txt CTE reads content for the
+      page's event_ids and grain keys only, one row per distinct (grain key, content_sha256, content_uri, content_omitted_reason),
+      never one per grain key alone, and the
+      final select LEFT JOINs it on the grain key plus IS NOT DISTINCT FROM on those three, ordered by page.rn. So a page row is
+      never dropped or doubled, and a kept row whose text was withheld never shows a conflicting row's text. Same columns, rows,
+      order and paging. The other three verbs' SQL is unchanged.
+  - file: src/common/ducklake_event_read_sql.py
+    action: Modify
+    purpose: >-
+      dedupe_ctes and compose take an optional without="" naming one column the deduped CTEs leave out. With the default the SQL
+      is byte-identical, so no other verb's read_version moves.
+  - file: src/common/ducklake_event_reads.py
+    action: Modify
+    purpose: >-
+      _telemetry_opener and telemetry_acquirer take memory_limit (default TELEMETRY_MEMORY_LIMIT) and settings (default none), run
+      as SET statements after the three existing ones. New DUCKDB_MODULES and is_out_of_memory(exc), moved from the telemetry
+      reader's handler so both handlers share one rule, and drop_connection_after_out_of_memory(exc), which closes the telemetry
+      slot's connection for that error only.
+  - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    action: Modify
+    purpose: >-
+      The acquirer gets CONTENT_MEMORY_LIMIT and CONTENT_READER_SETTINGS. handler()'s final except block calls
+      ev.drop_connection_after_out_of_memory(exc) before handler_errors.terminal; validate_recs_read_topology refuses a direct
+      rt.reset_warm_connection here, and event_reads is the module it lets hold the connection. The answer stays the typed 500
+      and the read is not retried.
+  - file: src/lambdas/ducklake_telemetry_reader/handler.py
+    action: Modify
+    purpose: >-
+      _is_out_of_memory returns ev.is_out_of_memory(exc) and _is_caller_input_error reads ev.DUCKDB_MODULES; the local copy of the
+      set goes. No behaviour change.
+  - file: docs/contracts/ducklake_telemetry_content_reader.yaml
+    action: Modify
+    purpose: >-
+      Two audit invariants (the reader's memory limit and settings with what they were measured to read; what an out-of-memory
+      read does to the warm connection, Decision 88 cl.1(i)) and one terse amendment_log row at the head.
+  - file: tests/common/test_ducklake_content_read_memory.py
+    action: Create
+    purpose: >-
+      Full tier (module-level importorskip on duckdb, no extension). One made-up UTC day, 60,000 rows and 600 MB of text in one
+      Parquet row group, whose root session holds 25 MB. A connection opened by _telemetry_opener with the content reader's limit
+      and settings serves two session pages, a slice, a search and a single row, each asserted on row count and text length.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_connection.py
+    action: Create
+    purpose: >-
+      Through the handler with a recording connection: an out-of-memory error closes the connection and the next read opens a new
+      one, any other unmapped error keeps it, and the opening SET statements are exactly the five expected. A new file because
+      test_handler.py is at its 500-line limit.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py
+    action: Modify
+    purpose: >-
+      test_a_conflicted_grain_key_serves_the_kept_rows_text, three cases of two rows under one grain key: another text, the same
+      text and hash with another column differing, and a kept row whose text was withheld. Each serves one row, the kept row's
+      text (none when withheld) and the named conflict.
+  - file: tests/common/test_ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known (new).
+      test_session_transcript_orders_by_the_declared_keys_in_order finds the ten keys it names (all but _BLOCK_INDEX, which step 2's golden
+      trees assert) in the page CTE, where the ordering now lives, and also asserts the final order follows the page's row numbers.
+  - file: tests/common/ducklake_event_reads/test_telemetry_acquirer.py
+    action: Modify
+    purpose: >-
+      Coverage home of ducklake_event_reads.py. test_acquirer_opens_with_the_callers_own_limit_and_settings and
+      test_only_duckdbs_out_of_memory_error_drops_the_telemetry_connection (both DuckDB module names, another module, another
+      error).
+  - file: tests/common/test_ducklake_event_read_sql.py
+    action: Modify
+    purpose: >-
+      Coverage home of ducklake_event_read_sql.py. test_a_left_out_column_leaves_every_other_part_of_the_dedupe_alone: the
+      default SQL has no EXCLUDE, and with the column left out only the live rows' select differs.
+bundled_recommendations: [rec-6603, rec-6463, rec-6557]
+followon_recs: [rec-6665, rec-6276]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The reader answers one request at a time and takes no items from a source; the change sets how much memory a read may use, the
+    order in which one read fetches its columns, and whether a cached connection is kept after a failed request.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Session, slice, search and single-row reads of a day holding 600 MB of text finish within the content reader's own limit.
+  - A session read serves the same rows, text, order, paging and conflicts as before.
+  - After an out-of-memory read the next read runs on a newly opened connection; no other unmapped error closes it.
+  - The structured telemetry reader keeps its 300 MB limit, and its SQL and read versions do not change.
+  - In production, sessions that began on 17, 21 and 22 December are served.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The reader opens with its own limit and settings, drops its connection after an out-of-memory error only, and the tree read fetches text last.
+    command: >-
+      bin/venv-python -m pytest tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_the_connection_opens_with_the_content_readers_own_limit
+      tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_out_of_memory_closes_the_warm_connection
+      tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_other_unmapped_errors_keep_the_warm_connection
+      tests/common/test_ducklake_content_read_verbs.py::test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known
+      tests/common/test_ducklake_content_read_verbs.py::test_session_transcript_orders_by_the_declared_keys_in_order
+      tests/common/ducklake_event_reads/test_telemetry_acquirer.py::test_acquirer_opens_with_the_callers_own_limit_and_settings
+      tests/common/ducklake_event_reads/test_telemetry_acquirer.py::test_only_duckdbs_out_of_memory_error_drops_the_telemetry_connection
+      tests/common/test_ducklake_event_read_sql.py::test_a_left_out_column_leaves_every_other_part_of_the_dedupe_alone -q
+    expected: exit 0 with every test passing; red before (test_connection.py and the new nodes are absent)
+    fix_if: the opening statements differ, the connection survives an out-of-memory error or is dropped after another, or the page's order lost a key
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: transcript-reader-memory-and-reset
+  - step: 2
+    phase: pre-deploy
+    action: On real DuckDB all four reads of a 600 MB day fit the reader's limit, and every golden tree reads as before.
+    command: |
+      out=$(bin/venv-python -m pytest tests/common/test_ducklake_content_read_memory.py tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py -q -rs) || { echo "$out"; exit 1; }
+      echo "$out"
+      if echo "$out" | grep -q SKIPPED; then exit 1; fi
+    expected: >-
+      exit 0, none skipped. Red before (the memory file is absent). On the prototype: with the limit set back to 300 MB the session,
+      slice and search nodes run out of memory; with the old tree SQL the session node does at 500 MB; with the join on
+      content_sha256 alone the withheld case shows the other row's text.
+    fix_if: a read runs out of memory, or a golden tree's rows, order, text or paging differ
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Needs duckdb, which the fast tier does not install; the full tier runs both files on every main commit, and step 1 carries
+      the durable regression on the limit, the settings and the text-last shape.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Both telemetry readers' suites and the graduated records on the edited files still pass, each edited source is fully covered
+      from its own coverage home, and every structured verb keeps the read version it has on main.
+    command: |
+      bin/venv-python -m pytest tests/lambdas/ducklake_telemetry_content_reader tests/lambdas/ducklake_telemetry_reader tests/common/ducklake_event_reads tests/common/test_ducklake_content_read_verbs.py tests/common/test_ducklake_event_read_memory.py tests/test_telemetry_content.py -q || exit 1
+      for c in telemetry-content-session-reassembly telemetry-reader-drops-connection-after-oom telemetry-content-reader-every-byte-masked telemetry-content-reader-access-log transcript-slice-unit transcript-search-unit telemetry-acquirer-binding; do
+        bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id "$c" --root . | grep -q '"passed": true' || { echo "$c"; exit 1; }
+      done
+      bin/venv-python - <<'PY' || exit 1
+      import sys
+      from scripts import test_coverage_checker as checker
+      sources = [checker.ROOT / "src" / rel for rel in ("common/ducklake_content_read_verbs.py", "common/ducklake_event_read_sql.py", "common/ducklake_event_reads.py", "lambdas/ducklake_telemetry_content_reader/handler.py", "lambdas/ducklake_telemetry_reader/handler.py")]
+      errors = checker.check_per_file_coverage(sources)
+      print(errors or "coverage_full")
+      sys.exit(bool(errors))
+      PY
+      here=$PWD; base=$(mktemp -d); git fetch -q origin main && git archive "$(git merge-base origin/main HEAD)" src docs/contracts config ontheloop | tar -x -C "$base" || exit 1
+      stamps='import json; from src.common import ducklake_event_reads as ev; print(json.dumps({v: r["read_version"] for v, r in ev.describe_all().items() if r.get("kind") == ev.KIND}, sort_keys=True))'
+      old=$(cd "$base" && "$here/bin/venv-python" -c "$stamps") && new=$(bin/venv-python -c "$stamps") && test -n "$old" && test "$old" = "$new" && echo read_versions_unchanged
+    expected: the suites exit 0, every graduated rerun prints passed true, then coverage_full and read_versions_unchanged, exit 0
+    fix_if: >-
+      an existing node fails: fix the code, never loosen an assertion (the prototype has no weakening candidate; the ordering test
+      only looks in the page CTE). A coverage line: add the case in that file's own home. Differing read versions: the default SQL
+      moved; restore it byte for byte
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      The suites and records already run in the fast and full tiers and step 4's full tier repeats the coverage leg. The read-version
+      comparison is only a pre-merge check against the merge base; step 1's SQL node keeps the default SQL free of the left-out column.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The merge changes the content reader's protective set, so deploy-telemetry-content.yml offers a deploy after the next green
+      full tier on main. Benjamin approves its telemetry-content-deploy Environment (an admin step that needs their words naming
+      it); the deploy job reads back the live digest.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-transcript-reader-memory.yaml) && test -n "$build" || exit 1
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build")
+      ok=
+      for row in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[] | "\(.created_at)|\(.id)|\(.head_sha)"'); do
+        IFS='|' read -r at id sha <<<"$row"; [[ "$at" > "$since" ]] && git merge-base --is-ancestor "$build" "$sha" || continue
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id'); test -n "$job" || continue
+        log=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs")
+        echo "run $id"
+        echo "$log" | grep -q 'OK readback: live CodeSha256 equals the built digest' && echo readback_ok && ok=1 && break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id>" then readback_ok, exit 0. Non-zero while the run waits for approval, or before it exists, is a wait; run it within a day of the approval, since the listing holds the last 100 completed runs.
+    fix_if: >-
+      the run waits for approval: ask Benjamin by name through the coordinator, sharing one approval with any other content reader
+      change that waits. The gate deploys the last green main commit, so also read the sha in the run's approval summary and check
+      that it contains the build. A readback mismatch: stop and find the cause, never redeploy by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The content channel deploys only main commits, after the operator approves the run (Decision 272).
+    after_merge_due_days: 14
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Sessions that began on 17, 21 and 22 December are served live, one read after another: a slice of each, then one page of a
+      session read and one search on 22 December. Only counts are printed, never text.
+    command: |
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
+      from scripts.telemetry_capture.read_route import content_reader
+      reader = content_reader("agent_platform")
+      busy = "01MAFY76RJ2KF6MJNA7AQXF79R"
+      for day, sid in (("17", "01MA2VHEF1QJH3AF1REGC9H430"), ("21", "01MACNF6AWRSA6JD4K3V6N84M4"), ("22", busy)):
+          (env,) = reader.named("transcript_slice_masked", session_id=sid, last_steps=1)
+          assert env["rows"], day
+          print("slice", day, "rows", len(env["rows"]), "steps", env["total_steps"])
+      (env,) = reader.named("session_transcript_masked", session_id=busy, offset=0, max_rows=50)
+      assert env["rows"], "session"
+      print("session rows", len(env["rows"]), "of", env["total_rows"])
+      (env,) = reader.named("transcript_search_masked", session_id=busy, pattern="the", max_hits=0)
+      assert env["rows_scanned"], "search"
+      print("search scanned", env["rows_scanned"], "complete", env["complete"])
+      print("BUSY_DAYS_READ")
+      PY
+    expected: >-
+      three slice lines, a session line, a search line, then BUSY_DAYS_READ, exit 0. Red before: the 21 and 22 December sessions
+      here failed every read since 2026-12-22T22:00Z, and whole-session reads failed for every session tried.
+    fix_if: >-
+      an out-of-memory 500: stop reading, record which verb and day, and RCA (Decision 55); a second read straight after it that
+      works shows the connection reset did its job. An outside_read_window answer: the 90 days have passed, use newer busy days
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed content reader (step 5).
+    after_merge_due_days: 14
+  - step: 7
+    phase: post-deploy
+    action: The structured telemetry reader, redeployed because it bundles two of the edited modules, passed its smoke gate.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-transcript-reader-memory.yaml) && test -n "$build" || exit 1
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build")
+      ok=
+      for row in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[] | "\(.created_at)|\(.id)"'); do
+        IFS='|' read -r at id <<<"$row"; [[ "$at" > "$since" ]] || continue
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure.'
+    fix_if: >-
+      telemetry-smoke is red on this build's change: read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55), never
+      break-glass by default
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+test_obligations:
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: only the tree read leaves text out until its page is known, then reads it for the page's events only
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_content_read_verbs.py::test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known
+    red_green_expectation: red before (the node is absent; the tree SQL carries content through every CTE), green after
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: a session read of a 600 MB day fits the reader's limit
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_content_read_memory.py::test_a_session_tree_read_of_a_busy_day_fits
+    red_green_expectation: red before (the old SQL runs out of memory even at 500 MB), green after
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: a conflicted grain key serves the kept row's text once and is named
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py::test_a_conflicted_grain_key_serves_the_kept_rows_text
+    red_green_expectation: a guard on the new join; red before only because the node is absent, green after; the withheld case is red on a join by content_sha256 alone
+  - source: src/common/ducklake_event_read_sql.py
+    behavior: a column left out changes only the live rows' select, and the default leaves nothing out
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_event_read_sql.py::test_a_left_out_column_leaves_every_other_part_of_the_dedupe_alone
+    red_green_expectation: red before (the node is absent), green after
+  - source: src/common/ducklake_event_reads.py
+    behavior: the opener applies the caller's limit and settings
+    verification_step: 1
+    test_selector: tests/common/ducklake_event_reads/test_telemetry_acquirer.py::test_acquirer_opens_with_the_callers_own_limit_and_settings
+    red_green_expectation: red before (the acquirer takes neither argument), green after
+  - source: src/common/ducklake_event_reads.py
+    behavior: only DuckDB's own out-of-memory error drops the telemetry connection
+    verification_step: 1
+    test_selector: tests/common/ducklake_event_reads/test_telemetry_acquirer.py::test_only_duckdbs_out_of_memory_error_drops_the_telemetry_connection
+    red_green_expectation: red before (the function is absent), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    behavior: the content reader opens with its own limit and settings
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_the_connection_opens_with_the_content_readers_own_limit
+    red_green_expectation: red before (300MB and three statements), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    behavior: an out-of-memory error closes the warm connection and the next read opens a new one
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_out_of_memory_closes_the_warm_connection
+    red_green_expectation: red before (the second read reuses the first connection), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    behavior: any other unmapped error keeps the warm connection
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_other_unmapped_errors_keep_the_warm_connection
+    red_green_expectation: a guard on the reset's width; red before only because the node is absent, green after
+  - source: src/lambdas/ducklake_telemetry_reader/handler.py
+    behavior: the structured reader still drops its connection after an out-of-memory error only
+    verification_step: 3
+    test_selector: tests/lambdas/ducklake_telemetry_reader/test_handler.py::test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one
+    waiver_reason: >-
+      A move of one predicate into the shared module with no behaviour change; the existing node and its graduated record stay green
+      before and after.
+  - source: docs/contracts/ducklake_telemetry_content_reader.yaml
+    behavior: the contract states the reader's memory settings and what an out-of-memory read does to the connection
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_the_connection_opens_with_the_content_readers_own_limit
+    waiver_reason: >-
+      Descriptive invariants and an amendment row; the behaviour they describe is asserted by the connection and handler rows above.
+constraints:
+  - The function's 1,024 MB, its timeout, layers, environment and IAM stay as they are; deploy_config.json is not edited.
+  - The structured telemetry reader's limit, SQL and settings do not change.
+  - The storage layout is not changed here (rec-6665).
+  - Nobody dispatches a deploy by hand; the content reader ships only on the operator's approval (Decision 272).
+  - This repository is public; no transcript text in tests, logs, evidence or comments.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause, reproduced on made-up data and INFERRED for production (a session cannot list the lake's files): the daily merge leaves a UTC day of transcripts in one row group, so any read of the day unpacks large parts of the day's text, past the reader's 300 MB; the tree read also carries text through every step. Live, by the day's text: 52 to 132 MB served, 159 to 396 MB out of memory. Evidence and measurements: rec-6603, rec-6463."
+  - "Measured over local HTTP with today's one-block layout, smallest limit that works with the two settings: slice and search 400 MB and the tree read 420 MB, on a 400 MB and on a 1,200 MB day. Peak process memory at 500 MB on the larger: slice 561 MB, search 684 MB, tree 870 MB, against 1,024 MB. With the settings left at their defaults the tree read of a 400 MB day still fails at 500 MB."
+  - "The two settings matter only for files read over the network, so step 2's local file does not exercise them: step 1 pins them and step 6 proves them live. rec-4810 (DuckDB 2.x) depends on both staying: its thread measured that 2.0.1 needs them for a busy-day read."
+  - "Step 2's cost, measured on the prototype: 3 s, peak 1,579 MB of process memory, nearly all of it writing the 600 MB day (a 1,200 MB day peaks at 2,949 MB, which is why the test day is smaller than the one measured over HTTP). Measure both again at build time; if the full tier objects, lower _ROWS as far as the 300 MB and old-SQL reds still hold."
+  - "Cost, accepted by Benjamin on the card: with the file cache off a repeat read of the same session costs about 1.5 s where it cost about 0.5 s (local, 10 ms per request)."
+  - "Beyond about three times 22 December's text the reader runs out again; rec-6665 (larger-block row groups) stops memory growing with the day and is queued behind this plan. Largest live session seen: 8 MB of text."
+  - "prototype: /mnt/project-files/transcript-reader-oom-rec-6603/reader-prototype.patch, applies to main e987a98b; the two readers' suites and the read tests, 298 in all, pass on it, and step 3's coverage and read-version checks print their success lines. validate --pre there fails one check, release classification, only on the scratch copy's .venv link; the read-topology failure it also found is fixed in the patch and that check re-run green. Scripts beside it."
+  - "Only the two telemetry readers bundle the edited src modules (compute_affected_artifacts); both manifests already list them. The content reader ships through its own channel (step 5), the structured one through the governed DuckLake channel (step 7)."
+  - "Decision 88 cl.1(i): a dead session is the one expected reopen condition. An out-of-memory error is not reopened or retried in the request; the connection is dropped, at one ATTACH per out-of-memory read. PLAN-telemetry-reader-oom-recovery set the same rule on the structured reader. The two comments in src/common/ducklake_runtime.py that rec-6557 names stay: they describe that module's own same-request reopen, and an edit there would redeploy six more functions."
+  - "Data-Model Assessment: no table, column, grain, key, partition or write path changes."
+  - "Kept graduated shards on the edited files: telemetry-content-session-reassembly, telemetry-reader-drops-connection-after-oom (guard_symbol _is_out_of_memory stays), telemetry-content-reader-every-byte-masked, telemetry-content-reader-access-log, transcript-slice-unit, transcript-search-unit, telemetry-acquirer-binding."
+  - "Coverage homes: the full tier measures each edited source only from its own home, at 100%. tests/common/ducklake_event_reads (test_telemetry_acquirer.py), tests/common/test_ducklake_event_read_sql.py and tests/common/test_ducklake_content_read_verbs.py are edited. tests/lambdas/ducklake_telemetry_content_reader/test_handler.py kept (495 of 500 SLOC), tests/lambdas/ducklake_telemetry_reader/test_handler.py kept; both still cover their handlers fully."
+  - "Near cap, measured on the prototype: ducklake_event_read_sql.py 485 to 488 of 500 SLOC; other unbuilt plans scope it too, so the second execution step measures it at build time."
+  - "red_overlap 2026-12-23 09:52Z: clear, no reds."
+  - "Decision-scout r1 and r2, same result: FLAGS_FOUND (one NOTE, no plan edit needed); CITE 55, 239, 272. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5. NOTE Decision 88: covered by the context line above and the contract invariant."
+  - "rec-6276's build (cross-day search) edits the same registry and waits for this plan to be live; it must open with the same limit and settings."
+  - "Operator: Benjamin chose the reader fix alone on 2026-12-23 09:42Z; the card said choosing means the plan is written and merges once it passes review."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:feef995addf9f07bced387196261059f63e4d8dfede8e5bfc1d4608392a958d2"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158502314622
+    findings:
+      - {id: "12c-1:test_obligations[source=src/common/ducklake_event_reads.py]", severity: blocking, origin: mechanical, anchor: "test_obligations[source=src/common/ducklake_event_reads.py]", subject: "both shared modules' coverage homes are in scope with new nodes, and their obligations point there", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: blocking, origin: mechanical, anchor: "verification_plan[4].expected", subject: "step 3 now runs the coverage check on the five edited sources before the full tier; the prototype prints coverage_full", disposition: fixed}
+      - {id: "12n:scope[file=src/common/ducklake_event_read_sql.py]", severity: nit, origin: mechanical, anchor: "scope[file=src/common/ducklake_event_read_sql.py]", subject: "the second execution step measures the file and stops for a facade split past 500 SLOC", disposition: fixed}
+      - {id: "5d:scope[file=src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[file=src/common/ducklake_content_read_verbs.py]", subject: "the join is a LEFT JOIN, null-safe on hash, URI and omission reason, with three conflict cases; the withheld one was a real defect in the prototype", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "step 3 compares every structured verb's read version with the merge base", disposition: fixed}
+      - {id: "12k:followon_recs", severity: nit, origin: mechanical, anchor: "followon_recs", subject: "rec-6665 and rec-6276 listed", disposition: fixed}
+      - {id: "10:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "measured: 2,949 MB peak, so the test day is halved to 600 MB (1,579 MB, 3 s) with the same reds", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:73ad555583826e2ca8e566d5f12b07a8f2c4a04f8ddec0f8699765d39852803d"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158535611488
+    findings:
+      - {id: "5d:verification_plan[0]", severity: blocking, origin: mechanical, anchor: "verification_plan[0]", subject: "step 1 names test nodes only; the rule (v) lint prints no finding on the plan", disposition: fixed}
+      - {id: "5d:scope[file=src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[file=src/common/ducklake_content_read_verbs.py]", subject: "eleven sort expressions, the block index named; the prototype already carries all eleven", disposition: fixed}
+      - {id: "5d:verification_plan[6].command", severity: nit, origin: judgement, anchor: "verification_plan[6].command", subject: "run against the deployed PLAN-telemetry-reader-oom-recovery build: the runner prints the job env line, and the step found the sha and exited 0", disposition: fixed}
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "reads the last 100 completed runs newer than the build; run against the deployed PLAN-transcript-search-verb build it found its deploy and exited 0", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158547474293
+    findings:
+      - {id: "5d:scope[file=src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[file=src/common/ducklake_content_read_verbs.py]", subject: "the text CTE's grain is spelled out as one row per distinct key, hash, URI and omission reason", disposition: applied-wording}
+      - {id: "12k:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "rec-6557's closure record says no live out-of-memory read is forced, since no stored day runs out after the fix; step 1's reset node and step 6's fix_if carry it", disposition: build-note}
+      - {id: "5d:verification_plan[step=2].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected", subject: "re-measure step 2's reds at build time; after the ordering test's rewrite run validate_weakening_candidates and dispose any candidate in weakening_dispositions", disposition: build-note}
+      - {id: "12o:verification_plan[step=3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=3].graduation_waiver_reason", subject: "the waiver reason names the coverage and read-version legs", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The six test files -- add the nodes; see steps 1 and 2 fail.
+  - src/common/ducklake_event_read_sql.py and src/common/ducklake_event_reads.py -- the without parameter, the opener's limit and settings, is_out_of_memory. Then measure ducklake_event_read_sql.py; past 500 SLOC, stop and send a plan-defect report for a facade split (Decision 128), never raise the budget.
+  - src/common/ducklake_content_read_verbs.py -- the limit, the settings and the text-last tree SQL, its _TREE_ORDER carrying all eleven sort expressions of today's ORDER BY.
+  - Both handlers -- pass the limit and settings, reset after an out-of-memory error, share the predicate.
+  - docs/contracts/ducklake_telemetry_content_reader.yaml -- the two invariants and the amendment row.
+  - Verification Graduation walk -- write ontheloop/verification_registry/entries/transcript-reader-memory-and-reset.yaml.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 5 to 7 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit; the next operator-approved content deploy and the next governed DuckLake deploy restore both readers.
+  No data or schema change.

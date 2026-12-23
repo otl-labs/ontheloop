@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -119,9 +120,20 @@ def test_revise_prints_one_redacted_reason_line_and_mirrors_it(run_review) -> No
     assert "[ARN]" in lines[0] and "[ACCOUNT_ID]" in lines[0]
     summary = run_review.summary()
     assert "## Subagent review REVISE" in summary
-    reason_line = next(line for line in summary.splitlines() if "REVISE reason:" in line)
-    assert reason_line.startswith("`[SUBAGENT-REVIEW]") and reason_line.endswith("`")
-    assert "`" not in reason_line[1:-1]
+    assert "> too broad\n> ::error::boom `x`\n> role [ARN] acct [ACCOUNT_ID]" in summary
+
+
+def test_revise_summary_falls_back_to_one_line_when_the_block_fails(run_review) -> None:
+    shim = run_review.workdir.parent / "bin" / "python3"
+    shim.write_text(
+        f'#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = "--reason-block" ] && exit 1; done\nexec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    result = run_review(_envelope("REVISE too broad\nsecond `x`"))
+    assert result.returncode == 1
+    assert run_review.outcome() == "outcome=revise"
+    assert "`[SUBAGENT-REVIEW] REVISE reason: too broad second 'x' `" in run_review.summary()
 
 
 def test_starved_then_revise_prints_the_retry_transcript_reason(run_review) -> None:

@@ -8,7 +8,8 @@ Three subcommands mirroring the workflow's three jobs (census -> probe -> escala
 via a JSON artifact under --artifact-dir (default: a temp dir) -- the local stand-in for the
 workflow's inter-job actions/upload-artifact + actions/download-artifact handoff (Context: "the
 --dry-run contract is that no WAREHOUSE write occurs; local temp files are the stand-in for the
-artifact handoff"). Any reader or portal failure exits loudly and non-zero -- there is no silent
+artifact handoff"). census.json holds only what probe needs, the probe payload; escalate reads and
+classifies the open recs itself. Any reader or portal failure exits loudly and non-zero -- there is no silent
 degrade-to-empty-result path.
 """
 
@@ -61,12 +62,12 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def cmd_census(args: argparse.Namespace) -> int:
-    result = census_mod.run_census(repo_root=census_mod.ROOT)
+    result = census_mod.run_census(repo_root=census_mod.ROOT, recent_commits=[])
     print("[backlog_health census] " + ", ".join(f"{bucket}={count}" for bucket, count in result["counts"].items()))
     # --dry-run still writes the local artifact handoff so a three-stage chain (VP step 11) can
     # run census/probe/escalate as separate processes -- the no-warehouse-write contract is about
     # the read side never mutating ops_recommendations, not about this local temp-file handoff.
-    _write_json(args.artifact_dir / _CENSUS_ARTIFACT, result)
+    _write_json(args.artifact_dir / _CENSUS_ARTIFACT, {"probe_payload": result["probe_payload"]})
     return 0
 
 
@@ -89,16 +90,21 @@ def cmd_probe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_episodes(args: argparse.Namespace, *, dry_run: bool) -> dict[str, dict[str, Any]]:
+    """Classify escalate's own read of the open recs, joined to the probe verdicts, and run the four episodes."""
+    handoff = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
+    probe_artifact = _read_json(args.artifact_dir / _PROBE_ARTIFACT)
+    census_result = census_mod.run_census(repo_root=census_mod.ROOT)
+    probe_verdicts = escalate_mod.rejoin_probe_verdicts(handoff, probe_artifact, census_result)
+    classification = classify_mod.classify_all(census_result, probe_verdicts)
+    return escalate_mod.run_all_episodes(census_result, classification, census_result["open_rows"], dry_run=dry_run)
+
+
 def _assert_clear(args: argparse.Namespace) -> int:
     """`escalate --assert-clear SOURCE`: 0 when SOURCE's finding count is zero (the class rollup's close condition), 1
     otherwise, 2 (UNMEASURABLE) when any read fails. Dry run only: nothing is written."""
     try:
-        census_result = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
-        probe_artifact = _read_json(args.artifact_dir / _PROBE_ARTIFACT)
-        probe_verdicts = escalate_mod.rejoin_probe_verdicts(census_result, probe_artifact)
-        classification = classify_mod.classify_all(census_result, probe_verdicts)
-        results = escalate_mod.run_all_episodes(census_result, classification, census_mod.read_open_recs(), dry_run=True)
-        count = results[args.assert_clear]["count"]
+        count = _run_episodes(args, dry_run=True)[args.assert_clear]["count"]
     except Exception as exc:  # noqa: BLE001
         print(f"[backlog_health] UNMEASURABLE: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
@@ -109,15 +115,7 @@ def _assert_clear(args: argparse.Namespace) -> int:
 def cmd_escalate(args: argparse.Namespace) -> int:
     if args.assert_clear:
         return _assert_clear(args)
-    census_result = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
-    probe_artifact = _read_json(args.artifact_dir / _PROBE_ARTIFACT)
-    probe_verdicts = escalate_mod.rejoin_probe_verdicts(census_result, probe_artifact)
-    classification = classify_mod.classify_all(census_result, probe_verdicts)
-
-    fresh_open_rows = census_mod.read_open_recs()
-
-    results = escalate_mod.run_all_episodes(census_result, classification, fresh_open_rows, dry_run=args.dry_run)
-    for source, outcome in results.items():
+    for source, outcome in _run_episodes(args, dry_run=args.dry_run).items():
         print(f"{source}: {outcome['count']} findings (action={outcome['action']}, rec_id={outcome.get('rec_id')})")
     return 0
 

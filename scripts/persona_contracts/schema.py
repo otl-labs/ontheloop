@@ -97,7 +97,7 @@ class GuidanceSlot(_Strict):
 
 class PersonaRow(_Strict):
     persona: str
-    kind: Literal["verdict", "compute_plane", "fixture"]
+    kind: Literal["verdict", "compute_plane", "fixture", "apply_verdict"]
     contract: str
     rendered_prompt: str
     implementation: dict[str, Any]
@@ -118,6 +118,7 @@ class PersonaIndex(_Strict):
     implementation_binding: dict[str, Any]
     personas_row: dict[str, Any]
     fixture_kind: FixtureKind
+    apply_verdict_personas: list[str] = []
     guidance_slot: GuidanceSlot
     personas: list[PersonaRow]
 
@@ -136,7 +137,7 @@ class SkillTether(_Strict):
 class PersonaContract(_Strict):
     persona: str
     contract_version: int
-    kind: Literal["verdict", "compute_plane", "fixture"]
+    kind: Literal["verdict", "compute_plane", "fixture", "apply_verdict"]
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
     capabilities: list[str]

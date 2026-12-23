@@ -34,6 +34,17 @@ Second leg (rec-5020): the github-actions entry must carry cooldown.default-days
 bumps wait out a compromised-release window. It lives here because this is the one Dependabot-config gate; it
 runs only when `updates` is a list and cannot pass vacuously (a missing github-actions entry fails).
 
+Third leg (rec-6013): every group of every github-actions entry excludes the action that
+config/persona_verdict_egress.yaml filter.action names. That action is pinned exactly, so a bump inside a group turns
+the whole grouped PR red; on its own it stays red as the new-release signal. No ignore rule of a github-actions entry
+may cover it, by name or wildcard (matched case-insensitively), so the exclusion cannot quietly become an ignore.
+The action name is read from the config, never restated here. Known unguarded path: an allow list on a github-actions
+entry is not read, and one that drops the action would silence its standalone PR. examined() counts pip groups by
+design, so this leg does not change the count.
+
+Fourth leg (rec-6570): exactly one terraform entry watches /terraform/github, weekly and with no other key, so no ignore,
+allow, cooldown, zero pull-request limit or bad schedule can silence the pull request that says the GitHub provider moved.
+
 Filesystem-only: no subprocess, no network, matching every sibling ci_guards module.
 
 Decision 170 (MANDATORY declaration obligation): calls registry.examined() on every reachable exit
@@ -45,11 +56,13 @@ undeclared new check outright).
 from __future__ import annotations
 
 import re
+from fnmatch import fnmatchcase
 from typing import Any
 
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 _PREFIX = "dependabot-config"
 
@@ -131,6 +144,78 @@ def _assert_actions_cooldown(failed: list[str], config: Any) -> None:
         )
 
 
+def _egress_filter_action(failed: list[str]) -> str | None:
+    rel = role_rel("persona_verdict_egress")
+    label = f"{rel} names filter.action"
+    try:
+        egress = yaml.safe_load((_common.ROOT / rel).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        _report(failed, label, False, f"unreadable: {exc}")
+        return None
+    filter_block = egress.get("filter") if isinstance(egress, dict) else None
+    action = filter_block.get("action") if isinstance(filter_block, dict) else None
+    if not isinstance(action, str) or not action:
+        _report(failed, label, False, f"got {action!r}")
+        return None
+    return action
+
+
+def _covers(rule: Any, action: str) -> bool:
+    name = rule.get("dependency-name") if isinstance(rule, dict) else None
+    # A rule without a string dependency-name can cover every action, so it counts as covering this one.
+    return not isinstance(name, str) or fnmatchcase(action.lower(), name.lower())
+
+
+def _assert_actions_group_excludes(failed: list[str], group_name: str, group: Any, action: str) -> None:
+    exclude_patterns = group.get("exclude-patterns") if isinstance(group, dict) else None
+    _report(
+        failed,
+        f"github-actions group '{group_name}' excludes {action}",
+        isinstance(exclude_patterns, list) and action in exclude_patterns,
+        "exclude-patterns must list the action by its exact name, not a wildcard",
+    )
+
+
+def _assert_actions_exclusion(failed: list[str], config: Any) -> None:
+    """rec-6013: the exactly pinned egress filter action is never grouped and never ignored."""
+    action = _egress_filter_action(failed)
+    updates = config.get("updates") if isinstance(config, dict) else None
+    if action is None or not isinstance(updates, list):
+        return
+    for entry in updates:
+        if not isinstance(entry, dict) or entry.get("package-ecosystem") != _ACTIONS_ECOSYSTEM:
+            continue
+        groups = entry.get("groups", {})
+        if isinstance(groups, dict):
+            for group_name, group in groups.items():
+                _assert_actions_group_excludes(failed, str(group_name), group, action)
+        else:
+            _report(failed, "github-actions groups is a mapping", False, f"got {groups!r}")
+        ignore = entry.get("ignore", [])
+        covering = [rule for rule in ignore if _covers(rule, action)] if isinstance(ignore, list) else ignore
+        if not isinstance(ignore, list) or covering:
+            _report(failed, f"no github-actions ignore rule covers {action}", False, f"got {covering!r}")
+
+
+_PROVIDER_ENTRY = {"package-ecosystem": "terraform", "directory": "/terraform/github", "schedule": {"interval": "weekly"}}
+
+
+def _assert_github_provider_entry(failed: list[str], config: Any) -> None:
+    """rec-6570: the terraform/github provider keeps its unfiltered weekly Dependabot entry."""
+    updates = config.get("updates") if isinstance(config, dict) else None
+    entries = [
+        u
+        for u in (updates if isinstance(updates, list) else [])
+        if isinstance(u, dict) and all(u.get(key) == _PROVIDER_ENTRY[key] for key in ("package-ecosystem", "directory"))
+    ]
+    _report(
+        failed,
+        "one terraform entry watches /terraform/github, weekly and with no other key",
+        entries == [_PROVIDER_ENTRY],
+        f"got {entries!r}",
+    )
+
+
 @registry.register("validate_dependabot_config", owner="platform")
 def validate_dependabot_config(failed: list[str]) -> None:
     """Every denylisted dependency stays excluded from every pip group. See module docstring."""
@@ -169,4 +254,6 @@ def validate_dependabot_config(failed: list[str]) -> None:
             _assert_group_excludes_denylist(failed, str(group_name), group, denied)
 
     _assert_actions_cooldown(failed, config)
+    _assert_actions_exclusion(failed, config)
+    _assert_github_provider_entry(failed, config)
     registry.examined(examined_count, unit="dependabot_pip_groups")
