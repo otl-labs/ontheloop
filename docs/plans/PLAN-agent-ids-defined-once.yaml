@@ -33,15 +33,15 @@ scope:
       New public registry_ids(entries) beside load_source_registry: the live ids as a set, and the legacy ids as a mapping
       to their joins_to id or null. Both checks below read live and legacy ids through it. get_rec_write_guidance's source
       entry gains legacy_values, that mapping, and its docstring says a new rec never uses one, so an agent composing a rec
-      sees which registered values are old spellings (Decision 66). registered_values keeps every id and validate_source
-      still accepts them all, because stored rows and imports carry legacy ids.
+      sees which registered values are old spellings (Decision 66). registered_values and validate_source
+      are unchanged: the migration import still files legacy values, so refusing one on a routine insert is rec-6729's.
     new_imports: []
   - file: tests/ops_data_portal/test_rec_write_guidance.py
     action: Modify
     purpose: >-
       New class TestLegacySources: registry_ids splits a fixture registry into live ids and the joins_to mapping, null for a
       legacy row without one; the guidance's legacy_values holds the fixture's legacy rows and registered_values still
-      lists every id; validate_source accepts a legacy id. No existing assertion changes.
+      lists every id. No node pins validate_source accepting a legacy id, which rec-6729 changes. No existing assertion changes.
   - file: scripts/checks/ops_governance/check_source_registry.py
     action: Modify
     purpose: >-
@@ -61,7 +61,8 @@ scope:
       New member-key leg beside the capability_class leg: each key of project.capability_class.members (defaults local and
       cloud) is a persona id from executor-personas.yaml, a live canonical_id, or in the new constant UNRESOLVED_MEMBERS
       (audit_executor, consult, recon). An UNRESOLVED_MEMBERS name that is no longer a member key, or that now resolves, is
-      a finding telling the author to delete it, so the list only shrinks. The registry is read at the project root above
+      a finding telling the author to delete it. The constant's comment says that adding a name weakens the check (Decision
+      235 cl.1), that no base-ref comparison catches it, and that rec-6714 empties the list. The registry is read at the project root above
       contracts_dir (as _project_file_findings finds that root) through role_rel("source_registry"); absent or unreadable is
       a finding. A members row that is not a mapping stays the existing leg's finding and this leg adds none. The leg is
       here because this check is already a declared reader of that row, whose file is a persona image input this plan does
@@ -90,7 +91,7 @@ scope:
       agents, Decision 302; a rebuilt one needs a config/agents.yaml row, whose agent is already checked) and end the
       criterion "(rec-6111; rec-6714 closes this)" in place of "(rec-6111)".
 bundled_recommendations: [rec-6111]
-followon_recs: [rec-6714]
+followon_recs: [rec-6714, rec-6729]
 infrastructure_dependencies: []
 acceptance_criteria:
   - >-
@@ -99,8 +100,7 @@ acceptance_criteria:
     tests/checks/contracts/test_validate_inference_provider_registry.py::TestMemberKeysResolve passes (rec-6111's
     acceptance) and fails on main.
   - >-
-    get_rec_write_guidance() labels the legacy ids and their live ids in source.legacy_values, and validate_source accepts
-    every id it accepted before.
+    get_rec_write_guidance() labels the legacy ids and their live ids in source.legacy_values.
   - Both checks pass on this repository's own files with the three legacy rows marked.
   - config/ops_verbs/field_semantics.yaml is unchanged and its drift check passes, so no Lambda redeploys for this change.
   - No file in config/persona_image.yaml build.copy changes, so no image re-pin is needed.
@@ -117,7 +117,7 @@ verification_plan:
     graduation_check_id: agent-ids-registry-references-resolve
   - step: 2
     phase: pre-deploy
-    action: Capability-class member keys resolve, and the unresolved list can only shrink.
+    action: Capability-class member keys resolve, and a stale unresolved name fails.
     command: bin/venv-python -m pytest "tests/checks/contracts/test_validate_inference_provider_registry.py::TestMemberKeysResolve" -q
     expected: exit 0; red before, because the class does not exist and main's check accepts any member key
     fix_if: an unknown or legacy member key yields no finding, or a stale unresolved name is accepted
@@ -127,10 +127,10 @@ verification_plan:
     graduation_check_id: agent-ids-capability-members-resolve
   - step: 3
     phase: pre-deploy
-    action: The write guidance labels legacy ids, and validate_source still accepts them.
+    action: The write guidance labels legacy ids and still lists every registered id.
     command: bin/venv-python -m pytest "tests/ops_data_portal/test_rec_write_guidance.py::TestLegacySources" -q
     expected: exit 0; red before, because the class and registry_ids do not exist
-    fix_if: legacy_values is absent, drops a legacy row, or a legacy id is refused at write time
+    fix_if: legacy_values is absent, drops a legacy row, or registered_values loses an id
     hermetic: true
     expected_literals: [" passed"]
     graduation: graduate
@@ -181,12 +181,12 @@ test_obligations:
     test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestAgentIdReferences
     red_green_expectation: red before (class absent; main's check accepts the fixtures), green after
   - source: scripts/checks/contracts/validate_inference_provider_registry.py
-    behavior: A member key that is no persona id, no live canonical id and not on the shrinking list fails.
+    behavior: A member key that is no persona id, no live canonical id and not on the unresolved list fails.
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_inference_provider_registry.py::TestMemberKeysResolve
     red_green_expectation: red before (class absent; main accepts any key), green after
   - source: scripts/ops_portal/rec_write_guidance.py
-    behavior: Legacy ids are split out and labelled with their live id, and stay writable for stored rows.
+    behavior: Legacy ids are split out and labelled with their live id, and registered_values keeps every id.
     verification_step: 3
     test_selector: tests/ops_data_portal/test_rec_write_guidance.py::TestLegacySources
     red_green_expectation: red before (class and registry_ids absent), green after
@@ -201,14 +201,16 @@ test_obligations:
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     waiver_reason: prose-only re-grounding of one open criterion; validate_platform_roadmap in the fast tier guards the item's shape
 constraints:
-  - Stored rec source and telemetry agent_type values are never rewritten, and validate_source still accepts a legacy id.
+  - Stored rec source and telemetry agent_type values are never rewritten, and this plan does not change validate_source.
   - Persona ids stay a second key with one home, executor-personas.yaml, joined by registry_key; nothing is re-keyed.
   - Add no CI job, no new registered check and no new module; both checks already run ungated in the fast tier.
   - Do not touch verdict persona prompts, images or lane definitions, or rec-6097's and rec-6098's files.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Decision-scout verdict round 1: FLAGS_FOUND, folded. CITE: Decision 301, Decision 66, Decision 302. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.4 3/5. Flags: Decision 292 WARN and Decision 104 NOTE (a shipped check importing a repository-only one) fixed by homing registry_ids in rec_write_guidance.py; Decision 66 NOTE fixed by legacy_values."
-  - "Two blind consults (2026-12-15, 2026-12-23) agreed on the registry home, persona ids as a second key, legacy and joins_to, and legs in existing checks. They split on consult, audit_executor and recon: registering them changes accepted_values in seven Lambda bundles, one behind an operator deploy approval, for ids nothing stores or reads. Taken: the shrinking list, resolved in rec-6714 with rec-6306, which moves those rows and re-pins the image anyway."
+  - "Decision-scout verdict round 2: FLAGS_FOUND, folded. CITE: Decision 301, Decision 66, Decision 302. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.4 3/5."
+  - "Deferral under Decision 210 cl.1: a legacy source is decidable at the write boundary and is not refused there yet. Owning rec: rec-6729 (refuse it on a routine insert, keep the migration import). Decision 187 NOTE: UNRESOLVED_MEMBERS has no base-ref growth check; adding a name is a reviewed Decision 235 cl.1 weakening until rec-6714 empties it."
+  - "Two blind consults (2026-12-15, 2026-12-23) agreed on the registry home, persona ids as a second key, legacy and joins_to, and legs in existing checks. They split on consult, audit_executor and recon: registering them changes accepted_values in seven Lambda bundles, one behind an operator deploy approval, for ids nothing stores or reads. Taken: the unresolved list, resolved in rec-6714 with rec-6306, which moves those rows and re-pins the image anyway."
   - "Persona-id code constants (merge_checks.PERSONA_CLASSES and others) are not agent-registry references and sit in another workspace's files: offered as rec-6715."
   - "Already checked on main, not repeated here: registry_key is registered and unique (validate_persona_contracts); config/agents.yaml agent is a canonical_id and capture ci_workflows equals it (validate_capture_coverage, rec-6120)."
   - "rec-6311 later moves the instance rows, legacy ones included, under ontheloop/; both legs read the registry by role, so they follow it."
@@ -222,6 +224,10 @@ gate_rounds:
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: "v1:ebd721ca6e7048dbece61a93472d693e66b98f2ed98a1321547c5ec2c30f5dee"
+  - gate: decision-scout
+    round: 2
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:1725ea2dfa4ed5ef771e5c14979d17a790f52429bd39d13c67dd56ced00ad1d1"
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
