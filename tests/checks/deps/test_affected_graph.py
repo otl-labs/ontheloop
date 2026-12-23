@@ -252,3 +252,10 @@ class TestRegisteredCheckSelectsRegistryTests:
         (tmp_path / "scripts/checks/registry.py").unlink()
         with patch("scripts.test_coverage_checker.ROOT", tmp_path):
             assert ag._mirror_map_channel(["scripts/checks/dom/validate_a.py"], tmp_path) == set()
+
+
+def test_unreadable_manifest_drops_only_the_registry_edge(tmp_path: Path) -> None:
+    _write(tmp_path, "scripts/checks/registry.py", "x = 1\n")
+    _write(tmp_path, "scripts/checks/dom/validate_a.py", "x = 1\n")
+    (tmp_path / "scripts/checks/dom/_manifest.py").write_bytes(b"\xff")
+    assert ag._registry_dispatching(tmp_path / "scripts/checks/dom/validate_a.py", tmp_path) is None
