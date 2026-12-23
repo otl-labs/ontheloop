@@ -33,7 +33,8 @@ scope:
       table's file name onto its home; _pull_single_table_with_rows and upsert_cache_row use it, and _write_rows_to_local
       takes the resolved path instead of a relative name. After a successful pull is written, _delete_superseded_copy(table)
       unlinks that table's old logs/ copy (never for a legacy-home table; an OSError is logged, not raised). A failed pull
-      deletes nothing. Module docstring and the _TABLE_TO_LOCAL comment follow.
+      deletes nothing. The module docstring, the _TABLE_TO_LOCAL comment and upsert_cache_row's docstring (it names
+      DECISIONS_JSONL) follow.
     new_imports: []
   - file: scripts/ops_portal/_common.py
     action: Modify
@@ -62,11 +63,19 @@ scope:
   - file: scripts/checks/ops_governance/validate_decisions_local_writes.py
     action: Modify
     purpose: >-
-      Adds patterns for a write through the new accessors, decisions_jsonl() and cache_path("ops_decisions"), by .open with a
-      or w and by .write_text. The three existing patterns and the whitelist are unchanged (Decision 235, add only).
+      Adds patterns for a write through either accessor, decisions_jsonl() or cache_path("ops_decisions"). Flagged: .open with
+      any writing mode (positional or mode=), .write_text, .write_bytes, builtin open(accessor, mode), a call of
+      _append_to_local_jsonl, _write_rows_to_local or upsert_cache_row given the accessor, and each of these through a name
+      assigned from it (p = decisions_jsonl(); p.open("w")). Not flagged: a read (.read_text, .open with no or a read mode) and
+      handing the path to the portal's own _refresh_cache_after_write, which decisions.py does. Declared blind spots, each
+      pinned by a node: the accessor imported under another name, and cache_path(<variable>). The three existing patterns stay
+      first and unchanged, as does the whitelist (Decision 235, add only).
   - file: scripts/checks/ci_guards/validate_ops_portal_patch_targets.py
     action: Modify
-    purpose: Adds decisions_jsonl to the file_decision and update_decision symbol sets; DECISIONS_JSONL stays in both (add only).
+    purpose: >-
+      Adds decisions_jsonl to the file_decision and update_decision symbol sets; DECISIONS_JSONL stays in both (add only). The
+      check reads only patch("scripts.ops_data_portal.<symbol>") literals, as today; patch.object and monkeypatch.setattr on the
+      facade stay unseen, a blind spot this plan declares and pins with a node, not one it adds.
   - file: docs/contracts/candidate-decision-ratification.yaml
     action: Modify
     purpose: >-
@@ -107,7 +116,9 @@ scope:
     purpose: test_decisions_jsonl_constant asserts decisions_jsonl() ends in ontheloop/.local/logs/.decisions-index.jsonl under a fixture project.
   - file: tests/test_ops_data_portal_decisions.py
     action: Modify
-    purpose: The DECISIONS_JSONL patches become decisions_jsonl patches with return_value; no assertion changes.
+    purpose: >-
+      The DECISIONS_JSONL patches become decisions_jsonl patches with return_value, and the module docstring names the new
+      symbol; no assertion changes.
   - file: tests/ops_data_portal/test_decisions.py
     action: Modify
     purpose: Same patch change.
@@ -128,11 +139,14 @@ scope:
   - file: tests/checks/ops_governance/test_validate_decisions_local_writes.py
     action: Modify
     purpose: >-
-      New parametrised node test_catches_a_write_through_the_path_accessor (decisions_jsonl and cache_path forms, open a, open w
-      and write_text). Every existing node stays.
+      New parametrised nodes test_catches_a_write_through_the_path_accessor (every flagged form in the check's row, for both
+      accessors), test_a_read_through_the_path_accessor_passes (the unflagged forms) and
+      test_declared_blind_spots_stay_unflagged. Every existing node stays.
   - file: tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py
     action: Modify
-    purpose: New node test_facade_patch_of_the_decisions_cache_path_is_flagged (old and new symbol, both callers).
+    purpose: >-
+      New nodes test_facade_patch_of_the_decisions_cache_path_is_flagged (old and new symbol, both callers) and
+      test_patch_object_on_the_facade_is_a_declared_blind_spot. Every existing node stays.
 bundled_recommendations: [rec-5956]
 followon_recs: []
 infrastructure_dependencies:
@@ -142,11 +156,13 @@ acceptance_criteria:
   - A successful sync writes the new copy and removes the old one; a failed pull removes nothing.
   - The priority-queue cache and the retired recs-cache deletion keep the project root's logs/.
   - An unresolvable project stops a decision or execution-plan write before the warehouse commit.
-  - Both guards flag the new accessor and still flag everything they flag today.
+  - The write guard flags a write through either accessor, the patch-target guard flags a facade patch of decisions_jsonl on a moved caller, and both still flag everything they flag today.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The acceptance node, the new nodes and the re-pointed existing nodes pass, each named by node or class.
+    action: >-
+      The acceptance node, the new nodes, both guards' classes and the kept recs-cache and facade-trap classes pass. The
+      re-pointed nodes in the other scoped test files run in step 4 and in PR CI.
     command: >-
       bin/venv-python -m pytest
       tests/ops_portal/test_cache_paths_under_runtime_root.py::test_decisions_cache_resolves_under_runtime_root
@@ -180,9 +196,12 @@ verification_plan:
     graduation_waiver_reason: importing or patching the deleted name already fails loudly in the test suite, so a standing text scan would guard nothing more
   - step: 3
     phase: pre-deploy
-    action: A real sync against the live reader (read-only) moves this checkout's own caches and leaves the tree clean.
+    action: >-
+      A real sync against the live reader moves this checkout's own caches and leaves the tree clean. It runs as the session's
+      own proxy-signed agent_platform user over the ops-verbs API route, calls read verbs only, writes nothing outside this
+      checkout, and stops at 10 minutes (the reader client allows 180 s for each call).
     command: >-
-      bin/venv-python -m scripts.sync.ops sync && test -s ontheloop/.local/logs/.decisions-index.jsonl && test -e
+      timeout 600 bin/venv-python -m scripts.sync.ops sync && test -s ontheloop/.local/logs/.decisions-index.jsonl && test -e
       ontheloop/.local/logs/.execution-plans-index.jsonl && test ! -e logs/.decisions-index.jsonl && test ! -e
       logs/.execution-plans-index.jsonl && test -e logs/priority-queue/.priority-queue.jsonl && test -z "$(git status
       --porcelain -- ontheloop logs)" && echo LIVE-SYNC-OK
@@ -261,13 +280,13 @@ context:
   - "Decision scout r2 NO_FLAGS; r1's two WARNs folded. CITE 84, 124, 215, 235, 295, 301. Decisions triaged: 262 of 262. Roadmap
     items intersected: 14; CONFLICT: 0; RELATED: 14. Serves: NS.7 3/5."
   - "Decision 124 names DECISIONS_JSONL among the facade's six imported-name traps: the count stays six, decisions_jsonl
-    replacing it one for one, and the Decision body is not edited (Decision 177)."
+    replacing it one for one. Its body stays (Decision 177); a dated note on it is gated text (Decision 279), carried by rec-6731."
   - "coverage.xml stays: it is the project's own coverage tool's output (no writer here), not On The Loop state."
   - "Decision 295 cl.2 deferral, rec-6730: the pending evidence folder stays; scripts/ci_rca writes it; moving the portal's reader alone makes _load_and_verify_bundle return None and drops the SHA check. rec-6730 moves all three sites."
   - "Decision 295 cl.2 deferral, rec-5958: the priority queue stays; _logs_dir also carried it, and scripts/preflight/_common.py PRIORITY_QUEUE_FILE reads the old place. rec-5958 moves writer and reader."
   - "Reject logs start fresh at the new place; old ones are left as diagnostic history. Root .gitignore rows stay for old clones; ontheloop/.gitignore already ignores /.local."
   - "Intended side effect: postflight's age prune globs logs/*.jsonl, so it no longer touches these caches."
-  - "Prototype on 5dffd2da: step 3's command prints LIVE-SYNC-OK against the live reader; validate_project_configuration, validate_file_location_roots, both write guards and validate_sloc_limits pass with the first runtime row; only old-path and old-constant tests fail."
+  - "Prototype on 5dffd2da (patch beside the consult answer): step 3's command prints LIVE-SYNC-OK against the live reader; validate_project_configuration, validate_file_location_roots, both write guards and validate_sloc_limits pass with the first runtime row; only old-path and old-constant tests fail."
   - "Overlap: rec-5958's text also names the two constants and the guards; this plan owns them and its planner narrows rec-5958 after merge. rec-6328's unbuilt plan edits _SSO_PROFILE lines in _common.py and sync/ops.py, no shared line. rec-6381 and rec-6403 share no line. Whoever builds second updates from main."
   - "The graduated record ops-portal-sync-onto-resolver runs test_portal_reads_through_resolver.py whole, so the renamed node keeps it valid."
   - "Kept graduated records, none edited (every node they name stays): ops-portal-patch-target-wrapper-appends-on-stale-patch,
@@ -285,6 +304,18 @@ gate_rounds:
   round: 2
   verdict: NO_FLAGS
   scout_input_fingerprint: v1:3c39085fb58970ecc6a8430bb3cad8fdd79135fb619099e43d70d2d6341c6812
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158664991238
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: '5c:scope[7]', severity: blocking, origin: judgement, anchor: 'scope[7].purpose', subject: 'Write guard decides builtin open, aliased and helper writes; blind spots declared and pinned for both guards; step 3 names its identity and limits', disposition: fixed}
+  - {id: '5d:verification_plan[2]', severity: nit, origin: judgement, anchor: 'verification_plan[step=2]', subject: 'Both residual docstring mentions join their scope rows', disposition: fixed}
+  - {id: '6:scope[6]', severity: nit, origin: judgement, anchor: 'scope[6].purpose', subject: 'Decision 124 dated note is gated text, carried by rec-6731', disposition: fixed}
+  - {id: '11:acceptance_criteria[4]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[4]', subject: 'Criterion states what each guard flags', disposition: fixed}
+  - {id: '12c:verification_plan[1]', severity: nit, origin: judgement, anchor: 'verification_plan[step=1]', subject: 'Action names what the selector runs and where the rest run', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
