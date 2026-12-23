@@ -1,0 +1,259 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: environment-reads-declared
+intent: >-
+  A new environment variable read by this repository's Python fails the build until it has a home: a settings row in
+  docs/contracts/project-configuration.yaml, or a row in a new contract that says why it is no setting or which item will
+  give it one (rec-6725). So the settings registry can be trusted to be complete when other projects install On The Loop.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-environment-reads-declared.yaml
+phase: T4.24 (groundwork for rec-4410, the settings registry's completeness; closes no criterion)
+cites:
+- dec:168
+- dec:224
+- dec:235
+- dec:301
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: docs/contracts/environment-reads.yaml
+  action: Create
+  purpose: >-
+    Class D contract, evaluator validate_environment_reads. Keys: trees, supplied_prefixes (GITHUB_ only), supplied_fact
+    (name: supplier), deploy_output and process_handoff (name: the file that sets it), vendor_inputs (AWS_PROFILE: {row:
+    clouds.aws.profile, basis: rec-6326's Decision, its clause on AWS_PROFILE, as otl-N#c2}), pending (name: owning item; a
+    user-set name with no row, or a vendor variable still read against Decision 224 cl.3 until its owner removes the read),
+    computed (path::function: the names it can read, or one sentence on why no list holds). semantics.not_seen names the
+    scanner's docstring as the list of forms it cannot follow and rec-6727 as the owner that narrows them. semantics points
+    supplied_fact and deploy_output at project-configuration.yaml not_configuration and never restates them. Rows regenerated
+    against main at build time from the prototype; no value appears in it.
+- file: scripts/checks/contracts/_environment_read_scan.py
+  action: Create
+  purpose: >-
+    scan(texts) returns each file's read names and computed reads, and a finding per file that names the environment and
+    does not parse. The environment is os.environ, a copy, a local or parameter default bound to either, or a mapping named env
+    or environ. Reads: get, setdefault, a pop whose value is used, a subscript load, an in test, os.getenv, and a call of a
+    name bound to os.environ.get. Every other use of os.environ or of a name bound to it, unless it is a write, copy, binding,
+    return or hand-over to a parameter named env or environ, is a computed read, as is a loop over any environment, so a form
+    the scanner does not know fails instead of passing. Keys resolve through literals, module constants and constants imported
+    from another scanned module; any other key is a computed read. A resolved key that is no variable name is no read on a
+    mapping only named env. AST only, nothing imported or run. The docstring lists what it cannot follow.
+- file: scripts/checks/contracts/validate_environment_reads.py
+  action: Create
+  purpose: >-
+    The registered check; it declares examined() with the number of names, or skipped() when the contract cannot be read
+    (Decision 170). It fails closed on YAML that does not parse, a repeated, unknown or missing key, a wrong-typed or blank
+    value, an empty trees list, and a supplied prefix that is not an upper-case word and an underscore. It fails on a name with
+    no home or two, a row nothing reads, a setter file that is absent or never names the variable, a vendor input its settings
+    row does not export, a basis that is no clause of an existing Decision, a pending owner that is neither a rec nor an open
+    roadmap item or criterion, a pending name the base's list lacks (nothing to compare when the base has no such file; an
+    unreachable origin/main prints SKIP for that rule alone, as the sibling guards do), an undeclared or stale computed row,
+    and a tree with no Python file. A settings row's exports never cover a read (Decision 224 cl.3).
+  new_imports:
+  - scripts.checks.contracts._environment_read_scan
+- file: scripts/checks/contracts/_manifest.py
+  action: Modify
+  purpose: >-
+    One Entry, pre True with no pre_globs (its inputs are every scanned tree, the setter files, the roadmap and the Decisions)
+    and full_segment full_after_lint.
+- file: tests/checks/contracts/test_validate_environment_reads.py
+  action: Create
+  purpose: >-
+    Each rule on a small tree, rejecting and accepting, and this repository's own list passing. Holds rec-6725's acceptance
+    node test_rejects_undeclared_environment_read, the malformed-contract cases, and test_the_new_files_stay_out_of_the_release,
+    which asserts that the release table resolves each of the three new files to repository_only.
+- file: tests/checks/contracts/test__environment_read_scan.py
+  action: Create
+  purpose: What counts as a read, what does not, how a name resolves, and what a computed read is.
+- file: docs/contracts/release-classification.yaml
+  action: Modify
+  purpose: >-
+    Three files rows, repository_only: the contract, the check and the scanner, the two modules with basis no_adopter_subject
+    in the row form rec-6460's build leaves on main; one terse amendment_log row. NEAR_CAP on main (3 bytes left): measure
+    after rec-6460 merges; with under 700 bytes free, first compact amendment_log rows to terse rows (the class's first relief).
+- file: ontheloop/ci_rca/taxonomy.yaml
+  action: Modify
+  purpose: One function_to_category row, validate_environment_reads as schema_drift.
+bundled_recommendations:
+- rec-6725
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- A Python file under scripts/, src/, packages/ or .claude/hooks/ that reads an environment name with no settings row and no
+  contract row fails validate_environment_reads in the fast and the full tier, naming the file, line and variable.
+- A settings row's exported vendor variable does not cover a read unless vendor_inputs names the row and the clause.
+- A listed name nothing reads, a name with two homes, and a pending name the base's list lacks each fail.
+- This repository passes with no warn period, and docs/contracts/project-configuration.yaml is unchanged.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: An undeclared read fails and names its file, line and variable.
+  command: bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py::test_rejects_undeclared_environment_read -q
+  expected: exit 0; red before (the module does not exist)
+  expected_literals:
+  - 1 passed
+  fix_if: the read is accepted, or another finding appears beside it; fix the check, never the assertion
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: graduate
+  graduation_check_id: environment-reads-undeclared-read-rejected
+- step: 2
+  phase: pre-deploy
+  action: Every rule and every read form holds on small inputs, and this repository's own list passes.
+  command: >-
+    bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py
+    tests/checks/contracts/test__environment_read_scan.py tests/checks/contracts/test__manifest.py -q
+  expected: exit 0, no failed node
+  fix_if: a node names the rule or read form that broke; for this repository's own list, add the missing row or remove the stale one
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: Ordinary fast-tier tests, selected when their sources change; step 1 graduates the rule and the check itself runs in both tiers.
+- step: 3
+  phase: pre-deploy
+  action: The release table keeps the three new files out of the release and the CI failure taxonomy maps the new check.
+  command: >-
+    bin/venv-python -m pytest
+    tests/checks/contracts/test_validate_environment_reads.py::test_the_new_files_stay_out_of_the_release
+    tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
+    tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes -q
+  expected: >-
+    exit 0, 5 passed. With the new files and no rows, the first node fails for all three files; the live-table node fails only
+    for the contract, because the two modules would inherit core_engine from scripts/checks/; the taxonomy node fails for the
+    check.
+  fix_if: a node names the missing row; add it
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: The last two nodes test checks that run on every pull request; the first is an ordinary fast-tier test.
+- step: 4
+  phase: pre-deploy
+  action: The registered check rejects an undeclared read planted in the real tree, then accepts the clean tree.
+  command: >-
+    p=scripts/planted_environment_read.py; trap 'rm -f "$p"' EXIT;
+    printf 'import os\n\nX = os.environ.get("PLANTED_SWITCH")\n' > "$p";
+    run() { bin/venv-python -c 'import sys; from scripts.checks.contracts.validate_environment_reads import
+    validate_environment_reads as v; f = []; v(f); sys.exit(bool(f))'; };
+    if run | tee /dev/stderr | grep -q "planted_environment_read.py:3 reads PLANTED_SWITCH"; then rm -f "$p"; run; else exit 1; fi
+  expected: exit 0; the first run names the planted read, the second prints PASS
+  fix_if: the planted read is not named, or the clean tree fails
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: not-applicable
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/checks/contracts/validate_environment_reads.py
+  behavior: an environment name with no home fails and is named with its file and line
+  verification_step: 1
+  test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_rejects_undeclared_environment_read
+  red_green_expectation: red before (no such module), green after
+- source: scripts/checks/contracts/_environment_read_scan.py
+  behavior: each read form resolves its name and a write is no read
+  verification_step: 2
+  test_selector: tests/checks/contracts/test__environment_read_scan.py::test_a_read_resolves_its_name
+  red_green_expectation: red before (no such module), green after
+- source: scripts/checks/contracts/_manifest.py
+  behavior: the check is registered in both tiers
+  verification_step: 2
+  test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_this_repository_passes_in_both_tiers
+  red_green_expectation: red before (no Entry), green after
+- source: docs/contracts/environment-reads.yaml
+  behavior: the list covers every name this repository reads, each once
+  verification_step: 2
+  test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_this_repository_passes_in_both_tiers
+  red_green_expectation: red before (no such file), green after
+- source: docs/contracts/release-classification.yaml
+  behavior: the contract, the check and the scanner are classified repository_only
+  verification_step: 3
+  test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_the_new_files_stay_out_of_the_release
+  red_green_expectation: red for each of the three files without its row (seen on the prototype), green with the rows
+- source: ontheloop/ci_rca/taxonomy.yaml
+  behavior: the new check has a failure category
+  verification_step: 3
+  test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+  red_green_expectation: red once the Entry exists without its row (seen on the prototype), green with it
+constraints:
+- docs/contracts/project-configuration.yaml and its check stay as they are; the file is at 497 of 500 effective lines (rec-5589).
+- No existing check or test is loosened (Decision 235). A name goes to pending only when it is user-set and has no
+  row, or is a vendor variable whose read an owning item removes.
+- No rescue agents or workaround loops (Decision 55)
+context:
+- "Build order: after rec-6326's build (its Decision's cl.2 keeps AWS_PROFILE an input, which vendor_inputs cites) and rec-6460's (release-classification.yaml is 3 bytes under its cap). Both are rec-6725's dependencies. No order with rec-5589, rec-6329 or PR 3348: this plan leaves project-configuration.yaml alone."
+- "Prototype on main 5dffd2da: /mnt/project-files/project-config/rec-6725/prototype/ (edits to existing files are in its shared-files.patch). 991 files, 178 names, 25 computed rows, about 3.5 s for the whole check; its tests pass, and without the rows step 3's nodes fail as its expected text says."
+- "Why a second contract: Decision 224 cl.6 keeps project-configuration.yaml the sole registry of settings, and this file holds only names that are not settings, or not yet. It has its own subject and evaluator (Decision 168), and the class wording stays where it is. The hygiene counters count config files and paths, not environment names, so none of them is the seam. A blind consult chose it over rows in the full file."
+- "pending at authoring: 27 names, owners rec-4404 (region), T4.40:c49 (the bucket, config file and capture switch names) and rec-6727 (the rest, the retired executor's four among them). A closed roadmap owner fails; whether a rec is closed is not checked, because the fast tier reads no warehouse."
+- "Not seen, listed in the scanner's docstring and owned by rec-6727: an environment a function returns, or a parameter named env passes on, that is then read under another name; reflection; a library's own reads. Shell, workflow and Terraform reads are rec-6727's too."
+- "Why no pre_globs: a renamed setter file anywhere can break a row, so the read set is the whole tree. Cost about 3 s per fast run."
+- "NEAR_CAP: contracts/_manifest.py is 486 of 500 SLOC, this Entry takes 7 and PR 3150 takes 3. Measure on main when building; if it would pass 500, decompose the manifest (Decision 128), never raise. release-classification.yaml: scope row 7 carries its measure and relief; rec-6460's plan (PR 3376) measured 43,903 bytes and 396 lines after its change."
+- "Unbuilt plans sharing files: ci-rca-taxonomy-split and dual-run-repository-only (release-classification.yaml), folder-agents-md-prep (that file and _manifest.py). Rows only; whichever builds second merges main."
+- "Selection budget 2026-12-23: 227 modules, predicted CI test half 189-717 s, breadth_waived; declared here (Decision 208)."
+- "red_overlap 2026-12-23: clear, no open red."
+- "Sign-off: the operator's standing instruction of 2026-12-23 lets this project's recommendations be planned and built without a separate go-ahead; the approach came from two blind consults (/mnt/project-files/project-configuration-validator/)."
+- "Decision-scout r1 FLAGS_FOUND, three NOTEs, all folded: Decision 224 (pending also names AWS_REGION and AWS_DEFAULT_REGION, vendor variables rec-4404 stops reading; the basis is a clause id), Decision 187 (an unreachable base says SKIP), Decision 181 (the unseen env reads now need a computed row). CITE 168 224 235 301. Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.3 2/5."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:503868dd396fa38a9c9c56eb5bb36fddaefecac6e718db7ca58ee70cd11f39bf"}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 3
+  nits: 3
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158640978652
+  category_consistency: []
+  findings:
+    - {id: "12c-1:test_obligations[4].test_selector", severity: blocking, origin: mechanical, anchor: "test_obligations[4].test_selector", subject: "a new test asserts that the release table resolves each of the three new files to repository_only; the obligation uses it", disposition: fixed}
+    - {id: "5d:verification_plan[2].expected", severity: blocking, origin: mechanical, anchor: "verification_plan[2].expected", subject: "step 3 runs the new test and says which node fails for which file without its row, as seen on the prototype", disposition: fixed}
+    - {id: "5c:scope[2].purpose", severity: blocking, origin: judgement, anchor: "scope[2].purpose", subject: "malformed input fails closed and is tested; the scanner reads pop, aliases and hand-overs, fails on any use it does not know, and declares the rest with rec-6727 as owner", disposition: fixed}
+    - {id: "5b:scope[2].purpose", severity: nit, origin: mechanical, anchor: "scope[2].purpose", subject: "the purpose names examined() and skipped(); an execution step names the graduation walk and its shard", disposition: fixed}
+    - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "the names of the complete roadmap item moved to rec-6727, and a closed roadmap owner now fails the check", disposition: fixed}
+    - {id: "12n:scope[6]", severity: nit, origin: mechanical, anchor: "scope[6]", subject: "the row measures the file's room at build time and names the relief", disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158655077060
+  category_consistency: []
+  findings:
+    - {id: "5d:verification_plan[3].expected", severity: nit, origin: mechanical, anchor: "verification_plan[3].expected", subject: "parametrise test_the_new_files_stay_out_of_the_release over the contract, the check and the scanner, as the prototype does; that makes step 3's count 5", disposition: build-note}
+    - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "the check walks the working tree, untracked files included, as the prototype does; run step 4 without pipefail, since its first run exits 1 by design", disposition: build-note}
+    - {id: "12n:scope[6]", severity: nit, origin: mechanical, anchor: "scope[6]", subject: "if compacting amendment_log frees too little, shorten a reason text to a citation of its owning plan or Decision; if the rows still do not fit, stop and report, never raise the cap", disposition: build-note}
+    - {id: "12c-1:test_obligations[2].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[2].test_selector", subject: "test_this_repository_passes_in_both_tiers also asserts the Entry: pre, no pre_globs, a full segment, and that the registry resolves its name to the check, as the prototype does", disposition: build-note}
+    - {id: "6:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the check module holds the literal environment-reads.yaml and the contract's subject is environment-reads, as in the prototype", disposition: build-note}
+    - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "print how many computed rows hold a sentence beside the PASS line, and say in semantics.computed that a sentence row lets that function read an unlisted name and that rec-6727 narrows these", disposition: build-note}
+    - {id: "12k:phase", severity: nit, origin: judgement, anchor: "phase", subject: "the merge closes rec-6725 only; rec-4410 stays open as the umbrella and is never in the Resolves line", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Confirm on main that rec-6326's Decision and rec-6460's row form are both merged; stop and report if either is not.
+- Write the two test files from the prototype and see them fail, then the scanner, the check and the Entry.
+- >-
+  Write the contract from the prototype, set the vendor_inputs basis to rec-6326's Decision, run the check, and settle each
+  name main has gained or lost since 5dffd2da by the class text in semantics.
+- Add the release-classification rows and the taxonomy row, measuring that file's room first.
+- >-
+  Run the Verification Graduation walk for step 1; its shard
+  ontheloop/verification_registry/entries/environment-reads-undeclared-read-rejected.yaml is the sanctioned companion.
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
