@@ -6,7 +6,7 @@ slug: agent-ids-defined-once
 intent: >-
   An agent id has one home, the source registry's canonical ids, and the lists that name agents are checked against it: a
   stored old spelling joins to its live id through a marked legacy row, and a list that names an unknown or legacy id fails
-  the fast tier, so an adopter's agents are declared once (NS.4, NS.9; rec-6111).
+  the fast tier, so an adopter's agents are declared once (NS.4; rec-6111).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-agent-ids-defined-once.yaml
@@ -15,7 +15,7 @@ phase: >-
   only shrink, and two copies (capture ci_workflows, persona_image consumers) are rec-6097's and rec-6098's to drop;
   rec-6714 finishes c43 and flips it.
 closes_criteria: []
-cites: [dec:301, dec:66]
+cites: [dec:301, dec:302, dec:66]
 amends: []
 introduces: []
 scope:
@@ -27,10 +27,25 @@ scope:
       existing prose. The header comment defines both optional fields: a legacy id is a stored spelling or retired source
       that stays valid for stored rows, that nothing new names, and that joins_to maps to its live id where there is
       exactly one. No id is added, removed, renamed or reordered, so the generated field_semantics.yaml does not change.
+  - file: scripts/ops_portal/rec_write_guidance.py
+    action: Modify
+    purpose: >-
+      New public registry_ids(entries) beside load_source_registry: the live ids as a set, and the legacy ids as a mapping
+      to their joins_to id or null. Both checks below read live and legacy ids through it. get_rec_write_guidance's source
+      entry gains legacy_values, that mapping, and its docstring says a new rec never uses one, so an agent composing a rec
+      sees which registered values are old spellings (Decision 66). registered_values keeps every id and validate_source
+      still accepts them all, because stored rows and imports carry legacy ids.
+    new_imports: []
+  - file: tests/ops_data_portal/test_rec_write_guidance.py
+    action: Modify
+    purpose: >-
+      New class TestLegacySources: registry_ids splits a fixture registry into live ids and the joins_to mapping, null for a
+      legacy row without one; the guidance's legacy_values holds the fixture's legacy rows and registered_values still
+      lists every id; validate_source accepts a legacy id. No existing assertion changes.
   - file: scripts/checks/ops_governance/check_source_registry.py
     action: Modify
     purpose: >-
-      New public registry_ids(data), returning the live ids and the legacy ids of a parsed registry. New entry leg: every
+      New entry leg: every
       canonical_id is a non-empty string and unique; status, when present, is "legacy"; joins_to needs status legacy and
       names a live id; a live id is lower case letters and digits joined by single "-" or "_". New reference leg, reading
       under _common.ROOT: no executor-personas.yaml registry_key and no config/agents.yaml agent is a legacy id, and every
@@ -39,7 +54,7 @@ scope:
       is one. A referenced file that is absent is left to the check that owns it; one that is present but unparseable or of
       the wrong shape is a finding here. The three files are reached through role_rel and contract_rel. examined() keeps
       its count and unit; the PASS line adds the number of references read.
-    new_imports: []
+    new_imports: [scripts.ops_portal.rec_write_guidance]
   - file: scripts/checks/contracts/validate_inference_provider_registry.py
     action: Modify
     purpose: >-
@@ -51,7 +66,7 @@ scope:
       a finding. A members row that is not a mapping stays the existing leg's finding and this leg adds none. The leg is
       here because this check is already a declared reader of that row, whose file is a persona image input this plan does
       not edit.
-    new_imports: [scripts.checks.ops_governance.check_source_registry]
+    new_imports: [scripts.ops_portal.rec_write_guidance]
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
@@ -83,6 +98,9 @@ acceptance_criteria:
     tests/checks/ops_governance/test_check_source_registry.py::TestAgentIdReferences
     tests/checks/contracts/test_validate_inference_provider_registry.py::TestMemberKeysResolve passes (rec-6111's
     acceptance) and fails on main.
+  - >-
+    get_rec_write_guidance() labels the legacy ids and their live ids in source.legacy_values, and validate_source accepts
+    every id it accepted before.
   - Both checks pass on this repository's own files with the three legacy rows marked.
   - config/ops_verbs/field_semantics.yaml is unchanged and its drift check passes, so no Lambda redeploys for this change.
   - No file in config/persona_image.yaml build.copy changes, so no image re-pin is needed.
@@ -109,6 +127,16 @@ verification_plan:
     graduation_check_id: agent-ids-capability-members-resolve
   - step: 3
     phase: pre-deploy
+    action: The write guidance labels legacy ids, and validate_source still accepts them.
+    command: bin/venv-python -m pytest "tests/ops_data_portal/test_rec_write_guidance.py::TestLegacySources" -q
+    expected: exit 0; red before, because the class and registry_ids do not exist
+    fix_if: legacy_values is absent, drops a legacy row, or a legacy id is refused at write time
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: agent-ids-guidance-labels-legacy
+  - step: 4
+    phase: pre-deploy
     action: The generated field semantics file is untouched by the new fields.
     command: bin/venv-python -m scripts.schema_to_field_semantics --check
     expected: exit 0 with the up-to-date line
@@ -117,16 +145,18 @@ verification_plan:
     expected_literals: ["no drift"]
     graduation: waive
     graduation_waiver_reason: validate_ops_rule_source and the generator's own drift gate already guard this on every change.
-  - step: 4
+  - step: 5
     phase: pre-deploy
-    action: Every existing node of both mirror test files still passes, with no assertion edited.
-    command: bin/venv-python -m pytest tests/checks/ops_governance/test_check_source_registry.py tests/checks/contracts/test_validate_inference_provider_registry.py tests/checks/_common/test_primitives.py -q
+    action: >-
+      Every existing node of the three mirror test files still passes with no assertion edited, and the shipped check
+      imports no repository-only check.
+    command: bin/venv-python -m pytest tests/checks/ops_governance/test_check_source_registry.py tests/checks/contracts/test_validate_inference_provider_registry.py tests/ops_data_portal/test_rec_write_guidance.py tests/checks/_common/test_primitives.py tests/checks/contracts/test_check_domain_triage.py -q
     expected: exit 0
-    fix_if: an existing node fails; fix the source or the fixture helper, never the assertion (Decision 235)
+    fix_if: an existing node fails; fix the source or the fixture helper, never the assertion or PRE_EXISTING_EDGES (Decision 235)
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: Duplicates the files' existing run in the fast and full tiers; steps 1 and 2 graduate the new nodes.
-  - step: 5
+    graduation_waiver_reason: Duplicates the files' existing run in the fast and full tiers; steps 1 to 3 graduate the new nodes.
+  - step: 6
     phase: pre-deploy
     action: No persona image input and no generated file is in the diff.
     command: git fetch -q origin main && test -z "$(git diff --name-only origin/main...HEAD -- config/ops_verbs config/persona_image.yaml docs/contracts/project-configuration.yaml docs/contracts/inference-provider.yaml docs/contracts/personas scripts/llm src docker)"
@@ -134,7 +164,7 @@ verification_plan:
     fix_if: a listed path changed; revert it, since it would need an image re-pin or a Lambda deploy
     hermetic: false
     graduation: not-applicable
-  - step: 6
+  - step: 7
     phase: pre-deploy
     action: >-
       Full tier, then HEAD attestation, after the build commit and before the push (handoff_policy), run in the background
@@ -155,11 +185,21 @@ test_obligations:
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_inference_provider_registry.py::TestMemberKeysResolve
     red_green_expectation: red before (class absent; main accepts any key), green after
+  - source: scripts/ops_portal/rec_write_guidance.py
+    behavior: Legacy ids are split out and labelled with their live id, and stay writable for stored rows.
+    verification_step: 3
+    test_selector: tests/ops_data_portal/test_rec_write_guidance.py::TestLegacySources
+    red_green_expectation: red before (class and registry_ids absent), green after
   - source: config/agent/data_quality/source_registry.yaml
     behavior: The three legacy rows and the one joins_to are marked, and no id changes.
     verification_step: 1
     test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestAgentIdReferences
     red_green_expectation: red before (the real-tree node finds no legacy row), green after
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: c43's text names only lists that exist, and its status stays open.
+    verification_step: 7
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: prose-only re-grounding of one open criterion; validate_platform_roadmap in the fast tier guards the item's shape
 constraints:
   - Stored rec source and telemetry agent_type values are never rewritten, and validate_source still accepts a legacy id.
   - Persona ids stay a second key with one home, executor-personas.yaml, joined by registry_key; nothing is re-keyed.
@@ -167,16 +207,21 @@ constraints:
   - Do not touch verdict persona prompts, images or lane definitions, or rec-6097's and rec-6098's files.
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Decision-scout verdict round 1: FLAGS_FOUND, folded. CITE: Decision 301, Decision 66, Decision 302. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.4 3/5. Flags: Decision 292 WARN and Decision 104 NOTE (a shipped check importing a repository-only one) fixed by homing registry_ids in rec_write_guidance.py; Decision 66 NOTE fixed by legacy_values."
   - "Two blind consults (2026-12-15, 2026-12-23) agreed on the registry home, persona ids as a second key, legacy and joins_to, and legs in existing checks. They split on consult, audit_executor and recon: registering them changes accepted_values in seven Lambda bundles, one behind an operator deploy approval, for ids nothing stores or reads. Taken: the shrinking list, resolved in rec-6714 with rec-6306, which moves those rows and re-pins the image anyway."
   - "Persona-id code constants (merge_checks.PERSONA_CLASSES and others) are not agent-registry references and sit in another workspace's files: offered as rec-6715."
   - "Already checked on main, not repeated here: registry_key is registered and unique (validate_persona_contracts); config/agents.yaml agent is a canonical_id and capture ci_workflows equals it (validate_capture_coverage, rec-6120)."
   - "rec-6311 later moves the instance rows, legacy ones included, under ontheloop/; both legs read the registry by role, so they follow it."
   - "Open PR 2897 (rec-5501) also edits source_registry.yaml and check_source_registry.py, adding an entry and a SCANNED_PATHS row: textual merges only; whichever lands second takes both sides."
   - "Measured on 5dffd2da: 57 ids, all unique, only Autonomous Postflight Cleanup breaks the live spelling, every source_priority_map key is registered, no scanned module names a legacy id, and adding the two fields leaves the generator's drift check clean."
-  - "Graduated shards kept, their nodes untouched: actions-capacity-evaluator-and-steps, backlog-health-package-suite, inference-local-server-credential-holder, inference-provider-registry-prints-pass-line, source-registry-guard-producer-scan, source-registry-probe-shape, source-registry-probe-token-unique."
+  - "Graduated shards kept, their nodes untouched: actions-capacity-evaluator-and-steps, backlog-health-package-suite, inference-local-server-credential-holder, inference-provider-registry-prints-pass-line, source-registry-guard-producer-scan, source-registry-probe-shape, source-registry-probe-token-unique, rec-guidance-carries-glossary, red-main-recovery-agent-surfaces, ci-rca-guidance-documents-unobserved-steps."
   - "red_overlap at planning: clear, no open red."
   - "Breadth: selection_budget predicts breadth_waived (285 test files, because check modules fan out to every check test); declared, not split."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:ebd721ca6e7048dbece61a93472d693e66b98f2ed98a1321547c5ec2c30f5dee"
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -184,7 +229,8 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - scripts/checks/ops_governance/check_source_registry.py -- add registry_ids, the entry leg, the reference leg and the literal scan's legacy refusal
+  - scripts/ops_portal/rec_write_guidance.py and tests/ops_data_portal/test_rec_write_guidance.py -- add registry_ids, legacy_values and TestLegacySources
+  - scripts/checks/ops_governance/check_source_registry.py -- add the entry leg, the reference leg and the literal scan's legacy refusal
   - tests/checks/ops_governance/test_check_source_registry.py -- add TestAgentIdReferences; its real-tree node is red until the rows are marked
   - config/agent/data_quality/source_registry.yaml -- mark the three legacy rows, add joins_to and the header lines
   - scripts/checks/contracts/validate_inference_provider_registry.py -- add UNRESOLVED_MEMBERS and the member-key leg
