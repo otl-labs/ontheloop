@@ -89,7 +89,10 @@ scope:
     The six entries whose pre_globs name path-roles.yaml for its rows name ontheloop/paths/roles.yaml; the shipped table is already
     covered by scripts/paths/** in COMMON_GLOBS. Four of them (prompt compliance, instruction layers, ports, maintenance policy)
     keep path-roles.yaml too, because dropping it narrows a check's trigger (validate_tier_demotion_markers); docs/contracts/*.yaml
-    covers it for the other two. 486 of 500 SLOC before and 490 after; if builds that landed first leave no room, stop and report.
+    covers it for the other two. The seventh entry that names it, validate_project_configuration, is unchanged: it keeps path-roles.yaml,
+    and its ontheloop/*.yaml already matches the project table. 486 of 500 SLOC before and 490 after. The relief is a shared tuple
+    in scripts/checks/_schema.py, which selects far more tests, so if builds that landed first leave no room, return the plan for
+    that row.
 - file: scripts/checks/hygiene/_role_homes.py
   action: Create
   purpose: >-
@@ -124,7 +127,7 @@ scope:
   purpose: HEAD_ROOT, a constant read from release_root() at import, becomes head_root(), which returns current().project_root.
 - file: scripts/checks/decisions/consolidation_inventory/_probe.py
   action: Modify
-  purpose: Calls head_root().
+  purpose: Calls head_root(); a project that cannot be found becomes a ProbeError, so every hit stays not_run.
 - file: scripts/checks/deps/fast_tier_env.py
   action: Modify
   purpose: The re-exec runs from the project root it already resolved, not from release_root().
@@ -172,20 +175,23 @@ scope:
   action: Create
   purpose: >-
     Mirror tests of the new leg over a two-table repository: both findings, five spellings of the ask, the name passed through
-    a variable, release roles, missing and unreadable tables. Also that both data files are classified as shipping and path-roles.yaml
-    is not.
+    a variable, release roles, missing and unreadable tables. Also that both data files carry release_schema_defaults and path-roles.yaml
+    carries repository_only.
 - file: tests/test_paths_roots.py
   action: Modify
   purpose: Fake tables are passed as tables=, not release_root=. Same assertions.
 - file: tests/test_paths_roles.py
   action: Modify
-  purpose: 'The same, plus the project table''s cases: merged, absent, unreadable, and each refusal.'
+  purpose: >-
+    The same, plus the project table's cases: merged, absent, unreadable, each refusal, and the path with an empty instance root.
 - file: tests/test_paths_contracts.py
   action: Modify
   purpose: The fake files table is passed as tables=.
 - file: tests/test_paths_at_ref.py
   action: Modify
-  purpose: 'Tables come from a reader. New cases: both new files, the new shipped file alone, the old file alone, and none.'
+  purpose: >-
+    Tables come from a reader. New cases: both new files, the new shipped file alone, the old file alone, none, and a working tree
+    through tree_reader.
 - file: tests/fixtures/project_root.py
   action: Modify
   purpose: Uses the public files().
@@ -246,6 +252,9 @@ scope:
 - file: tests/checks/ops_governance/test__reconcile_base_sidecar.py
   action: Modify
   purpose: 'New case: a base from before the move is read from the old place.'
+- file: tests/checks/decisions/consolidation_inventory/test__probe.py
+  action: Modify
+  purpose: 'New case: no project root leaves every hit not_run.'
 - file: tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
   action: Modify
   purpose: Writes the shipped table's folder before the table.
@@ -302,9 +311,9 @@ verification_plan:
     tests/checks/contracts/test__manifest.py tests/checks/hygiene/test_config_role_reads.py tests/checks/hygiene/test__config_role_reads.py
     tests/checks/deps/test_deps_verification_domains_read_through_resolver.py tests/checks/verification/test_validate_graduated_rerun_plan_readers.py
     tests/test_aws_region_action.py tests/test_ci_rca_smoke.py tests/test_schema_to_field_semantics_roles.py tests/checks/verification/test__role_at_ref.py
-    tests/checks/ops_governance/test__reconcile_base_sidecar.py tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
-    tests/telemetry_capture/test_ci_pass.py tests/checks/decisions/consolidation_inventory/test__probe.py tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py
-    tests/checks/ci_guards/test_validate_workflow_dependency_install.py tests/checks/contracts/test_validate_release_classification.py
+    tests/checks/ops_governance/test__reconcile_base_sidecar.py tests/checks/decisions/consolidation_inventory/test__probe.py tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
+    tests/telemetry_capture/test_ci_pass.py tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py tests/checks/ci_guards/test_validate_workflow_dependency_install.py
+    tests/checks/contracts/test_validate_release_classification.py tests/checks/verification/test_validate_known_red_shrinks.py
     tests/verification_graduation -n 4 -q && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" HEAD --quiet && for pair
     in scripts/checks/contracts/validate_project_configuration.py@tests/checks/contracts/test_validate_project_configuration_settings_file.py::test_contract_files_copy_must_equal_the_table
     scripts/checks/contracts/validate_inference_provider_registry.py@tests/checks/contracts/test_validate_inference_provider_registry.py::TestCapabilityClass::test_project_file_path_read_from_files_key
@@ -502,7 +511,8 @@ test_obligations:
   command: bin/venv-python -m scripts.roadmap.approved_text verify --slug resolver-tables-ship --base origin/main
   waiver_reason: gated wording; the verify and validate_approval_routing hold the row to the approved sidecar
 - source: docs/contracts/release-classification.yaml
-  behavior: both data files are classified as shipping
+  behavior: >-
+    both data files carry the bucket release_schema_defaults (the folder default is core_engine) and path-roles.yaml carries repository_only
   verification_step: 2
   test_selector: tests/checks/hygiene/test__role_homes.py::test_the_shipped_tables_ship_and_their_contract_does_not
   red_green_expectation: red with this file put back to the merge base, green after
@@ -595,8 +605,11 @@ context:
   rec-5955 (plan PR 3411) puts four scripts/paths modules, roots.py and roles.py among them, under the operator's GitHub review.
   If it builds first, this build's pull request needs that review.
 - >-
-  The 17 graduated records that run an edited test (config-role-reads, path-role-list, resolver-migration-seam and tracked-ontheloop-root
-  among them) keep their node ids and are not edited.
+  Graduated records that run edited tests keep their node ids and are kept, not edited: actions-capacity-evaluator-and-steps, ci-rca-smoke-direct-inputs,
+  ci-rca-smoke-verbs, config-role-reads, consolidation-inventory-planted-couplings, contract-pointer-evaluators-mirror-tests, decision-prose-pins-resolve-through-supersession,
+  deps-verification-checks-onto-resolver, ducklake-partition-spec-preglob-closure, graduated-red-detail-reaches-rca-bundle, inference-local-server-credential-holder,
+  inference-provider-registry-prints-pass-line, path-role-list, project-configuration-ambient-trigger, project-configuration-secret-never-tracked,
+  project-ref-in-project-settings, resolver-migration-seam, resolver-relative-accessor, tracked-ontheloop-root.
 - >-
   Coverage homes outside this scope: tests/checks/hygiene/test_validate_file_location_roots.py kept, tests/checks/verification/test_validate_graduated_rerun.py
   kept, tests/checks/deps/test_fast_tier_env.py kept. V2 because every reader runs from a checkout and VP 1 runs the packaged form;
@@ -606,6 +619,22 @@ gate_rounds:
 - {gate: wording-check, round: 1, verdict: FAIL, digest: a96d802f52de47f36f6460e10d0457c8fc3d88afa7678f2f5ad1befe53b5571e, base: ab7cb6ad4b29bea1cf43c1771198524dc6262a1b, selection: complete}  # pragma: allowlist secret
 - {gate: wording-check, round: 2, verdict: FAIL, digest: 356071b963e443da343f8c43cc0614cd73d5f7a3dbe999a1b4bceca944c54f81, base: ab7cb6ad4b29bea1cf43c1771198524dc6262a1b, selection: complete}  # pragma: allowlist secret
 - {gate: wording-check, round: 3, verdict: PASS, digest: 356071b963e443da343f8c43cc0614cd73d5f7a3dbe999a1b4bceca944c54f81, base: ab7cb6ad4b29bea1cf43c1771198524dc6262a1b, selection: complete}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 7
+  gate_run_id: 'https://github.com/otl-labs/ontheloop/runs/158962482860'
+  category_consistency: []
+  findings:
+  - {id: "5b:context", severity: blocking, origin: mechanical, anchor: "context", subject: "13 graduated shards naming edited test files are neither in scope nor named kept (all 19 records that run an edited test are named kept)", disposition: fixed}
+  - {id: "12c:scope[scripts/checks/contracts/_manifest.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/_manifest.py]", subject: "validate_project_configuration's pre_glob for path-roles.yaml is unstated (the row says the seventh entry is unchanged and why)", disposition: fixed}
+  - {id: "5d:verification_plan[1]", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "the release-classification pair is red at the base only if the node asserts the release_schema_defaults bucket (the obligation names the buckets)", disposition: fixed}
+  - {id: "5d:verification_plan[0]", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "VP 1's three node ids are new and untraced (the execution step has VP 1 run red before any source edit, with sys.path set inside the child)", disposition: fixed}
+  - {id: "5d:execution_steps[0]", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "the reader sweep misses ROLES_REL importers (ROLES_REL joins the sweep, and both test files it finds run in VP 2)", disposition: fixed}
+  - {id: "5d:scope[scripts/checks/decisions/consolidation_inventory/_probe.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/decisions/consolidation_inventory/_probe.py]", subject: "head_root() can raise where HEAD_ROOT could not (it becomes a ProbeError, with a new case in test__probe.py)", disposition: fixed}
+  - {id: "12n:scope[scripts/checks/contracts/_manifest.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/_manifest.py]", subject: "the near-cap manifest's contingency is a stop, and the estimate omits one glob (the row names the relief and why it needs a plan change; 490 is measured, no glob is added to the settings entry)", disposition: fixed}
+  - {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "T4.40 is in_progress with c36 open while closes_criteria is empty (no change asked, the phase field gives the reason)", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -619,9 +648,12 @@ pre_implementation_checklist:
 - Acceptance criteria understood and verifiable
 execution_steps:
 - >-
-  List every reader again on the merge base: git grep -nE 'release_root|path-roles.yaml|HEAD_ROOT' -- scripts src .claude tests.
-  A reader that needs a change outside scope is a plan defect: stop and report.
-- Write tests/test_paths_package_data.py and see VP 1 fail.
+  List every reader again on the merge base: git grep -nE 'release_root|path-roles.yaml|ROLES_REL|HEAD_ROOT' -- scripts src .claude
+  tests. tests/verification_graduation/test_loader.py and tests/checks/verification/test_validate_known_red_shrinks.py build a
+  table at ROLES_REL and pass unedited. A reader that needs a change outside scope is a plan defect: stop and report.
+- >-
+  Write tests/test_paths_package_data.py and see VP 1 fail before any source edit. The child sets sys.path itself, because python
+  -I ignores PYTHONPATH.
 - >-
   scripts/paths/files.yaml word for word from the sidecar, then roots.py, roles.py and at_ref.py; then _role_homes.py, and run
   the kit's move.py to write the two role tables; then their tests.
