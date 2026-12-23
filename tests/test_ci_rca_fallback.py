@@ -366,7 +366,7 @@ def test_broken_registry_still_files(tmp_path: Path) -> None:
     assert len(env.filed) == 1
     fields = env.filed[0]["fields"]
     assert fields["acceptance"] == f"bin/venv-python -m pytest {fallback._REGISTRY_GUARD_NODE} -q"
-    assert "registry was unreadable" in fields["context"]
+    assert "probe could not be resolved at filing" in fields["context"]
     ok, msg = lint_acceptance_command(fields["acceptance"], require_discrimination=True, require_decidable=True)
     assert ok, msg
 

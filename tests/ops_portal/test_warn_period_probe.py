@@ -13,7 +13,7 @@ SINCE = "2026-01-01"
 
 
 def _row(ctx: object = None, **over: object) -> dict:
-    row: dict = {"id": "rec-9", "source": "ci_rca", "created_timestamp": "2026-06-01"}
+    row: dict = {"id": "rec-9", "source": "ci_rca", "created_timestamp": "2026-07-01"}
     if ctx is not None:
         row["context_v2_json"] = json.dumps(ctx)
     return {**row, **over}
@@ -53,17 +53,23 @@ class TestAssertConformant:
         with patch.object(ci_rca_runtime, "classify_ci_rca_row", return_value=("non_conformant", ["x"])):
             report = ci_rca_runtime.back_validate_ci_rca(cache_rows=[_row({})], since=SINCE)
         assert [e["failing_checks"] for e in report["non_conformant"]] == [["x"]]
-        assert warn_period_probe.classify_ci_rca_row is not None
+        assert warn_period_probe.classify_ci_rca_row is ci_rca_runtime.classify_ci_rca_row
 
-    @pytest.mark.parametrize("code", [0, 1, 2])
-    def test_cli_returns_the_probe_exit_code(self, code: int) -> None:
-        with patch.object(warn_period_probe, "assert_conformant", return_value=code) as probe:
+    @pytest.mark.parametrize(
+        ("rows", "code"),
+        [([_row({"schema_version": 2}, id="rec-9")], 0), ([_row({"schema_version": 2})], 1), ([], 2)],
+        ids=["conformant", "non-conformant", "missing"],
+    )
+    def test_cli_returns_the_probe_exit_code(self, rows: list[dict], code: int) -> None:
+        with (
+            patch.object(ci_rca_runtime, "_validate_ci_rca_context_v2", return_value=[] if code == 0 else ["x"]),
+            patch.object(warn_period_probe, "make_reader"),
+            patch.object(warn_period_probe, "fetch_recs_by_ids", return_value=(rows, [])),
+        ):
             assert cli.main(["--back-validate", "--assert-conformant", "rec-9"]) == code
-        assert probe.call_args.args == ("rec-9",)
 
-    @pytest.mark.parametrize("flag", ["--refile-audit"])
-    def test_refused_with_refile_audit(self, flag: str) -> None:
-        assert cli.main(["--back-validate", "--assert-conformant", "rec-9", flag]) == 2
+    def test_refused_with_refile_audit(self) -> None:
+        assert cli.main(["--back-validate", "--assert-conformant", "rec-9", "--refile-audit"]) == 2
 
     def test_refused_with_json(self) -> None:
         assert cli.main(["--back-validate", "--assert-conformant", "rec-9", "--json"]) == 2

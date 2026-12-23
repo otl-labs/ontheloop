@@ -122,7 +122,7 @@ def _acceptance(bundle: Optional[dict], workflow_file: str) -> str:
 
         probe = registered_probe("ci_rca", "--assert-workflow-green")
     except Exception as exc:  # noqa: BLE001
-        print(f"::error::CI RCA fallback: source registry unreadable ({type(exc).__name__}: {exc})", file=sys.stderr)
+        print(f"::error::CI RCA fallback: workflow-green probe not resolved ({type(exc).__name__}: {exc})", file=sys.stderr)
         return f"bin/venv-python -m pytest {_REGISTRY_GUARD_NODE} -q"
     return f"{probe} {shlex.quote(Path(workflow_file).name)}"
 
@@ -230,7 +230,10 @@ def compose(  # noqa: PLR0913
     )
     acceptance = _acceptance(bundle if bundle_sha else None, workflow_file)
     if _REGISTRY_GUARD_NODE in acceptance:
-        context += " The source registry was unreadable at filing, so the acceptance is its guard test."
+        context += (
+            " The workflow-green probe could not be resolved at filing (registry unreadable, or the probe missing or "
+            "ambiguous), so the acceptance is the registry guard test."
+        )
     fields: dict[str, Any] = {
         "title": _clamp(
             f"{run['workflow_name']} red at {sha7}: {check if bundle else category} not diagnosed (CI RCA fallback)", 80
