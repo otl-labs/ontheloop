@@ -26,7 +26,7 @@ scope:
       CodeSha256 differs from the zip's own. It raises ValueError before the first update when a needed zip is not in
       packages. New public code_sha256(package) (base64 SHA-256, the form Lambda reports; rec-5028 compares with it) and
       ducklake_deploy_map(only_functions) (function to zip name; today's unknown-name refusal moves here). The success
-      line prints the function and the hash. The per-sha upload and publish_canary_layers do not change.
+      line is exactly "OK <function> runs the package built here (CodeSha256 <hash>)": step 1 asserts it and step 6 counts it. The per-sha upload and publish_canary_layers do not change.
   - file: scripts/build_lambda.py
     action: Modify
     purpose: >-
@@ -36,8 +36,9 @@ scope:
   - file: .github/workflows/deploy-ducklake-lambdas.yml
     action: Modify
     purpose: >-
-      Comments and three step names only: they say the later legs install S3 artifacts and argue against building again.
-      No run line, needs, output or permission changes.
+      Comments and the three deploy-only step names only. Today they say the later legs install S3 artifacts and argue against
+      building again; reword them to say each later leg builds the zips it installs and uploads nothing. No run line, needs,
+      output or permission changes. NEAR_CAP relief: the edit adds no more lines than it removes (prototype 15 for 20).
   - file: docs/contracts/build-lambda.yaml
     action: Modify
     purpose: >-
@@ -46,9 +47,10 @@ scope:
   - file: tests/build_lambda_deploy/test_local_package_install.py
     action: Create
     purpose: >-
-      Three nodes over a stand-in AWS CLI that answers with the hash of the bytes it was sent: each later leg really builds
-      its zips, sends those bytes, records their hash and names no S3 package; a different returned hash leaves no
-      deploy record; a missing package installs nothing.
+      Three nodes over a stand-in AWS CLI that answers with the hash of the bytes it was sent. The first, parametrized over the
+      three later legs (serving, telemetry twin, telemetry), really builds a leg's zips and asserts it sends those bytes, records
+      their hash, names no S3 package and prints the success line for every function. A different returned hash leaves no deploy
+      record; a missing package installs nothing.
   - file: tests/build_lambda_deploy/packages.py
     action: Create
     purpose: make_packages(folder), the stand-in zips and their hash, shared by the three test modules below.
@@ -59,7 +61,8 @@ scope:
     action: Modify
     purpose: >-
       Same call change; test_deploy_only_skips_build_and_upload becomes
-      test_deploy_only_builds_only_the_function_zips_and_uploads_nothing.
+      test_deploy_only_builds_only_the_function_zips_and_uploads_nothing, and
+      test_deploy_only_threads_ducklake_functions_to_only_functions patches build_ducklake_function_package, so it builds nothing.
   - file: tests/build_lambda_deploy/test_bucket_argv.py
     action: Modify
     purpose: The two update_lambda_functions tests pass packages; no assertion changes.
@@ -89,7 +92,7 @@ acceptance_criteria:
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Each later deploy leg builds its zips, sends those bytes and records their hash, with no S3 package named.
+    action: Each later deploy leg builds its zips, sends those bytes, records their hash and prints the line step 6 counts.
     command: bin/venv-python -m pytest "tests/build_lambda_deploy/test_local_package_install.py::test_every_install_sends_the_locally_built_bytes" -q
     expected: exit 0; red before (the node is absent)
     expected_literals: ["3 passed"]
@@ -141,14 +144,17 @@ verification_plan:
       deploy-prod-lambdas.yml on main with force true, once each (Decision 249 cl.4). When both runs have ended, read their job
       logs.
     command: >-
-      R=repos/otl-labs/ontheloop; for wf in deploy-ducklake-lambdas deploy-prod-lambdas; do
-      run=$(gh api "$R/actions/workflows/$wf.yml/runs?event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].id');
+      R=repos/otl-labs/ontheloop;
+      export M=$(gh api "$R/commits?path=tests/build_lambda_deploy/test_local_package_install.py&per_page=1" --jq '.[0].commit.committer.date');
+      for wf in deploy-ducklake-lambdas deploy-prod-lambdas; do
+      run=$(gh api "$R/actions/workflows/$wf.yml/runs?event=workflow_dispatch&per_page=20" --jq '[.workflow_runs[]|select(.created_at>env.M)][0].id // empty');
+      test -n "$run" || { echo "RUN $wf not dispatched since the merge"; continue; };
       gh api "$R/actions/runs/$run" --jq '"RUN \(.id) \(.conclusion) \(.created_at)"';
       for j in $(gh api "$R/actions/runs/$run/jobs?per_page=100" --jq '.jobs[]|select(.conclusion=="success")|.id');
       do gh api "$R/actions/jobs/$j/logs"; done; done
       | grep -aoE "^RUN .*|OK agent-platform-[a-z-]+ runs the package built here" | sort -u
     expected: >-
-      two RUN lines with conclusion success and a time after the merge, and nine OK lines (the eight DuckLake functions and
+      two RUN lines with conclusion success (the command reads only runs created after the merge), and nine OK lines (the eight DuckLake functions and
       agent-platform-workflow-dispatcher). The smoke jobs assert each record's freshness in the same runs.
     fix_if: >-
       fewer than nine: the telemetry leg was on its declared column hold (dispatch again when it clears), or a run used an older
@@ -174,9 +180,9 @@ test_obligations:
     test_selector: tests/verify_ci_workflow/test_ducklake_deploy_map_wiring.py::test_every_mapped_function_is_deployed_by_exactly_one_leg
     red_green_expectation: green before and after (comments and step names only); red if a run line loses a function
   - source: docs/contracts/build-lambda.yaml
-    behavior: the contract's text says when the hash is recorded and what a deploy-only leg builds
+    behavior: the contract's registry still equals the code after its note texts change
     verification_step: 3
-    test_selector: tests/build_lambda_deploy/test_update_functions.py::TestUpdateLambdaFunctions::test_retired_scheduled_agent_functions_are_not_deployed
+    test_selector: tests/test_build_lambda_config.py::TestBuildLambdaContract::test_anti_drift
     waiver_reason: >-
       Two note texts and one amendment_log row change; no key a check reads does. The behaviour they describe is guarded by
       the build_lambda_deploy.py and build_lambda.py rows above.
@@ -237,16 +243,30 @@ context:
     artifact-s3-key-content-addressed, ducklake-deploy-job-topology, deploy-record-carries-run-facts.
   - >-
     Unbuilt plans on the same files: PLAN-aws-profile-literals-use-resolver (build_lambda_deploy.py), PLAN-lambda-runtime-prod-names-one-home
-    (build-lambda.yaml, test_build_lambda_packaging.py). Whichever builds second merges main in. Near cap: the workflow shrinks or stays level,
-    and test_build_lambda_packaging.py loses 22 lines.
+    (build-lambda.yaml, test_build_lambda_packaging.py). Whichever builds second merges main in. Near cap: test_build_lambda_packaging.py loses 22 lines.
   - "Declared breadth: selection_budget predicts breadth_waived (CI 167 to 581 s); red_overlap clear, no reds (2026-12-23)."
   - >-
-    Decision-scout round 1: FLAGS_FOUND, no contradiction, one NOTE (Decision 252, answered above). CITE: 79, 125, 236, 249, 252, 254, 272, 283.
+    Decision-scout round 1: FLAGS_FOUND, no contradiction, one NOTE (Decision 252, answered above). Serves: NS.9 3/5. CITE: 79, 125, 236, 249, 252, 254, 272, 283.
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:f429455b052c2288ee6ac9838eee4736fb7506b838cc3460c85f930768470960
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158487574772
+    findings:
+      - {id: "5d:verification_plan[step=6]", severity: blocking, origin: judgement, anchor: "verification_plan[step=6].expected", subject: "scope row fixes the exact success line and step 1's node asserts it", disposition: fixed}
+      - {id: "5d:verification_plan[step=1]", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].expected_literals", subject: "scope row says the node is parametrized over the three later legs", disposition: fixed}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "scope[tests/build_lambda_deploy/test_function_subset.py].purpose", subject: "the threading node patches the package build", disposition: fixed}
+      - {id: "12n:scope[.github/workflows/deploy-ducklake-lambdas.yml]", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/deploy-ducklake-lambdas.yml].purpose", subject: "scope row caps added lines at removed lines; prototype 15 for 20", disposition: fixed}
+      - {id: "12c-1:test_obligations[3]", severity: nit, origin: judgement, anchor: "test_obligations[3].test_selector", subject: "selector is the contract's registry reader, test_anti_drift", disposition: fixed}
+      - {id: "5d:scope[.github/workflows/deploy-ducklake-lambdas.yml].purpose", severity: nit, origin: judgement, anchor: "scope[.github/workflows/deploy-ducklake-lambdas.yml].purpose", subject: "purpose separates today's text from the new text", disposition: fixed}
+      - {id: "5d:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "command reads only dispatches created after the merge and says when there is none", disposition: fixed}
+      - {id: "7:context[decision-scout]", severity: nit, origin: judgement, anchor: "context[decision-scout]", subject: "Serves line added", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
