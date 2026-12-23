@@ -121,7 +121,8 @@ scope:
       TestAssertConformant: test_conformant_parent_is_clear, test_legacy_parent_is_clear,
       test_non_conformant_parent_is_not_clear, test_missing_or_foreign_parent_is_unmeasurable,
       test_parent_before_since_is_unmeasurable, test_reader_error_is_unmeasurable,
-      test_report_and_probe_share_the_classifier, test_refused_with_refile_audit (through cli.main),
+      test_report_and_probe_share_the_classifier, test_cli_returns_the_probe_exit_code
+      (cli.main with a conformant, a non-conformant and a missing parent returns 0, 1 and 2), test_refused_with_refile_audit (through cli.main),
       test_refile_acceptance_is_the_registered_probe.
   - file: scripts/ci_rca/workflow_green.py
     action: Create
@@ -144,7 +145,7 @@ scope:
       registry is broken; fallback.py and the registry come from the same checkout), filing still happens: the
       acceptance falls back to the discriminating, decidable node id "bin/venv-python -m pytest
       tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed -q",
-      which cannot hold while the registry is broken (a bare file path is refused by file_rec's discrimination lint), and the context says the registry was unreadable at filing. The
+      which cannot hold while the registry is unparseable or a probe is malformed (a bare file path is refused by file_rec's discrimination lint; a well-formed registry that only lacks this probe can leave the node passing, a stated residual), and the context says the registry was unreadable at filing. The
       corrective_action text names "the workflow-green placeholder" in place of "the gh run list placeholder".
   - file: tests/test_ci_rca_fallback.py
     action: Modify
@@ -156,9 +157,12 @@ scope:
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: >-
-      C2_SITES (source, token, sample): budget_breach from _budget_recs.breach_acceptance and from
-      budget_ingest._build_ingest_rec_fields, budget_bypass from bypass_acceptance, ci_rca_warn_period_audit from the
-      refile acceptance, ci_rca from fallback._acceptance(None, ...); spread into CONFORMING_SITES (29 -> 34 rows). New
+      C2_SITES (source, token, sample). Every sample is the acceptance a filer really writes: budget_breach and
+      budget_bypass call _budget_recs._file_budget_breach_rec and _file_budget_bypass_rec with scripts.ops_data_portal's
+      file_rec and the dedupe read patched and CI unset (both filers return early when CI is "true", as it is in PR CI),
+      and return the captured fields' acceptance; budget_breach also comes from budget_ingest._build_ingest_rec_fields;
+      ci_rca_warn_period_audit captures file_rec from back_validate_ci_rca(refile_audit=True) over one non-conformant
+      row; ci_rca comes from fallback._acceptance(None, ...). A sample that captures no file_rec call fails the row; spread into CONFORMING_SITES (29 -> 34 rows). New
       test_budget_audit_and_fallback_templates_are_closable over C2_SITES (closable and starts with the registered
       probe). PENDING_FILERS and test_pending_filers_are_known_sites are deleted. New test_no_machine_filer_is_pending:
       every source carrying acceptance_probes has a row in CONFORMING_SITES, and every registered probe's -m target
@@ -223,7 +227,7 @@ acceptance_criteria:
   - "The budget breach (both filers), budget bypass, warn-period audit and fallback placeholder recs carry a registered --assert probe for their source, read through registered_probe, and pass the closable rule."
   - "Each new probe exits 0 clear, 1 not clear and 2 unmeasurable as scope states, never writes, and never reads a read error as clear."
   - "PENDING_FILERS is gone; test_no_machine_filer_is_pending fails when a probe source has no filer row or a probe module does not declare its token."
-  - "The fallback still files when the registry is unreadable, with a discriminating node-id acceptance that cannot hold until the registry is repaired."
+  - "The fallback still files when the registry is unreadable, with a discriminating node-id acceptance that cannot hold while the registry is unparseable or a probe is malformed."
   - "Neither graduated record pins an exact count."
 verification_plan:
   - step: 1
@@ -307,7 +311,7 @@ test_obligations:
     test_selector: tests/session/preflight/test_budget_quiet.py::TestAssertBreachQuiet::test_reader_error_or_missing_phase_is_unmeasurable
     red_green_expectation: red before (module absent), green after
   - source: scripts/checks/_budget_recs.py
-    behavior: both local filers write the registered budget probes
+    behavior: both local filers, called through file_rec, write the registered budget probes
     verification_step: 1
     test_selector: tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable
     red_green_expectation: red before (the acceptance is scripts.validate --pre), green after
@@ -317,7 +321,7 @@ test_obligations:
     test_selector: tests/ops_portal/test_acceptance_closable.py::test_budget_audit_and_fallback_templates_are_closable
     red_green_expectation: red before (the acceptance is scripts.validate --pre), green after
   - source: scripts/ops_portal/ci_rca_runtime.py
-    behavior: the report and the probe share one classifier, and the refile acceptance is the registered probe
+    behavior: the report and the probe share one classifier (the refile acceptance is test_refile_acceptance_is_the_registered_probe, same step)
     verification_step: 3
     test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_report_and_probe_share_the_classifier
     red_green_expectation: red before (no shared classifier), green after
@@ -327,9 +331,9 @@ test_obligations:
     test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_reader_error_is_unmeasurable
     red_green_expectation: red before (module absent), green after
   - source: scripts/ops_portal/cli.py
-    behavior: --assert-conformant returns the probe's exit code and is refused with --refile-audit
+    behavior: --assert-conformant returns the probe's exit code (its refusal with --refile-audit is test_refused_with_refile_audit, same step)
     verification_step: 3
-    test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_refused_with_refile_audit
+    test_selector: tests/ops_portal/test_warn_period_probe.py::TestAssertConformant::test_cli_returns_the_probe_exit_code
     red_green_expectation: red before (unknown argument), green after
   - source: scripts/ci_rca/workflow_green.py
     behavior: --assert-workflow-green exits on the newest completed main run and reads missing tokens or errors as unmeasurable
@@ -342,12 +346,12 @@ test_obligations:
     test_selector: tests/test_ci_rca_fallback.py::test_broken_registry_still_files
     red_green_expectation: red before (registered_probe is not called; node absent), green after
   - source: ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml
-    behavior: the record's command selects only live nodes and pins no count
+    behavior: the record's command runs the lasting rule that replaces the count pin; its live nodes are checked by the graduated rerun in the full tier (step 6)
     verification_step: 1
     test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
     red_green_expectation: red before (the record names the deleted pending node), green after
   - source: ontheloop/verification_registry/entries/registered-probe-helper.yaml
-    behavior: the record's command selects only live nodes and pins no count
+    behavior: the record's command runs the lasting rule that replaces the count pin; its live nodes are checked by the graduated rerun in the full tier (step 6)
     verification_step: 1
     test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
     red_green_expectation: red before (the record names the deleted pending node), green after
@@ -385,7 +389,7 @@ weakening_dispositions:
   - candidate: "[assertion-changed] tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed"
     disposition: growth-safe-pin
     cite: "tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending"
-  - candidate: "[test-deleted] tests/ops_portal/test_acceptance_closable.py::test_pending_filers_are_known_sites"
+  - candidate: "[test-removed] tests/ops_portal/test_acceptance_closable.py::test_pending_filers_are_known_sites"
     disposition: planned-change
     cite: "acceptance_criteria[2]"
   - candidate: "[assertion-changed] tests/test_ci_rca_fallback.py::test_jobs_without_steps_and_helpers"
@@ -404,6 +408,7 @@ constraints:
   - "Restate scan: the new modules' usage, help and error text never spells a full '-m <probe module> <--assert token>' pair outside a docstring, or test_no_filer_restates_a_registered_probe reds VP 5."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
+  - "Critique run on head 0991a1c9 (check 158613206876) returned no verdict: 'unparseable output', so that head is no round. Its raw output held two blocking findings and six nits, all checked against the code and applied rather than re-run on a head known to need changes: the budget samples now go through the filers, and the removed test's disposition key is [test-removed]."
   - "Decision-scout round 4 (after main moved) FLAGS_FOUND: CONTRADICT WARN on Decision 298 cl.1 (no item_outcomes) fixed by the item_outcomes block; SPIRIT NOTE on Decision 308 answered in the next line; its terse-row recommendation applied in scope[18]. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
   - "Decision 308: 'quiet for 7 days' is the acceptance the operator ruled for budget recs, not a closure basis. This plan adds no machine closer and no CLOSURE_BASES entry; a future machine close on budget quiet needs its own ruling under that Decision."
   - "Decision-scout round 3 FLAGS_FOUND, one CONTRADICT NOTE on Decision 244 cl.4: the source-registry probe-count literal (19 -> 24 -> 28 across three plans) is an exact count; fixed in scope[1] (growth-safe: parsed N equals an independent raw-text count, N >= 28; disposition growth-safe-pin). Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
