@@ -142,10 +142,10 @@ scope:
     purpose: >-
       _acceptance keeps its node-id branch first. The placeholder becomes registered_probe("ci_rca",
       "--assert-workflow-green") plus the quoted workflow file name. When registered_probe raises (a failing commit whose
-      registry is broken; fallback.py and the registry come from the same checkout), filing still happens: the
+      registry is broken; fallback.py and the registry come from the same checkout), _acceptance never raises: the
       acceptance falls back to the discriminating, decidable node id "bin/venv-python -m pytest
       tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed -q",
-      which cannot hold while the registry is unparseable or a probe is malformed (a bare file path is refused by file_rec's discrimination lint; a well-formed registry that only lacks this probe can leave the node passing, a stated residual), and the context says the registry was unreadable at filing. The
+      which cannot hold while the registry is unparseable or a probe is malformed (a bare file path is refused by file_rec's discrimination lint; a well-formed registry that only lacks this probe can leave the node passing, a stated residual). The rec is then filed when the registry still parses and lists ci_rca; otherwise file_rec's own validate_source, which reads the same file and is not changed here, refuses it, and the run stays red with the existing "filing failed" error (rec-6763); and the context says the registry was unreadable at filing. The
       corrective_action text names "the workflow-green placeholder" in place of "the gh run list placeholder".
   - file: tests/test_ci_rca_fallback.py
     action: Modify
@@ -153,7 +153,10 @@ scope:
       test_jobs_without_steps_and_helpers' placeholder pin (the gh run list string) becomes the registered probe
       prefix plus "ci.yml". New test_broken_registry_still_files: with registered_probe raising, compose returns fields
       whose acceptance is the registry guard node id and passes lint_acceptance_command(require_discrimination=True,
-      require_decidable=True), and file_rec is called (not swallowed).
+      require_decidable=True), and file_rec is called (not swallowed). New
+      test_unusable_registry_is_loud_and_files_nothing, over an unparseable registry, a list root and a registry with no
+      ci_rca entry: run_file with a filer that calls the real validate_source on that registry files nothing, prints
+      "CI RCA fallback: filing failed" and returns exit code 1.
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: >-
@@ -211,10 +214,10 @@ scope:
   - file: ontheloop/verification_registry/entries/ci-rca-workflow-green-placeholder.yaml
     action: Create
     purpose: >-
-      Graduated shard for VP 4 (check_id ci-rca-workflow-green-placeholder, plan_slug budget-audit-fallback-probes, guard_target scripts/ci_rca/workflow_green.py, guard_symbol null) over tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen and tests/test_ci_rca_fallback.py::test_broken_registry_still_files; the slot follows
+      Graduated shard for VP 4 (check_id ci-rca-workflow-green-placeholder, plan_slug budget-audit-fallback-probes, guard_target scripts/ci_rca/workflow_green.py, guard_symbol null) over tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen tests/test_ci_rca_fallback.py::test_broken_registry_still_files and ::test_unusable_registry_is_loud_and_files_nothing; the slot follows
       the step's command (test_selector for one node, command_exit_zero for several).
 bundled_recommendations: [rec-6400, rec-6346, rec-6321]
-followon_recs: []
+followon_recs: [rec-6763]
 infrastructure_dependencies: []
 item_outcomes:
   pipeline: false
@@ -227,7 +230,7 @@ acceptance_criteria:
   - "The budget breach (both filers), budget bypass, warn-period audit and fallback placeholder recs carry a registered --assert probe for their source, read through registered_probe, and pass the closable rule."
   - "Each new probe exits 0 clear, 1 not clear and 2 unmeasurable as scope states, never writes, and never reads a read error as clear."
   - "PENDING_FILERS is gone; test_no_machine_filer_is_pending fails when a probe source has no filer row or a probe module does not declare its token."
-  - "The fallback still files when the registry is unreadable, with a discriminating node-id acceptance that cannot hold while the registry is unparseable or a probe is malformed."
+  - "When the source registry parses and lists ci_rca but the workflow-green probe is missing or malformed, the fallback still files one rec whose acceptance is the registry guard node id (a registry that only lacks the probe can leave that node passing, the residual scope[13] states). When the registry does not parse, its root is not a mapping or it has no ci_rca entry, file_rec's validate_source refuses the write: no rec is filed, the fallback prints '::error::CI RCA fallback: filing failed' and the run exits 1 (rec-6763)."
   - "Neither graduated record pins an exact count."
 verification_plan:
   - step: 1
@@ -266,11 +269,12 @@ verification_plan:
     graduation_check_id: warn-period-assert-conformant
   - step: 4
     phase: pre-deploy
-    action: The workflow-green probe reads the newest main run, and the fallback files on a broken registry.
+    action: The workflow-green probe reads the newest main run, the fallback files when only the probe is broken, and an unusable registry is a loud red.
     command: >-
       bin/venv-python -m pytest "tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen"
-      "tests/test_ci_rca_fallback.py::test_broken_registry_still_files" -q
-    expected: exit 0; red before (module and node absent)
+      "tests/test_ci_rca_fallback.py::test_broken_registry_still_files"
+      "tests/test_ci_rca_fallback.py::test_unusable_registry_is_loud_and_files_nothing" -q
+    expected: exit 0; red before (module and nodes absent)
     fix_if: a node fails
     hermetic: true
     expected_literals: []
@@ -346,10 +350,15 @@ test_obligations:
     test_selector: tests/test_ci_rca_workflow_green.py::TestAssertWorkflowGreen::test_no_token_is_unmeasurable
     red_green_expectation: red before (module absent), green after
   - source: scripts/ci_rca/fallback.py
-    behavior: the placeholder is the registered probe, and a broken registry still files with a guard-node acceptance
+    behavior: the placeholder is the registered probe, and a registry whose probe is missing or malformed still files with a guard-node acceptance
     verification_step: 4
     test_selector: tests/test_ci_rca_fallback.py::test_broken_registry_still_files
     red_green_expectation: red before (registered_probe is not called; node absent), green after
+  - source: tests/test_ci_rca_fallback.py
+    behavior: with a registry validate_source cannot use, nothing is filed, the error is printed and the exit code is 1
+    verification_step: 4
+    test_selector: tests/test_ci_rca_fallback.py::test_unusable_registry_is_loud_and_files_nothing
+    red_green_expectation: red before (node absent; the behaviour itself predates this plan and is pinned here), green after
   - source: ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml
     behavior: the repaired record's command names only live nodes, passes at head and fails at origin/main
     verification_step: 6
@@ -409,10 +418,11 @@ constraints:
   - "No new source, no change to the closable rule or its binding (rec-6322), no workflow edit (ci-rca.yml, convergence-health and validate workflows stay as they are)."
   - "Decision 293: no new boto3 import; the reader goes through src.common.ducklake_reader_client and GitHub through the existing urllib caller."
   - "SLOC: scripts/convergence_health/budget_ingest.py (466) and tests/checks/test__budget_recs.py (487) do not grow; new budget tests go in the new file. ci_rca_runtime.py (423) stays under 440, cli.py (470) under 485 (about 12 lines: a one-line add_argument and a compact branch), fallback.py (392) under 410; ops_data_portal.py (495) is not edited. Crossing 500 stops the build as a plan defect, never a budget raise."
-  - "Residual (stated, not fixed): on a broken registry, the local budget breach and bypass filers (_budget_recs.py) raise inside their existing broad try/except, so that one breach or bypass is not filed and the filer prints its existing 'NOT filed' warning; the convergence ingest (budget_ingest.py) has no per-group guard, so the raise aborts ingest_budget_breaches, main_budget_ingest prints 'budget_ingest FAILED' and exits 1, losing that tick's whole ingestion with a red convergence-health step (loud, re-run next tick). The broken registry itself reds check_source_registry in both tiers. Only the CI RCA fallback, whose job is filing undiagnosed reds, gets the node-id fallback."
+  - "Residual (stated, not fixed): on a broken registry, the local budget breach and bypass filers (_budget_recs.py) raise inside their existing broad try/except, so that one breach or bypass is not filed and the filer prints its existing 'NOT filed' warning; the convergence ingest (budget_ingest.py) has no per-group guard, so the raise aborts ingest_budget_breaches, main_budget_ingest prints 'budget_ingest FAILED' and exits 1, losing that tick's whole ingestion with a red convergence-health step (loud, re-run next tick). The broken registry itself reds check_source_registry in both tiers. Only the CI RCA fallback, whose job is filing undiagnosed reds, gets the node-id fallback, and it files only while the registry still parses and lists ci_rca; otherwise validate_source refuses the write and the run is red (rec-6763). validate_source is not changed by this plan."
   - "Restate scan: the new modules' usage, help and error text never spells a full '-m <probe module> <--assert token>' pair outside a docstring, or test_no_filer_restates_a_registered_probe reds VP 5."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
+  - "Amendment 1 (2026-12-23, build plan-defect report): the merged acceptance_criteria[3] said the fallback files when the registry is unreadable. Measured with the build's patch and the real validate_source: probe missing or malformed, one rec filed; registry unparseable, list root or no ci_rca entry, none filed, error printed, exit 1. main behaves the same there. The text now states both outcomes and VP 4 gains a test for the second. No test, step or check is removed or loosened, and nothing was red. Making the old text true needs validate_source to accept what it refuses, or a workflow edit constraints[5] excludes; rec-6763 owns that choice. A blind consult read the change as a correction, outside Decision 235 cl.1's class, and asked that the operator be told; that is done as notice."
   - "Critique run on head 0991a1c9 (check 158613206876) returned no verdict: 'unparseable output', so that head is no round. Its raw output held two blocking findings and six nits, all checked against the code and applied rather than re-run on a head known to need changes: the budget samples now go through the filers, and the removed test's disposition key is [test-removed]."
   - "Decision-scout round 4 (after main moved) FLAGS_FOUND: CONTRADICT WARN on Decision 298 cl.1 (no item_outcomes) fixed by the item_outcomes block; SPIRIT NOTE on Decision 308 answered in the next line; its terse-row recommendation applied in scope[18]. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
   - "Decision 308: 'quiet for 7 days' is the acceptance the operator ruled for budget recs, not a closure basis. This plan adds no machine closer and no CLOSURE_BASES entry; a future machine close on budget quiet needs its own ruling under that Decision."
@@ -512,6 +522,19 @@ gate_rounds:
       - {id: "12n:scope[18]", severity: nit, origin: mechanical, anchor: "scope[18]", subject: "the relief line names docs/plans/PLAN-retired-executor-lambda-leftovers.yaml", disposition: build-note}
       - {id: "12c-1:scope[3]", severity: nit, origin: mechanical, anchor: "scope[3]", subject: "new test files are obligated under their production modules; the build report says so", disposition: build-note}
       - {id: "12n:scope[9]", severity: nit, origin: judgement, anchor: "scope[9]", subject: "485 is a self-limit; the binding cap is 500", disposition: build-note}
+  - gate: plan-critique
+    round: 7
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158690133539
+    findings:
+      - {id: "5d:verification_plan[step 2]", severity: nit, origin: judgement, anchor: "verification_plan[step 2]", subject: "steps 2-4 assert the new modules' exit codes at build time", disposition: build-note}
+      - {id: "12c-1:scope[15]", severity: nit, origin: mechanical, anchor: "scope[15]", subject: "the closable guard test is red before (node absent), green after; the build report says so", disposition: build-note}
+      - {id: "12n:scope[18]", severity: nit, origin: mechanical, anchor: "scope[18]", subject: "flow-style amendment_log row; plan_obligations re-measures before and after", disposition: build-note}
+      - {id: "12o:verification_plan[step 5]", severity: nit, origin: judgement, anchor: "verification_plan[step 5]", subject: "the build report names the tier selection that runs the step 5 suites", disposition: build-note}
+      - {id: "5d:scope[13]", severity: nit, origin: judgement, anchor: "scope[13]", subject: "410 for fallback.py is a target; the binding cap is 500", disposition: build-note}
+      - {id: "10:context[18]", severity: nit, origin: judgement, anchor: "context[18]", subject: "the build report records the red_overlap result and the wait or override", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
