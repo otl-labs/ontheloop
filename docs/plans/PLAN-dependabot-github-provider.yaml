@@ -41,7 +41,8 @@ scope:
     /terraform/github are exactly one, equal to {package-ecosystem, directory, schedule: {interval: weekly}}. Every other
     form is a FAIL through _report that prints the entries found - a missing or doubled entry; any further key (ignore,
     allow, cooldown, a zero pull-request limit); a schedule that is absent, null, empty or not weekly; and updates that
-    is missing or not a list, which counts as no entry. The module docstring gains one paragraph; examined() keeps its
+    is missing or not a list, which counts as no entry. A terraform entry for
+    another directory is left alone (none exists; it could not be armed for auto-merge). The module docstring gains one paragraph; examined() keeps its
     unit.
   new_imports: []
 - file: tests/checks/ci_guards/test_validate_dependabot_config.py
@@ -93,9 +94,12 @@ scope:
 - file: config/change_surface/github/settings_coverage.yaml
   action: Modify
   purpose: >-
-    surveyed_provider_version goes. known_options maps each managed type to its option paths in the locked 6.12.1 schema
-    (nested paths only for github_repository), written from the schema dump, never by hand, and wrapped at 120
-    columns (one line per type breaks the 2000-character line limit). The header explains known_options and says the terraform-validate job runs the survey.
+    surveyed_provider_version goes. known_options maps each of the seven managed types to the option paths of
+    the locked 6.12.1 schema, relative to the type - attr for a flat option, block for a nested block and block.attr (to any
+    depth) for what is inside it, for example deployment_branch_policy.protected_branches. github_repository lists only
+    its dotted paths, because its flat options are rows. The text comes from the prototype patch, or from the survey
+    itself, which prints every path the list lacks (terraform-validate's log, or a session where terraform/github's init
+    succeeds); never typed by hand. Lines wrap at 120 columns (one line per type breaks the 2000-character line limit). The header explains known_options and says the terraform-validate job runs the survey.
 - file: scripts/ci/dependabot_auto_merge.sh
   action: Modify
   purpose: >-
@@ -106,14 +110,15 @@ scope:
     is left out on purpose: a merge made with GITHUB_TOKEN starts no push workflow (rec-6001), so neither
     terraform-github-apply.yml's preview nor the mirror seed would run. The code owner, whose review these pull requests
     need anyway, merges them. Header note for the gate.
-- file: tests/test_dependabot_auto_merge_wiring.py
-  action: Modify
+- file: tests/test_dependabot_auto_merge_ecosystem.py
+  action: Create
   purpose: >-
-    New node test_an_ecosystem_off_the_list_never_invokes_gh over terraform, Terraform, new_one and an empty value, each
-    with no update type and a title a minor class can be derived from (all four are armed today).
-    TestAllowedUpdateTypesArmAutoMerge's exact-argv node also runs over the three listed ecosystems. The file is NEAR_CAP
-    (489 of 500 SLOC, 496 after); its harness can't be shared (validate_no_cross_test_imports). If plan_obligations
-    reports more than 492 at build start, stop and report to the plan owner; never a raise or a dropped case.
+    The ecosystem gate's nodes, run through the script with a small gh stand-in of their own.
+    test_an_ecosystem_off_the_list_is_never_armed over terraform, Terraform, new_one and an empty value, each with a minor
+    update type and with none (a title a minor class can be derived from), asserts gh is not called and the summary names
+    the value; test_a_listed_ecosystem_is_still_armed covers pip, github_actions and docker. A new file because
+    tests/test_dependabot_auto_merge_wiring.py stands at 489 of 500 SLOC and test files may not import from each other
+    (validate_no_cross_test_imports); that file is not edited and stays green.
 - file: .github/workflows/terraform-provider-mirror-seed.yml
   action: Modify
   purpose: >-
@@ -170,12 +175,12 @@ verification_plan:
     tests/validate/test_terraform_checks.py tests/validate/test_terraform_lock_readonly.py
     tests/checks/deps/validate_pre_glob_closure
     tests/checks/iam_tf/test_validate_github_settings_coverage.py
-    tests/checks/ci_guards/test_validate_dependabot_config.py tests/test_dependabot_auto_merge_wiring.py
-    tests/test_provider_mirror_seed.py -q
+    tests/checks/ci_guards/test_validate_dependabot_config.py tests/test_dependabot_auto_merge_ecosystem.py
+    tests/test_dependabot_auto_merge_wiring.py tests/test_provider_mirror_seed.py -q
     && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage
   expected: exit 0; every node passes and the coverage check prints ok
   fix_if: a node or the check fails; fix the code or the list, never an assertion this plan does not name
-  hermetic: true
+  hermetic: false
   graduation: waive
   graduation_waiver_reason: validate_dependabot_config and validate_github_settings_coverage are registered checks that run on the live files on every full tier and every fast tier that touches them; step 1 graduates the new gate's wiring.
 - step: 3
@@ -191,7 +196,8 @@ verification_plan:
   phase: post-deploy
   action: >-
     The survey ran against the real provider in the build PR's terraform-validate job, which holds network access and the
-    pinned Terraform (Decision 119: no session init of this root). Run before merge, on the pushed head. Read-only REST
+    pinned Terraform (Decision 119: no session init of this root). Run before merge, on the pushed head, once that
+    job has completed. Read-only REST
     through gh under the session's own proxied GitHub login.
   command: |-
     R=repos/otl-labs/ontheloop; j=$(gh api "$R/commits/$(git rev-parse HEAD)/check-runs?check_name=terraform-validate" --jq '.check_runs[0] | select(.conclusion == "success") | "\(.id) \(.html_url)"') && [ -n "$j" ] && echo "$j" && gh api "$R/actions/jobs/${j%% *}/logs" | grep -E "integrations/github [0-9.]+ matches"
@@ -214,7 +220,7 @@ verification_plan:
     whose only file is terraform/github/.terraform.lock.hcl, with auto_merge_off=true and terraform-validate success; a red
     terraform-validate that names a real provider change is also the plan working, and is reported to the operator
   fix_if: >-
-    no RUN by the due date, or a RUN and no PR while a newer 6.x release exists (report to the plan owner, who falls back
+    a PR but no RUN means the query's path or name is wrong, not that Dependabot never ran; no RUN by the due date, or a RUN and no PR while a newer 6.x release exists (report to the plan owner, who falls back
     to the weekly watcher agreed with the operator); no newer release than the locked one is UNPROVEN, never PASS
   hermetic: false
   after_merge: true
@@ -266,13 +272,23 @@ test_obligations:
 - source: scripts/ci/dependabot_auto_merge.sh
   behavior: a bump whose ecosystem is terraform, unknown or empty never invokes gh
   verification_step: 2
-  test_selector: tests/test_dependabot_auto_merge_wiring.py::test_an_ecosystem_off_the_list_never_invokes_gh
-  red_green_expectation: red before (all four values are armed), green after
+  test_selector: tests/test_dependabot_auto_merge_ecosystem.py::test_an_ecosystem_off_the_list_is_never_armed
+  red_green_expectation: red before (all eight cases are armed), green after
 - source: .github/workflows/terraform-provider-mirror-seed.yml
   behavior: a lock change of a mirrored root on main starts the seed
   verification_step: 2
   test_selector: tests/test_provider_mirror_seed.py::test_a_lockfile_change_on_main_reseeds_the_mirror
   red_green_expectation: red before (workflow_dispatch only), green after
+- source: .github/workflows/terraform-github-plan.yml
+  behavior: the header comment says the mirror seed starts by itself after a lock change
+  verification_step: 3
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  waiver_reason: A comment-only edit; no key, step or value of the workflow changes, so no test can fail without it. The full tier's workflow checks read the file.
+- source: ontheloop/ci_rca/taxonomy.yaml
+  behavior: the terraform-provider-mirror-seed row's rationale matches the workflow's new push trigger
+  verification_step: 3
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  waiver_reason: One rationale string changes; the row's tier, ci_rca and owner values stay. validate_ci_rca_taxonomy reads the file in the full tier.
 weakening_dispositions:
 - candidate: "[test-removed] tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_version_mismatch"
   disposition: planned-change
@@ -321,6 +337,20 @@ gate_rounds:
   - {id: "5d:scope[tests/checks/ci_guards/test_validate_dependabot_config.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/ci_guards/test_validate_dependabot_config.py]", subject: "where the new _VALID_CONFIG entry sits changes an unnamed test's outcome", disposition: fixed}
   - {id: "5d:scope[scripts/checks/_terraform.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_terraform.py]", subject: "the survey process is written as the literal python", disposition: fixed}
   - {id: "12c-1:test_obligations[config/change_surface/github/settings_coverage.yaml]", severity: nit, origin: judgement, anchor: "test_obligations[config/change_surface/github/settings_coverage.yaml]", subject: "the list obligation's red is unreachable in the execution order", disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 2
+  nits: 4
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158182431501"
+  category_consistency: []
+  findings:
+  - {id: "5d:verification_plan[step=2].hermetic", severity: blocking, origin: mechanical, anchor: "verification_plan[step=2].hermetic", subject: "step 2 is marked hermetic while it runs whole in-scope test files", disposition: fixed}
+  - {id: "12n:scope[tests/test_dependabot_auto_merge_wiring.py]", severity: blocking, origin: judgement, anchor: "scope[tests/test_dependabot_auto_merge_wiring.py]", subject: "the near-cap test file has no relief if the new nodes overshoot 500 SLOC", disposition: fixed}
+  - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "a wrong run selector could read as Dependabot never having run", disposition: fixed}
+  - {id: "5d:scope[config/change_surface/github/settings_coverage.yaml]", severity: nit, origin: judgement, anchor: "scope[config/change_surface/github/settings_coverage.yaml]", subject: "the known_options path grammar and the dump's source are not stated", disposition: fixed}
+  - {id: "5c:scope[scripts/checks/ci_guards/validate_dependabot_config.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_dependabot_config.py]", subject: "a terraform entry for another directory is not decided", disposition: fixed}
+  - {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "a check still in progress reads as a missing survey", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
