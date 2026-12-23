@@ -76,8 +76,8 @@ def build_findings(
     classification: dict[str, dict[str, list[str]]],
     fresh_open_rows: list[dict[str, Any]],
 ) -> dict[str, list[str]]:
-    """The four classes' final finding sets, each intersected against a FRESH open-rec read so a
-    rec closed or edited between census and escalate can never be acted on."""
+    """The four classes' final finding sets, each intersected with the open rows of escalate's own read so a
+    rec closed since the hand-off can never be acted on."""
     still_open = {row["id"] for row in fresh_open_rows}
     probe_split = classification["probe_split"]
     acceptance_quality = classification["acceptance_quality"]

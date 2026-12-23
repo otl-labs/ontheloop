@@ -179,10 +179,18 @@ class TestCmdEscalate:
                 "dependencies": ["rec-9"],
             },
             {"id": "rec-3", "status": "open", "file": "scripts/not_there.py", "acceptance": "", "title": "target is gone"},
+            {
+                "id": "rec-4",
+                "status": "open",
+                "file": "docs/PROJECT_CONTEXT.md",
+                "acceptance": "bin/venv-python -m scripts.validate --pre",
+                "title": "was changed since",
+            },
         ]
         rows = [{**row, "created_timestamp": created} for row in rows]
         monkeypatch.setattr(census_mod, "read_open_recs", lambda **kwargs: rows)
-        monkeypatch.setattr(census_mod, "collect_recent_commits", lambda **kwargs: [])
+        commit = {"sha": "abc", "date": "2026-11-01T00:00:00Z", "files": ["docs/PROJECT_CONTEXT.md"]}
+        monkeypatch.setattr(census_mod, "collect_recent_commits", lambda **kwargs: [commit])
         monkeypatch.setattr(cli, "_current_main_sha", lambda repo_root: "deadbeef")
         monkeypatch.setattr(
             probe_mod,
@@ -198,6 +206,7 @@ class TestCmdEscalate:
         out = capsys.readouterr().out
         for source in (
             escalate_mod.SOURCE_VACUOUS_PROBE,
+            escalate_mod.SOURCE_ACCEPTANCE_QUALITY,
             escalate_mod.SOURCE_DEPENDENCY_REF,
             escalate_mod.SOURCE_PREMISE_DEAD,
         ):
