@@ -152,7 +152,7 @@ def _stored_fields(doc: dict[str, Any] | None, read_target: Callable[[str], dict
 
 def _derivation_timing(name: str, spec: dict[str, Any], read_target: Callable[[str], dict[str, Any] | None]) -> Any:
     """A field's derivation.timing, read from its $ref target. Anything unreadable is None, so the field counts as stored."""
-    if spec.get("$ref"):
+    if isinstance(spec.get("$ref"), str):
         ref, spec = spec["$ref"], {}
         with suppress(ContractValidationError, OSError, yaml.YAMLError):
             target_file, target_field = _parse_ref(name, ref)
