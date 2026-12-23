@@ -75,9 +75,9 @@ scope:
     under load(tmp_root, env={}), where tmp_root holds only a copy of the checkout''s ontheloop/project.yaml, so a developer''s own
     clone file cannot change the layer (Path(source).relative_to(tmp_root); Resolved.source is absolute), with
     winning layer project_file and a non-empty value. test_no_bash_reader_holds_the_profile_name: the configured
-    name (read through load, never retyped) appears in neither .claude/hooks/session_start_aws.sh nor bin/sync-terraform-assets.sh
+    name (read through the same load(tmp_root, env={}), never retyped, so no ambient layer changes it) appears in neither .claude/hooks/session_start_aws.sh nor bin/sync-terraform-assets.sh
     as a :- default or a --profile operand. test_profile_row_names_the_one_module_that_reads_the_setting: the registry row''s
-    readers equal the modules under scripts/ and src/ that hold the string constant clouds.aws.profile (an ast scan, so prose
+    readers equal the modules under scripts/ and src/ that hold a string constant equal to clouds.aws.profile, not merely containing it (an ast scan, so prose
     and help text do not count).'
 - file: tests/test_aws_identity.py
   action: Modify
@@ -90,7 +90,8 @@ scope:
   action: Modify
   purpose: 'The venv stub answers profile-name with a fixture name. test_reports_session_user''s argv assertion becomes
     "-m scripts.aws_identity caller-arn" (planned change: the hook passes no --profile). New node test_hook_labels_the_resolved_profile:
-    the log names the stub''s fixture name and the caller-arn argv has no --profile.'
+    the log names the stub''s fixture name and the caller-arn argv has no --profile. New node test_hook_reports_an_unresolved_profile:
+    profile-name exits 1 with stderr text -> the log says unresolved, never that text, shows the caller-arn failed line, exit 0.'
 - file: tests/test_sync_terraform_assets.py
   action: Modify
   purpose: 'Harness.run stops defaulting AWS_PROFILE to the admin name (it would win over the setting and refuse every mirror node)
@@ -100,7 +101,8 @@ scope:
     (planned change, Decision 235: the name comes from the resolver): no AWS_PROFILE -> --profile <fixture name>; AWS_PROFILE=someone
     -> --profile someone; AWS_PROFILE=agent_platform_admin -> NO_PROFILE and no aws argv. The kept guarantee, no argv ever names
     the admin profile, is asserted in all three. New nodes test_no_profile_makes_no_aws_call
-    (venv stub fails -> mirror-sync: WARNING NO_PROFILE, no aws argv) and test_admin_profile_in_a_settings_layer_makes_no_aws_call
+    (two parameters: profile-name exits 1, and profile-name prints one empty line and exits 0, the default-chain answer; each
+    -> mirror-sync: WARNING NO_PROFILE, zero aws argv, a stale resolved tfrc removed) and test_admin_profile_in_a_settings_layer_makes_no_aws_call
     (OTL_AWS_PROFILE=agent_platform_admin -> NO_PROFILE, no aws argv, output never carries the name).
     test_error_line_withheld_when_the_shared_mask_is_unavailable keeps its purpose with a stub that answers profile-name
     and fails only the -c mask call.'
@@ -129,6 +131,7 @@ verification_plan:
     tests/test_aws_identity.py::test_profile_name_non_admin_refuses_an_admin_name tests/test_aws_identity.py::test_profile_name_none_prints_an_empty_line
     tests/test_aws_identity.py::test_profile_name_failure_prints_the_class_only
     tests/hooks/test_session_start_aws.py::test_reports_session_user tests/hooks/test_session_start_aws.py::test_hook_labels_the_resolved_profile
+    tests/hooks/test_session_start_aws.py::test_hook_reports_an_unresolved_profile
     tests/test_sync_terraform_assets.py::test_mirror_sync_follows_the_resolver_and_never_runs_as_admin tests/test_sync_terraform_assets.py::test_no_profile_makes_no_aws_call
     tests/test_sync_terraform_assets.py::test_admin_profile_in_a_settings_layer_makes_no_aws_call tests/test_sync_terraform_assets.py::test_error_line_withheld_when_the_shared_mask_is_unavailable
     -q && echo UNITS-OK
@@ -212,6 +215,11 @@ test_obligations:
   test_selector: tests/hooks/test_session_start_aws.py::test_hook_labels_the_resolved_profile
   red_green_expectation: red before (the hook passes --profile with its own default), green after
 - source: .claude/hooks/session_start_aws.sh
+  behavior: a failed profile-name is labelled unresolved and the hook still exits 0
+  verification_step: 1
+  test_selector: tests/hooks/test_session_start_aws.py::test_hook_reports_an_unresolved_profile
+  red_green_expectation: red before (the hook never asks for the name), green after
+- source: .claude/hooks/session_start_aws.sh
   behavior: neither bash reader holds the profile name
   verification_step: 1
   test_selector: tests/settings/test_aws_profile_setting.py::test_no_bash_reader_holds_the_profile_name
@@ -222,7 +230,7 @@ test_obligations:
   test_selector: tests/test_sync_terraform_assets.py::test_mirror_sync_follows_the_resolver_and_never_runs_as_admin
   red_green_expectation: red before (the literal ignores both the fixture setting and AWS_PROFILE), green after
 - source: bin/sync-terraform-assets.sh
-  behavior: no resolvable profile means no aws call
+  behavior: a failed profile-name and an empty name each mean no aws call
   verification_step: 1
   test_selector: tests/test_sync_terraform_assets.py::test_no_profile_makes_no_aws_call
   red_green_expectation: red before (the literal always syncs), green after
@@ -280,7 +288,7 @@ context:
 - 'Amendment 1 (2026-12-23): rec-6737 (PLAN-settings-current-homes-split, #3390) moves every this_repository block out of
   the registry into ontheloop/settings/current_homes.yaml and builds before this plan, so the resolved mark, its acceptance node
   and its obligation follow the block; the readers edit stays in the registry with its own node.'
-- 'Registry size: 464 of 500 effective lines measured after rec-6737''s move, so the amendment_log row needs no compaction.'
+- 'Registry size: 497 of 500 effective lines on main; rec-6737''s plan measured 464 after its move, a figure this build re-measures.'
 - 'Unbuilt plans on the same files (whichever builds second rebases): PLAN-aws-profile-literals-use-resolver (rec-6328, test
   module; builds first), PLAN-settings-current-homes-split (rec-6737, registry; builds first); plan_obligations lists the rest
   at build start.'
@@ -290,7 +298,7 @@ context:
 - 'Kept: graduated shards settings-job-cap-and-transport-units, aws-identity-caller-arn, session-start-aws-caller-arn, sync-terraform-assets-behaviour (whole files,
   still green with the planned rewrites), session-start-aws-no-account-id and sync-terraform-assets-every-namespace (their nodes
   run unchanged once the stubs answer profile-name).'
-- 'selection_budget: breadth_waived predicted (43 selected, 50-188 s against 188 s); declared.'
+- 'selection_budget: breadth_waived predicted (43 selected, 50-188 s against 188 s, estimated at planning; re-run at build start); declared.'
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -303,7 +311,8 @@ execution_steps:
 - 'Precondition: rec-6328''s build has merged (and so rec-6327''s, rec-6326''s and rec-6302''s), and rec-6737''s build has merged
   (ontheloop/settings/current_homes.yaml exists). Rebase onto main. If either has not, stop and tell the coordinator.'
 - 'scripts/aws_identity.py profile-name, then the hook, then the mirror sync, the git mv of setup-cloud-env-mirror-hygiene and its replacement record, then the current-homes entry, the registry
-  row''s readers and its amendment_log row.'
+  row''s readers and its amendment_log row. Re-measure the registry with plan_obligations on the rebased base; past 500 effective
+  lines, run scripts.checks.contracts.amendment_compact --write on it first (Decision 275 cl.4).'
 - 'Tests: the acceptance node, the bash-literal node, the new nodes and the planned-change rewrites.'
 - 'Execute the Verification Plan steps 1, 2 and 4; loop until pass (Decision 55).'
 - Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); Benjamin's
@@ -371,3 +380,17 @@ gate_rounds:
   round: 5
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:57434a9c7663e762c31b679dc31a5a2c7164714a623da9d2e49fc1709db567fc
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158763446616
+  blocking: 1
+  nits: 6
+  findings:
+  - {id: '12c-1:scope[10].purpose', severity: blocking, origin: judgement, anchor: 'scope[10].purpose', subject: 'test_no_profile_makes_no_aws_call now drives both the failing helper and the empty name', disposition: fixed}
+  - {id: '5d:context[8]', severity: nit, origin: judgement, anchor: 'context[8]', subject: 'Registry size and selection budget marked as figures the build re-measures', disposition: applied-wording}
+  - {id: '5d:scope[9].purpose', severity: nit, origin: judgement, anchor: 'scope[9].purpose', subject: 'New hook node drives the profile-name failure branch', disposition: applied-wording}
+  - {id: '5d:scope[7].purpose', severity: nit, origin: judgement, anchor: 'scope[7].purpose', subject: 'Literal node loads from the temp root; the ast scan matches the exact id', disposition: applied-wording}
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'closes_criteria stays empty (rec-5590 closes c33)', disposition: build-note}
+  - {id: '12n:execution_steps[1]', severity: nit, origin: mechanical, anchor: 'execution_steps[1]', subject: 'Step names the re-measurement and the amendment_compact relief', disposition: applied-wording}
+  - {id: '6:cites', severity: nit, origin: judgement, anchor: cites, subject: 'Re-scout and cite rec-6326''s Decision number once it lands', disposition: build-note}
