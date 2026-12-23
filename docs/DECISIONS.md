@@ -2,6 +2,77 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 314: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
+
+```yaml
+number: 314
+status: Decided
+decided_date: "2026-12-23"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 224, an entry with no kind (Decision 279 cl.2), and moves where a setting lives and which source
+    wins; undone, the shared profile name goes back to each clone and AWS_PROFILE is no longer read as input.
+amends: [224]
+plan: aws-profile-project-setting
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 224 cl.1 and cl.3, ratified clauses older than Decision 276 that change only by an entry
+    (cl.7): a dated note on 224 (amendment_forms, considered) cannot change a clause, and project-configuration.yaml
+    (considered) carries the rows, never the rule (Decision 224 cl.6).
+```
+
+**Status:** Decided
+**Date:** 2026-12-23
+**Warehouse ID:** dec-314 (per Decision 84 backfill)
+
+**Problem:** Decision 224 cl.1 gives "a profile name" as a machine setting, one clone's own choice. This repository's
+AWS profile name is not one: every clone and agent session signs in through the same name, which today is a constant
+in scripts/aws_profile.py copied in about twenty places (rec-6317). Cl.3 says a vendor variable is never read as input,
+yet the protected-action gate reads the session's own profile from AWS_PROFILE.
+
+**Intent:** A name every clone of a repository uses lives once, in the tracked settings file, and a session can still
+name its profile in AWS_PROFILE, where the gate sees it.
+
+**Decision:**
+1. **A shared profile name is a project setting (amends Decision 224 cl.1).** Cl.1's machine example "a profile name"
+   means one clone's own choice. A profile name every clone of a repository uses is a project setting: on the AWS cloud,
+   clouds.aws.profile in ontheloop/project.yaml, with OTL_AWS_PROFILE as its override variable, so a clone that needs
+   another name sets the variable or its clone file (cl.3's precedence).
+2. **AWS_PROFILE stays an input (amends Decision 224 cl.3).** A set AWS_PROFILE is read as input and wins over
+   clouds.aws.profile and its override variable, because the protected-action gate reads the session's own profile
+   from it (docs/contracts/protected-actions.yaml). No other vendor variable is read as input to the setting. Turn
+   capture is the one exception: it signs under the setting and never reads AWS_PROFILE, so a session that names an
+   admin profile is still captured under the shared name; capture is no protected action and the gate does not see
+   its SDK calls.
+3. **Coverage (Decision 181 cl.2).** validate_project_configuration holds the row's kind, homes and variable;
+   tests/settings/test_aws_profile_setting.py holds clause 1's precedence (the clone file and OTL_AWS_PROFILE over the
+   project file). Clause 2's order, AWS_PROFILE over the setting, is a residual owned by rec-6327, which makes
+   scripts/aws_profile.py read the setting and tests that order, and whose tests/telemetry_capture/test_capture_profile.py
+   holds clause 2's capture exception. The other readers move under rec-6328 (Python copies)
+   and rec-6329 (shell readers); until rec-6327 lands, the same test holds the constant in scripts/aws_profile.py equal
+   to the setting (Decision 301 cl.4).
+
+**Options considered:** An OTL_AWS_PROFILE value in each environment's variable field, the name never tracked --
+rejected: one manual step per environment, capture lost without warning while it is unset, and the gate cannot see it.
+A dated note on Decision 224 -- rejected: a note cannot change a ratified clause (Decision 276 cl.7).
+
+```yaml reversal-conditions
+decision: 314
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: profile-name-diverges
+    kind: manual
+    description: "Clones of one repository need different AWS profile names for routine work: re-decide whether the name is a project or a machine setting."
+```
+
+**Related:** Decisions 181, 224 (amended), 256, 276, 279, 295, 301; rec-6317, rec-6326, rec-4707.
+
+---
+
+
 ## Decision 314: A prevention is owed when a failing check comes back, not on every red (amends Decision 226 clause 5) (Decided)
 
 ```yaml
@@ -7116,6 +7187,8 @@ conditions:
 > **Amended by Decision 300 (2026-12-06):** Clause 4 does not reach session_capture: its adapter follows each session's evidence, so `otl init` writes none for it (Decision 300 cl.4).
 
 > **Update (2026-12-17):** Clause 7's first move is made: the region is clouds.aws.region in ontheloop/project.yaml and config/aws-region is gone (rec-5587, T4.40 c30). T4.40 c22 created `ontheloop/`, so read "once T4.24 creates `ontheloop/`" as done; T4.40 c33 moves the remaining rows.
+
+> **Amended by Decision 314 (2026-12-23):** Clause 1's "a profile name" means one clone's own choice; a profile name every clone shares is a project setting, and AWS_PROFILE stays an input above it, an exception to clause 3 (Decision 314 cl.1-2).
 
 ---
 
