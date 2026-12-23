@@ -40,7 +40,9 @@ scope:
   - scripts.telemetry_verify.quiet
 - file: tests/telemetry_verify/test_quiet.py
   action: Create
-  purpose: One node, run from NOTSET and from WARNING. The level is restored after a return and after an exception.
+  purpose: >-
+    One node, run from NOTSET and from WARNING: no logger is enabled for CRITICAL inside the block, and the level is
+    restored after a return and after an exception.
 - file: tests/telemetry_verify/test_main.py
   action: Modify
   purpose: >-
@@ -53,7 +55,8 @@ scope:
   action: Create
   purpose: >-
     Two nodes with live_env made unreachable: test_main_restores_the_logging_disable_level, the same proof for this command,
-    and test_the_command_line_ends_with_logging_still_disabled, which runs the module as __main__. A file of its own because
+    and test_the_command_line_ends_with_logging_still_disabled, which runs the module as __main__. An
+    autouse fixture sets the level to WARNING for each test and restores the worker's level. A file of its own because
     test_lambda_telemetry_causal_chain.py has 495 of 500 SLOC.
 bundled_recommendations:
 - rec-6491
@@ -82,8 +85,10 @@ verification_plan:
   phase: pre-deploy
   action: The helper, the causal-chain command, the command-line exit and the changed arrival test hold.
   command: >-
-    bin/venv-python -m pytest tests/telemetry_verify/test_quiet.py
-    tests/ducklake_neon_smoke_test/test_causal_chain_logging.py
+    bin/venv-python -m pytest
+    "tests/telemetry_verify/test_quiet.py::test_the_callers_level_is_back_after_a_return_and_after_an_exception"
+    "tests/ducklake_neon_smoke_test/test_causal_chain_logging.py::test_main_restores_the_logging_disable_level"
+    "tests/ducklake_neon_smoke_test/test_causal_chain_logging.py::test_the_command_line_ends_with_logging_still_disabled"
     "tests/telemetry_verify/test_main.py::test_the_entry_point_builds_its_own_reader"
     "tests/telemetry_verify/test_main.py::test_arrival_rejects_a_malformed_instant_and_keeps_logging_disabled" -q
   expected: exit 0; two helper cases, two causal-chain nodes and two telemetry_verify nodes pass
@@ -97,14 +102,15 @@ verification_plan:
   graduation_waiver_reason: Step 1 is the standing guard. These nodes are ordinary fast-tier tests, selected when their source changes.
 - step: 3
   phase: pre-deploy
-  action: The failing order from rec-6491, and the same order after the causal-chain tests, in one process with no shuffling.
+  action: The failing order from rec-6491, and the same order after each causal-chain test file, in one process with no shuffling.
   command: >-
-    for first in tests/telemetry_verify/test_main.py tests/ducklake_neon_smoke_test/test_lambda_telemetry_causal_chain.py; do
+    for first in tests/telemetry_verify/test_main.py tests/ducklake_neon_smoke_test/test_lambda_telemetry_causal_chain.py
+    tests/ducklake_neon_smoke_test/test_causal_chain_logging.py; do
     bin/venv-python -m pytest -o addopts= -p tests.fixtures.root_leak --disable-socket --allow-hosts=127.0.0.1,::1
     -p no:randomly -q "$first" tests/session/preflight/test_session_history.py || exit 1; done
-  expected: exit 0; both runs pass (before the change the first one fails on the worker-log test)
+  expected: exit 0; all three runs pass (before the change the first one fails on the worker-log test)
   fix_if: the worker-log test fails; some test in the first file still leaves logging disabled
-  hermetic: true
+  hermetic: false
   after_merge: false
   after_merge_reason: null
   graduation: waive
@@ -153,6 +159,19 @@ context:
 - "Sign-off: Benjamin asked on 2026-12-23 for unclaimed CI failures to be claimed and resolved here; the approach is reported to them as a notice, the moved assertion included."
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:03016a6d448b43a28777f2ba2053b855d7762a9187dc7a7b805f62a991416c30"}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 3
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158566177865"
+  category_consistency: []
+  findings:
+  - {id: "12c:verification_plan[1]", severity: blocking, origin: mechanical, anchor: "verification_plan[1]", subject: "step 2 names nodes, not whole files the plan creates", disposition: fixed}
+  - {id: "5d:acceptance_criteria[2]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the new causal-chain test file restores the worker's level, and step 3 runs the order after it too", disposition: fixed}
+  - {id: "12c:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "step 3 is hermetic: false", disposition: fixed}
+  - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the scope row says the node checks silence inside the block", disposition: fixed}
+  - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "re-measure SLOC and the affected set at build if a budget check flags either", disposition: build-note}
 weakening_dispositions:
 - candidate: "[assertion-changed] tests/telemetry_verify/test_main.py::test_arrival_rejects_a_malformed_instant_and_keeps_logging_disabled"
   disposition: planned-change
