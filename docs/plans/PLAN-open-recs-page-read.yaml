@@ -30,14 +30,16 @@ scope:
     action: Modify
     purpose: >-
       VERB_FIELDS gains open_recs_page with those ten columns, the first five held in a module constant beside _STATE_FIELDS.
-      NEAR_CAP: 490 of 500 SLOC on main 8821bf2e, 492 after this, and the unbuilt PLAN-persona-listing-row-counts adds 2. If main
-      is past 498 at build time, stop and tell the planner; never raise.
+      NEAR_CAP: 492 of 500 SLOC on main ce52da69, 494 after this. If main is past 498 at build time, stop and tell the planner;
+      never raise.
   - file: docs/contracts/read-engine.yaml
     action: Modify
     purpose: >-
       open_recs_page joins read_surface.named_verbs.verbs.ops_recommendations (validate_read_engine_verbs), with a terse
-      amendment_log row (field_add, semantic_break false). The log holds more full rows than Decision 282 keeps, so the same edit
-      compacts the one row scripts.checks.contracts.amendment_compact selects.
+      amendment_log row (field_add, semantic_break false). No compaction: on main ce52da69 with that row added,
+      amendment_compact.selected_rows returns [] (the one row past keep_full, 2026-08-26, carries migration_story, which the tool
+      refuses), so no existing row is edited. If another build has changed the log so that the tool selects a row, compact only
+      that row, with the tool.
   - file: scripts/backlog_health/census.py
     action: Modify
     purpose: >-
@@ -67,7 +69,7 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - read_open_recs returns every open rec through open_recs_page, and raises when a page comes back short of its total.
-  - The deployed reader answers open_recs_page, and the walk's row count matches open_recs_tally.
+  - The deployed reader answers open_recs_page, and the walk's row count is within 5 of open_recs_tally taken before and after it.
   - A backlog-health run on main that contains this build succeeds.
 verification_plan:
   - step: 1
@@ -187,21 +189,22 @@ test_obligations:
     red_green_expectation: red before (current_state is called), green after
 constraints:
   - Bind values only; no caller SQL crosses the reader boundary (Decision 84 I-3).
-  - One bounded read of the backlog per stage, never one read per rec (Decision 103, 2026-09-07 amendment).
+  - One bounded walk of the backlog per stage (one call today, one more per further 5,000 open recs), never one read per rec (Decision 103, 2026-09-07 amendment).
   - A completeness read is complete or says it is not (Decision 215 cl.2); a short walk raises.
   - The reader ships only through deploy-ducklake-lambdas.yml after the merge's full tier passes on main; build_lambda --deploy is not used.
   - No check, class or threshold of the monitor changes (Decisions 235 and 299).
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Measured 2026-12-23 on the live reader: the full-column read answers HTTP 413, 6,053,658 bytes against 6,000,000, for 3,021 open recs. The same recs in this verb's columns are 1,589,355 envelope bytes, about 526 a rec, so a full page of 5,000 is about 2,630,000."
-  - "Prototype: /mnt/project-files/backlog-health-projected-read-rec-6594/prototype.patch, applies cleanly on main 84684594, where step 3's files pass (459 tests). On all 3,021 live open recs, run_census and classify_all return identical results from full rows and from this verb's columns, in 1 call."
-  - "PLAN-backlog-health-handoff-fields, on the same census files, is built (PR 3322). Unbuilt plans on the same files: PLAN-persona-listing-row-counts (ducklake_reader_client.py, +2 SLOC; read-engine.yaml), PLAN-aws-profile-resolver-reads-setting (ducklake_reader_client.py), PLAN-cross-day-transcript-search (read-engine.yaml). Whichever builds second rebases and re-runs amendment_compact."
+  - "Prototype: /mnt/project-files/backlog-health-projected-read-rec-6594/prototype.patch, rebuilt on main ce52da69, where step 3's files pass. On all 3,021 live open recs, run_census and classify_all return identical results from full rows and from this verb's columns, in 1 call."
+  - "PLAN-backlog-health-handoff-fields (PR 3322) and PLAN-persona-listing-row-counts (PR 3323), on the same files, are built. Unbuilt plans on the same files: PLAN-aws-profile-resolver-reads-setting (ducklake_reader_client.py), PLAN-cross-day-transcript-search (read-engine.yaml). Whichever builds second rebases."
   - "rec-6594 asked for the verb to be live before the caller moves. One PR instead: the caller runs only in the weekly job and by hand, so between merge and reader deploy (about 1 to 2 hours while main is green, longer while it is red, Decision 249) a run fails loudly on an unknown verb, as it fails today. Don't merge on a Monday between 07:00 and 10:00 UTC."
   - "Decision 215's reversal condition scoped-full-column-read-over-budget names this read; this plan moves it. rec-4236 keeps the other scoped reads it lists; rec-4240 removes open_recs, which this verb does not extend."
   - "Decision 215 cl.1 rejects paging the full table because it rebuilds a local copy, loads agent context and pays egress per page. None applies: open recs only, no long text, not agent-facing, no copy kept, one page today."
   - "Decision 103's 2026-09-07 amendment describes the read as census.py's single current_state call. Its rule, one read per stage and never one per rec, holds here; the call's name is history, and Decision 215 later sent this read to a bounded verb. No Decision text changes."
-  - "Lambda assessment: ducklake_named_reads.py ships in the reader; other packages carry it as unused registry data and take it on their own channels. No Terraform, table or schema change."
+  - "Lambda assessment: ducklake_named_reads.py ships in the reader, whose live check is step 5. The other packages that carry it, and data-pipeline (deploy-prod-lambdas.yml), which carries ducklake_reader_client.py, hold it as unused registry data and take it on their own channels with no check owed. No Terraform, table or schema change."
   - "selection_budget 2026-12-23: predicted breach (514 to 1993 s against 1110 s), nearly all from importers of ducklake_reader_client.py. breadth_waived on measurement: PR 2525 edited the same two src/common files and its pr-validate took 589 s; PR 2941 edited ducklake_reader_client.py and took 370 s."
+  - "The graduation walk writes two new shards: backlog-health-reads-open-recs-by-page and open-recs-page-walks-every-open-rec."
   - "Kept shards on these test files: backlog-health-census-anchors-pytest-target, backlog-health-package-suite, named-reads-v4-recs-verbs, recs-by-tag-filters-and-orders-newest-first, recs-related-verb-registered, telemetry-event-reads-registry."
   - "Approach signed off by Benjamin on 2026-12-23: pages of 5,000, over one unpaged response, which would reach the limit again in about 14 months."
   - "red_overlap 2026-12-23: clear, no reds. priority_blockers rec-6594: none."
@@ -209,6 +212,19 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cd38273ba3d6df9e87e2bfa138576121fd6cd0888721cd8201e1fb2c27d57bff"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ee48d0219df50f3969661881c690aaa4c5364c9ffcc31a2fe217f7d3dc1caf67"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158470457140
+    findings:
+      - {id: "5d:scope[2].purpose", severity: blocking, origin: mechanical, anchor: "scope[2].purpose", subject: "amendment_compact selects no row on read-engine.yaml since PR 3323, so the row now says no compaction and why", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "PLAN-persona-listing-row-counts is built; re-measured on ce52da69 the file is 492 before and 494 after, not 490 and 492", disposition: fixed}
+      - {id: "12b:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the Lambda line names data-pipeline and its channel", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "criterion 2 states the margin of 5 that step 5 asserts", disposition: fixed}
+      - {id: "5d:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps", subject: "a context line names the two registry shards the graduation walk writes", disposition: fixed}
+      - {id: "6:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "the Decision 103 constraint says one bounded walk per stage, never one read per rec", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -216,7 +232,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Start from a main that contains 84684594 (PR 3322), which edits the same census file and test.
+  - Start from a main that contains 84684594 (PR 3322) and 6af130c7 (PR 3323), which edit the same files.
   - Apply the scope rows, starting from the prototype patch.
   - >-
     Run scripts.checks.verification.validate_weakening_candidates and add weakening_dispositions: the renamed census test and
