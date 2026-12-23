@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-telemetry-failure-alarms.yaml
 phase: >-
   rec-6630: alarms on the telemetry functions T2.36 (complete) put in production; closes no criterion.
 closes_criteria: []
-cites: [dec:55, dec:270, dec:272, dec:275, dec:282, dec:283]
+cites: [dec:239, dec:256, dec:270, dec:272, dec:275, dec:282, dec:283, dec:55, dec:79]
 amends: []
 introduces: []
 scope:
@@ -40,7 +40,8 @@ scope:
     action: Create
     purpose: >-
       Four alarms on the existing alerts topic, each with alarm and recovery emails, Sum, 1 of 4 periods, notBreaching, written
-      out one by one (the trusted plan screen refuses for_each). ducklake-telemetry-content-failures: HandledFailures above 0 in
+      out one by one (the trusted plan screen refuses for_each). The header says these report availability and sit outside the
+      platform-security family on purpose; the content reader's access and change alarms stay in it (Decision 270 cl.3). ducklake-telemetry-content-failures: HandledFailures above 0 in
       900 s. ducklake-telemetry-reader-refused, -writer-refused and -content-refused: AWS/Lambda Throttles in 300 s at 6, 1 and
       30 or more. The content function's name is a local (the function lives in terraform/bootstrap).
   - file: tests/checks/iam_tf/test_telemetry_handled_failure_alarms.py
@@ -68,7 +69,8 @@ scope:
   - file: docs/contracts/ducklake_telemetry_writer.yaml
     action: Modify
     purpose: >-
-      The C6 log line invariant names HandledFailures and the alarm that reads it; one terse amendment_log row. The file is 79
+      The C6 log line invariant names HandledFailures and the alarm that reads it, and the two lines that say a 5xx pages
+      "through Url5xxCount" say only that it pages, since that held on the Function URL alone; one terse amendment_log row. The file is 79
       bytes under its cap, so it is paid for by dropping three asides the file already says elsewhere (the log line counts
       repeated in the rec-4317 residual, how the census window was aligned, the census's note on older checkouts); terse rows may
       not change. The file ends no larger than main's copy, measured at build time (Decision 275 cl.3), no raise.
@@ -80,7 +82,7 @@ item_outcomes:
     The change adds a count to log lines, and alarms that read it. What the readers serve, what the writer commits, and every
     retry, limit and schedule are untouched.
 infrastructure_dependencies:
-  - "Order: the merge's automatic apply creates the alarms; the reader and writer code ships by deploy-ducklake-lambdas after main's CI is green; the content reader's code ships with its next approved deploy-telemetry-content run. Until then the new metric has no data and its alarms stay OK."
+  - "Order: the merge's automatic apply creates the alarms; the reader and writer code ships by deploy-ducklake-lambdas after main's CI is green; the content reader's code ships with its next approved deploy-telemetry-content run (rec-6603's reader fix needs one, and can share it). Until then the new metric has no data and its alarms stay OK."
 acceptance_criteria:
   - Each telemetry function's own 5xx answers and its refused calls reach an alarm that emails, whichever route carried the call.
   - A 5xx forced through the API route puts that function's alarm into ALARM within 15 minutes.
@@ -154,6 +156,28 @@ verification_plan:
   - step: 4
     phase: post-deploy
     action: >-
+      The reader's and the writer's new code is live (Decision 79). DUCKLAKE_RUN is the first deploy-ducklake-lambdas.yml run whose
+      gate log reads "DEPLOY-GATE deploy ... sha=S" with the build's merge (MERGE_SHA) an ancestor of S; export both.
+    command: |
+      runs=repos/otl-labs/ontheloop/actions
+      jobs=$(gh api "$runs/runs/$DUCKLAKE_RUN/jobs?per_page=100")
+      echo "$jobs" | jq -r '.jobs[] | "\(.name) \(.conclusion)"'
+      for want in deploy-telemetry-twin telemetry-twin-smoke deploy-telemetry telemetry-smoke; do echo "$jobs" | jq -e --arg w "$want" 'any(.jobs[]; .name == $w and .conclusion == "success")' >/dev/null || exit 1; done
+      gate=$(echo "$jobs" | jq -r '[.jobs[] | select(.name | test("^gate"))][0].id')
+      sha=$(gh api "$runs/jobs/$gate/logs" | grep -o 'DEPLOY-GATE deploy reason=[^ ]* sha=[0-9a-f]*' | sed 's/.*sha=//')
+      test -n "$sha" && git merge-base --is-ancestor "$MERGE_SHA" "$sha" && echo ducklake_deploy_ok
+    expected: The job list, with the four telemetry deploy and smoke jobs at success, then ducklake_deploy_ok, exit 0.
+    fix_if: >-
+      a telemetry production hold (telemetry-smoke skipped) is a wait, so run again on the first run after it clears; a failed deploy or
+      smoke job is this plan's to root-cause (Decision 55), never to deploy by hand
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The DuckLake channel deploys only main commits after CI.
+    after_merge_due_days: 7
+  - step: 5
+    phase: post-deploy
+    action: >-
       One read with a 1 ms deadline, sent through the API route, makes the reader answer its own 504, and that puts the reader's
       alarm into ALARM within 15 minutes. It changes no data and sends one alarm and one recovery email. Run it in the background.
     command: |
@@ -181,17 +205,40 @@ verification_plan:
       A route line ending in telemetry/reader, a forced 504 line, then a minute line reading ALARM, exit 0. Before this change the same
       call left the alarm OK (EVIDENCE.md, 2026-12-23 09:57:57Z).
     fix_if: >-
-      15 minutes pass without ALARM: check first that the deploy-ducklake-lambdas run that shipped the build has finished, then whether
+      15 minutes pass without ALARM: check first that step 4 has passed, then whether
       DuckLakeInvocation HandledFailures has a datapoint (no datapoint means CloudWatch did not extract the line; a datapoint
       means the alarm's dimension or expression is wrong)
     hermetic: false
     graduation: not-applicable
     after_merge: true
-    after_merge_reason: Needs the automatic apply and then the governed DuckLake code deploy.
+    after_merge_reason: Needs the automatic apply and step 4's deploy.
     after_merge_due_days: 7
-  - step: 5
+  - step: 6
     phase: post-deploy
-    action: The transcript content reader's count equals the 5xx answers the API recorded for it, from the count's first datapoint on.
+    action: >-
+      The content reader's new code is live (Decision 79, Decision 272's residual, rec-5333). If an approved deploy-telemetry-content.yml
+      run already shipped the build's merge, that run is CONTENT_RUN. If none has by the due date, dispatch the workflow from main with
+      force true and ask the operator, by name, to approve its telemetry-content-deploy Environment. Export MERGE_SHA and CONTENT_RUN.
+    command: |
+      runs=repos/otl-labs/ontheloop/actions
+      jobs=$(gh api "$runs/runs/$CONTENT_RUN/jobs?per_page=100")
+      echo "$jobs" | jq -r '.jobs[] | "\(.name) \(.conclusion)"'
+      for want in build deploy record; do echo "$jobs" | jq -e --arg w "$want" 'any(.jobs[]; .name == $w and .conclusion == "success")' >/dev/null || exit 1; done
+      gate=$(echo "$jobs" | jq -r '[.jobs[] | select(.name | test("^gate"))][0].id')
+      sha=$(gh api "$runs/jobs/$gate/logs" | grep -o 'DEPLOY-GATE deploy reason=[^ ]* sha=[0-9a-f]*' | sed 's/.*sha=//')
+      test -n "$sha" && git merge-base --is-ancestor "$MERGE_SHA" "$sha" && echo content_deploy_ok
+    expected: The job list, with build, deploy and record at success, then content_deploy_ok, exit 0.
+    fix_if: the run waits for approval (ask the operator); a readback mismatch in the deploy job (stop and find the cause, never deploy by hand)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Only the operator can release a content reader deploy, and it ships main commits only.
+    after_merge_due_days: 14
+  - step: 7
+    phase: post-deploy
+    action: >-
+      The transcript content reader's count equals the 5xx answers the API recorded for it, from the count's first datapoint on. The read
+      of the API access log diagnoses that route's own failures (Decision 256).
     command: |
       a() { aws "$@" --profile agent_platform --region eu-west-2 --output json; }
       end=$(( $(date +%s) - 600 )); from=$(( end - 14 * 86400 ))
@@ -202,14 +249,14 @@ verification_plan:
       answered=$(a logs filter-log-events --log-group-name /aws/apigateway/agent-platform-ducklake-api --start-time "$(( $(date -d "$first" +%s) * 1000 ))" --end-time "$(( end * 1000 ))" --filter-pattern '{ ($.resourcePath = "/telemetry/content") && ($.status = "5*") && ($.integrationStatus = "200") }' | jq '.events | length')
       echo "since $first counted $counted answered $answered"
       jq -en "$counted > 0 and $counted == $answered"
-    expected: One line with the two counts equal and above 0, then true, exit 0. WAIT is a wait for the first failure after the reader's next approved deploy.
+    expected: One line with the two counts equal and above 0, then true, exit 0. WAIT is a wait for the first failure after step 6's deploy.
     fix_if: >-
       answered is above counted: the hour of the deploy itself can hold failures from before it, so run again once 14 days no longer
       reach it; if they still differ, or the API log shows failures and no datapoint exists, the content reader's lines are not extracted
     hermetic: false
     graduation: not-applicable
     after_merge: true
-    after_merge_reason: Needs the content reader's next approved deploy and then one natural failure; it has no request that forces a 5xx.
+    after_merge_reason: Needs step 6's deploy and then one natural failure; the content reader has no request that forces a 5xx.
     after_merge_due_days: 60
 test_obligations:
   - source: src/common/ducklake_metrics.py
@@ -259,10 +306,11 @@ context:
   - "Replay of 14 days: content failures 6 alarms, content refusals 3, reader failures 4, reader refusals 2 to 3, writer refusals 1 to 3. Most content failures are rec-6603's memory fault, whose fix is being planned."
   - "Cost, eu-west-2: six more alarm metrics at 0.10 USD a month, plus a custom metric billed only for the hours it has data. Under 1 USD a month; rec-6630 estimated 1.50."
   - "Rejected: a log metric filter (the apply role has no logs:PutMetricFilter, so it needs an admin apply) and API Gateway's 5XXError (one count for a route's failures and refusals together)."
-  - "The writer's log line already carries this metric format in production (telemetry-writer-emf-meta-schema). All three functions log in Text, which extraction needs; the content reader's own log group is proven by step 5."
+  - "The writer's log line already carries this metric format in production (telemetry-writer-emf-meta-schema). All three functions log in Text, which extraction needs; the content reader's own log group is proven by step 7. The writer answered no 5xx in the 14 days and none can be forced safely, so its count is proven by step 1 and its deploy only."
   - "Existing alarm platform-security-telemetry-content-errors (bootstrap) already covers a crash of the content reader, so the new content alarm reads handled failures only."
   - "Kept graduated shards (additive edits to the files they name): ducklake-invocation-log-line, telemetry-writer-emf-meta-schema, preflight-summary-unavailable-and-agent-facing, telemetry-append-writer-edge-request-shared, telemetry-blob-writer-edge-adapter-shared, reader-dq-check-action, reader-typed-terminal-errors."
   - "Neighbours, no shared file: rec-3908's build (PR 3321). rec-4254's plan edits ducklake_telemetry_reader.tf and ducklake_telemetry_writer.tf in other blocks; rec-5443's plan (merged) lists what Terraform may read, and these alarms read only locals, function_name and the topic's arn."
+  - "Decision-scout r1: FLAGS_FOUND, no BLOCK. WARN Decision 79 (no deploy steps): fixed, steps 4 and 6. NOTE Decision 270 (content alarms outside the platform-security family): placement kept and said in the file header. CITE 55, 79, 239, 256, 270, 272, 275, 282, 283. Decisions triaged: 262 of 262. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5."
   - "red_overlap 2026-12-23: verdict clear."
   - "selection_budget 2026-12-23: breadth_waived, 99 tests selected, predicted test half 133 to 511 s; ducklake_metrics.py is bundled by all eight DuckLake functions. tests/test_ducklake_reader_handler.py goes from 491 to 492 of 500 lines of code."
 pre_implementation_checklist:
@@ -277,7 +325,8 @@ execution_steps:
   - terraform/personal/ducklake_telemetry_reader.tf and ducklake_telemetry_writer.tf -- m3 and the sum; ducklake_telemetry_call_alarms.tf -- the four alarms; terraform fmt.
   - docs/contracts/ducklake_telemetry_writer.yaml -- the invariant and one amendment row, paid for by the three repeated asides; measure with wc -c.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
-  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 3 to 5 and the proof PR.
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 3 to 7 and the proof PR.
   - 'Report: what was implemented, verification results'
 rollback: Revert the build commit; CI's apply deletes the four alarms (a delete waits for the gated approval) and restores the two sums, and the next governed deploy stops the count. No data or schema change.
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ada3b816bf06ac8146962dc3497c944794a7fd676638d23c87a5ea04f6ece285"}
