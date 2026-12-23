@@ -1,0 +1,62 @@
+name: diag rec-6574 (temporary, never merged)
+
+on:
+  push:
+    branches: ['agent/project-thread-iybrze']
+    paths: ['.github/workflows/diag-rec-6574.yml', '.github/diag/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-rec-6574
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    permissions:
+      contents: read
+      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: full-1, os: ubuntu-latest, mode: full}
+          - {id: full-2, os: ubuntu-latest, mode: full}
+          - {id: full-3, os: ubuntu-latest, mode: full}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+    - name: Start the monitor
+      env:
+        DIAG_TOKEN: ${{ github.token }}
+        DIAG_REPO: ${{ github.repository }}
+        DIAG_SHA: ${{ github.sha }}
+        DIAG_NAME: diag ${{ matrix.id }}
+      run: |
+        cp .github/diag/monitor.py /tmp/monitor.py
+        sudo --preserve-env=DIAG_TOKEN,DIAG_REPO,DIAG_SHA,DIAG_NAME RUNNER_TRACKING_ID= \
+          setsid nohup /usr/bin/python3 -I /tmp/monitor.py > /tmp/monitor.log 2>&1 < /dev/null &
+        sleep 5; sudo pgrep -af monitor.py; cat /tmp/monitor.log
+    - uses: ./.github/actions/aws-region
+      if: matrix.mode == 'full'
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      if: matrix.mode == 'full'
+      with:
+        python-version-file: '.python-version'
+    - name: Install
+      if: matrix.mode == 'full'
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-dev.txt
+    - name: Full tier, repeated until minute 80
+      if: matrix.mode == 'full'
+      env:
+        PYTHONUNBUFFERED: "1"
+      run: |
+        end=$(( $(date +%s) + 78 * 60 ))
+        while [ "$(date +%s)" -lt "$end" ]; do timeout $(( end - $(date +%s) )) python -m scripts.validate || true; done
