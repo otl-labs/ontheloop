@@ -149,3 +149,42 @@ class TestEdges:
         (tmp_path / "second").mkdir()
         root2 = _tree(tmp_path / "second", body)
         assert nodes.unresolved_nodes(["tests/test_x.py::TestA::test_gone"], root2) == ["tests/test_x.py::TestA::test_gone"]
+
+
+BANNER = "=========================== short test summary info ============================"
+
+
+class TestFailureSummary:
+    def test_ids_with_parameters_and_messages(self) -> None:
+        lines = [
+            BANNER,
+            "FAILED tests/a.py::test_p[a b]",
+            "FAILED tests/a.py::test_p[c - d] - AssertionError: value",
+            "FAILED tests/a.py::TestK::test_m - assert [1] - 2",
+            "ERROR tests/b.py - ImportError: x",
+            "!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!",
+            "================= 3 failed, 2 passed, 1 error in 61.41s (0:01:01) =================",
+            "a-plugin-warning",
+        ]
+        assert nodes.failure_summary("\n".join(lines)) == (
+            "failing: tests/a.py::TestK::test_m, tests/a.py::test_p[a b], tests/a.py::test_p[c - d], tests/b.py; "
+            "3 failed, 2 passed, 1 error"
+        )
+
+    def test_nested_run_in_captured_output_is_ignored(self) -> None:
+        inner = [BANNER, "FAILED inner.py::test_x - boom", "1 failed in 0.01s"]
+        outer = [BANNER, "FAILED tests/a.py::test_outer - assert 1", "1 failed, 4 passed in 2.00s"]
+        assert nodes.failure_summary("\n".join(inner + outer)) == "failing: tests/a.py::test_outer; 1 failed, 4 passed"
+
+    def test_bounded_in_count_and_length(self) -> None:
+        lines = [BANNER, *(f"FAILED tests/a.py::test_{i}" for i in range(7)), "7 failed in 1.00s"]
+        text = nodes.failure_summary("\n".join(lines))
+        assert "test_4 (+2 more); 7 failed" in text
+        assert "test_5" not in text
+        long_id = "tests/a.py::test_p[" + "q" * 5000 + "]"
+        assert nodes.failure_summary(f"{BANNER}\nFAILED {long_id}") == f"failing: {long_id[:300]}..."
+
+    def test_no_ids(self) -> None:
+        assert nodes.failure_summary("no tests ran in 0.02s") == "no tests ran"
+        assert nodes.failure_summary("FAILED tests/a.py::test_x\nboom") == ""
+        assert nodes.failure_summary("") == ""

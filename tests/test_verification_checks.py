@@ -93,6 +93,13 @@ class TestCommandExitZeroCheck:
     def test_slot(self) -> None:
         assert CommandExitZeroCheck(name="x").slot == "command_exit_zero"
 
+    def test_failure_keeps_both_streams(self) -> None:
+        """pytest names its failures on stdout; a warning on stderr must not hide them (rec-6146)."""
+        script = "echo FAILED tests/a.py::t; echo a-plugin-warning >&2; exit 1"
+        result = CommandExitZeroCheck(name="t", command=["bash", "-c", script]).run()
+        assert result.actual == "FAILED tests/a.py::t\na-plugin-warning"
+        assert CommandExitZeroCheck(name="t", command=["bash", "-c", "echo only-err >&2; exit 1"]).run().actual == "only-err"
+
 
 # ---------------------------------------------------------------------------
 # Slot 2: command_output_matches

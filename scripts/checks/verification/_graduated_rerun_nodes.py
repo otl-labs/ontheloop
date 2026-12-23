@@ -1,4 +1,5 @@
-"""Static pytest node-id resolution for the graduated-record standing re-run (rec-4831, rec-4115's design).
+"""Pytest node ids for the graduated-record standing re-run: static resolution (rec-4831, rec-4115's design), and
+the failing ids a red run printed (failure_summary, rec-6146).
 
 Pure ast: no pytest import, no collection. A node id "path.py[::Class[::Nested]]::function[param]" resolves
 when the file exists and the Class/function segments are found by an ast walk (a "[...]" parameter suffix is
@@ -9,6 +10,7 @@ of a flag that takes one (-k, -m, ...) is skipped with it.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 _VALUED_FLAGS = frozenset(
@@ -31,6 +33,41 @@ _VALUED_FLAGS = frozenset(
     }
 )
 _TRIVIAL_BASES = frozenset({"object", "TestCase", "unittest.TestCase"})
+_SUMMARY_BANNER_RE = re.compile(r"^=+ short test summary info =+$")
+_COUNT_LINE_RE = re.compile(r"^(?:=+ )?((?:\d+ [a-z ]+(?:, )?)+|no tests ran) in [\d.]+s\b")
+_MAX_FAILING = 5
+_MAX_ID_CHARS = 300
+
+
+def _failing_id(line: str) -> str | None:
+    """The node id of a short-summary line, without its message (it can echo values, and CI logs are public)."""
+    kind, _, rest = line.partition(" ")
+    if kind not in ("FAILED", "ERROR") or not rest:
+        return None
+    head = rest.split(" - ", 1)[0]
+    if "[" in head and not head.endswith("]"):
+        param, closed, _ = rest.partition("] - ")
+        return param + "]" if closed else rest
+    return head
+
+
+def failure_summary(output: str) -> str:
+    """ "failing: <id>, <id> (+N more); 1 failed, 2 passed" from a pytest run's output, or "" when it prints neither.
+
+    Reads from the last summary banner on, so a pytest run nested in a test's captured output is not mistaken for this one.
+    """
+    lines = [line.rstrip() for line in output.splitlines()]
+    banners = [i for i, line in enumerate(lines) if _SUMMARY_BANNER_RE.match(line)]
+    ids = {found for line in lines[banners[-1] :] if (found := _failing_id(line))} if banners else set()
+    counts = [match.group(1) for line in lines if (match := _COUNT_LINE_RE.match(line))]
+    parts: list[str] = []
+    if ids:
+        shown = [i if len(i) <= _MAX_ID_CHARS else i[:_MAX_ID_CHARS] + "..." for i in sorted(ids)[:_MAX_FAILING]]
+        more = f" (+{len(ids) - _MAX_FAILING} more)" if len(ids) > _MAX_FAILING else ""
+        parts.append(f"failing: {', '.join(shown)}{more}")
+    if counts:
+        parts.append(counts[-1])
+    return "; ".join(parts)
 
 
 def node_arguments(args: list[str]) -> list[str]:
