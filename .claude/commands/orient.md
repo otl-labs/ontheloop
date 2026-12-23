@@ -34,6 +34,13 @@ For the ad-hoc lane (Section 6's trailing subsection, below): `followon_recs`,
 DEGRADED recommendation pull from a genuinely empty lane rather than reading an unknown Critical
 population as a silent zero.
 
+For Section 5: the one warehouse read orient makes, with `<rec ids>` the priority recs the operator named (none
+named: run only the first):
+```bash
+bin/venv-python -m scripts.roadmap.priority_blockers --paused
+bin/venv-python -m scripts.roadmap.priority_blockers <rec ids>
+```
+
 For Section 7: `emergent_north_star`, the advisory bucket preflight computes from committed files
 only (Decision 243 clause 8).
 
@@ -58,7 +65,7 @@ Apply the `orient` skill methodology to produce the seven-section chat deliverab
 6. /plan Prompts with Overlap Matrix
 7. Emergent North Stars (advisory)
 
-See the skill's Deliverable Shape section for the full spec of each, except Section 2's CI-RCA triage rendering, Section 6's ad-hoc lane trailing subsection and Section 7, all specified below.
+See the skill's Deliverable Shape section for the full spec of each, except Section 2's CI-RCA triage rendering, Section 6's ad-hoc lane trailing subsection and Section 7, all specified below. Section 5 also takes the pause and blocker rendering below.
 
 ### CI-RCA Triage rendering (deliverable Section 2)
 
@@ -139,6 +146,16 @@ Render (within the total cap of 3):
 /plan rec-NNNN: follow-on of PLAN-<parent_plan> -- <title>
 /plan <rec_id>: <rationale>   # priority-queue head
 ```
+
+### Pause and blocker rendering (deliverable Section 5)
+
+The one home of this rendering. Put the output of the Step 2 read at the top of Section 5: due pauses not yet raised
+and open blockers first, then the other paused recs and the raised-due count line. A read that exits non-zero renders
+as **UNAVAILABLE**, never as "no pauses" or "no blockers" (Decision 215).
+
+Call bound (Decision 88): one `recs_by_tag` page per 100 paused recs plus one `recs_by_ids` call per 50 for their
+reasons, and one `recs_by_ids` call per 50 recs per level of the walk. This read is the one exception to the
+cache-only rule; it writes nothing, so "Write nothing" below is unchanged.
 
 ### Emergent North Stars rendering (deliverable Section 7)
 

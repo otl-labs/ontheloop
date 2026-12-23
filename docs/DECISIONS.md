@@ -2,6 +2,62 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 312: A failing persona verdict stands on its commit -- a later run on the same head never clears it, only a new head or the operator's override does (amends Decisions 264 and 271) (Decided)
+
+```yaml
+number: 312
+status: Decided
+decided_date: "2026-12-22"
+kind:
+  value: direction
+  justification: >-
+    It widens the no-override refusal of Decision 264, a direction entry, to a verdict an agent re-ran away; undone,
+    an agent can clear a REVISE by repeating the review.
+amends: [264, 271]
+plan: rerun-cannot-clear-revise
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes which check run Decision 264 cl.1 and cl.4 and Decision 271 cl.1 judge, ratified clauses that change
+    only by an entry (Decision 276 cl.7); a dated note (amendment_forms, considered) cannot change a clause's meaning.
+```
+
+**Status:** Decided
+**Date:** 2026-12-22
+**Warehouse ID:** dec-312 (per Decision 84 backfill)
+
+**Problem:** Decision 264 judges the newest check run of a name, so a persona's newest verdict on a head decides. The
+models vary: of six heads whose REVISE was judged again in December 2026, four later read PROCEED with nothing changed
+(rec-6477). Repeating the run until it passes would clear a refusal that Decision 264 cl.3 says no agent can override.
+All four were test repeats; no merge has used one.
+
+**Intent:** Only a new commit or the operator clears a failing verdict.
+
+**Decision:**
+1. **A failing verdict stands (amends Decision 264 cl.1 and cl.4 and Decision 271 cl.1).** Once the verdict App posts a BLOCK or REVISE for a
+   persona on a head, that check decides the persona's result on that head, whatever a later run there concludes. A new
+   head is judged afresh.
+2. **What clears it.** Only the operator's recorded override (T4.32 c6) posted after it, which clears every failing
+   verdict of that persona posted before it on that head. The override can name the standing verdict even when a later
+   run passed. An operator merge in the GitHub UI stays the release valve, and there is no agent override.
+3. **What does not stand.** A run that ended without a verdict, such as no result, a timeout or a missing scout verdict,
+   still refuses while it is the newest, and may be re-run. A passing verdict does not stand: a later failing one
+   replaces it.
+4. **Coverage (Decision 181 cl.2).** Clauses 1-3: one function that the gate check, the merge gate and the override all
+   read, and its tests. Residuals: a commit that changes nothing still gets a fresh verdict, left open by the operator
+   because it is rare and is a real second review; the scout verdict carried to a later head still reads the newest run,
+   to change before decision_scout's lane reads actions (rec-6517); code_reviewer has no override route, so once its lane
+   reads actions a wrong REVISE there needs a new commit or an operator merge (rec-6478).
+
+**Options considered:** Refusing to post a second verdict on a head: rejected, calibration and seed tests repeat heads
+on purpose. Taking the majority of repeated verdicts: rejected, it pays for runs and still rewards repeating. Holding a
+REVISE across unchanged re-pushes: rejected by the operator, one of five such pushes read PROCEED, after main had moved.
+
+**Related:** Decisions 181, 264 (amended), 271 (amended), 311; T4.32; rec-6457, rec-6477, rec-6478, rec-6517.
+
+---
+
+
 ## Decision 311: An agent merge waits until every routed verdict persona has finished on the exact head, through one required persona-verdict-gate check; an in_session lane's verdict still binds nothing (amends Decisions 264 and 271) (Decided)
 
 ```yaml
@@ -3394,6 +3450,8 @@ conditions:
 
 > **Amended by Decision 311 (2026-12-22):** Clauses 1-2 also pin persona-verdict-gate, the check every agent merge requires while main names a verdict App (Decision 311 cl.2).
 
+> **Amended by Decision 312 (2026-12-22):** Clause 1's "newest such run" is the run that decides under Decision 312 cl.1-3: a run that concluded BLOCK or REVISE decides its head until the operator's override clears it, and otherwise the newest run does. The App pin is unchanged.
+
 ---
 
 ## Decision 272: The telemetry content reader's deploy channel asks the operator only when the reader's protective code changes (amends Decision 249 clause 2) (Decided)
@@ -3969,6 +4027,8 @@ conditions:
 > **Update (2026-12-19, PLAN-gh-merge-gate):** Clauses 1-5 also judge a merge sent with scripts.session.merge_pr, its --sha standing for expectedHeadSha: it sends the REST merge or auto-merge call only when the gate allows it. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. Clause 6's residual for agent merges by gh or REST from a shell narrows to commands whose text hides those words and to code outside the hooks' sight, until agents merge as an identity without the admin bypass (Decision 307; owners in its clause 7).
 
 > **Amended by Decision 311 (2026-12-22):** Clause 4's "adds nothing" for a row reading in_session now covers the verdict only: while that persona's advisory_runs row reads enabled, an agent merge also waits for its routed run on the exact head to complete, through the required persona-verdict-gate check (Decision 311 cl.1-3).
+
+> **Amended by Decision 312 (2026-12-22):** Under clauses 1 and 4 a persona check that concluded BLOCK or REVISE decides that persona's result on its head whatever a later run there concludes; only a new head or the operator's override posted after it clears it (Decision 312 cl.1-3).
 
 ---
 
