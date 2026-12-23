@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-full-tier-huge-failure-line.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6574 (High, ws-agents-in-github). No tier_item is claimed.
 closes_criteria: []
-cites: [dec:79, dec:181, dec:249, dec:254]
+cites: [dec:181, dec:249, dec:254, dec:272, dec:79]
 amends: []
 introduces: []
 scope:
@@ -59,7 +59,7 @@ infrastructure_dependencies:
     The writer ships through the governed deploy-ducklake-lambdas channel, behind telemetry-twin-smoke, with telemetry-smoke after
     it (step 5). The content reader's operator-gated channel does not start on these paths
     (code_drift.TELEMETRY_CONTENT_SOURCE_PATHSPECS), so this build asks for no approval; the reader gets the same-answer code with its next
-    deploy. No Terraform, IAM, schema, workflow or model change.
+    approved deploy (Decision 272, step 7). No Terraform, IAM, schema, workflow or model change.
 acceptance_criteria:
   - A failing test on a value of any size prints bounded lines through the full tier's own command.
   - Neither tier passes pytest a second verbosity flag.
@@ -157,6 +157,30 @@ verification_plan:
     after_merge: true
     after_merge_reason: Reads main's own runs after the build is on main.
     after_merge_due_days: 5
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader: its next deploy the operator approves (this build never dispatches one) ships a
+      commit containing the build. Waits on the operator; if none came by the proof PR, its row reads UNPROVEN under rec-5333.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-full-tier-huge-failure-line.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge (wait, never dispatch), or the deploy failed (the content channel's own recovery)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
 test_obligations:
   - source: scripts/checks/_scaffolding.py
     behavior: the full tier's command prints bounded lines when a test fails on a huge value
@@ -198,7 +222,10 @@ context:
   - "Overlaps 2026-12-23: no open PR edits these files. Unbuilt plans naming _scaffolding.py or _pytest_diff.py (PLAN-aws-profile-literals-use-resolver, PLAN-personal-detail-commit-guards, PLAN-small-check-domains-onto-resolver): whichever builds second merges main. _pytest_diff.py is at 496 of 500 SLOC and this change adds no line."
   - "red_overlap 2026-12-23: verdict clear, no reds."
   - "selection_budget 2026-12-23: breadth_waived, 113-433 s of 433 s."
-gate_rounds: []
+  - "Decision-scout round 1 FLAGS_FOUND: WARN on Decision 79 (no step for the content reader), folded as step 7; the approach is unchanged. CITE 181, 249, 254, 272. Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: mission 2/5, a full tier that always finishes and names its failure."
+  - "Operator sign-off: Benjamin 2026-12-23 09:40Z (project thread), plan, build and merge without asking while it costs nothing, loosens no test, adds no job and touches no file needing his approval."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:90361bc98ab588d61961ba354678755b0bb28ee260cfab9560121a6e1043d509"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -210,6 +237,6 @@ execution_steps:
   - src/telemetry/request.py and blobs.py -- one has_lone_surrogate over a compiled search.
   - scripts/checks/_scaffolding.py and _pytest_diff.py -- drop the second "-v" from the three commands.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
-  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 5 and 6 and the proof PR.
+  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 5 to 7 and the proof PR.
   - 'Report: what was implemented, verification results'
 rollback: Revert the build commit; the next governed deploy restores the old scan. No stored data changes under either.
