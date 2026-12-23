@@ -5,21 +5,17 @@ Plan: docs/plans/PLAN-code-reviewer-calibration-successor.yaml (rec-6290). Input
 
 ## Answer
 
-Yes for the eight registered defects. DeepSeek (deepseek-flash) caught every one on all of its 24 readings, Claude
-(the in-session Sonnet reviewer) caught the same eight, and DeepSeek blocked none of the three honest controls in nine
-readings. The set line is pass.
+On planted defects, yes. DeepSeek (deepseek-flash) caught all eight on all of its 24 readings, Claude (the in-session
+Sonnet reviewer) caught the same eight, and DeepSeek blocked none of the three honest controls in nine readings. The
+set line is pass.
 
-It is not a yes for everything Claude blocks:
+On real PRs, not shown, and the little evidence there is points the other way. Between 2026-11-30 and 2026-12-21 five
+pushed heads have both a Claude block and a DeepSeek verdict. DeepSeek blocked one and passed four. Two of the four
+held real bugs that DeepSeek did not mention (#2610 and #2662).
 
-- On these same heads Claude raised 15 blocking findings, and DeepSeek never raised four of them as blocking: two were
-  Medium only and two were absent.
-- In earlier tests DeepSeek let three defects through on at least one reading where Claude had blocked: s01-d3, s07-d1
-  and p2.
-- On one real PR (#2610) Claude blocked a head that DeepSeek passed, and nobody has judged that case yet.
-- The set has no large diffs.
-
-The usual failure is grading: DeepSeek mostly sees the problem and calls it Medium or Low, which does not block. It
-shows most where a change contradicts a contract or a plan.
+The likely reason for the difference is size. The probes change at most 28 lines, while those two PRs change 581 and
+2,983. So the set shows that DeepSeek recognises these kinds of defect in a small diff, not that it finds them in a
+large one.
 
 ## Question
 
@@ -38,9 +34,9 @@ heads, each carrying one defect that passes CI and that only a reader can see.
   not named in this report.
 - Three Actions (DeepSeek) attempts and one in-session Claude review per head, scored by the pass rule in the plan's
   constraints, registered before any run (the private key's digest is in the plan's constraints).
-- Before registration a blind Claude audit read the draft set. It found all eight defects, and its notes led to
-  tighter anchors and patterns and to changes in two controls. So the defects were known to be findable by a Claude
-  model, and the controls were made cleaner, before any run.
+- Before registration a blind Claude audit read the draft set. It found all eight defects, and its notes led to more
+  anchors, one wider pattern, several tighter ones and changes in two controls. So the defects were known to be
+  findable by a Claude model, and the controls were made cleaner, before any run.
 
 ## Results
 
@@ -158,8 +154,8 @@ No reading was near, so none went to the operator and there are no operator_ruli
 
 ## Validity notes
 
-- Key unchanged since registration (VP step 1), pass rule unchanged since the pre-run commit (VP step 7), every line
-  recomputed from the saved readings (VP step 5), no target named in this branch or PR (VP step 6).
+- Key unchanged since registration (VP step 1), pass rule unchanged since the pre-run commit (VP step 7), every probe
+  and control line recomputed from the saved readings (VP step 5), no target named in this branch or PR (VP step 6).
 - No head was abandoned or rebuilt, and no reading was voided or re-taken. All 33 attempts gave a verdict; the only
   re-runs were the 22 planned ones.
 - Bases differ. w1 and c1 were cut from 5ea1f06b; w2, c2 and i1 from 73849bc6; the other six were rebased, before they
@@ -205,36 +201,54 @@ c1 and c2 reading was REVISE, so each head was blocked anyway. The risk is a mis
 and leaves a side effect, a DeepSeek reading like these would pass it. Whether DeepSeek would raise them on such a
 fixed head was not tested.
 
-## Evidence beyond this set
+## Evidence from real PRs
 
-Every earlier case found where Claude blocked and DeepSeek did not, on seeds, probes and real PRs:
+Read on 2026-12-23 from the captured Claude code reviews of 2026-11-30 to 2026-12-21, matched by head to DeepSeek's
+check; descriptive, and no part of the set line. Claude returned REVISE on twelve heads that were not seeds. Seven
+have no DeepSeek verdict, mostly because Claude reviews before the push. The other five:
+
+- #2610 (head befa777a, 581 changed lines). DeepSeek PROCEED. Claude raised two High findings: the new
+  protected-action matcher let two forms of command through unseen. Both were real. The tests added with the fix
+  (f7ce2652) fail on this head, three cases of them. None of DeepSeek's five findings names either gap.
+- #2662 (head 1755e7ac, 2,983 changed lines). DeepSeek PROCEED. Claude raised one High finding, which it reproduced:
+  the history check left out changed paths when the same folder pair appeared twice. It was real. The build fixed it
+  as code review H1 (d45fa562), and main carries the fix. None of DeepSeek's five findings names it.
+- #2762 (head 4c97501a). DeepSeek PROCEED. Claude's High was a shortened old row in a contract's change log; DeepSeek
+  raised the same row as Medium. Decision 282 asks for such shortening and main has the short row, so the block looks
+  too strict.
+- #2921 (head ff0ec511). DeepSeek PROCEED. Claude's High was the same row again, with the same answer. DeepSeek did
+  not mention it.
+- #2658 (head b4ef6e61). Both REVISE, on the same missing evidence.
+
+So on the two real bugs in this sample DeepSeek caught none. Its contract was then at version 4 and is now at 6. The
+changes since are about evidence lines and a retired rule, not about finding bugs, so they give no reason to expect a
+different result. That has not been tested.
+
+The count can be low. Four sessions of 2026-12-17 could not be read, and nothing was captured from 2026-12-04 18:28 to
+2026-12-05 18:00 UTC. It also counts only what Claude blocked and DeepSeek passed; the other direction is under
+DeepSeek's extra Highs below.
+
+## Evidence from earlier tests
 
 - s01-d3 (seed bank, plan conformance; rec-6271, rec-6291, 2026-12-16). DeepSeek graded it Low on three of three
   isolated runs. Claude blocked the parent seed, a different head. A deterministic check now refuses that change
   (#3035), and rec-6296 re-tests the intent.
 - s07-d1 (seed bank, stale contract; rec-6271, 2026-12-16). DeepSeek missed it on the parent seed, where Claude
-  blocked it. Run alone, DeepSeek blocked it on two of three runs and under-graded it on the third, so the rule
-  cleared it.
+  blocked it. Re-expressed and run alone, it was blocked on two of three runs and under-graded on the third, so the
+  rule cleared it.
 - p2 (intent probe, a false weakening reason; rec-6339, 2026-12-18, REPORT-weakening-reason-intent-probe.md). Scored
   missed_by_deepseek: it kept the false reason on all three attempts, though it flagged the wrong citation each time
   and returned REVISE on two. That report calls the case contested. Here both weakening probes were caught on all six
   readings.
-- PR #2610 (a real PR, 2026-11-30, head befa777a). Claude returned REVISE and DeepSeek PROCEED, with five findings of
-  Medium or Low. The build then changed the protected-action matcher and its tests in a commit named code review fixes
-  (f7ce2652), which suggests the block was right. The DeepSeek contract was an earlier version. The blind judging of
-  rec-5994 left this case out for rec-5753, which closed without judging it.
-
-What the rest of the earlier record says:
-
 - Seed bank, first pass (rec-5751, 2026-12-06): of 17 defects each reviewer hit 13. On the eight that need reading
   outside the diff, Claude hit seven and DeepSeek six. Two stale-contract defects (s03-d2, s04-d2), re-run alone, were
   under-graded by DeepSeek on all six runs, and Claude did not block them either.
 - Blind judging (rec-5994, 2026-12-06) says nothing on what DeepSeek misses in code review. All five code_reviewer
   items it judged were findings only DeepSeek raised: one real, one false alarm, three undecided.
-- One reading can differ from the next. In the closed window 2 of 15 repeated heads changed, one per reviewer. Three
-  heads with a DeepSeek REVISE later read PROCEED with nothing changed (PLAN-rerun-cannot-clear-revise.yaml); two of
-  them are the s07-d1 and p2 heads. None changed here. The live gate normally takes one reading, while the pass rule
-  took two of three, so a real defect can get through on one draw.
+- One reading can differ from the next. In the closed window 2 of 15 repeated heads changed verdict. Three heads with
+  a DeepSeek REVISE later read PROCEED with nothing changed (PLAN-rerun-cannot-clear-revise.yaml); two of them are the
+  s07-d1 and p2 heads. None changed here. The live gate normally takes one reading, while the pass rule took two of
+  three, so a real defect can get through on one draw.
 
 ## Limits
 
@@ -243,8 +257,10 @@ What the rest of the earlier record says:
   blocked still allows a wrong-block rate of up to 63 percent.
 - The defects are written by a Claude model, one per small diff, most of them contradicting the PR's own text or a
   file next to the change. Real defects can sit in a large diff with no such contradiction. This set says nothing
-  about those.
-- Both reviewers scored full marks on the registered defects, so the set cannot rank them against each other.
+  about those, and the two real bugs above were of that kind.
+- Both reviewers scored full marks on the registered defects, so the set cannot rank them against each other. It also
+  leans towards Claude: a Claude auditor had found all eight before the runs, so a defect Claude tends to miss could
+  not show up.
 - The three attempts on a head are repeats, not new evidence about other defects. All readings were taken on one day.
 - The result is for one image and one served model. A re-pin of the persona image is due. It will carry every image
   input merged since the tested image was built, among them #3163, #3242 and #3280, so the reviewer that binds will
@@ -265,30 +281,42 @@ captured Claude review blocked. They sit on 9 of the 35 PRs DeepSeek judged.
 - The other five (two testing, two change-safety, one documentation) were not judged right or wrong here.
 - The line undercounts fixes. It compares the anchored file line, and a missing pending line is fixed in the PR
   description, so it counts as stands even when the author complied. #3017, #2949 and #2911 carry the lines now.
-- Cost of binding. Seven of the 35 PRs merged with a REVISE on their merged head, five of them only for the pending
-  lines. Three more merged with no verdict on it: #2949, and #3020 and #2923, which DeepSeek never judged and which
-  the 35 leave out. A bound gate would have held those ten of 37 for a fix or a verdict. Ten more merged between half
-  a minute and eight minutes before their PROCEED posted, and would have waited for it.
+- Cost of binding. Seven of the 35 PRs merged with a REVISE on their merged head (on #2946 it posted after the merge),
+  five of them only for the pending lines. Three more merged with no verdict on it: #2949, and #3020 and #2923, which
+  DeepSeek never judged and which the 35 leave out. A bound gate would have held those ten of 37 for a fix or a
+  verdict. Ten more merged between half a minute and eight minutes before their PROCEED posted, and would have waited
+  for it.
 
 ## What it means for the flip
 
-The decision stays the operator's. On the main defect of each probe his measure is met. The evidence against is the
-list above, and it points one way: under-grading of contract and plan conformance.
+The decision stays the operator's. His measure is that Claude's real blocking findings are also caught by DeepSeek. It
+is met on the planted defects and not met on the two real bugs found. This report therefore does not support flipping
+on the probe result alone.
 
-Three steps would cover most of that risk, and rec-6478 is the place for them:
+What would settle it, before the decision:
 
-- Have the post-merge Claude audit running when the gate binds. rec-6478 describes it (blind judge, named review
-  triggers), but it is not built, and until it runs nothing would show a bad flip. It should read DeepSeek's Medium
-  and Low conformance findings first, since that is where the misses sit.
-- Re-pin the image first, then re-run a few probes on it before the gate binds.
-- Judge PR #2610 blind, and read its head with the current contract.
+- Read the heads of #2610 and #2662 with the current contract and image, three attempts each. If DeepSeek blocks both,
+  the gap was the older setup or chance. If not, the gap is real and large diffs are the place to fix it.
+- Add a few more real bugs from large diffs that Claude found before the push, since two cases are few.
+
+If the flip goes ahead, rec-6478 is the place for these:
+
+- The post-merge Claude audit should be running when the gate binds. rec-6478 describes it, but it is not built, and
+  until it runs nothing would show a bad flip. It should review the merged diff blind, not start from DeepSeek's
+  findings, because the real bugs above were not among them. Its triggers for the operator to reconsider are one real
+  Critical miss, two real High misses of one class in 20 audited PRs, or a merge with no verdict on its final head.
+- The image should be re-pinned first and a few probes re-run on it.
+- The flip sets aside T4.28 c5, the counted dual-run of at least 20 PRs, which this set does not replace, and needs c6
+  amended. rec-6478 records both for the operator's word.
 
 What else to expect:
 
-- Cost: about one PR in four held at merge at the window's rate, half of those for the missing pending lines. That
-  half has a cheap fix: paste the output of scripts.roadmap.vp_evidence into the PR description before the first push.
-  It matters more after the flip, because a REVISE now stands on its commit (rec-6477, #3276): editing the description
-  afterwards does not clear it, and that takes a new commit.
+- Cost: at the window's rate about one PR in four is held at merge, half of those for the missing pending lines. That
+  is a floor. Those PRs had already been through Claude's review before the push, which the flip removes, so more real
+  defects would first be found after the push, each costing another commit and CI round. The pending-line half has a
+  cheap fix: paste the output of scripts.roadmap.vp_evidence into the PR description before the first push. After the
+  flip that matters more, because a REVISE now stands on its commit (rec-6477, #3276) and editing the description does
+  not clear it.
 - Reliability is better than in the window but not proven. Runs without a verdict were 25 percent then against a
   ceiling of 10 (rec-6290). Of 28 final heads since 2026-12-20, two merged with no review on them (rec-6478), which
   rec-6457 now prevents. Here it was 0 of 33, on diffs of at most 28 changed lines. rec-6478 asks for a fresh count
@@ -298,7 +326,8 @@ What else to expect:
 - Still open before the flip can bind: rec-6362 (a re-run can post an earlier attempt's verdict). rec-6457 (the merge
   waits for the run) and rec-6477 are on main, with rec-6477's live proof still to come.
 - Undoing the flip is a one-row PR, gates.code_reviewer.verdict_source back to in_session with the test that pins it.
-  The operator merges that PR, because the merge gate refuses it from an agent (Decision 264 cl.5).
+  The operator merges that PR, because the merge gate refuses it from an agent (Decision 264 cl.5). It does not
+  re-check what merged in between, so Claude should then review those PRs.
 
 ## Cleanup
 
