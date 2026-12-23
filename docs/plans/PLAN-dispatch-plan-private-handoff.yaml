@@ -24,25 +24,31 @@ scope:
       tfplan/dispatch/sandbox/<run id>-<run attempt>.bin in CONVERGENCE_BUCKET, behind the same gate (a guard-routed
       workflow_dispatch); it emits key, which the new job output fresh_plan_key carries. gated-apply's download step becomes
       fetch_fresh_plan, one get-object of that key behind the same gate. The sha256 EMIT and VERIFY steps, their ids and
-      gates, every route and every record write are untouched. Comments follow. Net line growth is zero; the file is two
-      lines under its structural cap.
+      gates, every route and every record write are untouched. Comments follow, and
+      both steps keep SANDBOX_FRESH_PLAN_ARTIFACT in their names, the marker invariant xii finds them by. The reference
+      measures 407 of 409 effective lines, as main does; over 409, trim the two replaced blocks, never raise the budget.
   - file: .github/workflows/reconcile.yml
     action: Modify
     purpose: >-
       The same two steps and output for the recovery lane, with keys under tfplan/dispatch/reconcile/. They are inline
-      because the job's checkout is the red commit, not main.
+      because the job's checkout is the red commit, not main. The store step, id store_fresh_plan, runs if success() &&
+      steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed == 'true', and the fetch step if
+      needs.apply-reconcile.outputs.fresh_plan_pending == 'true': the reachability test evaluates the live steps and reads
+      no github context. The reference measures 502 of 513 effective lines, as main does; over 513, trim, never raise.
   - file: scripts/checks/ci_guards/validate_actions_evidence.py
     action: Modify
     purpose: >-
       One more rule: a job that runs Terraform (setup-terraform, the fetch-saved-plan or materialise-tfvars action, or a
       terraform command that reads or writes a plan or state) saves no cache, and uploads only an artifact that the contract
       key terraform_job_uploads names, from a folder of its own under runner.temp. It looks through local composite actions to
-      any depth. A local action with no manifest, a named artifact no such job uploads and a tree with no such job all fail.
+      any depth. Saving a cache means actions/cache@, actions/cache/save@ or a setup-* step with a non-empty cache input;
+      restoring one passes. A local action with no manifest, a named artifact no such job uploads, a terraform_job_uploads
+      that is absent or not a list, and a tree with no such job all fail.
   - file: docs/contracts/github-actions-evidence.yaml
     action: Modify
     purpose: >-
-      artifact_uploads loses the two plan-file rows, terraform_job_uploads (an empty list) states the rule and is where a
-      later plan names an exception, and the amendment_log gains one row.
+      artifact_uploads loses the two plan-file rows, terraform_job_uploads (a list of artifact names, empty) states the rule and is
+      where a later plan names an exception, and the amendment_log gains one row.
   - file: scripts/checks/ci_guards/validate_dispatch_gated_apply_topology.py
     action: Modify
     purpose: >-
@@ -67,7 +73,11 @@ scope:
       noncurrent 1, incomplete uploads 1), and the comment above the rules names both hand-off rules.
   - file: docs/contracts/terraform-personal-cd.yaml
     action: Modify
-    purpose: The dispatch line of plan_sha says where a routed run's plan waits; one amendment_log row.
+    purpose: >-
+      The push path's sentence on plan_sha ends "dispatch uses a fresh plan not persisted to S3", which this plan makes false:
+      it now says that a routed fresh plan is handed over under tfplan/dispatch/, never as a saved plan. One amendment_log
+      row. The two other dispatch sentences (workflow_dispatch_path and convergence_anchor.dispatch_ack_unlatch) stay, because
+      they name SANDBOX_FRESH_PLAN_ARTIFACT, which remains the hand-off's name, and no transport.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
@@ -111,6 +121,7 @@ scope:
     purpose: >-
       The one exempt clean-up rule (Decision 303 cl.4) becomes a list of two, each pinned exactly by prefix local, id and
       days; every other rule keeps the no-expiry, delete-marker and SNAPSHOT_RETAIN_DAYS assertions.
+      One spec row per exempt rule; the reference measures 468 of 500 SLOC (441 on main).
 bundled_recommendations: [rec-4230]
 followon_recs: []
 infrastructure_dependencies:
@@ -212,7 +223,7 @@ verification_plan:
     action: The build PR's trusted plan for its head changes only the bucket's lifecycle configuration, and the guard passes it.
     command: >-
       N=<build PR number>; H=<build PR head SHA>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100"
-      --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body |
+      --paginate --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body |
       @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/dph-plan.txt && grep -qF "0 to import, 0 to add, 1 to change,
       0 to destroy (0 replaced)." /tmp/dph-plan.txt && grep -qF "| aws_s3_bucket_lifecycle_configuration.data_lake | update |"
       /tmp/dph-plan.txt && grep -qF "Predicted guard verdict: PASS" /tmp/dph-plan.txt && echo PLAN_ROWS_OK
@@ -236,10 +247,10 @@ verification_plan:
     after_merge_due_days: 3
 test_obligations:
   - source: .github/workflows/terraform-apply-sandbox.yml
-    behavior: the store step writes once to this attempt's key behind the routed-dispatch gate, and the approved job fetches that key
-    verification_step: 2
-    test_selector: tests/checks/ci_guards/test_validate_dispatch_gated_apply_topology.py::TestPassPath::test_passes_against_the_real_committed_workflow
-    red_green_expectation: red while the workflow uploads an artifact, green after
+    behavior: the store step writes once to this attempt's key, and the approved job fetches that key (step 2's topology guard holds the gates)
+    verification_step: 1
+    test_selector: tests/ci/test_dispatch_plan_handoff.py::test_the_approved_job_gets_the_stored_bytes
+    red_green_expectation: red before (no such steps), green after
   - source: .github/workflows/reconcile.yml
     behavior: the recovery lane's store and fetch steps carry the same bytes, once, by the emitted key
     verification_step: 1
@@ -286,14 +297,16 @@ test_obligations:
     command: bin/venv-python -m scripts.roadmap.approved_text verify --slug dispatch-plan-private-handoff --base origin/main
     waiver_reason: Prose under the operator's approval; validate_merge_step compares it with the approved sidecar.
   - source: docs/contracts/terraform-personal-cd.yaml
-    behavior: one line of prose names where the plan waits
+    behavior: no sentence denies the S3 hand-off; the plan_sha sentence names where a routed fresh plan waits
     verification_step: 6
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     waiver_reason: Prose only; validate_terraform_personal_cd reads the file's structure, which does not change.
   - source: ontheloop/verification_registry/entries/deprecated/reconcile-fresh-plan-artifact-handoff.yaml
     behavior: the retired record is out of the live registry and kept in the folder the loader skips
     verification_step: 3
-    command: echo OLD_HANDOFF_GONE
+    command: >-
+      test ! -e ontheloop/verification_registry/entries/reconcile-fresh-plan-artifact-handoff.yaml
+      && test -e ontheloop/verification_registry/entries/deprecated/reconcile-fresh-plan-artifact-handoff.yaml
     red_green_expectation: red before (the record is still live), green after
 constraints:
   - >-
@@ -306,7 +319,7 @@ constraints:
     approved-text run, before this plan merges. Nothing else is loosened.
   - No IAM, trust, permissions-boundary or bucket-policy change, and no terraform/bootstrap file.
   - The sha256 EMIT and VERIFY steps, the route signals, the tf-gated-apply Environment and the closed pre-apply failure list stay as they are.
-  - tests/test_reconcile_reachability.py stays untouched; its old step list is a frozen historical extract.
+  - tests/test_reconcile_reachability.py stays untouched. Its old step list is a frozen historical extract; it also evaluates the live reconcile.yml, so the new gates use only the forms it reads (scope).
   - Agents never run terraform apply, and nobody starts either workflow to test this (Decision 283).
   - No rescue agents or workaround loops (Decision 55).
 context:
@@ -319,12 +332,12 @@ context:
   - "Not in this plan: the saved plans under tfplan/personal/ have no clean-up rule, and expiring them changes what an old pull request can apply. Owner: rec-6608."
   - "The rec's smaller second point, test reports as artifacts, needs no change: 500 live pytest-junit and validation-result reports read on 2026-12-23 hold no account id."
   - "rec-4161 (parity of the two hand-offs): one parametrized test and one clean-up rule now cover both lanes, so its hand-off half ends here; its stale-signature half stays open. rec-5213 waits on this rec."
-  - "ORDER: this plan and PLAN-trusted-plan-screen-tightening (#3294) may merge, and their builds land, in either order: its stricter screen passes this plan's Terraform (tried on the reference). rec-6599 edits only the ducklake-artifacts job of terraform-apply-sandbox.yml, so either may land first; rec-6600 waits for this build."
+  - "ORDER: this plan and PLAN-trusted-plan-screen-tightening (#3294) may merge, and their builds land, in either order: its stricter screen passes this plan's Terraform (tried on the reference). rec-6599 (plan in #3337) edits other hunks of both workflows and the two contracts and adds no line to the near-cap file, so either may land first; rec-6600 waits for this build."
   - "rec-6563 (PLAN-trusted-plan-digest-handover, draft #3274) gives the trusted plan job one upload, a digest of names and counts. Its build names that artifact in terraform_job_uploads if this one is on main first; otherwise this build does. Tried on its prototype: refused unnamed, accepted named."
-  - "OVERLAP: the unbuilt plans plan_obligations lists for this scope, open PRs #2897 and #3153 and the draft plans in #2331, #3278, #3283, #3303 and #3304 edit other rows of the baseline and the two contracts, other entries of DECISIONS.md and another class of the lifecycle test file; whichever lands second takes main in."
+  - "OVERLAP: the unbuilt plans plan_obligations lists for this scope, open PRs #2897, #3153, #3321 and #3336 and the plan in #2331 edit other rows of the baseline and the evidence contract, other entries of DECISIONS.md, another class of the lifecycle test file and action pins in the two workflows; whichever lands second takes main in."
   - "GRADUATED CHECKS KEPT, as every node they run stays: actions-evidence-critical-step-arity-guard, actions-evidence-day-bounds-type-guard, actions-evidence-governance, ci-rca-workflow-and-artifact-guards-green, convergence-review-outcome-callsite-pairing, data-lake-lifecycle-per-rule-invariants, deploy-record-history-never-reclaimed, reconcile-starved-filing-job-shape, sandbox-revise-route-topology. Also kept: gc-ops-enablement-baseline-fixture-gate and maintenance-alarm-descriptions-threshold-free, whose nodes are already missing on main (known_red.yaml)."
   - "TEST BREADTH, declared on measurement: selection_budget (2026-12-22) says breach for this scope: 402 test files, predicted CI test half 384 to 1,471 s, cap 1,110 s. Measured, validate --pre on the reference tree took 457 s for that half on 4 cores (412 files, 10,965 tests, all passing); CI took 324 s for #3276's 220 files. The workflows, their guards and both contracts fail without each other, so no half of a split is green. Non-test half: 165 to 228 s in five recent CI runs, cap 270 s."
-  - "RED MAIN (red_overlap, 2026-12-23 00:19 UTC): blocked by rec-6518 and rec-6543, both over their repair time; neither shares a test with this scope. Deferred: both are faults of the telemetry reader Lambda with their own merged plans, and this plan touches no reader file. The build re-runs it at its start and waits for both to close, never overrides."
+  - "RED MAIN (red_overlap, 2026-12-23 09:56 UTC): blocked by rec-6518, over its repair time; it shares no test with this scope. Deferred: it is a fault of the telemetry reader Lambda with its own merged plan, and this plan touches no reader file. The build re-runs it at its start and waits for it to close, never overrides."
 gate_rounds:
   - {gate: wording-check, round: 1, verdict: FAIL, digest: a6d753ca43fa2d884406d1450269033a1b318998802be80ed11794f55cac43b8, base: 886ecc75ab61ebb17da716e382439970c18f6be8, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: 5d5d63310e73a671ba0024434e0b28827f429782f5079ffd8c77e27474d48dad, base: 886ecc75ab61ebb17da716e382439970c18f6be8, selection: complete}  # pragma: allowlist secret
@@ -345,6 +358,23 @@ gate_rounds:
       - {id: "5d:scope[.github/workflows/terraform-apply-sandbox.yml]", severity: nit, origin: judgement, anchor: "scope[.github/workflows/terraform-apply-sandbox.yml]", subject: "the counts above come from the private reference; step 6's structural-size check is the first control in the tree that measures them", disposition: build-note}
       - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "_fixture also copies .github/actions, and validate_contract keeps its examined count at governed jobs plus uploads", disposition: build-note}
       - {id: "5d:scope[scripts/checks/ci_guards/validate_dispatch_gated_apply_topology.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_dispatch_gated_apply_topology.py]", subject: "the store step's name keeps SANDBOX_FRESH_PLAN_ARTIFACT, so invariant (xii) still covers it", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158483372662
+    findings:
+      - {id: "5d:scope[docs/contracts/terraform-personal-cd.yaml]", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/terraform-personal-cd.yaml]", subject: "the row now quotes the sentence this plan makes false and its new content, and says why the two sentences that only name the marker stay true", disposition: fixed}
+      - {id: "12n:scope[.github/workflows/reconcile.yml]", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/reconcile.yml]", subject: "the row states the measured size after the change and the trim rule", disposition: fixed}
+      - {id: "12n:scope[.github/workflows/terraform-apply-sandbox.yml]", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/terraform-apply-sandbox.yml]", subject: "the row states the measured size after the change and the trim rule", disposition: fixed}
+      - {id: "5d:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "the reconcile.yml row states the store step's id and both gates; the constraint says the test evaluates the live steps", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/ci_guards/validate_actions_evidence.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_actions_evidence.py]", subject: "the row lists the cache forms and the list shape; a named upload is an artifact name, with its folder rule in the check", disposition: fixed}
+      - {id: "5c:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "step 7 reads the comments with --paginate", disposition: fixed}
+      - {id: "5d:verification_plan[step=1]", severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: "define exactly the node names the plan selects; the private reference defines them all and they pass on main of 2026-12-23", disposition: build-note}
+      - {id: "12c-1:test_obligations[11]", severity: nit, origin: mechanical, anchor: "test_obligations[11]", subject: "the row's command is step 3's two test clauses", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the row selects step 1's behavioural node", disposition: fixed}
+      - {id: "12n:scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]", subject: "the row asks for one spec row per exempt rule and states the measured 468 of 500 SLOC", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
