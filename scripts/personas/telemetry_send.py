@@ -45,7 +45,7 @@ from scripts.telemetry_capture.ci_pass import project_ref_home
 from scripts.telemetry_capture.runner import _describe, _Sender, _Stop
 from scripts.telemetry_capture.state import CaptureState
 from scripts.telemetry_capture.transport import Budget, CaptureUnavailable, make_client
-from src.turn_capture.litellm_producer import PARSER_VERSION, PRODUCER, PRODUCER_VERSION
+from src.turn_capture.litellm_producer import PARSER_VERSION, PREVIOUS_VERSIONS, PRODUCER, PRODUCER_VERSION
 from src.turn_capture.observations import OBSERVATION_COLUMNS
 from src.turn_capture.sessions import AGENT_COLUMNS, SESSION_COLUMNS
 
@@ -58,6 +58,7 @@ ARTIFACTS = {
     "persona-verdict-results-fallback": ("run-fallback", UPLOAD_NAME_FALLBACK),
 }
 LISTING_HOURS = 72
+SETTLE = timedelta(hours=6)
 GET_CAP = 200
 BODY_CAP = 5 * 1024 * 1024
 BUDGET_S = 600.0
@@ -138,6 +139,7 @@ class Sweep:
     sent_diag: Counter[str] = field(default_factory=Counter)
     retries: int = 0
     last_tries: int = 0
+    skipped: set[str] = field(default_factory=set)
 
     def get(self, path: str, *, stage: str, counted: bool = True) -> dict[str, Any]:
         """One GET, retried once for a transient failure (a listed status, network, non-object body); never for a 4xx."""
@@ -164,7 +166,7 @@ class Sweep:
             self.retries += 1
             time.sleep(RETRY_DELAY_S)
 
-    def list_runs(self, hours: int = LISTING_HOURS, status: str | None = "completed") -> tuple[list[dict[str, Any]], bool]:
+    def list_runs(self, hours: int = LISTING_HOURS, status: str | None = None) -> tuple[list[dict[str, Any]], bool]:
         def fetch(path: str) -> dict[str, Any]:
             return self.get(path, stage="listing", counted=False)
 
@@ -208,8 +210,12 @@ class Sweep:
         if self.handled(rid, attempt):
             self.counts["handled"] += 1
             return
-        old = created < baseline_at
-        if old and self.now - created > BASELINE_AGE:
+        unfinished, age, old = run.get("status") != "completed", self.now - created, created < baseline_at
+        aged = old and age > BASELINE_AGE
+        if unfinished and (age <= SETTLE or aged):
+            self.skipped.add(rid)
+            return
+        if aged:
             self.counts["baselined"] += 1
             self.record(rid, attempt)
             return
@@ -223,6 +229,9 @@ class Sweep:
             if self.admit(run) == "foreign":
                 self.counts["foreign"] += 1
                 self.record(rid, attempt)
+                return
+            if unfinished and not self.uploads_finished(rid):
+                self.skipped.add(rid)
                 return
             outcome = self.artifacts(rid, attempt, run, old)
         except _Unreadable as exc:
@@ -283,12 +292,20 @@ class Sweep:
             done &= self.artifact(rid, attempt, artifact)
         return done
 
+    def jobs(self, rid: str) -> list[dict[str, Any]]:
+        listing = self.get(f"/repos/{self.repo}/actions/runs/{rid}/jobs?per_page=100", stage="jobs")
+        return [j for j in listing.get("jobs", []) if isinstance(j, dict)]
+
+    def uploads_finished(self, rid: str) -> bool:
+        """Every uploading job is listed as completed; GitHub lists a job only once the jobs it needs have finished."""
+        done = {j.get("name") for j in self.jobs(rid) if j.get("status") == "completed"}
+        return {job for job, _ in ARTIFACTS.values()} <= done
+
     def lost(self, rid: str, attempt: int, run: dict[str, Any], old: bool, listed_expired: bool) -> bool:
-        jobs = self.get(f"/repos/{self.repo}/actions/runs/{rid}/jobs?per_page=100", stage="jobs").get("jobs", [])
+        jobs = self.jobs(rid)
         wanted = dict(ARTIFACTS.values())
         uploaded = any(
-            isinstance(j, dict)
-            and j.get("name") in wanted
+            j.get("name") in wanted
             and any(
                 isinstance(s, dict) and s.get("name") == wanted[j["name"]] and s.get("conclusion") == "success"
                 for s in j.get("steps", [])
@@ -297,8 +314,7 @@ class Sweep:
         )
         if not uploaded:
             failed = any(
-                isinstance(j, dict)
-                and j.get("name") in wanted
+                j.get("name") in wanted
                 and any(
                     isinstance(s, dict)
                     and s.get("name") == wanted[j["name"]]
@@ -426,7 +442,9 @@ class Sweep:
 def _validate(doc: Any, rid: str, job: str, agent: str | None) -> list[tuple[str, dict[str, Any]]] | None:
     if not isinstance(doc, dict) or set(doc) != DOC_KEYS or not isinstance(doc["batches"], list):
         return None
-    if (doc["producer"], doc["parser_version"], doc["producer_version"]) != (PRODUCER, PARSER_VERSION, PRODUCER_VERSION):
+    version = (doc["parser_version"], doc["producer_version"])
+    admitted = ((PARSER_VERSION, PRODUCER_VERSION), *PREVIOUS_VERSIONS)
+    if doc["producer"] != PRODUCER or type(version[0]) is not int or version not in admitted:
         return None
     order = [name for name, _ in TABLES]
     columns = dict(TABLES)
@@ -489,7 +507,7 @@ def run_sweep(args: argparse.Namespace) -> int:
         for run in sorted(newest, key=lambda r: str(r.get("id")) not in streaks):
             sweep.act(run, baseline_at)
         if listing_ok and sweep.repo_id is not None:
-            sweep.unlisted({str(r.get("id")) for r in runs})
+            sweep.unlisted({str(r.get("id")) for r in runs} - sweep.skipped)
     finally:
         if not args.dry_run:
             save_cursor(cursor_path, cursor, now)

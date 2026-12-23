@@ -17,6 +17,8 @@ amendment_log:
   - {date: "2026-12-07", semantic_break: false, change_class: field_add, summary: "PLAN-gated-step-own-rec-closed (rec-6038): authoring key."}
   - {date: "2026-12-07", semantic_break: false, change_class: field_add, summary: "PLAN-closure-step-shapes (rec-6123, rec-5927): step_shapes key; authoring drops the own-rec read."}
   - {date: "2026-12-20", semantic_break: false, change_class: prose_improvement, summary: "PLAN-sweep-close-names-its-basis: residual owner rec-6403."}
+  - {date: "2026-12-22", semantic_break: false, change_class: correction, summary: "PLAN-proof-sha-on-main (rec-6432): row sha is on main."}
+  - {date: "2026-12-22", semantic_break: false, change_class: field_add, summary: "PLAN-proof-evidence-readback (rec-6413, rec-5857): evidence_readback key; residual rows."}
 
 proof_gated: A plan with a verification step whose after_merge_due_days is an int (rec-5862). Plans without it keep today's trailer rule; nothing is backfilled.
 proof_path: docs/plans/proof/<slug>.yaml, grammar ^docs/plans/proof/[a-z0-9][a-z0-9-]*[.]yaml$ (trailer_closure_gate.PROOF_PATH_RE). One slug per proof PR.
@@ -27,13 +29,22 @@ file_shape:
   rules:
     - PASS and FAIL rows carry sha and evidence_url; FAIL and UNPROVEN rows carry the open rec that owns the proof; PASS carries no rec.
     - step is an int, never a bool; at is a quoted ISO-8601 string ending in Z (an unquoted timestamp loads as a datetime and is a wrong type).
-    - Exactly one row per gated step. sha descends from implementation_merge and is an ancestor of HEAD.
+    - "Exactly one row per gated step. sha descends from implementation_merge and is on main: an ancestor of the diff base on a pull request, of HEAD on a push. Cite implementation_merge or another main commit, never the proof PR's own commit (a squash merge drops it); evidence scoped to a PR head goes through a PR comment that names the main sha."
     - A base PASS row and the base implementation_merge never change; an UNPROVEN or FAIL row may become PASS.
     - implementation_merge equals the plan's latest implementation_declared flip, and the flip changes a scope file other than the plan.
 evidence_url_shapes:
   - {name: actions_run_or_job, pattern: "https://github[.]com/otl-labs/ontheloop/actions/runs/[0-9]+(/job/[0-9]+)?"}
   - {name: check_run, pattern: "https://github[.]com/otl-labs/ontheloop/runs/[0-9]+"}
   - {name: pr_comment, pattern: "https://github[.]com/otl-labs/ontheloop/pull/[0-9]+#issuecomment-[0-9]+"}
+evidence_readback:
+  where: validate_post_merge_proof reads each new PASS row (not an unchanged base PASS row) through scripts/checks/verification/proof_evidence.py.
+  mode: enforce in pull-request CI (a refusal fails the row), advisory elsewhere (lines printed, nothing fails), skip in push context.
+  fail_closed: any HTTP error, timeout, unparsable body or the one 20 s deadline per check run refuses the row; a kind with no parseable ids or no reader refuses.
+  read: a repository-pinned request path (repos/<owner>/<name>/actions/runs, actions/jobs, check-runs, issues/comments); an object of another repository reads 404 and refuses; a run body's repository.full_name must equal this repository.
+  actions_run_or_job: the run (and its job, whose run_id equals the URL's run) completed with success and head_sha equal to the row sha.
+  check_run: the check run completed with success and head_sha equal to the row sha.
+  pr_comment: the comment is on the linked PR, author_association is OWNER, MEMBER or COLLABORATOR, created_at is not before the implementation merge's committer time, and the body names the row sha's first 7 hex characters.
+  token: PROOF_EVIDENCE_GH_TOKEN (github.token in pr-validate with contents, actions, checks and pull-requests read); anonymous when unset.
 trailer: The diff that first makes every row PASS carries exactly the plan's bundled recs; every other diff of a proof-gated plan, its build PR included, carries none.
 bookkeeping: The whole bookkeeping walk (tier-item-lifecycle bookkeeping_walk) rides the first all-PASS proof diff; archival never rides a proof PR.
 done_invariant: >-
@@ -90,7 +101,9 @@ step_shapes:
     - {phase: post-deploy, after_merge: true, due_days: int, names_own_rec: true, legal: false, runner: circular_steps, plan_document: ok, due_days_findings: ok, circular_steps: refuse, own_rec_read_steps: ok, vp_evidence: pending}
 fail_closed: A merge changing more than one proof file, an unreadable evidence-shape list, and the deletion of a declared proof-gated plan or of any proof file each fail.
 residuals:
-  - {what: a PASS row's run conclusion is not read back, owner: rec-5857}
+  - {what: "a PR comment is written by the same agent that writes and merges the proof, so it binds the claim to a sha and a time but does not prove it (Decision 307 cl.3)", owner: rec-6436}
+  - {what: "nothing binds a step to the workflow or job it cites, and a workflow_run run's head_sha is main's head, not the commit it examined", owner: rec-6436}
+  - {what: "evidence edited, deleted or re-run after merge is not re-read; historic PASS rows on main are not re-read; an admin-bypass merge skips the check", owner: rec-6436}
   - {what: a merge made outside premerge can land a proof-gated build undeclared; it then has no closure route and its walk escapes the done invariant, which examines declared plans only, owner: rec-4755}
   - {what: a non-trailer update_rec close of a proof-gated rec before its proof is not examined, owner: rec-6403}
   - {what: pick_rec and the ci-rca inactivity sweep do not yet know a rec awaits proof, owner: rec-5864}

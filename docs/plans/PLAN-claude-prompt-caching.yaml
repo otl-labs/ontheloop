@@ -1,0 +1,223 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: claude-prompt-caching
+intent: >-
+  Turn on Anthropic prompt caching for every Claude call on the shared LiteLLM path, so a multi-turn persona run pays
+  the cache-read rate for its history instead of the full input rate on every turn (rec-6526), and prove the saving from
+  a real run's recorded token classes. Groundwork for deciding, on cost, whether CI RCA moves onto this path.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-claude-prompt-caching.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6526 (Medium, ws-agents-in-github), on the T4.32 c1 transport; closes
+  no criterion.
+closes_criteria: []
+implementation_declared: true
+cites: [dec:173, dec:296]
+scope:
+  - file: scripts/llm/litellm_wire.py
+    action: Modify
+    purpose: >-
+      request_kwargs, anthropic branch only: kwargs["cache_control"] = {"type": "ephemeral"}, the API's automatic caching
+      field (default 5-minute lifetime). LiteLLM passes it through as a top-level body field, and the API moves
+      the cache point to the last cacheable block on each turn. The deepseek and other branches do not change. One
+      docstring sentence: the field belongs to the Anthropic API row only, because Amazon Bedrock's bedrock-runtime
+      refuses it with a 400.
+  - file: tests/test_llm_litellm_wire.py
+    action: Modify
+    purpose: >-
+      New module-level node test_anthropic_requests_mark_cache_breakpoints_and_deepseek_requests_do_not (rec-6526's
+      acceptance), on wire bodies captured through the real LiteLLM (tests/fixtures/litellm_capture.py): the fallback
+      role's body carries the top-level cache_control with type ephemeral and no ttl; the primary role's body and an
+      other-prefix kwargs carry none at any depth. New node test_anthropic_turns_extend_an_unchanged_prefix: three turns
+      with tools, a json_object response format, a thinking block with a signature, two parallel tool calls and a trailing
+      user notice; between consecutive bodies tools, system, thinking and output_config are byte-identical and the earlier
+      messages array is an exact prefix of the later one (a LiteLLM bump that rewrites history then fails offline). The
+      fallback role sends its cold-start probe first (max_tokens 512, "Reply with one word: OK"), so the node leaves that
+      request out by its messages and compares only the three turns.
+bundled_recommendations: [rec-6526]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every request to an anthropic/ model carries the top-level automatic cache field, and no request to another provider does
+  - Consecutive turns of one run send an unchanged prefix, so each turn can read what the last one wrote
+  - After the image re-pin, a real Claude persona run records cache-read tokens above zero from its second turn, and those token classes at list price come to less than the same tokens uncached
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6526's acceptance node
+    command: bin/venv-python -m pytest "tests/test_llm_litellm_wire.py::test_anthropic_requests_mark_cache_breakpoints_and_deepseek_requests_do_not" -q
+    expected: passes; red on origin/main (no such node, no cache field)
+    expected_literals: [" passed"]
+    fix_if: the Claude body lacks the field, or another provider's body carries it; fix request_kwargs, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: anthropic-requests-carry-cache-control
+  - step: 2
+    phase: pre-deploy
+    action: the prefix a cached turn relies on does not change between turns
+    command: bin/venv-python -m pytest "tests/test_llm_litellm_wire.py::test_anthropic_turns_extend_an_unchanged_prefix" -q
+    expected: passes; the node is absent on origin/main
+    expected_literals: [" passed"]
+    fix_if: a field before the newest turn differs between bodies; find what rewrites it, never loosen the comparison
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: anthropic-turns-keep-cache-prefix
+  - step: 3
+    phase: pre-deploy
+    action: fast tier, which runs the transport, cold-start, usage and persona backend suites the change selects
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: is the fast tier itself
+  - step: 4
+    phase: pre-deploy
+    action: full tier before hand-off (handoff_policy)
+    command: bin/venv-python -m scripts.validate
+    expected: no failed checks; verdict read with scripts.checks.validation_result --verify-head
+    fix_if: a failure in a scope file is fixed on the branch; an unrelated red is named by its rec and stops the build
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: is the full tier itself
+  - step: 5
+    phase: post-deploy
+    action: >-
+      One real Claude run with caching. Once config/persona_image.yaml pins an image whose source_commit descends from the
+      merge, push one fixture-only head that rewrites tests/fixtures/persona_verdict/fixture_pr/fallback_drill.txt (the
+      rec-5559 fallback drill: canary_persona on the Claude fallback role, two or more turns), download that run's
+      persona-verdict-results-fallback artifact within its 1-day retention into $OUT, run the command, post its output on
+      the fixture PR naming the main sha, then close the fixture PR unmerged. The command leaves out the cold_start_probe row,
+      which comes before turn 1 and is no part of the conversation
+    command: >-
+      LITELLM_LOCAL_MODEL_COST_MAP=True bin/venv-python -c "import json,os,litellm;
+      d=json.load(open(os.environ['OUT']+'/telemetry-canary_persona.json'));
+      c=[r for b in d['batches'] for r in b['rows'] if r.get('observation_type')=='model_call' and r.get('outcome')=='success' and r.get('name')!='cold_start_probe'];
+      k=('tokens_input','tokens_cache_read','tokens_cache_creation','tokens_output');
+      [print({x:r.get(x) for x in ('name','requested_model','source_ordinal',*k)}) for r in c];
+      assert len(c)>1 and all(r['requested_model'].startswith('anthropic/') for r in c), 'needs two or more Claude turns';
+      p=litellm.model_cost.get(c[-1]['requested_model'].split('/',1)[1]);
+      assert p, 'no list price for this model in the pinned LiteLLM';
+      i,rd,w,o=(sum(r[x] or 0 for r in c) for x in k);
+      a=i*p['input_cost_per_token']+rd*p['cache_read_input_token_cost']+w*p['cache_creation_input_token_cost']+o*p['output_cost_per_token'];
+      b=(i+rd+w)*p['input_cost_per_token']+o*p['output_cost_per_token'];
+      print('list-price equivalent, never a spend: cached',a,'uncached',b,'ratio',a/b);
+      assert (c[0]['tokens_cache_creation'] or 0)+(c[0]['tokens_cache_read'] or 0)>0, 'turn 1 used no cache';
+      assert all((r['tokens_cache_read'] or 0)>0 for r in c[1:]), 'a later turn read nothing';
+      assert a<b, 'caching did not lower the list-price equivalent'"
+    expected: >-
+      exit 0: two or more turns, every one on an anthropic/ model; turn 1 records cache-creation tokens (or cache-read
+      tokens, if the same prompt ran in the last 5 minutes); every later turn records cache-read tokens above zero; and the
+      cached list-price equivalent, which is never a spend and never cost_usd, is below the uncached one
+    fix_if: >-
+      zero cache-read tokens with cache-creation tokens on every call means the prefix changes between turns; zero of both
+      means the field did not reach the API, the pinned image predates the merge, or the prompt is below the model's minimum on
+      Anthropic's own token count (read it off the uncached turn-1 row). An API 400 that names the field is STOP and revert.
+      No list price is a planner amendment, never a guessed price. A spent credit or an AWS placement
+      stop is a re-run, not a failure
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 21
+    after_merge_reason: persona runs execute the pinned image, which holds this change only after a merge, a publish and a re-pin
+test_obligations:
+  - source: scripts/llm/litellm_wire.py
+    behavior: only Anthropic requests carry the automatic cache field
+    verification_step: 1
+    test_selector: tests/test_llm_litellm_wire.py::test_anthropic_requests_mark_cache_breakpoints_and_deepseek_requests_do_not
+    red_green_expectation: red before (node absent, field unset), green after
+  - source: scripts/llm/litellm_wire.py
+    behavior: consecutive turns of one Claude run send an unchanged prefix
+    verification_step: 2
+    test_selector: tests/test_llm_litellm_wire.py::test_anthropic_turns_extend_an_unchanged_prefix
+    red_green_expectation: red before (node absent), green after
+constraints:
+  - Decision 173 clause 2 -- no model id outside the tier contract; the change keys on the LiteLLM prefix only
+  - Decision 235 -- existing transport, cold-start and usage tests pass unedited
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision-scout verdict round 1: FLAGS_FOUND (WARN 217; NOTE 205, NS.6). CITE: 173, 296.
+    Serves: NS.3 3/5 (engaged NS.6, NS.1, NS.3, mission)"
+  - "closes_criteria is [] deliberately: rec-6526 drives this plan, and T4.32's open c1 and c4 are not closed by it"
+  - >-
+    217 cl.4 (WARN), folded: step 5's figures are list-price equivalents from the token classes, never a cost or spend; the
+    contract's price table is rec-4031's. NS.6, folded: step 5 also asserts cached below uncached. 205 cl.4 (NOTE): that
+    clause already rules that CI RCA moves here with T4.26; deciding on cost not to move it would re-decide the clause,
+    which this plan does not do
+  - >-
+    PERSONA IMAGE INPUT: scripts/llm/litellm_wire.py is a config/persona_image.yaml build.copy row. The merge changes no
+    running persona; a re-pin does, and the operator merges it (Decision 296 cl.6). No pin edit here: the change rides
+    whichever re-pin follows it, and step 5 waits for that pin. DeepSeek request bodies are unchanged. Re-pin owner: the
+    coordinator starts each one and gets this merge sha; if none that carries it is open 10 days after the merge, the build
+    session asks the coordinator for one, so step 5's 21 days hold
+  - >-
+    Probe at planning (offline, field patched in), at LiteLLM 1.106.2 (requirements-dev, what steps 1-2 run) and 1.114.2
+    (docker/persona, what the image runs): cache_control arrives top-level in the /v1/messages body; three turns with thinking and parallel tool calls kept an exact prefix. The persona
+    backend's message list is append-only (src/persona_backends/litellm_backend.py)
+  - >-
+    Anthropic docs read 2026-12-22 (build-with-claude/prompt-caching): automatic caching wherever Claude is served but
+    bedrock-runtime; Opus 5.5 minimum 512 tokens; write 1.25x, read 0.05x of the input price; 5-minute lifetime renewed on
+    each read. canary_persona's first turn was 1318 tokens on DeepSeek (run 45913363018), above the minimum. Live acceptance is
+    UNPROVEN until step 5. Both LiteLLM versions carry claude-opus-5-5's four list prices ($4 in, $20 out, $5 write, $0.20
+    read per MTok), which step 5 reads
+  - >-
+    Fork, decided with notice: automatic field over hand-placed markers (one line, no bookkeeping; the only loss is a
+    shared system-prompt entry between runs minutes apart), and the 5-minute over the 1-hour lifetime (write 1.25x against
+    2x; turns start under 5 minutes apart). Reversible in one line; persisted in litellm_wire.py
+  - >-
+    Cost read already exists: litellm_usage maps cache read and write tokens per call and telemetry_usage models prints
+    the read share, so no new telemetry. CI RCA over 2026-11-24..12-21 (105 runs, model_usage_rollup) read 92 percent of
+    its input from cache; the same tokens cost about 5 times more uncached. The move itself is a separate rec
+  - A single-call run pays the 1.25x write on its input and reads nothing back; accepted (rec-6524's reviewer is one)
+  - rec-6524 (plan reviewer move) does not edit litellm_wire.py; no order needed
+  - >-
+    red_overlap 2026-12-22 20:26Z: blocked by rec-6543 (telemetry reader out of memory, its own repair in planning) through
+    shared test modules only. Deferral: this plan edits no telemetry reader code and cannot repair or worsen that red. The
+    build re-runs red_overlap
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0c2375f0a886e8c4e6deb5c78c74a59bba86fcecce6af7fe81cfabcac058f25d"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157988601224
+    findings:
+      - {id: "12o:verification_plan[2].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[2].graduation", subject: "Steps 3 and 4 marked not-applicable; both now waive with a reason", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "The cold-start probe precedes turn 1; the node and step 5 now leave it out", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "Step 5 now asserts turn 1's cache use and a cache read on every later turn", disposition: fixed}
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "Price lookup traced at both LiteLLM pins, and a missing price now fails by name", disposition: fixed}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "Live acceptance named UNPROVEN; an API 400 on the field is STOP and revert; probe re-run at the image's LiteLLM pin", disposition: fixed}
+      - {id: "7:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "Scout's Serves line added", disposition: fixed}
+      - {id: "10:verification_plan[4].after_merge_due_days", severity: nit, origin: judgement, anchor: "verification_plan[4].after_merge_due_days", subject: "Re-pin owner and a 10-day check named in context", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "closes_criteria", subject: "Reason for the empty closes_criteria added to context", disposition: fixed}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "Second obligation row added for step 2's node", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158003720164
+    findings:
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "BUILD NOTE: closes_criteria stays empty; the phase and context already say why", disposition: build-note}
+      - {id: "6:intent", severity: nit, origin: judgement, anchor: "intent", subject: "BUILD NOTE: read the intent as the cost case for CI RCA's T4.26 move; Decision 205 cl.4 already rules the move, and nothing here reopens it", disposition: build-note}
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "BUILD NOTE: before step 5, print litellm.model_cost.get for the pinned Claude model and confirm its four price keys", disposition: build-note}
+      - {id: "5d:verification_plan[4].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[4].fix_if", subject: "BUILD NOTE: a successful run of fewer than two turns is a re-run on a fresh fixture head, not a caching fault or a plan amendment", disposition: build-note}
+      - {id: "12c:verification_plan[3].expected", severity: nit, origin: mechanical, anchor: "verification_plan[3].expected", subject: "BUILD NOTE: after the full tier, run scripts.checks.validation_result --verify-head as its own command on the committed clean tree", disposition: build-note}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "BUILD NOTE: keep the node name; its docstring says it asserts the top-level automatic field, not block markers", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_llm_litellm_wire.py -- add the two nodes; watch step 1's node fail on the unchanged source
+  - scripts/llm/litellm_wire.py -- add the field in the anthropic branch and the docstring sentence
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Tell the coordinator the merge sha, so the re-pin that carries it is known; step 5 runs after that pin merges
+  - 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the next image re-pin drops the field. No data or schema changes.

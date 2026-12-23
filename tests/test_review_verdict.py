@@ -1,19 +1,31 @@
 """Tests for scripts/ci/review_verdict.py (T2.39 / rec-2658 forward-fix).
 
 Asserts the PROCEED/REVISE/STARVED partition is mutually exclusive and total, and that
-classification survives the claude_p_retry.sh 2>&1 stderr-merge shape (leading/trailing/
-interleaved CLI or npm diagnostic noise around the JSON result envelope) -- the exact
-contamination pattern rec-2658's max-turns runs produce, which a naive json.load would break on.
+classification still survives leading/trailing/interleaved CLI or npm diagnostic noise around
+the JSON result envelope -- the shape claude_p_retry.sh produced when it merged stderr into its
+output file (rec-2658), which a naive json.load would break on.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
-from scripts.ci.review_verdict import PROCEED, REVISE, STARVED, classify, main, revise_reason
+from scripts.ci import review_verdict
+from scripts.ci.review_verdict import (
+    PROCEED,
+    REVISE,
+    STARVED,
+    classify,
+    main,
+    reason_block,
+    reason_line,
+    revise_reason,
+    revise_reason_block,
+)
 
 # ---------------------------------------------------------------------------
 # Envelope builders
@@ -104,8 +116,8 @@ def test_success_with_prose_but_no_token_classifies_starved() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Stderr-interleaved input (the real claude_p_retry.sh 2>&1-merged shape).
-# rec-2658's max-turns runs are exactly when this noise appears -- REQUIRED cases per the plan.
+# Stderr-interleaved input (the shape claude_p_retry.sh produced while it merged 2>&1).
+# rec-2658's max-turns runs were exactly when this noise appeared -- the parser stays tolerant of it.
 # ---------------------------------------------------------------------------
 
 
@@ -289,11 +301,6 @@ def test_revise_reason_never_yields_workflow_command_line(reason: str) -> None:
     assert not out.startswith("::")
 
 
-def test_revise_reason_caps_at_500_with_ellipsis() -> None:
-    out = revise_reason(_success_envelope("REVISE " + "a" * 900))
-    assert len(out) == 500 and out.endswith("...")
-
-
 def test_revise_reason_empty() -> None:
     assert revise_reason(_success_envelope("REVISE")) == "(no reason given)"
 
@@ -318,3 +325,103 @@ def test_one_argument_contract_unchanged_with_reason_as_filename(tmp_path: Path,
     path = _write(tmp_path, _success_envelope("REVISE nope"))
     assert main([path]) == 2
     assert capsys.readouterr().out.strip() == REVISE
+
+
+# ---------------------------------------------------------------------------
+# The published reason: whole, contained, and cut only with a visible note (rec-5229)
+# ---------------------------------------------------------------------------
+
+
+class TestPublishableReason:
+    def test_block_keeps_line_breaks_bold_and_lists(self) -> None:
+        out = revise_reason_block(_success_envelope("REVISE: first\n\n- **bold** item\n- second\n"))
+        assert out == "> first\n>\n> - **bold** item\n> - second"
+
+    def test_bold_token_leaves_no_stray_markers(self) -> None:
+        assert revise_reason(_success_envelope("REVISE:** too broad")) == "too broad"
+
+    def test_open_fence_stays_inside_the_quote(self) -> None:
+        out = reason_block("see this\n```\nunclosed")
+        assert all(line.startswith(">") for line in out.split("\n"))
+
+    @pytest.mark.parametrize("opener", ["<!--", "<details>", "</div>", "<?x"])
+    def test_raw_html_is_shown_as_text(self, opener: str) -> None:
+        out = reason_block(f"{opener} hidden")
+        assert opener not in out and f"< {opener[1:]}" in out
+
+    def test_comparison_is_left_alone(self) -> None:
+        assert reason_block("a < 3") == "> a < 3"
+
+    def test_legacy_runner_command_is_broken_up_in_both_forms(self) -> None:
+        for publish in (reason_line, reason_block):
+            out = publish("text ##[error]boom")
+            assert "##[" not in out and "## [error]boom" in out
+
+    def test_control_characters_are_dropped(self) -> None:
+        assert reason_line("a\x1b\x07b") == "ab"
+
+    @pytest.mark.parametrize("publish", [revise_reason, revise_reason_block])
+    def test_envelope_reason_is_cut_at_8000_with_a_note(self, publish) -> None:
+        whole = publish(_success_envelope("REVISE " + "a" * 8000))
+        assert whole.count("a") == 8000 and "TRUNCATED" not in whole
+        cut = publish(_success_envelope("REVISE " + "a" * 9000))
+        assert "a" * 8000 in cut and "a" * 8001 not in cut
+        assert cut.endswith("[TRUNCATED: first 8000 of 9000 characters shown]")
+
+    def test_block_note_sits_below_the_quote(self) -> None:
+        assert reason_block("a" * 20, 10) == "> " + "a" * 10 + "\n\n[TRUNCATED: first 10 of 20 characters shown]"
+
+    @pytest.mark.parametrize("publish", [revise_reason, revise_reason_block])
+    def test_without_an_envelope_the_bound_stays_500(self, publish) -> None:
+        out = publish("REVISE " + "a" * 900)
+        assert "a" * 500 in out and "a" * 501 not in out
+        assert "first 500 of 900 characters shown" in out
+
+    def test_arn_across_the_cut_is_redacted_before_cutting(self) -> None:
+        arn = f"arn:aws:iam::{'1' * 12}:role/some-role-name"
+        out = reason_line("x " * 10 + arn, 30)
+        assert "arn:" not in out and "1111" not in out
+
+    @pytest.mark.parametrize(("publish", "empty"), [(reason_line, "(no reason given)"), (reason_block, "> (no reason given)")])
+    def test_empty_reason(self, publish, empty: str) -> None:
+        assert publish(" \n ") == empty
+
+    @pytest.mark.parametrize("text", ["- one\n- two", "**Risk:** high", "-1 replicas"])
+    def test_plain_text_keeps_its_leading_markers(self, text: str) -> None:
+        assert reason_line(text) == " ".join(text.split("\n"))
+        assert reason_block(text) == "\n".join(f"> {line}" for line in text.split("\n"))
+
+    def test_unicode_spaces_separate_words(self) -> None:
+        assert reason_line("a\xa0b\u2003c") == "a b c"
+
+    @pytest.mark.parametrize("prefix", ["", "- ", "1. "])
+    def test_link_reference_definition_stays_visible(self, prefix: str) -> None:
+        assert reason_block(f"{prefix}[//]: # (hidden)") == f"> {prefix}\\[//]: # (hidden)"
+
+    def test_ordinary_link_is_left_alone(self) -> None:
+        assert reason_block("[a](https://example.com): b") == "> [a](https://example.com): b"
+
+    def test_non_string_result_gives_no_reason(self) -> None:
+        assert revise_reason(json.dumps({"type": "result", "result": None})) == "(no reason given)"
+
+    def test_repo_root_is_added_to_the_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = str(Path(review_verdict.__file__).resolve().parents[2])
+        monkeypatch.setattr(sys, "path", [p for p in sys.path if p != root])
+        assert reason_line("plain") == "plain"
+        assert sys.path[0] == root
+
+    def test_reason_block_cli(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        path = _write(tmp_path, _success_envelope("REVISE one\ntwo"))
+        assert main(["--reason-block", path]) == 0
+        assert capsys.readouterr().out == "> one\n> two\n"
+
+
+def test_is_error_with_unknown_subtype_and_no_token_classifies_starved() -> None:
+    raw = json.dumps({"type": "result", "subtype": "error_other", "is_error": True, "result": "boom"})
+    assert classify(raw) == STARVED
+
+
+def test_module_docstring_describes_stdout_only_wrapper() -> None:
+    doc = review_verdict.__doc__ or ""
+    assert "only claude's stdout" in doc and "<output_file>.stderr" in doc
+    assert "2>&1" not in doc

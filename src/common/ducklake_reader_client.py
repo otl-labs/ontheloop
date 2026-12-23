@@ -25,13 +25,14 @@ import re
 import time  # noqa: F401 -- tests patch ir.time.sleep; the shared time module is the one the retry loop sleeps through
 from typing import Any, Protocol
 
-from src.common.ducklake_reader_retry import post_with_retries
+from src.common.ducklake_reader_retry import api_explainer, post_with_retries
 from src.common.event_usage_fields import (
     FRICTION_SIGNATURE_FIELDS,
     MODEL_USAGE_FIELDS,
     PERSONA_RUN_FIELDS,
     STARTUP_BASELINE_FIELDS,
     TOOL_USE_FIELDS,
+    TRANSCRIPT_KEY_FIELDS,
     TREE_ROLLUP_FIELDS,
 )
 from src.common.ops_verbs_transport import TRANSPORT_ENV, api_transport  # noqa: F401 -- TRANSPORT_ENV is re-exported
@@ -315,6 +316,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "session_startup_baseline": (*STARTUP_BASELINE_FIELDS, *_STAMP_FIELDS),
     "friction_signature_counts": (*FRICTION_SIGNATURE_FIELDS, *_STAMP_FIELDS),
     "persona_runs_window": (*PERSONA_RUN_FIELDS, *_STAMP_FIELDS),
+    "session_transcript_keys": TRANSCRIPT_KEY_FIELDS,
     "telemetry_health_count": ("table_name", "record_count", "meta_schema"),
     "session_tree_rows": ("table_name", "row_json", "total_rows", "roots_in_tree"),
     "telemetry_orphan_counts": (
@@ -404,7 +406,7 @@ class ReaderBusyError(ReaderInvokeError):
 
     def __init__(self, action: str | None, status: int, text: str, body: dict[str, Any] | None, *, verb: str | None = None):
         super().__init__(action, status, text, body, verb=verb)
-        cause = "reader busy (429)" if status == 429 else "reader busy or gateway integration failure (gateway 500; rec-6277)"
+        cause = "reader busy (429)" if status == 429 else "reader busy or gateway integration failure (gateway 500)"
         self.args = (f"{cause}: {self.args[0]}",)
 
 
@@ -514,6 +516,7 @@ class DuckLakeReader:
             transient_status=_READER_TRANSIENT_STATUS,
             transient_backoff=_READER_RETRY_BACKOFF_S,
             deadline_error_type=_READ_DEADLINE_ERROR_TYPE,
+            explain=api_explainer(*signing_scope(url, self._region), session),
         )
 
     def current_state(

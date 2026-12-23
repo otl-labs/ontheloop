@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 
 from scripts.persona_contracts import findings
-from scripts.personas import app_token, execute, findings_record, gate_check, override, rescout, resolve_pr
+from scripts.personas import app_token, execute, findings_record, gate_check, override, plan_critic_carry, rescout, resolve_pr
 
 SUCCESS_VERDICTS = frozenset({"NO_FLAGS", "FLAGS_FOUND", "PROCEED"})
 FAILURE_VERDICTS = frozenset({"BLOCK", "REVISE"})
@@ -367,7 +367,8 @@ def _carried_body(
     ids = sorted({str(i) for i in entry.get("blocking_ids") or []})
     conclusion = "success" if verdict in SUCCESS_VERDICTS else "failure"
     title = f"verdict {verdict} (carried from {str(entry['from_head'])[:7]})"
-    summary = f"Verdict: {verdict}. The scout-input fingerprint is unchanged since {entry['from_head']}; no persona ran."
+    basis = entry.get("basis") or "The scout-input fingerprint is"
+    summary = f"Verdict: {verdict}. {basis} unchanged since {entry['from_head']}; no persona ran."
     lines: list[str] = []
     if ids:
         titles = entry.get("titles") or {}
@@ -450,9 +451,8 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
             text = record_text(route_id, resolution["head_sha"], verdict, ids, out)
         fresh = success_output(root, route_id, result) if allowlisted else None
         if fresh is not None:
-            line = rescout.fresh_input(
-                root, work, route_id, resolution["head_sha"], fresh, os.environ.get("GITHUB_RUN_ID", "0")
-            )
+            head, run_id = resolution["head_sha"], os.environ.get("GITHUB_RUN_ID", "0")
+            line = plan_critic_carry.input_line(root, work, routes_doc, route_id, head, fresh, run_id)
             text = rescout.with_input(text, line) if line else text
         if allowlisted and route_id in findings.LISTS:
             outcome = outcome_of(root, route_id, result)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import io
 import json
 import re
@@ -23,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ROUTE = "canary_persona"
 SHA = "a" * 40
 GOOD = {"change_id": "o/r#1", "head_sha": SHA, "plan": "", "notes": "BLOCKING: x", "fixture_guidance": ""}
-GOLDEN = ROOT / "tests/fixtures/turn_capture/golden/litellm_transcripts/tool_round_with_repair.json"
+GOLDEN = ROOT / "tests/fixtures/turn_capture/golden/litellm/tool_round_with_repair.json"
 ENV = {
     "GITHUB_RUN_ID": "77",
     "GITHUB_RUN_ATTEMPT": "2",
@@ -47,7 +46,8 @@ class Put:
 
 
 def _case() -> dict[str, Any]:
-    return copy.deepcopy(json.loads(GOLDEN.read_text(encoding="utf-8"))["cases"][0])
+    files = json.loads(GOLDEN.read_text(encoding="utf-8"))["files"]
+    return {"events": json.loads(files["events.json"]), "content": files["content.jsonl"], "host_run": files["host-run.json"]}
 
 
 def _work(tmp_path: Path, routes: list[str] | None = None) -> Path:

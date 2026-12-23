@@ -123,6 +123,7 @@ def request_kwargs(
     response_format: Any,
     timeout: float,
 ) -> dict[str, Any]:
+    """cache_control is for the Anthropic API row only: Amazon Bedrock's bedrock-runtime refuses the field with a 400."""
     kwargs: dict[str, Any] = {
         "model": selection.model,
         "api_key": api_key,
@@ -148,6 +149,7 @@ def request_kwargs(
                 selection, "anthropic_thinking_forced_tool_choice", "a forced tool_choice cannot combine with thinking"
             )
         kwargs["reasoning_effort"] = selection.effort
+        kwargs["cache_control"] = {"type": "ephemeral"}
     elif enabled:
         kwargs["reasoning_effort"] = selection.effort
     return kwargs

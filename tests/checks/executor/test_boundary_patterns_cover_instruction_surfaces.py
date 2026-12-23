@@ -59,6 +59,8 @@ ENTRY_KEYS = {"type", "command", "timeout", "statusMessage"}
 CLAUDE_TOP = {".claude-plugin", "agents", "commands", "hooks", "settings.json", "skills", "statusline.py"}
 FRONTMATTER_KEYS = {"name", "description", "model", "argument-hint"}
 INLINE_SHELL = "!`"
+CONSULT_AGENT = ".claude/agents/consult.md"
+CONSULT_TOOLS = ["Read", "Grep", "Glob", "Skill", "WebSearch", "WebFetch"]
 
 
 def _command_ok(cmd: Any) -> bool:
@@ -140,21 +142,37 @@ def mcp_errors(m: dict[str, Any]) -> list[str]:
     return errs
 
 
-def frontmatter_keys(text: str) -> set[str] | None:
+def frontmatter(text: str) -> Any:
     if not text.startswith("---"):
         return None
     parts = text.split("---", 2)
     if len(parts) < 3:
         return None
-    data = yaml.safe_load(parts[1]) or {}
+    return yaml.safe_load(parts[1]) or {}
+
+
+def frontmatter_keys(text: str) -> set[str] | None:
+    data = frontmatter(text)
+    if data is None:
+        return None
     return set(data) if isinstance(data, dict) else {"<non-mapping>"}
+
+
+def _tool_names(value: Any) -> list[str] | None:
+    if not isinstance(value, str):
+        return None
+    return [name.strip() for name in value.split(",")]
 
 
 def markdown_errors(rel: str, text: str) -> list[str]:
     errs: list[str] = []
     keys = frontmatter_keys(text)
-    if keys is not None and not keys <= FRONTMATTER_KEYS:
-        errs.append(f"{rel}: frontmatter keys {sorted(keys - FRONTMATTER_KEYS)}")
+    if keys is not None:
+        allowed = FRONTMATTER_KEYS | ({"tools"} if rel == CONSULT_AGENT else set())
+        if not keys <= allowed:
+            errs.append(f"{rel}: frontmatter keys {sorted(keys - allowed)}")
+        if rel == CONSULT_AGENT and "tools" in keys and _tool_names(frontmatter(text)["tools"]) != CONSULT_TOOLS:
+            errs.append(f"{rel}: tools is not exactly {CONSULT_TOOLS}")
     if rel.startswith((".claude/skills/", ".claude/commands/", ".claude/agents/")) and INLINE_SHELL in text:
         errs.append(f"{rel}: inline shell token")
     return errs
@@ -230,6 +248,27 @@ def test_hook_registrations_match_closed_templates() -> None:
     assert markdown_errors(".claude/agents/x.md", "---\nname: x\nmcpServers: {}\n---\n")
     assert markdown_errors(".claude/skills/x/SKILL.md", "---\nname: x\nshell: bash\n---\n")
     assert markdown_errors(".claude/skills/x/SKILL.md", "---\nname: x\n---\nrun !`id`\n")
+
+
+def test_tools_key_is_admitted_only_for_the_consult_agent() -> None:
+    def doc(tools: str) -> str:
+        return f"---\nname: consult\ntools: {tools}\n---\n"
+
+    exact = ", ".join(CONSULT_TOOLS)
+    assert markdown_errors(CONSULT_AGENT, doc(f'"{exact}"')) == []
+    for bad in (
+        f'"{exact}, Bash"',
+        f'"{exact}, Read"',
+        '"Read, Grep, Glob, Skill, WebSearch, Webfetch"',
+        '""',
+        "",
+        "[]",
+        "[Read, Grep, Glob, Skill, WebSearch, WebFetch]",
+        "7",
+    ):
+        assert markdown_errors(CONSULT_AGENT, doc(bad)), bad
+    for other in (".claude/agents/x.md", ".claude/skills/consult/SKILL.md", ".claude/commands/x.md"):
+        assert markdown_errors(other, doc(f'"{exact}"')), other
 
 
 def test_skills_and_commands_are_boundary_paths() -> None:

@@ -62,7 +62,7 @@ class _Case:
     def pr(self, runs: list[dict] | None = None, *, rel: str = "src/code.py", text: str = "x\n") -> tuple[int, str]:
         number = next(self.counter)  # type: ignore[call-overload]
         sha = self.f.branch_pr(number, rel, text, name=f"pr{number}")
-        self.f.set_checks(sha, [*self.f.green_runs(), *(runs or [])])
+        self.f.set_checks(sha, [*self.f.green_runs(fx.VERDICT_APP_ID), *(runs or [])])
         return number, sha
 
     def config_pr(self, text: str, runs: list[dict] | None = None) -> tuple[int, str]:
@@ -117,7 +117,8 @@ def test_an_unreadable_row_refuses_only_when_a_persona_check_is_judged(case: _Ca
     assert r.returncode == 2 and "UNAVAILABLE" in r.stderr and "gates.verdict_app.app_id" in r.stderr
     case.main(code="in_session", text=bad.replace("actions", "in_session"))
     n, sha = case.pr()
-    assert case.go(n, sha).returncode == 0
+    r = case.go(n, sha)
+    assert r.returncode == 2 and "UNAVAILABLE" in r.stderr and "gates.verdict_app.app_id" in r.stderr
 
 
 @pytest.mark.parametrize("tool", _TOOLS)
@@ -163,7 +164,7 @@ def test_a_ruleset_required_persona_check_is_pinned_while_every_row_reads_in_ses
     n, sha = case.pr([_run("success", 1, app_id=None)])
     r = case.go(n, sha)
     assert r.returncode == 2 and "no run by the verdict App" in r.stderr
-    case.f.set_checks(sha, [*case.f.green_runs(), _run("success", 1, app_id=None), _run("success", 2)])
+    case.f.set_checks(sha, [*case.f.green_runs(fx.VERDICT_APP_ID), _run("success", 1, app_id=None), _run("success", 2)])
     assert case.go(n, sha).returncode == 0
 
 

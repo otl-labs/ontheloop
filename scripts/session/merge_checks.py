@@ -1,9 +1,9 @@
 """Forge-neutral required-checks predicate for the merge gate (rec-4080; Decision 234 cl.4).
 
-verdict(required, runs, total_count) judges check names and conclusions only: it never names a pull request, does no
-I/O and never fetches. `required` is the set of required check names, or None when the ruleset named none (unknown is
-never a pass). `runs` are the head's check runs as dicts (name, status, conclusion, started_at, id, app slug);
-`total_count` is the forge's count of runs, so a partial read is UNAVAILABLE.
+verdict(required, runs, total_count) judges check names, conclusions and, for pinned names, the verdict title only: it
+never names a pull request, does no I/O and never fetches. `required` is the set of required check names, or None when
+the ruleset named none (unknown is never a pass). `runs` are the head's check runs as dicts (name, status, conclusion,
+started_at, id, app slug, output title); `total_count` is the forge's count of runs, so a partial read is UNAVAILABLE.
 
 The persona leg (T4.32 c5, Decision 264 cl.4-5) is the same kind of pure function: verdict_sources reads the
 gates.<persona>.verdict_source rows from a config text, pr_class sorts a changed-path set into plan or code,
@@ -31,7 +31,10 @@ PERSONA_CLASSES = {"code_reviewer": "code", "decision_scout": "plan", "plan_crit
 FINGERPRINT_PERSONAS = frozenset({"decision_scout"})
 TRIGGER_KEYED_PERSONAS = frozenset({"decision_scout", "plan_critic"})
 SOURCES = ("in_session", "actions")
+ADVISORY_STATES = ("enabled", "disabled")
 VERDICT_APP_ROW = "gates.verdict_app.app_id"
+GATE_CHECK = "persona-verdict-gate"
+VERDICT_TITLE = "verdict "
 AGENT_USER_ROW = "gates.agent_user.id"
 _ROW_ID = re.compile(r"^gates\.([A-Za-z0-9_]+)\.verdict_source$")
 
@@ -54,6 +57,30 @@ def _newest_key(run: Mapping[str, object]) -> tuple[int, str, int]:
     if isinstance(started, str) and started:
         return (0, started, ident)
     return (1, "", ident)
+
+
+def _title(run: Mapping[str, object]) -> str:
+    output = run.get("output")
+    title = output.get("title") if isinstance(output, Mapping) else None
+    return title if isinstance(title, str) else ""
+
+
+def standing(runs: Iterable[Mapping[str, object]]) -> Mapping[str, object] | None:
+    """The run that decides one persona's check on one head: the newest, unless a failing verdict still stands.
+
+    Only a titled success that is not itself a verdict (the operator's override) clears a failing verdict; a later verdict
+    on the same head never does.
+    """
+    ordered = sorted(runs, key=_newest_key)
+    held: Mapping[str, object] | None = None
+    for run in ordered:
+        title = _title(run)
+        judged = title.startswith(VERDICT_TITLE)
+        if judged and run.get("conclusion") == "failure":
+            held = run
+        elif title and not judged and run.get("status") == "completed" and run.get("conclusion") == "success":
+            held = None
+    return held or (ordered[-1] if ordered else None)
 
 
 def _state(run: Mapping[str, object]) -> str | None:
@@ -99,9 +126,12 @@ def verdict(
             if not mine:
                 reasons.append(f"{name} has no {APP} run")
                 continue
-        problem = _state(max(mine, key=_newest_key))
+        newest = max(mine, key=_newest_key)
+        decides = (standing(mine) or newest) if pins is not None and name in pins else newest
+        problem = _state(decides)
         if problem is not None:
-            reasons.append(f"{name} {problem}")
+            held = "" if decides is newest else " on an earlier verdict of this head; a later run does not clear it"
+            reasons.append(f"{name} {problem}{held}")
     return Verdict(REFUSE, tuple(reasons)) if reasons else Verdict(CLEAR)
 
 
@@ -203,5 +233,37 @@ def app_id_changed(base: int | None, head: int | None) -> bool:
 
 
 def persona_pins(names: Iterable[str], app: int | None) -> dict[str, int | None]:
-    persona_names = {persona_check_name(p) for p in PERSONA_CLASSES}
+    persona_names = {persona_check_name(p) for p in PERSONA_CLASSES} | {GATE_CHECK}
     return {n: app for n in names if n in persona_names}
+
+
+def advisory_runs(config_text: str, persona: str) -> tuple[str, str]:
+    row_id = f"gates.{persona}.advisory_runs"
+    try:
+        data = yaml.safe_load(config_text)
+    except yaml.YAMLError:
+        return "bad", "the configuration is unreadable"
+    settings = data.get("settings") if isinstance(data, dict) else None
+    if not isinstance(settings, list):
+        return "bad", "the configuration has no settings list"
+    rows = [r for r in settings if isinstance(r, dict) and r.get("id") == row_id]
+    if not rows:
+        return "enabled", ""
+    if len(rows) > 1:
+        return "bad", f"{row_id} appears more than once"
+    defaults = rows[0].get("defaults")
+    local = defaults.get("local") if isinstance(defaults, dict) else None
+    cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
+    if local != cloud or type(local) is not str or local not in ADVISORY_STATES:
+        return "bad", f"{row_id} defaults are not the same enabled or disabled string"
+    return local, ""
+
+
+def runs_switched_off(base_text: str, head_text: str) -> list[str]:
+    """Personas whose advisory_runs row a change moves to anything but enabled: each would end or break the wait."""
+    found = []
+    for persona in sorted(PERSONA_CLASSES):
+        head = advisory_runs(head_text, persona)[0]
+        if head != "enabled" and head != advisory_runs(base_text, persona)[0]:
+            found.append(persona)
+    return found
