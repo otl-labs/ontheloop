@@ -503,3 +503,17 @@ def test_real_tree_flipped_rows_name_real_smoke_steps() -> None:
     rows = cov._smoke_rows()
     assert rows
     assert all(row["smoke_step"] in cov.smoke for _, row in rows)
+
+
+def test_workflow_inputs_exclude_the_import_closure(tmp_path: Path) -> None:
+    root = _smoke_tree(tmp_path)
+    _w(root, "scripts/x.sh", "bin/venv-python -m scripts.ci_rca.smoke\n")
+    _w(root, "scripts/ci_rca/smoke.py", "import scripts.ci_rca.imported_only\n")
+    _w(root, "scripts/ci_rca/imported_only.py")
+    dependency_graph.clear_graph_cache()
+    cov = _load(root)
+    selected = cov.workflow_inputs(SMOKE_REL)
+    assert "scripts/ci_rca/smoke.py" in selected
+    assert "scripts/ci_rca/imported_only.py" not in selected
+    assert "scripts/ci_rca/imported_only.py" in cov.inputs("smoke::a")
+    assert "scripts/ci_rca/imported_only.py" in cov.paths_proven_by("main_smoke")

@@ -1,0 +1,338 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-listing-row-counts
+intent: >-
+  Listing a week of verdict-persona runs works again. The listing returns how many transcript rows each run has instead of
+  every row's key, so its answer and memory stop growing with transcript volume; the keys are read for one session only when
+  someone reads that run. The telemetry the persona flip is judged on becomes readable, and the telemetry reader's deploy
+  gate goes green (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-listing-row-counts.yaml
+phase: >-
+  T4.32 (persona foundation: reading persona evidence for the flip comparison Decision 229 cl.4 calls for; closes no
+  criterion). rec-6537 with rec-6518, the same defect at the 6 MB answer cap.
+closes_criteria: []
+cites: [dec:207, dec:226, dec:236, dec:239, dec:272, dec:282, dec:55, dec:79, dec:84, dec:88]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_event_read_verbs.py
+    action: Modify
+    purpose: >-
+      _PERSONA_RUN_CTES: the tkeys list CTE becomes trows, count(DISTINCT row(producer, event_id)) per session over t_live
+      (the R5b collapse's key over the rows R5a keeps, so it equals the deduped row count) for the sessions of pr only.
+      PERSONA_RUNS_SQL returns coalesce(trows.n, 0) AS transcript_row_count in transcript_keys' place. New
+      SESSION_TRANSCRIPT_KEYS_SQL over TRANSCRIPTS and the agent-facing EventRead session_transcript_keys (params
+      session_id, binding session): one row per deduped transcript row of that session (session_id, producer, event_id,
+      parser_version, purpose, event_timestamp, conflicted), in the order the key list had, using the same three order
+      expressions. conflicted is true when compose's conflicts CTE holds the row's grain key, so an agent that calls the
+      verb without listing first still sees a conflict (Decision 207). Both descriptions updated. No new src module: it would change the content reader's manifest, which is in its
+      operator-gated protective set (Decision 272 cl.1).
+  - file: src/common/event_usage_fields.py
+    action: Modify
+    purpose: PERSONA_RUN_FIELDS ends in transcript_row_count, not transcript_keys. New TRANSCRIPT_KEY_FIELDS for the new verb.
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: VERB_FIELDS gains session_transcript_keys = TRANSCRIPT_KEY_FIELDS (conflicted per key; no session stamps).
+  - file: scripts/telemetry_reads/persona_listing.py
+    action: Modify
+    purpose: >-
+      The listing, --counts and totals read transcript_row_count (output text unchanged), the --pr coverage block included.
+      rec-6270's build creates this file and moves those functions here first.
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      --read of a claude_code run asks the telemetry reader for that session's keys once, then fetches each row as today;
+      --read of a litellm run keeps the session's rows by session_id, with no key read. --search reads no keys: the search
+      verb already serves one session, and every run of a session has that whole session's rows, so the key filter removed
+      nothing. The file ends at or below its size on main (500 of 500 SLOC on 2026-12-22, about 475 after rec-6270).
+  - file: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
+    action: Modify
+    purpose: >-
+      _check_persona_runs keeps persona all over today (it now fits) and adds one session_transcript_keys read for the first
+      listed run with rows, checked for the exact declared columns; with no such run it reads an absent session and expects
+      no rows.
+  - file: docs/contracts/ducklake_telemetry_reader.yaml
+    action: Modify
+    purpose: >-
+      The "Persona runs verb" invariant names transcript_row_count and session_transcript_keys (its columns, order, conflicted
+      as the Decision 207 report, and that no key carries content, content_uri or content_sha256). One terse amendment_log row (semantic_break true, since a
+      column leaves the verb), at most 160 characters.
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: >-
+      session_transcript_keys joins read_surface.named_verbs under telemetry_transcripts, with one amendment_log row; one compactable row
+      is compacted in the same change (Decision 282 cl.1; 7 full rows on main 2026-12-22, recount at build).
+  - file: tests/common/test_ducklake_event_read_memory.py
+    action: Modify
+    purpose: >-
+      New test_persona_week_fits_the_reader_memory over the existing fixture (150,000 transcript rows, 1,500 persona runs in
+      seven days, the reader's own memory and spill limits); the fixture's agent rows gain agent_type and event_kind. The
+      other nodes' assertions stay as they are.
+  - file: tests/telemetry/test_transcripts_by_persona.py
+    action: Modify
+    purpose: >-
+      The key assertions move to session_transcript_keys (own session only, no content column, session_transcript_masked's
+      order, JSON-safe through the handler). New test_transcript_row_count_equals_the_sessions_keys: with a retired parser
+      generation and a repeated event, each run's count equals its session's key count;
+      with a conflicting pair, only that key reads conflicted.
+      New test_listing_size_does_not_grow_with_transcript_rows.
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: >-
+      Fakes return transcript_row_count and serve session_transcript_keys. New test_persona_listing_counts_rows_and_reads_no_keys
+      (list, --counts and --search send no key read) and test_persona_read_reads_one_sessions_keys_per_claude_code_run.
+      test_persona_search_calls_once_per_session_and_splits_hits_by_run keeps its node id; its two runs get their own
+      sessions, because two runs of one session with different keys is an answer the reader cannot give.
+  - file: tests/telemetry_reads/test_persona_listing.py
+    action: Modify
+    purpose: The fakes' rows carry transcript_row_count in transcript_keys' place; the assertions stay as rec-6270's build wrote them.
+  - file: tests/test_event_usage_fields.py
+    action: Modify
+    purpose: >-
+      The contract test also expects session_transcript_keys in the invariant; test_transcript_key_fields_match_the_key_verb_and_carry_no_content
+      pins that TRANSCRIPT_KEY_FIELDS is unique, equals VERB_FIELDS and names no content column.
+  - file: tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py
+    action: Modify
+    purpose: >-
+      The fake answers session_transcript_keys and the verb order list gains it. New
+      test_reader_gate_reads_one_sessions_transcript_keys (a run with rows, no run with rows, undeclared columns fail).
+bundled_recommendations: [rec-6537, rec-6518]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    A read verb, its command line and its deploy gate: nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    Lambda gating (Decision 79): compute_affected_artifacts names three active artifacts. ducklake_telemetry_reader ships by
+    deploy-ducklake-lambdas.yml behind telemetry-smoke (steps 4 and 5). ducklake_telemetry_content_reader bundles the verbs
+    module but serves neither verb, and its protective set excludes the module (Decision 272 cl.1), so the merge asks the
+    operator nothing; its Decision 79 step is step 6, read on the next deploy he approves. data-pipeline bundles only the two
+    column lists and no handler reads them, so no data-pipeline deploy follows. No Terraform, IAM or route change.
+acceptance_criteria:
+  - persona_runs_window over seven busy days fits the reader's 300 MB limit and stays far below the 6 MB answer cap.
+  - A listing row carries transcript_row_count, equal to the number of keys session_transcript_keys returns for that session.
+  - telemetry_content persona prints the same listing, counts and transcript text as before, and reads keys only for a claude_code run it is asked to read.
+  - The reader's deploy gate passes on production.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The CLI, declared columns, contract text and deploy gate (fast tier).
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_telemetry_content.py::test_persona_listing_counts_rows_and_reads_no_keys
+      tests/test_telemetry_content.py::test_persona_read_reads_one_sessions_keys_per_claude_code_run
+      tests/telemetry_reads/test_persona_listing.py::test_persona_pr_prints_coverage_in_every_mode
+      tests/test_event_usage_fields.py::test_transcript_key_fields_match_the_key_verb_and_carry_no_content
+      tests/test_event_usage_fields.py::test_reader_contract_declares_the_persona_runs_verb
+      tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py::test_reader_gate_reads_one_sessions_transcript_keys
+      tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs -q
+    expected: exit 0 with every test passing; red before (the new nodes are absent and the verb is not registered).
+    fix_if: the CLI reads keys for a listing or search, or a declared column list, the contract or the roster misses the change
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: persona-listing-returns-counts
+  - step: 2
+    phase: pre-deploy
+    action: The SQL against real DuckDB, at the reader's own memory limit.
+    command: >-
+      bin/venv-python -c "import duckdb" && bin/venv-python -m pytest
+      tests/common/test_ducklake_event_read_memory.py tests/telemetry/test_transcripts_by_persona.py
+      tests/common/test_ducklake_event_read_verbs.py::test_verb_fields_match_event_verb_output_columns -q
+    expected: >-
+      exit 0 with every test passing and none skipped; red before (on today's SQL the persona week raises
+      OutOfMemoryException at 286.1 MiB, measured 2026-12-22).
+    fix_if: the week runs out of memory, a count differs from its key list, or the key order differs from the content reader's
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These modules need duckdb, which the fast tier does not install; the full tier runs them and step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 4
+    phase: post-deploy
+    action: The governed deploy shipped the telemetry reader with the build, and its production gate (rec-6518's failing step) is green.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-persona-listing-row-counts.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select((.name=="deploy-telemetry" or .name=="telemetry-smoke") and .conclusion=="success") | .name + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id> deployed <sha>" then contains, exit 0: the newest successful run with a green telemetry-smoke deployed a
+      commit containing the build. Non-zero before that run exists is a wait, not a failure.
+    fix_if: >-
+      the deploy failed or was held: read deploy-paths.yaml's code-deploy recovery, never break-glass by default. A
+      telemetry-smoke failure on either persona verb is this build's to RCA (Decision 55).
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: Production listing, one day first, then all personas over seven days in one read, then one run read through its keys.
+    command: |
+      d=$(mktemp -d); day() { date -u -d "$1 days ago" +%F; }
+      bin/venv-python -m scripts.telemetry_content persona all --from "$(day 1)" --to "$(day 1)" --counts >"$d/day" 2>"$d/day.err" || exit 1
+      tail -1 "$d/day"
+      bin/venv-python -m scripts.telemetry_content persona all --from "$(day 7)" --to "$(day 1)" --counts >"$d/week" 2>"$d/week.err" || exit 1
+      tail -1 "$d/week"; grep '^window ' "$d/week.err"
+      test "$(grep -c '^window ' "$d/week.err")" = 1 || exit 1
+      bin/venv-python -m scripts.telemetry_content persona decision-scout --producer claude_code --from "$(day 7)" --to "$(day 1)" --read --max-runs 1 >"$d/read" 2>"$d/read.err" || exit 1
+      grep '^read_summary runs=1 ' "$d/read.err" | sed -nE 's/.*transcript_rows=([0-9]+) rows_read=([0-9]+) .*/\1 \2/p' | awk '$1 > 0 && $1 == $2 {print "READ_OK", $1; ok=1} END {exit !ok}'
+    expected: >-
+      a totals line for the day and for the week, exactly one "window" line for the week (the seven days were served in one
+      read, never halved after a 413, a deadline or an out-of-memory answer), then "READ_OK <n>" and exit 0.
+    fix_if: >-
+      more than one window line or a failed week: the listing still outgrows a limit; stop reading for 15 minutes and RCA
+      (Decision 55), never raise the memory limit. READ_OK missing with runs=0: no in-session scout run in the week, so use
+      another persona key.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed telemetry reader (step 4).
+    after_merge_due_days: 3
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader: its next deploy the operator approves (this build never dispatches one) ships a
+      commit containing the build. Waits on the operator; reported pending.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-persona-listing-row-counts.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge (wait, never dispatch), or the deploy failed (the content channel's own recovery)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: src/common/ducklake_event_read_verbs.py
+    behavior: a busy persona week fits the reader's memory limit, and each count equals its session's keys
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_event_read_memory.py::test_persona_week_fits_the_reader_memory
+    red_green_expectation: red before (OutOfMemoryException), green after
+  - source: src/common/event_usage_fields.py
+    behavior: both verbs' declared columns match what they return and name no content
+    verification_step: 1
+    test_selector: tests/test_event_usage_fields.py::test_transcript_key_fields_match_the_key_verb_and_carry_no_content
+    red_green_expectation: red before (no TRANSCRIPT_KEY_FIELDS), green after
+  - source: src/common/ducklake_reader_client.py
+    behavior: VERB_FIELDS carries session_transcript_keys as the SQL returns it
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_event_read_verbs.py::test_verb_fields_match_event_verb_output_columns
+    red_green_expectation: red before (KeyError once the verb is registered), green after
+  - source: scripts/telemetry_content.py
+    behavior: listing, counts and search send no key read; reading a claude_code run reads its session's keys once
+    verification_step: 1
+    test_selector: tests/test_telemetry_content.py::test_persona_listing_counts_rows_and_reads_no_keys
+    red_green_expectation: red before (the listing needs transcript_keys), green after
+  - source: scripts/telemetry_reads/persona_listing.py
+    behavior: the listing, counts and coverage totals come from transcript_row_count
+    verification_step: 1
+    test_selector: tests/telemetry_reads/test_persona_listing.py::test_persona_pr_prints_coverage_in_every_mode
+    red_green_expectation: red once the fakes carry counts, green after
+  - source: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
+    behavior: the deploy gate reads one session's keys and fails on undeclared columns
+    verification_step: 1
+    test_selector: tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py::test_reader_gate_reads_one_sessions_transcript_keys
+    red_green_expectation: red before (the gate never sends the verb), green after
+  - source: docs/contracts/ducklake_telemetry_reader.yaml
+    behavior: the reader contract names transcript_row_count and session_transcript_keys
+    verification_step: 1
+    test_selector: tests/test_event_usage_fields.py::test_reader_contract_declares_the_persona_runs_verb
+    red_green_expectation: red before (the invariant names neither), green after
+  - source: docs/contracts/read-engine.yaml
+    behavior: the verb roster matches the live registries
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs
+    red_green_expectation: red once the verb is registered without its roster entry, green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/test_telemetry_content.py::test_persona_search_calls_once_per_session_and_splits_hits_by_run"
+    disposition: planned-change
+    cite: "test_obligations[3]"
+constraints:
+  - TELEMETRY_MEMORY_LIMIT, threads, the 6 MB answer cap and the seven-day window stay as they are.
+  - No transcript content, content_uri or content_sha256 in either verb (Decision 236 cl.3); text is read only through the masked content reader (Decision 239).
+  - This build never dispatches a content reader deploy (Decision 272 cl.1); step 6 reads the next approved one.
+  - No fallback for the old answer shape; between the merge and the deploy the CLI on main fails on transcript_row_count, and a checkout older than the merge fails on transcript_keys after it.
+  - No large live read before step 5, and none before rec-6543's proof has passed.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause and approach: rec-6537's context; measurements in /mnt/project-files/persona-listing-oom-rec-6537/ (APPROACH.md, cnt.py, keys3.py)."
+  - "Measured on a local rebuild (159,000 transcript rows and 250 persona runs a day): today's listing answers 8.71 MB for one day and runs out of memory for two at 300 MB. The new listing answers 0.26 MB for one day and 1.80 MB for seven, and both fit in 100 MB. One session of 1,500 rows returns 0.34 MB of keys with the conflict flag and fits in 40 MB, so the 6 MB cap is reached near 26,000 rows in one session."
+  - "Residual, accepted: the listing still grows with the number of runs (about 1 KB each), so the cap is reached near 5,800 runs in one read; the CLI then halves the window, as it does today."
+  - "Order: build after rec-6543's proof, whose step 5 uses today's listing as the trigger. rec-6270's build (PLAN-persona-pr-filter, started 2026-12-22) moves the listing functions to scripts/telemetry_reads/persona_listing.py and lands first."
+  - "rec-6272's proof steps run persona --search: run them before this build merges or after its deploy, never between."
+  - "Kept graduated shards (every node id stays; only assertions on transcript_keys follow the column): persona-runs-window-binding-and-cli, transcript-search-unit, transcript-slice-unit, telemetry-content-row-byte-range, friction-signature-registration-and-cli, telemetry-reader-deploy-gate, telemetry-reader-smoke-covers-verification-verbs, telemetry-reads-gated-on-the-telemetry-reader, telemetry-conflict-report-fits-reader-memory, telemetry-tool-rollup-fits-reader-memory."
+  - "Coverage homes: tests/common/test_ducklake_event_read_verbs.py kept (its per-verb column node reaches the new verb); tests/common/ducklake_reader_client kept (one VERB_FIELDS entry, read by that same node)."
+  - "selection_budget 2026-12-22: predicted breach (421-1633 s against 1110 s), all of it from src/common/ducklake_reader_client.py's importers. breadth_waived on measurement: PR 2941 edited the same source files and its pr-validate took 370 s. src/common/ducklake_reader_client.py is at 490 of 500 SLOC and gains 2 lines; if main passes 497 first, stop and tell the planner."
+  - "red_overlap 2026-12-22 20:51Z: rec-6518 repaired here; blocked by rec-6543 (overlap through transitive tests). Deferral: PLAN-telemetry-reader-oom-recovery repairs rec-6543 and this build starts only after its proof."
+  - "Related, not bundled: rec-6552 and rec-6514 (search output wording), rec-6210 (call caps), rec-6463 (the whole-session read, which litellm --read uses, answers 500)."
+  - "Closure: both recs close on the all-PASS proof, so step 6 holds them until the operator's next content deploy. rec-6518 blocks no one meanwhile: preflight reads it as likely resolved once the build edits its file."
+  - "Decision-scout r1: FLAGS_FOUND, three WARNs, all folded: 79 (step 6 and the Lambda disposition), 207 (the conflicted column), 282 (compaction in read-engine.yaml). CITE 55, 79, 84, 88, 207, 226, 236, 239, 272, 282. Decisions triaged: 260 of 260. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
+  - "Operator: approach approved 2026-12-22 20:33Z ('write the plan'), covering this plan and rec-6543's."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:4b187bc6ee5aa452d9be4818dbe58ef4c534b89bc223fc582ea6262628075ded
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158083111587
+    findings:
+      - {id: "5d:verification_plan[step=2].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected", subject: "run step 2 on main first and record the error class and limit in the PR; if today's SQL does not run out of memory on the fixture, enlarge the fixture, never accept a green-before test", disposition: build-note}
+      - {id: "5d:scope[src/common/ducklake_event_read_verbs.py].purpose", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_read_verbs.py].purpose", subject: "add a case to the count parity test: two sessions sharing one producer and event_id each count it, and each session's key read returns it", disposition: build-note}
+      - {id: "5d:scope[src/common/event_usage_fields.py].purpose", severity: nit, origin: judgement, anchor: "scope[src/common/event_usage_fields.py].purpose", subject: "the telemetry reader invariant says the key verb reports conflicted per row in place of the session stamps; leave ducklake_reader.yaml alone", disposition: build-note}
+      - {id: "12n:context", severity: nit, origin: mechanical, anchor: "context", subject: "measure both near-cap files first and record the final counts in the PR; at 500 or above, stop and report, never trim assertions", disposition: build-note}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "closes_criteria stays empty; nothing here proves T4.32 c1 or c4", disposition: build-note}
+      - {id: "9:verification_plan[step=1].command", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].command", subject: "before writing tests, confirm rec-6270 merged and that its test node ids and persona_listing.py's functions match this plan", disposition: build-note}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "seven busy days means step 2's fixture week; far below the cap means step 5's one undivided read", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-6543 proved and rec-6270's build merged
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Tests first (memory week, count parity, CLI, gate, columns); see them fail for the reasons the plan gives.
+  - src/common -- trows, transcript_row_count, session_transcript_keys, the two column lists and VERB_FIELDS.
+  - scripts/telemetry_reads/persona_listing.py, scripts/telemetry_content.py and the deploy gate.
+  - The two contracts.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 4 and 5 and the proof PR, with step 6 UNPROVEN on rec-5333 until the operator's next content deploy.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the next governed deploy restores the previous verb. No data or schema change.
