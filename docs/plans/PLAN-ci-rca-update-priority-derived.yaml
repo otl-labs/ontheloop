@@ -1,0 +1,230 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-rca-update-priority-derived
+intent: >-
+  An update can no longer give a CI failure rec (source ci_rca) a priority other than the one its repair track derives.
+  Today `--update-rec rec-N --priority Low` on a Critical red is accepted without a word and sticks (rec-6381). The
+  update is refused before any write, and the message names the derived value.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ci-rca-update-priority-derived.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6381 (Medium, ws-release-prep, split of rec-3096). No tier_item is
+  claimed; T2.29 c1 keeps this rule when it realizes the whole source priority map.
+closes_criteria: []
+cites: [dec:226, dec:210]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/ci_rca_schema.py
+    action: Modify
+    purpose: >-
+      New assert_derived_priority(updates: dict, merged: dict) -> None beside derive_ci_rca_priority. It returns without
+      a word unless all three hold: "priority" is a key of updates, merged["source"] is ci_rca, and
+      parse_context_json(merged["context_v2_json"]) is a non-empty dict. Then it raises ValueError when
+      updates["priority"] differs from derive_ci_rca_priority over that merged context. The message names the derived
+      value, the value passed, Decision 226 and correct_rec_context as the way to change the track. Binding on the key
+      in updates, not on the merged row, is load-bearing: update_rec carries the stored priority forward, so an
+      unconditional comparison would refuse every later update of the 4 closed rows whose stored priority already
+      differs. Reading the merged context, not the stored one, lets correct_rec_context re-track and re-prioritise in
+      one write. parse_context_json is imported at module level from scripts.ops_portal.closure_gate (no cycle).
+    new_imports: [scripts.ops_portal.closure_gate]
+  - file: scripts/ops_data_portal.py
+    action: Modify
+    purpose: >-
+      update_rec calls assert_derived_priority(updates, merged) on the line before its gate_write call, after the
+      closure stamps are merged; the name joins the existing ci_rca_schema import list. Two added lines, 495 to 497 of
+      500 SLOC (measured); relief if main has grown: stop, never a raise. Nothing else in the file changes. main() already prints a ValueError as ERROR and exits 1, so
+      scripts/ops_portal/cli.py is not edited.
+    new_imports: []
+  - file: tests/ops_data_portal/test_cli.py
+    action: Modify
+    purpose: >-
+      New module-level node test_update_rec_ci_rca_priority_must_equal_derived (rec-6381's acceptance). It drives main()
+      with _fetch_rec_from_reader, _ducklake_write and _sync_table patched and update_rec NOT patched. On a ci_rca row
+      with a Track B context, --priority Low exits 1, names Critical on stderr and never calls _ducklake_write;
+      --priority Critical exits 0 and writes Critical. Low plus --title is refused whole, with no write.
+  - file: tests/ops_data_portal/test_ci_rca_repair_track.py
+    action: Modify
+    purpose: >-
+      New class TestUpdateRecPriorityRule, calling update_rec directly with the reader and writer patched. Nodes: a
+      Track A context accepts High and refuses Critical, and a Track B context the reverse, each refusal naming the
+      derived value and writing nothing; the derived value is accepted when the stored one differs (the repair path for
+      an old mismatched row); a row with no context, "{}" or unparseable context keeps the passed priority; a source
+      other than ci_rca keeps it; an update that passes no priority succeeds on a row whose stored priority differs
+      from the derived one and re-sends the stored value; correct_rec_context moving a Track A row to
+      product_regression still writes Critical. The file has no duckdb guard, so the class runs in PR CI.
+  - file: docs/contracts/ops_recommendations.yaml
+    action: Modify
+    purpose: >-
+      priority.derivation.source_rules.ci_rca, edited in place on its one line: it adds that update_rec refuses a passed
+      priority that differs (assert_derived_priority), that a row with no context_v2_json keeps the priority it was
+      given, and the Decision 210 cl.3 exemption: the writer does not enforce the rule, owner rec-6722, review_by
+      2027-03-31. "derive_ci_rca_priority", "Decision 226" and realized false stay. One amendment_log row
+      (governance_note_add). The file has a 556-line budget, so no other line is added; config/ops_verbs/field_semantics.yaml
+      does not project this key and stays byte-identical.
+  - file: docs/contracts/red-main-recovery.yaml
+    action: Modify
+    purpose: >-
+      recovery_policy.priority: "a passed priority never survives it" becomes true and precise - file_rec and
+      correct_rec_context overwrite a passed priority, update_rec refuses one that differs, and a row with no
+      context_v2_json is outside the rule. coverage.cl1_track_and_priority gains
+      tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule. One amendment_log row.
+  - file: tests/ci_rca/test_recovery_policy_surfaces.py
+    action: Modify
+    purpose: >-
+      New node test_update_priority_rule_is_declared in TestContractPolicy: the source rule names update_rec and
+      rec-6722, and the coverage list names TestUpdateRecPriorityRule. No existing assertion changes.
+bundled_recommendations: [rec-6381]
+followon_recs: [rec-6722]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - An update passing a ci_rca rec a priority other than the derived one is refused before any write, from the command line and from a direct update_rec call, and the message names the derived value.
+  - An update passing the derived value is written, also when the stored value differs.
+  - A ci_rca rec with no usable context_v2_json, and every other source, takes the passed priority as today.
+  - An update that passes no priority behaves as today, also on a row whose stored priority differs from the derived one.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      rec-6381's acceptance through the command line. hermetic false under vp-red-before.yaml hermetic_authoring
+      carve-out (iii): test_cli.py has a module-level duckdb importorskip and PR CI's fast tier has no duckdb.
+    command: bin/venv-python -m pytest tests/ops_data_portal/test_cli.py::test_update_rec_ci_rca_priority_must_equal_derived -q
+    expected: exit 0; red before (the node is absent on main, and with it added the unfixed portal writes Low)
+    fix_if: the refusal is missing or a write happens; fix assert_derived_priority or its call, never the expectation
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: test_cli.py is not collectable in the fast-tier environment (duckdb guard), so a shard could not pass there; the full tier runs the node and step 2 graduates the rule
+  - step: 2
+    phase: pre-deploy
+    action: The rule on update_rec itself - both tracks, the repair path, the exempt rows, the no-priority update and correct_rec_context.
+    command: bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule -q
+    expected: exit 0; red before (the class is absent on main; the refusal nodes fail without the call in update_rec)
+    fix_if: a refusal node writes, or an exempt row is refused; fix the helper's three conditions, never the expectation
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: ci-rca-update-priority-derived
+  - step: 3
+    phase: pre-deploy
+    action: The two contracts declare the rule, its exemption owner and its coverage.
+    command: >-
+      bin/venv-python -m pytest
+      tests/ci_rca/test_recovery_policy_surfaces.py::TestContractPolicy::test_update_priority_rule_is_declared
+      tests/ci_rca/test_recovery_policy_surfaces.py::TestContractPolicy -q
+    expected: exit 0; red before (the first node is absent, and the text it reads is not there)
+    fix_if: the new node fails or an existing pin breaks; fix the contract text
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a contract wording pin that both tiers already run with its test file; step 2 graduates the behaviour the wording describes
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Every other update path still passes - the portal, CI failure rec, episode and pre-flight suites. hermetic false
+      under carve-outs (iii) and (v).
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal tests/ci_rca
+      tests/test_ci_rca_lifecycle_correct_rec_context.py -q -n 4
+    expected: exit 0
+    fix_if: an existing node fails; fix the helper, never the existing assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: these suites already run in the full tier; a shard would duplicate them
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, as one background task with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/ci_rca_schema.py
+    behavior: the three conditions that arm the rule, and the comparison with the derived value
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule
+    red_green_expectation: red before (class absent, no refusal), green after
+  - source: scripts/ops_data_portal.py
+    behavior: update_rec refuses before it writes, reached from the command line
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_cli.py::test_update_rec_ci_rca_priority_must_equal_derived
+    red_green_expectation: red before (node absent; the portal writes Low), green after
+  - source: tests/ops_data_portal/test_cli.py
+    behavior: the acceptance node drives the real update_rec
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_cli.py::test_update_rec_ci_rca_priority_must_equal_derived
+    red_green_expectation: red before (node absent), green after
+  - source: tests/ops_data_portal/test_ci_rca_repair_track.py
+    behavior: the direct-call nodes
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule
+    red_green_expectation: red before (class absent), green after
+  - source: docs/contracts/ops_recommendations.yaml
+    behavior: the source rule names update_rec and the exemption's owning rec
+    verification_step: 3
+    test_selector: tests/ci_rca/test_recovery_policy_surfaces.py::TestContractPolicy::test_update_priority_rule_is_declared
+    red_green_expectation: red before (node absent, text absent), green after
+  - source: docs/contracts/red-main-recovery.yaml
+    behavior: the coverage list names the new class
+    verification_step: 3
+    test_selector: tests/ci_rca/test_recovery_policy_surfaces.py::TestContractPolicy::test_update_priority_rule_is_declared
+    red_green_expectation: red before (node absent, row absent), green after
+  - source: tests/ci_rca/test_recovery_policy_surfaces.py
+    behavior: the declaration node
+    verification_step: 3
+    test_selector: tests/ci_rca/test_recovery_policy_surfaces.py::TestContractPolicy::test_update_priority_rule_is_declared
+    red_green_expectation: red before (node absent), green after
+constraints:
+  - scripts/ops_data_portal.py stays at or under 500 SLOC with no budget raise (Decision 128). If main has grown past 498 when the build starts, stop and report a plan defect.
+  - The rule never goes into gate_write, which is never stricter than the writer (its docstring); the writer, file_rec, source_priority_map and the realized flag are untouched.
+  - The 4 closed rows whose stored priority already differs are not repaired here.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Site: a blind consult (2026-12-23, /mnt/project-files/ci-priority-rule/advisor-brief/) compared a rule in the CLI
+    alone with one update_rec reaches. The second needs no extra warehouse read, covers direct Python callers and leaves
+    no gap between read and write. It widens rec-6381's letter (the CLI) and meets its acceptance unchanged.
+    Decided with notice.
+  - >-
+    Measured on 5dffd2da: of 295 ci_rca rows, 4 with a context (all closed) store a priority other than the derived one,
+    83 have no context (the newest is ci_rca_gauges.py's own High alert), and none has an unparseable one. Only cli.py
+    and correct_rec_context pass a priority to update_rec for a ci_rca row; the second passes the derived value.
+  - >-
+    Prototype of the first two scope rows in a scratch tree: 777 passed in VP 4's suites; validate_pre_glob_closure,
+    validate_sandbox_runner_test_deps and validate_import_contracts clean.
+  - >-
+    Order: this build goes before rec-6403 (same function, 3 SLOC left after it) and rec-5956 (another function of
+    ci_rca_schema.py). PR 3141 (rec-6400) edits cli.py, which this plan does not. No dependency edge; a later build
+    updates from main.
+  - >-
+    Unbuilt plans on the same files: PLAN-aws-profile-literals-use-resolver (ops_data_portal.py) and
+    PLAN-ci-rca-failure-class-tally (red-main-recovery.yaml, ci_rca_schema.py and two of the test files). Different lines
+    in each; whichever builds second updates from main. PLAN-rec-guidance-from-contract is built (#3055), only undeclared.
+  - >-
+    Kept shards that name an edited test file, whose nodes do not change: ci-rca-priority-derived-from-track,
+    ci-rca-repair-track-schema, cli-repair-dependency-tokens-verb, portal-cli-dry-run-rejected-outside-purge,
+    portal-cli-file-rec-risk-optional, portal-cli-update-rec-field-fidelity, red-main-recovery-surfaces.
+  - "Fast tier: selection_budget predicts breadth_waived (134 test files, through ops_data_portal.py), declared. red_overlap 2026-12-23: clear, no reds."
+  - "Sign-off: the operator's 2026-12-23 ruling lets ws-release-prep plans go ahead on a critique PROCEED; no cost, loosened check or gated wording here (the two contracts are notice class)."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Update from main; confirm scripts/ops_data_portal.py is at or under 498 SLOC and re-run scripts.ci_rca.red_overlap.
+  - Add the test nodes (scope[2], scope[3], scope[6]) and run VP 1-3; the refusal and declaration nodes fail.
+  - Add assert_derived_priority and its call (scope[0], scope[1]); run VP 1, 2 and 4.
+  - Edit the two contracts (scope[4], scope[5]); run VP 3.
+  - Graduate VP 2, set implementation_declared, put the Resolves trailer for rec-6381 on the implementation commit, run VP 5.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build PR; an update accepts any priority on a ci_rca rec again. No data changes.
