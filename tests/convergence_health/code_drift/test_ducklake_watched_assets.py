@@ -116,3 +116,15 @@ def test_watched_config_folders_hold_only_role_files_or_assets() -> None:
     ).stdout.split()
     assert tracked
     assert _strays(tracked, [*_role_paths(), *_config_assets()]) == []
+
+
+def test_bundled_detector_package_is_watched() -> None:
+    bundled: list[str] = []
+    for manifest in sorted((_ROOT / "src" / "lambdas").glob("ducklake_*/manifest.yaml")):
+        doc = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        for pattern in doc.get("includes") or []:
+            if pattern.startswith("src/sensitive_values"):
+                bundled.extend(p.relative_to(_ROOT).as_posix() for p in _ROOT.glob(pattern) if p.is_file())
+    assert bundled, "a DuckLake manifest includes the detector package"
+    for path in bundled:
+        assert _watched(path, DUCKLAKE_SOURCE_PATHSPECS), path

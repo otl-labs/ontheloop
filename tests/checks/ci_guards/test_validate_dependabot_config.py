@@ -18,9 +18,17 @@ _CHECK = "validate_dependabot_config"
 
 _VALID_SCRIPT = '_DENIED_DEPENDENCIES="duckdb ducklake"\n'
 
-_VALID_CONFIG = """\
+_PROVIDER_ENTRY = """\
+  - package-ecosystem: "terraform"
+    directory: "/terraform/github"
+    schedule:
+      interval: "weekly"
+"""
+
+_VALID_CONFIG = f"""\
 version: 2
 updates:
+{_PROVIDER_ENTRY}
   - package-ecosystem: "pip"
     directory: "/"
     groups:
@@ -95,6 +103,13 @@ class TestPassPath:
         assert groups
         assert all(egress["filter"]["action"] in group["exclude-patterns"] for group in groups)
 
+    def test_dependabot_watches_the_github_provider(self) -> None:
+        config = yaml.safe_load((_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+        entries = [entry for entry in config["updates"] if entry["package-ecosystem"] == "terraform"]
+        assert entries == [
+            {"package-ecosystem": "terraform", "directory": "/terraform/github", "schedule": {"interval": "weekly"}}
+        ]
+
 
 class TestExclusionFailPath:
     def test_group_with_no_exclude_patterns_key_at_all_fails(self, tmp_path: Path) -> None:
@@ -130,16 +145,18 @@ updates:
 
     def test_updates_key_not_a_list_yields_no_pip_updates(self, tmp_path: Path) -> None:
         """A structurally malformed `updates:` value is not a groups.yaml concern of this check --
-        it examines zero groups rather than raising."""
+        it examines zero groups rather than raising. Only the provider-entry leg reports it."""
         _write(tmp_path, config="version: 2\nupdates: not-a-list\n")
-        assert _run(tmp_path) == []
+        (finding,) = _run(tmp_path)
+        assert "/terraform/github" in finding
 
     def test_pip_update_with_no_groups_key_is_skipped_not_examined(self, tmp_path: Path) -> None:
         """A pip update entry with no `groups:` mapping at all contributes zero examined groups and
         must not fail -- only a real group can carry (or omit) exclude-patterns."""
-        config = """\
+        config = f"""\
 version: 2
 updates:
+{_PROVIDER_ENTRY}
   - package-ecosystem: "pip"
     directory: "/"
     open-pull-requests-limit: 5
@@ -247,6 +264,29 @@ class TestActionsExclusionLeg:
         egress = yaml.safe_load((_ROOT / role_rel("persona_verdict_egress")).read_text(encoding="utf-8"))
         source = (_ROOT / "scripts/checks/ci_guards/validate_dependabot_config.py").read_text(encoding="utf-8")
         assert egress["filter"]["action"].split("/")[-1] not in source
+
+
+class TestGithubProviderLeg:
+    def test_missing_entry_fails(self, tmp_path: Path) -> None:
+        _write(tmp_path, config=_VALID_CONFIG.replace(_PROVIDER_ENTRY, ""))
+        assert any("/terraform/github" in f for f in _run(tmp_path))
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ('"weekly"\n', '"weekly"\n    ignore:\n      - dependency-name: "*"\n'),
+            ('"weekly"\n', '"weekly"\n    allow:\n      - dependency-name: "other"\n'),
+            ('"weekly"\n', '"weekly"\n    open-pull-requests-limit: 0\n'),
+            ('interval: "weekly"', 'interval: "monthly"'),
+            ('interval: "weekly"', "{}"),
+            ('\n      interval: "weekly"', ""),
+        ],
+    )
+    def test_a_setting_that_could_silence_it_fails(self, tmp_path: Path, old: str, new: str) -> None:
+        entry = _PROVIDER_ENTRY.replace(old, new)
+        assert entry != _PROVIDER_ENTRY
+        _write(tmp_path, config=_VALID_CONFIG.replace(_PROVIDER_ENTRY, entry))
+        assert any("/terraform/github" in f for f in _run(tmp_path))
 
 
 class TestDenylistParseFailPath:

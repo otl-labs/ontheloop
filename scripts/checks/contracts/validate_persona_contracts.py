@@ -40,7 +40,8 @@ from scripts.persona_contracts.schema import (
 _INDEX_REL = contract_rel("executor-personas.yaml")
 _MCP_SERVER = "scripts/agent_sdk/mcp_server.py"
 _LABEL = "Persona contracts"
-VERDICT_RULE_KINDS = frozenset({"verdict", "fixture"})
+UNGATED_KINDS = frozenset({"fixture", "apply_verdict"})
+VERDICT_RULE_KINDS = UNGATED_KINDS | {"verdict"}
 _MONEY = re.compile(r"\b(cost|price|spend|currency|dollars?|usd|eur|gbp|money)\b|\$", re.IGNORECASE)
 _MONEY_KEY = re.compile(r"cost|price|spend|currency|dollar|usd|money", re.IGNORECASE)
 _VERDICT_TOKEN = re.compile(r"[A-Z][A-Z_]+")
@@ -466,23 +467,29 @@ def _contract_failures(row: Any, index: PersonaIndex, root: Path) -> list[str]:
 def _fixture_failures(index: PersonaIndex) -> list[str]:
     from scripts.session import merge_checks
 
-    listed = set(index.fixture_kind.personas)
     kinds = {r.persona: r.kind for r in index.personas}
-    out = [
-        f"{_LABEL}: {r.persona}: a fixture row is not named in fixture_kind.personas"
-        for r in index.personas
-        if r.kind == "fixture" and r.persona not in listed
-    ]
-    for name in sorted(listed):
-        if name not in kinds:
-            out.append(f"{_LABEL}: fixture_kind.personas names {name}, which has no personas row")
-        elif kinds[name] != "fixture":
-            out.append(f"{_LABEL}: fixture_kind.personas names {name}, whose row is not kind fixture")
+    articles = {"fixture": "a", "apply_verdict": "an"}
+    out: list[str] = []
+    for kind, home, names in (
+        ("fixture", "fixture_kind.personas", index.fixture_kind.personas),
+        ("apply_verdict", "apply_verdict_personas", index.apply_verdict_personas),
+    ):
+        out += [
+            f"{_LABEL}: {name}: {articles[kind]} {kind} row is not named in {home}"
+            for name, row_kind in kinds.items()
+            if row_kind == kind and name not in names
+        ]
+        for name in sorted(set(names)):
+            if name not in kinds:
+                out.append(f"{_LABEL}: {home} names {name}, which has no personas row")
+            elif kinds[name] != kind:
+                out.append(f"{_LABEL}: {home} names {name}, whose row is not kind {kind}")
     gated = set(merge_checks.PERSONA_CLASSES)
     out += [
-        f"{_LABEL}: {r.persona}: a fixture persona is a merge-gate persona (merge_checks.PERSONA_CLASSES key), never gated"
+        f"{_LABEL}: {r.persona}: {articles[r.kind]} {r.kind} persona is a merge-gate persona "
+        "(merge_checks.PERSONA_CLASSES key), never gated"
         for r in index.personas
-        if r.kind == "fixture" and r.persona in gated
+        if r.kind in UNGATED_KINDS and r.persona in gated
     ]
     return out
 

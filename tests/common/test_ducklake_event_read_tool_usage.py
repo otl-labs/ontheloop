@@ -16,6 +16,7 @@ import pytest
 duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast-tier venv")
 
 from scripts.telemetry_verify import derive_usage  # noqa: E402
+from src.turn_capture.record_turn import PARSER_VERSION  # noqa: E402
 from tests.fixtures import telemetry_golden_chain as chain  # noqa: E402
 from tests.fixtures.turn_capture_corpus import PROJECT, case_names  # noqa: E402
 
@@ -261,10 +262,10 @@ def _attributed_open(con: Any, *, version: int, created: datetime, meta: dict[st
 
 def test_attribution_follows_the_retained_parser_version() -> None:
     with chain.loaded(_SUBAGENT_TREE, True) as (con, _, _):
-        _attributed_open(con, version=10, created=_EARLY, meta={"attribution_mcp_server": "old"})
-        _attributed_open(con, version=12, created=_LATE, meta={"attribution_mcp_server": "new"})
+        _attributed_open(con, version=PARSER_VERSION - 1, created=_EARLY, meta={"attribution_mcp_server": "old"})
+        _attributed_open(con, version=PARSER_VERSION + 1, created=_LATE, meta={"attribution_mcp_server": "new"})
         con.execute(
-            f"INSERT INTO {chain.db.ALIAS}.telemetry_sessions SELECT * REPLACE (12 AS parser_version) "
+            f"INSERT INTO {chain.db.ALIAS}.telemetry_sessions SELECT * REPLACE ({PARSER_VERSION + 1} AS parser_version) "
             f"FROM {chain.db.ALIAS}.telemetry_sessions WHERE project_id = ? AND event_kind = 'open'",
             [PROJECT],
         )
@@ -275,14 +276,14 @@ def test_attribution_follows_the_retained_parser_version() -> None:
 
 def test_conflicted_open_keeps_the_earliest_created_attribution() -> None:
     with chain.loaded(_SUBAGENT_TREE, True) as (con, _, _):
-        _attributed_open(con, version=11, created=_EARLY, meta={"attribution_mcp_server": "first"})
-        _attributed_open(con, version=11, created=_LATE, meta={"attribution_mcp_server": "second"})
+        _attributed_open(con, version=PARSER_VERSION, created=_EARLY, meta={"attribution_mcp_server": "first"})
+        _attributed_open(con, version=PARSER_VERSION, created=_LATE, meta={"attribution_mcp_server": "second"})
         (row,) = (r for r in _verb(con) if r["tool_name"] == _MCP)
         assert (row["derivation_conflicted"], row["attribution_mcp_server"]) == (True, "first")
         _agrees(con)
         con.execute(f"DELETE FROM {chain.db.ALIAS}.telemetry_observations WHERE name = ?", [_MCP])
-        _attributed_open(con, version=11, created=_EARLY, meta={"caller_type": "direct"})
-        _attributed_open(con, version=11, created=_LATE, meta={"attribution_mcp_server": "second"})
+        _attributed_open(con, version=PARSER_VERSION, created=_EARLY, meta={"caller_type": "direct"})
+        _attributed_open(con, version=PARSER_VERSION, created=_LATE, meta={"attribution_mcp_server": "second"})
         (row,) = (r for r in _verb(con) if r["tool_name"] == _MCP)
         assert (row["derivation_conflicted"], row["attribution_mcp_server"]) == (True, None)
         _agrees(con)

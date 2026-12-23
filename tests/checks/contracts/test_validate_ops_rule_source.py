@@ -40,6 +40,7 @@ _BASELINES = (
     "observation-id",
     "parent-observation-id",
     "telemetry-event-envelope",
+    "telemetry-model-usage",
 )
 _FILE_BACKED = ("exit-criteria-ledger", "verification-registry")
 _FILES = (

@@ -41,7 +41,6 @@ VERBS = {
     "egress-fail-closed-verdict": "egress_fail_closed_verdict",
     "inference-smoke": "inference_smoke",
     "key-refusal": "key_refusal",
-    "placement-rerun": "placement_rerun",
 }
 EXIT_SNAPSHOT_ON_PATH = 3
 

@@ -29,7 +29,11 @@
 #   2. Denylist. duckdb / DuckLake versions are under an SSOT lockstep regime (the client pin and
 #      the catalog version must move together), so a bump of either is never a standalone
 #      auto-merge candidate regardless of its semver class.
-#   3. Arm auto-merge. `gh pr merge --auto --squash` only ARMS GitHub-native auto-merge; the
+#   3. Ecosystem. Only pip, github_actions and docker bumps may be armed; any other value, or none (fetch-metadata found no
+#      Dependabot metadata), is left to its code owner. terraform is out on purpose: a merge GitHub makes under GITHUB_TOKEN
+#      starts no push workflow (rec-6001), so neither terraform-github-apply.yml's preview nor the provider mirror seed
+#      would run.
+#   4. Arm auto-merge. `gh pr merge --auto --squash` only ARMS GitHub-native auto-merge; the
 #      main-protection ruleset's required checks (pr-validate + terraform-validate) still gate the
 #      merge itself, and a CODEOWNERS-protected path simply holds the armed PR until its code owner
 #      approves. A terminal failure here (e.g. the repo-level "Allow auto-merge" toggle is off)
@@ -103,6 +107,14 @@ _denied_dependency() {
   done
   return 1
 }
+
+case "$PACKAGE_ECOSYSTEM" in
+  pip | github_actions | docker) ;;
+  *)
+    _decision "package ecosystem '${PACKAGE_ECOSYSTEM:-<empty>}' is never auto-merged -- left for its code owner to merge."
+    exit 0
+    ;;
+esac
 
 if [ -n "$UPDATE_TYPE" ]; then
   semver_class="$UPDATE_TYPE"

@@ -10,8 +10,9 @@ R3 produced.write_boundary equals the generated role-derived columns plus the pa
 producer is non-null in its golden rows or in the corpus normalised_out list. R5 no unproduced or retired field is non-null in
 any producer's golden rows. R6 every contract column non-null in a producer's golden rows is credited to it or to
 write_boundary. R7 owners are well formed (a retired owner is a rec id; the hold label is refused), a criterion owner is an
-open roadmap criterion and its text names each field it owns. R8 an inline field's populated_by starts with the phrase its
-entry implies (a retired field's starts "retired: <owner>" at a word boundary). Pure function realization_errors(inputs); the
+open roadmap criterion and its text names each field it owns. R8 an inline field's populated_by, or that of a
+$ref field whose target file exactly one contract $refs, starts with the phrase its entry implies (a retired field's starts
+"retired: <owner>" at a word boundary). Fields are read with every $ref resolved. Pure function realization_errors(inputs); the
 wrapper loads the inputs. Pure owner_recs and owner_errors serve the owners command of scripts.telemetry_verify, which checks
 each rec owner is open and names its fields.
 """
@@ -27,6 +28,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import registry
+from scripts.contracts import ContractValidationError, load_contract, resolve_refs
 from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 from scripts.paths import contracts_dir as _contracts_dir
 
@@ -269,10 +271,20 @@ def _corpus_errors(table: str, contract: dict[str, Any], produced: dict, owners:
     return errors
 
 
+def _shared_ref_fields(table: str, refs: dict[str, dict[str, str]]) -> set[str]:
+    """The table's $ref fields whose target file more than one contract $refs: their generic populated_by is outside R8."""
+    return {
+        name
+        for name, target in (refs.get(table) or {}).items()
+        if sum(target in targets.values() for targets in refs.values()) != 1
+    }
+
+
 def _populated_errors(table: str, contract: dict[str, Any], placed: dict, owners: dict, gone: dict, inputs: dict) -> list[str]:
     errors: list[str] = []
     fields = contract.get("fields") or {}
-    for name in stored_fields(contract):
+    shared = _shared_ref_fields(table, inputs.get("refs") or {})
+    for name in (n for n in stored_fields(contract) if n not in shared):
         populated = (fields[name] or {}).get("populated_by")
         if not isinstance(populated, str):
             continue
@@ -356,8 +368,37 @@ def owner_errors(contracts: dict[str, Any], rows: list[dict[str, Any]], missing:
 
 
 def load_contracts(root: Path) -> dict[str, Any]:
-    tables = canonical_tables(root / CONTRACTS_REL)
-    return {t: yaml.safe_load((root / contract_rel(f"{t}.yaml")).read_text(encoding="utf-8")) for t in tables}
+    """Each telemetry table's realization block and its fields with every $ref resolved."""
+    contracts: dict[str, Any] = {}
+    for table in canonical_tables(root / CONTRACTS_REL):
+        path = root / contract_rel(f"{table}.yaml")
+        fields = resolve_refs(load_contract(path), path.parent)
+        contracts[table] = {
+            "fields": {name: spec.model_dump(by_alias=True, exclude_none=True) for name, spec in fields.items()},
+            "realization": yaml.safe_load(path.read_text(encoding="utf-8")).get("realization"),
+        }
+    return contracts
+
+
+def ref_targets(root: Path) -> dict[str, dict[str, str]]:
+    """{contract stem: {field: $ref target file name}} over every contract, read as raw YAML (some are Class D)."""
+    refs: dict[str, dict[str, str]] = {}
+    for path in sorted((root / CONTRACTS_REL).glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        if "$ref" not in text:
+            continue
+        data = yaml.safe_load(text)
+        fields = data.get("fields") if isinstance(data, dict) else None
+        if not isinstance(fields, dict):
+            continue
+        targets = {
+            name: Path(spec["$ref"].partition("#")[0]).name
+            for name, spec in fields.items()
+            if isinstance(spec, dict) and isinstance(spec.get("$ref"), str)
+        }
+        if targets:
+            refs[path.stem] = targets
+    return refs
 
 
 def load_inputs(root: Path) -> dict[str, Any]:
@@ -379,6 +420,7 @@ def load_inputs(root: Path) -> dict[str, Any]:
         golden[producer] = {"normalised_out": index.get("normalised_out") or [], "rows": rows}
     return {
         "contracts": contracts,
+        "refs": ref_targets(root),
         "producers": list(producers),
         "golden": golden,
         "field_semantics": yaml.safe_load((root / role_rel("field_semantics")).read_text(encoding="utf-8")),
@@ -395,7 +437,7 @@ def validate_telemetry_field_realization(failed: list[str], *, root: Path | None
         inputs = load_inputs(root)
         errors, examined = realization_errors(inputs)
         tables = len(inputs["contracts"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError, ContractValidationError) as exc:
         errors, examined, tables = [f"inputs unreadable: {exc!r}"], 0, 0
     registry.examined(examined, unit="fields")
     for err in errors:

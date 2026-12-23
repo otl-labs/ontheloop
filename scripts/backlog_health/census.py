@@ -224,7 +224,7 @@ def read_open_recs(
     for row in live_rows:
         missing = [k for k in _REQUIRED_KEYS if k not in row]
         if missing:
-            raise RuntimeError(f"backlog_health.census: row is missing required key(s) {missing}: {row!r}")
+            raise RuntimeError(f"backlog_health.census: row {row.get('id')!r} is missing required key(s) {missing}")
         if row.get("status") != "open":
             raise RuntimeError(
                 f"backlog_health.census: row {row.get('id')!r} has status={row.get('status')!r}, "
@@ -278,8 +278,9 @@ def run_census(
     repo_root: Path = ROOT,
 ) -> dict[str, Any]:
     """Full census: read every open rec, classify each into a bucket, and emit the probe-input
-    payload (probeable set only, each entry stamped with an acceptance_sha256 escalate.py rejoins
-    verdicts against) plus the recent-commit list classify.py's satisfied-vs-vacuous split needs.
+    payload (probeable set only: id, acceptance and the acceptance_sha256 escalate.py rejoins verdicts
+    against, the only rec fields the probe stage reads) plus the recent-commit list classify.py's
+    satisfied-vs-vacuous split needs.
     """
     open_rows = read_open_recs(rows=rows, reader=reader, profile=profile)
     bucket_rows: dict[str, list[dict[str, Any]]] = {b: [] for b in BUCKETS}
@@ -290,7 +291,6 @@ def run_census(
     probe_payload = [
         {
             "id": row["id"],
-            "file": row.get("file"),
             "acceptance": row.get("acceptance"),
             "acceptance_sha256": hashlib.sha256((row.get("acceptance") or "").encode("utf-8")).hexdigest(),
         }

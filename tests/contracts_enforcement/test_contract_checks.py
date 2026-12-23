@@ -308,6 +308,22 @@ class TestCheckAmendmentForDiff:
         assert check_amendment_for_diff(base, head) == []
 
 
+def _moved_behind_a_ref(resolved_description: str) -> list[str]:
+    base = _make_class_a_doc()
+    head = _make_class_a_doc(fields={"f1": FieldSpec(**{"$ref": "sibling.yaml#/contract/fields/f1"})})
+    moved = base.fields["f1"].model_copy(update={"description": resolved_description})
+    return check_amendment_for_diff(base, head, {"f1": moved})
+
+
+def test_verbatim_move_behind_a_ref_needs_no_amendment() -> None:
+    assert _moved_behind_a_ref("A field") == []
+
+
+def test_reworded_move_behind_a_ref_needs_an_amendment() -> None:
+    errors = _moved_behind_a_ref("A reworded field")
+    assert any("field 'f1'" in e and "category 6" in e for e in errors)
+
+
 class TestCheckStatusTransition:
     def test_no_status_change_no_error(self) -> None:
         doc = _make_class_a_doc(status=ContractStatus.draft)
