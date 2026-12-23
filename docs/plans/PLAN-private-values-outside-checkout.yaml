@@ -79,7 +79,8 @@ scope:
   action: Modify
   purpose: >-
     The drift plan runs under trusted_plan_env.sh and drops -var-file. That wrapper's mask lines arrive on stderr, which this
-    step captures, so the captured text drops ::add-mask:: lines and the error annotation still opens with Terraform's error.
+    step captures, so the captured text drops ::add-mask:: lines (in the existing
+    PLAN_STDERR assignment, so the body stays at its 25-line ceiling) and the error annotation still opens with Terraform's error.
     The values are already masked in this job by the materialise-tfvars step.
 - file: .github/workflows/terraform-bootstrap-apply.yml
   action: Modify
@@ -128,7 +129,8 @@ scope:
   action: Create
   purpose: >-
     rec-6728's acceptance node (values_home equals what the two scripts do, and not_configuration names ~/.aws), a sweep that no
-    On The Loop code names the AWS credentials file or sign-in cache, and reconcile's use of main's copies, as terraform-personal-cd.yaml reviewed_bytes lists them.
+    On The Loop code opens the AWS credentials file or sign-in cache (comments stripped, src/common/config.py's docstring allowed by name),
+    reconcile's use of main's copies as terraform-personal-cd.yaml reviewed_bytes lists them, and the account id's resolved current home.
 - file: tests/test_materialise_tfvars_delegate.py
   action: Modify
   purpose: >-
@@ -160,6 +162,7 @@ acceptance_criteria:
 - The fetch script writes no file unless given --out, and --out refuses any path under its checkout (VP 2).
 - The operator's command writes a 0600 file in a 0700 folder under the home directory (VP 2).
 - terraform-cc-web-operations.yaml values_home and project-configuration.yaml not_configuration.vendor_credential_store name the two homes, and a test holds the first equal to the scripts (VP 1).
+- ontheloop/settings/current_homes.yaml has clouds.aws.account_id resolved, with no entry left open under rec-6728 (VP 2).
 - The masking of the account id, both ExternalIds and every email value in public logs is unchanged (VP 2).
 - After the merge the hourly drift check and the bootstrap preview both plan with the new delivery and succeed (VP 6).
 verification_plan:
@@ -167,7 +170,7 @@ verification_plan:
   phase: pre-deploy
   action: rec-6728's acceptance node, and the check that no plan reads a values file.
   command: bin/venv-python -m pytest tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_live_tree_passes tests/checks/iam_tf/test_validate_planner_secret_value_reads.py::test_var_file_anywhere_fails -q
-  expected: exit 0, five passed; red before (the new module and the third node do not exist)
+  expected: exit 0, five passed (test_var_file_anywhere_fails covers a workflow, a scripts file and a bin file); red before (the new module and the third node do not exist)
   expected_literals:
   - 5 passed
   fix_if: a home differs from what a script does, or a plan still passes -var-file; fix the script or the contract, never the check
@@ -196,10 +199,11 @@ verification_plan:
     docs/contracts/terraform-cc-web-operations.yaml@tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home
     docs/contracts/terraform-personal-cd.yaml@tests/checks/contracts/test_credential_store_homes.py::test_reconcile_reads_the_values_with_mains_copy
     config/composite_action_body_baseline.yaml@tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured
+    ontheloop/settings/current_homes.yaml@tests/checks/contracts/test_credential_store_homes.py::test_the_account_id_home_is_resolved
     docs/contracts/project-configuration.yaml@tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home;
     do f=${pair%%@*}; n=${pair#*@}; git -C "$W" checkout --quiet "$B" -- "$f"; (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python"
     -m pytest -q "$n" > /dev/null 2>&1; echo "red $f rc=$?"); git -C "$W" checkout --quiet HEAD -- "$f"; done; git worktree remove --force "$W"
-  expected: The suites pass with no skip and no coverage gap. Thirteen red lines print, each rc=1 (a failed assertion, never 2). The worktree is removed.
+  expected: The suites pass with no skip and no coverage gap. Fourteen red lines print, each rc=1 (a failed assertion, never 2, since the new tests import only names the base modules already export). The worktree is removed.
   fix_if: an rc of 0 (the node does not discriminate; tighten it) or an rc of 2 (a collection error)
   hermetic: false
   after_merge: false
@@ -226,8 +230,8 @@ verification_plan:
     bin/venv-python -m scripts.roadmap.approved_text verify --slug private-values-outside-checkout --base origin/main && for m in contracts.validate_project_configuration
     contracts.validate_terraform_cc_web_operations contracts.validate_terraform_personal_cd contracts.validate_contract_drift ci_guards.validate_composite_action_shell_bodies
     ci_guards.validate_bootstrap_apply ci_guards.validate_trusted_plan_environment iam_tf.validate_planner_secret_value_reads; do bin/venv-python -c
-    "import importlib, sys; m = sys.argv[1]; f = []; getattr(importlib.import_module('scripts.checks.' + m), m.split('.')[1])(f); assert not f, f; print('clean', m)" "$m" | tail -1; done
-  expected: exit 0; the verify command reports the blocks applied, then eight lines start with clean
+    "import importlib, sys; m = sys.argv[1]; f = []; getattr(importlib.import_module('scripts.checks.' + m), m.split('.')[1])(f); assert not f, f; print('clean', m)" "$m" || exit 1; done
+  expected: exit 0 (the first failing check ends the step); verify prints APPROVED-TEXT OK, or LANDED per file, and eight lines start with clean
   fix_if: a block differs (paste it from the sidecar again) or a check fails (fix the file, never the check)
   hermetic: false
   after_merge: false
@@ -271,10 +275,15 @@ verification_plan:
   after_merge_due_days: 2
 test_obligations:
 - source: .github/actions/materialise-tfvars/materialise_tfvars.sh
-  behavior: no mode writes under a checkout, and --out refuses a path there
+  behavior: --out refuses a path under the checkout
   verification_step: 2
   test_selector: tests/test_materialise_tfvars_delegate.py::TestDelegateBehaviour::test_out_refuses_a_path_under_its_own_checkout
   red_green_expectation: red with the base script (it knows no --out and exits 2 with another message), green after
+- source: .github/actions/materialise-tfvars/materialise_tfvars.sh
+  behavior: no mode writes a file under a checkout
+  verification_step: 2
+  test_selector: tests/test_materialise_tfvars_delegate.py::TestDelegateBehaviour::test_no_mode_writes_under_a_checkout
+  red_green_expectation: red with the base script (its default mode writes the in-tree file), green after
 - source: .github/actions/materialise-tfvars/action.yml
   behavior: the action stays one delegate line
   verification_step: 2
@@ -341,10 +350,10 @@ test_obligations:
   test_selector: tests/checks/contracts/test_credential_store_homes.py::test_tfvars_and_aws_cli_store_each_have_a_declared_home
   red_green_expectation: red with the base contract, green after
 - source: ontheloop/settings/current_homes.yaml
-  behavior: the account id's entry is resolved and the row model accepts it
+  behavior: the account id's entry is resolved, with no current_home and a note naming the Actions secret and values_home's contract
   verification_step: 2
-  test_selector: tests/checks/contracts/test_validate_project_configuration.py
-  waiver_reason: one data row; validate_project_configuration, run in step 4, refuses a malformed or unresolved shape
+  test_selector: tests/checks/contracts/test_credential_store_homes.py::test_the_account_id_home_is_resolved
+  red_green_expectation: red with the merge base's file, whose entry is open under rec-6728; green after
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
@@ -360,7 +369,7 @@ constraints:
 - "scripts/ci/trusted_plan_env.sh joins no push path of terraform-bootstrap-apply.yml, as quiet_run.sh has none: that workflow's daily run catches a break, and validate_bootstrap_apply pins the list exactly."
 - No rescue agents or workaround loops (Decision 55)
 context:
-- "Prototype on main 22a7d8bb: /mnt/project-files/project-config/rec-6728/build-kit/prototype.patch, with Decision number 315 filled in as a stand-in. Its suites pass, all thirteen reversions of VP 2 go red with rc=1, and the eight checks of VP 4 are clean."
+- "Prototype on main 22a7d8bb: /mnt/project-files/project-config/rec-6728/build-kit/prototype.patch, with Decision number 315 filled in as a stand-in. Its suites pass, thirteen of VP 2's fourteen reversions go red with rc=1 (the current-homes one needs rec-6727's file; its test, run on a stand-in, is beside the patch), and the eight checks of VP 4 are clean."
 - "Approach: a blind consult (/mnt/project-files/project-config/rec-6728/advisor-brief/ADVICE.md) chose the environment wrapper for CI, a copy outside the checkout for the operator, and the vendor-store class over widening vendor_store. The accepted-exception alternative (keep the gitignored file) is the operator's to choose; approving the wording chooses this plan."
 - "Why the wrapper is safe to reuse: terraform-plan-trusted.yml has passed the same parameter through trusted_plan_env.sh to every trusted personal-root plan since Decision 238, so its line grammar is proven on the live values. The bootstrap root declares a subset; Terraform ignores a TF_VAR_ name it does not declare."
 - "Build order: after rec-6737 (moves current homes out of the registry) and rec-6727 (writes the clouds.aws.account_id entry); both are rec-6728's dependencies. The registry is 498 of 500 effective lines on the prototype before rec-6737 and at most 491 after both."
@@ -383,7 +392,7 @@ pre_implementation_checklist:
 execution_steps:
 - "List the readers again on the merge base: git grep -n 'personal.tfvars\\|var-file\\|materialise-tfvars' -- .github scripts bin docs/contracts docs/runbooks tests. A reader outside scope is a plan defect: stop and report."
 - "materialise_tfvars.sh, action.yml, bin/sync-terraform-assets.sh and their tests."
-- "The four workflows, terraform_bootstrap_apply.sh, the wrapper's header, and their tests."
+- "The four workflows, terraform_bootstrap_apply.sh, the wrapper's header, the body baseline and their tests. Edits stay line-neutral: measure terraform-apply-sandbox.yml (407 of 409) and reconcile.yml (502 of 513) after them, and shorten a comment if either grew past its cap."
 - "validate_planner_secret_value_reads.py and its tests."
 - "The gated wording from the sidecar, with the next free Decision number and the build date; the AGENTS.md copies if PR 3150 has landed; then bin/venv-python -m scripts.decisions_index --write. Lower the two terraform rows and the root row of config/prose_budgets.yaml to the measured sizes (sanctioned ratchet)."
 - "The three contracts, the current-homes entry, the runbook sentence and test_credential_store_homes.py."
@@ -415,3 +424,18 @@ gate_rounds:
   - {id: '5d:.github/workflows/reconcile.yml', severity: nit, origin: judgement, anchor: '.github/workflows/reconcile.yml', subject: 'the header''s side-checkout list names trusted_plan_env.sh and materialise-tfvars, as the prototype does', disposition: build-note}
   - {id: '12p:introduces[private-values-outside-checkout-decision]', severity: nit, origin: judgement, anchor: 'introduces[private-values-outside-checkout-decision]', subject: 'clause 2''s no-registry-row half has no check: test_credential_store_homes.py also asserts that no where_values_live variable but account_id has a settings registry row', disposition: build-note}
   - {id: '5d:verification_plan[step=6]', severity: nit, origin: judgement, anchor: 'verification_plan[step=6]', subject: 'run VP 6 with gh api from a session signed in to GitHub; a gh sign-in failure is a wait, not a failed proof', disposition: build-note}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 6
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158764646735
+  category_consistency: []
+  findings:
+  - {id: '12c-1:test_obligations[source=ontheloop/settings/current_homes.yaml].waiver_reason', severity: blocking, origin: mechanical, anchor: 'test_obligations[14].waiver_reason', subject: 'test_the_account_id_home_is_resolved asserts the flip, is this row''s selector and a VP 2 reversion pair; an acceptance criterion names it', disposition: fixed}
+  - {id: '12c-1:test_obligations[source=.github/actions/materialise-tfvars/materialise_tfvars.sh].test_selector', severity: nit, origin: judgement, anchor: 'test_obligations[0].test_selector', subject: 'split into two rows, one per half', disposition: fixed}
+  - {id: '5d:verification_plan[step=4].expected', severity: nit, origin: mechanical, anchor: 'verification_plan[step=4].expected', subject: 'names what approved_text verify prints', disposition: fixed}
+  - {id: '5d:verification_plan[step=4].command', severity: nit, origin: mechanical, anchor: 'verification_plan[step=4].command', subject: 'the pipe to tail is gone and a failing check ends the step', disposition: fixed}
+  - {id: '5d:verification_plan[step=1].expected', severity: nit, origin: judgement, anchor: 'verification_plan[step=1].expected', subject: 'the three cases are named', disposition: fixed}
+  - {id: '5d:verification_plan[step=2].expected', severity: nit, origin: judgement, anchor: 'verification_plan[step=2].expected', subject: 'the new tests import only names the base modules export', disposition: fixed}
+  - {id: '12n:scope[config/composite_action_body_baseline.yaml]', severity: nit, origin: mechanical, anchor: 'scope[config/composite_action_body_baseline.yaml].purpose', subject: 'the drift body stays at 25 lines and an execution step measures the two near-cap workflows', disposition: fixed}
