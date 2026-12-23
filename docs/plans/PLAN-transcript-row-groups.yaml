@@ -31,13 +31,15 @@ scope:
     action: Modify
     purpose: >-
       table_storage_options(table, semantics=None) returns a table's declared options without the reason, empty when it declares
-      none. STORAGE_OPTIONS closes the option names to parquet_row_group_size; an unknown name, or a value that is not a positive
-      multiple of 2048 (DuckDB's vector size), raises DuckLakeMaintenanceScopeError.
+      none. STORAGE_OPTIONS closes the option names to parquet_row_group_size; an unknown name, a value that is not an int (a bool,
+      string, float or null included), or an int that is not a positive multiple of 2048 (DuckDB's vector size), raises
+      DuckLakeMaintenanceScopeError. A key naming no registry table is inert in the pass; the bundled-asset test refuses it.
   - file: src/common/ducklake_maintenance.py
     action: Modify
     purpose: >-
-      merge_table(con, table, semantics, catalog, schema) sets each declared option with the catalog's set_option call scoped to
-      that table, then calls merge_adjacent_files for it. merge_adjacent_files is unchanged.
+      merge_table(con, table, *, semantics, catalog=CATALOG_ALIAS, schema="main") runs, for each declared option, CALL
+      <catalog>.set_option('<name>', <value>, schema => '<schema>', table_name => '<table>'), then merge_adjacent_files for that
+      table. merge_adjacent_files is unchanged.
     new_imports: [src.common.ducklake_maintenance_scope]
   - file: src/lambdas/ducklake_maintenance/handler.py
     action: Modify
@@ -59,7 +61,8 @@ scope:
     action: Modify
     purpose: >-
       test_transcripts_declare_a_small_row_group_in_the_bundled_asset (the generated file gives 2048 for transcripts and nothing
-      for observations) and test_an_unsupported_storage_option_is_refused.
+      for observations, and every declared key is a registry table) and test_an_unsupported_storage_option_is_refused (an unknown
+      name, a string, a null and a non-multiple).
   - file: tests/lambdas/ducklake_maintenance/handler/test_merge_ops_discovery.py
     action: Modify
     purpose: >-
@@ -121,8 +124,9 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: >-
-      Needs duckdb and its ducklake extension, which the fast tier does not install; the full tier runs these nodes on every main
-      commit, and step 1 carries the durable regression.
+      Installs the ducklake extension over the network, so the module is marked integration and no CI tier runs it (the full tier
+      selects "not integration"; rec-4071 owns that gap). It runs here, before the PR, and nowhere afterwards; step 1 carries the
+      durable regression, that the option is declared and set before the merge.
   - step: 3
     phase: pre-deploy
     action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
@@ -138,14 +142,13 @@ verification_plan:
     command: |
       git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-transcript-row-groups.yaml) && test -n "$build" || exit 1
       ok=
-      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[].id'); do
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=20' --jq '.workflow_runs[].id'); do
         jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
         job=$(echo "$jobs" | sed -n 's/^deploy-maintenance //p'); test -n "$job" || continue
         for gate in maintenance-smoke smoke telemetry-smoke; do echo "$jobs" | grep -q "^$gate " || continue 2; done
         deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
         echo "run $id deployed $deployed"
-        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
-        break
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
       done
       test -n "$ok"
     expected: >-
@@ -223,10 +226,19 @@ test_obligations:
     test_selector: tests/test_ducklake_maintenance.py::test_merge_table_sets_the_declared_options_first
     red_green_expectation: red before (merge_table is absent), green after
   - source: src/lambdas/ducklake_maintenance/handler.py
-    behavior: the pass sets a table's option before merging it, and a refused option isolates to that table
+    behavior: the pass sets a table's option before merging it
     verification_step: 1
     test_selector: tests/lambdas/ducklake_maintenance/handler/test_merge_ops_discovery.py::test_each_table_merges_under_its_declared_storage_options
     red_green_expectation: red before (no set_option is issued), green after
+  - source: src/lambdas/ducklake_maintenance/handler.py
+    behavior: a refused option fails that table and the pass while the other tables merge
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_maintenance/handler/test_merge_ops_discovery.py::test_a_refused_storage_option_isolates_to_its_table
+    red_green_expectation: red before (no option is set, so none is refused), green after
+  - source: docs/contracts/ducklake_maintenance.yaml
+    behavior: merge_ops's payload text says the pass sets a table's declared storage options before merging it
+    waiver_reason: >-
+      Descriptive text and an amendment row; the behaviour it describes is asserted by the two handler rows above.
 constraints:
   - No agent runs a merge or any maintenance action (Decision 284 cl.4); the scheduled passes apply and prove the change.
   - No change to the content reader, its memory or its deploy; that function ships only on the operator's approval (Decision 272).
@@ -234,11 +246,11 @@ constraints:
   - This repository is public; no transcript text in tests, logs, evidence or comments.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Cause, reproduced on made-up data and INFERRED for production (a session cannot list the lake's files): the merge writes a UTC day of transcripts as one row group (DuckDB's default is 122,880 rows), and reading any row of it unpacks the whole day's text, past the content reader's 300 MB. Evidence: rec-6603. Scripts and prototype.patch (applies to main 886ecc75): /mnt/project-files/transcript-reader-oom-rec-6603/."
+  - "Cause, reproduced on made-up data and INFERRED for production (a session cannot list the lake's files): the merge writes a UTC day of transcripts as one row group (DuckDB's default is 122,880 rows), and reading any row of it unpacks the whole day's text, past the content reader's 300 MB. Evidence: rec-6603, and live reads by day size (text of the live rows): 14, 15, 16 and 20 December (52 to 132 MB) are served; 17, 21 and 22 December (164, 159, 396 MB) run out of memory. Scripts and prototype.patch (applies to main fdcbc216): /mnt/project-files/transcript-reader-oom-rec-6603/."
   - "Measured, one session read of a 648 MB day of text: today fails at 300 MB; 2,048-row groups need 150 MB. The file grows 0.1 to 0.2 percent."
   - "Measured, merging that day (120,460 rows, one new file): peak process memory 1,232 MB today, 454 MB with the option, against the function's 1,536 MB; same rows. The engine closes a group at 2,048 rows but may fold the last one, so a group can hold up to 4,095."
   - "Out of scope, own recs: the whole-session-tree read still unpacks a day at once on busy days (rec-6463), and one out-of-memory read damages the reader's warm connection (rec-6557). Both need a content reader deploy and are planned together next."
-  - "Healing: a stored day keeps its layout until a merge has a new file for it. 21 and 22 December recover when a late row arrives; sessions that began on them were still open on 23 December. No rewrite of quiet days is added."
+  - "Healing: a stored day keeps its layout until a merge has a new file for it. 22 December recovers when a late row arrives (sessions that began on it were still open on 23 December), 21 December may. 17 December, and probably 18 December (151 MB, not read), had their last rows by 21 December and will not. No rewrite of quiet days is added here; the reader plan (rec-6463, rec-6557) covers them."
   - "UNPROVEN, read by step 5: the maintenance login may set a catalog option in production. It owns the catalog and the merge already writes the same metadata schema. The option is set on every pass, so a rebuilt catalog gets it too; setting it adds no snapshot (measured)."
   - "UNPROVEN: a day file above DuckLake's 512 MB target stops merging and keeps the layout it has. The busiest measured stand-in is 417 MB; a day merged under the option is safe at any size."
   - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes; the option sets the Parquet layout only."
@@ -246,7 +258,7 @@ context:
   - "Decision 79 deferral, content reader: it bundles field_semantics.yaml too, outside its protective set (code_drift.py TELEMETRY_CONTENT_SOURCE_PATHSPECS), so this merge asks for no content deploy (Decision 272 cl.1). It never reads the key and takes the file with its next approved deploy, which rec-6463 and rec-6557 need anyway; rec-5333 (open) owns the general rule. No deploy is dispatched for this plan."
   - "maintenance-smoke does not exercise set_option (the smoke function calls merge_adjacent_files directly); step 5 is its first live proof."
   - "Decision-scout r1: FLAGS_FOUND, no BLOCK; CITE 191, 249, 272, 282, 284. Decisions triaged: 261 of 261. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.6 3/5. WARN Decision 79 (deploy steps for every function that bundles the file): folded into step 4 and the deferral above."
-  - "Near cap: handler.py 499 of 500 SLOC (one line replaced); ducklake_maintenance.yaml 50,392 of 50,463 bytes, prototype 50,352. PLAN-maintenance-failure-alarms (rec-3908, PR 3283, unbuilt) also edits that contract, compacting a different row; whichever lands second re-applies its head row."
+  - "Near cap, measured on the prototype: handler.py 499 of 500 SLOC (one line replaced); field_semantics.static.yaml 488 to 494 of 500 lines; ducklake_maintenance.yaml 498 of 500 lines, 50,352 of 50,463 bytes (main 50,392). The 2026-11-17 row is compacted, not 2026-10-25, because PLAN-maintenance-failure-alarms (rec-3908, unbuilt) compacts that one in the same file; whichever lands second re-applies its head row."
   - "Kept graduated shards (additive edits to the files they name): ducklake-adapter-block-readers, ducklake-merge-ops-smoke-harness-and-outcome-metrics, ducklake-partition-normalizer-and-verbs, ducklake-scope-smoke-harness-registry, maintenance-scope-predicates-discriminate, merge-ops-discovery-and-loud-isolation, rewrite-current-deletes-declared, ducklake-rewrite-explicit-threshold, maintenance-helpers-raise-on-introspection-error."
   - "Coverage home tests/test_schema_to_field_semantics.py kept: its generate() tests reach the new line, and it sits at its SLOC budget."
   - "Fast tier: breadth_waived, 137 test modules on the prototype (the generated field_semantics.yaml reaches most of them). Every check passed there except two artefacts of the scratch copy: its .venv link, and test_validate_ops_rule_source.py::test_exclude_before_cannot_move_later, which takes 50 s alone and hit its 60 s limit under load."
@@ -254,6 +266,20 @@ context:
   - "red_overlap 2026-12-23 00:15Z: clear, no reds."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fddaf7e85776329af8c115275a3a9b8a14ee36e13f130f5b7511a89e2facab6c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158184787176"
+    findings:
+      - {id: "5d:verification_plan[1].graduation_waiver_reason", severity: blocking, origin: mechanical, anchor: "verification_plan[1].graduation_waiver_reason", subject: "the waiver says the module is marked integration and no CI tier runs it (rec-4071); rec-6603's acceptance moved to a node the full tier runs", disposition: fixed}
+      - {id: "12n:scope[0].file", severity: nit, origin: mechanical, anchor: "scope[0].file", subject: "measured on the prototype: 488 to 494 of 500 lines, in the near-cap line", disposition: fixed}
+      - {id: "5d:scope[4].file", severity: nit, origin: judgement, anchor: "scope[4].file", subject: "the scope row gives merge_table's signature and the exact set_option call", disposition: fixed}
+      - {id: "5d:scope[3].file", severity: nit, origin: judgement, anchor: "scope[3].file", subject: "a value that is not an int is refused; a key naming no registry table is inert, and the bundled-asset test refuses it", disposition: fixed}
+      - {id: "12n:scope[6].file", severity: nit, origin: judgement, anchor: "scope[6].file", subject: "2026-11-17 is chosen because the unbuilt rec-3908 plan compacts 2026-10-25; sizes recorded", disposition: fixed}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "the loop stops only at a run that contains the build", disposition: fixed}
+      - {id: "12c-1:test_obligations[5]", severity: nit, origin: mechanical, anchor: "test_obligations[5]", subject: "split into two rows, one per behaviour", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
