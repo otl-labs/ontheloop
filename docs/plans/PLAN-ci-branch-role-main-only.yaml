@@ -1,0 +1,255 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "ci-branch-role-main-only"
+intent: >-
+  The CI branch role (agent-platform-github-ci-branch) is trusted from refs/heads/main alone. Every job that uses it runs
+  from main, so the agent/* entry in its trust goes, no second role is needed, and a standing test keeps every GitHub
+  Actions role in both Terraform roots off any branch but main (rec-4480).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ci-branch-role-main-only.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-4480.
+  Closes no roadmap criterion.
+cites: [dec:143, dec:172, dec:235, dec:238, dec:265, dec:277, dec:283]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: >-
+      aws_iam_role.github_ci_branch - the trust's sub condition drops "repo:${repo}:ref:refs/heads/agent/*" and moves from
+      StringLike into the existing StringEquals block, still flattened over local.github_repos; the description says main
+      branch. Three comments that name the agent/* trust are reworded (the section header, DenyConvergenceRecordWrite and
+      DenyStatePlanAndReviewTranscriptIO) and the TelemetryReaderInvokeCI comment drops its rec-4480 sentence.
+      aws_iam_role.github_ci_pr - the description argument only, which still says read-only (rec-6668). No policy statement,
+      boundary or role name changes.
+  - file: terraform/personal/oidc.tf
+    action: Modify
+    purpose: The header comment's branch-role line names refs/heads/main alone. Comment only.
+  - file: tests/checks/iam_tf/test_ci_branch_role_split.py
+    action: Create
+    purpose: >-
+      rec-4480's acceptance node test_agent_refs_cannot_assume_the_main_only_role - the branch role has one trust statement,
+      StringEquals only, one sub list over local.github_repos, and that list is the main ref. Also
+      test_no_role_in_either_root_trusts_another_branch over every .tf file of both roots, and red cases (an added agent
+      ref, an agent ref alone, a repository-wide subject, a computed entry, StringLike, a missing sub condition, a renamed
+      role).
+  - file: tests/checks/iam_tf/test_oidc_trust_slug_invariants.py
+    action: Modify
+    purpose: >-
+      _EXPECTED_SUFFIXES drops ":ref:refs/heads/agent/*", the test that expands the list is renamed from five to four forms,
+      and its comments and docstring follow. Every other assertion stays.
+  - file: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    action: Modify
+    purpose: The module docstring's first sentence states the main-only trust. No code change; the fence and the write list stay.
+  - file: docs/contracts/tenant-id.yaml
+    action: Modify
+    purpose: The producer identity note says github_ci_branch is trusted from main alone (rec-4480), plus one amendment_log row (governance_note_add).
+  - file: docs/contracts/terraform-personal-cd.yaml
+    action: Modify
+    purpose: The convergence record's write-IAM note drops "agent/* CI" from the branch role's readers, plus one amendment_log row (correction).
+bundled_recommendations: [rec-4480, rec-6668]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283). Expected trusted plan on the build PR: 0 to import, 0 to
+    add, 2 to change (aws_iam_role.github_ci_branch - assume_role_policy, description; aws_iam_role.github_ci_pr -
+    description), 0 to destroy; predicted guard verdict BLOCKED, because a trust diff always routes to tf-gated-apply
+    (environment-taxonomy.yaml guard_classification.trust_diff). The operator approves the apply on GitHub.
+  - >-
+    The apply role already holds both verbs this needs: iam:UpdateAssumeRolePolicy on this role by name (Sid IAMRoleReconcile)
+    and iam:UpdateRole / UpdateRoleDescription on agent-platform-* (Sid IAMRoleMetadataWrite). No bootstrap edit.
+  - No Lambda-packaged file is in scope, so no code deploy.
+acceptance_criteria:
+  - The live trust of agent-platform-github-ci-branch lists the main ref of each declared repository segment and nothing else.
+  - A job on an agent/* branch is refused at the AWS sign-in step when it asks for the role, and a job on main still gets it.
+  - The repository's tests fail if any role in terraform/personal or terraform/bootstrap trusts a branch other than main.
+  - The apply changes two roles, updates only, and no role policy.
+  - rec-4480's and rec-6668's acceptance commands pass on main.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run rec-4480's acceptance node (red on origin/main, green on HEAD).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_ci_branch_role_split.py::test_agent_refs_cannot_assume_the_main_only_role -q
+    expected: The selected test passes.
+    expected_literals: [1 passed]
+    fix_if: A failure - fix the HCL, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: ci-branch-role-main-only
+  - step: 2
+    phase: pre-deploy
+    action: Run the new test file whole, then the OIDC subject invariants and the state fence.
+    command: >-
+      bin/venv-python -m pytest tests/checks/iam_tf/test_ci_branch_role_split.py
+      tests/checks/iam_tf/test_oidc_trust_slug_invariants.py tests/checks/iam_tf/test_validate_ci_branch_state_fence.py -q
+    expected: All pass.
+    fix_if: A red case that stays green means trust_problems is too loose - tighten it, never drop the case.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Step 1 graduates the new guard; the other files are standing tests both tiers already run.
+  - step: 3
+    phase: pre-deploy
+    action: Run rec-6668's acceptance, the iam_tf and contract suites, the provider-free Terraform format check (Decision 119) and the trusted-plan HCL screen.
+    command: >-
+      test $(grep -A3 'resource "aws_iam_role" "github_ci_pr"' terraform/personal/oidc_ci_roles.tf | grep -c 'read-only') -eq 0
+      && terraform fmt -check terraform/personal/oidc_ci_roles.tf terraform/personal/oidc.tf &&
+      bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal &&
+      bin/venv-python -m pytest tests/checks/iam_tf/ tests/checks/contracts/ -q -n 4
+    expected: The grep test and the format check exit 0, the screen prints PASS and all tests pass.
+    fix_if: A neighbouring test or a screen finding - fix inside scope, never the screen; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Breadth over standing tests and checks that the fast tier and terraform-validate already run on every PR touching these files.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Read the build PR's trusted plan comment for the build head.
+    command: >-
+      N=<build PR number>; H=<build PR head SHA>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100"
+      --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body |
+      @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/cbmo-plan.txt && grep -qF "0 to import, 0 to add, 2 to change,
+      0 to destroy (0 replaced)." /tmp/cbmo-plan.txt && grep -qF "| aws_iam_role.github_ci_branch | update |"
+      /tmp/cbmo-plan.txt && grep -qF "| aws_iam_role.github_ci_pr | update | description |" /tmp/cbmo-plan.txt &&
+      grep -qF "Predicted guard verdict: BLOCKED" /tmp/cbmo-plan.txt && echo PLAN_ROWS_OK
+    expected: PLAN_ROWS_OK, so the merge updates the two roles and the guard routes the apply to the operator.
+    fix_if: Any other row, a replace or destroy, or a PASS verdict - stop and report to the plan owner; never re-plan with -target.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: Confirm the merge's own terraform-apply-sandbox push run applied the saved plan through the operator's approval.
+    command: >-
+      M=<merge sha>; R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5"
+      --jq '.workflow_runs[0] | select(.conclusion == "success") | .id') && test -n "$R" &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '[.jobs[] | select(.name == "gated-apply" and .conclusion ==
+      "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
+    expected: APPLIED with the run id.
+    fix_if: >-
+      A run still waiting in tf-gated-apply goes to the operator. A failed one - read its failing job and report it to the
+      plan owner. Never apply by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs only on the push to main that the merge makes, after the operator's approval.
+    after_merge_due_days: 7
+  - step: 7
+    phase: post-deploy
+    action: Read the role's live trust; it has one statement, StringEquals only, and every subject is a main ref (the output carries no account id).
+    command: >-
+      aws iam get-role --profile agent_platform --role-name agent-platform-github-ci-branch --query
+      Role.AssumeRolePolicyDocument --output json | jq -e '(.Statement | length == 1) and (.Statement[0].Condition | keys ==
+      ["StringEquals"]) and ([.Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]] | flatten |
+      (length > 0) and all(endswith(":ref:refs/heads/main")))'
+    expected: Prints true and exits 0 (it printed false on 2026-12-23, before the change).
+    fix_if: false or an error - compare with the HCL and the applied run, report to the plan owner; never edit the live trust.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The live trust changes only after the merge's apply.
+    after_merge_due_days: 7
+  - step: 8
+    phase: post-deploy
+    action: >-
+      After step 7, start dedup-probe.yml once on the proof PR's own agent/* branch and read its job; the AWS sign-in step must
+      be the one that fails. The workflow writes nothing before that step, is not one CI RCA watches, and is dispatched by
+      hand on main today.
+    command: >-
+      B=<proof PR branch, agent/...>; R=<id of the dedup-probe.yml workflow_dispatch run started on that branch after step 7>;
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R" --jq '[.head_branch, .event, .path] | @tsv' | grep -qxF
+      "$(printf '%s\tworkflow_dispatch\t.github/workflows/dedup-probe.yml' "$B")" && test "${B#agent/}" != "$B" &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '[.jobs[].steps[] | select(.conclusion == "failure") | .name] |
+      . == ["Configure AWS credentials (OIDC -- branch role)"]' | grep -qx true && echo "REFUSED run=$R"
+    expected: REFUSED with the run id. The proof row links a comment on the proof PR that names the run and the merge sha, since a failed run cannot be a row's evidence link.
+    fix_if: >-
+      The sign-in step passed - the live trust still admits the branch; compare with step 7 and report to the plan owner. Another
+      step failed first - re-run once, then report.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The refusal exists only once the new trust is live.
+    after_merge_due_days: 7
+  - step: 9
+    phase: post-deploy
+    action: Read the first scheduled convergence-health.yml run on main that started after step 6's apply; it signs in with the role.
+    command: >-
+      R=<id of the first schedule or workflow_dispatch convergence-health.yml run on main created after step 6's apply finished>;
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R" --jq .head_branch | grep -qx main &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '[.jobs[].steps[] | select(.name ==
+      "Configure AWS credentials (OIDC -- github_ci_branch role)") | .conclusion] | . == ["success"]' | grep -qx true &&
+      echo "MAIN_STILL_SIGNS_IN run=$R"
+    expected: MAIN_STILL_SIGNS_IN with the run id (the workflow runs hourly).
+    fix_if: The sign-in step failed - main lost the role; tell the operator at once and open the revert PR.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Only a run after the apply signs in under the new trust.
+    after_merge_due_days: 7
+test_obligations:
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the branch role trusts the main ref and nothing else
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ci_branch_role_split.py::test_agent_refs_cannot_assume_the_main_only_role
+    red_green_expectation: red before (the trust lists refs/heads/agent/*), green after
+  - source: terraform/personal/oidc.tf
+    behavior: none; the edit is one header comment line
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_oidc_trust_slug_invariants.py::TestCrossRootSlugAgreement::test_slug_lists_are_identical_across_roots
+    waiver_reason: Comment-only edit with no behaviour to turn red; the named standing test shows the file's repository list is untouched.
+  - source: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    behavior: none; the edit is one docstring sentence
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_entry_point
+    waiver_reason: Docstring-only edit with no behaviour to turn red; the file's own standing tests still pass unedited.
+constraints:
+  - Two resources change, both roles, in place. No policy, boundary, name, workflow or terraform/bootstrap edit.
+  - "The one assertion removed is the agent/* entry of _EXPECTED_SUFFIXES, which required the trust this plan removes; a stricter test replaces it. Nothing else is loosened (Decision 235)."
+  - local.github_repos and both repository segments stay as they are (Decision 172; rec-4551 owns the old segment).
+  - Agents never run terraform apply (Decision 283); the only apply is the merge's own push run, approved by the operator.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "ORDER: builds only after rec-6663's build (PLAN-ci-branch-role-write-list, plan PR 3341) is on main and applied; both edit oidc_ci_roles.tf and validate_ci_branch_state_fence.py. Then bring main in and read both files again."
+  - "No job off main uses the role (GitHub API read 2026-12-23, runs created 2026-09-20 to 2026-12-23): of 13,867 workflow_dispatch and push runs, 13 were off main, all on claude/* branches, which the trust never admitted, and none on agent/*. schedule, workflow_run and issue_comment runs always run on main. On the 16 agent/* branches that existed that day the only events were pull_request, whose jobs use agent-platform-github-ci-pr, and pull_request_target."
+  - "No agent/* branch open on 2026-12-23 edits a workflow; rec-6574's coming test workflow has no AWS sign-in (its thread confirmed)."
+  - "Every workflow that names the role starts from schedule, push to main, workflow_run on main or dispatch, or is a job those call; ci.yml's pull_request leg picks github-ci-pr, and a pull_request subject never matched this trust."
+  - "Fork, decided with notice: drop the entry rather than split the role, which rec-4480's title proposed; with no job on agent/* a second role would have no user. A future agent job on Actions gets its own role (Decision 143 cl.1)."
+  - "Fork, decided with notice: StringEquals instead of StringLike, as the newer CI roles do; a pattern added later would match nothing."
+  - "rec-6668 (the pull request role's description still says read-only) rides here because a description edit alone needs a gated apply, and this plan already has one."
+  - "rec-3696 (pin the trust to one workflow) stays open; it is a narrower condition on the main ref and conflicts with nothing here. rec-6601's planned role check reads this trust as main-only after the merge."
+  - "Live read 2026-12-23 (session user, iam:GetRole): one trust statement, StringLike, the main and agent/* refs of both repository segments, equal to the HCL on main."
+  - "Prototype on main 105a92e8 plus rec-6663's change: the acceptance node goes red to green; tests/checks/iam_tf and tests/checks/contracts pass; fmt and the HCL screen pass."
+  - "Graduated shards oidc-trust-slug-immutable-only and oidc-trust-target-owner-segment-staged are kept: their nodes in test_oidc_trust_slug_invariants.py do not change."
+  - "Decision 238 cl.1's text names agent/* subjects as a class; it stays true and needs no edit."
+  - "The approval wait queues every later terraform/personal merge, so agree the merge time with the operator. The convergence record must read green first (Decision 277 cl.2)."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-6663's build merged and applied
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/checks/iam_tf/test_ci_branch_role_split.py -- write it first and see the acceptance node fail on the real tree."
+  - "terraform/personal/oidc_ci_roles.tf and oidc.tf -- the trust, the two descriptions and the comments; nothing else."
+  - "tests/checks/iam_tf/test_oidc_trust_slug_invariants.py, the fence docstring and the two contracts."
+  - "Run steps 1-4, open the PR, then step 5 on its head."
+  - "Before merging, read the HealthVerdict line of the newest convergence-health.yml run: status must be green, no terraform-apply-sandbox push run may be in progress, and the operator must be ready to approve. Otherwise hold the merge."
+  - "After the merge, ask the operator to approve the waiting apply, naming its run. Then run steps 6 to 9 in order and open the proof PR (docs/plans/proof/ci-branch-role-main-only.yaml, post-merge-proof.yaml), which alone carries the Resolves trailer."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the squash commit through a PR; its apply is again a trust diff that the operator approves. Until then only a job on
+  an agent/* branch would be without the role, and none exists.
