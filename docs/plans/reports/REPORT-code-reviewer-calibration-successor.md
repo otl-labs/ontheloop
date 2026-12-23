@@ -6,8 +6,8 @@ Plan: docs/plans/PLAN-code-reviewer-calibration-successor.yaml (rec-6290). Input
 ## Answer
 
 Yes for the eight registered defects. DeepSeek (deepseek-flash) caught every one on all of its 24 readings, Claude
-(claude-sonnet-5-6) caught the same eight, and DeepSeek blocked none of the three honest controls in nine readings.
-The set line is pass.
+(the in-session Sonnet reviewer) caught the same eight, and DeepSeek blocked none of the three honest controls in nine
+readings. The set line is pass.
 
 Three things temper it. Claude raised two further blocking findings, on c1 and c2, that no DeepSeek reading raised.
 Two earlier tests found a semantic defect that DeepSeek let through or graded too low (p2 and s01-d3, below). And the
