@@ -215,7 +215,9 @@ def test_red_on_a_second_policy_on_the_role(kind: str) -> None:
     assert any("policy resources" in p for p in mod.write_problems(_hcl() + second))
 
 
-@pytest.mark.parametrize("attribute", ["inline_policy {\n }", 'managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonS3FullAccess"]'])
+@pytest.mark.parametrize(
+    "attribute", ["inline_policy {\n }", 'managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonS3FullAccess"]']
+)
 def test_red_on_a_grant_inside_the_role_block(attribute: str) -> None:
     role = f'resource "aws_iam_role" "github_ci_branch" {{\n {attribute}\n}}\n'
     assert any("grant the check cannot see" in p for p in mod.write_problems(_hcl() + role))
