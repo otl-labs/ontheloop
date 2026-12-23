@@ -35,9 +35,8 @@ scope:
       Call-time reads: the roadmap through role("roadmap") (lines 78-79 and 335), DECISIONS.md through
       role("decisions"), docs/PROJECT_CONTEXT.md through role("project_context"), the contracts directory default
       through contracts_dir() (rec-5941), the git show of the stamped roadmap as f"{ref}:{role_rel('roadmap')}" with
-      cwd current().project_root (rec-5954), and config/agent/data_quality and logs/debug/dq-latest.json as
-      current().project_root joins (repository_only module, no role; the text "config" / "agent" / "data_quality" is
-      kept). No behaviour change in this repository.
+      cwd current().project_root (rec-5954), the data-quality directory through role("data_quality") (rec-5949, same path),
+      and logs/debug/dq-latest.json as a current().project_root join. No behaviour change in this repository.
     new_imports: [scripts.paths]
   - file: scripts/preflight/env_git.py
     action: Modify
@@ -72,11 +71,17 @@ scope:
     action: Modify
     purpose: check_credentials's `aws sts get-caller-identity` subprocess cwd (line 36) reads current().project_root at call time.
     new_imports: [scripts.paths]
+  - file: scripts/preflight/awaiting_proof.py
+    action: Modify
+    purpose: >-
+      preflight_bucket's default root (line 100) reads current().project_root at call time, and the plans glob (line 103)
+      joins role_rel("plans") onto that root, so an explicit root still wins. Its _common import goes.
+    new_imports: [scripts.paths]
   - file: scripts/session/preflight.py
     action: Modify
     purpose: >-
       The facade drops the six deleted names from its _common re-export block. PREFLIGHT_REPORT (an import-time join on
-      _common.ROOT) becomes report_path(paths=None) -> current().project_root / "logs" / ".preflight-report.json",
+      _common.ROOT) becomes report_path() -> current().project_root / "logs" / ".preflight-report.json",
       bound once in main() as report_file = report_path() (main() already holds a report dict) and used for both the write and the printed path, so they cannot
       differ; the wrong-venv hint reads current().project_root; the live-state call
       passes role("roadmap"). The usage docstring is unchanged.
@@ -90,7 +95,7 @@ scope:
   - file: docs/contracts/structural-assumptions.yaml
     action: Modify
     purpose: >-
-      One row at the next free SA number at build time (parallel plans also add rows): the prose-context measure
+      One row at the next free SA number at build time (SA-26 on main 5dffd2da; parallel plans also add rows): the prose-context measure
       assumes Claude Code's own locations, the root CLAUDE.md, .claude/commands/*.md and .claude/skills/*/SKILL.md;
       location scripts/preflight/prose_context.py (the module file, so it excuses nothing else); paths [CLAUDE.md,
       .claude/commands/, .claude/skills/] (not the whole .claude/, so a later .claude/ literal in the module is still
@@ -108,7 +113,10 @@ scope:
       fixture root's logs/.preflight-report.json. test_context_docs_reads_fixture_project: a roadmap phase header and
       a decisions file planted under the fixture root are what read_context_files reports, from a cwd outside both
       trees. test_prose_context_measures_fixture_project: CLAUDE.md and docs/PROJECT_CONTEXT.md planted under the
-      fixture root are measured, with paths relative to it.
+      fixture root are measured, with paths relative to it. test_awaiting_proof_reads_fixture_project: a declared
+      proof-gated plan whose text does not parse, planted under role("plans") in the fixture root, is what
+      preflight_bucket() with no root argument lists, with a "plan unreadable" error, from a cwd outside both trees
+      (an unparsed plan is listed before any git read, so the fixture needs no repository).
   - file: tests/session/preflight/conftest.py
     action: Modify
     purpose: >-
@@ -125,7 +133,7 @@ scope:
   - file: tests/session/preflight/test_context_docs.py
     action: Modify
     purpose: >-
-      The 17 patches of _common.ROOT, ROADMAP_FILE and DECISIONS_FILE plant files under the fixture project instead.
+      The patches of _common.ROOT, ROADMAP_FILE and DECISIONS_FILE plant files under the fixture project instead.
       Two reads stay checkout-bound: TestEndstateStampRefResolves._repo_root (the real PROJECT_CONTEXT stamp line and
       the git cwd for cat-file and show of the stamped commit) returns a test-local
       _CHECKOUT = Path(__file__).resolve().parents[3]; test_open_decisions_count_parity_with_pre_consolidation_regex_on_live_file
@@ -166,7 +174,7 @@ scope:
       role("plans") in the fixture project, chdirs to a directory outside both trees, and asserts
       "fixture-only-deferral" is in the default-dir plan_slugs (a slug the real corpus cannot supply, so a default
       that fell back to the checkout fails). New class TestPriorDeferralsCensusFidelity with one node,
-      test_live_corpus_census_fidelity, carries the retired record's assertion unchanged: the same KNOWN map of eight
+      test_live_corpus_census_fidelity, carries the graduated record's inline assertion unchanged: the same KNOWN map of eight
       slugs to owners, _scan_prior_deferrals({"rec-3292", "rec-3293"}, _CHECKOUT / "docs" / "plans"), and for both ids
       present <= set(plan_slugs), count == len(plan_slugs), and the same lead-slug owner rule; it reads the checkout
       explicitly, so the autouse fixture project does not touch it.
@@ -219,27 +227,30 @@ scope:
       lines 390, 449 and 517) itself enters use_project on a fixture project with OTL_PROJECT_ROOT
       set to the same root (monkeypatch.setenv; main()'s Phase A/B workers do not see the use_project ContextVar) and
       reads the report at report_path().
-  - file: config/agent/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
-    action: Delete
+  - file: ontheloop/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
+    action: Modify
     purpose: >-
-      Retired by git mv into entries/deprecated/ (Decision 244 cl.5, Decision 176's retirement path): its command reads
-      scripts.preflight._common.ROOT, which this plan deletes, so validate_graduated_rerun would fail it in the full
-      tier; an in-place repair is refused, because any claim-preserving rewrite passes at origin/main and the
-      modified-record differential rejects it as tautological (verification-registry.yaml governance notes). Its claim
-      is not dropped and keeps both of its tiers: verification step 8 graduates a replacement command record running a
-      node with the identical assertion, and that command names docs/plans, so validate_graduated_rerun_plan_readers
-      (the fast-tier plan-diff re-run, Decision 244 Update) still selects it, as validate_graduated_rerun (full tier)
-      does. Retiring a
-      live record needs the operator's approval of this plan naming it (Decision 235 cl.1); the build waits on it
-      (pre_implementation_checklist).
-  - file: config/agent/verification_registry/entries/deprecated/preflight-prior-deferrals-census-fidelity.yaml
-    action: Create
-    purpose: The same record, moved by a 100% rename with content byte-identical.
+      Repaired in place, claim unchanged (Decision 244 cl.5): its inline command reads scripts.preflight._common.ROOT,
+      which this plan deletes. Only check_spec.command changes, to the YAML list [bash, -c, <step 8's quoted text>],
+      which runs the node holding the identical assertion. check_id, primitive_slot, guard_target, guard_symbol,
+      plan_slug (ci-rca-deferral-instrumentation), graduated_at and graduated_by stay as they are. The node does not
+      exist at origin/main, so the modified-record differential is red there and green on HEAD (an inline-only rewrite
+      passes at origin/main and is refused as tautological); the command names docs/plans, so
+      validate_graduated_rerun_plan_readers still selects it in the fast tier and validate_graduated_rerun in the full
+      tier. Nothing is retired, so no entries/deprecated/ copy is made.
+  - file: docs/contracts/verification-registry.yaml
+    action: Modify
+    purpose: >-
+      The provenance note for the in-place repair (the contract names governance_notes as its surface): one sentence appended to the PLAN-settings-file-rename
+      paragraph of governance_notes, naming this plan, rec-5953 and the record id, and one terse amendment_log row
+      (governance_note_add, semantic_break false). The contract sits at 500 of 500 effective lines (Decision 275), so the
+      same edit rewraps the PLAN-retired-executor-lambda-leftovers paragraph with every word unchanged to free the row's
+      line; re-measure on the build head. No other key changes.
   - file: docs/contracts/log-storage.yaml
     action: Modify
     purpose: >-
-      routing.note's "session_preflight.py (PRIORITY_QUEUE_FILE)" becomes "scripts/preflight/priority_queue.py (a
-      call-time logs/ join)", since this plan deletes the named constant; prose only. One terse amendment_log row (at most
+      routing.note's "session_preflight.py (PRIORITY_QUEUE_FILE) holds an un-wired copy of the queue key" names "scripts/preflight/priority_queue.py (a
+      call-time logs/ join)" as the holder instead, since this plan deletes the named constant; prose only. One terse amendment_log row (at most
       160 characters, naming this plan and rec-5953; the log already holds keep_full 5 full rows, Decision 282 cl.4).
   - file: tests/test_session_preflight_cache_serving.py
     action: Modify
@@ -266,7 +277,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - scripts/preflight and scripts/session/preflight.py hold no module-location root and no gated repository path.
   - The root constant and its five derived constants and PREFLIGHT_REPORT no longer exist; their tests use fixture_project.
-  - Preflight's context, prose and report paths follow the fixture project root from a cwd outside both trees.
+  - Preflight's context, prose, awaiting-proof and report paths follow the fixture project root from a cwd outside both trees.
   - A run of the preflight from a subdirectory of this checkout still writes logs/.preflight-report.json at its root.
 verification_plan:
   - step: 1
@@ -278,8 +289,9 @@ verification_plan:
       tests/session/preflight/test_preflight_reads_through_resolver.py::test_deleted_root_constants_absent
       tests/session/preflight/test_preflight_reads_through_resolver.py::test_report_path_follows_project_root
       tests/session/preflight/test_preflight_reads_through_resolver.py::test_context_docs_reads_fixture_project
-      tests/session/preflight/test_preflight_reads_through_resolver.py::test_prose_context_measures_fixture_project -q
-    expected: All five pass.
+      tests/session/preflight/test_preflight_reads_through_resolver.py::test_prose_context_measures_fixture_project
+      tests/session/preflight/test_preflight_reads_through_resolver.py::test_awaiting_proof_reads_fixture_project -q
+    expected: All six pass.
     fix_if: A failure - fix the migration, never the assertion.
     hermetic: true
     graduation: graduate
@@ -303,6 +315,8 @@ verification_plan:
     command: >-
       bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -c "from
       scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v; f = []; v(f); assert not f, f"
+      && ! grep -rnE --include='*.py' --exclude=test_preflight_reads_through_resolver.py "\b_common\.(ROOT|TERRAFORM_DIR|ROADMAP_FILE|ROADMAP_PLATFORM_PATH|DECISIONS_FILE|PRIORITY_QUEUE_FILE)\b"
+      scripts/preflight scripts/session/preflight.py tests/session/preflight
       && ! grep -rnE --include='*.py' --exclude=test_preflight_reads_through_resolver.py "preflight[._a-z]*_common\.(ROOT|TERRAFORM_DIR|ROADMAP_FILE|ROADMAP_PLATFORM_PATH|DECISIONS_FILE|PRIORITY_QUEUE_FILE)\b|PREFLIGHT_REPORT"
       scripts/preflight scripts/session/preflight.py tests/session/preflight tests/test_session_preflight_decomposition.py
       tests/platform_roadmap_state tests/test_prose_context.py tests/checks/prose tests/fixtures/session_preflight_module.py
@@ -311,8 +325,8 @@ verification_plan:
       -- $(git grep -lE "scripts\.preflight(\._common| import _common)|scripts\.session\.preflight|session_preflight" -- tests
       ':!tests/checks/_common' ':!tests/checks/hygiene/test_validate_file_location_roots.py'
       ':!tests/session/preflight/test_preflight_reads_through_resolver.py' ':!tests/test_session_postflight_decomposition.py')
-      && ! git grep -nE "_common\.ROOT" -- $(git grep -lE "scripts\.preflight" -- config/agent/verification_registry/entries
-      ':!config/agent/verification_registry/entries/deprecated')
+      && ! git grep -nE "_common\.ROOT" -- $(git grep -lE "scripts\.preflight" -- ontheloop/verification_registry/entries
+      ':!ontheloop/verification_registry/entries/deprecated')
       && echo STALE_SWEEP_OK
     expected: The roots check exits 0, the ports contract check reports nothing, and STALE_SWEEP_OK prints.
     fix_if: A finding or a stale reference (dotted or receiver form, e.g. patch.object(preflight_common, "ROOT", ...)) - migrate it; never widen a gate or an excuse beyond the module file.
@@ -354,45 +368,52 @@ verification_plan:
     graduation: waive
     graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
   - step: 7
-    phase: post-deploy
-    action: Prove the merge closed rec-5953.
+    phase: pre-deploy
+    action: >-
+      Re-run every live graduated record that names the preflight and show each one green or already listed in
+      known_red.yaml, before the full tier spends its time on them.
     command: >-
-      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
-      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5953']); assert len(rows) == 1 and
-      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
-    expected: REC_CLOSED.
-    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+      bin/venv-python -c "from pathlib import Path; from scripts.checks.verification import validate_graduated_rerun as g;
+      r = Path('.').resolve(); listed = g._load_known_red(r)[0]; o = g.evaluate(r, select=lambda e: 'preflight' in str(e));
+      red = [x.check_id for x in o if x.red and x.check_id not in listed]; assert o and not red, red;
+      print('PREFLIGHT_RECORDS_OK', len(o))"
+    expected: PREFLIGHT_RECORDS_OK and a count (63 on main 5dffd2da).
+    fix_if: A record red on HEAD - finish the migration of the test or read it runs; a record whose own command reads a deleted name is a plan defect.
     hermetic: false
-    graduation: not-applicable
-    after_merge: true
-    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
-    after_merge_due_days: 2
+    graduation: waive
+    graduation_waiver_reason: validate_graduated_rerun runs every one of these records in the full tier; this is an early targeted read of the same records.
   - step: 8
     phase: pre-deploy
-    action: Run the replacement census-fidelity node; it must fail on origin/main and pass on HEAD.
+    action: Run the census-fidelity node the repaired record runs; it must fail on origin/main and pass on HEAD.
     command: >-
       bash -c 'test -d docs/plans && bin/venv-python -m pytest
       tests/session/preflight/test_ci_rca_signals_deferrals.py::TestPriorDeferralsCensusFidelity::test_live_corpus_census_fidelity -q'
     expected: 1 passed.
-    fix_if: A failure - the node must match the retired record's assertion exactly; never loosen it to pass.
-    hermetic: true
-    graduation: graduate
-    graduation_check_id: preflight-prior-deferrals-census-fidelity-node
-  - step: 9
-    phase: pre-deploy
-    action: After step 8 graduates, prove the fast-tier plan-reader re-run selects the replacement record and the retired one is gone from live entries.
-    command: >-
-      bin/venv-python -c "import yaml; from pathlib import Path; from
-      scripts.checks.verification.validate_graduated_rerun_plan_readers import reads_plans; e =
-      Path('config/agent/verification_registry/entries'); assert reads_plans(yaml.safe_load((e /
-      'preflight-prior-deferrals-census-fidelity-node.yaml').read_text())); assert not (e /
-      'preflight-prior-deferrals-census-fidelity.yaml').exists(); assert (e / 'deprecated' /
-      'preflight-prior-deferrals-census-fidelity.yaml').exists(); print('PLAN_READER_OK')"
-    expected: PLAN_READER_OK.
-    fix_if: The record not selected - its command must name docs/plans (step 8's command); never widen PLAN_READ_RE.
+    fix_if: A failure - the node must match the record's original assertion exactly; never loosen it to pass.
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: A one-time check of this change's record move; the plan-reader re-run itself runs in the fast tier on every plans diff.
+    graduation_waiver_reason: >-
+      Already graduated - the live record preflight-prior-deferrals-census-fidelity runs this command after its in-place
+      repair, and the modified-record differential proves it red at origin/main and green on HEAD. Declaring graduate here
+      would need a second record for one claim, since the existing one keeps its own plan_slug.
+  - step: 9
+    phase: pre-deploy
+    action: Prove the repaired record kept its identity, is still selected by the fast-tier plan-reader re-run, and passes the differential.
+    command: >-
+      bin/venv-python -c "import subprocess, yaml; from pathlib import Path; from
+      scripts.checks.verification.validate_graduated_rerun_plan_readers import reads_plans; p =
+      'ontheloop/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml'; new =
+      yaml.safe_load(Path(p).read_text()); old = yaml.safe_load(subprocess.run(['git', 'show', 'origin/main:' + p],
+      capture_output=True, text=True, check=True).stdout); drop = lambda r: {k: v for k, v in r.items() if k !=
+      'check_spec'}; assert drop(new) == drop(old); assert reads_plans(new) and reads_plans(old); assert
+      'test_live_corpus_census_fidelity' in str(new['check_spec']); print('RECORD_REPAIR_OK')"
+      && bin/venv-python -c "from scripts.checks.verification.validate_verification_registry import
+      validate_verification_registry as v; f = []; v(f); assert not f, f; print('DIFFERENTIAL_OK')"
+    expected: RECORD_REPAIR_OK and DIFFERENTIAL_OK.
+    fix_if: A field other than check_spec moved - restore it. The record not selected - its command must name docs/plans (step 8's command); never widen PLAN_READ_RE.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time check of this change's record edit; the plan-reader re-run and the registry check themselves run in the fast tier.
 test_obligations:
   - source: scripts/preflight/_common.py
     behavior: The root constant and its derived constants are gone, so no import-time root remains and a stale patch fails loudly.
@@ -439,6 +460,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/session/preflight/test_preflight_reads_through_resolver.py::test_report_path_follows_project_root
     red_green_expectation: red before (report_path does not exist), green after
+  - source: scripts/preflight/awaiting_proof.py
+    behavior: The awaiting-proof bucket lists plans from the resolved project's plans role when no root is passed.
+    verification_step: 1
+    test_selector: tests/session/preflight/test_preflight_reads_through_resolver.py::test_awaiting_proof_reads_fixture_project
+    red_green_expectation: red before (the bucket reads the checkout's plans, not the fixture's), green after
   - source: docs/contracts/path-roles.yaml
     behavior: The project_context role passes the role rules on the live table.
     verification_step: 2
@@ -449,16 +475,16 @@ test_obligations:
     verification_step: 1
     test_selector: tests/session/preflight/test_preflight_reads_through_resolver.py::test_preflight_holds_zero_sites
     red_green_expectation: red before (prose_context.py's CLAUDE.md and .claude joins are gated), green after
-  - source: config/agent/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
-    behavior: The census-fidelity claim survives the record's retirement in a graduated node.
+  - source: ontheloop/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
+    behavior: The census-fidelity claim keeps its record, with the command moved off the deleted constant.
     verification_step: 8
     command: tests/session/preflight/test_ci_rca_signals_deferrals.py::TestPriorDeferralsCensusFidelity::test_live_corpus_census_fidelity
-    red_green_expectation: red at origin/main (the node does not exist), green after; step 8 graduates it as the replacement record
-  - source: config/agent/verification_registry/entries/deprecated/preflight-prior-deferrals-census-fidelity.yaml
-    behavior: The retired record is byte-identical to the live one it replaces (a 100% rename).
-    verification_step: 8
-    command: tests/session/preflight/test_ci_rca_signals_deferrals.py::TestPriorDeferralsCensusFidelity::test_live_corpus_census_fidelity
-    waiver_reason: A pure rename into deprecated/, which validate_graduated_rerun does not run; the claim it held is the step 8 node.
+    red_green_expectation: red at origin/main (the node does not exist), green after
+  - source: docs/contracts/verification-registry.yaml
+    behavior: The contract names the in-place repair and stays within its line limit.
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: A prose note and one amendment_log row; the contract drift, amendment log and size checks in the fast tier read the file's shape, and no evaluator reads governance_notes.
   - source: docs/contracts/log-storage.yaml
     behavior: routing.note names the live priority-queue join instead of the deleted constant.
     verification_step: 2
@@ -471,25 +497,21 @@ constraints:
   - The structural-assumptions row's location is the module file, never a directory.
   - No role for a logs/ path; no role for a Claude Code location.
 context:
-  - "Decision-scout round 1: FLAGS_FOUND. CITE 208, 211, 292, 295. CONTRADICT 226 WARN (an undeterminable red blocks a new plan; red_overlap blocked on rec-5936) -- accepted with deferral: the planning skill's Related-Work Check route (deferral rationale below, as #2717 did), the plan PR changes no code, and the build may start only when red_overlap on its head is not blocked (pre_implementation_checklist); the operator is told through the coordinator. CONTRADICT 295 NOTE (cl.2: per-clone logs live in ontheloop/.local/) -- accepted with note: logs/ reads stay call-time project_root joins, behaviour-neutral (DESIGN.md row 16); the move to runtime_root is that row's follow-up rec-5958, not this plan. Decisions triaged: 245 of 245. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
-  - "Decision-scout round 2 (fingerprint moved by the critique round 1 scope row): FLAGS_FOUND. CITE 208, 211, 292, 295. CONTRADICT 226 WARN -- same red, now rule slo_breached on rec-5936 (4.06 h); the accept-with-deferral and the pre_implementation_checklist hold stand. CONTRADICT 295 NOTE -- unchanged, rec-5958. Decisions triaged: 245 of 245. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
-  - "Decision-scout round 3 (fingerprint moved by the critique round 2 scope rows): FLAGS_FOUND. CITE 208, 211, 244 (new: the registry record edit is a claim-unchanged repair), 292, 295. CONTRADICT 226 WARN -- rec-5936 slo_breached at 4.27 h; deferral line corrected for the registry record and VP6's dependence on rec-5936; hold stands. CONTRADICT 295 NOTE -- unchanged, rec-5958. Decisions triaged: 245 of 245. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
-  - "Decision-scout round 4 (fingerprint moved by the critique round 3 record retirement): FLAGS_FOUND. CITE 208, 211, 235 (new), 244, 292, 295. CONTRADICT 226 WARN -- rec-5936 slo_breached at 4.52 h; hold stands. CONTRADICT 235 WARN (a check red on the change is never eligible) -- accepted with note: the retirement is a relocation, not a weakening to obtain green (and, after critique round 4, not a tier demotion: the replacement is a command record naming docs/plans, so the fast-tier plan-reader re-run and the full-tier re-run both still run it; step 9 proves the selection). The record's exact assertion (same KNOWN map, same _scan_prior_deferrals call and owner rule) graduates in the same change as step 8's node, so no claim is left unguarded at any commit; the operator's Decision 235 cl.1 approval of this plan naming the retirement covers that clause, and the build holds without it. CONTRADICT 295 NOTE -- unchanged, rec-5958. Decisions triaged: 245 of 245. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
-  - "Decision-scout round 5 (fingerprint moved by the critique round 4 rows): FLAGS_FOUND. CITE 208, 211, 235, 244, 292, 295 (unchanged). CONTRADICT 226 WARN -- rec-5936 and rec-5944 both slo_breached; hold stands. CONTRADICT 235 NOTE (down from WARN) -- the claim is moved, not retired: the replacement command record keeps both re-run tiers and step 9 proves the plan-reader selection; operator approval hold stands. CONTRADICT 295 NOTE -- unchanged, rec-5958. Decisions triaged: 245 of 245. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
-  - "Decision-scout round 6 (the verification-registry.yaml row removed; fingerprint back to round 4's): FLAGS_FOUND. CITE 208, 211, 235, 244, 292, 295 (unchanged). CONTRADICT 226 WARN -- both reds slo_breached (8.68 h, 8.12 h); hold stands. CONTRADICT 235 NOTE -- unchanged; no clause requires a governance note per retirement. CONTRADICT 295 NOTE -- unchanged, rec-5958. Decisions triaged: 245 of 245. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
+  - "Decision-scout rounds 1-6 (2026-12-03, all FLAGS_FOUND; full text in this file's history): CITE 208, 211, 235, 244, 292, 295. CONTRADICT 226 WARN (a red past its repair time blocks a new plan) -- accepted with the Red overlap deferral below and the pre_implementation_checklist hold. CONTRADICT 295 NOTE (cl.2: per-clone logs live in ontheloop/.local/) -- accepted: logs/ reads stay call-time project_root joins, behaviour-neutral; the move is rec-5958. CONTRADICT 235 (retiring the census record) -- gone with Amendment 1, which retires nothing. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5."
   - "Tier Item Freshness Gate (T4.40 c19): open and not silently complete (census on main b1a06e27: scripts/preflight 1 root, 4 gated in prose_context.py); files_in_scope empty; no sibling absorbs it; no gating CD."
   - "Split of rec-5576 (Decision 247 cl.3; children rec-5952 session, rec-5953 this, rec-5955 hooks, which builds last and flips c19). Forks: decision-growth/release-boundary/resolver-migrations/rec-5576/DESIGN.md and advisor-brief/ADVICE.md in the project folder."
   - "Builds after rec-5941 (seam: contracts_dir, the public per-module gated count, the zero lock) and rec-5954 (role_rel). If either landed with a different name, adapt the call, not the design; a missing capability is a plan defect."
-  - "Breadth: selection_budget on main b1a06e27 predicts breach for this scope (253 tests, test half 374-1447 s against 1,110 s); scripts/preflight/_common.py alone also breaches (256, 380-1471 s), so no split clears it. Declared here, one PR (precedent PLAN-common-root-onto-resolver; #1696 changed _common.py and merged). A measured breach at the cap fails pr-validate (Decision 208): the build then reports to this planning thread, never --ignore-budget."
-  - "Patch census (AST plus string grep, main b1a06e27): 56 patches of the _common constants, 6 of prose_context._common.ROOT, 32 string patches of session_preflight.PREFLIGHT_REPORT, about 6 plain reads; re-measure on the build head before editing."
+  - "Breadth: selection_budget on main b1a06e27 predicts breach for this scope (253 tests, test half 374-1447 s against 1,110 s); scripts/preflight/_common.py alone also breaches (256, 380-1471 s), so no split clears it. Re-read on main 5dffd2da with this amendment's scope: still breach, test half 428-1657 s. Declared here, one PR (precedent PLAN-common-root-onto-resolver; #1696 changed _common.py and merged). A measured breach at the cap fails pr-validate (Decision 208): the build then reports to this planning thread, never --ignore-budget."
+  - "Patch census (AST plus string grep, main b1a06e27; per-file counts re-read on main 5dffd2da, where test_context_docs.py has 19 matching lines): 56 patches of the _common constants, 6 of prose_context._common.ROOT, 32 string patches of session_preflight.PREFLIGHT_REPORT, about 6 plain reads; re-measure on the build head before editing."
   - "Zero lock (rec-5941): scripts/preflight/ is non-zero at this plan's base (1 root, 4 gated), so it locks from the next diff on; scripts/session/ stays non-zero until rec-5952."
   - "Shared files: path-roles.yaml and structural-assumptions.yaml take rows from rec-5952, rec-5954 and the other migrations; take the next free SA number and keep roles sorted at rebase."
-  - "Red overlap (scripts.ci_rca.red_overlap, main b1a06e27, 2026-12-03 06:0xZ): blocked on rec-5936 (rule undeterminable at 3.7 h: a ci-rca fallback filing whose RCA agent failed; rule slo_breached at 8.68 h on the round 6 scout) and on rec-5944 too (slo_breached at 8.12 h; no shared paths on the overlap test). Deferred, as the seam plan deferred it with the coordinator's approval: rec-5936 is the fallback filing for the failing check validate_graduated_rerun on the main canary that rec-5944 diagnoses (graduated record backlog-health-package-suite, scripts/backlog_health/); this plan touches no backlog_health file. It does edit one other verification-registry record, preflight-prior-deferrals-census-fidelity (a path repair with its claim unchanged, Decision 244 cl.5), which validate_graduated_rerun reruns; so VP6's full tier passes only once rec-5936 is repaired or known-red-listed, which the pre_implementation_checklist hold on red_overlap already covers."
-  - "Unbuilt plans sharing files (whichever builds second rebases): PLAN-awaiting-proof-list (scripts/session/preflight.py, tests/session/preflight/conftest.py, tests/test_session_preflight_decomposition.py), PLAN-history-rewrite-readiness (test_context_docs.py), PLAN-yaml-parse-spy-frame-walk (test_yaml_parse_budget.py), PLAN-resolver-migration-seam (path-roles.yaml). PLAN-retire-ci-only-red-records scopes docs/contracts/verification-registry.yaml, which this plan no longer touches (round 5)."
-  - "Size: scripts/preflight/ci_rca_signals.py is NEAR_CAP (490 of 500 SLOC on main b1a06e27): measure it on the build head; the role swap may add at most the import line, offset in the same function; a crossing is a plan amendment (decompose, Decision 128), never a raise. test_main_report.py (473), test_ci_rca_gauges.py (474) and test_session_preflight_decomposition.py (468) lose patch lines; measure them too."
-  - "Graduated shards kept: emergent-north-star-bucket, emergent-north-star-coverage, endstate-drift-libyaml, landed-followon-plan-parse-libyaml, orient-adhoc-lane-renders-preflight-rec-keys, orient-ci-rca-triage-rendering-single-home, preflight-ci-rca-liveness-rendered, preflight-derives-followon-and-critical-rec-keys, preflight-live-roadmap-state-wiring, preflight-plan-walk-stubbed, preflight-report-carries-adhoc-lane-keys, preflight-summary-unavailable-and-agent-facing, preflight-yaml-parse-budget, prose-context-metric-tests, prose-limits-declares-examined-surfaces, prose-limits-under-budget-fails, roadmap-live-state-memo, session-cli-retired-tombstone, stamp-assertion-fails-never-skips, telemetry-health-gauge and telemetry-read-clients-build-the-routed-reader. The plan moves patches inside their test files but renames, deletes or splits no test function or class, so every node and command stays valid; emergent-north-star-coverage keeps 100% because scripts/preflight/emergent_north_star.py is not modified."
+  - "Red overlap (scripts.ci_rca.red_overlap, main 5dffd2da, 2026-12-23): blocked by rec-6518 alone (rule slo_breached at 18.7 h; the telemetry reader's 6 MB response cap), shared paths none. Deferral rationale (Decision 226): this amendment changes plan text only, the plan edits no telemetry reader file, and rec-6518's repair belongs to its own workstream. The build re-runs red_overlap (pre_implementation_checklist). The reds of the first planning rounds (rec-5936, rec-5944) no longer show."
+  - "Unbuilt plans sharing contract files on main 5dffd2da (scripts.roadmap.plan_obligations; whichever builds second rebases): approved-text-resolver, ci-rca-taxonomy-split, decisions-checks, folder-agents-md-prep (open PR 3150, path-roles.yaml; its plan also scopes verification-registry.yaml), persona-chain, persona-host and small-check-domains. Sibling resolver plans rec-5952 (PLAN-session-reads-through-resolver) and rec-5968 (PLAN-postflight-reads-through-resolver) are in planning; agreed build order rec-5953, then rec-5952, then rec-5968, one merge at a time. rec-5968 adds no row to a shared contract."
+  - "Size (main 5dffd2da): scripts/preflight/ci_rca_signals.py is NEAR_CAP at 493 of 500 SLOC; a trial of this edit measured 492. Measure it on the build head; a crossing is a plan amendment (decompose, Decision 128), never a raise. test_main_report.py (473), test_ci_rca_gauges.py (474) and test_session_preflight_decomposition.py (471) lose patch lines; measure them too."
+  - "Graduated shards kept (all present on main 5dffd2da): emergent-north-star-bucket, emergent-north-star-coverage, endstate-drift-libyaml, landed-followon-plan-parse-libyaml, orient-adhoc-lane-renders-preflight-rec-keys, orient-ci-rca-triage-rendering-single-home, preflight-ci-rca-liveness-rendered, preflight-derives-followon-and-critical-rec-keys, preflight-live-roadmap-state-wiring, preflight-plan-walk-stubbed, preflight-report-carries-adhoc-lane-keys, preflight-summary-unavailable-and-agent-facing, preflight-yaml-parse-budget, prose-context-metric-tests, prose-limits-declares-examined-surfaces, prose-limits-under-budget-fails, roadmap-live-state-memo, session-cli-retired-tombstone, stamp-assertion-fails-never-skips, telemetry-health-gauge and telemetry-read-clients-build-the-routed-reader. The plan moves patches inside their test files but renames, deletes or splits no test function or class, so every node and command stays valid; emergent-north-star-coverage keeps 100% because scripts/preflight/emergent_north_star.py is not modified."
   - "Out of scope (critique round 1 N2): cwd-relative path defaults that no file-location counter sees stay as they are here: decision_conditions.py (roadmap_items_complete, ports_open_coupling_findings_exceed, decision_index_bytes_exceed), corpus_measures.py (_DECISION_FILES, index_bytes) and emergent_north_star.py (DEFAULT_INDEX). From a subdirectory (VP4) those buckets report an error key, as they do on main today. Follow-up rec-5963 resolves them through the resolver after this build. reversal_reviews.py's docs/DECISIONS.md is a rec field label, not a read."
-  - "No verification-registry.yaml governance note for the record retirement (critique round 4 PRR4-06, reversed in round 5): the contract is at 500 of 500 effective lines (Decision 275), and PLAN-retire-ci-only-red-records competes for the same headroom. The retirement's record is this plan (the retire and replacement scope rows and step 9), the deprecated record's rename history, and the replacement record's plan_slug, so no relief compaction is spent on it."
+  - "Amendment 1 (2026-12-23, main 5dffd2da), why: main moved while the plan waited. (1) scripts/preflight/awaiting_proof.py is new and reads _common.ROOT. (2) The registry moved to the instance folder and data_quality became a path role. (3) The census-fidelity record is repaired in place, not retired. The round-3 finding PRR3-01 held that every claim-preserving rewrite is tautological; that is true of an inline rewrite, and false of a command that runs a node new in the same diff, which the differential admitted on a trial of this migration (red at origin/main, green on HEAD). A blind consult (2026-12-23) recommended the in-place repair. This supersedes the retirement and replacement findings of critique rounds 3-6 in gate_rounds, and with nothing retired or weakened, the Decision 235 cl.1 approval hold is dropped. (4) Step 7 read rec-5953's own closure after the merge, which docs/contracts/post-merge-proof.yaml (authoring; legal step_shapes) now refuses in a changed plan, because the closeout proves closure. It becomes a pre-merge re-run of the records that name the preflight. The plan is no longer proof-gated, so the build squash carries the Resolves trailer. (5) The facade's report_path takes no argument, since a paths parameter would shadow the module import."
+  - "Trial (2026-12-23, scratch worktree on main 5dffd2da): the source, record and contract edits in scope (log-storage.yaml's prose note aside) were applied without moving the test patches. Module-location roots, repository paths, the ports contract, contract drift, size limits and the registry differential passed; of the 63 live records naming the preflight, only emergent-north-star-coverage failed, through the PREFLIGHT_REPORT patch in test_emergent_north_star.py that this plan moves; every failing test file is in scope. On unedited main the coverage checker reads 100% for the facade and every scripts/preflight module in scope."
   - "Overlap: rec-2186's acceptance already holds on main; the data-quality join keeps its text, so this plan neither closes nor breaks it."
   - "Behaviour change, stated: preflight now finds the project from OTL_PROJECT_ROOT or the cwd walk (Decision 295 cl.3), so a run from outside any project fails loudly with ProjectRootNotFound where it used to read its own checkout."
 gate_rounds:
@@ -583,8 +605,7 @@ gate_rounds:
       - {id: PRR6-05, severity: nit, origin: judgement, anchor: closes_criteria, subject: "empty on in_progress T4.40; carried from PRR5-04", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
-  - rec-5941 and rec-5954 builds merged on origin/main (scripts/paths/contracts.py and role_rel exist)
-  - The operator's approval of retiring preflight-prior-deferrals-census-fidelity (claim moved to step 8's node) is recorded in this plan's context or the build thread (Decision 235 cl.1); without it, hold the build and ask through the coordinator
+  - scripts/paths exports contracts_dir and role_rel, and the plans, roadmap, decisions and data_quality roles exist (rec-5941, rec-5954 and rec-5949, all merged)
   - bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-preflight-reads-through-resolver.yaml is not blocked on the build head (else hold the build and tell the coordinator)
   - docs/PROJECT_CONTEXT.md read
   - Only the plan-cited decision sections
@@ -592,8 +613,9 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - Re-measure the patch census on the build head (the grep in VP step 3, without the negation).
-  - Migrate the eight scripts/preflight modules and the facade to call-time current()/role()/contracts_dir()/role_rel(); delete the six constants and PREFLIGHT_REPORT.
+  - Migrate the nine scripts/preflight modules and the facade to call-time current()/role()/contracts_dir()/role_rel(); delete the six constants and PREFLIGHT_REPORT.
   - Add the project_context role row and the structural-assumptions row with their amendment_log rows.
+  - Write the census-fidelity node, repair the graduated record to run it, and add the registry contract's note.
   - Add the package autouse fixture_project in tests/session/preflight/conftest.py, move every patch site, and write the acceptance test file.
   - 'The squash commit body carries "Resolves: rec-5953".'
   - Execute Verification Plan -- run each step; loop until pass (Decision 55).
