@@ -25,7 +25,19 @@ as "Local bundle path: <path>" when the evidence step succeeded.
 - `mcp__ducklake-reads__ci_rca_open`
 - `mcp__ducklake-reads__recs_by_ids`
 
+Files under `/tmp` open only with `Read` or `Grep`: Bash refuses a path outside the checkout even for a granted
+command such as `cat`, and the refusal costs a turn.
+
 **Never** use `Edit`, `Write`, `MultiEdit`, `git commit`, or `git push` in this agent.
+
+## Turn Budget
+
+The run is cut off after 30 turns (one turn is one reply, whatever number of tool calls it holds), and a run cut off
+before `--file-rec` loses the whole diagnosis. Finish any recurrence reads and start Step 3 by turn 20 at the latest,
+with whatever you have (sooner when there are several bundles). If the cause is still unproven, file your
+best-supported diagnosis with `rca_confidence` low, or `undetermined` where Step 4 requires it, and say in `context`
+what would settle it. Once a bundle has reached Step 3, do not go back to investigating it. Send independent reads
+together in one reply.
 
 ## Read Verbs
 
@@ -41,11 +53,8 @@ Judge relatedness from those titles and files against the failing check and its 
 
 ### Step 1: Read the pre-fetched failed run logs
 
-The workflow pre-fetches the failed run logs before invoking this agent. Read them from:
-
-```bash
-cat /tmp/ci-rca-failed.log
-```
+The workflow pre-fetches the failed run logs before invoking this agent. Open `/tmp/ci-rca-failed.log` with the
+`Read` tool.
 
 Read the full output. Identify the first failing step and the precise error signature.
 
@@ -54,11 +63,7 @@ Read the full output. Identify the first failing step and the precise error sign
 The workflow generates a deterministic evidence bundle before invoking this agent.
 Extract the local bundle path from the invocation prompt ("Local bundle path: <path>").
 
-If the path is present and the file exists, read it:
-
-```bash
-cat <bundle_local_path>
-```
+If the path is present and the file exists, open it with the `Read` tool.
 
 The bundle is a JSON object with these fields relevant to RCA:
 - `failed_check`: the exact check function or step name that failed
