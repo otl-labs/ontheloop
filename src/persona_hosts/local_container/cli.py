@@ -1,8 +1,8 @@
 """Run one persona image locally and write the result, the events file and the host-run sidecar side by side.
 
-Usage: python -m src.persona_hosts.local_container.cli --image REF --persona ID --input PATH --out DIR
-       --project-ref REF --agent KEY [--key-variable V] [--base-url-variable V] [--network N] [--timeout S]
-       [--tree NAME=PATH]...
+Usage: main([...]), called by scripts.personas.local_run, the one command that runs a persona here and delivers its telemetry:
+       --image REF --persona ID --input PATH --out DIR --project-ref REF --agent KEY [--key-variable V]
+       [--base-url-variable V] [--network N] [--timeout S] [--tree NAME=PATH]...
 Exit: the container's own exit code once DIR is written. 2: refused before the run (non-empty DIR, unreadable input,
 bad sidecar or variable arguments), nothing written. 3: the run could not complete (docker unreachable, timeout),
 nothing written. The CLI's exit 2 and 3 are told apart from a container's by whether DIR was written.
@@ -42,7 +42,7 @@ def _trees(specs: list[str]) -> dict[str, str] | None:
     return trees
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="local_container.cli")
     parser.add_argument("--image", required=True)
     parser.add_argument("--persona", required=True)
@@ -55,7 +55,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--network", default="bridge")
     parser.add_argument("--timeout", type=int, default=3700)
     parser.add_argument("--tree", action="append", default=[], metavar="NAME=PATH")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     trees = _trees(args.tree)
     if trees is None:
         return 2
@@ -98,4 +102,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    print("refused: run scripts.personas.local_run, which delivers the run's telemetry", file=sys.stderr)
+    sys.exit(2)
