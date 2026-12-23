@@ -25,7 +25,15 @@ ROOT = Path(__file__).resolve().parents[2]
 PERSONAS = ROOT / "docs" / "contracts" / "executor-personas.yaml"
 TENANT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
-KEYS = ["implement-agent", "planning", "code-review", "decision-scout", "plan-critique", "canary-persona"]
+KEYS = [
+    "implement-agent",
+    "planning",
+    "code-review",
+    "decision-scout",
+    "plan-critique",
+    "canary-persona",
+    "terraform-plan-review",
+]
 
 
 @pytest.fixture(scope="module")
