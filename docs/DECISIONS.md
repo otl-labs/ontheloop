@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 314: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
+## Decision 315: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
 
 ```yaml
-number: 314
+number: 315
 status: Decided
 decided_date: "2026-12-23"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2026-12-23
-**Warehouse ID:** dec-314 (per Decision 84 backfill)
+**Warehouse ID:** dec-315 (per Decision 84 backfill)
 
 **Problem:** Decision 224 cl.1 gives "a profile name" as a machine setting, one clone's own choice. This repository's
 AWS profile name is not one: every clone and agent session signs in through the same name, which today is a constant
@@ -59,7 +59,7 @@ rejected: one manual step per environment, capture lost without warning while it
 A dated note on Decision 224 -- rejected: a note cannot change a ratified clause (Decision 276 cl.7).
 
 ```yaml reversal-conditions
-decision: 314
+decision: 315
 review_by: 2027-06-25
 on_trigger: "re-decide via /plan"
 conditions:
@@ -7188,7 +7188,7 @@ conditions:
 
 > **Update (2026-12-17):** Clause 7's first move is made: the region is clouds.aws.region in ontheloop/project.yaml and config/aws-region is gone (rec-5587, T4.40 c30). T4.40 c22 created `ontheloop/`, so read "once T4.24 creates `ontheloop/`" as done; T4.40 c33 moves the remaining rows.
 
-> **Amended by Decision 314 (2026-12-23):** Clause 1's "a profile name" means one clone's own choice; a profile name every clone shares is a project setting, and AWS_PROFILE stays an input above it, an exception to clause 3 (Decision 314 cl.1-2).
+> **Amended by Decision 315 (2026-12-23):** Clause 1's "a profile name" means one clone's own choice; a profile name every clone shares is a project setting, and AWS_PROFILE stays an input above it, an exception to clause 3 (Decision 315 cl.1-2).
 
 ---
 
