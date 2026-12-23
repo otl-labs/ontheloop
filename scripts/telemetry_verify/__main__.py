@@ -27,6 +27,7 @@ from scripts.rec_episode import find_recs
 from scripts.telemetry_capture import read_route
 from scripts.telemetry_verify import monitor, monitor_capacity, session_presence
 from scripts.telemetry_verify.alarms import ALARM_SOURCE, raise_alarms
+from scripts.telemetry_verify.quiet import logging_silenced
 from scripts.telemetry_verify.silent_checks import REPORT_ONLY_CHECKS
 from src.common.ducklake_reader_client import fetch_recs_by_ids
 
@@ -287,6 +288,7 @@ def run_arrival_command(args: argparse.Namespace, *, reader: Any, now: datetime)
     return result.exit_code()
 
 
+@logging_silenced()
 def main(
     argv: list[str] | None = None,
     *,
@@ -296,7 +298,6 @@ def main(
     portal: Callable[..., Any] | None = None,
 ) -> int:
     args = parser().parse_args(argv)
-    logging.disable(logging.CRITICAL)
     when = now or datetime.now(timezone.utc)
     if reader is None:
         reader = read_route.make_routed_reader()
@@ -308,4 +309,6 @@ def main(
 
 
 if __name__ == "__main__":
+    # Restored by main(); the process itself stays silent until it exits, since late warnings can carry a host.
+    logging.disable(logging.CRITICAL)
     sys.exit(main())

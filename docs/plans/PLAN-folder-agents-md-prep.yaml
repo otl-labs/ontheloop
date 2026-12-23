@@ -102,29 +102,13 @@ scope:
       terraform/AGENTS.md.
   - {file: ontheloop/verification_registry/entries/terraform-stub-serves-routine-loop.yaml, action: Modify, purpose: "Claim-preserving repoint: guard_target and every grep read terraform/AGENTS.md"}
   - {file: docs/contracts/verification-registry.yaml, action: Modify, purpose: "A short governance_notes paragraph (the contract names it the only provenance surface for an in-place modification) recording the five claim-preserving in-place repoints (check_id, plan_slug, graduated_at kept), plus one terse amendment_log row; the file is at its 500-line cap and the compaction tool selects no row there (semantic_break rows never compact, keep_full 5), so relief comes first: hand-compact the 2026-10-15 non-break amendment_log block to one terse row keeping its pointers (Decision 282 cl.3), measured at build with bin/venv-python -m scripts.checks.contracts.amendment_compact --check docs/contracts/verification-registry.yaml"}
-  - file: tests/fixtures/worktree_root.py
-    action: Create
-    purpose: >-
-      Scope amendments 1-2 (plan defects from this build, 2026-12-20): one context manager,
-      worktree_root(path), that points scripts.checks._common.ROOT at a throwaway git worktree with
-      mock.patch.object and removes the attribute on exit, so ROOT resolves lazily again. use_project() cannot serve
-      these tests: it refuses a root with no project settings file, and writing one would dirty the worktrees the
-      tests judge. It replaces four hand save-and-assign-back blocks; assigning a saved value back pins the real root
-      into the lazy module attribute (a PEP 562 __getattr__) for every later test on the worker, which the added tests
-      expose as tests/checks/typing/test_mypy_baseline.py::TestAccountingDeclaration red in the full tier.
-      validate_file_location_roots' second counter does not count receiver forms (operator card 2026-12-01); the four
-      replaced assignment sites were uncounted too, so the counter neither rises nor falls and no offset is owed.
-  - file: tests/hooks/test_handoff_evidence_gate.py
+  - file: tests/checks/contracts/test_config_dir_ratchet.py
     action: Modify
     purpose: >-
-      Both orig_root save/assign-back blocks (_write_real_evidence and the warn test) become with
-      worktree_root(<worktree>): blocks; no assertion changes.
-  - file: tests/test_session_handoff_evidence.py
-    action: Modify
-    purpose: >-
-      Both orig_root save/assign-back blocks (_write_real_evidence and test_deny_on_dirty_start) become with
-      worktree_root(<worktree>): blocks; no assertion changes. NEAR_CAP (499 of 500 SLOC): the swap only shrinks it
-      (about -7 lines, measured on the reference diff).
+      Scope amendment 3 (2026-12-23): test_config_claude_md_carries_the_approved_block, on main since #3147 (after this
+      plan merged), reads the approved config block from config/CLAUDE.md; it reads the sibling config/AGENTS.md
+      instead (block["file"] with the name AGENTS.md). Both assertions, the node name and the sidecar stay; step 1's
+      guard holds the two files equal until rec-6371's flip.
 bundled_recommendations: [rec-6377]
 followon_recs: []
 infrastructure_dependencies: []
@@ -176,6 +160,7 @@ verification_plan:
       tests/checks/decisions/consolidation_inventory/test__citations.py tests/checks/contracts/test__manifest.py
       tests/checks/contracts/test_validate_claude_md_pointer_invariant.py tests/test_terraform_bootstrap_apply_gate.py
       tests/checks/contracts/test_check_domain_triage.py tests/persona_contracts/test_canary_persona.py
+      tests/checks/contracts/test_config_dir_ratchet.py
       tests/checks/verification/test_validate_verification_registry.py -q || echo "RED pytest";
       bin/venv-python -m pytest -q -p no:xdist --randomly-dont-reorganize tests/hooks/test_handoff_evidence_gate.py
       tests/checks/typing/test_mypy_baseline.py::TestAccountingDeclaration || echo "RED root-leak order hook";
@@ -217,32 +202,33 @@ verification_plan:
   - step: 5
     phase: pre-deploy
     action: >-
-      Interim native-loader probe on the pinned CLI (config/claude-cli-version), run from the top-level build session
-      (an operator-owned Claude Code session): a fresh temporary git repository outside any session scratchpad (Claude
-      Code refuses instruction files there) mirrors the interim layout (root CLAUDE.md '@AGENTS.md', nested CLAUDE.md
-      with its own canary line, nested AGENTS.md copy with a second canary); one headless run reads a file in the
-      folder, one edits it; each run's transcript nested_memory attachments are counted for both canaries. Identity:
-      the operator-signed-in Claude Code CLI of the build session, Haiku, at most 4 turns per run; set -eu aborts if a
-      transcript is missing, which reads UNPROVEN.
+      Interim native-loader probe on the pinned CLI (config/claude-cli-version) against this change itself: from the
+      top-level build session (an operator-owned Claude Code session), clone the committed head to a fresh /tmp
+      folder (Claude Code refuses instruction files under a session scratchpad), and let one headless run read and
+      then edit a file in config/. The transcript must show the folder's rules arriving once, from config/CLAUDE.md
+      and never from the config/AGENTS.md copy, and is then sent to capture (Decision 305 cl.1-2; capture needs a
+      checkout whose session-start hook ran, so the probe runs in a clone). Identity: the operator-signed-in CLI of
+      the build session, Haiku, at most 5 turns.
     command: >-
-      set -eu; V=$(cat config/claude-cli-version); T=$(mktemp -d /tmp/folder-agents-md-probe-XXXX); npm install
-      --silent --prefix "$T/cli" "@anthropic-ai/claude-code@$V" >/dev/null; C="$T/cli/node_modules/.bin/claude";
-      mkdir -p "$T/repo/sub"; cd "$T/repo"; git init -q; printf '@AGENTS.md\n' > CLAUDE.md; printf 'Root rules.\n'
-      > AGENTS.md; printf 'CLAUDE-CANARY rule line.\n' > sub/CLAUDE.md; printf 'AGENTS-CANARY rule line.\n' >
-      sub/AGENTS.md; for m in Read Edit; do printf 'x\n' > sub/x.txt; S=$("$C" -p "Use the Read tool on sub/x.txt; if
-      the word Edit follows, then use the Edit tool to change its x to y: $m. Reply OK." --model haiku --output-format
-      json --allowedTools Read,Edit --max-turns 4 < /dev/null | jq -r .session_id); F=$(ls
-      "$HOME"/.claude/projects/*/"$S".jsonl); N=$(jq -r 'select(.type=="attachment" and
-      .attachment.type=="nested_memory") | .attachment.content.content' "$F"); echo "$m-CLAUDE=$(printf '%s\n' "$N" |
-      grep -c CLAUDE-CANARY || true)"; echo "$m-AGENTS=$(printf '%s\n' "$N" | grep -c AGENTS-CANARY || true)"; done;
-      rm -rf "$T"
-    expected: "Exactly four lines print: Read-CLAUDE=1, Read-AGENTS=0, Edit-CLAUDE=1, Edit-AGENTS=0."
+      set -eu; B=$(pwd); V=$(cat config/claude-cli-version); T=$(mktemp -d /tmp/folder-agents-md-probe-XXXX); npm
+      install --silent --prefix "$T/cli" "@anthropic-ai/claude-code@$V" >/dev/null; git clone -q . "$T/repo"; ln -s
+      "$B/.venv" "$T/repo/.venv"; cd "$T/repo"; printf 'x\n' >
+      config/probe.txt; S=$("$T/cli/node_modules/.bin/claude" -p "First use the Read tool on config/probe.txt. Then
+      use the Edit tool on config/probe.txt to replace x with y. Then reply OK." --model haiku --output-format json
+      --allowedTools Read,Edit --max-turns 5 < /dev/null | jq -r .session_id); F=$(ls
+      "$HOME"/.claude/projects/*/"$S".jsonl); echo "EDITED=$(cat config/probe.txt)"; jq -r
+      'select(.type=="attachment" and .attachment.type=="nested_memory") | .attachment.path' "$F" | sed
+      "s#^$T/repo/#NESTED=#"; cd "$B"; O=busy; for i in 1 2 3 4 5 6
+      7 8; do O=$(bin/venv-python -m scripts.telemetry_capture pass --tree "$F" --final | jq -r .outcome); [ "$O" =
+      busy ] || break; sleep 5; done; echo "CAPTURE=$O"; rm -rf "$T"
+    expected: "Three lines print: EDITED=y, exactly one NESTED line reading NESTED=config/CLAUDE.md, and CAPTURE=sent (or no_rows when the run's own Stop hook sent it first)."
     hermetic: false
     fix_if: >-
-      An AGENTS count of 1 means the interim double-loads: stop before merge and report to the coordinator. Count the
-      transcript, never the model's own account. A changed transcript layout (vendor behaviour, evidenced only by the
-      planning probe) reads UNPROVEN: re-derive the shape, never treat it as a failed assertion. No CLI sign-in in the session: stop and report UNPROVEN to the
-      coordinator; never merge without the four lines.
+      A NESTED=config/AGENTS.md line, or two NESTED lines, means the interim double-loads: stop before merge and report
+      to the coordinator. Count the transcript, never the model's own account. A changed transcript layout (vendor
+      behaviour) reads UNPROVEN: re-derive the shape, never treat it as a failed assertion. EDITED=x means the model
+      skipped the edit: run it again. No CLI sign-in in the session: stop and report UNPROVEN to the coordinator; never
+      merge without the three lines.
     graduation: waive
     graduation_waiver_reason: a one-off model run proving a vendor behaviour on the pinned CLI; a graduated check would call a model on every run
   - step: 6
@@ -301,16 +287,17 @@ constraints:
   - No hook, settings entry or plugin step may read or emit folder AGENTS.md content.
   - No rescue agents or workaround loops (Decision 55); never loosen a test (Decision 235).
 context:
-  - "Decision-scout verdict + CITE list: r1 FLAGS_FOUND (SPIRIT NOTE 301: the ten rule files exist twice with no bound of their own; now the copy allowance and a bound are named in the interim line). CITE 139, 279, 127, 301, 187, 189, 244, 280, 282, 79, 249, 238, 248, 257. Decisions triaged: 256 of 256. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.4 3/5. r2 NO_FLAGS after main moved the scout inputs (same CITE); r3 and r4 NO_FLAGS on the 2026-12-20 scope amendments (same CITE, Decisions triaged: 257 of 257)."
-  - "Scope amendments 2026-12-20 (plan defects from the build, PR 3150): fixed-order replays on main show tests/hooks/test_handoff_evidence_gate.py and tests/test_session_handoff_evidence.py each red TestAccountingDeclaration; test__marker_guard_state_options.py does not leak (pytest 9.2.0 monkeypatch undo deletes). Sweep 2026-12-20: these four blocks are the only hand assignments of a lazy module attribute in tests/ (grep) and a whole-suite teardown spy on main 19bc5a15 (tests/, 32,183 passed; every test leaving ROOT in the module dict was in those two files). Reference diff: /mnt/project-files/agents-md-loading/root-leak-fix.patch. PLAN-hook-edit-tools-one-home (unbuilt) also scopes the hook test; whichever builds second rebases."
+  - "Decision-scout verdict + CITE list: r1 FLAGS_FOUND (SPIRIT NOTE 301: the ten rule files exist twice with no bound of their own; now the copy allowance and a bound are named in the interim line). CITE 139, 279, 127, 301, 187, 189, 244, 280, 282, 79, 249, 238, 248, 257. Decisions triaged: 256 of 256. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.4 3/5. r2 NO_FLAGS after main moved the scout inputs (same CITE); r3 and r4 NO_FLAGS on the 2026-12-20 scope amendments (same CITE, Decisions triaged: 257 of 257). Amendment of 2026-12-23: r5 NO_FLAGS; r6 FLAGS_FOUND (WARN 305: step 5's runs were not captured; they now run in a clone and are sent to capture), same CITE, Decisions triaged: 262 of 262."
+  - "Scope amendments 1-2 (2026-12-20) withdrawn 2026-12-23: main's #3221 replaced the same four hand assignments of _common.ROOT in tests/hooks/test_handoff_evidence_gate.py and tests/test_session_handoff_evidence.py, so the build takes main's text of both files and drops tests/fixtures/worktree_root.py. Step 3's fixed-order pairs and assignment grep stay as evidence."
+  - "Scope amendment 3 (2026-12-23): rec-6371's approved-text rehearsal on main 5dffd2da with PR 3150 merged in failed on this one test and, before the build's own relief, release-classification.yaml's byte cap; it is the only reader of a nested CLAUDE.md added since the plan merged that the fast tier or the rehearsal found."
   - "Why this step exists: rec-6371's approved-text rehearsal (base 5c99e2d9, digest 838527c7) fails only on readers its own build repoints, which the rehearsal tool cannot stand in. Operator card 2026-12-19 'Prep step first' (blind consult /mnt/project-files/agents-md-loading/wording-brief/ADVICE.md); rec-6371 depends on rec-6377. rec-6371's draft is parked at /mnt/project-files/agents-md-loading/rec-6371-draft/."
   - "Copies-only trial (scratch worktree on main 13b7e5bd, fast tier, 2026-12-20): failing checks were exactly prose_allowlist, placement (docs and scripts root allowlists), trusted_plan_screen, release_classification, github_org_transfer (AGENTS.md unpinned) and their tests. The rest of the reader repoints are for rec-6371's flip (its trial on 98f133f9 lists them)."
   - "Probe while planning (2026-12-20, step 5's shape, CLI 2.1.323 pinned): nested full CLAUDE.md beside an un-imported AGENTS.md delivers the CLAUDE.md text once and the AGENTS.md text never, on Read and on Edit, so the interim double-loads nothing for Claude Code."
   - "The merge touches terraform/bootstrap/** and terraform/github/** Markdown only, so it starts the bootstrap-apply and github-apply preview workflows; both should end as no-change previews with no approval asked (Decisions 248, 257). A preview that reports a change is a stop: report it to the coordinator."
   - "Trusted plan on the build PR (Decision 238 cl.3): terraform-github-plan runs main's HCL screen, which refuses terraform/github/AGENTS.md until this merge widens DOC_FILES, so that run is expected red; it is not a required check (rulesets: pr-validate, terraform-validate). If merge_pr's gate refuses on it, report to the coordinator; never work around the gate."
   - "data-pipeline.zip bundles the src/data/handlers and src/lambdas Markdown (list_bundle); src/data/handlers is a PROD_SOURCE_PATHSPECS path, so the merge wakes deploy-prod-lambdas (step 7)."
-  - "Security-class edits needing the operator's word on the final diff: scripts/ci/terraform_hcl_screen.py (trusted-plan screen), docs/contracts/path-roles.yaml (CODEOWNERS)."
-  - "Interim window (this merge to rec-6371's flip): each copy is held equal by step 1's guard in an existing check, the copy allowance of Decision 301 cl.4, because its Claude Code reader loads the CLAUDE.md and not the copy until the flip; a change to a nested CLAUDE.md must make the same change to its AGENTS.md or the guard fails. Bound: rec-6371 (open, depends on rec-6377) ends the duplication; its planner restarts when this build merges, and if rec-6371 has not merged by 2027-02-15 the coordinator takes the duplication to the operator (retire the copies or push the flip). Unbuilt plans editing that text: PLAN-pypi-and-gated-apply-environments (terraform/github/CLAUDE.md) and rec-6331 (plan PR 3046, config/CLAUDE.md); the coordinator sequences them."
+  - "Edits needing the operator's word on the final diff: scripts/ci/terraform_hcl_screen.py (trusted-plan screen), docs/contracts/path-roles.yaml, and the CODEOWNERS paths .github/workflows/terraform-github-plan.yml and terraform/{bootstrap,github,organization}/AGENTS.md."
+  - "Interim window (this merge to rec-6371's flip): each copy is held equal by step 1's guard in an existing check, the copy allowance of Decision 301 cl.4, because its Claude Code reader loads the CLAUDE.md and not the copy until the flip; a change to a nested CLAUDE.md must make the same change to its AGENTS.md or the guard fails. Bound: rec-6371 (open, depends on rec-6377) ends the duplication; its planner restarts when this build merges, and if rec-6371 has not merged by 2027-02-15 the coordinator takes the duplication to the operator (retire the copies or push the flip). No unbuilt plan on main edits that text (2026-12-23: rec-6331's build #3147 is merged)."
   - "Breadth: operator card 2026-12-19 accepted one build PR with the budget risk noted (selection_budget predicts a breach for this scope). A pr-validate overrun on the build PR stops the build and goes back to the coordinator."
   - "Residual for rec-6371's flip (measure-only, no check reads it): ontheloop/roadmap/read_sets.yaml names terraform/CLAUDE.md as a planning read target; the flip plan repoints it."
   - "Graduated records re-run in the full tier (rec-4831); five read nested CLAUDE.md content and are repointed in place here; the two prose-budget records move with rec-6371's S2 rekey."
@@ -413,6 +400,25 @@ gate_rounds:
       - {id: "12c-1:scope[45].purpose", severity: nit, origin: judgement, anchor: "scope[45].purpose", subject: "worktree_root fixture has no obligation row; its evidence is step 3's fixed-order pairs and the assignment grep", disposition: build-note}
       - {id: "12c:verification_plan[6].command", severity: nit, origin: judgement, anchor: "verification_plan[6].command", subject: "a skipped smoke job alone fails step 7, not only a skipped deploy and smoke pair", disposition: build-note}
       - {id: "5d:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "grep -v amendment_log matches no one-line row; the amendment-summary constraint is the control (handoff note 1)", disposition: build-note}
+  - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d3022d333d5ca31c579828ef4d77d3626ad25a428854c932cece4e85be384a9e"}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:600597982ed2ec13d36dd7688a1de0f91e2c4f047e5a141b1503274914a90222"}
+  - gate: plan-critique
+    round: 7
+    verdict: PROCEED
+    blocking: 0
+    nits: 10
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158647681306"
+    findings:
+      - {id: "12n:scope[43].purpose", severity: nit, origin: judgement, anchor: "scope[43].purpose", subject: "no row is compactable because the 2026-10-15 row carries migration_story; measure effective lines with the structural-size check and keep its pointer tokens", disposition: build-note}
+      - {id: "12n:scope[34].purpose", severity: nit, origin: mechanical, anchor: "scope[34].purpose", subject: "the byte relief is mandatory; measure bytes, not lines, and keep the compacted rows' pointer tokens", disposition: build-note}
+      - {id: "5d:scope[12].purpose", severity: nit, origin: mechanical, anchor: "scope[12].purpose", subject: "the manifest measures 486 of 500 SLOC on main, not 477; the at-most-3 bound still clears", disposition: build-note}
+      - {id: "5d:test_obligations[10].red_green_expectation", severity: nit, origin: judgement, anchor: "test_obligations[10].red_green_expectation", subject: "workflow obligation has no real red-before; extend test_claude_md_pointer to read the workflow file for the AGENTS.md name", disposition: build-note}
+      - {id: "12c-1:test_obligations[13].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[13].test_selector", subject: "allowlist rows name synthetic-router tests; the registered checks in --pre (step 6) carry the red", disposition: build-note}
+      - {id: "12c-1:test_obligations[2].red_green_expectation", severity: nit, origin: judgement, anchor: "test_obligations[2].red_green_expectation", subject: "the persona guidance node asserts the constant equals tests/AGENTS.md, so a missed repoint fails it", disposition: build-note}
+      - {id: "5d:verification_plan[2].expected", severity: nit, origin: mechanical, anchor: "verification_plan[2].expected", subject: "none-skipped is not observable from the step 3 command; read the pytest summary for skips", disposition: build-note}
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "probe transcript shape and CLI flags are untraced vendor behaviour; a changed layout reads UNPROVEN", disposition: build-note}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "grep -v amendment_log matches no one-line row; the amendment-summary constraint is the control", disposition: build-note}
+      - {id: "10:verification_plan[5].expected", severity: nit, origin: judgement, anchor: "verification_plan[5].expected", subject: "a budget breach is the operator-accepted risk; stop and report to the coordinator, never work around it", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
