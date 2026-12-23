@@ -31,7 +31,8 @@ scope:
     action: Modify
     purpose: >-
       action_merge_ops's loop calls bounded_merge.merge_table(con, table, catalog=catalog) in place of maint.merge_adjacent_files,
-      inside the same try, so a failure stays that table's own (Decision 191 cl.3). One import line, one line replaced.
+      inside the same try, so a failure stays that table's own (Decision 191 cl.3). One import line, one line replaced. Size relief: the
+      function's docstring paragraph that restates the contract is cut by five lines, so the file goes from 499 to 495 SLOC.
     new_imports: [src.lambdas.ducklake_maintenance.bounded_merge]
   - file: src/lambdas/ducklake_maintenance/manifest.yaml
     action: Modify
@@ -64,8 +65,9 @@ item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
     The change sets how the existing merge lays out the files it writes; which tables a pass takes, its schedule and its failure
-    handling are untouched. Files left when the budget ends stay readable and are taken by the next pass; if arrivals ever outran it,
-    the existing ducklake-telemetry-files-after-merge alarm (MergeOpsFilesAfterTotal) is the bound.
+    handling are untouched. Files left when the budget ends stay readable and are taken by the next pass: a 300 s pass clears some 4,000
+    files (14 a second, the last good live pass) against about 60 arriving per tick, so the pile drains. The existing
+    ducklake-telemetry-files-after-merge alarm (MergeOpsFilesAfterTotal) is the backstop.
 infrastructure_dependencies: []
 acceptance_criteria:
   - A busy day of transcripts is merged into files of about 128 MB, one per call, with every row kept.
@@ -101,6 +103,7 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: On the real engine and a Neon-shaped local Postgres the merge writes bounded files, keeps every row and may set the option.
+      Needs root, the postgres OS user and PostgreSQL 16, all in the cloud image; if one is missing, tell the planner.
     command: |
       d=$(mktemp -d) && chown postgres "$d" && pg=/usr/lib/postgresql/16/bin
       su postgres -c "$pg/initdb -D $d/data -U postgres -A trust >/dev/null && cd $d/data && openssl req -new -x509 -days 2 -nodes -subj /CN=localhost -keyout server.key -out server.crt 2>/dev/null && chmod 600 server.key && $pg/pg_ctl -w -D $d/data -o '-p 5544 -c ssl=on -c unix_socket_directories=$d' -l $d/log start" || exit 1
@@ -108,7 +111,9 @@ verification_plan:
       su postgres -c "$pg/pg_ctl -D $d/data stop -m fast" >/dev/null; rm -rf "$d"; echo "$out"
       test "$rc" = 0 && echo "$out" | grep -q "4 passed" && ! echo "$out" | grep -q SKIPPED
     expected: exit 0, four tests passing, none skipped; red before (the file is absent)
-    fix_if: a file passes the bound, a row is lost, a finished file is rewritten, or the login is refused the option
+    fix_if: >-
+      a file passes the bound, a row is lost, a finished file is rewritten, or the login is refused the option. A DuckDB binder error on a
+      named argument, or an unchanged file count, means the extension's interface moved, not a bug here
     hermetic: false
     graduation: waive
     graduation_waiver_reason: >-
@@ -128,8 +133,8 @@ verification_plan:
     action: One governed run deployed the maintenance function with the build, and its smoke gate passed.
     command: |
       git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-telemetry-merge-memory.yaml) && test -n "$build" || exit 1
-      ok=
-      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=20' --jq '.workflow_runs[].id'); do
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build"); ok=
+      for id in $(for page in 1 2 3 4 5 6; do gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?per_page=100&page=$page" --jq ".workflow_runs[] | select(.created_at >= \"$since\" and (.conclusion == \"success\" or .conclusion == \"failure\")) | .id"; done); do
         jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
         job=$(echo "$jobs" | sed -n 's/^deploy-maintenance //p'); test -n "$job" || continue
         echo "$jobs" | grep -q "^maintenance-smoke " || continue
@@ -141,7 +146,8 @@ verification_plan:
     expected: >-
       "run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure. The run's
       telemetry-smoke job may still be red here: it reads the pile this change clears, and step 6 covers it.
-    fix_if: the deploy or maintenance-smoke failed on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55)
+    fix_if: >-
+      the deploy or maintenance-smoke failed on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55)
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -216,7 +222,7 @@ test_obligations:
     test_selector: tests/lambdas/ducklake_maintenance/handler/test_merge_ops_bounded.py::test_only_transcripts_take_the_bounded_merge
     waiver_reason: Descriptive text and an amendment row; the behaviour it describes is asserted by the handler row above.
 constraints:
-  - No agent runs a merge or any maintenance action (Decision 284 cl.4); the scheduled passes apply and prove the change.
+  - No agent invokes the deployed function or runs maintenance on a real catalog (Decision 284 cl.4); the scheduled passes apply and prove the change. Step 2's local stage is a test.
   - The function's memory, timeout and schedule, the backlog gate and all Terraform stay as they are.
   - No other telemetry writer or maintenance change ships while steps 4 to 6 are pending without telling this plan's owner.
   - This repository is public; no transcript text in tests, logs, evidence or comments.
@@ -227,13 +233,13 @@ context:
   - "Worst case: two nearly full files joined (90 MB each) reach 1,042 MB with 328 MB of spill, under the 400 MB cap and the function's 512 MB /tmp. The spill directory is needed: without one the same merges fail at 900 and 1,100 MB. max_file_size keeps files over 100 MB out, so this case is rare."
   - "Other reads, cold, one 503 MB day, 25 ms per request, two runs, one merged file against this layout: sessions_window 1.7 to 1.8 s against 1.9 to 2.1; root sessions 1.7 against 2.0; tool_use_rollup 1.8 against 2.3 to 2.4; orphan counts 2.0 to 2.2 against 2.4. About five requests per extra file, only on days over about 270 MB of text (22 and 23 December so far). The row-group change dropped on 23 December took root sessions from 1.2 to 14 s; it is not repeated here."
   - "Rejected: 64 MB files (less memory, 37 to 43 requests against 30 to 34); 32,768-row groups in one file (603 MB, but every pass rewrites the whole day); 3,008 MB of function memory (costs money and only moves the limit); declaring the option in field_semantics.yaml (redeploys six more functions for a value one function reads)."
-  - "rec-6665 (smaller transcript blocks) is taken in: each file is its own set of row groups, so read and merge memory stop growing with the day. Its wait for rec-6603 is dropped and its acceptance moves to test_bounded_merge.py; rec-6603's reader fix (PLAN-transcript-reader-memory, unbuilt) is unaffected and still needed for files up to 128 MB (about 270 MB of text)."
+  - "rec-6665 (smaller transcript blocks) is taken in: each file is its own set of row groups, so read and merge memory stop growing with the day. Its wait for rec-6603 is dropped and its acceptance is now test_bounded_merge.py::test_a_bounded_table_is_merged_one_file_per_call_until_nothing_is_left (one bounded file per call; step 2 proves the sizes); rec-6603's reader fix (PLAN-transcript-reader-memory, unbuilt) is unaffected and still needed for files up to 128 MB (about 270 MB of text)."
   - "Rate: about 450 commits an hour arrive; the last good live pass did 521 files of nine tables in 36.8 s, about 14 a second, so a 300 s pass clears some 4,000 files against about 60 arriving per tick. The backlog at deploy (several thousand files) may take a few passes; each call commits its own file, so a pass cut short loses nothing. UNPROVEN at that size, read by step 5."
   - "Catalog egress (Decision 88): a normal pass makes two merge calls and one option write where it made one call; more only while clearing a backlog. Not measured; the Neon storage and egress watch is unchanged."
   - "UNPROVEN in production, read by step 5: the maintenance login may set the option (proven on the Neon-shaped local stage, step 2)."
   - "Existing handler tests use a MagicMock connection whose merge call always returns a row; the 40-file cap is what ends the loop there. Without it they run until memory is gone."
   - "Decision 79: only ducklake-maintenance bundles these files; no other function changes. Deploy: the governed DuckLake channel; the maintenance function goes first and does not wait for telemetry-smoke, which this defect turns red."
-  - "Near cap, measured on the prototype: handler.py 500 of 500 SLOC; ducklake_maintenance.yaml 50,400 of 50,463 bytes. If main has moved, trim another old amendment row, never raise. PR 3321 (rec-3908, held) edits the same contract and compacts the 2026-10-25 row; whichever lands second re-applies its head row."
+  - "Near cap, measured on the prototype: handler.py 495 of 500 SLOC (499 on main); ducklake_maintenance.yaml 50,400 of 50,463 bytes. If main has moved, trim another old amendment row, never raise; if handler.py has grown, trim that docstring further. PR 3321 (rec-3908, held) edits the same contract and compacts the 2026-10-25 row; whichever lands second re-applies its head row. plan_obligations 15:1xZ: no gating finding, both acceptances decidable, that plan the only unbuilt one on these files."
   - "Overlap: rec-6634's build (telemetry writer, not started) holds a 72 h window after its own deploy, so this goes first. PR 3347 (DuckDB upgrade) must re-run step 2 on the new engine."
   - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes; the option sets file size only."
   - "Decision-scout r1: FLAGS_FOUND, no contradiction; CITE 191, 284, 236, 79. Decisions triaged: 263 of 263. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 3/5. NOTE Decision 298 (the budget leaves files with a green pass): the bound is named in not_pipeline_reason."
@@ -241,6 +247,21 @@ context:
   - "Prototype and scripts: /mnt/project-files/telemetry-merge-oom-rec-6752/ (prototype.patch applies to main 22a7d8bb; validate --pre passed on it)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b3d8a87304fc4218a651ea9766ac2e7f2fbed576fd1cade80d8122fda3684b1f"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158716755554"
+    findings:
+      - {id: "12n:scope[src/lambdas/ducklake_maintenance/handler.py]", severity: blocking, origin: mechanical, anchor: "scope[src/lambdas/ducklake_maintenance/handler.py]", subject: "a docstring trim takes handler.py from 499 to 495 SLOC, measured on the prototype", disposition: fixed}
+      - {id: "5d:context[Dec 298 not_pipeline_reason]", severity: nit, origin: judgement, anchor: "item_outcomes.not_pipeline_reason", subject: "the drain arithmetic is in the reason and the alarm is called the backstop", disposition: fixed}
+      - {id: "5d:scope[src/lambdas/ducklake_maintenance/bounded_merge.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_maintenance/bounded_merge.py].purpose", subject: "step 2's fix_if says what a changed extension interface looks like", disposition: fixed}
+      - {id: "5d:verification_plan[step 4].command", severity: nit, origin: mechanical, anchor: "verification_plan[step 4].command", subject: "the grep printed the sha of run 51344692706; the run listing is widened, since about ten runs an hour skip the deploy and 20 cover two hours", disposition: fixed}
+      - {id: "5d:verification_plan[step 2].command", severity: nit, origin: judgement, anchor: "verification_plan[step 2].command", subject: "step 2 names what it needs and sends a missing piece to the planner; it ran as written in a cloud session", disposition: fixed}
+      - {id: "5d:context[rec-6665]", severity: nit, origin: judgement, anchor: "context[rec-6665 acceptance]", subject: "context names the asserting node", disposition: fixed}
+      - {id: "5b:plan_obligations.derived_findings", severity: nit, origin: mechanical, anchor: "context[plan_obligations advisories]", subject: "the advisory results are in the near-cap line", disposition: fixed}
+      - {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "limited to the deployed function and real catalogs", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
