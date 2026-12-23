@@ -25,6 +25,7 @@ from typing import Any
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(_ROOT))
 
+from scripts.ci import terraform_hcl_expressions as expressions  # noqa: E402
 from scripts.ci import terraform_hcl_lexer as lexer  # noqa: E402
 from scripts.ci import terraform_hcl_screen_policy as policies  # noqa: E402
 from scripts.ci.terraform_hcl_lexer import LexRefusal, Token  # noqa: E402
@@ -263,6 +264,7 @@ def screen_tree(files: dict[str, str], policy: Policy = _PERSONAL) -> list[Findi
     for name in sorted(files):
         if name.endswith(".tf") and name not in policy.main_only_files:
             out += _file_rules(name, files[name], policy)
+    out += expressions.tree_findings(files, policy)
     return sorted(set(out), key=lambda f: (f[1], f[2], f[0]))
 
 
