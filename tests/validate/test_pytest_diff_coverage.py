@@ -150,7 +150,7 @@ class TestDeferralMapStateClassification:
                 result.returncode = 0
                 result.stdout = ""
                 result.stderr = ""
-            elif "-v" in cmd and runnable_file in cmd and not seen_primary:
+            elif "--timeout-method=thread" in cmd and runnable_file in cmd and not seen_primary:
                 # primary invocation (the FIRST verbose run naming the file; the reactive survivor
                 # re-run is the second): fails with a lazily-imported heavy dep signature
                 seen_primary = True
@@ -549,13 +549,18 @@ class TestPrimaryInvocationCarriesCoverageFlags:
             run_pytest_diff([runnable_file], [])
 
         traced = [c for c in captured if "pytest" in c and "--collect-only" not in c and "--cov" in c]
-        # "-v" distinguishes the real reactive re-run from the isolated per-file probe (a separate
+        # The tier flags distinguish the real reactive re-run from the isolated per-file probe (a separate
         # "-q" single-file subprocess that also names runnable_file but is not the re-run itself).
         untraced_reruns = [
             c
             for c in captured
-            if "pytest" in c and "--collect-only" not in c and "--cov" not in c and "-v" in c and runnable_file in c
+            if "pytest" in c
+            and "--collect-only" not in c
+            and "--cov" not in c
+            and "--timeout-method=thread" in c
+            and runnable_file in c
         ]
         assert len(traced) == 1
         assert len(untraced_reruns) == 1
         assert not any(flag.startswith("--cov") for flag in untraced_reruns[0])
+        assert "-v" not in traced[0] and "-v" not in untraced_reruns[0]

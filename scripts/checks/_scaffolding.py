@@ -220,7 +220,6 @@ def _build_unit_test_cmd() -> list[str]:
         "-m",
         "pytest",
         "tests/",
-        "-v",
         "-m",
         "not integration",
         "-n",

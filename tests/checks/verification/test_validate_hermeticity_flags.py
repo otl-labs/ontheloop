@@ -1,8 +1,11 @@
 """Tests for validate_hermeticity_flags() and _build_unit_test_cmd() (VTS-10/13/rec-2052,
 audit validate-test-suite-4df4d48)."""
 
+import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
+from scripts.checks._common import ROOT
 from scripts.checks._scaffolding import _PYTEST_FLAGS, _PYTEST_RANDOMLY_SEED, _build_unit_test_cmd
 from scripts.checks.verification.validate_hermeticity_flags import (
     _UNIT_TEST_HERMETICITY_FLAGS,
@@ -53,6 +56,22 @@ class TestBuildUnitTestCmd:
         cmd = _build_unit_test_cmd()
         for flag in _UNIT_TEST_HERMETICITY_FLAGS:
             assert flag in cmd, f"flag {flag!r} missing from _build_unit_test_cmd()"
+
+    def test_a_failing_test_on_a_huge_value_prints_bounded_lines(self, tmp_path: Path) -> None:
+        """A 48 MB line in the failure report froze the Actions runner until the job was killed (rec-6574)."""
+        target = tmp_path / "test_huge.py"
+        target.write_text(
+            "from dataclasses import dataclass\n\n\n@dataclass\nclass Plan:\n    chunks: list\n    rows: int\n\n\n"
+            "def test_huge():\n    plan = Plan(['w' * 60_000] * 20, 800)\n    assert plan.rows == 800 and False\n",
+            encoding="utf-8",
+        )
+        dropped = ("--cov", "--junitxml")
+        cmd = [str(target) if c == "tests/" else c for c in _build_unit_test_cmd() if not c.startswith(dropped)]
+        cmd[cmd.index("auto")] = "0"
+        cmd += ["-c", str(ROOT / "pyproject.toml"), "-p", "no:cacheprovider"]
+        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        assert run.returncode == 1 and "where 800 = Plan(" in run.stdout, run.stdout[-2000:] + run.stderr[-2000:]
+        assert max(map(len, run.stdout.splitlines())) < 10_000
 
 
 class TestValidateHermeticityFlags:
