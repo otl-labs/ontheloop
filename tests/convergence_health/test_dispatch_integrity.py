@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import io
 import urllib.error
-from datetime import datetime, timezone
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 import pytest
@@ -13,6 +14,7 @@ from scripts.convergence_health import dispatch_integrity as di
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from src.schemas.rec import RecRecord
 from tests.fixtures.portal_gate import assert_portal_gate_clean
+from tests.personas.telemetry_send_fakes import listing_page
 
 API = "https://api.github.com/repos/x/y"
 BOT = "otl-workflow-dispatcher[bot]"
@@ -263,7 +265,51 @@ def test_listing_queries_window_and_quoted_bot() -> None:
     assert fake.urls[0] == (
         f"{API}/actions/runs?actor=otl-workflow-dispatcher%5Bbot%5D&created=>=2026-11-16T09:00:00Z&per_page=100&page=1"
     )
-    assert fake.urls[1] == f"{API}/actions/runs?created=>=2026-11-16T09:00:00Z&per_page=100&page=1"
+    assert [urllib.parse.unquote(u) for u in fake.urls[1:]] == [
+        f"{API}/actions/runs?created={created}&per_page=100&page=1"
+        for created in (
+            ">=2026-11-16T11:30:00Z",
+            "2026-11-16T11:00:00Z..2026-11-16T11:29:59Z",
+            "2026-11-16T10:30:00Z..2026-11-16T10:59:59Z",
+            "2026-11-16T10:00:00Z..2026-11-16T10:29:59Z",
+            "2026-11-16T09:30:00Z..2026-11-16T09:59:59Z",
+            "2026-11-16T09:00:00Z..2026-11-16T09:29:59Z",
+        )
+    ]
+
+
+class _CappedGitHub(Fake):
+    """Serves the unfiltered run listing as GitHub does: the created range, newest first, cut at 1,000 results."""
+
+    def __init__(self, runs: list[dict[str, Any]]) -> None:
+        super().__init__()
+        self.runs = runs
+
+    def __call__(self, url: str) -> Any:
+        if "/actions/runs?created=" in url:
+            return {"workflow_runs": listing_page(self.runs, url)}
+        return super().__call__(url)
+
+
+def _busy_window(total: int, span: timedelta) -> list[dict[str, Any]]:
+    """total clean runs spread evenly over the span before NOW, newest first; the last is the oldest."""
+    stamps = [(NOW - span * n / total).strftime("%Y-%m-%dT%H:%M:%SZ") for n in range(total)]
+    return [{**_run(n, "ci.yml", event="push"), "created_at": stamp} for n, stamp in enumerate(stamps)]
+
+
+def test_a_window_of_over_one_thousand_runs_is_read_in_slices_and_not_blind() -> None:
+    runs = _busy_window(1600, timedelta(hours=3))
+    check = ("off_register_run",)
+    assert di.assess(_CappedGitHub(runs), API, now=NOW, checks=check) == {"off_register_run": ("clear", [])}
+    runs[-1] |= _run(1599, "reconcile.yml", actor="person", trigger=BOT)
+    found = di.assess(_CappedGitHub(runs), API, now=NOW, checks=check)
+    assert found == {"off_register_run": ("breach", ["run:1599:reconcile.yml"])}
+
+
+def test_a_slice_past_the_github_cap_is_still_blind() -> None:
+    runs = _busy_window(1001, timedelta(minutes=29))
+    result = di.assess(_CappedGitHub(runs), API, now=NOW, checks=("off_register_run",))
+    assert result["off_register_run"][0] == "blind"
 
 
 def test_proxy_403_is_its_own_verdict_and_blind_in_status() -> None:
