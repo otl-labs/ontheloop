@@ -1,0 +1,341 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ops-caches-under-runtime-root
+intent: >-
+  Each clone's copy of the decisions and execution-plans read caches, and the sync reject logs, moves from the project
+  root's logs/ to the resolver's runtime root (ontheloop/.local/logs/), so these per-clone files sit in an adopter's one
+  On The Loop folder (Decision 295 cl.2). The cwd-relative DECISIONS_JSONL constant becomes a call-time
+  accessor with one home for each cache path (rec-5956).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ops-caches-under-runtime-root.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5956, Low, the carrier of rec-5949's Decision 295 cl.2 deferral, itself a
+  split child of rec-5577 under T4.40; closes no criterion)
+closes_criteria: []
+cites: [dec:84, dec:124, dec:215, dec:235, dec:295, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/path-roles.yaml
+    action: Modify
+    purpose: >-
+      New role row `logs: {root: runtime, path: logs/, required: false}`, sorted between known_red and module_costs, and one
+      amendment_log row (160 characters at most, Decision 282). It is the first runtime row; rec-5958 reuses it. File names stay in the owning module, not in rows.
+  - file: scripts/sync/ops.py
+    action: Modify
+    purpose: >-
+      _logs_dir() returns role("logs"). New _legacy_logs_dir() returns current().project_root / "logs", used only by
+      _LEGACY_HOME_TABLES (ops_priority_queue, whose reader scripts/preflight still reads the old place, rec-5958) and by
+      _delete_retired_recs_cache, which keeps its present target. New public cache_path(table) is the one place that joins a
+      table's file name onto its home; _pull_single_table_with_rows and upsert_cache_row use it, and _write_rows_to_local
+      takes the resolved path instead of a relative name. After a successful pull is written, _delete_superseded_copy(table)
+      unlinks that table's old logs/ copy (never for a legacy-home table; an OSError is logged, not raised). A failed pull
+      deletes nothing. The module docstring, the _TABLE_TO_LOCAL comment and upsert_cache_row's docstring (it names
+      DECISIONS_JSONL) follow.
+    new_imports: []
+  - file: scripts/ops_portal/_common.py
+    action: Modify
+    purpose: >-
+      DECISIONS_JSONL is deleted; decisions_jsonl() returns scripts.sync.ops.cache_path("ops_decisions") at call time.
+      RECS_JSONL and its comment stay as they are (rec-4236). The module docstring says where the cache paths come from.
+    new_imports: [scripts.sync.ops]
+  - file: scripts/ops_portal/execution_plans.py
+    action: Modify
+    purpose: >-
+      execution_plans_jsonl() returns cache_path("ops_execution_plans"); save_execution_plan resolves it before
+      _ducklake_write, so an unresolvable project fails before the warehouse commit. The cache comment names decisions_jsonl.
+    new_imports: [scripts.sync.ops]
+  - file: scripts/ops_portal/decisions.py
+    action: Modify
+    purpose: >-
+      Imports decisions_jsonl from _common; file_decision and update_decision resolve it into a local before _ducklake_write
+      and pass that to _refresh_cache_after_write. The module-bound name stays the patch target.
+    new_imports: []
+  - file: scripts/ops_portal/cache.py
+    action: Modify
+    purpose: Module docstring names decisions_jsonl() for DECISIONS_JSONL; no code change.
+  - file: scripts/ops_data_portal.py
+    action: Modify
+    purpose: The facade re-exports decisions_jsonl in place of DECISIONS_JSONL; the docstring's trap list follows.
+  - file: scripts/checks/ops_governance/validate_decisions_local_writes.py
+    action: Modify
+    purpose: >-
+      Adds patterns for a write through either accessor, decisions_jsonl() or cache_path("ops_decisions"). Flagged: .open with
+      any writing mode (positional or mode=), .write_text, .write_bytes, builtin open(accessor, mode), a call of
+      _append_to_local_jsonl, _write_rows_to_local or upsert_cache_row given the accessor, and each of these through a name
+      assigned from it (p = decisions_jsonl(); p.open("w")). Not flagged: a read (.read_text, .open with no or a read mode) and
+      handing the path to the portal's own _refresh_cache_after_write, which decisions.py does. Declared blind spots, each
+      pinned by a node: the accessor imported under another name, and cache_path(<variable>). The three existing patterns stay
+      first and unchanged, as does the whitelist (Decision 235, add only).
+  - file: scripts/checks/ci_guards/validate_ops_portal_patch_targets.py
+    action: Modify
+    purpose: >-
+      Adds decisions_jsonl to the file_decision and update_decision symbol sets; DECISIONS_JSONL stays in both (add only). The
+      check reads only patch("scripts.ops_data_portal.<symbol>") literals, as today; patch.object and monkeypatch.setattr on the
+      facade stay unseen, a blind spot this plan declares and pins with a node, not one it adds.
+  - file: docs/contracts/candidate-decision-ratification.yaml
+    action: Modify
+    purpose: >-
+      lane step (4) names the cache ontheloop/.local/logs/.decisions-index.jsonl; one amendment_log row (prose_improvement).
+  - file: tests/ops_portal/test_cache_paths_under_runtime_root.py
+    action: Create
+    purpose: >-
+      On fixture_project / use_project_at. test_decisions_cache_resolves_under_runtime_root (rec-5956's acceptance): from an
+      unrelated cwd, decisions_jsonl() and execution_plans_jsonl() sit under runtime_root / "logs" and equal
+      sync's cache_path for their table. test_priority_queue_and_retired_recs_keep_the_old_home: cache_path for the queue is
+      project_root / "logs/priority-queue/.priority-queue.jsonl", and _delete_retired_recs_cache removes a project_root copy.
+      test_sync_writes_the_new_home_then_deletes_the_old_copy and test_a_failed_pull_keeps_the_old_copy (reader patched).
+      test_an_undeletable_old_copy_is_logged_not_raised. test_the_path_resolves_before_the_warehouse_write (parametrised over
+      file_decision, update_decision and save_execution_plan): with the path accessor raising ProjectRootNotFound the call
+      raises and the patched _ducklake_write is never called.
+  - file: tests/ops_portal/test_portal_reads_through_resolver.py
+    action: Modify
+    purpose: >-
+      The resolver test expects dq-sync-rejects.jsonl under runtime_root / "logs/debug" and its before/after listing covers the
+      real checkout's ontheloop/.local/logs as well as logs/. test_cache_constants_stay_cwd_relative_until_rec_5956 is the
+      flip rec-5949 planned: its RECS_JSONL half stays asserted under a new name that cites rec-4236, and its DECISIONS_JSONL
+      half is replaced by rec-5956's acceptance node.
+  - file: tests/sync/ops/test_pull.py
+    action: Modify
+    purpose: >-
+      Expected paths move to the fixture's runtime logs folder; test_write_rows_to_local_creates_jsonl passes a path.
+      TestRecsCacheRetired is unchanged (it is graduated and pins the old home).
+  - file: tests/sync/ops/test_cli_and_rejects.py
+    action: Modify
+    purpose: The reject-log nodes expect the runtime logs folder; the blocking-file nodes block that folder.
+  - file: tests/sync/ops/test_coercion_edges.py
+    action: Modify
+    purpose: >-
+      test_rejects_invalid_ops_recommendations_row_and_skips_it runs inside use_project_at(tmp_path): today it appends to the
+      real checkout's reject log on every run.
+  - file: tests/test_decision.py
+    action: Modify
+    purpose: test_decisions_jsonl_constant asserts decisions_jsonl() ends in ontheloop/.local/logs/.decisions-index.jsonl under a fixture project.
+  - file: tests/test_ops_data_portal_decisions.py
+    action: Modify
+    purpose: >-
+      The DECISIONS_JSONL patches become decisions_jsonl patches with return_value, and the module docstring names the new
+      symbol; no assertion changes.
+  - file: tests/ops_data_portal/test_decisions.py
+    action: Modify
+    purpose: Same patch change.
+  - file: tests/ops_data_portal/test_rec_write.py
+    action: Modify
+    purpose: Same patch change, one site.
+  - file: tests/ops_data_portal/test_update_per_write_column.py
+    action: Modify
+    purpose: Same patch change, one site.
+  - file: tests/test_ops_portal_execution_plans.py
+    action: Modify
+    purpose: The two cache-path expectations move to the runtime logs folder.
+  - file: tests/test_ops_portal_facade.py
+    action: Modify
+    purpose: >-
+      _IMPORTED_NAME_TRAPS swaps DECISIONS_JSONL for decisions_jsonl (one for one), and the type trap asserts RECS_JSONL is a
+      Path and decisions_jsonl() returns one.
+  - file: tests/checks/ops_governance/test_validate_decisions_local_writes.py
+    action: Modify
+    purpose: >-
+      New parametrised nodes test_catches_a_write_through_the_path_accessor (every flagged form in the check's row, for both
+      accessors), test_a_read_through_the_path_accessor_passes (the unflagged forms) and
+      test_declared_blind_spots_stay_unflagged. Every existing node stays.
+  - file: tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py
+    action: Modify
+    purpose: >-
+      New nodes test_facade_patch_of_the_decisions_cache_path_is_flagged (old and new symbol, both callers) and
+      test_patch_object_on_the_facade_is_a_declared_blind_spot. Every existing node stays.
+bundled_recommendations: [rec-5956]
+followon_recs: []
+infrastructure_dependencies:
+  - "None. compute_affected_artifacts returns no Lambda artifact for this scope, config/persona_image.yaml copies none of it, and no Terraform changes."
+acceptance_criteria:
+  - The decisions and execution-plans caches and both reject logs resolve under the runtime root's logs/ from any working directory, and the portal and sync name one path per cache.
+  - A successful sync writes the new copy and removes the old one; a failed pull removes nothing.
+  - The priority-queue cache and the retired recs-cache deletion keep the project root's logs/.
+  - An unresolvable project stops a decision or execution-plan write before the warehouse commit.
+  - The write guard flags a write through either accessor, the patch-target guard flags a facade patch of decisions_jsonl on a moved caller, and both still flag everything they flag today.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      The acceptance node, the new nodes, both guards' classes and the kept recs-cache and facade-trap classes pass. The
+      re-pointed nodes in the other scoped test files run in step 4 and in PR CI.
+    command: >-
+      bin/venv-python -m pytest
+      tests/ops_portal/test_cache_paths_under_runtime_root.py::test_decisions_cache_resolves_under_runtime_root
+      tests/ops_portal/test_cache_paths_under_runtime_root.py::test_priority_queue_and_retired_recs_keep_the_old_home
+      tests/ops_portal/test_cache_paths_under_runtime_root.py::test_sync_writes_the_new_home_then_deletes_the_old_copy
+      tests/ops_portal/test_cache_paths_under_runtime_root.py::test_a_failed_pull_keeps_the_old_copy
+      tests/ops_portal/test_cache_paths_under_runtime_root.py::test_an_undeletable_old_copy_is_logged_not_raised
+      tests/ops_portal/test_cache_paths_under_runtime_root.py::test_the_path_resolves_before_the_warehouse_write
+      tests/ops_portal/test_portal_reads_through_resolver.py::test_portal_and_sync_resolve_under_fixture_project
+      tests/checks/ops_governance/test_validate_decisions_local_writes.py::TestValidateDecisionsLocalWrites
+      tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py::TestValidateOpsPortalPatchTargets
+      tests/sync/ops/test_pull.py::TestRecsCacheRetired
+      tests/test_ops_portal_facade.py::TestImportedNameTrapTypes
+      -q && echo CACHES-OK
+    expected: The selected nodes pass and the marker prints last.
+    hermetic: true
+    expected_literals: [CACHES-OK]
+    fix_if: A node fails; fix the code or the fixture project, never the assertion (Decision 235).
+    graduation: graduate
+    graduation_check_id: ops-caches-under-runtime-root
+  - step: 2
+    phase: pre-deploy
+    action: Stale-reference sweep; the deleted constant is named nowhere but the guards that ban writes to it and their tests.
+    command: >-
+      test -z "$(git grep -l DECISIONS_JSONL -- scripts tests ':!scripts/checks' ':!tests/checks')" && echo SWEEP-OK
+    expected: No file is listed and the marker prints.
+    hermetic: true
+    expected_literals: [SWEEP-OK]
+    fix_if: A reader or a patch still names the constant; re-point it.
+    graduation: waive
+    graduation_waiver_reason: importing or patching the deleted name already fails loudly in the test suite, so a standing text scan would guard nothing more
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      A real sync against the live reader moves this checkout's own caches and leaves the tree clean. It runs as the session's
+      own proxy-signed agent_platform user over the ops-verbs API route, calls read verbs only, writes nothing outside this
+      checkout, and stops at 10 minutes (the reader client allows 180 s for each call).
+    command: >-
+      timeout 600 bin/venv-python -m scripts.sync.ops sync && test -s ontheloop/.local/logs/.decisions-index.jsonl && test -e
+      ontheloop/.local/logs/.execution-plans-index.jsonl && test ! -e logs/.decisions-index.jsonl && test ! -e
+      logs/.execution-plans-index.jsonl && test -e logs/priority-queue/.priority-queue.jsonl && test -z "$(git status
+      --porcelain -- ontheloop logs)" && echo LIVE-SYNC-OK
+    expected: The sync reports no failed table and the marker prints last.
+    hermetic: false
+    fix_if: An old copy survives or the new one is missing; fix cache_path or the deletion. A reader outage is retried, never waived.
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 281 cl.1), then the full tier in the background from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse into the tier that runs it
+test_obligations:
+  - source: docs/contracts/path-roles.yaml
+    behavior: the logs role resolves under the runtime root
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_decisions_cache_resolves_under_runtime_root
+    red_green_expectation: red before (no such file or role), green after
+  - source: scripts/sync/ops.py
+    behavior: a successful pull writes the new home and deletes the superseded copy
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_sync_writes_the_new_home_then_deletes_the_old_copy
+    red_green_expectation: red before (sync writes logs/), green after
+  - source: scripts/ops_portal/_common.py
+    behavior: the decisions cache path is resolved at call time and equals sync's
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_decisions_cache_resolves_under_runtime_root
+    red_green_expectation: red before (a cwd-relative constant), green after
+  - source: scripts/ops_portal/execution_plans.py
+    behavior: the cache path resolves before the warehouse write
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_the_path_resolves_before_the_warehouse_write
+    red_green_expectation: red before (resolved after the write), green after
+  - source: scripts/ops_portal/decisions.py
+    behavior: the cache path resolves before the warehouse write in file_decision and update_decision
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_the_path_resolves_before_the_warehouse_write
+    red_green_expectation: red before (no accessor to resolve), green after
+  - source: scripts/ops_portal/cache.py
+    behavior: none; docstring only
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_decisions_cache_resolves_under_runtime_root
+    waiver_reason: only the module docstring changes, so no behaviour exists for a red-green test to hold
+  - source: scripts/ops_data_portal.py
+    behavior: the facade re-exports the accessor
+    verification_step: 1
+    test_selector: tests/test_ops_portal_facade.py::TestImportedNameTrapTypes
+    red_green_expectation: red before (the facade has no decisions_jsonl), green after
+  - source: scripts/checks/ops_governance/validate_decisions_local_writes.py
+    behavior: a write through either accessor outside the whitelist fails the check
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_decisions_local_writes.py::TestValidateDecisionsLocalWrites
+    red_green_expectation: red before (no pattern sees the accessor), green after
+  - source: scripts/checks/ci_guards/validate_ops_portal_patch_targets.py
+    behavior: a facade patch of decisions_jsonl on a moved caller is flagged
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py::TestValidateOpsPortalPatchTargets
+    red_green_expectation: red before (the symbol is not listed), green after
+  - source: docs/contracts/candidate-decision-ratification.yaml
+    behavior: none; one path in a prose lane step
+    verification_step: 1
+    test_selector: tests/ops_portal/test_cache_paths_under_runtime_root.py::test_decisions_cache_resolves_under_runtime_root
+    waiver_reason: no code reads the sentence, so nothing can go red on it; the selected node holds the path the sentence names
+constraints:
+  - No rescue agents or workaround loops (Decision 55).
+  - Guards and tests only gain cases; no existing pattern, symbol, whitelist or assertion is dropped except the planned flip named in scope (Decision 235).
+  - A read cache is never a write source (Decision 84); nothing copies an old cache file to the new home.
+  - RECS_JSONL, _local_recs_file and validate_rec_write_paths are untouched (rec-4236); coverage.xml stays at the project root.
+  - scripts/ci_rca and the pending-evidence join in ci_rca_schema.py are untouched (rec-6730). AGENTS.md is untouched (rec-6731, gated text).
+context:
+  - "Design settled by a blind consult, 2026-12-23: /mnt/project-files/resolver-migrations/rec-5956/advisor-brief/ADVICE.md (the operator delegated mechanical forks to a consult, 2026-12-23). Its answers are the scope and the lines from coverage.xml to the age prune."
+  - "Decision scout r2 NO_FLAGS; r1's two WARNs folded. CITE 84, 124, 215, 235, 295, 301. Decisions triaged: 262 of 262. Roadmap
+    items intersected: 14; CONFLICT: 0; RELATED: 14. Serves: NS.7 3/5."
+  - "Decision 124 names DECISIONS_JSONL among the facade's six imported-name traps: the count stays six, decisions_jsonl
+    replacing it one for one. Its body stays (Decision 177); a dated note on it is gated text (Decision 279), carried by rec-6731."
+  - "coverage.xml stays: it is the project's own coverage tool's output (no writer here), not On The Loop state."
+  - "Decision 295 cl.2 deferral, rec-6730: the pending evidence folder stays; scripts/ci_rca writes it; moving the portal's reader alone makes _load_and_verify_bundle return None and drops the SHA check. rec-6730 moves all three sites."
+  - "Decision 295 cl.2 deferral, rec-5958: the priority queue stays; _logs_dir also carried it, and scripts/preflight/_common.py PRIORITY_QUEUE_FILE reads the old place. rec-5958 moves writer and reader."
+  - "Reject logs start fresh at the new place; old ones are left as diagnostic history. Root .gitignore rows stay for old clones; ontheloop/.gitignore already ignores /.local."
+  - "Intended side effect: postflight's age prune globs logs/*.jsonl, so it no longer touches these caches."
+  - "Prototype on 5dffd2da (patch beside the consult answer): step 3's command prints LIVE-SYNC-OK against the live reader; validate_project_configuration, validate_file_location_roots, both write guards and validate_sloc_limits pass with the first runtime row; only old-path and old-constant tests fail."
+  - "Overlap: rec-5958's text also names the two constants and the guards; this plan owns them and its planner narrows rec-5958 after merge. rec-6328's unbuilt plan edits _SSO_PROFILE lines in _common.py and sync/ops.py, no shared line. rec-6381 and rec-6403 share no line. Whoever builds second updates from main."
+  - "The graduated record ops-portal-sync-onto-resolver runs test_portal_reads_through_resolver.py whole, so the renamed node keeps it valid."
+  - "Kept graduated records, none edited (every node they name stays): ops-portal-patch-target-wrapper-appends-on-stale-patch,
+    ops-portal-patch-targets-guard-corrected-patch-not-flagged, ops-portal-patch-targets-guard-facade-resident-not-flagged,
+    ops-portal-patch-targets-guard-rejects-stale-facade-patch, portal-json-object-and-per-write,
+    rec-2729-facade-getattr-dict-absence, recs-cache-producers-retired."
+  - "Near caps: ops_data_portal.py 495 and test_ops_data_portal_decisions.py 498 of 500 SLOC; both change line for line."
+  - "selection_budget: breadth_waived, declared: 24 paths, 155 selected, predicted CI test half 272-1055 s."
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:710b9f87ca3a6eab4cf7c3a5cc63de144bbcfbaa9172fe11d372a2a64df547a8
+- gate: decision-scout
+  round: 2
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:3c39085fb58970ecc6a8430bb3cad8fdd79135fb619099e43d70d2d6341c6812
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158664991238
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: '5c:scope[7]', severity: blocking, origin: judgement, anchor: 'scope[7].purpose', subject: 'Write guard decides builtin open, aliased and helper writes; blind spots declared and pinned for both guards; step 3 names its identity and limits', disposition: fixed}
+  - {id: '5d:verification_plan[2]', severity: nit, origin: judgement, anchor: 'verification_plan[step=2]', subject: 'Both residual docstring mentions join their scope rows', disposition: fixed}
+  - {id: '6:scope[6]', severity: nit, origin: judgement, anchor: 'scope[6].purpose', subject: 'Decision 124 dated note is gated text, carried by rec-6731', disposition: fixed}
+  - {id: '11:acceptance_criteria[4]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[4]', subject: 'Criterion states what each guard flags', disposition: fixed}
+  - {id: '12c:verification_plan[1]', severity: nit, origin: judgement, anchor: 'verification_plan[step=1]', subject: 'Action names what the selector runs and where the rest run', disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158680158401
+  blocking: 0
+  nits: 3
+  findings:
+  - {id: '12n:context[12]', severity: nit, origin: mechanical, anchor: 'context[12]', subject: 'Re-measure both near-cap files after merging main; at the cap, trim the touched docstring or patch lines in place, never raise the budget', disposition: build-note}
+  - {id: '6:verification_plan[step=4].action', severity: nit, origin: judgement, anchor: 'verification_plan[step=4].action', subject: 'Step 4 cites Decision 281 cl.1', disposition: applied-wording}
+  - {id: '5d:constraints[4]', severity: nit, origin: judgement, anchor: 'constraints[4]', subject: 'Confirm rec-6731 is open and covers both AGENTS.md mentions and the Decision 124 note; say so in the build report', disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add the role row, then sync/ops.py (cache_path, the legacy home, the superseded-copy deletion), then the portal accessors and the resolve-before-write order.
+  - Extend the two guards, then the contract line and docstrings.
+  - Write the new test file and the guard nodes; re-point the existing tests.
+  - Execute the Verification Plan; loop until pass; an unrecoverable failure stops for RCA (Decision 55).
+  - "Report: what was implemented, verification results. The squash carries Resolves: rec-5956."
+rollback: Revert the build commit; the next sync rewrites the caches under logs/ and the ignored runtime copies are inert.

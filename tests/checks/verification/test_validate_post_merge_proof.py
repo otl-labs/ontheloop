@@ -38,8 +38,6 @@ def _mod(name):
 
 
 def _check():
-    # Loaded by name so this mirror stays out of the static import closure's near layers: one more near-layer test
-    # tips test_driver_tests_survive_the_cap's fixed residue budget (tests/checks/registry/test_manifest_contracts.py).
     return _mod("verification.validate_post_merge_proof")
 
 
