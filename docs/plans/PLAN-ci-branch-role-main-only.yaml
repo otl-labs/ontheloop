@@ -21,9 +21,8 @@ scope:
   - file: terraform/personal/oidc_ci_roles.tf
     action: Modify
     purpose: >-
-      aws_iam_role.github_ci_branch - the trust's sub condition drops "repo:${repo}:ref:refs/heads/agent/*" and moves from
-      StringLike into the existing StringEquals block, still flattened over local.github_repos; the description says main
-      branch. Three comments that name the agent/* trust are reworded (the section header, DenyConvergenceRecordWrite and
+      aws_iam_role.github_ci_branch - the trust's sub condition drops "repo:${repo}:ref:refs/heads/agent/*" and keeps
+      "repo:${repo}:ref:refs/heads/main", still flattened over local.github_repos; the description says main branch. Three comments that name the agent/* trust are reworded (the section header, DenyConvergenceRecordWrite and
       DenyStatePlanAndReviewTranscriptIO) and the TelemetryReaderInvokeCI comment drops its rec-4480 sentence.
       aws_iam_role.github_ci_pr - the description argument only, which still says read-only (rec-6668). No policy statement,
       boundary or role name changes.
@@ -33,11 +32,11 @@ scope:
   - file: tests/checks/iam_tf/test_ci_branch_role_split.py
     action: Create
     purpose: >-
-      rec-4480's acceptance node test_agent_refs_cannot_assume_the_main_only_role - the branch role has one trust statement,
-      StringEquals only, one sub list over local.github_repos, and that list is the main ref. Also
+      rec-4480's acceptance node test_agent_refs_cannot_assume_the_main_only_role - the branch role has one trust statement
+      with one StringLike sub list over local.github_repos, and that list is the main ref. Also
       test_no_role_in_either_root_trusts_another_branch over every .tf file of both roots, and red cases (an added agent
-      ref, an agent ref alone, a repository-wide subject, a computed entry, StringLike, a missing sub condition, a renamed
-      role).
+      ref, an agent ref alone, a repository-wide subject, a computed entry, another condition operator, a missing
+      sub condition, a renamed role).
   - file: tests/checks/iam_tf/test_oidc_trust_slug_invariants.py
     action: Modify
     purpose: >-
@@ -148,12 +147,12 @@ verification_plan:
     after_merge_due_days: 7
   - step: 7
     phase: post-deploy
-    action: Read the role's live trust; it has one statement, StringEquals only, and every subject is a main ref (the output carries no account id).
+    action: Read the role's live trust; it has one statement, and every subject is a main ref without a wildcard (the output carries no account id).
     command: >-
       aws iam get-role --profile agent_platform --role-name agent-platform-github-ci-branch --query
       Role.AssumeRolePolicyDocument --output json | jq -e '(.Statement | length == 1) and (.Statement[0].Condition | keys ==
-      ["StringEquals"]) and ([.Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]] | flatten |
-      (length > 0) and all(endswith(":ref:refs/heads/main")))'
+      ["StringEquals", "StringLike"]) and ([.Statement[0].Condition.StringLike["token.actions.githubusercontent.com:sub"]] |
+      flatten | (length > 0) and all(endswith(":ref:refs/heads/main") and (test("[*?]") | not)))'
     expected: Prints true and exits 0 (it printed false on 2026-12-23, before the change).
     fix_if: false or an error - compare with the HCL and the applied run, report to the plan owner; never edit the live trust.
     hermetic: false
@@ -226,15 +225,19 @@ context:
   - "No agent/* branch open on 2026-12-23 edits a workflow; rec-6574's coming test workflow has no AWS sign-in (its thread confirmed)."
   - "Every workflow that names the role starts from schedule, push to main, workflow_run on main or dispatch, or is a job those call; ci.yml's pull_request leg picks github-ci-pr, and a pull_request subject never matched this trust."
   - "Fork, decided with notice: drop the entry rather than split the role, which rec-4480's title proposed; with no job on agent/* a second role would have no user. A future agent job on Actions gets its own role (Decision 143 cl.1)."
-  - "Fork, decided with notice: StringEquals instead of StringLike, as the newer CI roles do; a pattern added later would match nothing."
   - "rec-6668 (the pull request role's description still says read-only) rides here because a description edit alone needs a gated apply, and this plan already has one."
   - "rec-3696 (pin the trust to one workflow) stays open; it is a narrower condition on the main ref and conflicts with nothing here. rec-6601's planned role check reads this trust as main-only after the merge."
   - "Live read 2026-12-23 (session user, iam:GetRole): one trust statement, StringLike, the main and agent/* refs of both repository segments, equal to the HCL on main."
+  - "Decision-scout round 1 (49329276): NO_FLAGS; CITE 143, 172, 235, 238, 277, 283. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5."
   - "Prototype on main 105a92e8 plus rec-6663's change: the acceptance node goes red to green; tests/checks/iam_tf and tests/checks/contracts pass; fmt and the HCL screen pass."
   - "Graduated shards oidc-trust-slug-immutable-only and oidc-trust-target-owner-segment-staged are kept: their nodes in test_oidc_trust_slug_invariants.py do not change."
   - "Decision 238 cl.1's text names agent/* subjects as a class; it stays true and needs no edit."
   - "The approval wait queues every later terraform/personal merge, so agree the merge time with the operator. The convergence record must read green first (Decision 277 cl.2)."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    scout_input_fingerprint: "v1:3d3f02049a069ea48af4acaa713cf3debc6bcbf94290b6f34f6c8abcccda24d3"
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
