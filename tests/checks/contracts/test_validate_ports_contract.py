@@ -22,6 +22,8 @@ _COPIED = (
     "docs/contracts/ports.yaml",
     "docs/contracts/structural-assumptions.yaml",
     "docs/contracts/inference-provider.yaml",
+    "docs/contracts/import-boundary.yaml",
+    "docs/contracts/project-configuration.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     "docs/DECISIONS.md",
@@ -211,7 +213,7 @@ def test_rejects_run_persona_adapter_not_a_persona_backend(root: Path, capsys: p
     _mutate(
         root,
         lambda d: _port(d, "run_persona")["adapters"].append(
-            {"id": "gemini_cli", "tier": "experimental", "status": "pending", "owning_item": "T4.27"}
+            {"id": "gemini_cli", "cloud": None, "tier": "experimental", "status": "pending", "owning_item": "T4.27"}
         ),
     )
     _expect_failure(root, capsys, "'gemini_cli' is not a persona_backend value")
