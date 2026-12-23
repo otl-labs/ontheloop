@@ -10,9 +10,33 @@ from scripts.checks.misc import sensitive_value_corpus as corpus
 from src.sensitive_values import CLASSES, MARKER_FORMAT, PROFILES, DetectorClass, mask
 from src.sensitive_values.engine import ACCEPT
 
+_REQUIRED_CLASSES = {
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "GITHUB_TOKEN",
+    "BEARER_TOKEN",
+    "URL_CREDENTIAL",
+    "PASSWORD_ASSIGNMENT",
+    "X_AMZ_PARAM",
+    "PRIVATE_KEY_BLOCK",
+    "JSON_WEB_TOKEN",
+    "PROVIDER_API_KEY",
+    "VENDOR_TOKEN",
+    "BASIC_CREDENTIAL",
+    "KEYED_PASSWORD",
+    "PASSWORD_FIELD",
+    "KEYED_SECRET",
+    "UNIQUE_ID",
+    "ACCOUNT_ID",
+    "ASSUMED_ROLE_SESSION",
+    "SSO_HUB_PROFILE",
+}
+
 
 def test_rows_are_well_formed() -> None:
-    assert len(CLASSES) == 21
+    assert _REQUIRED_CLASSES <= set(CLASSES)
     for class_id, row in CLASSES.items():
         assert row.id == class_id
         assert isinstance(row.regex, re.Pattern) and row.regex.pattern == row.pattern

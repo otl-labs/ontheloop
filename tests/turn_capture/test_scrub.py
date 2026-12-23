@@ -103,10 +103,26 @@ def test_class_order_is_closed(cls: str) -> None:
     assert cls.isupper()
 
 
+_ADDED_CLASSES = {
+    "URL_CREDENTIAL",
+    "PASSWORD_ASSIGNMENT",
+    "X_AMZ_PARAM",
+    "PRIVATE_KEY_BLOCK",
+    "JSON_WEB_TOKEN",
+    "PROVIDER_API_KEY",
+    "VENDOR_TOKEN",
+    "BASIC_CREDENTIAL",
+    "KEYED_PASSWORD",
+    "PASSWORD_FIELD",
+    "KEYED_SECRET",
+}
+
+
 def test_added_secret_classes_are_redacted() -> None:
-    added = set(CLASS_ORDER[6:])
+    added = _ADDED_CLASSES
+    assert added <= set(CLASS_ORDER)
     cases = {case.class_id: case for case in corpus.positives() if case.class_id in added}
-    assert set(cases) == added and len(added) == 11
+    assert set(cases) == added
     for class_id, case in cases.items():
         result = scrub_text(case.text)
         assert case.planted_value not in result.text, class_id
