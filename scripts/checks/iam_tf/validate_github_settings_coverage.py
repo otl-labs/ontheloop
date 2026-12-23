@@ -3,12 +3,13 @@
 config/change_surface/github/settings_coverage.yaml lists who sets each GitHub setting the repository depends on:
 managed (a terraform/github address), by_hand (reason, UI path and proving check) or not_used. This check keeps it
 honest offline (stdlib plus yaml, no provider download): every declared resource and ignore_changes attribute is
-listed, every managed address exists in the HCL, the surveyed provider version equals the lock file's, and each row
-has exactly the keys its state allows.
+listed, every managed address exists in the HCL, and each row has exactly the keys its state allows.
 
   --lookup <text>   print each matching row; a managed row also prints how a change applies, derived by resource type
                     from scripts/ci/terraform_github_apply_gate.py's constants read by AST (never stored in the list)
-  --survey <file>   compare the list with a recorded `terraform providers schema -json` dump (provider data, no init)
+  --survey [file]   compare the list with the provider version terraform/github locks, whose schema it dumps from that
+                    root's installed provider, or with a recorded `terraform providers schema -json` dump; the
+                    terraform-validate job runs it without a file (scripts/checks/_terraform.py, rec-6570)
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import ast
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -237,6 +239,11 @@ def _by_hand_findings(label: str, row: dict[str, Any], config_ids: set[str] | No
     return findings
 
 
+def locked_version(lock_text: str) -> str | None:
+    match = _PROVIDER_RE.search(lock_text)
+    return match.group(1) if match else None
+
+
 def coverage_findings(
     doc: Any,
     tf_texts: dict[str, str],
@@ -247,13 +254,8 @@ def coverage_findings(
         return [f"{LIST_PATH}: not a mapping with a rows list"]
     findings = _row_findings(doc["rows"], config_ids)
     rows = [r for r in doc["rows"] if isinstance(r, dict)]
-    match = _PROVIDER_RE.search(lock_text) if lock_text is not None else None
-    if lock_text is not None and match is None:
+    if lock_text is not None and locked_version(lock_text) is None:
         findings.append(f"{LOCK_PATH}: no integrations/github version")
-    elif match is not None and doc.get("surveyed_provider_version") != match.group(1):
-        findings.append(
-            f"surveyed_provider_version {doc.get('surveyed_provider_version')!r} is not the lock file's {match.group(1)}"
-        )
     decl = declared(tf_texts, findings)
     managed = {r["address"]: r for r in rows if r.get("state") == "managed" and isinstance(r.get("address"), str)}
     for address in sorted(decl):
@@ -373,9 +375,38 @@ def lookup(root: Path, text: str) -> list[str]:
     return [f"- {f}" for f in findings] + (lines or [f"no row matches {text!r}"])
 
 
-def survey(root: Path, schema_path: Path) -> tuple[list[str], list[str]]:
-    """(missing, unknown) rows against a recorded provider schema dump."""
-    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+def _options(block: dict[str, Any], prefix: str = "") -> set[str]:
+    """Every settable option path of a schema block; a nested block adds its own path and its options'."""
+    found = {f"{prefix}{n}" for n, a in block.get("attributes", {}).items() if a.get("optional") or a.get("required")}
+    for name, nested in block.get("block_types", {}).items():
+        found |= {f"{prefix}{name}"} | _options(nested.get("block", {}), f"{prefix}{name}.")
+    return found
+
+
+def locked_schema(root: Path, version: str | None) -> str:
+    """The schema dump of the provider version terraform/github locks; exits with the command's output when terraform fails.
+
+    `terraform providers schema` refuses a root whose S3 backend is not initialised, so it runs in a throwaway root
+    pinned to the locked version and installed offline from the providers terraform/github's own init fetched.
+    """
+    provider = {"source": "integrations/github", "version": version}
+    plugins = f"-plugin-dir={root / TF_DIR / '.terraform' / 'providers'}"
+    with tempfile.TemporaryDirectory() as tmp:
+        config = {"terraform": {"required_providers": {"github": provider}}}
+        (Path(tmp) / "main.tf.json").write_text(json.dumps(config), encoding="utf-8")
+        for args in (["init", "-input=false", "-no-color", plugins], ["providers", "schema", "-json"]):
+            cmd = ["terraform", f"-chdir={tmp}", *args]
+            result = _common.run(cmd, capture_output=True, text=True, encoding="utf-8", cwd=root)
+            if result.returncode != 0:
+                raise SystemExit(
+                    f"terraform {args[0]} failed for integrations/github {version}:\n{result.stdout}{result.stderr}"
+                )
+    return result.stdout
+
+
+def survey(root: Path, dump: str) -> tuple[list[str], list[str]]:
+    """(missing, unknown) rows and options against a provider schema dump."""
+    schema = json.loads(dump)
     provider = next(iter(schema["provider_schemas"].values()))["resource_schemas"]
     repo_types = {
         name
@@ -383,21 +414,40 @@ def survey(root: Path, schema_path: Path) -> tuple[list[str], list[str]]:
         if name == "github_repository"
         or {"repository", "repository_id", "repositories"} & set(spec["block"].get("attributes", {}))
     }
-    block = provider["github_repository"]["block"]
-    repo_attrs = {n for n, a in block["attributes"].items() if a.get("optional") or a.get("required")}
-    repo_attrs |= set(block.get("block_types", {}))
     doc = yaml.safe_load((root / LIST_PATH).read_text(encoding="utf-8"))
     settings = {r["setting"] for r in doc["rows"] if r.get("scope") == "repository"}
     listed_types = {s for s in settings if _TYPE_RE.match(s)}
-    listed_attrs = {s.split(".", 1)[1] for s in settings if s.startswith("github_repository.")}
+    managed_types = {r["address"].split(".", 1)[0] for r in doc["rows"] if r.get("state") == "managed"}
     ruleset_keys = {s.split(".", 1)[1] for s in settings if s.startswith("github_repository_ruleset.")}
     missing = [f"type {t}" for t in sorted(repo_types - listed_types)]
-    missing += [f"github_repository.{a}" for a in sorted(repo_attrs - listed_attrs)]
     unknown = [f"type {t}" for t in sorted(listed_types - set(provider))]
-    unknown += [f"github_repository.{a}" for a in sorted(listed_attrs - repo_attrs)]
+    known = {t: set(options) for t, options in (doc.get("known_options") or {}).items()}
+    known.setdefault("github_repository", set()).update(
+        s.split(".", 1)[1] for s in settings if s.startswith("github_repository.")
+    )
+    for name in sorted((set(known) | managed_types) & set(provider)):
+        options = _options(provider[name]["block"])
+        missing += [f"{name}.{o}" for o in sorted(options - known.get(name, set()))]
+        unknown += [f"{name}.{o}" for o in sorted(known.get(name, set()) - options)]
     modelled = json.dumps(provider["github_repository_ruleset"]["block"])
     unknown += [f"github_repository_ruleset.{k}" for k in sorted(ruleset_keys) if f'"{k}"' in modelled]
     return missing, unknown
+
+
+def survey_findings(root: Path, dump: str) -> list[str]:
+    """What the provider version manages differently from the list, and what to do about it; empty when they agree."""
+    missing, unknown = survey(root, dump)
+    if not missing and not unknown:
+        return []
+    doc = yaml.safe_load((root / LIST_PATH).read_text(encoding="utf-8"))
+    waiting = ", ".join(r["id"] for r in doc["rows"] if r.get("reason_class") in ("provider_gap", "pending_move"))
+    return [
+        *(f"new in this provider version: {m}" for m in missing),
+        *(f"no longer as {LIST_PATH} records it: {u}" for u in unknown),
+        f"Record each in {LIST_PATH} on the branch that moves the lock.",
+        "A type or a github_repository option is a row; any other option goes under known_options.",
+        f"Then file a rec for each hand-set setting that can now move to Terraform; these wait on the provider: {waiting}.",
+    ]
 
 
 def main(argv: list[str], root: Path | None = None) -> int:
@@ -405,12 +455,16 @@ def main(argv: list[str], root: Path | None = None) -> int:
     if len(argv) == 2 and argv[0] == "--lookup":
         print("\n".join(lookup(base, argv[1])))
         return 0
-    if len(argv) == 2 and argv[0] == "--survey":
-        missing, unknown = survey(base, Path(argv[1]))
-        for line in missing + unknown:
-            print(line)
-        print(f"survey_missing={len(missing)} survey_unknown={len(unknown)}")
-        return 1 if missing or unknown else 0
+    if argv and argv[0] == "--survey" and len(argv) <= 2:
+        version = locked_version((base / LOCK_PATH).read_text(encoding="utf-8"))
+        dump = Path(argv[1]).read_text(encoding="utf-8") if argv[1:] else locked_schema(base, version)
+        lines = survey_findings(base, dump)
+        subject = argv[1] if argv[1:] else f"integrations/github {version}"
+        print("\n".join(f"- {line}" for line in lines) or f"{subject} matches {LIST_PATH}.")
+        return 1 if lines else 0
+    if argv:
+        print("usage: [--lookup <text> | --survey [file]]", file=sys.stderr)
+        return 2
     findings, _ = tree_findings(base)
     print("\n".join(f"- {f}" for f in findings) or "ok")
     return 1 if findings else 0

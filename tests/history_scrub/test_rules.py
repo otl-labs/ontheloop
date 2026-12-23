@@ -16,7 +16,9 @@ ACCOUNT = str(10**11 + 98765432)
 
 
 def _email_class(monkeypatch: pytest.MonkeyPatch) -> None:
-    row = DetectorClass("FREEMAIL_ADDRESS", "identity", r"[a-z0-9.]+@freemail\.example", "whole", flags=re.IGNORECASE)
+    row = DetectorClass(
+        "FREEMAIL_ADDRESS", "identity", r"[a-z0-9.]+@freemail\.example", "whole", flags=re.IGNORECASE, sensitivity="private"
+    )
     monkeypatch.setitem(rl.CLASSES, "FREEMAIL_ADDRESS", row)
 
 
@@ -127,7 +129,7 @@ def test_class_rules_need_a_defined_class_and_emit_refuses_a_multiline_rule(monk
     monkeypatch.delitem(rl.CLASSES, "NEON_ORG_ID", raising=False)
     with pytest.raises(rl.RulesError, match="NEON_ORG_ID is undefined"):
         rl.build(["neon_org_id"])
-    row = DetectorClass("NEON_ORG_ID", "identity", r"org-[a-z]+-[0-9]+", "whole")
+    row = DetectorClass("NEON_ORG_ID", "identity", r"org-[a-z]+-[0-9]+", "whole", sensitivity="private")
     monkeypatch.setitem(rl.CLASSES, "NEON_ORG_ID", row)
     assert rl.class_rule("neon_org_id").pattern == b"org-[a-z]+-[0-9]+"
     with pytest.raises(rl.RulesError, match="one-line regex"):

@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.contracts import load_contract
+from scripts.contracts import load_contract, resolve_refs
 from src.telemetry.identity import decode_time_prefix, derive_entity_key
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -341,14 +341,15 @@ def test_tool_call_output_fields_declared() -> None:
 
 def test_model_call_reasoning_fields_declared() -> None:
     doc = load_contract(_CONTRACTS_DIR / "telemetry_observations.yaml")
-    visibility = doc.fields["reasoning_visibility"].dq_intent
+    fields = resolve_refs(doc, _CONTRACTS_DIR)
+    visibility = fields["reasoning_visibility"].dq_intent
     assert visibility["accepted_values"]["values"] == ["full", "summarized", "omitted", "redacted", "none"]
     assert visibility["required_when"] == {"event_kind": ["point"], "observation_type": ["model_call"]}
-    tokens = doc.fields["reasoning_tokens"]
+    tokens = fields["reasoning_tokens"]
     assert tokens.dq_intent["at_most"] == "tokens_output"
     assert tokens.dq_intent["null_or_zero_when"] == {"reasoning_visibility": ["none"]}
     assert "subset of tokens_output" in _norm(tokens.description) and "never a local estimate" in _norm(tokens.semantics)
-    assert "first that applies" in _norm(doc.fields["reasoning_visibility"].semantics)
+    assert "first that applies" in _norm(fields["reasoning_visibility"].semantics)
     assert any(entry.date == "2026-10-04" and "reasoning_visibility" in entry.summary for entry in doc.amendment_log)
 
 
@@ -453,7 +454,8 @@ def _v3_logged(entries) -> bool:
 
 
 def test_claude_code_capture_billing_shape_source_declared() -> None:
-    field = load_contract(_CONTRACTS_DIR / "telemetry_observations.yaml").fields["billing_shape"]
+    doc = load_contract(_CONTRACTS_DIR / "telemetry_observations.yaml")
+    field = resolve_refs(doc, _CONTRACTS_DIR)["billing_shape"]
     text = _norm(field.populated_by)
     sentence = (
         "claude code session captures (producer claude_code) are fixed_non_rollover_allowance; metered api-key claude code "

@@ -32,6 +32,7 @@ from src.common.event_usage_fields import (
     PERSONA_RUN_FIELDS,
     STARTUP_BASELINE_FIELDS,
     TOOL_USE_FIELDS,
+    TRANSCRIPT_KEY_FIELDS,
     TREE_ROLLUP_FIELDS,
 )
 from src.common.ops_verbs_transport import TRANSPORT_ENV, api_transport  # noqa: F401 -- TRANSPORT_ENV is re-exported
@@ -315,6 +316,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "session_startup_baseline": (*STARTUP_BASELINE_FIELDS, *_STAMP_FIELDS),
     "friction_signature_counts": (*FRICTION_SIGNATURE_FIELDS, *_STAMP_FIELDS),
     "persona_runs_window": (*PERSONA_RUN_FIELDS, *_STAMP_FIELDS),
+    "session_transcript_keys": TRANSCRIPT_KEY_FIELDS,
     "telemetry_health_count": ("table_name", "record_count", "meta_schema"),
     "session_tree_rows": ("table_name", "row_json", "total_rows", "roots_in_tree"),
     "telemetry_orphan_counts": (
