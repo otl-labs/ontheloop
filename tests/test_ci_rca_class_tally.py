@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from scripts.ci_rca import class_tally
+from scripts.ci_rca.fingerprint import error_signature_from_junit
 from scripts.ops_portal.ci_rca_runtime import _run_ci_rca_cross_check
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, class_key
 from tests.fixtures.portal_project import use_portal_root
@@ -225,6 +226,8 @@ def test_reconcile_exits(capsys: pytest.CaptureFixture[str]) -> None:
     [
         ({"failed_check": "tests/a/test_b.py::TestC::test_d"}, "tests/a/test_b.py"),
         ({"failed_check": "tests/a/test_b.py"}, "tests/a/test_b.py"),
+        ({"failed_check": "tests/a/test_b/TestC.py::test_d"}, "tests/a/test_b.py"),
+        ({"failed_check": "tests/a/test_b/OuterCase/TestC.py::test_d"}, "tests/a/test_b.py"),
         ({"failed_check": "validate_sloc_limits"}, "validate_sloc_limits"),
         ({"failed_check": "terraform::plan"}, "terraform::plan"),
         ({"failed_check": "unknown", "workflow_name": "Deploy", "workflow_to_tier_resolution": "unknown"}, "Deploy"),
@@ -236,6 +239,15 @@ def test_reconcile_exits(capsys: pytest.CaptureFixture[str]) -> None:
 )
 def test_class_key_is_the_failing_check_alone(bundle: dict, expected: str | None) -> None:
     assert class_key(bundle) == expected
+
+
+def test_two_classes_of_one_file_share_a_key_from_a_junit_report(tmp_path: Path) -> None:
+    case = '<testcase classname="tests.a.test_b.{}" name="test_d"><failure type="E" message="{}"/></testcase>'
+    report = tmp_path / "junit.xml"
+    report.write_text(f"<testsuite>{case.format('TestC', 'one')}{case.format('TestE', 'two')}</testsuite>", encoding="utf-8")
+    checks = [nodeids[0] for _, nodeids in error_signature_from_junit(report)]
+    assert len(checks) == 2
+    assert {class_key({"failed_check": c}) for c in checks} == {"tests/a/test_b.py"}
 
 
 def test_class_tag_matches_the_tags_contract() -> None:
