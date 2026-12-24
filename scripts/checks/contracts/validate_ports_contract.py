@@ -9,7 +9,9 @@ repository-structure assumptions otl init must not make. Rules enforced here:
 <item>:<criterion>; rec-NNNN by format; dec-NNN against the Decision corpus); (c) implemented adapter
 locations and present suite paths exist; (d) finding and assumption locations (the latter in the sibling) are paths or dec ids;
 (e) semantics keys name a real field; (f) the ambient trigger file names this contract; (g) oracle
-consistency; (h) run_persona adapters and inference-provider.yaml persona_backend values agree both ways.
+consistency; (h) run_persona adapters and inference-provider.yaml persona_backend values agree both ways;
+(i) every adapter states its cloud, null or one of project-configuration.yaml clouds, and an adapter that
+import-boundary.yaml family_adapters lists under a cloud's name carries that cloud.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ class Adapter(_Strict):
     id: str
     tier: Literal["supported", "community", "experimental"]
     status: Literal["implemented", "pending"]
+    cloud: str | None
     location: str | None = None
     owning_item: str | None = None
 
@@ -221,6 +224,31 @@ def _check_ports(body: PortsBody, root: Path) -> list[str]:
     return findings
 
 
+def _check_clouds(body: PortsBody, root: Path) -> list[str]:
+    def read(name: str) -> dict[str, Any]:
+        return yaml.safe_load((root / contract_rel(name)).read_text(encoding="utf-8"))
+
+    clouds = read("project-configuration.yaml").get("clouds")
+    if not isinstance(clouds, list):
+        return ["project-configuration.yaml: clouds is not a list"]
+    families = read("import-boundary.yaml").get("family_adapters")
+    if not isinstance(families, dict):
+        return ["import-boundary.yaml: family_adapters is not a mapping"]
+    declared = {f"{p.id}.{a.id}": a.cloud for p in body.ports for a in p.adapters}
+    findings = [
+        f"adapter {ref}: cloud {cloud!r} is not one of project-configuration.yaml clouds {clouds}"
+        for ref, cloud in declared.items()
+        if cloud is not None and cloud not in clouds
+    ]
+    findings += [
+        f"adapter {ref}: cloud {declared[ref]!r}, but import-boundary.yaml family_adapters lists it under {cloud!r}"
+        for cloud in clouds
+        for ref in families.get(cloud, [])
+        if ref in declared and declared[ref] != cloud
+    ]
+    return findings
+
+
 def _check_semantics(body: PortsBody) -> list[str]:
     fields = set(PortsBody.model_fields)
     for model in (Port, Adapter, Suite, Oracle, CouplingFinding):
@@ -260,6 +288,7 @@ def _rule_findings(body: PortsBody, root: Path) -> list[str]:
     return [
         *_check_ports(body, root),
         *_check_refs(body, root),
+        *_check_clouds(body, root),
         *_check_semantics(body),
         *_check_trigger(body, root),
         *_check_personas(body, root),
