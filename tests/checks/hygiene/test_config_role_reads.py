@@ -6,13 +6,13 @@ import importlib
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
 
 from scripts.checks.contracts import release_table
 from scripts.paths import release_root, role, role_rel, role_table
+from scripts.settings.current_homes import load_current_homes
 
 leg = importlib.import_module("scripts.checks.hygiene._config_role_reads")
 host = importlib.import_module("scripts.checks.hygiene.validate_file_location_roots")
@@ -193,6 +193,7 @@ REPLACED = {
     "composite_action_body_baseline": "config/composite_action_body_baseline.yaml",
     "config_personal": "config/config.personal.yaml",
     "cost_reconciliation": "config/agent/cost_reconciliation.yaml",
+    "current_homes": "ontheloop/settings/current_homes.yaml",
     "coverage_baseline": "config/coverage_baseline.yaml",
     "data_quality": "config/agent/data_quality/",
     "data_quality_ops": "config/agent/data_quality/ops.yaml",
@@ -229,26 +230,13 @@ def test_roles_resolve_to_replaced_literals() -> None:
     assert role_table()["ci_rca_taxonomy"].root == "release"
 
 
-def _homes(node: Any) -> list[str]:
-    out: list[str] = []
-    if isinstance(node, dict):
-        here = node.get("this_repository")
-        if isinstance(here, dict) and isinstance(here.get("current_home"), str):
-            out.append(here["current_home"])
-        for value in node.values():
-            out += _homes(value)
-    elif isinstance(node, list):
-        for value in node:
-            out += _homes(value)
-    return out
-
-
 def test_current_homes_name_roles() -> None:
     body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
     settings = body["files"]["project_file"]
     instance = settings.rsplit("/", 1)[0] + "/"
     clone = body["files"]["local_root"].rstrip("/") + "/config.yaml"
-    homes = sorted({h for h in _homes(body) if h not in (settings, clone) and h.startswith(("config/", instance))})
+    held = {str(e["current_home"]) for e in load_current_homes().values() if e and e["current_home"]}
+    homes = sorted(h for h in held - {settings, clone} if h.startswith(("config/", instance)))
     rels = {role_rel(r.name).rstrip("/") for r in role_table().values() if r.root in ("project", "instance")}
     assert homes and [h for h in homes if h.rstrip("/") not in rels] == []
 

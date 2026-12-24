@@ -3,8 +3,7 @@ docs/contracts/project-configuration.yaml, and (rec-5908) the role-table rules f
 through scripts/checks/contracts/_path_roles.py.
 
 The contract is the sole registry of user-set configuration: one row per setting with its kind,
-home per substrate, readers, setter, override and exported variables, local and cloud defaults,
-and this repository's current home and migration status. Rules enforced here:
+home per substrate, readers, setter, override and exported variables, and local and cloud defaults. Rules enforced here:
 
 (a) row ids are unique; (b) kind is a key of kinds; (c) every home named in a row is a key of
 homes and allowed for the row's kind on that substrate by kind_homes, and a secret or private row
@@ -15,13 +14,14 @@ in docs/contracts/ports.yaml, or {cloud} in clouds, and an id segment <port> is 
 applies_when: always row; (e) secret/private rows carry a non-null variable and null defaults;
 project/machine rows carry a null variable or one matching ^OTL_[A-Z0-9_]+$; exports match
 ^[A-Z][A-Z0-9_]*$; (f) every reader is an existing repository path or an owning item that
-resolves; (g) this_repository shape, status and current_home/home consistency; (h) enforcement is
+resolves; (g) this repository's current homes (role
+current_homes, joined by setting id in _current_homes.py): equal id sets, shape, status and home; (h) enforcement is
 "advisory" or a registered check name; (i) every semantics key names a row field or a top-level
 key; (j) ambient_trigger exists and names this contract; (k) a row id fits its applies_when; (l) the
 gates.<persona>.verdict_source row ids name exactly the kind-verdict personas of
 docs/contracts/executor-personas.yaml, one row each, each kind project with a null variable and equal local and
 cloud defaults in {in_session, actions}; and a project_file home carrying a gates key while a gates row's
-this_repository.current_home is null is a finding (no reader reads it yet), as is one that does not parse;
+current_home is null is a finding (no reader reads it yet), as is one that does not parse;
 (m) exactly one gates.verdict_app.app_id row and exactly one gates.agent_user.id row, each kind project with a null
 variable, defaults.local equal to defaults.cloud, each null or a positive integer (never a bool); (n) the files key,
 as tests/checks/contracts/
@@ -42,6 +42,7 @@ finding here (the path resolver's marker guards it) and files.local_root is neve
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -49,6 +50,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import registry
+from scripts.checks.contracts._current_homes import CurrentHome, check_homes, read_homes
 from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
 from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarError, load_id_grammar, parse_decision_id
@@ -67,21 +69,6 @@ _CLOUD_ID = re.compile(r"^clouds\.([a-z0-9_]+)\.")
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class ThisRepository(_Strict):
-    current_home: str | None
-    note: str | None = None
-    status: Literal["open", "resolved", "accepted"]
-    owning_item: str
-
-    @model_validator(mode="after")
-    def _shape(self) -> "ThisRepository":
-        if self.current_home is None and not (self.note and self.note.strip()):
-            raise ValueError("current_home null needs a non-empty note")
-        if self.status == "accepted" and not re.match(r"^dec-\d+$", self.owning_item):
-            raise ValueError("accepted status needs a dec-NNN owning_item")
-        return self
 
 
 class Files(_Strict):
@@ -138,7 +125,6 @@ class Setting(_Strict):
     readers: list[str]
     set_by: Literal["init", "user"]
     defaults: Defaults
-    this_repository: ThisRepository | None
     enforcement: str
 
     @model_validator(mode="after")
@@ -262,29 +248,11 @@ def _check_readers(body: ProjectConfigurationBody, root: Path, items: dict[str, 
     return findings
 
 
-def _check_this_repository(
-    body: ProjectConfigurationBody, root: Path, items: dict[str, set[str]], decs: set[int]
-) -> list[str]:
-    findings: list[str] = []
+def _local_home_paths(body: ProjectConfigurationBody) -> dict[str, str | None]:
     files = body.files
-    local_home_path = {"project_file": files.project_file, "clone_file": files.local_root + "config.yaml"}
-    for row in body.settings:
-        tr = row.this_repository
-        if tr is None:
-            continue
-        if not _resolves(tr.owning_item, items, decs):
-            findings.append(f"setting {row.id}: this_repository.owning_item {tr.owning_item!r} does not resolve")
-        if tr.status == "resolved":
-            local_homes = _homes_for(body, row, "local")
-            expected = local_home_path.get(local_homes[0]) if local_homes else None
-            if row.kind in ("secret", "private"):
-                if tr.current_home is not None:
-                    findings.append(f"setting {row.id}: resolved secret/private row needs a null current_home")
-            elif expected is not None and tr.current_home != expected:
-                findings.append(f"setting {row.id}: resolved row's current_home does not match its local home {expected!r}")
-            if expected == files.project_file and not (root / expected).exists():
-                findings.append(f"setting {row.id}: resolved row names {expected!r}, which does not exist")
-    return findings
+    by_home = {"project_file": files.project_file, "clone_file": files.local_root + "config.yaml"}
+    homes = {row.id: _homes_for(body, row, "local") for row in body.settings}
+    return {row_id: by_home.get(names[0]) if names else None for row_id, names in homes.items()}
 
 
 def _path_finding(field: str, path: str, *, folder: bool) -> str | None:
@@ -355,7 +323,7 @@ def _verdict_personas(root: Path) -> set[str]:
     return {p["persona"] for p in data["personas"] if p.get("kind") == "verdict"}
 
 
-def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
+def _check_gate_rows(body: ProjectConfigurationBody, root: Path, homes: Mapping[str, CurrentHome | None]) -> list[str]:
     rows: dict[str, list[Setting]] = {}
     for row in body.settings:
         match = _GATE_ID.match(row.id)
@@ -376,7 +344,8 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
                 out.append(f"setting {row.id}: defaults must each be in_session or actions")
             elif local != cloud:
                 out.append(f"setting {row.id}: defaults.local and defaults.cloud must be equal")
-    unread = [r for g in rows.values() for r in g if r.this_repository and r.this_repository.current_home is None]
+    ids = [r.id for group in rows.values() for r in group]
+    unread = any(i not in homes or (entry := homes[i]) is not None and entry.current_home is None for i in ids)
     rel = body.files.project_file
     if (root / rel).is_file():
         try:
@@ -507,16 +476,18 @@ def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str
 
 def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) -> list[str]:
     items, decs = _roadmap_criteria(root), _dec_numbers(root)
+    homes, home_findings = read_homes(root, {row.id for row in body.settings})
     return [
         *_check_homes(body),
         *_check_applies_when(body, _ports_map(root)),
         *_check_variables(body),
         *_check_readers(body, root, items, decs),
-        *_check_this_repository(body, root, items, decs),
+        *home_findings,
+        *check_homes(body.settings, homes, _local_home_paths(body), items, decs),
         *_check_enforcement(body),
         *_check_semantics(body),
         *_check_trigger(body, root),
-        *_check_gate_rows(body, root),
+        *_check_gate_rows(body, root, homes),
         *_check_id_rows(body),
         *_check_files(body, root),
         *_check_types(body),
