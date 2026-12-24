@@ -18,6 +18,7 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 from pydantic import ValidationError  # noqa: E402
 
+from scripts.ops_portal.closure_basis import attested_record_for  # noqa: E402
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
 from tests.fixtures.ops_rec_rows import reader_rec_row, writer_stand_in  # noqa: E402
 
@@ -158,7 +159,11 @@ class TestUpdateRec:
         ):
             from scripts.ops_data_portal import update_rec
 
-            result = update_rec("rec-042", {"status": "closed", "execution_result": "success"})
+            result = update_rec(
+                "rec-042",
+                {"status": "closed", "execution_result": "success"},
+                acceptance_verdict=attested_record_for("rec-042", "chat-ok-1", "superseded"),
+            )
 
         assert result is True
         call_table, call_rec = mock_dl_write.call_args[0]

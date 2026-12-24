@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from scripts.ops_data_portal import update_rec
+from scripts.ops_portal.closure_basis import attested_record_for
 from scripts.sync import ops as sync_ops
 
 _VALID_FIELDS = {
@@ -84,7 +85,9 @@ class TestUpdateRecIncrementalCache:
             patch("scripts.ops_data_portal.RECS_JSONL", cache),
             patch("scripts.sync.ops._pull_single_table"),
         ):
-            update_rec("rec-042", {"status": "closed"})
+            update_rec(
+                "rec-042", {"status": "closed"}, acceptance_verdict=attested_record_for("rec-042", "chat-ok-1", "superseded")
+            )
 
         assert mock_write.call_args.kwargs["action"] == "update_ops"  # synchronous writer commit
 
