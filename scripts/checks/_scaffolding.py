@@ -307,7 +307,7 @@ def _ensure_fresh_dq_body(failed: list[str], dq_file: Path) -> None:
 
         from scripts.aws_profile import resolve_aws_profile
 
-        profile = resolve_aws_profile(default="agent_platform")
+        profile = resolve_aws_profile()
         boto3.Session(profile_name=profile).client("sts", region_name="eu-west-2").get_caller_identity()
     except Exception as exc:  # noqa: BLE001 -- discrimination is the point; see constraint 5a.
         if _is_credentials_unavailable(exc):

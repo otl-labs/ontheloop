@@ -12,7 +12,7 @@ from typing import Any, Callable
 def _default_fetch(ids: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
     from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader  # noqa: PLC0415
 
-    return fetch_recs_by_ids(make_reader(profile="agent_platform"), ids)
+    return fetch_recs_by_ids(make_reader(), ids)
 
 
 def main(

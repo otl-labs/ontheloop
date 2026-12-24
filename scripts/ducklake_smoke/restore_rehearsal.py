@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from scripts.aws_profile import admin_profile_names, resolve_aws_profile
 from scripts.ducklake_smoke import restore_rehearsal_aws as aws
 from scripts.ducklake_smoke import restore_rehearsal_evidence as ev
 from src.common import neon_api
@@ -382,7 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("run", "version-recovery"):
         p = sub.add_parser(name)
         p.add_argument("--profile", default=None, help="admin AWS profile (run only)")
-        p.add_argument("--dev-profile", default="agent_platform")
+        p.add_argument("--dev-profile", default=None)
         p.add_argument("--region", default=aws.REGION)
         p.add_argument("--run-id", default=None)
         p.add_argument("--evidence-out", default=None)
@@ -396,6 +397,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command != "verify-evidence":
+        args.dev_profile = resolve_aws_profile(args.dev_profile)
+        if args.dev_profile in admin_profile_names():
+            say("--dev-profile (or AWS_PROFILE) names an admin profile; nothing was created")
+            return 1
     handler = {"run": run, "version-recovery": version_recovery, "verify-evidence": verify_evidence}[args.command]
     return handler(args)
 

@@ -17,7 +17,6 @@ from pathlib import Path
 from scripts.paths import current
 
 PYTHON = sys.executable
-_SSO_PROFILE = "agent_platform"
 MAX_COMMIT_RETRIES = 3
 CI_POLL_INTERVAL_SECONDS = 30
 CI_POLL_TIMEOUT_SECONDS = 600  # 10 minutes (CI takes ~4min; allow for startup + buffer)

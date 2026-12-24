@@ -209,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from scripts.telemetry_capture.read_route import make_routed_reader
 
-        reader = make_routed_reader("agent_platform")
+        reader = make_routed_reader()
         return reconcile(args.repo, token, t0, t1, reader)
     except Exception as exc:  # noqa: BLE001 -- a fixed class token, never a traceback or message
         print(f"PERSONA_TELEMETRY_RECONCILE error={type(exc).__name__}")

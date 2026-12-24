@@ -49,7 +49,6 @@ import yaml
 from scripts.ops_portal import decisions as _decisions
 from scripts.ops_portal._common import (  # noqa: F401
     _AWS_REGION,
-    _SSO_PROFILE,
     RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
     decisions_jsonl,  # imported-name trap; read by decisions.py, re-exported here
 )

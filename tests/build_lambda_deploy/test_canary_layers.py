@@ -8,7 +8,9 @@ from unittest.mock import patch
 import pytest
 
 import scripts.build_lambda as bl
+import scripts.build_lambda_config as bl_config
 import scripts.build_lambda_deploy as bd
+import scripts.build_lambda_packaging as packaging
 
 pytestmark = pytest.mark.unit
 
@@ -39,6 +41,28 @@ def _args(**kw):
     for k, v in kw.items():
         setattr(ns, k, v)
     return ns
+
+
+@pytest.mark.parametrize(("resolved", "flags"), [("resolved", ["--profile", "resolved"]), (None, [])])
+def test_an_omitted_profile_resolves_through_the_resolver(monkeypatch, tmp_path, resolved, flags):
+    monkeypatch.setattr(bl_config, "resolve_aws_profile", lambda: resolved)
+    argvs: list[list[str]] = []
+    monkeypatch.setattr(
+        bd.subprocess,
+        "run",
+        lambda argv, **kw: argvs.append(argv) or types.SimpleNamespace(returncode=0, stdout='{"LayerVersionArn": "a"}'),
+    )
+    bd.publish_canary_layers(bucket="bk")
+    assert argvs and all([a for a in argv if a in ("--profile", "resolved")] == flags for argv in argvs)
+
+    seen: list[str] = []
+    monkeypatch.setattr(packaging, "_fetch_extension_bytes", lambda stem, *, profile, **kw: seen.append(profile) or b"x")
+    monkeypatch.setattr(packaging, "_try_s3_pgclient", lambda bucket, name, profile, region: seen.append(profile))
+    monkeypatch.setattr(packaging, "_zip_layer_dir_deterministic", lambda layer_dir, zip_path: zip_path)
+    packaging.build_ducklake_extensions_layer(tmp_path)
+    with pytest.raises(SystemExit):
+        packaging.build_pgclient_layer(tmp_path, bucket="bk")
+    assert set(seen) == {resolved or ""} and len(seen) >= 2
 
 
 class TestDucklakeBuildProfile:

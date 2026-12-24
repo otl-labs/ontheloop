@@ -35,6 +35,15 @@ def test_ducklake_deps_all_exact_pinned():
         assert "~=" not in entry, f"{entry!r} is still a compatible-release pin"
 
 
+@pytest.mark.parametrize(
+    ("given", "resolved", "expected"),
+    [("named", "resolved", "named"), ("", "resolved", ""), (None, "resolved", "resolved"), (None, None, "")],
+)
+def test_an_omitted_profile_becomes_the_resolved_name_or_empty(monkeypatch, given, resolved, expected):
+    monkeypatch.setattr(bl_config, "resolve_aws_profile", lambda: resolved)
+    assert bl_config._resolve_profile(given) == expected
+
+
 class TestPinnedConstants:
     def test_pinned_duckdb_version(self):
         assert PINNED_DUCKDB_VERSION == pinned_duckdb_version()

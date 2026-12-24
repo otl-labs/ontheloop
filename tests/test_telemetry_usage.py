@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 from scripts import telemetry_usage as cli
+from scripts.aws_profile import admin_profile_names
 from scripts.telemetry_verify.session_presence import Commit
 from src.common.ducklake_event_read_verbs import EVENT_READS, MAX_WINDOW_DAYS
 from src.common.ducklake_reader_client import (
@@ -277,7 +278,7 @@ def test_halving_beyond_the_call_cap_stops_at_the_cap() -> None:
     assert "error_type=call_cap_exceeded" in err
 
 
-def test_the_default_reader_uses_the_platform_profile_never_the_environment_one(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_default_reader_follows_aws_profile_and_refuses_an_admin_one(monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
     seen: list[str | None] = []
@@ -288,12 +289,14 @@ def test_the_default_reader_uses_the_platform_profile_never_the_environment_one(
             seen.append(profile)
 
     monkeypatch.setattr(read_route, "TelemetryReader", Recorder)
-    monkeypatch.setenv("AWS_PROFILE", "agent_platform_admin")
     for name in ("AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME"):
         monkeypatch.delenv(name, raising=False)
+    argv = ["tools", "--from", "2026-10-01", "--to", "2026-10-01"]
     out, err = io.StringIO(), io.StringIO()
-    assert cli.run(["tools", "--from", "2026-10-01", "--to", "2026-10-01"], out=out, err=err) == 0
-    assert seen == ["agent_platform"]
+    monkeypatch.setenv("AWS_PROFILE", admin_profile_names()[0])
+    assert cli.run(argv, out=out, err=err) == 2 and seen == [] and "AWS_PROFILE" in err.getvalue()
+    monkeypatch.setenv("AWS_PROFILE", "someone")
+    assert cli.run(argv, out=out, err=err) == 0 and seen == ["someone"]
 
 
 def test_main_exits_with_the_run_status(monkeypatch: pytest.MonkeyPatch) -> None:
