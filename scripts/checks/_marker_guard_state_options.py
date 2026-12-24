@@ -39,7 +39,7 @@ def base_role_rel(name: str, reader: Callable[[str], str | None]) -> str:
     """A role's path at the base, so a change that repoints the role cannot hide the file that pins it.
 
     The base role table is read through reader. The head path answers when that table is unreadable, does not parse,
-    lacks the role or roots it outside the project."""
+    lacks the role or roots it outside the project; role_rel raises for release and runtime roles."""
     try:
         table = parse_roles(reader(ROLES_REL) or "", f"base {ROLES_REL}")
     except (PathRoleError, TypeError):
