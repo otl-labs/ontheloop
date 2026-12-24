@@ -10,7 +10,10 @@ trailer-acceptance-evaluate, with the argv-token nodes as the unit guard.
 from __future__ import annotations
 
 import os
+import shlex
+import socket
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -180,6 +183,22 @@ class TestRunOne:
         cmd = "sh -c 'read p _ < /proc/self/stat; test \"$p\" != 1'"
         assert probe.run_one(cmd, repo_root=repo) == probe.PASS
 
+    def test_loopback_is_up_and_is_not_the_hosts(self, tmp_path: Path) -> None:
+        repo = _real_primitive(tmp_path)
+        own = "import socket; s = socket.create_server(('127.0.0.1', 0)); socket.create_connection(s.getsockname(), 3)"
+        with socket.create_server(("127.0.0.1", 0)) as host:
+            port = host.getsockname()[1]
+            other = f"import socket; socket.create_connection(('127.0.0.1', {port}), 3)"
+            subprocess.run([sys.executable, "-c", other], check=True)
+            reach = lambda src: probe.run_one(f"{sys.executable} -c {shlex.quote(src)}", repo_root=repo)  # noqa: E731
+            assert reach(own) == probe.PASS
+            assert reach(other) == probe.FAIL
+
+    def test_no_route_leaves_the_sandbox(self, tmp_path: Path) -> None:
+        repo = _real_primitive(tmp_path)
+        cmd = "! tail -n +3 /proc/net/dev | grep -qv '^ *lo:' && ! grep -qv '^Iface' /proc/net/route"
+        assert probe.run_one(cmd, repo_root=repo) == probe.PASS
+
     def test_pass_on_zero_exit(self, tmp_path: Path) -> None:
         runner = MagicMock(return_value=MagicMock(returncode=0))
         assert probe.run_one("echo hi", repo_root=tmp_path, runner=runner) == probe.PASS
@@ -255,7 +274,8 @@ class TestRunOne:
 
         probe.run_one(cmd, repo_root=tmp_path, runner=fake_runner)
         inner = captured["argv"][-1]
-        prefix = f"trap : EXIT && mount --bind -o ro {tmp_path} {tmp_path} && ulimit -u {probe._PID_CAP} && "
+        setup = f"trap : EXIT && {probe._LOOPBACK_UP} && mount --bind -o ro {tmp_path} {tmp_path}"
+        prefix = f"{setup} && ulimit -u {probe._PID_CAP} && "
         assert inner.startswith(prefix), inner
         command_portion = inner[len(prefix) :]
         assert command_portion == cmd, "the mount/ulimit prefix must be followed by the raw command, never `exec {cmd}`"
