@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -106,21 +107,22 @@ def main(argv: list[str] | None = None) -> int:
     sink = _EventsFile(args.events)
     content = ContentLog(content_path(args.events))
     try:
-        result, _ = asyncio.run(
-            run_persona(
-                args.contract,
-                materialised,
-                None,
-                "litellm",
-                transport=_transport,
-                on_event=sink,
-                max_tokens=args.max_tokens,
-                mcp_server=server_parameters,
-                role=args.role,
-                trees=mounted_trees() or None,
-                on_message=content.append,
+        with contextlib.redirect_stdout(sys.stderr):  # litellm prints a help banner to stdout on every failed call
+            result, _ = asyncio.run(
+                run_persona(
+                    args.contract,
+                    materialised,
+                    None,
+                    "litellm",
+                    transport=_transport,
+                    on_event=sink,
+                    max_tokens=args.max_tokens,
+                    mcp_server=server_parameters,
+                    role=args.role,
+                    trees=mounted_trees() or None,
+                    on_message=content.append,
+                )
             )
-        )
     except RunRefused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
