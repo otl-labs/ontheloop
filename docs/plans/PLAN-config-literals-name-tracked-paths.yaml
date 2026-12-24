@@ -1,0 +1,139 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: config-literals-name-tracked-paths
+intent: >-
+  A change that moves a config file and leaves a workflow, composite action, Terraform file, shell script or Lambda
+  build manifest pointing at the old place fails its pull request. Config files can then move to the homes an adopter
+  will use (NS.4) without a reader quietly falling back to a default.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-config-literals-name-tracked-paths.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6161 (Medium, ws-release-prep), a guard for the config moves of T4.40.
+  It closes no exit criterion.
+closes_criteria: []
+cites: [dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/hygiene/validate_placement.py
+    action: Modify
+    purpose: >-
+      One more leg of validate_placement, which already takes the git ls-files snapshot and runs on every pull request.
+      _LITERAL_READERS holds file-kind globs, never a list of files or paths: .github/*, bin/*, *.sh, *.bash, *.tf, *.hcl,
+      *.tftpl, src/lambdas/*/manifest.yaml and the pre-commit configuration. In each tracked file of those kinds, every
+      config/ or ontheloop/ path at the repository root is read, including behind ./, ../, a leading slash (CODEOWNERS),
+      $VAR/, ${VAR}/, $(...)/ and ${{ github.workspace }}/. It passes when it is a tracked file or folder, or git-ignored.
+      A path cut short by a glob, a variable or an escape passes when some tracked path starts with the part before it.
+      Whole-line comments and Terraform description lines are not read (rec-6834). The finding names file, line and path.
+      The module docstring states what the leg does not see.
+  - file: tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py
+    action: Create
+    purpose: >-
+      Real git repositories under tmp_path through make_fixture_project, no mocks. Each reader kind passes, then fails once
+      the file it names has moved; mentions that read no missing file pass; a partial path that matches nothing fails; an
+      unreadable file fails; and on this repository, dropping config/ and ontheloop/ from the snapshot turns every live
+      reader red.
+bundled_recommendations: [rec-6161]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6161's acceptance nodes pass.
+  - >-
+    With config/feature_flags.yaml moved and terraform/personal/feature_flags.tf left alone, validate_placement fails and
+    names that file and line, though the read sits in try() and Terraform itself would plan green.
+  - No check name, manifest entry, CI job or hand-kept list of paths is added, and no existing check is loosened.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Every reader kind is caught when its config file moves, and nothing else is.
+    command: >-
+      bin/venv-python -m pytest tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py -q
+    expected: exit 0, every node passed (red before - the file does not exist and the leg is missing)
+    fix_if: a node fails; fix the pattern in validate_placement.py, never the assertion (Decision 235)
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      the leg itself runs on every pull request and its nodes run in the full tier and whenever the module changes; a shard
+      would only repeat them
+  - step: 2
+    phase: pre-deploy
+    action: The real case, in a scratch checkout of the build commit - a config file moves and its Terraform reader is forgotten.
+    command: |-
+      set -e; R=$(pwd); W=$(mktemp -d)/wt; git worktree add --quiet --detach "$W" HEAD
+      trap 'cd "$R"; git worktree remove --force "$W"' EXIT; cd "$W"
+      cat > "$W/../probe.py" <<'EOF'
+      import contextlib, io, sys
+      sys.path.insert(0, ".")
+      from scripts.checks.hygiene.validate_placement import validate_placement
+      failed = []
+      with contextlib.redirect_stdout(io.StringIO()):
+          validate_placement(failed)
+      print(len(failed), [f for f in failed if "terraform/personal/feature_flags.tf:14 names config/feature_flags.yaml" in f] != [])
+      EOF
+      "$R/bin/venv-python" "$W/../probe.py"; git mv config/feature_flags.yaml ontheloop/feature_flags.yaml
+      "$R/bin/venv-python" "$W/../probe.py"
+    expected: >-
+      0 False, then 1 True. Commit the scope files first, because the worktree reads HEAD. If a merged plan has already moved
+      config/feature_flags.yaml, use another file a .tf file reads and say so in the build report.
+    fix_if: the second line is not 1 True; the leg does not see a real Terraform read
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: writes a worktree outside the checkout; step 1 holds the same rule for good
+  - step: 3
+    phase: pre-deploy
+    action: The rest of the check is unchanged, and the module stays fully covered by its own test package.
+    command: >-
+      bin/venv-python -m pytest tests/checks/hygiene/validate_placement -q --cov=scripts.checks.hygiene.validate_placement
+      --cov-report=term-missing --cov-fail-under=100
+    expected: exit 0, total coverage 100% for the one named module
+    fix_if: a line is uncovered or an older node fails; the leg changed something the file-router legs rely on
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_test_coverage holds the same floor on every pull request that changes the module
+test_obligations:
+  - source: scripts/checks/hygiene/validate_placement.py
+    behavior: a config path named outside Python that is neither tracked nor git-ignored fails, whatever the reader kind
+    verification_step: 1
+    test_selector: tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_reader_of_a_moved_config_file_fails
+    red_green_expectation: red before, green after
+  - source: tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py
+    behavior: every live reader on main is seen by the leg
+    verification_step: 1
+    test_selector: tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_live_readers_are_all_seen
+    red_green_expectation: red before, green after
+constraints:
+  - "One build at a time on validate_placement.py: rec-6026 (PLAN-small-check-domains-onto-resolver.yaml) edits its default router read, one line this plan does not touch. rec-6026 is first in the queue; whichever lands second rebases."
+  - "Land this before the next build that moves a file out of config/ (open recs rec-6112, rec-6117, rec-6259, rec-6332, rec-6333, rec-6334 and rec-6335). If one of them is about to start, tell the coordinator."
+  - "If a config move landed first and this leg finds a reader it left behind, that is a live bug on main: stop and report it to the coordinator. Do not repair it here and do not add an exemption."
+  - "The globs in _LITERAL_READERS name kinds of file. Never add a single file, a path or an exemption to them (Decision 301 cl.4)."
+  - "Keep the code in validate_placement.py. A helper module would need its own release-classification row, and a repository_only one would be an import that rec-5814's boundary check refuses."
+  - "Do not edit a comment, a description, CODEOWNERS, a workflow or a Terraform file. The stale comments are rec-6834, the git-ignored asset row in the data-pipeline manifest is rec-6835."
+  - No CI job, workflow or step; no assertion in an existing test is loosened or removed (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Gap confirmed on main 4478fd75: no check reads these files for config paths (validate_file_location_roots reads .py only, scripts.lambda_manifest validate covers config rows but not assets). 62 paths are named there today, all tracked or git-ignored, so the leg lands green."
+  - "Tested prototype of both rows: /mnt/project-files/config-layout/rec-6161/PROTOTYPE.diff. All three steps pass on it; the leg adds about 0.45 s to the check. The build owns every line."
+  - "Blind consult: /mnt/project-files/config-layout/rec-6161/advisor-brief/ADVICE.md. Adopted: read every position rather than known read calls, skip whole-line comments, accept git-ignored paths, read ontheloop/ as well as config/, include CODEOWNERS and the pre-commit file. Adapted: it would count Terraform descriptions unless that delays landing; the one stale description is in terraform/organization, an admin-only root in CODEOWNERS, so descriptions wait for rec-6834. Rejected: a separate helper module (constraints), and printing stale comments on every run (rec-6834 fixes them)."
+  - "Fork, decided with notice: the leg sits in validate_placement, a link-validity check with the tracked snapshot and no pre_globs. A check that starts only on a changed reader would miss the pull request that moves the file."
+  - "What the leg cannot see, for the planners of the moves: a path joined from parts in Lambda code (src/common/ducklake_version.py, ducklake_scd2_schema.py, src/common/config.py), and a split file that stays tracked after the key its reader wants has left (Decision 301 homes `split`)."
+  - "selection_budget on this scope: breadth_waived, 225 test modules, test half 181 to 687 s against 687 s; the high end is a worst case. No structural companion is due (plan_obligations)."
+  - "red_overlap 2026-12-24 (main 4478fd75): blocked, slo_breached, by rec-6518 and rec-6784, shared paths none for either. Deferral rationale: both are telemetry reader defects owned by another workspace, no file here is in their scope, and this pull request adds a plan only. The build starts once red_overlap reads clear or the operator defers them."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - No other build that edits validate_placement.py is open (rec-6026 has landed, or the coordinator says to go first)
+  - red_overlap re-run on this plan reads clear, or the operator has deferred the reds it names
+execution_steps:
+  - "Write test_config_literals_name_tracked_paths.py. Post: test_reader_of_a_moved_config_file_fails is red."
+  - "Add the leg to validate_placement.py, after the scripts-root leg, with its docstring paragraph. Post: steps 1 to 3 pass."
+  - "Execute the Verification Plan step by step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)"
+  - "Open the build PR with Resolves: rec-6161 in the squash-merge body; merge on green through scripts.session.merge_pr."
+  - "Report: what was implemented, verification results"
+rollback: Revert the squash commit. The check goes back to its three router legs; no data or state changes.
+gate_rounds: []
