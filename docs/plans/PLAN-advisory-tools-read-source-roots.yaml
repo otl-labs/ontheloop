@@ -26,7 +26,8 @@ scope:
       _MODULE_ROOTS and module_of() go. New module_roots(repo_root) returns require_source_roots(repo_root) plus
       SourceRoot("tests"); path_of() takes the roots as a parameter and builds its path with module_stem.
       _import_edges returns early for a path that is not .py, and turns SourceRootsError into the import channel's
-      "unavailable: <reason>" before any graph is built, so siblings and the tests mirror still answer.
+      "unavailable: <reason>" before any graph is built. _tests_mirror skips the mapped test when map_source_to_test
+      raises SourceRootsError, so siblings and the tests found by name still answer.
     new_imports: [scripts.checks._source_roots]
   - file: scripts/recs_related/mentions.py
     action: Modify
@@ -62,7 +63,8 @@ scope:
       SA-01 (what scripts/recs_related/ assumes of a repository) reads "The recs_related expansion assumes [tool.mypy]
       files names the source roots, tests/ with mirror naming and first-parent squash-merge history on the default branch
       (full text: docs/plans/PLAN-recs-related-verb.yaml)." in place of the src/scripts/tests layout;
-      id, location, status and owning item stay, and the row stays within its 800-byte ceiling (321 bytes). One new
+      id, location, status and owning item stay, and the row stays within its own ceiling, MOVED_CEILINGS in
+      scripts/checks/contracts/_structural_assumptions.py (321 of 800 bytes). One new
       row under the next free id, location scripts/checks/_source_roots.py, status open, owner T4.24:c9, at most 800
       bytes: "Tools that turn paths into module names (scripts/roadmap/plan_scope_entry.py, plan_lint,
       scripts/ci_rca/, scripts/checks/decisions/consolidation_inventory/) assume pyproject.toml [tool.mypy] files names
@@ -94,8 +96,8 @@ scope:
     action: Modify
     purpose: >-
       _MODULE_RE becomes a plain dotted-name pattern; Resolver gains a roots field and accepts a name whose first part is
-      a declared root, looked up with module_stem, as the check texts are. static_scan raises ScanError (the existing
-      exit 2, "cannot complete") when the list is not declared.
+      a declared root, looked up with module_stem, as the check texts are. static_scan reads tracked_files first, then the
+      roots, and raises ScanError (the existing exit 2, "cannot complete") when the list is not declared.
     new_imports: [scripts.checks._source_roots]
   - file: scripts/roadmap/plan_lint/companions.py
     action: Modify
@@ -110,7 +112,8 @@ scope:
     purpose: >-
       new_imports accepts a dotted name whose first part is a declared root of the active project or tests, through an
       AfterValidator that replaces the (scripts|src|tests) pattern. Every name refused today stays refused; only the
-      package's names are new. The list is read only when a row declares new_imports.
+      package's names are new. The list is read only when a row declares new_imports; an undeclared or invalid
+      list refuses every such name with the reader's reason.
     new_imports: [scripts.checks._source_roots, scripts.paths]
   - file: scripts/checks/hygiene/validate_first_party_packages.py
     action: Modify
@@ -124,8 +127,9 @@ scope:
     action: Modify
     purpose: >-
       test_module_of keeps its name and five assertions, now over path_to_module and module_roots, and adds a tests/ case;
-      test_path_of_prefers_module_file_then_package_init passes roots and adds a nested one; the repo fixture already declares its roots after rec-6814's build. New nodes: a nested package's
-      import neighbours in both directions; an undeclared list is unavailable, not raised.
+      test_path_of_prefers_module_file_then_package_init passes roots and adds a nested one; the repo fixture already declares scripts and src (the default of declare_source_roots) after rec-6814's build. New
+      nodes: a nested package's import neighbours in both directions; an undeclared list is unavailable, not raised, with
+      map_source_to_test patched to raise too.
   - file: tests/recs_related/test_mentions.py
     action: Modify
     purpose: The fixture declares its roots. New nodes for a module of a nested package, and for an undeclared list keeping the files named by path.
@@ -136,7 +140,8 @@ scope:
     action: Modify
     purpose: >-
       New nodes: a nested package is named by its import name under both kinds of path while scripts and src names keep
-      their form, __init__ included; an undeclared or unparseable pyproject.toml never raises.
+      their form, __init__ included; an undeclared or unparseable pyproject.toml never raises. The trial leaves the file under 500
+      SLOC; if main has grown past that, the new nodes go in a file beside it.
   - file: tests/test_ci_rca_coverage.py
     action: Modify
     purpose: _smoke_tree declares the roots when its tree does not (_tree already does after rec-6814's build). New nodes for a package path as a direct input, and for an undeclared list as a reported problem.
@@ -162,14 +167,14 @@ scope:
     action: Modify
     purpose: >-
       _repo declares the roots, the Resolver helper passes them, and the import-closure pin _FIRST_PARTY names the reader
-      and the scripts.checks._testpaths it imports (both standard library only). New nodes: modules of a nested package
-      resolve; an undeclared list exits 2.
+      and the scripts.checks._testpaths it imports (both standard library only). New nodes
+      test_modules_of_every_declared_package_resolve and test_undeclared_source_roots_exit_2.
   - file: tests/roadmap/plan_lint/test_derivations.py
     action: Modify
     purpose: New node TestPreGlobClosure::test_a_module_of_a_nested_package_is_reached_by_its_import_name. The other nodes declare their roots through plan_lint_fixtures.write_contract after rec-6814's build.
   - file: tests/test_plan_scope_entry.py
     action: Modify
-    purpose: New nodes test_new_imports_accept_every_first_party_package and test_new_imports_refuse_other_names.
+    purpose: New nodes test_new_imports_accept_every_first_party_package, test_new_imports_refuse_other_names and test_new_imports_are_refused_with_the_reason_when_no_source_roots_are_declared.
 bundled_recommendations: [rec-6825]
 followon_recs: [rec-6830]
 infrastructure_dependencies:
@@ -197,22 +202,47 @@ verification_plan:
     phase: pre-deploy
     action: The related-code lookup, the triage fingerprint and its coverage scan see a nested package and report an undeclared list.
     command: >-
-      bin/venv-python -m pytest tests/recs_related/test_neighbourhood.py tests/recs_related/test_mentions.py
-      tests/recs_related/test_terms.py tests/test_ci_rca_fingerprint.py tests/test_ci_rca_coverage.py
-      tests/checks/misc/test_validate_ci_rca_coverage.py -q
-    expected: Every node passes, the unchanged ones included.
+      bin/venv-python -m pytest
+      tests/recs_related/test_neighbourhood.py::TestNeighbourhood::test_module_of
+      tests/recs_related/test_neighbourhood.py::TestNeighbourhood::test_path_of_prefers_module_file_then_package_init
+      tests/recs_related/test_neighbourhood.py::TestNeighbourhood::test_a_declared_package_below_the_top_level_has_import_neighbours
+      tests/recs_related/test_neighbourhood.py::TestNeighbourhood::test_undeclared_source_roots_are_unavailable_not_raised
+      tests/recs_related/test_mentions.py::TestMentions::test_a_module_of_a_declared_package_below_the_top_level_resolves
+      tests/recs_related/test_mentions.py::TestMentions::test_undeclared_source_roots_keep_the_paths_and_report_unavailable
+      tests/recs_related/test_terms.py::TestTerms::test_a_declared_package_below_the_top_level_is_named_by_its_import_name
+      tests/recs_related/test_terms.py::TestTerms::test_undeclared_source_roots_drop_only_the_module_term
+      tests/test_ci_rca_fingerprint.py::TestCauseGroupingDeepestInAppFrame::test_a_package_below_the_top_level_is_named_by_its_import_name
+      tests/test_ci_rca_fingerprint.py::TestCauseGroupingDeepestInAppFrame::test_an_undeclared_or_broken_root_list_never_raises
+      tests/test_ci_rca_coverage.py::test_a_path_in_a_package_below_the_top_level_is_a_direct_input
+      tests/test_ci_rca_coverage.py::test_undeclared_source_roots_are_a_problem_not_a_shorter_scan
+      tests/test_ci_rca_fingerprint.py::TestCauseGroupingDeepestInAppFrame -q
+    expected: Every named node passes. Step 5 runs the rest of these files.
     fix_if: A node fails; fix the reader call, never the assertion (Decision 235).
     hermetic: true
     graduation: waive
     graduation_waiver_reason: the full tier runs these files on every main push, and the existing records on these suites stay as they are
   - step: 3
     phase: pre-deploy
-    action: The decision inventory, the derived-list scan, the plan companions and the plan schema do the same.
+    action: The decision inventory, the derived-list scan, the plan companions and the plan schema do the same, and both contract edits keep their shape.
     command: >-
-      bin/venv-python -m pytest tests/checks/decisions/consolidation_inventory tests/checks/hygiene/test_derived_list_scan.py
-      tests/roadmap/plan_lint/test_derivations.py tests/test_plan_scope_entry.py
-      tests/roadmap/plan_document/test_scope_new_imports.py -q
-    expected: Every node passes, the unchanged refusals in test_scope_new_imports.py included.
+      bin/venv-python -m pytest
+      tests/checks/decisions/consolidation_inventory/test__model.py::test_code_dirs_are_the_declared_roots_or_one_note
+      tests/checks/decisions/consolidation_inventory/test__citations.py::test_each_searched_file_kind_is_read
+      tests/checks/decisions/consolidation_inventory/test__citations.py::test_a_package_below_the_top_level_is_read
+      tests/checks/decisions/consolidation_inventory/test__structured.py::test_markers_waivers_census_and_manifests
+      tests/checks/decisions/consolidation_inventory/test__structured.py::test_a_marker_in_a_package_below_the_top_level_is_found
+      tests/checks/decisions/consolidation_inventory/test_inventory.py::test_undeclared_source_roots_are_one_note_and_never_raise
+      tests/checks/hygiene/test_derived_list_scan.py::test_modules_of_every_declared_package_resolve
+      tests/checks/hygiene/test_derived_list_scan.py::test_undeclared_source_roots_exit_2
+      tests/checks/hygiene/test_derived_list_scan.py::test_exit_two_on_an_unreadable_tree
+      tests/roadmap/plan_lint/test_derivations.py::TestPreGlobClosure::test_a_module_of_a_nested_package_is_reached_by_its_import_name
+      tests/test_plan_scope_entry.py::test_new_imports_accept_every_first_party_package
+      tests/test_plan_scope_entry.py::test_new_imports_refuse_other_names
+      tests/test_plan_scope_entry.py::test_new_imports_are_refused_with_the_reason_when_no_source_roots_are_declared
+      tests/roadmap/plan_document/test_scope_new_imports.py
+      tests/checks/contracts/test__structural_assumptions.py::test_real_sibling_has_no_findings
+      tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled -q
+    expected: Every named node passes, the unchanged refusals in test_scope_new_imports.py included. Step 5 runs the rest of these files.
     fix_if: A node fails; fix the reader call, never the assertion (Decision 235).
     hermetic: true
     graduation: waive
@@ -256,6 +286,16 @@ test_obligations:
   - {source: scripts/checks/hygiene/derived_list_scan.py, behavior: a list of a nested package's modules is a derived candidate, verification_step: 3, test_selector: "tests/checks/hygiene/test_derived_list_scan.py::test_modules_of_every_declared_package_resolve", red_green_expectation: "red before (the names do not resolve), green after"}
   - {source: scripts/roadmap/plan_lint/companions.py, behavior: a new import of a nested package module reaches the pre_globs finding, verification_step: 3, test_selector: "tests/roadmap/plan_lint/test_derivations.py::TestPreGlobClosure::test_a_module_of_a_nested_package_is_reached_by_its_import_name", red_green_expectation: "red before (the created file is keyed by its path, so no finding), green after"}
   - {source: scripts/roadmap/plan_scope_entry.py, behavior: new_imports accepts the package's modules and still refuses every other name, verification_step: 3, test_selector: "tests/test_plan_scope_entry.py::test_new_imports_accept_every_first_party_package", red_green_expectation: "red before (ontheloop names are refused), green after"}
+  - source: docs/contracts/ci-rca-lifecycle.yaml
+    behavior: the frame grammar states how a package frame is named
+    verification_step: 3
+    test_selector: tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled
+    waiver_reason: descriptive text and a log entry that no code reads; the naming it states is asserted by the fingerprint.py row
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: the corrected row and the new one keep the contract's shape and ceilings
+    verification_step: 3
+    test_selector: tests/checks/contracts/test__structural_assumptions.py::test_real_sibling_has_no_findings
+    waiver_reason: descriptive rows that no tool reads; the standing node checks their form, and the reader rows assert the behaviour they state
   - {source: scripts/checks/hygiene/validate_first_party_packages.py, behavior: the nine files are held by the guard like any other, verification_step: 1, test_selector: "tests/checks/hygiene/test_validate_first_party_packages.py::test_no_advisory_tool_keeps_its_own_root_list", red_green_expectation: "red before (nine rows and nine lists), green after"}
 constraints:
   - No rescue agents or workaround loops (Decision 55).
@@ -310,6 +350,22 @@ gate_rounds:
       - {id: "5c:scope[scripts/ci_rca/coverage.py]", severity: nit, origin: judgement, anchor: "scope[scripts/ci_rca/coverage.py]", subject: "every state but declared is an error, invalid included", disposition: fixed}
       - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "the phase already says it closes no criterion; the critic asks for no change", disposition: disputed}
       - {id: "12n:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "the re-measure and relief are an execution step", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 9
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159058463509
+    findings:
+      - {id: "5d:scope[scripts/recs_related/neighbourhood.py]", severity: nit, origin: judgement, anchor: "scope[scripts/recs_related/neighbourhood.py]", subject: "_tests_mirror also catches SourceRootsError; the undeclared node patches that call to raise", disposition: fixed}
+      - {id: "5d:scope[tests/recs_related/test_neighbourhood.py]", severity: nit, origin: judgement, anchor: "scope[tests/recs_related/test_neighbourhood.py]", subject: "the row names the two roots the fixture declares", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/hygiene/derived_list_scan.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/derived_list_scan.py]", subject: "the row says tracked_files is read first, as the trial does", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/structural-assumptions.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml]", subject: "the row names MOVED_CEILINGS, where this id is pinned at 800 bytes", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "one waiver row per contract, as validate_plan_documents asks", disposition: fixed}
+      - {id: "12c-1:test_obligations[scripts/checks/hygiene/derived_list_scan.py]", severity: nit, origin: mechanical, anchor: "test_obligations[scripts/checks/hygiene/derived_list_scan.py]", subject: "the scope row uses the selector's node name", disposition: fixed}
+      - {id: "5c:scope[scripts/roadmap/plan_scope_entry.py]", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_scope_entry.py]", subject: "an undeclared or invalid list refuses every name with the reader's reason, with a node", disposition: fixed}
+      - {id: "12n:plan_obligations[tests/test_ci_rca_fingerprint.py]", severity: nit, origin: judgement, anchor: "plan_obligations[tests/test_ci_rca_fingerprint.py]", subject: "the row says where the nodes go if main has grown", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "the phase closes no criterion and is an input of the scout fingerprint, so it stays", disposition: disputed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
