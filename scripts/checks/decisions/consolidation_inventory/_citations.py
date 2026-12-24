@@ -8,6 +8,7 @@ from pathlib import Path
 
 from scripts import decisions_md
 from scripts.checks.decisions.consolidation_inventory._model import Evidence, Gate, Hit, make_hit, read_text
+from scripts.paths import current
 
 PROSE_GLOBS = ("docs/contracts/*.yaml", "AGENTS.md", "**/CLAUDE.md", ".claude/skills/**/*.md")
 CODE_DIRS = ("scripts", "src")
@@ -37,11 +38,21 @@ def _line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
+def _folder(path: str | Path) -> str:
+    """A folder of the active project relative to its root, so it can be joined to any searched root."""
+    return Path(path).resolve().relative_to(Path(current().project_root).resolve()).as_posix()
+
+
 def _prose_files(root: Path) -> list[Path]:
+    """PROSE_GLOBS plus the instance folder's files, two levels deep: verification_registry/entries/ stays out.
+
+    A clone's own ignored state lives in the same folder and never counts (Decision 295 clause 2).
+    """
+    instance, runtime = _folder(current().instance_root), root / _folder(current().runtime_root)
     seen: dict[str, Path] = {}
-    for pattern in PROSE_GLOBS:
+    for pattern in (*PROSE_GLOBS, f"{instance}/*.yaml", f"{instance}/*/*.yaml"):
         for path in root.glob(pattern):
-            if path.is_file() and not (set(path.relative_to(root).parts) & _SKIP):
+            if path.is_file() and runtime not in path.parents and not (set(path.relative_to(root).parts) & _SKIP):
                 seen[path.relative_to(root).as_posix()] = path
     return [seen[k] for k in sorted(seen)]
 

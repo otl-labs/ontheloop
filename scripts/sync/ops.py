@@ -5,6 +5,8 @@ Read path: the DuckLake closed reader, for every migrated table. It is the sole 
 (Decision 84 I-1); on reader failure the cache is left untouched with a loud warning.
 ops_recommendations has no local cache (Decision 215): it is never pulled, and any stale
 logs/.recommendations-log.jsonl is deleted by sync and warm_sync.
+Caches and reject logs live in the runtime root's logs/ (path role `logs`); the priority-queue cache and the retired
+recs cache stay in the project root's logs/. A successful pull deletes the superseded project-root copy.
 
 Provides one CLI subcommand:
   sync   -- pull decisions, priority queue and execution plans from the reader; exits non-zero if any pull failed
@@ -36,21 +38,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
-from scripts.paths import current
+from scripts.paths import current, role
 
 logger = logging.getLogger(__name__)
 
 
 def _logs_dir() -> Path:
+    return role("logs")
+
+
+def _legacy_logs_dir() -> Path:
     return current().project_root / "logs"
 
 
-# Maps warehouse table name -> local JSONL file (relative to _logs_dir())
+# Maps warehouse table name -> local JSONL file, relative to its home (see cache_path)
 _TABLE_TO_LOCAL: dict[str, str] = {
     "ops_decisions": ".decisions-index.jsonl",
     "ops_priority_queue": "priority-queue/.priority-queue.jsonl",
     "ops_execution_plans": ".execution-plans-index.jsonl",
 }
+
+# Read by scripts/preflight at the project root's logs/; moves with its reader (rec-5958).
+_LEGACY_HOME_TABLES = frozenset({"ops_priority_queue"})
 
 # Retired recs cache (Decision 215): never written; any pre-existing copy is deleted on every sync.
 _RETIRED_RECS_CACHE = ".recommendations-log.jsonl"
@@ -66,10 +75,25 @@ def _decisions_sync_rejects_log() -> Path:
     return _logs_dir() / "debug" / "decisions-sync-rejects.jsonl"
 
 
+def cache_path(table: str) -> Path:
+    base = _legacy_logs_dir() if table in _LEGACY_HOME_TABLES else _logs_dir()
+    return base / _TABLE_TO_LOCAL[table]
+
+
+def _delete_superseded_copy(table: str) -> None:
+    """Remove the copy an older sync left in the project root's logs/, once the runtime-root copy is written."""
+    if table in _LEGACY_HOME_TABLES:
+        return
+    try:
+        (_legacy_logs_dir() / _TABLE_TO_LOCAL[table]).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("sync_ops._delete_superseded_copy: could not delete the old %s cache: %s", table, exc)
+
+
 def _delete_retired_recs_cache() -> None:
     """Remove a stale full-looking recs cache copy left by a pre-Decision-215 sync."""
     try:
-        (_logs_dir() / _RETIRED_RECS_CACHE).unlink(missing_ok=True)
+        (_legacy_logs_dir() / _RETIRED_RECS_CACHE).unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("sync_ops._delete_retired_recs_cache: could not delete stale recs cache: %s", exc)
 
@@ -287,7 +311,9 @@ def _pull_single_table_with_rows(table: str, profile: str = _SSO_PROFILE) -> tup
     reader_rows = _pull_via_reader(table)
     if reader_rows is not None:
         rows = _coerce_rows_list(table, reader_rows)
-        return _write_rows_to_local(table, rows, local_rel), rows
+        written = _write_rows_to_local(table, rows, cache_path(table))
+        _delete_superseded_copy(table)
+        return written, rows
 
     logger.warning(
         "sync_ops._pull_single_table_with_rows: DuckLake reader unreachable for %s -- it is the "
@@ -320,8 +346,8 @@ def upsert_cache_row(table: str, row: dict, *, merge_key: str = "id", path: Path
     re-staged to the writer. The authoritative write already transited ducklake_writer; this
     only keeps the local projection current without a reader round-trip (neon-egress-reduction D4).
 
-    *path* overrides the cache-file location (defaults to _logs_dir()/_TABLE_TO_LOCAL[table]); the
-    portal passes its own RECS_JSONL/DECISIONS_JSONL symbol so a single cache path is authoritative.
+    *path* overrides the cache-file location (defaults to cache_path(table)); the
+    portal passes its own RECS_JSONL symbol or decisions_jsonl() so a single cache path is authoritative.
 
     Returns 0 (no-op) for an unknown table or a row missing the merge key.
     """
@@ -336,7 +362,7 @@ def upsert_cache_row(table: str, row: dict, *, merge_key: str = "id", path: Path
 
     # The guard above already returned 0 when `path` is None and `local_rel` is falsy, so this
     # arm is reached only with a non-empty _TABLE_TO_LOCAL entry.
-    local_path = path if path is not None else _logs_dir() / cast("str", local_rel)
+    local_path = path if path is not None else cache_path(table)
     # No-op for /dev/null sentinel or character devices -- real-path write errors still propagate (Decision 55).
     if str(local_path) == os.devnull:
         return 0
@@ -404,9 +430,8 @@ def _coerce_rows_list(table: str, raw_rows: list[dict]) -> list[dict]:
     return rows
 
 
-def _write_rows_to_local(table: str, rows: list[dict], local_rel: str) -> int:
+def _write_rows_to_local(table: str, rows: list[dict], local_path: Path) -> int:
     """Write *rows* to the local JSONL cache for *table*. Returns row count."""
-    local_path = _logs_dir() / local_rel
     local_path.parent.mkdir(parents=True, exist_ok=True)
     with local_path.open("w", encoding="utf-8", newline="\n") as fh:
         for row in rows:
