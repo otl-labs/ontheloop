@@ -5,7 +5,8 @@
 an MCP tool itself) and hands this CLI the raw payload plus the previous step's on-disk record.
 --phase close takes no --step. Two AWS profile flags carry the per-leg identity split (Decision
 143 / VP5): --profile (default: AWS_PROFILE, then clouds.aws.profile; an admin name is refused)
-builds the client used for the convergence record, the DuckLake reader and the portal write; --state-profile (default agent_platform_admin) builds
+builds the client used for the convergence record, the DuckLake reader and the portal write;
+--state-profile (default agent_platform_admin) builds
 the client used ONLY for the raw tfstate read.
 """
 
