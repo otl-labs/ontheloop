@@ -505,9 +505,7 @@ def warm_sync(profile: str | None = None) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync ops tables from the DuckLake reader to local JSONL cache")
     parser.add_argument("command", choices=["sync"], help="Subcommand to run")
-    parser.add_argument(
-        "--profile", default=None, help="AWS profile (default: AWS_PROFILE, then clouds.aws.profile)"
-    )
+    parser.add_argument("--profile", default=None, help="AWS profile (default: AWS_PROFILE, then clouds.aws.profile)")
     args = parser.parse_args()
 
     if args.command == "sync":
