@@ -367,3 +367,9 @@ def test_entry_point_reports_a_write_outside_the_list(monkeypatch: pytest.Monkey
 
 def test_a_string_left_open_at_the_end_of_the_text_cannot_be_read() -> None:
     assert mod._tokens('x = "open') is None
+
+
+def test_a_heredoc_ends_only_on_its_tag_alone() -> None:
+    hidden = "locals {\nx = <<EOF\nEOF x\n<<Z\nEOF\n}\n" + _s3_policy(value="local.open") + "locals {\ny = <<Z\nZ\n}\n"
+    assert any("literal Deny statements" in p for p in mod.write_problems(_hcl() + hidden))
+    assert mod.write_problems(_hcl() + "locals {\nx = <<-EOF\n  EOF x\n  EOF \n}\n") == []
