@@ -35,7 +35,9 @@ scope:
   action: Create
   purpose: >-
     The loader - part_rels(), part_paths(root), load_parts(), combine(), load_entries(root) and registry_ids(), moved from
-    rec_write_guidance. A missing instance part reads as empty; a missing or malformed shipped part, or one id in both parts, is a ValueError.
+    rec_write_guidance. The shipped path comes from role_table() and role(), never role_rel(), which refuses a release role. A missing
+    instance part reads as empty; a missing shipped part, either part unreadable or without an entries list, or one id in both parts, is
+    a ValueError.
 - file: scripts/ops_portal/rec_write_guidance.py
   action: Modify
   purpose: load_source_registry() reads both parts through the loader (an explicit path stays one complete file); registry_ids is re-exported; the refusal of an unknown source names the instance part.
@@ -54,7 +56,7 @@ scope:
   purpose: The merge-base snapshot holds source-lineage.yaml and each registry file that the base's own copy names.
 - file: scripts/checks/contracts/validate_actions_capacity.py
   action: Modify
-  purpose: Reads both parts through the loader.
+  purpose: Reads both parts through the loader; the module docstring names the registry, not its old path (VP 3 sweeps it).
   new_imports: [scripts.ops_portal.source_registry]
 - file: scripts/checks/contracts/validate_inference_provider_registry.py
   action: Modify
@@ -71,9 +73,12 @@ scope:
 - file: scripts/checks/ops_governance/check_source_registry.py
   action: Modify
   purpose: >-
-    Checks the rows of both parts as one list and holds each row in its part - a shipped row is live and names, in shipped_by, a file
-    whose release row ships and which holds the id; an instance row has no shipped_by; a source literal in a scanned module that ships
-    whole has its row in the shipped part.
+    Checks the rows of both parts as one list and holds each row in its part. Fails - a shipped row that is legacy, or whose shipped_by
+    is absent, no file, a file that does not ship or one that does not hold the id; an instance row with shipped_by; a source literal
+    in a scanned module that ships whole, when its row is an instance one; a persona's registry_key when the persona's contract ships and
+    the row is an instance one, or when the contract does not ship and the row ships through executor-personas.yaml; an id twice, in one
+    part or across both. A ValueError from load_parts (part absent, unreadable or without a list) is one finding naming the file, never
+    a traceback. With no release classification in the tree only the file and the id are judged (validate_release_classification owns it).
   new_imports: [scripts.checks.contracts.release_table, scripts.ops_portal.source_registry]
 - file: scripts/checks/contracts/_manifest.py
   action: Modify
@@ -104,10 +109,10 @@ scope:
   purpose: write_registry(root, entries, shipped=()) writes both parts under a fixture root.
 - file: tests/ops_portal/test_source_registry.py
   action: Create
-  purpose: The loader's nodes, the partition of this repository's rows and the end of the old file.
+  purpose: The loader's nodes, the partition of this repository's rows (both files resolved by role, and the two role paths asserted once) and the end of the old file.
 - file: tests/checks/ops_governance/test_check_source_registry.py
   action: Modify
-  purpose: Fixtures write both parts; new class TestRegistryParts holds the partition leg.
+  purpose: Fixtures write both parts; new class TestRegistryParts holds the partition leg, a persona row standing where its contract does, and one finding for each unreadable part.
 - file: tests/test_contract_rules.py
   action: Modify
   purpose: registry_values is sorted, reads both parts, reads the legacy form and refuses a missing first file.
@@ -119,7 +124,9 @@ scope:
   purpose: The fixture tree gains the source-lineage and registry the ratchet now needs.
 - file: tests/checks/contracts/test_validate_ops_rule_source.py
   action: Modify
-  purpose: New nodes - an id dropped across the split is still caught, and an unreadable base registry fails.
+  purpose: >-
+    New nodes - an id dropped across the split is still caught, and an unreadable base registry fails. The fixture tree (_FILES) copies
+    both parts, test_registry_removal_fails_the_ratchet edits a part, and the manifest node asserts the new glob over both.
 - file: tests/checks/contracts/test__manifest.py
   action: Modify
   purpose: Follows the split - reads or writes the registry through the loader or names the new path; no assertion is dropped.
@@ -202,7 +209,7 @@ acceptance_criteria:
 - "The two parts together hold the merge base's 57 rows, unchanged but for shipped_by on the shipped ones; no id stands in both (VP 4)."
 - "The shipped part read alone is valid - live rows only, no joins_to, each naming a shipping file that holds its id (test_this_repository_ships_no_row_of_its_own, TestRegistryParts)."
 - "A project with no instance part reads the shipped part; a missing or malformed shipped part is an error (test_source_registry.py)."
-- "check_source_registry fails a shipped row that no shipping file names, a shipped legacy row, an instance row with shipped_by, and an id that a wholly shipping scanned module writes when its row is in the instance part."
+- "check_source_registry fails a shipped row that no shipping file names, a shipped legacy row, an instance row with shipped_by, a persona row that stands apart from its contract, an unreadable part, and an id that a wholly shipping scanned module writes when its row is in the instance part."
 - "config/ops_verbs/field_semantics.yaml differs from the merge base only in the order of the accepted source and agent_type values (VP 4), and moving a row between the parts does not change it (test_registry_values_do_not_depend_on_the_part_a_row_stands_in)."
 - "The ratchet still reports an id dropped by the change that moves the registry, and an unreadable merge-base registry fails the check (test_validate_ops_rule_source.py)."
 - "T4.40 c47 reads met with met_by source-registry-split, and the homes of its other five files hold (VP 4, VP 5)."
@@ -396,6 +403,11 @@ verification_plan:
   after_merge_due_days: 30
   after_merge_reason: The content channel deploys only main commits, with the next run the operator approves.
 test_obligations:
+- source: config/agent/data_quality/source_registry.yaml
+  behavior: the old file is gone and nothing in the tree brings it back
+  verification_step: 1
+  test_selector: tests/ops_portal/test_source_registry.py::test_old_registry_file_is_gone
+  red_green_expectation: red before, green after
 - source: scripts/ops_portal/source_registry.py
   behavior: both parts read as one list, shipped first; an absent instance part is empty and an id in both parts is refused
   verification_step: 1
@@ -452,7 +464,7 @@ test_obligations:
   test_selector: tests/checks/contracts/test__manifest.py::TestPromotedGateClosures
   red_green_expectation: red with the merge base's file (VP 2), green after
 - source: docs/contracts/path-roles.yaml
-  behavior: the two roles name the parts
+  behavior: the two roles name the two parts' paths, and the shipped one holds no row of ours
   verification_step: 1
   test_selector: tests/ops_portal/test_source_registry.py::test_this_repository_ships_no_row_of_its_own
   red_green_expectation: red with the merge base's file (VP 2), green after
@@ -505,7 +517,7 @@ constraints:
 - "One plan, one PR. rec-6311 carries split-of-rec-6115, so it is never split again without the operator (Decision 247 cl.5)."
 - "This plan is proof-gated (VP 7 and VP 8 carry after_merge_due_days): the build PR carries no Resolves trailer for rec-6311, the proof PR does. Its file is docs/plans/proof/source-registry-split.yaml; the rule is docs/contracts/post-merge-proof.yaml."
 - "Named consequence: the merge redeploys six DuckLake functions on their automatic channel for a reordered value list. The channel's own smoke jobs judge it. Nobody deploys by hand."
-- "Partition rule: a row ships only when it is live and a file whose release row ships (or half of a split one) names its id. Ids that only repository_only or candidate files name, and ids nothing names any more, stay in the instance part. The leg enforces it at build time; never place a row by hand judgement. No row gains or loses status or joins_to here (rec-6111's rule)."
+- "Partition rule: a row ships only when it is live and a file that ships, whole or one half of a split, is its producer - it writes the id or runs under it. A list that only refers to ids is no producer. executor-personas.yaml names every persona, so there the persona's own contract decides: five contracts ship (split rows), and canary_persona.yaml and terraform_plan_reviewer.yaml are repository_only, so canary-persona and terraform-plan-review stay instance rows. A source_priority_map key scores stored rows and decides nothing. rec-6928 takes both lists' instance ids out of the shipped forms. The leg enforces the rule (scope, check_source_registry); never place a row by hand judgement. No row gains or loses status or joins_to here (rec-6111's rule)."
 - "One id stands in one part. The instance part cannot extend a shipped row; rec-6926 decides whether it may add probes."
 - "scripts/contract_rules.py does not import the loader. It is repository_only and imported by nearly every contract check, so the import would put scripts/ops_portal/ in the import closure of 21 glob-gated checks (measured with validate_pre_glob_closure) and break the graduation fixtures that copy the file alone. It reads the files that source-lineage names; a test holds its result equal to the loader's. Importing the loader there is a plan defect."
 - "Never edit an amendment row or history text to repoint the old path (Decision 282 cl.3). New amendment rows are terse, at most 160 characters. If validate_contract_drift prints an amendment_compact command, run it in the same change."
@@ -513,14 +525,14 @@ constraints:
 - "Decision 235: a changed test assertion only follows the moved path, the sorted order or the loader. The build records each candidate validate_weakening_candidates lists as a weakening_dispositions row in the build PR; a candidate not named in context is looked at before it is disposed of."
 - "A registry row that main gains before the build goes to the part the leg names; the counts 15 and 42 then move and nothing else does."
 - "Graduated records: only ducklake-code-drift-source-registered is edited, since its command reads the file. ci-rca-warn-period-audit-source-registered, machine-filer-acceptance-closable, telemetry-security-cost-closable, reconcile-starved-source-registered and self-closing-sensor-probes-closable name the old path in guard_target alone; the registry differential refuses such an edit as tautological (measured; precedent rec-6310), so they stay untouched and rec-6927 owns them."
-- "Near caps (measured on the prototype): scripts/checks/contracts/_manifest.py goes from 496 to 497 of 500 effective lines, validate_persona_contracts.py stays at 483, the roadmap edit adds no line. Main can move these first: measure on the build head, and if _manifest.py would pass 500, stop and report a plan defect; never raise the cap."
+- "Near caps, measured on the prototype and again on the build head, never raised. scripts/checks/contracts/_manifest.py goes from 496 to 497 of 500: if main has left it no room, write the pre_globs of validate_no_underscore_instructions, validate_claude_md_pointer_invariant and validate_table_registration on one line each (105 to 109 characters, 15 lines saved). validate_persona_contracts.py goes from 482 to 483: fold the loop in _registry_ids into a comprehension (4 lines). tests/test_field_semantics_event_projection.py stays at 486, one import in for one read line out. The roadmap edit adds no line."
 - "Graduated records kept (their node ids survive): actions-capacity-evaluator-and-steps, actions-capacity-ledger-growth, agent-ids-capability-members-resolve, agent-ids-guidance-labels-legacy, agent-ids-registry-references-resolve, backlog-health-package-suite, canary-guidance-eval-inputs, canary-guidance-evidence-guard, capture-decision-delegates-registry, capture-registry-agent-canonical-ids, ci-rca-guidance-documents-unobserved-steps, ci-rca-smoke-direct-inputs, ci-rca-smoke-verbs, ci-rca-workflow-green-placeholder, config-role-reads, contract-per-write-attribute, contract-pointer-evaluators-mirror-tests, decision-census-merge-probe, derived-list-recs-cap-and-slots, derived-list-scan-workflow-shape, ducklake-partition-spec-preglob-closure, field-semantics-event-projection, inference-local-server-credential-holder, inference-provider-registry-prints-pass-line, none-grandfathered-kind-unrepresentable, ops-contract-rule-table, ops-dependency-reference-conformance, ops-json-object-conformance, ops-portal-sync-onto-resolver, ops-row-rules-ratchet, ops-rule-source-parity, persona-registry-key-check, persona-run-identity-contract, rec-guidance-carries-glossary, red-main-recovery-agent-surfaces, red-main-recovery-surfaces, resolver-contracts-checks, rule-grammar-advisory-leg, rule-ratchet-loosening-and-narrowing, settings-job-cap-and-transport-units, source-registry-guard-producer-scan, source-registry-probe-shape, source-registry-probe-token-unique, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection, turn-capture-background-notice-outcome, turn-capture-close-row-per-finalization, turn-capture-golden-corpus, turn-capture-late-hook-groups, turn-capture-resume-segment-close, turn-capture-session-provenance, turn-capture-workflow-attribution, verdict-consistency-contract-rules, write-time-conformance-arms-fail-closed, write-time-enforcement-advisory-decision."
 - No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
 context:
 - "Decision-scout round 1: FLAGS_FOUND, one NOTE. CITE dec:66, 79, 235, 247, 254, 272, 275, 282, 294, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 7. Serves: NS.7 4/5 -- An adopter receives the shipped ids and adds its own without editing an engine file. Not 5, because shipped rows still carry this repository's prose (rec-6926)."
 - "Decision 294 cl.4 (the NOTE), deferred: four shipped rows (ci_rca, ci_rca_evidence_dispute, ci_rca_warn_period_audit, telemetry_verify) keep Decision N citations, because rows move whole here; rec-6926 rewrites them to otl ids before any release build ships the file. T1.6:c7 (retire config/agent/data_quality/) stays open; this plan only takes one file out of that folder."
 - "Consult (claude-fable-5-2, blind, 2026-12-24): the partition rule, one id in one part, sorted values and c47 flipped in this plan. Measured change to it: contract_rules.py reads both files itself instead of importing the loader (reason in constraints)."
-- "Trial build of the whole scope on origin/main 6659086c: VP 1 to 5 pass; reverting any one of the 12 obligation files to main fails its nodes (VP 2). Its fast tier fails only on the weakening dispositions, which the build records. The build kit is offered to the build thread; the scope rows are enough without it."
+- "Trial build of the whole scope on origin/main 6659086c: VP 1 to 5 pass; the persona leg and its nodes were added after critique round 1 and pass with the real registry (15 and 42 rows hold); reverting any one of the 12 obligation files to main fails its nodes (VP 2). Its fast tier fails only on the weakening dispositions, which the build records. The build kit is offered to the build thread; the scope rows are enough without it."
 - "Selection breadth, declared: the scope selects 494 test modules, predicted test half 667-2580s against 1110s, printed breach from the worst case. scripts/contract_rules.py alone prints a breach (412-1606s), so no split clears it, and the lineage is split already. Real runs take about a fifth of the worst case: PR 3389 (286 modules, 351-1289s predicted) measured 266.6s in job 158631326138, PR 3492 (250 modules, 342-1254s) measured 203.2s in job 159637782784. The trial build's own local fast tier ran 498 modules in 424.0s, inside the allowance."
 - "Lambda assessment: field_semantics.yaml ships in seven active functions. Six redeploy through the automatic DuckLake channel at merge (VP 7); the content reader waits for the operator's next approved run (VP 8), and the older order is harmless because no reader depends on order."
 - "LAMBDA-DEPLOY DEFERRED (Decision 79) for data-pipeline: compute_affected_artifacts flags it only through its docs/ROADMAP-PLATFORM.yaml asset; no handler, include or config path changes. No deploy owed."
@@ -542,7 +554,24 @@ execution_steps:
 - "Regenerate config/ops_verbs/field_semantics.yaml with bin/venv-python -m scripts.schema_to_field_semantics; never edit it by hand."
 - "Commit, then execute Verification Plan steps 1 to 6 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
 - "After the merge, VP 7 and VP 8, each read recorded in the proof PR."
-- "Report: what was implemented, the verification results and how many rows ship."
+- "Report: what was implemented, the verification results, how many rows ship, and the two live risks re-checked at the hand-off - the Decision citations rec-6926 still owes and what the shared-file builds on main changed."
 rollback: Revert the squash commit; the next automatic deploy ships the earlier order. No stored row, schema or rule is touched.
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:5ec003314e3cacbd1404aee4809ee360a00127ff003d49041b01fcd8362bfce9'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 3
+  nits: 7
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/159684159334
+  findings:
+  - {id: "5d:scope[config/agents/source_registry.yaml]", severity: blocking, origin: mechanical, anchor: "constraints[3]", subject: "The partition rule puts canary-persona and terraform-plan-review in the shipped part, the scope rows do not, and the leg cannot decide them", disposition: fixed}
+  - {id: "5c:scope[scripts/checks/ops_governance/check_source_registry.py]", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/ops_governance/check_source_registry.py]", subject: "The changed guard states no outcome for a malformed instance part, a loader ValueError or an id only a persona index names", disposition: fixed}
+  - {id: "12n:scope[tests/test_field_semantics_event_projection.py]", severity: blocking, origin: mechanical, anchor: "constraints[12]", subject: "Near-cap scope files carry no relief step, only a stop", disposition: fixed}
+  - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Red lines depend on head code that never calls role_rel for the release role and on nodes that resolve the parts by role", disposition: fixed}
+  - {id: "5d:scope[tests/checks/contracts/test_validate_ops_rule_source.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/contracts/test_validate_ops_rule_source.py]", subject: "The scope row omits the fixture migration", disposition: fixed}
+  - {id: "5d:scope[scripts/checks/contracts/validate_actions_capacity.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_actions_capacity.py]", subject: "The module docstring names the deleted path", disposition: fixed}
+  - {id: "12c-1:test_obligations[docs/contracts/path-roles.yaml]", severity: nit, origin: judgement, anchor: "test_obligations[docs/contracts/path-roles.yaml]", subject: "The obligation's behaviour is not the named test's stated content", disposition: fixed}
+  - {id: "5d:test_obligations", severity: nit, origin: mechanical, anchor: "scope[config/agent/data_quality/source_registry.yaml]", subject: "The Delete row has no obligation", disposition: fixed}
+  - {id: "10:context", severity: nit, origin: judgement, anchor: "context[1]", subject: "Re-check the Decision 294 citations (rec-6926) and the merge order at the hand-off, and keep both in the build report", disposition: fixed}
+  - {id: "5d:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "Whether validation_result has --verify-head was untraced; it does (scripts/checks/validation_result.py:340)", disposition: fixed}
