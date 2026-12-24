@@ -109,6 +109,7 @@ def test_ratchet_rows_resolve() -> None:
             assert row["role"] in roles and row["direction"] in DIRECTIONS and row["guard"] in checks, row["id"]
             if "seed" in row:
                 assert isinstance(_resolve(row["seed"]), (set, frozenset)), row["id"]
+        assert (default == "absent") == ("specs" not in row), row["id"]
         if default in ("absent", "none"):
             continue
         if "#" in default:
@@ -117,6 +118,8 @@ def test_ratchet_rows_resolve() -> None:
         else:
             value = _resolve(default)
             assert isinstance(value, (int, float)) and not isinstance(value, bool), row["id"]
+    r1, r3 = (next(row for row in table["rows"] if row["id"] == rid) for rid in ("composite_r1", "composite_r3"))
+    assert r1["direction"] == _spec_of(r3["specs"][0]).gated_direction
     for entry in table["not_rows"]:
         assert (ROOT / entry["path"]).exists(), entry["path"]
         if entry["kind"] == "non_ratchet":
