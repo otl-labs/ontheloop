@@ -38,7 +38,7 @@ scope:
       classify_plan tests acting_drift(plan) where it tested resource_drift; the pending_codification and converged
       tests and the unparseable branch stay as they are. --classify-plan reads the plan from stdin instead of PLAN_JSON
       (no caller keeps the variable; empty stdin is unparseable, so out-of-band drift). The module docstring's incident
-      paragraph and table are cut to the new rule, so the file does not grow (499 lines today).
+      paragraph and table are cut to the new rule (410 of 500 SLOC today, headroom 90).
     new_imports: [scripts.ci.plan_names_core]
   - file: scripts/ci/unexpected_drift.py
     action: Create
@@ -50,12 +50,16 @@ scope:
       it equals, name for name and as parsed JSON, the aws_iam_role_policy rows Terraform manages for that role in the
       plan's prior_state. An entry it cannot read is a difference; a document that is no plan raises. The digest is one
       sha256 over the raw address and the remaining attributes' values, or the address and actions when the object is
-      gone. main(plan path) reads convergence/personal/seen-drift.json (only a 404 or NoSuchKey means no list), prints
-      one line per difference ("::warning::New" or "Known", normalised address, attribute names) and a line counting
-      the unexpected, new and routine entries, puts
-      the metric UnexpectedDriftFound when a digest is new or no list exists yet, then writes the list of current
-      digests. The metric goes first and the list last, so a failure exits 1 and the next run alerts again. AWS calls go
-      through the aws CLI (Decision 293 freezes new boto3 imports; rec-5816 owns CLI calls); an error line names the call and AWS error code only.
+      gone. main(plan path) reads s3://agent-platform-data-lake/convergence/personal/seen-drift.json (only a 404 or
+      NoSuchKey means no list), prints "New change made outside Terraform: <normalised address>: <attribute names>" (after
+      "::warning::") or "Known change made outside Terraform: ..." per difference and "Unexpected drift: N, new: N,
+      routine: N", puts the metric UnexpectedDriftFound when a digest is new or no list exists yet, then writes the list
+      of current digests. The metric goes first and the list last, so a failure exits 1 and the next run alerts again.
+      Two identities, one per service: the S3 read and write use the job's own credentials, the planner role in the
+      reserved session, which alone may write convergence/personal/ (oidc_pipeline_roles.tf ConvergenceRecordWrite); only
+      put-metric-data passes --profile drift-alert, the branch role, which may put this namespace and is denied that
+      prefix. No IAM changes. AWS calls go through the aws CLI (Decision 293 freezes new boto3 imports; rec-5816 owns CLI
+      calls); an error line names the call and AWS error code only.
     new_imports: [scripts.ci.plan_names_core]
   - file: .github/workflows/terraform-drift.yml
     action: Modify
@@ -63,16 +67,20 @@ scope:
       (1) The Handle drift step's classify line becomes
       VERDICT=$(python3 -m scripts.ci.convergence_classify --classify-plan < terraform/personal/tfplan.json), and the
       pending-codification rec text says "no out-of-band drift behind it" instead of "NO resource_drift". (2) The plan
-      step renders tfplan.json on exit 0 as well as 2. (3) Two last steps run on both exits unless the job was cancelled:
-      configure-aws-credentials for the branch CI role as the profile drift-alert (the planner role cannot put a metric),
-      then id unexpected_drift, python3 -m scripts.ci.unexpected_drift terraform/personal/tfplan.json. The header's
-      exit-code lines say so.
+      step renders tfplan.json on exit 0 as well as 2. (3) Two last steps, each with the condition !cancelled() &&
+      (steps.plan.outputs.plan_ec == '0' || steps.plan.outputs.plan_ec == '2'), so a held lock (lock_skip) stays a green
+      no-op and a failed plan fails once: configure-aws-credentials for the branch CI role with aws-profile drift-alert
+      (the job's own planner credentials stay in the environment), then id unexpected_drift, named "Alert on changes made
+      outside Terraform", python3 -m scripts.ci.unexpected_drift terraform/personal/tfplan.json. The header's exit-code
+      lines say so.
   - file: terraform/personal/unexpected_drift_alarm.tf
     action: Create
     purpose: >-
-      aws_cloudwatch_metric_alarm.unexpected_drift_found: Sum of AgentPlatform/ConvergenceHealth UnexpectedDriftFound at or
-      above 1 in one 300 s period, missing data not breaching, alarm action aws_sns_topic.alerts (the operator's email,
-      Decision 39), no OK action, actions_enabled = local.workflow_dispatch_production.
+      aws_cloudwatch_metric_alarm.unexpected_drift_found, alarm_name agent-platform-unexpected-drift-found: Sum of
+      AgentPlatform/ConvergenceHealth UnexpectedDriftFound (no dimensions) at or above 1 in one 300 s period, missing data
+      not breaching, alarm action aws_sns_topic.alerts, whose subscription aws_sns_topic_subscription.company_alerts_email
+      is the operator's alerts mailbox (Decision 39), no OK action. actions_enabled is left at its default, true, not tied
+      to local.workflow_dispatch_production, which is not code-owned; only the drift check puts the metric.
   - file: config/composite_action_body_baseline.yaml
     action: Modify
     purpose: The unexpected_drift step's one-line body gets its row (1), and the plan step's ceiling falls to its new size.
@@ -85,8 +93,13 @@ scope:
   - file: .github/CODEOWNERS
     action: Modify
     purpose: >-
-      The sidecar's fourth block, word for word: the new module, its test and the alarm need the operator's review, so no
-      agent can widen what counts as routine or switch the alarm off alone.
+      The sidecar's fourth block, word for word: a change to the module, its test or the alarm waits for the operator's
+      review. GitHub enforces it on agents: they act as otl-labs-agent, which is no code owner and never a bypass actor
+      (the ruleset API's current_user_can_bypass reads never), so the file's older "procedural until rec-2827" notes
+      predate that login (rec-6293). Other ways to the same end: removing the step (terraform-*.yml is owned) or changing
+      plan_names_core.py (owned); a new helper needs an edit to the module; deleting the alarm, topic or subscription is a
+      destroy, which the guard sends to the operator (Decision 77); stopping the EventBridge schedule leaves the owned
+      workflow's own cron. The operator's own login keeps its admin bypass (Decision 83).
   - file: docs/contracts/terraform-personal-cd.yaml
     action: Modify
     purpose: >-
@@ -123,8 +136,9 @@ scope:
     purpose: >-
       Two new nodes that run the workflow's own shell. test_drift_workflow_classifies_a_plan_larger_than_one_env_string
       takes the VERDICT= line from the Handle drift step and runs it against a generated plan over 128 KiB (exit 126 with
-      the old line). test_drift_workflow_renders_and_checks_the_plan_on_every_clean_exit runs the plan step with a stub
-      terraform for exits 0 and 2, asserts tfplan.json is written, and asserts both alert steps run on that exit.
+      the old line). test_drift_workflow_renders_and_checks_the_plan_on_every_clean_exit, parametrised over four cases,
+      runs the plan step with a stub terraform: exits 0 and 2 write tfplan.json and both alert steps' conditions accept
+      them; a held lock (lock_skip) and a failed plan write none and neither condition accepts them.
   - file: tests/test_unexpected_drift.py
     action: Create
     purpose: >-
@@ -174,10 +188,10 @@ verification_plan:
       bin/venv-python -m pytest
       tests/test_terraform_drift_acceptance.py::test_drift_workflow_classifies_a_plan_larger_than_one_env_string
       tests/test_terraform_drift_acceptance.py::test_drift_workflow_renders_and_checks_the_plan_on_every_clean_exit -q
-    expected: exit 0, three cases pass
+    expected: exit 0, five cases pass (one node, and one parametrised over four)
     fix_if: exit 126 or "Argument list too long" means the line still passes the plan as an argument or variable
     hermetic: true
-    expected_literals: ["3 passed"]
+    expected_literals: ["5 passed"]
     graduation: graduate
     graduation_check_id: drift-check-reads-plan-workflow-line
   - step: 3
@@ -275,7 +289,8 @@ verification_plan:
       agent-platform-unexpected-drift-found --query 'MetricAlarms[0].[StateValue,StateReason,StateUpdatedTimestamp]'
       --output text
     expected: >-
-      At least one datapoint, an alarm state change just after it, and the operator's word that the email arrived.
+      At least one datapoint, an alarm state change just after it, and the operator's word that the email arrived at the
+      mailbox behind aws_sns_topic_subscription.company_alerts_email.
     fix_if: >-
       No datapoint: read the unexpected_drift step of the newest run. A datapoint earlier than the alarm: the alert was
       lost, so report what that run's log names to the operator by hand and prove the email on the next alert.
@@ -287,25 +302,27 @@ verification_plan:
   - step: 10
     phase: post-deploy
     action: >-
-      Read every drift run since the merge: none crashed, at least one that found a change (plan exit 2) measured a verdict,
-      and each new difference is listed so that repeated noise is reported to the plan owner, never added to the routine set
+      Read every drift run since the merge: none crashed, no alert step failed, at least one that found a change (plan exit
+      2) measured a verdict, and each new difference is listed so that repeated noise is reported to the plan owner, never added to the routine set
       by the build.
     command: >-
       : "${MERGE_SHA:?set MERGE_SHA to the build merge commit}" && T=$(gh api
       "repos/otl-labs/ontheloop/commits/$MERGE_SHA" --jq .commit.committer.date) && FOUND= && for P in 1 2 3 4 5 6 7 8; do
       for R in $(gh api
       "repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?status=completed&per_page=100&page=$P" --jq
-      ".workflow_runs[] | select(.created_at > \"$T\") | .id"); do J=$(gh api
-      "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] | select(.name == "drift-detect") | .id') && L=$(gh api
-      "repos/otl-labs/ontheloop/actions/jobs/$J/logs") && if printf '%s\n' "$L" | grep -q 'Argument list too long'; then
-      echo "run $R crashed"; exit 1; fi; printf '%s\n' "$L" | grep -E 'New change made outside Terraform: |Unexpected drift:
-      [0-9]+' ; if printf '%s\n' "$L" | grep -E 'Measured verdict this cycle: [a-z_]+ '; then echo "run $R"; FOUND=1; fi;
-      done; done; [ -n "$FOUND" ]
+      ".workflow_runs[] | select(.created_at > \"$T\") | .id"); do A=$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] | select(.name == "drift-detect") | "\(.id)
+      \([.steps[] | select(.name == "Alert on changes made outside Terraform") | .conclusion] | first)"') && L=$(gh api
+      "repos/otl-labs/ontheloop/actions/jobs/${A%% *}/logs") && if [ "${A##* }" = failure ] || printf '%s\n' "$L" | grep -q
+      'Argument list too long'; then echo "run $R failed"; exit 1; fi; printf '%s\n' "$L" | grep -E 'New change made outside
+      Terraform: |Unexpected drift: [0-9]+' ; if printf '%s\n' "$L" | grep -E 'Measured verdict this cycle: [a-z_]+ ';
+      then echo "run $R"; FOUND=1; fi; done; done; [ -n "$FOUND" ]
     expected: >-
-      exit 0; at least one run prints a verdict and every run prints a count line. With only an approval waiting, the
+      exit 0; at least one run prints a verdict, and every run that got a plan prints a count line. With only an approval waiting, the
       verdict is pending_codification. Recorded in docs/plans/proof/drift-check-reads-plan.yaml.
     fix_if: >-
-      exit 1 with no verdict means no change has waited since the merge: check again after the next gated change. An
+      "run N failed" means that run's alert step failed or the crash is back: its error line names the AWS call and code; stop
+      and report to the plan owner. exit 1 with no verdict means no change has waited since the merge: check again after the next gated change. An
       out_of_band_drift verdict is read against the run's Terraform plan text before anything is changed.
     hermetic: false
     after_merge: true
@@ -319,7 +336,7 @@ test_obligations:
     test_selector: tests/test_plan_names_core.py::test_acting_drift_counts_only_what_a_planned_change_undoes_or_reads
     red_green_expectation: red before (no acting_drift on main), green after
   - source: scripts/ci/convergence_classify.py
-    behavior: --classify-plan reads a plan of any size from stdin, and routine drift beside a waiting change is pending_codification
+    behavior: drift that no planned change undoes or reads, beside a waiting change, is pending_codification (stdin is VP 1's first node)
     verification_step: 1
     test_selector: tests/test_convergence_classify.py::test_refresh_only_drift_on_unchanged_resource_is_pending_codification
     red_green_expectation: red before (out_of_band_drift), green after
@@ -408,6 +425,7 @@ gate_rounds:
   - {gate: wording-check, round: 1, verdict: PASS, digest: 6558e7703f9dd52f3d25124b43cd0e112937df0b67a50c607ca4028fa29e1e37, base: a7a7403893720786ceff4d5d94834d1085e99988, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b81b20dac3e27f99e326b042f4ef4e5e95d7c145bfb2b590d71bb853a312f9a8"}
   - {gate: wording-check, round: 2, verdict: PASS, digest: 9244b8eed6205ec3641c5627615a1e13a099d81b5be2adf4a77f89a8259c1f7c, base: 59cf95c7d3cce7681d3df7cecaaca4e8b62ed6b4, selection: complete}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 4, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159580723821", findings: [{id: "5d:scope/scripts/ci/unexpected_drift.py", severity: blocking, origin: mechanical, anchor: "scope[2] scripts/ci/unexpected_drift.py; scope[3] .github/workflows/terraform-drift.yml (3); infrastructure_dependencies", subject: "the plan did not say which role does what; scope now names both: the planner role writes the seen list, the branch role only puts the metric; no IAM change", disposition: fixed}, {id: "5d:scope/.github/workflows/terraform-drift.yml", severity: blocking, origin: judgement, anchor: "scope[3] .github/workflows/terraform-drift.yml (3); verification_plan step 2", subject: "the condition is written out (plan_ec 0 or 2, not cancelled) and the test covers the held lock and the failed plan", disposition: fixed}, {id: "12c:verification_plan/step 10", severity: blocking, origin: mechanical, anchor: "verification_plan step 10", subject: "follows the identity fix; step 10 now also fails on a failed alert step and says what to do", disposition: fixed}, {id: "5c:scope/.github/CODEOWNERS", severity: blocking, origin: judgement, anchor: "scope[7] .github/CODEOWNERS", subject: "agents act as otl-labs-agent, no code owner and never a bypass actor (ruleset API); the row now says so and lists the other ways round; the alarm no longer reads the unowned local", disposition: fixed}, {id: "5d:scope/scripts/ci/unexpected_drift.py#aws-profile", severity: nit, origin: judgement, anchor: "scope[2] scripts/ci/unexpected_drift.py; context line on configure-aws-credentials", subject: "--profile drift-alert on put-metric-data alone is stated in scope", disposition: fixed}, {id: "12c:verification_plan/step 10#greps", severity: nit, origin: judgement, anchor: "verification_plan step 10; scope[2] scripts/ci/unexpected_drift.py", subject: "both output lines are pinned in scope", disposition: fixed}, {id: "5d:scope/terraform/personal/unexpected_drift_alarm.tf", severity: nit, origin: judgement, anchor: "scope[4] terraform/personal/unexpected_drift_alarm.tf; verification_plan steps 8 and 9", subject: "alarm_name, no dimensions and the subscription are pinned; VP 9 names the mailbox", disposition: fixed}, {id: "5d:scope/scripts/ci/convergence_classify.py#size", severity: nit, origin: mechanical, anchor: "scope[1] scripts/ci/convergence_classify.py", subject: "410 of 500 SLOC stated", disposition: fixed}, {id: "12c:nit:verification_plan/step 2", severity: nit, origin: mechanical, anchor: "verification_plan step 2", subject: "the second node is parametrised over four cases; 5 passed", disposition: fixed}, {id: "12c-1:test_obligations/scripts/ci/convergence_classify.py", severity: nit, origin: judgement, anchor: "test_obligations[1] scripts/ci/convergence_classify.py", subject: "behaviour cut to what the selector asserts", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
