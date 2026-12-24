@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.decisions_md import decision_paths
 from scripts.preflight import reversal_reviews as rr
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL = "  - id: c1\n    kind: manual\n    description: d\n"
@@ -63,6 +65,15 @@ def test_overdue_stanza_yields_exactly_one_rec(tmp_path: Path) -> None:
     second, _ = _run(paths, store)
     assert len(store.recs) == 1 and first["filed"] == 1 and second["filed"] == 0 and second["owned"] == 1
     assert lines[0].startswith("[reversal_review] Decision 901 manual-review-due filed rec-")
+
+
+def test_default_files_are_the_active_projects(fixture_project: Path) -> None:  # noqa: F811
+    live = decision_paths()[0]
+    live.parent.mkdir(parents=True)
+    live.write_text(_stanza(901, "2020-01-01"), encoding="utf-8")
+    lines: list[str] = []
+    out = rr.run(dry_run=True, reader=Store(), emit=lines.append)
+    assert out["due"] == 1 and lines[:1] == ["[reversal_review] Decision 901 manual-review-due would-file"]
 
 
 def test_filed_rec_fields(tmp_path: Path) -> None:
