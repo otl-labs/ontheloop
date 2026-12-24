@@ -38,7 +38,8 @@ scope:
       MONITOR_CLEARED = "monitor_cleared" joins CLOSURE_BASES, and basis_refusal accepts it when
       registered_probes.starts_with_registered_probe(stored acceptance, stored source) and, for source ci_rca only, the
       stored file is CI_RCA_MONITOR_FILE ("scripts/ci_rca/dedup.py"), because that monitor shares its source with real CI
-      failures. Decided from the stored row, never from the write.
+      failures. A stored acceptance that is not a string (NULL on old rows) is refused before the matcher runs. Decided from
+      the stored row, never from the write.
     new_imports: [scripts.ops_portal.registered_probes]
   - file: scripts/ops_portal/closure_gate.py
     action: Modify
@@ -87,7 +88,7 @@ scope:
     new_imports: []
   - file: scripts/convergence_health/budget_ingest.py
     action: Modify
-    purpose: The comment near line 380 that cites purge_postmortems_for as precedent drops the citation; no code changes.
+    purpose: The docstring of _fetch_resolved_budget_recs drops its citation of purge_postmortems_for as precedent; no code changes.
   - file: scripts/rec_episode.py
     action: Modify
     purpose: >-
@@ -108,7 +109,8 @@ scope:
     action: Modify
     purpose: >-
       The dedup-effectiveness close leg passes the same monitor_cleared record. Its row stores
-      file=scripts/ci_rca/dedup.py and the registered --assert-dedup-clear acceptance, which is what the ci_rca arm needs.
+      file=scripts/ci_rca/dedup.py and the registered --assert-dedup-clear acceptance, which is what the ci_rca arm needs. About 3 lines on 477 of
+      500.
     new_imports: [scripts.ops_portal.closure_basis]
   - file: scripts/cost_reconciliation.py
     action: Modify
@@ -136,14 +138,13 @@ scope:
       trailer_acceptance_gate, as rec-6736's build left it: the refusal semantics say an absent record is refused on a move into a bound status; the
       structural-binding sentence no longer says an absent record passes; residual (i) goes, leaving rec-4001's as the one
       residual. A terse amendment_log row. Byte budget 54,542: the removed residual (about
-      220 bytes on main at planning) should pay for the added words and the row, and VP 6 measures the file. If it is over, run
-      scripts.checks.contracts.amendment_compact --write, then cite the new Decision in place of repeated words, keeping
-      every pointer key (Decision 275 cl.3); never raise. approved_text_binding is not touched.
+      220 bytes on main at planning) should pay for the added words and the row, and VP 6 measures the file. If it is over, cite
+      the new Decision in place of repeated words by hand (amendment_compact selects no row here), keeping every pointer key (Decision 275 cl.3); never raise. approved_text_binding is not touched.
   - file: docs/contracts/ci-rca-lifecycle.yaml
     action: Modify
     purpose: >-
       closure_dependency.manual_route: the "direct update_rec residual" words and their rec-6403 owner go. A terse
-      amendment_log row; the text shrinks.
+      amendment_log row; the text shrinks, so the one new line fits the 13 spare.
   - file: docs/contracts/post-merge-proof.yaml
     action: Modify
     purpose: >-
@@ -175,7 +176,7 @@ scope:
     action: Modify
     purpose: >-
       New: test_monitor_cleared_accepts_a_registered_probe_row (one row per source in the census's MONITOR_SOURCES, its
-      acceptance taken from the registry), test_monitor_cleared_refuses_an_unregistered_acceptance,
+      acceptance taken from the registry), test_monitor_cleared_refuses_an_unregistered_acceptance (a null acceptance among its cases),
       test_monitor_cleared_refuses_another_sources_probe, test_monitor_cleared_ci_rca_needs_the_monitor_file (a real CI
       failure rec carrying the dedup probe as acceptance but another file is refused). test_unknown_basis_refused drops
       monitor_cleared from its unknown names; test_fingerprint_matches_the_dedup_probe_workflow asserts the workflow
@@ -326,7 +327,7 @@ verification_plan:
       bin/venv-python -m pytest tests/ops_data_portal tests/ops_portal tests/ci_rca/test_close_recs_from_trailer.py
       tests/test_ci_rca_inactivity_sweep.py tests/test_rec_episode.py tests/test_ci_rca_probe_health.py
       tests/test_ci_rca_gauges.py tests/test_cost_reconciliation.py tests/test_rec_relevance.py
-      tests/checks/decisions/test_append_only_census_recs.py tests/convergence_health tests/backlog_health
+      tests/checks/decisions/test_append_only_census_recs.py tests/convergence_health tests/test_backlog_health_escalate.py tests/ci/test_actions_capacity_alarm.py
       tests/test_ops_portal_facade.py tests/test_ops_portal_incremental_cache.py tests/verify_ci_workflow
       tests/test_machine_closer_census.py -q -n 4
     expected: exit 0
@@ -361,13 +362,15 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Live close through the real writer: dispatch dedup-probe.yml on the pushed build branch (workflow_dispatch, no
-      inputs; it files one synthetic rec, bumps it and closes it), RUN being the run it started.
+      inputs; it files one synthetic rec, bumps it and closes it), RUN being the run it started. The job signs in as
+      agent-platform-github-ci-branch, whose trust covers refs/heads/main and refs/heads/agent/* (terraform/personal/oidc_ci_roles.tf),
+      so the build runs on an agent/* branch, as every project thread's harness-assigned branch is.
     command: >-
-      : "${RUN:?set RUN to the dispatched run id}" && test "$(gh api repos/otl-labs/ontheloop/actions/runs/$RUN --jq
+      : "${RUN:?set RUN to the dispatched run id}" && git branch --show-current | grep -q "^agent/" && test "$(gh api repos/otl-labs/ontheloop/actions/runs/$RUN --jq
       '[.path, .head_sha, .event, .conclusion] | join(" ")')" = ".github/workflows/dedup-probe.yml $(git rev-parse HEAD)
       workflow_dispatch success"
     expected: exit 0; the run on the build head concluded success, which it does only when its synthetic rec closed (a refused close raises and fails the job)
-    fix_if: the run fails; read its log, fix the basis or the workflow, close any leftover synthetic rec by re-running the probe (its pre-clean closes it)
+    fix_if: the build's branch is not agent/*, so tell the coordinator before the build starts (never widen the role's trust); or the run fails, so read its log, fix the basis or the workflow, close any leftover synthetic rec by re-running the probe (its pre-clean closes it)
     hermetic: false
     expected_literals: []
     graduation: waive
@@ -572,11 +575,25 @@ gate_rounds:
       - {id: "12c-1:test_obligations[source=scripts/preflight/ci_rca_gauges.py]", severity: nit, origin: judgement, anchor: "test_obligations", subject: "the gauges obligation names the gauges test", disposition: applied-wording}
       - {id: "5b:scope[docs/contracts/git-ops.yaml].purpose", severity: nit, origin: judgement, anchor: "context", subject: "context names the other unbuilt plan on git-ops.yaml", disposition: applied-wording}
       - {id: "5d:verification_plan[step=4].action", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "VP 4 says four rows pass only after execution step 1", disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159647823516
+    findings:
+      - {id: "5c:verification_plan[step=5].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=5]", subject: "VP 5 states the job's identity and needs an agent/* branch, which project threads have", disposition: fixed}
+      - {id: "5d:verification_plan[step=3].command", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "tests/backlog_health does not exist; VP 3 names tests/test_backlog_health_escalate.py", disposition: fixed}
+      - {id: "5d:scope[scripts/convergence_health/budget_ingest.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/convergence_health/budget_ingest.py]", subject: "the citation is named by its function, not a line", disposition: applied-wording}
+      - {id: "5c:scope[scripts/ops_portal/closure_basis.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_basis.py]", subject: "a null stored acceptance is refused, not a crash", disposition: applied-wording}
+      - {id: "5d:scope[scripts/ops_portal/closure_basis.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_basis.py]", subject: "execution step 1 checks rec-6736's two signatures", disposition: applied-wording}
+      - {id: "12n:scope[docs/contracts/git-ops.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/git-ops.yaml]", subject: "the byte relief is by hand; the tool selects no row there", disposition: applied-wording}
+      - {id: "12n:scope[scripts/preflight/ci_rca_gauges.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/preflight/ci_rca_gauges.py]", subject: "both near-cap rows state their headroom", disposition: applied-wording}
 pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Bring in origin/main, re-run scripts.ci_rca.red_overlap and tests/test_machine_closer_census.py, and classify any closer added since planning. Rewrite the acceptance of rec-3699, rec-3700, rec-3701 and rec-3702 through update_rec to its source's registered probe (registered_probes.registered_probe(source, '--assert-clear'); an equal check, the same escalate dry run with an exit code in place of a grep), and read the four back. The old code accepts the new form, so this is safe before the merge."
+  - "Confirm the build branch is agent/* (VP 5). Bring in origin/main, check that closure_basis.py has basis_refusal(basis, existing, stored_ctx, *, now=None) and attested_record_for(rec_id, approval_ref, closure_verdict) as rec-6736's plan states them, re-run scripts.ci_rca.red_overlap and tests/test_machine_closer_census.py, and classify any closer added since planning. Rewrite the acceptance of rec-3699, rec-3700, rec-3701 and rec-3702 through update_rec to its source's registered probe (registered_probes.registered_probe(source, '--assert-clear'); an equal check, the same escalate dry run with an exit code in place of a grep), and read the four back. The old code accepts the new form, so this is safe before the merge."
   - "Tests first, per the test rows of scope; then registered_probes.py, acceptance_lint.py, capabilities.yaml, closure_basis.py and closure_gate.py; run VP 2's gate nodes."
   - "The closers: rec_episode.py, probe_health.py, ci_rca_gauges.py, cost_reconciliation.py, append_only_census_recs.py, dedup-probe.yml. Then the deletions and their references. Run VP 1-3."
   - "After adding its row, run scripts.checks.contracts.amendment_compact --write on each of the five edited contracts (Decision 282 cl.1), then VP 6."
