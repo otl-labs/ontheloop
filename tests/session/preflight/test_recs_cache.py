@@ -19,7 +19,7 @@ from tests.fixtures.session_preflight_module import preflight as _preflight  # n
 class TestNonAutomatableRecommendations:
     def test_non_automatable_fields_in_preflight_output(self, tmp_path: Path) -> None:
         """non_automatable_recommendations and non_automatable_details appear in preflight JSON."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
@@ -44,7 +44,6 @@ class TestNonAutomatableRecommendations:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -172,7 +171,7 @@ class TestRecsReadStatusDegradation:
 
     def test_reader_unreachable_yields_loud_degraded_signal_not_false_zero(self, tmp_path: Path) -> None:
         """reader_unreachable -> report shows recs_read_status=reader_unreachable (Decision 55 / T2.19)."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
 
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
@@ -212,7 +211,6 @@ class TestRecsReadStatusDegradation:
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_recs", return_value=[]),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()

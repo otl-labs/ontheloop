@@ -1,26 +1,19 @@
 """Shared primitives for the scripts/preflight package.
 
-SOLE source of shared constants, path primitives, and reader/timestamp helpers used by every
-session_preflight domain module. No dependency on scripts.session.preflight (no import cycle).
+SOLE source of shared constants and reader/timestamp helpers used by every session_preflight domain
+module; paths resolve at call time through scripts.paths. No dependency on scripts.session.preflight (no import cycle).
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from scripts.aws_profile import resolve_aws_profile  # noqa: F401
 from scripts.s3_log_store import get_backend, read_jsonl  # noqa: F401
 from src.common.ducklake_reader_client import make_reader as _make_reader  # noqa: F401
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-TERRAFORM_DIR = ROOT / "terraform"
-ROADMAP_FILE = ROOT / "docs" / "ROADMAP-PLATFORM.yaml"
-ROADMAP_PLATFORM_PATH = ROOT / "docs" / "ROADMAP-PLATFORM.yaml"
-DECISIONS_FILE = ROOT / "docs" / "DECISIONS.md"
 STRATEGIC_REVIEW_LOOKBACK_DAYS = 30
-PRIORITY_QUEUE_FILE = ROOT / "logs" / "priority-queue" / ".priority-queue.jsonl"
 _NON_AUTOMATABLE_SOFTCAP = 250
 
 
