@@ -14,6 +14,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts import validate_glossary as vg
+from scripts.checks.decisions.consolidation_inventory import _structured as inventory
 
 _REPO = Path(__file__).resolve().parents[3]
 _ROWS = "ontheloop/glossary/read_as.yaml"
@@ -405,6 +406,12 @@ def test_a_key_beside_the_rows_fails(repo: Path, capsys: pytest.CaptureFixture[s
     _dump(repo, _ROWS, {**_load(repo, _ROWS), "extra": 1})
     failed = _run(repo)
     assert failed == ["Glossary"] and "keys ['amendment_log', 'extra', 'read_as'] differ" in capsys.readouterr().out
+
+
+def test_the_inventory_notes_a_missing_rows_file(tmp_path: Path) -> None:
+    notes: list[dict[str, str]] = []
+    assert inventory.glossary(tmp_path, (27,), {}, notes) == []
+    assert notes == [{"surface": _ROWS, "reason": "surface file is missing"}]
 
 
 def test_entry_resolves_and_is_sequenced() -> None:
