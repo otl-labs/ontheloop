@@ -21,11 +21,10 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.validation_result import ATTEST_RULES, attests_head, evidence_path_for, load_record
+from scripts.paths import contract_rel
 
 if TYPE_CHECKING:
     from scripts.session.handoff_push_parse import ParsedPush
-
-GIT_OPS_PATH = "docs/contracts/git-ops.yaml"
 
 
 @dataclass(frozen=True)
@@ -60,7 +59,7 @@ def _run(args: list[str], cwd: Path) -> tuple[bool, str]:
 def _load_base_ref_yaml(cwd: Path) -> dict | None:
     """Read origin/main:docs/contracts/git-ops.yaml as a dict. None on any unknown (no
     origin/main ref, unreadable/malformed YAML, or non-mapping content) -- fail closed."""
-    ok, text = _run(["show", "origin/main:" + GIT_OPS_PATH], cwd)
+    ok, text = _run(["show", "origin/main:" + contract_rel("git-ops.yaml")], cwd)
     if not ok:
         return None
     try:

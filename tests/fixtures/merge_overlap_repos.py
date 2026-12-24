@@ -9,13 +9,24 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from scripts.paths.roles import ROLES_REL
+from tests.fixtures.project_root import project_file_rel
+
 CONFIG_REL = "docs/contracts/project-configuration.yaml"
 PERSONAS = ("code_reviewer", "decision_scout", "plan_critic")
+FINGERPRINT_MODULES = (
+    "scripts/contract_rules.py",
+    "scripts/decisions_md.py",
+    "scripts/platform_roadmap_gate_rules.py",
+    "scripts/platform_roadmap_models.py",
+    "scripts/platform_roadmap_state.py",
+)
 VERDICT_APP_ID = 900001
 REAL_ROOT = Path(__file__).resolve().parents[2]
 GITHUB_URL = "https://github.com/otl-labs/ontheloop"
@@ -67,11 +78,23 @@ def config_text(values: dict[str, str] | None = None, *, rows: bool = True, app_
     return "\n".join(lines) + "\n"
 
 
+def local_config_text() -> str:
+    """config_text plus the files key the path resolver reads from the checkout, for a test that edits it locally."""
+    real = yaml.safe_load((REAL_ROOT / CONFIG_REL).read_text(encoding="utf-8"))["files"]
+    return config_text() + yaml.safe_dump({"files": real})
+
+
 def commit(repo: Path, rel: str, text: str, message: str = "change") -> str:
     write(repo, rel, text)
     git(repo, "add", "-A")
     git(repo, "commit", "-m", message)
     return git(repo, "rev-parse", "HEAD")
+
+
+def write_layout(repo: Path, roles_text: str | None = None) -> None:
+    """The settings file and the role table the merge gate's scout-input leg resolves a project from."""
+    write(repo, project_file_rel(), "schema_version: 1\n")
+    write(repo, ROLES_REL, roles_text or (REAL_ROOT / ROLES_REL).read_text(encoding="utf-8"))
 
 
 class Fixture:
@@ -85,6 +108,7 @@ class Fixture:
         subprocess.run(["git", "init", "--bare", "-b", "main", str(self.origin)], check=True, capture_output=True)
         git(self.work, "init", "-b", "main")
         git(self.work, "remote", "add", "origin", self.origin_url)
+        write_layout(self.work)
         commit(self.work, "a.txt", "a\n", "seed")
         commit(self.work, "b.txt", "b\n", "seed b")
         commit(self.work, CONFIG_REL, config_text(), "seed config")
@@ -218,6 +242,7 @@ def install_project(project: Path) -> None:
         "scripts/ops_portal/__init__.py",
         "scripts/ops_portal/trailer_closure_gate.py",
         "scripts/paths/__init__.py",
+        "scripts/paths/at_ref.py",
         "scripts/paths/contracts.py",
         "scripts/paths/roles.py",
         "scripts/paths/roots.py",
@@ -225,15 +250,30 @@ def install_project(project: Path) -> None:
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REAL_ROOT / rel, dest)
+    for rel in (CONFIG_REL, ROLES_REL):
+        dest = project / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REAL_ROOT / rel, dest)
+    write(project, project_file_rel(), "schema_version: 1\n")
+    shutil.copytree(
+        REAL_ROOT / "scripts/roadmap",
+        project / "scripts/roadmap",
+        ignore=shutil.ignore_patterns("__pycache__"),
+        dirs_exist_ok=True,
+    )
+    for rel in FINGERPRINT_MODULES:
+        shutil.copy2(REAL_ROOT / rel, project / rel)
     for pkg in ("scripts", "scripts/session"):
         (project / pkg / "__init__.py").touch()
     venv_bin = project / ".venv" / "bin"
     venv_bin.mkdir(parents=True, exist_ok=True)
     link = venv_bin / "python"
     if not link.exists():
-        import sys
-
         link.symlink_to(sys.executable)
+        config = Path(sys.prefix) / "pyvenv.cfg"
+        if config.is_file():
+            shutil.copy2(config, project / ".venv")
+            (project / ".venv/lib").symlink_to(Path(sys.prefix) / "lib")
 
 
 def merge_payload(number: object = 1, *, tool: str = "mcp__github__merge_pull_request", **extra: object) -> str:
@@ -301,7 +341,7 @@ def scout_commit(repo: Path, message: str) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
-def scout_make_repo(tmp_path: Path) -> Path:
+def scout_make_repo(tmp_path: Path, roles_text: str | None = None) -> Path:
     """A repo on branch main holding the scout-input tree; branch pr is created from it by scout_pr_branch()."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -310,6 +350,7 @@ def scout_make_repo(tmp_path: Path) -> Path:
     scout_write(repo, "docs/ROADMAP-PLATFORM.yaml", yaml.safe_dump(SCOUT_ROADMAP))
     scout_write(repo, "docs/contracts/north-star.yaml", "stars\n")
     scout_write(repo, "src/a.py", "x = 1\n")
+    write_layout(repo, roles_text)
     scout_commit(repo, "base")
     return repo
 
