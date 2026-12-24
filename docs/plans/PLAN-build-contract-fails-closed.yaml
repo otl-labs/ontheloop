@@ -11,7 +11,7 @@ plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-build-contract-fails-closed.yaml
 phase: T4.40 (in_progress; follows c51's rec-6156, closes no criterion)
-cites: [dec:235, dec:301]
+cites: [dec:235, dec:282, dec:301]
 amends: []
 introduces: []
 scope:
@@ -72,7 +72,7 @@ acceptance_criteria:
 - With the contract as it stands, every accessor returns what it returned before (VP 1).
 - No in-code copy of the prod names, DuckLake zip keys, layer names or size limit is left in scripts/, and nothing refers to a deleted name (VP 2).
 - Test literals still pin every contract value the deleted copy held, the size limit included (VP 1).
-- Importing scripts.build_lambda and scripts.build_lambda_config still reads no contract (VP 1, test_lazy_import_safety).
+- Importing scripts.build_lambda and scripts.build_lambda_config still reads no contract (VP 3 imports both beside a broken contract).
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -107,15 +107,15 @@ verification_plan:
   graduation_waiver_reason: a deletion sweep for this change; the fail-closed tests in step 1 are the standing guard against a new fallback
 - step: 3
   phase: pre-deploy
-  action: The command the deploy jobs run stops, with the named error and a non-zero exit, on a broken contract.
+  action: On a broken contract both modules still import, and the first read stops with the named error and a non-zero exit.
   command: >-
     T=$(mktemp -d) && mkdir -p "$T/docs/contracts" && cp -r scripts src config ontheloop "$T/" && cp docs/contracts/*.yaml "$T/docs/contracts/"
     && P=$(bin/venv-python -c "import sys; print(sys.executable)") && printf 'deploy_targets: [' > "$T/docs/contracts/build-lambda.yaml"
-    && cd "$T" && { "$P" -c "from scripts.build_lambda_config import _build_prod_function_names as f; f()" > out.txt 2>&1; echo "rc=$?"; }
-    && grep -c "BuildContractError: cannot read the build contract" out.txt | sed 's/^/named=/'
-  expected: the call exits 1 and its output names the error once
-  expected_literals: ["rc=1", "named=1"]
-  fix_if: rc=0 (a fallback answered) or no named error
+    && cd "$T" && { "$P" -c "import scripts.build_lambda; from scripts.build_lambda_config import _build_prod_function_names as f; print('imported', flush=True); f()" > out.txt 2>&1; echo "rc=$?"; }
+    && grep -c "BuildContractError: cannot read the build contract" out.txt | sed 's/^/named=/' && grep -cx imported out.txt | sed 's/^/imported=/'
+  expected: the imports succeed, the call exits 1 and its output names the error once
+  expected_literals: ["rc=1", "named=1", "imported=1"]
+  fix_if: rc=0 (a fallback answered), no named error, or no import line (something reads the contract at import)
   hermetic: true
   graduation: waive
   graduation_waiver_reason: the unit tests in step 1 hold the same behaviour for good
@@ -150,7 +150,7 @@ test_obligations:
 constraints:
 - No registry value, workflow, Terraform file or deploy changes.
 - No assertion is loosened (Decision 235); test_anti_drift retires only because the copy it compared is deleted in the same diff, and other test literals keep every value it pinned.
-- Nothing raises at import (AGENTS.md Safety).
+- Nothing in scripts/ reads the contract or raises at import (AGENTS.md Safety).
 - No rescue agents or workaround loops (Decision 55).
 context:
 - 'Evidence, 2026-12-24 at main 894b7fe2, the files in scope unchanged at 52b80378 - the fallback is reached only by its three tests: every job that builds, deploys or resolves installs PyYAML and has the full checkout; deploy_gate freshness runs on bare python3 but takes its names from the command line and never loads this module. The build already hard-requires the contract through _build_lambda_runtime, which raises (rec-6156). Prototype: every node passes across the build, deploy, drift, canary and artifact-grant tests.'
@@ -163,9 +163,10 @@ context:
 - 'red_overlap 2026-12-24 at 52b80378 - clear, no open red.'
 - 'Selection breadth on this scope: breadth_waived declared (predicted test half 115.8-442.8s of a 443s allowance).'
 - 'Graduated entries on the changed test files, all kept, their nodes unchanged - build-lambda-content-addressed-key-test, build-lambda-deploy-function-subset, deploy-record-carries-run-facts, ducklake-deps-all-exact-pinned, ducklake-deps-layer-reproducible, ops-row-rules-wiring, retired-scheduled-agent-functions-not-deployed, syspath-injection-test-under-polluted-path, telemetry-writer-packaging, telemetry-writer-smoke-gate, telemetry-writer-stub-handler. PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb (rec-4841).'
-- 'Decision scout - FLAGS_FOUND, each fixed in this draft. Decision 235 (the size limit lost its literal pin; the boundary tests now hold it), Decision 282 (terse log row), Decision 301 (LAMBDA_SIZE_WARN_BYTES, an unused equal copy, goes too). CITE 301, 235. Decisions triaged: 265 of 265. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 2/5 -- one readable registry replaces a second list agents had to keep in step.'
+- 'Decision scout - round 1 FLAGS_FOUND, each fixed; round 2 NO_FLAGS. Decision 235 (the size limit lost its literal pin; the boundary tests now hold it), Decision 282 (terse log row), Decision 301 (LAMBDA_SIZE_WARN_BYTES, an unused equal copy, goes too). CITE 235, 282, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 2/5 -- one machine-readable registry replaces a second list agents had to keep in step; the effect is confined to the Lambda build tooling.'
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c97ed7f467980284f89bd822e0e6f94641dffa1a2f4a4be56d1121e12806a73c"}
+- {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:52a997409bd186c53afdeb9567b85cc6405471e1cb6935c7c2202da4fef27191"}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
