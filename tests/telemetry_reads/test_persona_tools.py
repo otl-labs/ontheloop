@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from scripts import telemetry_content as cli
+from tests.telemetry_reads.test_persona_listing import GITHUB
 
 pytestmark = pytest.mark.unit
 
@@ -136,3 +137,32 @@ def test_persona_tool_filter_narrows_counts_read_and_search() -> None:
     lister = _three()
     code, out = _persona(["--tool", "Read", "--producer", "litellm", "--read"], lister, Content())
     assert code == 0 and "run R" not in out
+
+
+class DayLister(Lister):
+    """Answers each verb with only the rows whose run started inside the asked days, and records the spans."""
+
+    def __init__(self, runs: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:
+        super().__init__(runs, tools)
+        self.spans: list[tuple[str, str, str]] = []
+
+    def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
+        self.spans.append((verb, p["day_from"], p["day_to"]))
+        inside = {r["session_id"] for r in self.runs if p["day_from"] <= r["session_started_at"][:10] <= p["day_to"]}
+        return [r for r in super().named(verb, **p) if r["session_id"] in inside]
+
+
+def test_persona_tool_filter_reads_one_day_per_listed_run_day_with_pr() -> None:
+    days = {"R1": ("2026-10-01", 11), "R2": ("2026-10-02", 22), "R9": ("2026-10-01", 99)}
+    runs = [
+        {**_run_row(name, "litellm"), "session_started_at": f"{day}T13:00:00+00:00", "workflow_run_id": ci}
+        for name, (day, ci) in days.items()
+    ]
+    lister = DayLister(runs, [_tool_row(name, {"read_tree": (2, 0)}) for name in days])
+    out = io.StringIO()
+    argv = ["persona", "code-review", "--pr", "7", "--tool", "read_tree"]
+    code = cli.main(argv, reader=Content(), out=out, lister=lister, get=GITHUB)
+    reads = [(first, last) for verb, first, last in lister.spans if verb == "persona_tool_calls_window"]
+    assert code == 0 and reads == [("2026-10-01", "2026-10-01"), ("2026-10-02", "2026-10-02")]
+    assert "tool read_tree: matched=2 recorded_without=0 not_recorded=0 unread=0" in out.getvalue()
+    assert " S-R9 " not in out.getvalue()
