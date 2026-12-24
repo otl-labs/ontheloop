@@ -104,6 +104,16 @@ def _project(root: Path, extra: dict[str, str]) -> Path:
     return root
 
 
+@pytest.mark.parametrize("name", ["README.md", "setup.cfg", "tests/test_extra.py"])
+def test_a_tracked_file_outside_src_is_refused_in_the_sdist(tmp_path: Path, name: str) -> None:
+    root = _project(tmp_path / "repo", {distribution.BUILD_ROOT + name: ""})
+    manifest = "include README.md setup.cfg tests/test_extra.py\n"
+    (root / distribution.BUILD_ROOT / "MANIFEST.in").write_text(manifest, encoding="utf-8")
+    table = release_table.loads(yaml.safe_dump({"directories": _DEFAULT}))
+    found = distribution.content_problems(*distribution.build(tmp_path / "dist", root), root=root, table=table)
+    assert f"the sdist holds {name}; only src/, pyproject.toml and LICENSE may" in found
+
+
 _DATA = distribution.SOURCE + "ontheloop/rules.yaml"
 _DEFAULT = {distribution.BUILD_ROOT: "core_engine"}
 

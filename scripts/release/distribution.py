@@ -56,13 +56,13 @@ def _wheel_package(wheel: Path) -> dict[str, bytes]:
         return {name: archive.read(name) for name in names}
 
 
-def _sdist_sources(sdist: Path) -> dict[str, bytes]:
+def _sdist_sources(sdist: Path, tracked: dict[str, bytes]) -> dict[str, bytes]:
     held: dict[str, bytes] = {}
     with tarfile.open(sdist) as archive:
         for member in archive.getmembers():
             name = member.name.partition("/")[2]
             handle = archive.extractfile(member)
-            if handle is not None and not name.startswith(_SDIST_GENERATED):
+            if handle is not None and (name in tracked or not name.startswith(_SDIST_GENERATED)):
                 held[name] = handle.read()
     return held
 
@@ -94,9 +94,13 @@ def content_problems(
     table = table or release_table.load(root / release_table.CONTRACT_REL)
     package, project = _tracked(root, SOURCE), _tracked(root, BUILD_ROOT)
     in_sdist = {name for name in project if name.startswith("src/")} | {"pyproject.toml", "LICENSE"}
+    held = _sdist_sources(sdist, project)
+    # Only src/ is row-checked below, so no other tracked file of the build folder may enter the sdist.
+    unclassified = sorted(held.keys() & project.keys() - in_sdist)
     rows = [_cannot_ship(SOURCE + name, table) for name in sorted(package)]
     return [
         *_differences("the wheel", _wheel_package(wheel), package, set(package)),
-        *_differences("the sdist", _sdist_sources(sdist), project, in_sdist),
+        *_differences("the sdist", held, project, in_sdist),
+        *[f"the sdist holds {name}; only src/, pyproject.toml and LICENSE may" for name in unclassified],
         *[problem for problem in rows if problem],
     ]
