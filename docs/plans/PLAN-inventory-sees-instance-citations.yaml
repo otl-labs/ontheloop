@@ -1,0 +1,120 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: inventory-sees-instance-citations
+intent: >-
+  The consolidation inventory, which lists every place that cites a Decision about to be compacted, also reads the YAML files of the
+  instance folder (ontheloop/). Rows of this repository move there from the contracts it reads today, and their citations would drop out of its
+  view (rec-6802, found while planning rec-6774; T4.40 c32).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-inventory-sees-instance-citations.yaml
+phase: T4.40 (c32, enabling fix; closes no criterion)
+cites:
+- dec:177
+- dec:235
+- dec:295
+- dec:301
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/decisions/consolidation_inventory/_citations.py
+  action: Modify
+  purpose: >-
+    _prose_files reads PROSE_GLOBS plus <instance folder>/*.yaml and <instance folder>/*/*.yaml, the folder taken from the resolver's instance root. Two
+    levels leave out verification_registry/entries/, whose commands the inventory's record surface judges. A file under the resolver's runtime_root
+    (ontheloop/.local/, a clone's own ignored state) is never read.
+- file: tests/checks/decisions/consolidation_inventory/test__citations.py
+  action: Modify
+  purpose: >-
+    One new node, test_citations_in_the_instance_folder_are_found. A cited clause and a bare citation are found in ontheloop/project.yaml and
+    ontheloop/ci_rca/taxonomy.yaml, and not in a record under verification_registry/entries/, in ontheloop/.local/config.yaml or in a .md file.
+bundled_recommendations:
+- rec-6802
+closes_criteria: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- A citation in a YAML file of the instance folder is reported with its file and line, which is rec-6802's acceptance command (VP 1).
+- On this repository the inventory reports every hit it reported before, and more only under ontheloop/ (VP 2).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The new node passes, and so does the node that pins every planted coupling.
+  command: bin/venv-python -m pytest tests/checks/decisions/consolidation_inventory/test__citations.py::test_citations_in_the_instance_folder_are_found tests/checks/decisions/consolidation_inventory/test_inventory.py::test_planted_couplings_found_per_kind -q
+  expected: exit 0, no skip
+  fix_if: a planted-coupling node changes its hits; the globs reach a record, a clone's own state or a .md file
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the node stays in the suite, and consolidation-inventory-planted-couplings already guards the inventory
+- step: 2
+  phase: pre-deploy
+  action: The inventory's whole test folder passes. Then the inventory for Decisions 250 and 62 is compared with the one of the merge base, run on the same tree.
+  command: |-
+    set -e; bin/venv-python -m pytest tests/checks/decisions/consolidation_inventory -q
+    git fetch origin main --quiet; B=$(git merge-base HEAD origin/main); R=$(pwd); W=$(mktemp -d)
+    git worktree add --detach "$W" "$B" --quiet; ln -s "$R/.venv" "$W/.venv"
+    I=scripts.checks.decisions.consolidation_inventory
+    (cd "$W" && "$R/bin/venv-python" -m $I 250 62 --root "$R" --include-citations --json) > "$W/before.json"
+    bin/venv-python -m $I 250 62 --include-citations --json > "$W/after.json"
+    bin/venv-python - "$W" <<'PY'
+    import json, sys
+    def read(name):
+        data = json.load(open(f"{sys.argv[1]}/{name}.json", encoding="utf-8"))
+        return {(h["kind"], h["victim"], h["locator"]) for h in data["hits"]}
+    before, after = read("before"), read("after")
+    new = after - before
+    assert before and not before - after, before - after
+    assert new and all(where.startswith("ontheloop/") for _, _, where in new), new
+    print(f"kept_all_and_found_{len(new)}_more")
+    PY
+    git worktree remove --force "$W"
+  expected: exit 0 with no skip; prints kept_all_and_found_N_more with N of 1 or more (7 on the prototype)
+  fix_if: a hit is lost (a glob was replaced, not added); a new hit outside ontheloop/ (the globs are too wide)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, on the committed clean tree and before the hand-off push.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/checks/decisions/consolidation_inventory/_citations.py
+  behavior: reports a citation in a YAML file of the instance folder, and none from a registry record or a clone's own state
+  verification_step: 1
+  test_selector: tests/checks/decisions/consolidation_inventory/test__citations.py::test_citations_in_the_instance_folder_are_found
+  red_green_expectation: red before (no such file is read), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    A tool that a planner runs by hand reads more files. No workflow, trigger or item flow changes.
+weakening_dispositions: []
+constraints:
+- "Decision 235: PROSE_GLOBS stays whole; the two globs are added to it."
+- "Decision 295 cl.4: both folders come from the resolver, never from a literal path."
+- "Decision 295 cl.2 and its reversal condition local-state-leaks: a tracked-content reader never picks up a file under ontheloop/.local/. The exclusion uses runtime_root."
+- "rec-6771, rec-6772, rec-6774, rec-6775, rec-6801 and the children of rec-6739 move contract rows to ontheloop/. This is best built before them; built later, it repairs the gap they open."
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "Prototype: /mnt/project-files/project-config/rec-6802/build-kit/prototype.patch, on main at 4b15970a. The 87 tests of the inventory pass, and the new node goes red without the runtime_root exclusion."
+- "Decision-scout round 1 (4b15970a): FLAGS_FOUND, one SPIRIT WARN on Decision 295. The two-level glob also matched ontheloop/.local/, so a clone's own state would have reached the inventory. Pivoted: files under runtime_root are left out and the node plants one. No contradiction. Decisions triaged: 264 of 264. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 2/5 -- The inventory gives a planning agent the complete list of citations it needs before a compaction. This change keeps that list complete as rows move; it adds no new capability."
+- "red_overlap 2026-12-23: blocked by rec-6518 (slo_breached, 23 h, shared paths none) and rec-6784 (overlap: selected test modules only, no source file of this plan). Both are telemetry reader faults this plan neither repairs nor touches, so the plan is deferred-with-reason past them; the build re-runs red_overlap before it starts."
+- "Why V2 and no after-merge step: a command line tool that no workflow runs."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- The test node, then the globs.
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented and verification results'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:bd280aa2db2c567432862f62e08e0972de91dfd5b1a5f74df02a2b4f9399fdca'}  # pragma: allowlist secret
