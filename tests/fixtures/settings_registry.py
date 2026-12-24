@@ -31,7 +31,7 @@ _COPIED = (
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     "docs/DECISIONS.md",
     "docs/DECISIONS_ARCHIVE.md",
-    "scripts/CLAUDE.md",
+    "scripts/AGENTS.md",
 )
 _TOUCHED = (".claude/settings.json", ".claude/hooks/merge_gate.py")
 

@@ -26,21 +26,20 @@ import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 from typing import Any
 
+from scripts.paths import current
 from scripts.personas import app_token, override
 from scripts.settings import load
 from src.data.handlers import github_app_token
 from src.data.handlers.workflow_dispatcher_handler import TOKEN_PERMISSIONS, load_register
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 _REFUSALS = {"TOKEN_LACKS_PERMISSION", "NOT_REVIEWER"}
 _DNF_LINE = "sudo dnf install -y python3.12 python3.12-pip"
 
 
 def _region() -> str:
-    return str(load(_REPO_ROOT).get("clouds.aws.region").value)
+    return str(load().get("clouds.aws.region").value)
 
 
 def _read_pem(parameter: str, profile: str | None) -> str:
@@ -62,7 +61,14 @@ def _run_child(repository: str, run_id: int, token: str, environment_id: int | N
     if environment_id is not None:
         cmd += ["--environment-id", str(environment_id)]
     done = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=_REPO_ROOT, check=False
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        cwd=current().project_root,
+        check=False,
     )
     lines = [line for line in done.stdout.splitlines() if line.strip()]
     return done.returncode, (lines[-1] if lines else "")

@@ -24,9 +24,10 @@ from typing import Any
 import yaml
 
 from scripts.decisions_md import iter_decision_headings
+from scripts.paths import contract_rel, role_rel
 from scripts.session import decision_renumber
 
-CONTRACT = "docs/contracts/mechanical-conflicts.yaml"
+CONTRACT = contract_rel("mechanical-conflicts.yaml")
 ONTO = "origin/main"
 _MAX_STOPS = 500
 
@@ -279,7 +280,7 @@ def _finish(root: Path, plan: Plan, base: str, derived: list[str], rosters: list
     for old, new in sorted(renumbered.mapping.items()):
         lines.append(f"RENUMBER Decision {old} -> {new}")
     lines.extend(f"REWRITE {f}:{n} {old} -> {new}" for f, n, old, new in renumbered.rewrites)
-    regen = list(dict.fromkeys(derived + (["docs/decisions-index.json"] if renumbered.mapping else [])))
+    regen = list(dict.fromkeys(derived + ([role_rel("decisions_index")] if renumbered.mapping else [])))
     problems = _regenerate(root, regen, plan, lines)
     problems += [f"PARSE {r}: {e}" for r in rosters if (e := _roster_error(root, r))]
     problems += [f"BARE {f}:{n} {t}" for f, n, t in renumbered.bare]
