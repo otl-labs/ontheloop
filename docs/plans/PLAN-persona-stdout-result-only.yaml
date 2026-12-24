@@ -22,8 +22,8 @@ scope:
     purpose: >-
       The asyncio.run(run_persona(...)) call runs inside contextlib.redirect_stdout(sys.stderr), so anything printed while
       the persona runs goes to stderr and the one print of the result after it is all stdout holds. One inline comment
-      names why (LiteLLM prints a help banner to stdout on every failed call). Exit codes, stderr lines and the events and
-      content files do not change.
+      names why (LiteLLM prints a help banner to stdout on every failed call). Library prints move from stdout to stderr; the
+      script's own stderr lines, its exit codes and the events and content files do not change.
   - file: tests/test_run_persona.py
     action: Modify
     purpose: >-
@@ -68,7 +68,8 @@ verification_plan:
     graduation_check_id: persona-stdout-result-only
   - step: 2
     phase: pre-deploy
-    action: The real failure end to end - LiteLLM retries a cut answer and the host still reads the verdict.
+    action: >-
+      The real failure end to end - litellm_transport's own retry loop repeats a cut answer and the host still reads the verdict.
     command: >-
       bin/venv-python -m pytest
       tests/persona_hosts/test_fixture_persona_run.py::test_a_retried_cut_answer_leaves_the_result_alone_on_stdout -q
@@ -78,7 +79,9 @@ verification_plan:
       reaches stdout. Fix the cause, never the assertion
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: CI's test selection already runs this node on any edit to the script or the transport, and step 1 graduates the rule
+    graduation_waiver_reason: >-
+      runs on this PR (its file is in the diff) and in every full tier on main; a later PR that edits only the script or the
+      transport does not select it under --pre, where step 1's graduated node guards the rule
   - step: 3
     phase: pre-deploy
     action: Every other caller and reader of the script's output still works.
@@ -89,7 +92,7 @@ verification_plan:
     fix_if: a node that read a print from stdout now finds it on stderr; report it, never change an assertion (Decision 235)
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+    graduation_waiver_reason: a one-off regression sweep over existing suites, which every full tier on main runs anyway
   - step: 4
     phase: pre-deploy
     action: The full tier passes on the committed tree (handoff_policy).
@@ -145,7 +148,7 @@ context:
   - "Why the redirect and not litellm.suppress_debug_info: the redirect holds for any library and any later print; the flag covers two call sites of one version. Why not a tolerant parse in post_verdict.py: it would guess where the result starts in untrusted output."
   - "keyed_run.py already redirects stdout the same way for its own pipe. The launcher relays the container's stderr to the job log, where the banner now lands; it holds no input or key."
   - "Prototype: /mnt/project-files/persona-stdout-result-rec-6838/prototype.patch on main 51eb07df. Steps 1 to 3 pass on it, and both new nodes fail with scripts/run_persona.py unchanged. The build owns every line."
-  - "Limit: the redirect moves Python-level writes to sys.stdout, which the banner is. A write straight to file descriptor 1 would still reach stdout; none has been seen."
+  - "Limit: the redirect moves Python-level writes to sys.stdout, which the banner is. A write straight to file descriptor 1, or to a stream bound to sys.stdout before the run starts, would still reach stdout; neither has been seen."
   - "Decision-scout round 1: NO_FLAGS; CITE 205, 235; Decisions triaged: 264 of 264; Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1; Serves: NS.6 2/5."
   - "The code review flip (rec-6478, PLAN-code-reviewer-flip, draft) should build after an image with this fix is pinned."
   - "Graduated shard run-persona-entry-point is kept: its node in tests/test_run_persona.py keeps its name and assertions."
@@ -153,6 +156,43 @@ context:
   - "Benjamin asked for the investigation and the fix on 2026-12-24 15:53Z."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:c96066eb0ea6a44a075e4ba68abfc147c4f3a80ae7afe5c427eaa128fa4e4308"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159576474439
+    findings:
+      - id: "5d:verification_plan[1].graduation_waiver_reason"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_plan[1].graduation_waiver_reason"
+        subject: Step 2's waiver claims a CI selection the affected-set derivation does not make
+        disposition: fixed
+      - id: "5d:verification_plan[1].action"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[1].action"
+        subject: The retry the step names is the transport's own loop, not LiteLLM's
+        disposition: fixed
+      - id: "5d:scope[0].purpose"
+        severity: nit
+        origin: judgement
+        anchor: "scope[0].purpose"
+        subject: "'stderr lines do not change' is contradicted by the change's own purpose"
+        disposition: fixed
+      - id: "12o:verification_plan[0].graduation"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[0].graduation"
+        subject: The graduate step owes a registry entry the plan never names
+        disposition: fixed
+      - id: "5d:context[4]"
+        severity: nit
+        origin: judgement
+        anchor: "context[4]"
+        subject: The stated limit names file-descriptor-1 writes only
+        disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -163,6 +203,7 @@ pre_implementation_checklist:
 execution_steps:
   - "Write the two new nodes and the stub's cut argument. Post: both nodes are red on the unchanged script."
   - "Wrap the run in scripts/run_persona.py. Post: steps 1 to 3 are green."
+  - "Add step 1's registry row, ontheloop/verification_registry/entries/persona-stdout-result-only.yaml, shaped like run-persona-entry-point.yaml: primitive_slot test_selector, guard_target scripts/run_persona.py, guard_symbol main, plan_slug and check_id persona-stdout-result-only (sanctioned by the graduated_registry_shard row, no scope row)."
   - Execute the rest of the Verification Plan step by step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - "Open the build PR, run step 5 on its head, and merge on green with Resolves: rec-6838. Tell the coordinator the merge commit, which the next re-pin must contain."
   - "Report: what was implemented, verification results"
