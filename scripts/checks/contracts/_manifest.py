@@ -379,6 +379,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_environment_reads",
+        module="scripts.checks.contracts.validate_environment_reads",
+        attr="validate_environment_reads",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_actions_capacity",
         module="scripts.checks.contracts.validate_actions_capacity",
         attr="validate_actions_capacity",
