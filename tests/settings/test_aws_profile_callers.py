@@ -123,7 +123,7 @@ def test_the_reader_factory_callers_pass_no_profile(monkeypatch: pytest.MonkeyPa
     assert made == [((), {}), ((), {}), ((), {})]
 
 
-def _drain(monkeypatch: pytest.MonkeyPatch, *extra: str) -> tuple[int, list[str | None]]:
+def _drain(monkeypatch: pytest.MonkeyPatch, *extra: str, phase: tuple[str, ...] = ("close",)) -> tuple[int, list[str | None]]:
     seen: list[str | None] = []
 
     def dispatch(args: argparse.Namespace) -> Any:
@@ -132,7 +132,7 @@ def _drain(monkeypatch: pytest.MonkeyPatch, *extra: str) -> tuple[int, list[str 
 
     monkeypatch.setattr(drain, "_dispatch", dispatch)
     try:
-        return drain.main(["--phase", "close", "--out", "unused.json", *extra]), seen
+        return drain.main(["--phase", *phase, "--out", "unused.json", *extra]), seen
     except _Stop:
         return 0, seen
 
@@ -147,3 +147,6 @@ def test_drain_glue_orphan_resolves_an_omitted_profile_and_refuses_an_admin_one(
     monkeypatch.setenv("AWS_PROFILE", admin_profile_names()[0])
     assert _drain(monkeypatch) == (1, [])
     assert "admin profile" in capsys.readouterr().err
+    assert _drain(monkeypatch, phase=("converge", "--step", "verify")) == (1, [])
+    for offline in (("remove", "--step", "correlate"), ("remove", "--step", "verify"), ("converge", "--step", "correlate")):
+        assert _drain(monkeypatch, phase=offline) == (0, [None])

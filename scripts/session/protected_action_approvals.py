@@ -250,7 +250,7 @@ def _one_shot(
 def deny_message(denials: Sequence[Denial], on_deny_hint: str | None = None, ambient_only_note: bool = False) -> str:
     """One stderr message covering every unapproved hit."""
     if not isinstance(on_deny_hint, str) or not on_deny_hint:
-        on_deny_hint = "set to the gate's self_serve_profile (docs/contracts/protected-actions.yaml)"
+        on_deny_hint = "<the gate's self_serve_profile in docs/contracts/protected-actions.yaml>"
     parts = ["protected-action-gate: refused."]
     for d in denials:
         h = d.hit
