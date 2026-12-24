@@ -8,10 +8,13 @@ scripts/build_lambda.py for the CLI facade that re-exports this module's public 
 test-patched symbols.
 """
 
+import base64
+import hashlib
 import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -58,9 +61,9 @@ def upload_to_s3(zip_path: Path, bucket: str, profile: str, region: str, *, arti
     read fed -- refreshed on every build, so a genuine layer/function content bump (one that moves
     the resource's ``description`` / is not ignore_changes-suppressed) always finds current bytes
     there. The per-sha key (``lambda-packages/<sha>/<name>``) is overwrite-immune per build/PR-head
-    sha: the CD byte-assert steps and the deploy-consume readers (``update_lambda_functions``,
-    ``publish_canary_layers``) read it so a later, concurrent build cannot skew this build's
-    reviewed artifact bytes. ``artifact_sha`` defaults to ``_resolve_artifact_sha()``
+    sha: the CD byte-assert steps and ``publish_canary_layers`` read it so a later, concurrent build
+    cannot skew this build's reviewed artifact bytes. ``update_lambda_functions`` reads neither key.
+    ``artifact_sha`` defaults to ``_resolve_artifact_sha()``
     (``LAMBDA_ARTIFACT_SHA`` -> ``GITHUB_SHA`` -> ``"local"``).
     """
     sha = artifact_sha if artifact_sha is not None else _resolve_artifact_sha()
@@ -80,68 +83,65 @@ def upload_to_s3(zip_path: Path, bucket: str, profile: str, region: str, *, arti
         )
 
 
+def code_sha256(package: Path) -> str:
+    """The package's SHA-256 in the base64 form Lambda reports as ``CodeSha256``."""
+    return base64.b64encode(hashlib.sha256(package.read_bytes()).digest()).decode("ascii")
+
+
+def ducklake_deploy_map(only_functions: Optional[set[str]] = None) -> dict[str, str]:
+    """DuckLake function name -> zip name, narrowed to ``only_functions``; an unknown name raises ``ValueError``."""
+    zip_names = {fn: key.rsplit("/", 1)[-1] for fn, key in _build_ducklake_function_zip_keys().items()}
+    if only_functions is None:
+        return zip_names
+    unrecognised = only_functions - set(zip_names)
+    if unrecognised:
+        raise ValueError(
+            f"only_functions names unrecognised function(s) {sorted(unrecognised)} -- "
+            f"expected a subset of {sorted(zip_names)}."
+        )
+    return {fn: name for fn, name in zip_names.items() if fn in only_functions}
+
+
 def update_lambda_functions(
     bucket: str,
     profile: str,
     region: str,
     *,
+    packages: Mapping[str, Path],
     only_ducklake: bool = False,
-    artifact_sha: Optional[str] = None,
     only_functions: Optional[set[str]] = None,
 ) -> None:
-    """Update Lambda function code to point at the latest S3 ZIPs.
+    """Install each function's code from the zip this process built, sent directly (``--zip-file``).
 
-    Uses ``aws lambda update-function-code`` with --s3-bucket and --s3-key. The workflow
-    dispatcher deploys from ``data-pipeline.zip``.
+    ``packages`` maps a zip name to the file the caller has just built. The S3 copies under
+    ``lambda-packages/`` are never read here, so what runs is what this checkout built (rec-6661).
+    Every zip the selected functions need must be present before the first update, else ``ValueError``.
+    A ``CodeSha256`` in the response that differs from the zip's own SHA-256 exits 1 with no deploy record.
 
-    ``only_ducklake`` scopes the deploy to the four DuckLake functions (T2.17/T2.18), leaving the
-    prod functions untouched (Decision 79 affected-artifact hygiene). Both paths capture
-    CodeSha256 from each successful update and write a per-function deployment record (see
-    ``_write_ducklake_deploy_record`` / ``read_deploy_record``): ``deploy-records/ducklake/*``
-    for the DuckLake path, ``deploy-records/prod/*`` for the prod path (T2.43).
+    ``only_ducklake`` scopes the deploy to the DuckLake functions, leaving the prod functions
+    untouched (Decision 79 affected-artifact hygiene). Each install writes a deploy record (see
+    ``_write_ducklake_deploy_record`` / ``read_deploy_record``) under ``deploy-records/ducklake/*``
+    or, for the prod path, ``deploy-records/prod/*`` (T2.43).
 
-    ``artifact_sha`` (T2.42 c3, DEP-03): when given, each function's code is read from the
-    per-artifact-sha key (``lambda-packages/<sha>/<name>``, overwrite-immune) instead of the fixed
-    key -- the deploy-consume boundary of the content-addressing scheme. Defaults to None (fixed-key
-    read, unchanged prior behaviour) so a bare call is unaffected; ``scripts/build_lambda.py``'s
-    orchestrators thread the build's resolved sha through explicitly.
-
-    ``only_functions`` (hotfix follow-up to the 2026-07-24 ops_decisions incident -- splits the
-    ducklake deploy into a maintenance leg and a serving leg so the reconcile gate can refuse only
-    the latter): further filters ``only_ducklake``'s deploy map down to the named subset.
-    Raises ``ValueError`` on an unrecognised function name (a subset deploy that silently
-    intersects to empty and reports success is exactly the false-green this exists to prevent) and
-    on ``only_functions`` passed with ``only_ducklake=False`` (the prod branch builds a different
-    map; subsetting it is out of scope). ``None`` (the default) deploys every ducklake function,
-    unchanged from prior behaviour.
-
-    Ref: AWS CLI ``lambda update-function-code`` requires
-    --function-name, --s3-bucket, --s3-key; optional --region and
-    --profile.  Ref: ``docs/contracts/inference-provider.yaml`` for
-    the inference-client packaging requirements.
+    ``only_functions`` narrows ``only_ducklake``'s deploy map to the named subset. It raises
+    ``ValueError`` on an unknown name (a subset that silently intersects to empty is a false green)
+    and with ``only_ducklake=False`` (the prod branch builds a different map). ``None`` deploys
+    every DuckLake function.
     """
     if only_functions is not None and not only_ducklake:
         raise ValueError("only_functions requires only_ducklake=True -- the prod branch builds a different map.")
 
     if only_ducklake:
-        # Scope the deploy to the DuckLake functions ONLY: data-pipeline is NOT redeployed by a
-        # T2.17/T2.18 deploy (Decision 79 affected-artifact hygiene).
-        function_zip_map = dict(_build_ducklake_function_zip_keys())
-        if only_functions is not None:
-            unrecognised = only_functions - set(function_zip_map)
-            if unrecognised:
-                raise ValueError(
-                    f"only_functions names unrecognised function(s) {sorted(unrecognised)} -- "
-                    f"expected a subset of {sorted(function_zip_map)}."
-                )
-            function_zip_map = {fn: key for fn, key in function_zip_map.items() if fn in only_functions}
-        channel = "ducklake"
+        zip_names, channel = ducklake_deploy_map(only_functions), "ducklake"
     else:
-        function_zip_map = dict.fromkeys(_build_prod_function_names(), "lambda-packages/data-pipeline.zip")
-        channel = "prod"
+        zip_names, channel = dict.fromkeys(_build_prod_function_names(), "data-pipeline.zip"), "prod"
+    missing = sorted(set(zip_names.values()) - set(packages))
+    if missing:
+        raise ValueError(f"no locally built package for {missing}; nothing was installed.")
 
-    for fn_name, fixed_s3_key in function_zip_map.items():
-        s3_key = _artifact_s3_key(fixed_s3_key.rsplit("/", 1)[-1], artifact_sha) if artifact_sha is not None else fixed_s3_key
+    for fn_name, zip_name in zip_names.items():
+        package = packages[zip_name]
+        expected = code_sha256(package)
         print(f"  Updating {fn_name}...")
         result = subprocess.run(
             [
@@ -150,10 +150,8 @@ def update_lambda_functions(
                 "update-function-code",
                 "--function-name",
                 fn_name,
-                "--s3-bucket",
-                bucket,
-                "--s3-key",
-                s3_key,
+                "--zip-file",
+                f"fileb://{package}",
                 "--region",
                 region,
                 "--output",
@@ -170,9 +168,21 @@ def update_lambda_functions(
             if result.stderr:
                 print(f"  {result.stderr.strip()}")
             sys.exit(1)
-        print(f"  OK {fn_name} updated")
+        installed = _response_code_sha256(fn_name, result.stdout)
+        if installed != expected:
+            print(f"  ERROR: {fn_name} reports CodeSha256 {installed}, but the package built here is {expected}")
+            sys.exit(1)
+        print(f"  OK {fn_name} runs the package built here (CodeSha256 {installed})")
 
         _write_ducklake_deploy_record(fn_name, result.stdout, bucket, profile, region, channel=channel)
+
+
+def _response_code_sha256(function: str, update_function_code_stdout: str) -> str:
+    try:
+        return json.loads(update_function_code_stdout)["CodeSha256"]
+    except (json.JSONDecodeError, TypeError, KeyError) as exc:
+        print(f"  ERROR: could not parse CodeSha256 from update-function-code response for {function}: {exc}")
+        sys.exit(1)
 
 
 def _write_ducklake_deploy_record(
@@ -199,15 +209,9 @@ def _write_ducklake_deploy_record(
     (consumed by ``scripts.convergence_health.detect_ducklake_code_drift`` /
     ``detect_prod_code_drift``).
     """
-    try:
-        code_sha256 = json.loads(update_function_code_stdout)["CodeSha256"]
-    except (json.JSONDecodeError, TypeError, KeyError) as exc:
-        print(f"  ERROR: could not parse CodeSha256 from update-function-code response for {function}: {exc}")
-        sys.exit(1)
-
     record = {
         "function": function,
-        "code_sha256": code_sha256,
+        "code_sha256": _response_code_sha256(function, update_function_code_stdout),
         "source_git_sha": os.environ.get("LAMBDA_ARTIFACT_SHA") or os.environ.get("GITHUB_SHA") or None,
         "deployed_at": datetime.now(timezone.utc).isoformat(),
         "schema_version": 2,

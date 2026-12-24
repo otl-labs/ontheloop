@@ -305,5 +305,5 @@ def test_leg_module_is_repository_only() -> None:
     table = release_table.load(_REPO / CLS_PATH)
     row = table.resolve(rel)
     assert row is not None and row.kind == "bucket" and row.bucket == "repository_only"
-    reasons = yaml.safe_load((_REPO / CLS_PATH).read_text(encoding="utf-8"))["reasons"]
-    assert reasons[rel]["basis"] == "upstream_release_qa" and "rec-6110" in reasons[rel]["why"]
+    assert row.reason is not None
+    assert row.reason["repository_only"] == "upstream_release_qa" and "rec-6110" in row.reason["why"]

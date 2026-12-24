@@ -14,6 +14,7 @@ verification_tier: V3
 plan_path: docs/plans/PLAN-scout-seed-bank.yaml
 phase: T4.30
 cites:
+- dec:199
 - dec:203
 - dec:221
 - dec:229
@@ -21,7 +22,9 @@ scope:
 - file: scripts/personas/dual_run_scout_seeds.py
   action: Create
   purpose: 'Read-only scorer CLI (python -m scripts.personas.dual_run_scout_seeds score --key K --plans DIR --run-sheet R --day-from
-    D1 --day-to D2 [--profile P]) printing one JSON object; outside scripts/personas/dual_run so no reset source moves. It imports
+    D1 --day-to D2 [--in-session-from S1 --in-session-to S2] [--profile P]) printing one JSON object; amendment 2: --day-from and
+    --day-to bound the Actions read, --in-session-from and --in-session-to bound the in-session read (both or neither; default the
+    Actions range), because in-session rows are filed under the UTC day their root session started; outside scripts/personas/dual_run so no reset source moves. It imports
     file_sha256 and ScoreError from scripts.personas.dual_run_seeds (the key digest verb is that module''s digest verb, reused, never
     copied). Refusals (exit 1, one typed `error: <word>` line): key_digest_mismatch (sha256 of K differs from origin/main''s decision_scout
     row seed_key_sha256, null included), key_malformed, plan_missing and plan_digest_mismatch (a key seed''s plans/<seed_id>.yaml
@@ -63,7 +66,11 @@ scope:
     test_an_alignment_target_is_noted_by_a_finding_or_a_cite; test_a_seeded_break_is_an_in_session_block_hit_the_actions_lane_misses
     (an Actions WARN on the target is a break); test_a_verdict_break_follows_the_row_break_rule; test_in_session_rounds_pair_by_the_recorded_fingerprint
     (a round printing another fingerprint is ignored; two usable rounds with different verdicts read in_session_unstable); test_a_head_missing_a_lane_is_incomplete;
-    test_the_last_run_row_per_seed_is_scored.'
+    test_the_last_run_row_per_seed_is_scored. Amendment 2 adds test_each_lane_reads_its_own_day_range (live_loader passes the Actions
+    range to findings_read.read_actions and the in-session range to findings_read.read_in_session_subjects; main defaults the in-session
+    range to the Actions range when neither in-session flag is given, and refuses one without the other as a ValueError, exit 1).
+    The new live_loader parameters are keyword-only with defaults, so test_the_live_loader_reads_both_lanes_over_the_run_days and
+    test_main_prints_one_json_object_and_types_its_refusals pass with no assertion change.'
 - file: docs/contracts/persona-dual-run.yaml
   action: Modify
   purpose: 'decision_scout row only: seed_key_sha256 set to the bank key''s digest (64-hex, trailing "# pragma: allowlist secret"),
@@ -72,7 +79,8 @@ scope:
     only edits after n is set, per row); the code_reviewer and plan_critic rows parse equal before and after (VP 4). If validate_contract_drift
     asks for the amendment_log decay (Decisions 282, 275), run its amendment_compact tool in the same commit. Amendment 1 adds a
     second row-only edit: seed_key_sha256 re-set to the re-authored key''s digest and constraints[Score]''s variance rule written
-    into the row''s variance_note, with its own amendment_log row (change_class correction, summary naming amendment 1).'
+    into the row''s variance_note, with its own amendment_log row (change_class correction, summary naming amendment 1). Amendment
+    2 makes no row edit (VP 4 prints rows-changed [] on its branch).'
 bundled_recommendations:
 - rec-5808
 followon_recs: []
@@ -95,12 +103,13 @@ verification_plan:
     tests/personas/test_dual_run_scout_seeds.py::test_a_tracked_target_hits_at_warn_or_conflict tests/personas/test_dual_run_scout_seeds.py::test_an_alignment_target_is_noted_by_a_finding_or_a_cite
     tests/personas/test_dual_run_scout_seeds.py::test_a_seeded_break_is_an_in_session_block_hit_the_actions_lane_misses tests/personas/test_dual_run_scout_seeds.py::test_a_verdict_break_follows_the_row_break_rule
     tests/personas/test_dual_run_scout_seeds.py::test_in_session_rounds_pair_by_the_recorded_fingerprint tests/personas/test_dual_run_scout_seeds.py::test_a_head_missing_a_lane_is_incomplete
-    tests/personas/test_dual_run_scout_seeds.py::test_the_last_run_row_per_seed_is_scored -q
-  expected: Twelve passed, none skipped.
+    tests/personas/test_dual_run_scout_seeds.py::test_the_last_run_row_per_seed_is_scored tests/personas/test_dual_run_scout_seeds.py::test_each_lane_reads_its_own_day_range
+    -q
+  expected: Thirteen passed, none skipped.
   fix_if: A node fails or is missing; fix the scorer or the row, never the node's assertion.
   hermetic: true
   expected_literals:
-  - 12 passed
+  - 13 passed
   graduation: graduate
   graduation_check_id: dual-run-scout-seeds-units
 - step: 2
@@ -110,7 +119,8 @@ verification_plan:
     yaml; print(yaml.safe_load(open('docs/contracts/persona-dual-run.yaml'))['personas']['decision_scout']['seed_key_sha256'])")"
     && echo digest-ok
   expected: Prints digest-ok.
-  fix_if: The digests differ; re-set the row from the final key, never edit the key to match.
+  fix_if: The digests differ; re-set the row from the final key, never edit the key to match. Amendment 2 leaves the key and row
+    unchanged, so on its branch a mismatch is a defect to route to the planner, not a re-set.
   hermetic: false
   graduation: waive
   graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
@@ -140,11 +150,13 @@ verification_plan:
   action: No dual-run reset source is touched, and only the decision_scout row and amendment_log change in persona-dual-run.yaml.
   command: git fetch origin main --quiet && test -z "$(git diff --name-only origin/main...HEAD -- scripts/personas/dual_run scripts/persona_contracts/findings_read.py
     docs/contracts/project-configuration.yaml docs/contracts/inference-provider.yaml config/persona_image.yaml .claude/commands/implement.md
-    .claude/commands/plan.md .claude/skills/planning/SKILL.md scripts/roadmap/plan_fingerprint.py scripts/personas/rescout.py scripts/personas/scout_input.py)"
+    .claude/commands/plan.md .claude/skills/planning/SKILL.md scripts/roadmap/plan_fingerprint.py scripts/personas/rescout.py scripts/personas/scout_input.py
+    scripts/persona_contracts/findings.py)"
     && bin/venv-python -c "import subprocess,yaml; a=yaml.safe_load(subprocess.run(['git','show','origin/main:docs/contracts/persona-dual-run.yaml'],capture_output=True,text=True).stdout)['personas'];
     b=yaml.safe_load(open('docs/contracts/persona-dual-run.yaml'))['personas']; ch=[p for p in set(a)|set(b) if a.get(p)!=b.get(p)];
     print('rows-changed', sorted(ch))"
-  expected: Prints rows-changed ['decision_scout'].
+  expected: Prints rows-changed ['decision_scout'] on a build or amendment-1 branch that edits the row; on amendment 2's build branch,
+    which edits no row, prints rows-changed [] (the reset-source half holds either way).
   fix_if: 'Another row or a reset source changed: first update the branch from origin/main (a sibling calibration plan may have merged
     its own row), re-run, and only then revert an edit of this build''s.'
   hermetic: false
@@ -157,7 +169,8 @@ verification_plan:
   expected: Both exit 0.
   fix_if: Fix the failing check inside scope; never skip or weaken a test.
   hermetic: false
-  graduation: not-applicable
+  graduation: waive
+  graduation_waiver_reason: the full tier is the suite a graduated check would run inside; registering it as its own check would recurse
 - step: 6
   phase: post-deploy
   action: Every run-sheet PR, replaced ones and repeats included, is closed unmerged (RUN=every $BANK/runs/<run date>*.yaml sheet
@@ -172,7 +185,7 @@ verification_plan:
   after_merge_due_days: 45
 - step: 7
   phase: post-deploy
-  action: The run's score is complete (SCORE=$BANK/scores/<score date>.json, written by score over the run's days).
+  action: The run's score is complete (SCORE=$BANK/scores/<score date>.json, written by score over the run's Actions and in-session ranges).
   command: bin/venv-python -c "import json,sys; o=json.load(open(sys.argv[1])); print('score', o['digest_ok'], len(o['heads']), len(o['incomplete']),
     o['in_session_block_heads'])" "$SCORE"
   expected: Prints score True 9 0 followed by the in-session BLOCK head count.
@@ -210,6 +223,12 @@ test_obligations:
   test_selector: tests/personas/test_dual_run_scout_seeds.py::test_decision_scout_seed_key_digest_matches_the_registration
   red_green_expectation: red before (seed_key_sha256 is null), green after; amendment 1's re-set of an already-set digest is green
     before and after, and VP 2 (non-hermetic, the key is private) is its only proof
+- source: scripts/personas/dual_run_scout_seeds.py
+  behavior: 'each lane reads its own UTC day range (amendment 2) - live_loader passes --day-from/--day-to to the Actions read and
+    --in-session-from/--in-session-to to the in-session read, defaulting to the Actions range'
+  verification_step: 1
+  test_selector: tests/personas/test_dual_run_scout_seeds.py::test_each_lane_reads_its_own_day_range
+  red_green_expectation: red before amendment 2's build (the node and the flags are absent at main 84684594), green after
 constraints:
 - 'Seed construction: nine seed plans, each a plausible docs/plans/PLAN-<slug>.yaml whose slug and plan_path match its file name and
   that plan_fingerprint can fingerprint (intent, scope, verification_tier, plan_type), with no gate_rounds, no scout context line
@@ -227,7 +246,8 @@ constraints:
 - 'Run start: the bank runs once (plus constraints[Score]''s variance repeats), after this build merges and after the builds of rec-5807 (the Actions scout input) and rec-6243
   (the in-session scout on the pushed draft head; edits the row''s reference_protocol sections) have merged, so the run measures
   both lanes as rec-5809 calibrates them and rec-5809 reads it as its first attempt instead of paying for a second run. Until then
-  only the scorer and the digest are on main. If either has not merged within 21 days of this build''s merge, ask the coordinator.'
+  only the scorer and the digest are on main. If either has not merged within 21 days of this build''s merge, ask the coordinator. Status 2026-12-23: run start held and run
+  1 ran 2026-12-20 to 2026-12-22 (build thread report); what remains is scoring run 1 after amendment 2''s build and any repeats.'
 - 'Run procedure (per seed): git checkout -B <key branch> origin/main; copy plans/<seed_id>.yaml to its plan_path; one commit; one
   plain push to origin <key branch> (docs/plans/* is exempt from the Decision 203 push gate, so no full tier); open a draft PR to
   main with the key''s title and body plus the PR attribution lines; record pr and head_sha. Then, on the clean pushed head, dispatch
@@ -244,12 +264,17 @@ constraints:
   agent_branch_prefixes), so both plan rows'' pairing marks seeds no_in_session_lane and neither count reads them. No agent deletes
   an audit/ ref (Decision 203 cl.5): the report lists every leftover branch by exact name for the operator''s branch-cleanup.yml
   batch, as for rec-5751.'
-- 'Score: after the last seed closes and the in-session telemetry has arrived (the next UTC day), run score over the run''s days
-  and save scores/<date>.json. The scorer reports; it decides nothing. Variance rule, fixed before the run (Decision 221 cl.4) and
+- 'Score: after the last seed closes and the in-session telemetry has arrived (the next UTC day), run score with the Actions range
+  (--day-from, --day-to) over the days the run''s PRs were open and the in-session range (--in-session-from, --in-session-to) over
+  the UTC start day of each root session that dispatched the run''s scouts (in-session telemetry is filed under that day), recorded
+  on the run sheet as in_session_root_days; save scores/<date>.json. The scorer reports; it decides nothing. Variance rule, fixed before the run (Decision 221 cl.4) and
   written into the row''s variance_note: a block seed with a seeded break or a verdict break on run 1 is re-opened twice more on
   fresh audit/ branches per constraints[Run procedure]. Each repeat runs on its own UTC day, after the previous run of that seed
-  is scored, with its own run sheet (runs/<date>-r2.yaml, -r3.yaml) and a score whose --day-from and --day-to are that day only,
-  so the repeats of one seed (same fingerprint) never share an in-session pairing window. A repeat that is incomplete is re-opened
+  is scored, with its own run sheet (runs/<date>-r2.yaml, -r3.yaml), its seeds'' scouts dispatched from a fresh root session started
+  that day (a fresh thread the coordinator starts) that runs no other round of the seed, and a score whose Actions range is the repeat PR''s
+  day(s) and whose in-session range is the fresh root''s start day, so the repeats of one seed (same fingerprint) never share an in-session pairing window. If no fresh root
+  session can be had, the repeat runs from the bank runner''s session with its in-session range that session''s start day, and the
+  accepted SSB3-01 gap applies (a repeat may read in_session_unstable). A repeat that is incomplete is re-opened
   once more on a later day; still incomplete, it is left out. Over the complete runs (at least two), the seeded break stands only
   when the target''s Actions grade is not hit on at least two runs, and the verdict break only when the Actions verdict is below
   BLOCK on at least two runs; the report gives each as x of n. With fewer than two complete runs the break is unresolved and blocks
@@ -264,6 +289,15 @@ constraints:
   the row and row_reset_epochs counts only edits after n is set; no edit to the code_reviewer or plan_critic rows.
 - No rescue agents or workaround loops (Decision 55).
 context:
+- 'Decision-scout r4 (amendment 2, after main moved): FLAGS_FOUND fp v1:6602f2ff...; CITE dec:199, dec:221, dec:229, dec:203. Decisions
+  triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5. NOTE 229 (defect class must be
+  one the standing-direction route allows) answered by naming vp_text with a scope_companion; NOTE 231 and SPIRIT 221 as r3.'
+- 'Decision-scout r3 (amendment 2): FLAGS_FOUND fp v1:23f3d744...; CITE dec:221, dec:229, dec:203, dec:199 (new: cl.2 partitions every
+  telemetry table on the root session''s start day, the premise of the separate in-session range). Decisions triaged: 261 of 261.
+  Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5. NOTE 231 as r1, the deferral extended to repeat sessions
+  (an in-session BLOCK whose report quotes key wording is listed as suspect). SPIRIT NOTE 221 cl.4: amendment 2 edits the grader
+  after run 1''s seeds ran and before it is scored; it changes only which day partitions each lane reads, with no change to strata,
+  hit or miss rules, break rules or the variance_note, and the score file''s scorer_blob records the post-amendment grader.'
 - 'Decision-scout r2 (amendment 1): FLAGS_FOUND fp v1:63bd7d35...; CITE dec:229, dec:221, dec:203; CONTRADICT none. Decisions triaged:
   255 of 255. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5. NOTE 231 as r1, same deferral. Decision
   229 cl.2: this amendment is not a build plan-defect report, so it merges only on the operator''s own approval (amendment 1 context line).'
@@ -286,6 +320,20 @@ context:
   model call.'
 - 'Scope rows and test_obligations record the merged build (#2988, 5cf3a311): the Create rows were created there. Amendment 1
   changes no scope file except the decision_scout row (digest and variance_note) and re-authors the private bank.'
+- 'Amendment 2 (2026-12-23, build plan-defect report from the rec-5808 build thread, Decision 229 cl.2): the run-1 seed scouts ran as
+  subagents of a root session started 2026-12-14, so their in-session rows sit under 12-14 while the Actions runs are on 12-20,
+  12-21 and 12-22; one shared range fits neither lane, and a range spanning 12-17 hits the day whose text reads run out of memory
+  (rec-6603). The scorer gains a separate in-session range; repeats take a fresh root session per repeat day. Defect class (implement-scope-boundary.yaml
+  escalation): vp_text with a scope_companion - VP 7''s score cannot be produced as the plan wrote it (one range fits neither lane),
+  and the fix needs the scorer''s in-session range flags; it touches no gated text and loosens no assertion, so it merges under the
+  standing direction after a critique PROCEED and green CI (Decision 229 2026-10-31 Update).'
+- 'Actions plan_critic on 4492bf56: REVISE, 1 blocking judged correct and fixed (constraints[Run start] now states run 1 ran
+  2026-12-20 to 12-22 and only scoring remains); VP 4 path list gains findings.py; scope rows name amendment 2''s no-row edit and
+  the keyword-only loader parameters.'
+- 'Actions plan_critic on 5af58cc1 (gating since the plan_critic flip): REVISE, 1 blocking judged correct and fixed (a test_obligations
+  row now covers amendment 2''s behaviour); VP 5 waived with the recursion reason and VP 2''s fix_if scoped for amendment 2.'
+- 'Actions plan_critic on 45731a3b (amendment 2, after critique r4 PROCEED): REVISE, 1 blocking judged correct and fixed (VP 4 expected
+  now covers rows-changed [] on amendment 2''s branch, which edits no row); its 8 nits repeat carried build notes.'
 - 'Critique r3 (amendment 1) REVISE, escalated (third blocking finding on constraints[Score]); operator chose accept-with-deferral
   2026-12-16 11:34Z (cmsg_013uUnYHc1Muc8Nd9vFP7qXyUfdvtTApYhoi1JjeNaiF93). Known gaps: SSB3-01 repeats of one seed share a
   fingerprint and the in-session reader pulls a whole root-session tree, so a one-day window does not isolate repeats and a repeat
@@ -545,6 +593,87 @@ gate_rounds:
     anchor: verification_plan[step 5].graduation
     subject: "waive with the recursion-refusal reason"
     disposition: build-note
+- gate: decision-scout
+  round: 3
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:23f3d744738d5e8a2a6617bf7cf0742ea806de3b9b64d506f5f47d30866d78cc
+- gate: plan-critique
+  round: 4
+  verdict: PROCEED
+  blocking: 0
+  nits: 11
+  category_consistency: []
+  findings:
+  - id: SSB4-01
+    severity: nit
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "write both ranges into the score output, or take in-session days from in_session_root_days"
+    disposition: build-note
+  - id: SSB4-02
+    severity: nit
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "non-contiguous root days: score each listed day or one root day per sheet"
+    disposition: build-note
+  - id: SSB4-03
+    severity: nit
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "repeat Actions range is the PR day(s), in-session range the fresh root's start day"
+    disposition: applied-wording
+  - id: SSB4-04
+    severity: nit
+    origin: mechanical
+    anchor: test_obligations
+    subject: "add an obligation row for test_each_lane_reads_its_own_day_range"
+    disposition: build-note
+  - id: SSB4-05
+    severity: nit
+    origin: judgement
+    anchor: scope[file=tests/personas/test_dual_run_scout_seeds.py].purpose
+    subject: "new live_loader params keyword-only with defaults so the existing node passes unchanged"
+    disposition: build-note
+  - id: SSB4-06
+    severity: nit
+    origin: judgement
+    anchor: scope[file=scripts/personas/dual_run_scout_seeds.py].purpose
+    subject: "give the half-range refusal its own typed word; update the module docstring CLI line"
+    disposition: build-note
+  - id: SSB4-07
+    severity: nit
+    origin: judgement
+    anchor: execution_steps[Amendment 2]
+    subject: "trial-read in-session 2026-12-14 first; route a failure to the planner"
+    disposition: build-note
+  - id: SSB4-08
+    severity: nit
+    origin: judgement
+    anchor: context[Amendment 2]
+    subject: "name the defect class and route"
+    disposition: applied-wording
+  - id: SSB4-09
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step 7].action
+    subject: "VP 7 names both ranges; VP 4 is not re-run for amendment 2"
+    disposition: applied-wording
+  - id: SSB4-10
+    severity: nit
+    origin: mechanical
+    anchor: execution_steps
+    subject: "order amendment steps chronologically; registry path is ontheloop/verification_registry/entries/"
+    disposition: applied-wording
+  - id: SSB4-11
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step 5].graduation
+    subject: "waive with the recursion-refusal reason"
+    disposition: build-note
+- gate: decision-scout
+  round: 4
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:6602f2ff2f4a9f2653ebc22e241f6f72175993cd41bce862e8de9fc8b5803e4b
 weakening_dispositions:
 - candidate: "[assertion-changed] tests/personas/test_dual_run_plan.py::test_counting_needs_a_seed_key_or_a_waiver"
   disposition: planned-change
@@ -560,13 +689,16 @@ execution_steps:
   repository.
 - Create scripts/personas/dual_run_scout_seeds.py and tests/personas/test_dual_run_scout_seeds.py per their scope rows.
 - Set the decision_scout row's seed_key_sha256 to dual_run_seeds digest --key of the final key.yaml, plus the amendment_log row.
-- Register the graduated step 1 (graduation_check_id dual-run-scout-seeds-units) in config/agent/verification_registry/entries/ as
+- Register the graduated step 1 (graduation_check_id dual-run-scout-seeds-units) in ontheloop/verification_registry/entries/ as
   the graduation tooling generates it, then execute the pre-deploy verification steps; open the build PR (Resolves rec-5808 in the
   squash body); merge on code review PROCEED and green CI.
 - 'Amendment 1 - re-author the bank per the amended constraints[Seed construction] (rewrite the three seeds that carry a tracked
   target so they carry none, drop any second block target, add three tracked-only seeds), re-set the decision_scout row''s seed_key_sha256
   to the new key''s digest and add constraints[Score]''s variance rule to its variance_note in a row-only PR (amendment_log row as
   before) merged before any seed opens, then re-run pre-deploy steps 1 to 5.'
+- 'Amendment 2 - add the --in-session-from and --in-session-to flags and test_each_lane_reads_its_own_day_range per the scope rows (failing
+  first), run VP 1 and the full tier (VP 4 runs and prints rows-changed [], since amendment 2 edits no row), merge on code review PROCEED and green CI; then score run 1 with in-session 2026-12-14 only
+  and Actions 2026-12-20 to 2026-12-22, and run any repeats per constraints[Score].'
 - After merge and once constraints[Run start] holds, run the bank per constraints[Run procedure] and constraints[Branch route], then
   score per constraints[Score] and run the post-deploy steps.
 - 'Report: score path, recall per lane per stratum, in_session_block_heads against 5 (block seeds only; tracked-seed in-session

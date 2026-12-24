@@ -34,7 +34,6 @@ def contract(paths: dict[str, Any]) -> str:
         "exact_only": list(mod.REQUIRED_EXACT_ONLY),
         "pins": {"split_max": 0, "candidate_max": 0},
         "reason_bases": {"dev_environment": "x"},
-        "reasons": {},
         "directories": {"config/": "repository_only"},
         "files": {},
         "destinations": {"homes": HOMES, "paths": paths},
