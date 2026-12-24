@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 from scripts.checks import _common, registry
-from scripts.checks.sloc._shared import _SLOC_LIMIT, _WAIVER_PATTERN, iter_gated_py_files
+from scripts.checks.sloc._shared import _SLOC_LIMIT as SLOC_LIMIT
+from scripts.checks.sloc._shared import _WAIVER_PATTERN, iter_gated_py_files
 from scripts.paths import role_rel
+
+_BUDGETS_HEADER = (
+    "# SLOC budget registry (Decision 102, amends Decision 43; whole-repo per Decision 130).\n"
+    "# Each entry pins a whole-repo Python file (any hand-authored directory) to its SLOC budget.\n"
+    "# `validate --update-sloc-budgets` only lowers; it never seeds a newly-oversized file (decompose it, or register it\n"
+    "# deliberately with a raise-approved marker).\n"
+    "# Ratchet rule: docs/contracts/marker-grammar.yaml#ratchets row sloc_budgets\n"
+)
 
 
 def _load_sloc_budgets() -> dict[str, int]:
@@ -22,7 +31,7 @@ def _update_sloc_budgets() -> None:
     """Regenerate config/sloc_budgets.yaml with a downward-only ratchet.
 
     - Lowers any registered budget whose file shrank (never below its current SLOC).
-    - Drops registered files now <=500 SLOC or deleted.
+    - Drops registered files now at or under the SLOC limit, or deleted.
     - Never raises an existing budget.
     - Does NOT seed newly-oversized (currently-unregistered) files (Decision 128 / B2 --
       forces a deliberate `# raise-approved: dec-NNN` registration or a decompose instead of a
@@ -43,26 +52,14 @@ def _update_sloc_budgets() -> None:
     new_budgets: dict[str, int] = {}
     for rel, budget in existing.items():
         measured = current_sloc.get(rel)
-        if measured is None or measured <= _SLOC_LIMIT:
-            continue  # deleted, or shrank to <=500 -- drop from the registry
+        if measured is None or measured <= SLOC_LIMIT:
+            continue  # deleted, or shrank to the limit -- drop from the registry
         new_budgets[rel] = min(measured, budget)
 
     lowered = sorted(k for k in new_budgets if new_budgets[k] < existing[k])
     dropped = sorted(k for k in existing if k not in new_budgets)
 
-    header_lines = [
-        "# SLOC budget registry (Decision 102, amends Decision 43; whole-repo per Decision 130;",
-        "# raise gate per Decision 128).",
-        "# Each entry pins a whole-repo Python file (any hand-authored directory) to its SLOC budget.",
-        "# Budgets ratchet DOWN only: run `validate --update-sloc-budgets` to lower.",
-        "# Raising a budget (or registering a NEW >500-SLOC file) requires a manual, reviewable",
-        "# edit carrying an inline `# raise-approved: dec-NNN <reason>` marker -- enforced by",
-        "# validate_sloc_budget_raises in the --pre tier. --update-sloc-budgets never seeds a",
-        "# newly-oversized file; decompose it, or register it deliberately with a marker.",
-        "# Forward-compatible with the Decision 80 validate.py decomposition:",
-        "# keys are re-pointed at new module paths at decomposition time.",
-    ]
-    header = "\n".join(header_lines) + "\n"
+    header = _BUDGETS_HEADER
 
     yaml_body = _yaml.safe_dump({"budgets": new_budgets}, default_flow_style=False, sort_keys=True)
 
@@ -75,12 +72,12 @@ def _update_sloc_budgets() -> None:
             print(f"  v {k}: {existing[k]} -> {new_budgets[k]}")
     if dropped:
         for k in dropped:
-            print(f"  - {k} (now <={_SLOC_LIMIT} or deleted)")
+            print(f"  - {k} (now <={SLOC_LIMIT} or deleted)")
 
 
 _DECOMPOSE_FIRST_TEXT = (
     "Decision 128: decompose into a facade package first (an __init__.py facade re-exporting the public surface, "
-    "cohesive submodules each under budget), because the 500-SLOC limit keeps files readable by lower-tier models. "
+    f"cohesive submodules each under budget), because the {SLOC_LIMIT}-SLOC limit keeps files readable by lower-tier models. "
     "A raise is a deliberate hand edit of config/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
     "<reason>` marker whose cited Decision authorises the entry (Decision 165; see docs/contracts/marker-grammar.yaml)."
 )
@@ -104,10 +101,10 @@ def validate_sloc_limits(failed: list[str]) -> None:
         has_waiver = bool(_WAIVER_PATTERN.search(header))
         rel = str(py_file.relative_to(_common.ROOT)).replace("\\", "/")
 
-        if sloc <= _SLOC_LIMIT:
+        if sloc <= SLOC_LIMIT:
             if has_waiver:
                 advisories.append(
-                    f"{rel}: stale SLOC waiver (<=500 SLOC); "
+                    f"{rel}: stale SLOC waiver (<={SLOC_LIMIT} SLOC); "
                     "the comment may still be needed for the CC gate -- verify before removing."
                 )
             continue
@@ -122,7 +119,7 @@ def validate_sloc_limits(failed: list[str]) -> None:
                 )
         else:
             errors.append(
-                f"{rel}: {sloc} SLOC exceeds limit {_SLOC_LIMIT} and is not registered in config/sloc_budgets.yaml. "
+                f"{rel}: {sloc} SLOC exceeds limit {SLOC_LIMIT} and is not registered in config/sloc_budgets.yaml. "
                 f"{_DECOMPOSE_FIRST_TEXT} "
                 f"A bare '# complexity-waiver: decision-43' no longer authorises unbounded SLOC."
             )
