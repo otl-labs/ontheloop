@@ -72,6 +72,11 @@ def test_an_unparseable_or_missing_surface_is_a_note_not_a_crash(tmp_path: Path)
         _run(fn, tmp_path / "empty")
 
 
+def test_a_missing_glossary_rows_file_is_noted(tmp_path: Path) -> None:
+    hits, notes = _run(s.glossary, tmp_path)
+    assert hits == [] and notes == [{"surface": s.role_rel("glossary_read_as"), "reason": "surface file is missing"}]
+
+
 def test_decision_lists_skip_keys_another_kind_reads(tmp_path: Path) -> None:
     _write(tmp_path, "docs/contracts/glossary.yaml", "read_as:\n  noted_decisions: [9001]\n")
     _write(tmp_path, "docs/contracts/d.yaml", "a:\n  related_decision: 9001\n  decisions_cited: [1, 9001]\n  other: [9001]\n")
