@@ -72,12 +72,15 @@ def test_portal_and_sync_resolve_under_fixture_project(
         role_rel("verification_registry") + "entries/",
         FORMER["verification_registry"] + "entries/",
     )
-    real_logs = REPO / "logs"
-    before = sorted(p.name for p in real_logs.iterdir()) if real_logs.is_dir() else []
+
+    def _listing() -> list[list[str]]:
+        return [sorted(p.name for p in base.iterdir()) if base.is_dir() else [] for base in real_logs]
+
+    real_logs = (REPO / "logs", REPO / "ontheloop" / ".local" / "logs")
+    before = _listing()
     sync_ops._write_sync_reject({"id": "rec-x"}, "why")
-    assert (portal_project / "logs" / "debug" / "dq-sync-rejects.jsonl").is_file()
-    after = sorted(p.name for p in real_logs.iterdir()) if real_logs.is_dir() else []
-    assert before == after
+    assert (portal_project / "ontheloop" / ".local" / "logs" / "debug" / "dq-sync-rejects.jsonl").is_file()
+    assert before == _listing()
 
 
 def test_no_root_or_gated_path_in_portal_and_sync() -> None:
@@ -91,8 +94,7 @@ def test_no_root_or_gated_path_in_portal_and_sync() -> None:
         assert root_sites(text)[0] == [], module
 
 
-def test_cache_constants_stay_cwd_relative_until_rec_5956() -> None:
-    assert not _common.DECISIONS_JSONL.is_absolute() and _common.DECISIONS_JSONL.parts[0] == "logs"
+def test_retired_recs_constant_stays_cwd_relative_until_rec_4236() -> None:
     assert not _common.RECS_JSONL.is_absolute() and _common.RECS_JSONL.parts[0] == "logs"
 
 

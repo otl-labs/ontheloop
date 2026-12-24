@@ -6,9 +6,9 @@ new or changed split or candidate row names a rec that already owns a same-kind 
 repository_only row that overrides a shipping directory default carries one checked reason on the row (rec-6020), and (8)
 destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
 from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108).
-The import and wheel-contents legs are later recs (rec-5814, rec-5593); the path-read leg is validate_file_location_roots'
-repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Against the diff base, the count of
-destinations entries outside `stays` never rises (rec-6331). Never raises.
+The import leg is release_import_boundary.py; the wheel-contents leg is a later rec (rec-5593); the path-read leg is
+validate_file_location_roots' repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Against
+the diff base, the count of destinations entries outside `stays` never rises (rec-6331). Never raises.
 """
 
 from __future__ import annotations

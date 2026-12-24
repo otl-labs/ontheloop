@@ -27,7 +27,7 @@ get_ci_rca_strict_mode) so the majority of existing test patch sites need zero
 change; it imports every test-patched private dependency into this namespace so
 patch("scripts.ops_data_portal.<sym>") keeps intercepting for facade-resident
 callers; and it re-exports every public symbol plus the imported-name traps
-(subprocess, ET, DECISIONS_JSONL, RECS_JSONL, Recommendation, validate_source)
+(subprocess, ET, decisions_jsonl, RECS_JSONL, Recommendation, validate_source)
 a functions-only facade would otherwise miss.
 """
 
@@ -50,8 +50,8 @@ from scripts.ops_portal import decisions as _decisions
 from scripts.ops_portal._common import (  # noqa: F401
     _AWS_REGION,
     _SSO_PROFILE,
-    DECISIONS_JSONL,  # imported-name trap; read by decisions.py, re-exported here
     RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
+    decisions_jsonl,  # imported-name trap; read by decisions.py, re-exported here
 )
 from scripts.ops_portal.cache import (  # noqa: F401
     _append_to_local_jsonl,

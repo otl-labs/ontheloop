@@ -6,7 +6,7 @@ the DynamoDB allocator are retired.
 
 Decision 124 namespace migration: file_decision/update_decision/backfill_decisions_from_md
 and _fetch_decision_from_reader moved to scripts/ops_portal/decisions.py, which imports
-_ducklake_write, DECISIONS_JSONL, _sync_table, and gate_write into its OWN
+_ducklake_write, decisions_jsonl, _sync_table, and gate_write into its OWN
 module namespace (a plain `from ... import` creates a separate binding from the facade's
 re-exported copy). Patches therefore target scripts.ops_portal.decisions.<sym> -- the
 namespace decisions.py's callers actually resolve at call time -- not the facade.
@@ -40,7 +40,7 @@ class TestFileDecision:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
         ):
@@ -62,7 +62,7 @@ class TestFileDecision:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
         ):
@@ -83,7 +83,7 @@ class TestFileDecision:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
         ):
@@ -116,7 +116,7 @@ class TestFileDecision:
                 "scripts.ops_portal.decisions._ducklake_write",
                 side_effect=RuntimeError("ducklake_writer write_ops ops_decisions failed (HTTP 500)"),
             ),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
         ):
@@ -146,7 +146,7 @@ class TestUpdateDecision:
         with (
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=existing),
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
         ):
             from scripts.ops_data_portal import update_decision
@@ -171,7 +171,7 @@ class TestUpdateDecision:
         with (
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=existing),
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
         ):
             from scripts.ops_data_portal import update_decision
@@ -309,7 +309,7 @@ class TestBackfillFidelityTripwire:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=None),
@@ -334,7 +334,7 @@ class TestBackfillFidelityTripwire:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=None),
@@ -358,7 +358,7 @@ class TestBackfillFidelityTripwire:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=None),
@@ -384,7 +384,7 @@ class TestBackfillFidelityTripwire:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write") as mock_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._live_decision_ids", return_value=set()),
@@ -405,7 +405,7 @@ class TestBackfillFidelityTripwire:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", side_effect=RuntimeError("writer down")),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=None),
@@ -441,7 +441,7 @@ class TestBackfillContentHashSkipGate:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write") as mock_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=existing_row),
@@ -463,7 +463,7 @@ class TestBackfillContentHashSkipGate:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=existing_row),
@@ -485,7 +485,7 @@ class TestBackfillContentHashSkipGate:
 
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=None),
@@ -534,7 +534,7 @@ class TestIntentBackfillColumn:
 
         with (
             patch("scripts.ops_portal.decisions.file_decision", return_value="dec-001") as mock_file_decision,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=None),
