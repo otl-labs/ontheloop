@@ -3,7 +3,7 @@
 Several tests/session/preflight/ concern-split test modules (post rec-2709 Wave 4 decomposition of
 the former tests/test_session_preflight.py monolith) need `_preflight.main()` plus
 `patch("session_preflight.<name>")` interception to keep working: session_preflight.py's own code
-resolves module-global names (e.g. PREFLIGHT_REPORT, subprocess,
+resolves module-global names (e.g. report_path, subprocess,
 sys.executable) on ITS OWN module object, while `unittest.mock.patch` resolves the
 "session_preflight.<name>" string via `sys.modules["session_preflight"]` at patch-application time.
 
@@ -11,7 +11,7 @@ Those two lookups only agree if every consumer shares the SAME loaded module obj
 file independently re-ran `importlib.util.spec_from_file_location("session_preflight", ...)`, the
 last one imported during pytest collection would silently win the `sys.modules["session_preflight"]`
 slot while every other file's own `_preflight.main()` call kept dispatching through its own
-now-orphaned copy -- decoupling `patch("session_preflight.PREFLIGHT_REPORT")` (and similar) from the
+now-orphaned copy -- decoupling `patch("session_preflight.report_path")` (and similar) from the
 main() it is meant to intercept (a vacuous-pass hazard: the patch would silently fail to take effect).
 
 Unlike tests/fixtures/validate_module.py (Wave 1), this loader is explicitly IDEMPOTENT: it reuses
