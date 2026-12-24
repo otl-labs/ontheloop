@@ -21,6 +21,8 @@ def _scan(text: str) -> tuple[dict[tuple[str, str], str], list[str]]:
         ("run: |\n  x\n  echo ${{ format('{0}', vars.FLAG) }}", ("vars", "FLAG")),
         ("a: [b, {c: 'x${{ secrets.KEY || 1 }}y'}]", ("secrets", "KEY")),
         ("${{ vars.FLAG }}: a", ("vars", "FLAG")),
+        ("a: \"${{ format('{{0}} {0}', secrets.KEY) }}\"", ("secrets", "KEY")),
+        ("a: \"${{ format('}}{0}', vars.FLAG) }}\"", ("vars", "FLAG")),
     ],
 )
 def test_finds_a_read(text: str, read: tuple[str, str]) -> None:
@@ -30,6 +32,10 @@ def test_finds_a_read(text: str, read: tuple[str, str]) -> None:
 
 def test_a_read_names_its_line() -> None:
     assert _scan("a: 1\nb: ${{ secrets.KEY }}\n")[0] == {("secrets", "KEY"): "w.yml:2"}
+
+
+def test_a_read_in_a_block_scalar_names_its_own_line() -> None:
+    assert _scan("run: |\n  x\n  y\n  z ${{ secrets.KEY }}\n")[0] == {("secrets", "KEY"): "w.yml:4"}
 
 
 @pytest.mark.parametrize(
@@ -61,6 +67,7 @@ def test_ignores_what_is_no_read(text: str) -> None:
         "a: ${{ vars['a' ] }}",
         "if: contains(toJSON(vars), 'x')",
         "jobs: {a: {uses: other/repo/.github/workflows/b.yml@v1, secrets: inherit}}",
+        'a: "${{ secrets.KEY"',
         "a: [",
     ],
 )

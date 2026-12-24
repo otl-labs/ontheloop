@@ -73,6 +73,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
             "ci.yml": "env:\n  HANDED: 1\n",
             "record.yaml": "FLAG, GATE and KEY are set by hand\n",
             ".github/w.yml": "env:\n  T: ${{ secrets.TOKEN }}\n" + workflow,
+            "terraform/main.tf": "# sets nothing\n",
             module.CONTRACT_REL: yaml.safe_dump(raw) + text,
             module._SETTINGS_REL: yaml.safe_dump(SETTINGS),
         }
@@ -256,6 +257,27 @@ def test_a_workflow_row_is_read_and_has_one_home(run: Callable[..., str]) -> Non
     out = run(edit=lambda c: c.update(github_gating={"GATE": "record.yaml"}, workflow_pending={"TOKEN": "rec-1"}))
     assert "GATE is listed and no workflow reads it" in out and "TOKEN has more than one home" in out
     assert "tree none/ holds no workflow file" in run(edit=lambda c: c["workflow_trees"].append("none/"))
+
+
+@pytest.mark.parametrize("home", ["pending", "supplied_fact", "one_run_override"])
+def test_a_workflow_row_with_a_second_home_fails(run: Callable[..., str], home: str) -> None:
+    read = "  L: ${{ vars.PENDING }}\n"
+
+    def edit(raw: dict[str, Any]) -> None:
+        raw["pending"].pop("PENDING")
+        raw[home]["PENDING"] = "rec-1"
+        raw["workflow_pending"]["PENDING"] = "rec-1"
+
+    assert "PENDING has more than one home" in run(edit=edit, workflow=read)
+
+
+def test_a_workflow_row_that_a_project_row_also_holds_fails(run: Callable[..., str]) -> None:
+    out = run(edit=lambda c: c["workflow_pending"].update(OTL_ROW="rec-1"), workflow="  L: ${{ vars.OTL_ROW }}\n")
+    assert "OTL_ROW has more than one home" in out
+
+
+def test_a_setter_tree_with_no_file_fails(run: Callable[..., str]) -> None:
+    assert "tree nosuch/ holds no file" in run(edit=lambda c: c["setter_trees"].append("nosuch/"))
 
 
 def test_workflow_pending_only_shrinks_and_names_an_owner(run: Callable[..., str]) -> None:

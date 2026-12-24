@@ -15,7 +15,7 @@ from collections.abc import Iterator, Mapping
 import yaml
 
 CONTEXTS = ("secrets", "vars")
-_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+_EXPRESSION = re.compile(r"\$\{\{((?:'(?:[^']|'')*'|[^'])*?)\}\}", re.S)  # a }} inside a literal does not end it
 _TOKEN = re.compile(r"'(?:[^']|'')*'|[A-Za-z_][\w-]*|[^\s\w]")
 _NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 
@@ -76,10 +76,15 @@ def scan(texts: Mapping[str, str]) -> tuple[dict[tuple[str, str], str], list[str
         if root is None:
             continue
         for key, scalar in _scalars(root):
+            line = scalar.start_mark.line + 1
+            if "${{" in _EXPRESSION.sub("", scalar.value):
+                findings.append(f"{rel}:{line} has an expression with no end, so its reads are unknown")
             whole = key == "if" and "${{" not in scalar.value
-            for expression in [scalar.value] if whole else _EXPRESSION.findall(scalar.value):
+            found = [(0, scalar.value)] if whole else [(m.start(), m[1]) for m in _EXPRESSION.finditer(scalar.value)]
+            for start, expression in found:
+                # only a literal block keeps the file's lines, which begin one below its indicator
+                at = f"{rel}:{line + 1 + scalar.value[:start].count(chr(10)) if scalar.style == '|' else line}"
                 for context, name in _names(expression):
-                    at = f"{rel}:{scalar.start_mark.line + 1}"
                     if name is None:
                         findings.append(f"{at} uses {context} without one upper-case literal name: name the one it reads")
                     else:

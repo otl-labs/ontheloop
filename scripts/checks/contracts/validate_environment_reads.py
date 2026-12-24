@@ -144,7 +144,8 @@ def _check_workflow_names(contract: Contract, read: dict[tuple[str, str], str], 
         rel = by.file if isinstance(by, Output) else by
         if rel and rel.startswith(".github/"):
             findings.append(f"{name}: {rel} reads it, so it cannot be what sets it: name the file that records who does")
-    declared = Counter([*contract.github_gating, *contract.workflow_pending, *contract.deploy_output, *sorted(held)])
+    variables = {r["variable"] for r in rows if r.get("variable")}
+    declared = Counter([*contract.github_gating, *contract.workflow_pending, *contract.names(), *sorted(variables)])
     names = {name for _, name in read}
     for name in [*contract.github_gating, *contract.workflow_pending]:
         findings += [f"{name} has more than one home: keep one"] if declared[name] > 1 else []
@@ -155,7 +156,8 @@ def _check_workflow_names(contract: Contract, read: dict[tuple[str, str], str], 
 def _check_overrides(contract: Contract, root: Path) -> list[str]:
     paths = [p for p in tracked_paths(root) if p.startswith(tuple(contract.setter_trees)) and (root / p).is_file()]
     texts = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in paths}
-    return [
+    empty = [f"tree {t} holds no file" for t in contract.setter_trees if not any(p.startswith(t) for p in paths)]
+    return empty + [
         f"one_run_override {name}: {rel} names it, so more than one run can carry it: give it a row or a class"
         for name in contract.one_run_override
         for rel, text in texts.items()
