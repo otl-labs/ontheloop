@@ -13,9 +13,11 @@ plan_path: docs/plans/PLAN-aws-profile-literals-use-resolver.yaml
 phase: T4.40 (child C of rec-6317 under c33; closes no criterion, rec-5590 closes c33)
 closes_criteria: []
 cites:
+- dec:209
 - dec:224
 - dec:235
 - dec:301
+- dec:315
 amends: []
 introduces: []
 scope:
@@ -95,6 +97,12 @@ scope:
   purpose: 'New _resolve_profile(profile: str | None) -> str beside _aws_profile_args: None becomes resolve_aws_profile() or
     "" (build_lambda.py''s own rule: "" means no --profile under environment credentials); a given name is returned as is.
     Both build modules already import this module, so no new edge between them.'
+- file: docs/contracts/release-classification.yaml
+  action: Modify
+  purpose: 'One files row, scripts/aws_profile.py: core_engine (sorted before scripts/build_lambda.py; today the scripts/ default
+    makes it repository_only), and one terse amendment_log row. build_lambda_config.py (a candidate row) and scripts/sync/ops.py
+    (core_engine) start importing the module here, and validate_release_import_boundary refuses a new import of repository_only
+    code from either. About 170 bytes; no other row changes.'
 - file: scripts/ops/drain_glue_orphan/__main__.py
   action: Modify
   purpose: '--profile defaults to None; right after parsing, args.profile = resolve_aws_profile(args.profile). --state-profile
@@ -198,6 +206,7 @@ acceptance_criteria:
   an explicit argument still wins.
 - telemetry_usage refuses an admin profile name from AWS_PROFILE with exit 2 and builds no reader.
 - The protected-action gate's self-serve hint comes from the contract's gate.self_serve_profile.
+- scripts/aws_profile.py is classified core_engine and no shipped module's import of it is an import of repository_only code.
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -222,6 +231,22 @@ verification_plan:
   graduation: graduate
   graduation_check_id: aws-profile-literals-use-resolver-units
 - step: 2
+  phase: pre-deploy
+  action: The profile module ships, and no shipped module imports it as repository_only code.
+  command: bin/venv-python -m scripts.checks.contracts.release_table --path scripts/aws_profile.py && bin/venv-python -c "from
+    scripts.checks import _common; from scripts.checks.contracts.release_import_boundary import read_side; left = [i for i,
+    t in read_side(_common.ROOT).edges if t == 'scripts.aws_profile']; assert not left, left; print('PROFILE-EDGES', 'NONE')"
+  expected: The first command prints scripts/aws_profile.py core_engine; the second prints PROFILE-EDGES NONE.
+  hermetic: true
+  expected_literals:
+  - scripts/aws_profile.py core_engine
+  - PROFILE-EDGES NONE
+  fix_if: The row is missing, unsorted or in another bucket. Never route the import through another module to hide it from the
+    check.
+  graduation: waive
+  graduation_waiver_reason: validate_release_import_boundary already refuses a new import of repository_only code on every pull
+    request; a graduated copy would only pin one table row
+- step: 3
   phase: pre-deploy
   action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off
     (handoff_policy), started in the background from the top-level session with a 2 h limit.
@@ -357,6 +382,13 @@ test_obligations:
   verification_step: 1
   test_selector: tests/test_build_lambda_config.py::test_an_omitted_profile_becomes_the_resolved_name_or_empty
   red_green_expectation: red before (no helper; the literal default answers), green after
+- source: docs/contracts/release-classification.yaml
+  behavior: the profile module ships as core_engine, so shipped modules may import it
+  verification_step: 2
+  command: bin/venv-python -c "from scripts.checks import _common; from scripts.checks.contracts.release_import_boundary import
+    read_side; left = [i for i, t in read_side(_common.ROOT).edges if t == 'scripts.aws_profile']; assert not left, left; print('PROFILE-EDGES',
+    'NONE')"
+  red_green_expectation: red before (thirteen shipped modules import it as repository_only code on main), green after
 constraints:
 - No rescue agents or workaround loops (Decision 55).
 - Builds after rec-6327's build merges (resolve_aws_profile reads the setting, admin_profile_names and AdminProfileRefused
@@ -368,11 +400,11 @@ constraints:
   AWS_PROFILE readers alone (rec-6329 and rec-6330); the registry row stays as rec-6326 left it.
 - Never weaken an assertion to pass (Decision 235); the FROZEN_EXPORTS removal and the rewritten nodes are planned changes.
 context:
-- 'Decision scout r3 NO_FLAGS (fp v1:9ec4716e). CITE 224, 235, 301. Decisions triaged: 263 of 263. Roadmap items intersected:
-  14; CONFLICT: 0; RELATED: 14. Serves: NS.3 3/5. rec-6326''s build adds the Amended-by line on 224 that authorises this order.'
+- 'Decision scout r4 NO_FLAGS (fp v1:11c86607). CITE 209, 224, 235, 301, 315. Decisions triaged: 265 of 265. Roadmap items
+  intersected: 14; CONFLICT: 0; RELATED: 14. Serves: NS.3 3/5.'
 - 'Chain rec-6317: A rec-6326 (setting + row, #3047, amendment #3099), B rec-6327 (resolver reads the setting, #3108), C
   this plan, D rec-6329 (bash readers, row resolved). Approach /mnt/project-files/project-settings-move/rec-6317/APPROACH.md.'
-- 'Order: rec-6326''s approved Decision (amends 224, numbered at its build) puts explicit, then AWS_PROFILE, then the setting;
+- 'Order: Decision 315 (amends 224) puts explicit, then AWS_PROFILE, then the setting;
   clause 2 names turn capture as the one reader that never reads AWS_PROFILE. Sites that pinned the literal (telemetry_usage,
   the reader factories, drain_glue_orphan --profile, the rehearsal --dev-profile) therefore start honouring AWS_PROFILE.
   telemetry_usage and the rehearsal''s dev profile keep their non-admin guarantee by refusing an admin name instead of ignoring
@@ -386,24 +418,31 @@ context:
 - 'Kept: graduated shards session-cli-retired-tombstone, friction-signature-registration-and-cli, telemetry-usage-cli-fails-closed,
   telemetry-usage-halves-on-reader-oom, telemetry-usage-repeat-totals, telemetry-usage-verbs-registered, telemetry-writer-stub-handler,
   protected-action-gate-hook, build-lambda-deploy-function-subset, ducklake-deps-all-exact-pinned, syspath-injection-test-under-polluted-path,
-  telemetry-writer-smoke-gate and protected-action-launcher-hidden-command
+  telemetry-writer-smoke-gate, aws-profile-project-setting-units, aws-profile-resolver-reads-setting-units and protected-action-launcher-hidden-command
   (their nodes are untouched; only the named nodes in their files change).'
 - 'Coverage homes (scripts.test_coverage_checker reads each changed source from its mapped home alone; measured with this
   change prototyped on main 28700355 plus the rec-6326 and rec-6327 changes): existing tests already reach the changed lines
   in tests/ops_data_portal kept, tests/session/postflight kept, tests/test_build_lambda_packaging.py kept, tests/checks/test__budget_recs.py
   kept, tests/validate kept, tests/checks/deps/affected_tests kept, tests/checks/decisions/test_standards_census.py kept.'
-- 'Amendment 1 (2026-12-23): the prototype failed that gate on scripts/build_lambda_config.py (95.1%, its home was not in scope)
-  and scripts/telemetry_usage.py (99.6%, its new nodes sat outside its home), so both homes now hold a node. No assertion
-  is loosened. A scan of main found no new copy of the profile name outside this scope.'
+- 'Amendment 1 (2026-12-23): two coverage homes gained a node (build_lambda_config.py read 95.1%, telemetry_usage.py 99.6%);
+  no assertion is loosened.'
 - 'Left on purpose: the Glue database name agent_platform (data_quality_*; the AST test exempts its bindings), drain_glue_orphan
   --state-profile agent_platform_admin (an admin name, rec-4707/rec-6330), tests/ fixtures that pass profile literals explicitly. Default-reading nodes such as tests/ops/test_drain_glue_orphan_cli.py
   defaults (493 of 500 SLOC, untouched) read the checkout''s clouds.aws.profile, as rec-6327''s default-less nodes do. scripts/aws_profile.py
   DEFAULT_SSO_PROFILE needs no exemption: rec-6327''s build deletes it before this build starts.'
+- 'Amendment 2 (2026-12-24): validate_release_import_boundary (rec-5814, #3479) landed after amendment 1 and refused this build''s
+  two new imports. core_engine is what the module is: since rec-6326 and rec-6327 it holds no value of this repository (the name
+  is the adopter setting clouds.aws.profile) and imports only yaml, scripts.paths and scripts.settings, and the shipped reader
+  client, DuckLake runtime, writer transport and turn capture already need it (cloud adapters stay public, Decision 209 cl.4).
+  Audit K12 listed it repository_only before that change. It reads gate.admin_profiles from protected-actions.yaml, a split row
+  whose shipped half (rec-5589) must keep that key. rec-5815 (does the Lambda build kit ship) stays open; rec-6718 loses
+  thirteen edges.'
 - 'red_overlap (main cd2f8cb0, after session preflight): clear. The build re-runs it and follows red-main-recovery.yaml halt
   rules at merge time.'
 - 'Unbuilt plans on the same files (whichever builds second rebases): rec-6326 and rec-6327 (the setting test; build first),
   PLAN-ops-caches-under-runtime-root, PLAN-lambda-runtime-prod-names-one-home, PLAN-personal-detail-commit-guards, PLAN-standards-cleanup-census, PLAN-telemetry-reconcile-direct-log,
-  PLAN-telemetry-repeated-tool-calls (telemetry_usage and its test file).'
+  PLAN-telemetry-repeated-tool-calls (telemetry_usage and its test file); the classification table is also edited by pull requests
+  3489, 3150 and 2731 (one row each side, rebase).'
 - 'selection_budget: breadth_waived, declared on measurement (rec-5587, rec-6217, rec-6327 precedent): predicted breach (259
   selected, 344-1327 s against 1110 s), measured at 383 s with CI flags (-n auto --cov=src) on main 051179d3.'
 pre_implementation_checklist:
@@ -415,11 +454,12 @@ pre_implementation_checklist:
 - rec-6327's build merged
 execution_steps:
 - 'Precondition: rec-6327''s build has merged (and so rec-6326''s). Rebase onto main. If it has not, stop and tell the coordinator.'
+- 'The classification row first, so no commit holds a refused import.'
 - 'Module constants and facades (ops_portal, postflight, sync, telemetry_usage), then the resolver call sites, the reader
   factories, the build_lambda defaults, the argparse defaults, and the gate hint.'
 - 'Tests: the acceptance node, the new nodes and the planned-change rewrites; then bin/venv-python -m scripts.test_coverage_checker
   --check-tests --check-coverage --files over the changed scripts, which must report none below its threshold.'
-- 'Execute the Verification Plan step 1; loop until pass (Decision 55).'
+- 'Execute the Verification Plan steps 1 and 2; loop until pass (Decision 55).'
 - Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); Benjamin's
   GitHub approval of the final head for the two CODEOWNERS files; merge under the coordinator's standing authorisation. Resolves rec-6328 on
   the build merge.
@@ -500,3 +540,7 @@ gate_rounds:
   - {id: '5d:verification_plan[1]', severity: nit, origin: judgement, anchor: 'verification_plan[1]', subject: 'TestCheckSso''s two existing nodes call the real resolver: patch it there too, assertions unchanged', disposition: build-note}
   - {id: '8:scope', severity: nit, origin: judgement, anchor: scope, subject: 'Gate hint stays in this build with Benjamin''s GitHub approval of the final head', disposition: build-note}
   - {id: '5b:context[6]', severity: nit, origin: judgement, anchor: 'context[6]', subject: 'Coverage-home figures come from a prototype: re-measure with the coverage checker at build', disposition: build-note}
+- gate: decision-scout
+  round: 4
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:11c866073f78775b48c0a5b56ae61a3284e1dd555bbbbdc8713556a19475cd8d
