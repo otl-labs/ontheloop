@@ -31,6 +31,7 @@ contract:
     check: validate_terraform_personal_cd
 
 amendment_log:
+  - {date: "2026-12-24", semantic_break: false, change_class: correction, summary: "PLAN-planner-drift-session-only (rec-6600): github_ci_planner is trusted by the drift workflow on main alone."}
   - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-dispatch-plan-private-handoff (rec-4230): a routed dispatch stores its plan under tfplan/dispatch/ in the private bucket."}
   - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-artifact-job-role-switch (rec-6599): the ducklake-artifacts job runs under github_ci_pr, not the planner role."}
   - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-pr-role-artifact-grants (rec-6598): capability_split gives github_ci_pr the DuckLake artifact build's reads and its upload."}
@@ -124,14 +125,13 @@ speculative_plan_and_apply_the_saved_plan:
   tfplan_s3_prefix: >-
     `s3://agent-platform-data-lake/tfplan/personal/<pr>/<pr-head-sha>.bin` -- written by the trusted plan job under agent-platform-github-ci-trusted-plan (Decision 238). Read is `github_ci_apply` via its existing `DataLakeObjectIO` bucket-wide grant.
   capability_split: >-
-    (github_ci_pr vs the planner role's PR-sub statement) `github_ci_pr`: convergence record
+    (github_ci_pr vs the planner role) `github_ci_pr`: convergence record
     read, provider-mirror read, DuckLake build inputs read, PutObject on that build's own object names under lambda-packages/ (rec-6598; the ducklake-artifacts job runs under it since rec-6599), DuckLake invoke. No tfstate read (fork-safe;
-    simulate-principal-policy returns implicitDeny on s3:GetObject tfstate/...). Planner PR-sub
-    (T2.49 merged plan+drift): no workflow uses it since rec-6599, and rec-6600 deletes it; it keeps tfstate READ and the refresh-read metadata surface meanwhile (accepted interim risk, Decision 238 cl.6), and no secret value read except the tfvars parameter. No convergence write (see convergence_anchor below), no tfstate
-    write/delete, no DeleteObject anywhere. Fork gating: enforced at the WORKFLOW JOB level (if:
-    head.repo.full_name == github.repository) -- NOT the OIDC trust condition. Trust mirrors
-    github_ci_pr (pull_request sub) plus a sts:RoleSessionName partition (see convergence_anchor
-    below). The job gate + the narrow policy together give the desired fork isolation.
+    simulate-principal-policy returns implicitDeny on s3:GetObject tfstate/...). `github_ci_planner`:
+    the drift workflow on main alone (see planner_main_sub_iam below); no pull request subject since rec-6600 (Decision 238 cl.6).
+    Fork gating for github_ci_pr: enforced at the WORKFLOW JOB level (if:
+    head.repo.full_name == github.repository) -- NOT the OIDC trust condition. The job gate + the
+    narrow policy together give the desired fork isolation.
   role_creation_guard_blocked: >-
     (gated-apply, T2.48 c2 / T2.49) `github_ci_planner` (T2.49 / DEP-12: replaces
     `github_ci_plan` + `github_ci_drift`) is IAM-sensitive -- the guard exits 2 and routes to the
@@ -183,11 +183,10 @@ alarm_only_scheduled_drift_detection:
     (least-privilege, T2.49 absorbed drift's capabilities) tfstate READ + scoped .tflock
     PutObject/DeleteObject + convergence/personal/* GetObject/PutObject (fail-closed,
     aws:userid-conditioned -- see convergence_anchor below) + ducklake-WRITER
-    InvokeFunction/InvokeFunctionUrl (NOT the reader; Decision 84 closed boundary) + the same
-    refresh-time read surface as the PR-sub statement, plus ssm:GetParameter on the Neon key and catalog DSN parameters conditioned on aws:userid naming the reserved drift session (DriftSessionSecretParameterRead). No state-object write, no tfplan, no
+    InvokeFunction/InvokeFunctionUrl (NOT the reader; Decision 84 closed boundary) + the shared
+    refresh-time read surface (ci_full_refresh_read), plus ssm:GetParameter on the Neon key and catalog DSN parameters conditioned on aws:userid naming the reserved drift session (DriftSessionSecretParameterRead). No state-object write, no tfplan, no
     resource mutation, no IAM write. Role creation is covered by the single "Role creation is
-    guard-BLOCKED" note in speculative_plan_and_apply_the_saved_plan above -- one gated-apply
-    create serves both subs.
+    guard-BLOCKED" note in speculative_plan_and_apply_the_saved_plan above.
   drift_recs_vs_ci_rca_recs: >-
     Drift recs use source=tf_drift and are filed DIRECTLY via the ops portal (no ci-rca agent).
     ci-rca's model is log-RCA over a FAILED CI run; drift is a state-vs-code delta from a
@@ -213,9 +212,10 @@ convergence_anchor:
     IAM-fenced; full privilege-tiering -- the pipeline's own IAM to a bootstrap root -- landed
     at Wave 4 / T2.23 (terraform/bootstrap/). "Unbypassable" is scoped to merge-path CI actors,
     per CD.35 5.5d.) c2 doc-truthfulness (T2.49 hardening item 2): two DIFFERENT protections,
-    don't conflate. The trust-policy sts:RoleSessionName partition (main-sub StringEquals /
-    pr-sub StringNotEquals the reserved local.convergence_writer_session_name) IS
-    human-gate-protected (a trust edit is IAM-sensitive, guard-BLOCKs to tf-gated-apply). BUT
+    don't conflate. The trust policy's sts:RoleSessionName condition (StringEquals the reserved
+    local.convergence_writer_session_name) IS human-gate-protected (a trust edit is
+    IAM-sensitive, and the CI apply role may not make it on this role: an admin split-apply,
+    Decision 223 cl.4). BUT
     ConvergenceRecordWrite's aws:userid condition lives in the planner's INLINE policy -- an
     in-budget UPDATE on a boundary-carrying role AUTO-APPLIES (Decision 92 pt5 / T2.25), NOT the
     human gate. Its real protection is the standing check

@@ -46,10 +46,9 @@ locals {
 
   # T2.49 c2 hardening item 3 (single-source, DEP-12 / Decision 144): the RESERVED session-name
   # that discriminates the planner role's fail-closed convergence-write path. Referenced at
-  # EXACTLY 5 coupled sites -- changing this value requires updating all five in the same commit:
-  #   1. github_ci_planner trust, main-sub statement: sts:RoleSessionName StringEquals
-  #      (oidc_pipeline_roles.tf)
-  #   2. github_ci_planner trust, pr-sub statement:   sts:RoleSessionName StringNotEquals
+  # EXACTLY 4 coupled sites -- changing this value requires updating all four in the same commit. The
+  # numbers are the original five; 2, the planner's pull request trust statement, is retired (rec-6600):
+  #   1. github_ci_planner trust: sts:RoleSessionName StringEquals
   #      (oidc_pipeline_roles.tf)
   #   3. github_ci_planner policy, ConvergenceRecordWrite: aws:userid StringLike "*:<this>"
   #      (oidc_pipeline_roles.tf)
@@ -167,7 +166,7 @@ data "aws_iam_policy_document" "ci_full_refresh_read" {
     # Terraform dependency edges onto the resources they read). Decision 35/98: enumerated,
     # never a service or path wildcard on iam: read actions. T2.49 / DEP-12 (Decision 144): the
     # four retired CI roles (plan, drift, ducklake-deploy, prod-deploy) are replaced by two
-    # merged roles -- planner (plan+drift) and deploy (ducklake-deploy+prod-deploy) -- so this
+    # merged roles -- planner (drift) and deploy (ducklake-deploy+prod-deploy) -- so this
     # list shrinks by two entries (net -2, helps the rec-2793 headroom). planner/deploy are
     # listed so github_ci_apply can refresh-read them once they enter terraform/personal state,
     # the same class of grant the retired roles had (rec-2688; mirrors how github-ci-drift's own

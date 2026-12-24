@@ -42,8 +42,9 @@ from scripts.verify_ci_workflow import _load
 
 ENV = "tf-trusted-plan"
 TRUSTED_WORKFLOWS = frozenset({"terraform-plan-trusted.yml", "terraform-github-plan.yml"})
-# Decision 248 cl.4 (amends Decision 238 cl.2): the workflows that may declare ENV. TRUSTED_WORKFLOWS stays the
-# trusted-plan role's job_workflow_ref set; terraform-github-apply.yml's preview job uses its own role.
+# Decision 248 cl.4 (amends Decision 238 cl.2): the workflows that may declare ENV. TRUSTED_WORKFLOWS is the
+# pull_request_target set; the trusted-plan role's job_workflow_ref names PERSONAL_WORKFLOW alone
+# (_trusted_plan_role_partition), and terraform-github-apply.yml's preview job uses its own role.
 # Decision 257 (amends Decision 238 cl.2): terraform-bootstrap-apply.yml's preview job also declares it.
 ENV_WORKFLOWS = TRUSTED_WORKFLOWS | {"terraform-github-apply.yml", "terraform-bootstrap-apply.yml"}
 TEMP_NO_ENV_JOBS: frozenset[tuple[str, str]] = frozenset()

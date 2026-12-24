@@ -153,8 +153,8 @@ def _header_violations(text: str) -> list[str]:
     header = _header(text)
     out = [f"header: line {ln!r}" for ln in header if KEY in ln and ("repository secret" in ln or "tf-trusted-plan" not in ln)]
     joined = " ".join(ln.lstrip("# ").strip() for ln in header)
-    if "Accepted residual until VP 17" not in joined or "repository-level secret" not in joined:
-        out.append("header: the VP 17 residual sentence")
+    if "exists only as the tf-trusted-plan environment secret" not in joined or "repository-level secret" in joined:
+        out.append("header: the plan App key's one home")
     if "operator's own plan" in joined:
         out.append("header: operator's own plan")
     return out
@@ -228,7 +228,8 @@ def _mutations() -> dict[str, Callable[[str], str]]:
         "operators_own_plan_header": lambda t: t.replace(
             "such a change first meets the provider", "gets the operator's own plan of the PR branch before merge; x", 1
         ),
-        "residual_missing": lambda t: t.replace("Accepted residual until VP 17", "Accepted residual", 1),
+        "key_home_missing": lambda t: t.replace("exists only as the", "is also the", 1),
+        "second_key_home": lambda t: t.replace("# The plan App key", "# A repository-level secret. The plan App key", 1),
     }
 
 

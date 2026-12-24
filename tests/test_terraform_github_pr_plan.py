@@ -1,9 +1,8 @@
 """rec-4335 acceptance: the PR-time terraform/github plan and its IAM prerequisite.
 
-TestPlannerStateGrant (PLAN-terraform-github-plan-state-grant): the github_ci_planner role reads exactly
-one object under tfstate/github/ and nothing else there. The trusted-plan role (PLAN-trusted-plan-identity,
-rec-4636) may hold the same exact grant and nothing else naming that prefix. Pure functions of HCL text: no
-network, terraform or AWS.
+TestPlannerStateGrant (PLAN-planner-drift-session-only): only the trusted github plan role's document may name
+tfstate/github/, and only by its exact one-object read; the planner role holds nothing there. Pure functions of
+HCL text: no network, terraform or AWS.
 """
 
 from __future__ import annotations
@@ -121,23 +120,9 @@ def _expand(resource: str) -> str:
     return _BUCKET_REF_RE.sub(_BUCKET_ARN, resource)
 
 
-def _grant_violations(texts: dict[str, str]) -> list[str]:
-    own = statements_of(_doc_block(texts.get(PLANNER_FILE, ""), PLANNER_DOC) or "")
-    own_hits = [s for s in own if any(LITERAL in r for r in s["resources"])]
-    if len(own_hits) != 1:
-        return [f"planner document names {LITERAL} in {len(own_hits)} statements, want exactly 1"]
-    g = own_hits[0]
-    bad = []
-    if g["sid"] != GRANT_SID or g["effect"] != "Allow" or g["condition"]:
-        bad.append(f"grant sid/effect/condition wrong: {g}")
-    if g["actions"] != [TARGET_ACTION] or g["resources"] != [GRANT_RESOURCE]:
-        bad.append(f"grant actions/resources not exact: {g['actions']} {g['resources']}")
-    return bad
-
-
 def _other_document_violations(texts: dict[str, str]) -> list[str]:
     bad = []
-    for name in {n for t in texts.values() for n in _ANY_DOC_RE.findall(t)} - {PLANNER_DOC}:
+    for name in {n for t in texts.values() for n in _ANY_DOC_RE.findall(t)}:
         for s in doc_statements(texts, name):
             exact = (s["sid"], s["effect"], s["condition"], s["actions"], s["resources"]) == _EXACT_GRANT
             if name in EXACT_GRANT_DOCS and exact:
@@ -158,7 +143,7 @@ def _refresh_read_violations(texts: dict[str, str]) -> list[str]:
 def _glob_coverage_violations(texts: dict[str, str]) -> list[str]:
     bad = []
     for s in doc_statements(texts, PLANNER_DOC):
-        if s["effect"] != "Allow" or s["sid"] == GRANT_SID:
+        if s["effect"] != "Allow":
             continue
         if not any(fnmatch.fnmatchcase(TARGET_ACTION.lower(), a.lower()) for a in s["actions"]):
             continue
@@ -171,8 +156,9 @@ def _glob_coverage_violations(texts: dict[str, str]) -> list[str]:
 
 
 def planner_violations(texts: dict[str, str]) -> list[str]:
-    """Texts: {filename: comment-stripped HCL} for terraform/personal. Empty list == grant is exactly as planned."""
-    checks = (_grant_violations, _other_document_violations, _refresh_read_violations, _glob_coverage_violations)
+    """Texts: {filename: comment-stripped HCL} for terraform/personal. Empty list == no document but the trusted
+    github plan role's reads the github state."""
+    checks = (_other_document_violations, _refresh_read_violations, _glob_coverage_violations)
     return [v for check in checks for v in check(texts)]
 
 
@@ -216,11 +202,11 @@ GRANT_HCL = """
 """
 
 
-def _planner_file(extra: str = "", grant: str = GRANT_HCL, source: str = "ci_full_refresh_read") -> str:
+def _planner_file(extra: str = "") -> str:
     return (
         'data "aws_iam_policy_document" "github_ci_planner" {\n'
-        f"  source_policy_documents = [data.aws_iam_policy_document.{source}.json]\n"
-        f"{grant}{extra}}}\n"
+        "  source_policy_documents = [data.aws_iam_policy_document.ci_full_refresh_read.json]\n"
+        f"{extra}}}\n"
     )
 
 
@@ -250,7 +236,7 @@ def _pr_file(extra: str = "") -> str:
 
 def synthetic(**kw: str) -> dict[str, str]:
     return {
-        PLANNER_FILE: strip_comments(_planner_file(kw.get("planner_extra", ""), kw.get("grant", GRANT_HCL))),
+        PLANNER_FILE: strip_comments(_planner_file(kw.get("planner_extra", ""))),
         "oidc.tf": strip_comments(_refresh_file(kw.get("refresh_extra", ""))),
         "oidc_ci_roles.tf": strip_comments(_pr_file(kw.get("pr_extra", ""))),
     }
@@ -268,10 +254,7 @@ class TestPlannerStateGrant:
         assert planner_violations(real_texts()) == []
 
     def test_real_hcl_no_other_allow_statement_names_the_state_prefix(self) -> None:
-        assert allow_statements_naming_literal(real_texts()) == [
-            (PLANNER_FILE, GRANT_SID),
-            (TRUSTED_GITHUB_FILE, GRANT_SID),
-        ]
+        assert allow_statements_naming_literal(real_texts()) == [(TRUSTED_GITHUB_FILE, GRANT_SID)]
 
     def test_trusted_plan_document_holds_no_github_state_grant(self) -> None:
         doc = f'data "aws_iam_policy_document" "{TRUSTED_DOC}" {{\n{GRANT_HCL}}}\n'
@@ -297,22 +280,20 @@ class TestPlannerStateGrant:
     def test_synthetic_green_baseline_passes(self) -> None:
         texts = synthetic()
         assert planner_violations(texts) == []
-        assert allow_statements_naming_literal(texts) == [(PLANNER_FILE, GRANT_SID)]
+        assert allow_statements_naming_literal(texts) == []
 
-    def test_red_wildcard_resource(self) -> None:
-        grant = GRANT_HCL.replace("terraform.tfstate", "*")
-        assert planner_violations(synthetic(grant=grant))
-
-    def test_red_added_put_object(self) -> None:
-        grant = GRANT_HCL.replace('["s3:GetObject"]', '["s3:GetObject", "s3:PutObject"]')
-        assert planner_violations(synthetic(grant=grant))
+    def test_red_grant_placed_in_planner_policy(self) -> None:
+        for held in (GRANT_HCL, GRANT_HCL.replace("terraform.tfstate", "*"), GRANT_HCL.replace("GetObject", "PutObject")):
+            texts = synthetic(planner_extra=held)
+            assert planner_violations(texts), held
+            assert (PLANNER_FILE, GRANT_SID) in allow_statements_naming_literal(texts)
 
     def test_red_grant_placed_in_refresh_read(self) -> None:
-        texts = synthetic(grant="", refresh_extra=GRANT_HCL)
+        texts = synthetic(refresh_extra=GRANT_HCL)
         assert planner_violations(texts)
 
     def test_red_grant_placed_in_pr_role_policy(self) -> None:
-        texts = synthetic(grant="", pr_extra=GRANT_HCL)
+        texts = synthetic(pr_extra=GRANT_HCL)
         assert planner_violations(texts)
         assert (("oidc_ci_roles.tf", GRANT_SID)) in allow_statements_naming_literal(texts)
 
@@ -335,7 +316,7 @@ class TestPlannerStateGrant:
         texts = synthetic()
         texts["platform_dev_policies.tf"] = strip_comments(f'data "aws_iam_policy_document" "dev" {{\n{deny}}}\n')
         assert planner_violations(texts) == []
-        assert allow_statements_naming_literal(texts) == [(PLANNER_FILE, GRANT_SID)]
+        assert allow_statements_naming_literal(texts) == []
 
     def test_jsonencode_allow_in_another_file_is_caught(self) -> None:
         texts = synthetic()

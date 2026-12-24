@@ -177,10 +177,10 @@ class TestPlannerReads:
         assert '"*:${local.convergence_writer_session_name}"' in stmt
         assert 'variable = "aws:userid"' in stmt and 'test     = "StringLike"' in stmt
 
-    def test_reserved_session_name_counts_six_sites(self) -> None:
-        assert "EXACTLY 5 coupled sites" in _text("oidc.tf")
+    def test_reserved_session_name_counts_its_sites(self) -> None:
+        assert "EXACTLY 4 coupled sites" in _text("oidc.tf")
         pipeline = _text("oidc_pipeline_roles.tf")
-        assert "site 5/5" in pipeline and "/6" not in "".join(re.findall(r"site \d/\d", pipeline))
+        assert set(re.findall(r"site \d/\d", pipeline)) == {"site 1/5", "site 3/5", "site 5/5"}
         assert "coupled site 4/5" in (REPO / ".github/workflows/terraform-drift.yml").read_text("utf-8")
 
 
