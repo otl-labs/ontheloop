@@ -42,6 +42,13 @@ def test_non_allowlisted_resource_type_is_red(tmp_path: Path) -> None:
     assert failed and "main.tf" in failed[0]
 
 
+def test_an_unlisted_read_is_red_and_names_the_policy_file(tmp_path: Path) -> None:
+    failed = _run(_tree(tmp_path, {"main.tf": "locals {\n  a = var.not_listed\n}\n"}))
+    assert len(failed) == 1
+    assert "terraform/personal/main.tf:2 value_not_listed" in failed[0]
+    assert "first merge a PR that adds the row to scripts/ci/terraform_hcl_screen_policy.py" in failed[0]
+
+
 def test_provider_block_outside_providers_tf_is_red(tmp_path: Path) -> None:
     failed = _run(_tree(tmp_path, {"main.tf": 'provider "aws" {\n  region = "eu-west-2"\n}\n'}))
     assert failed
@@ -68,6 +75,4 @@ def test_manifest_pre_globs_cover_both_roots() -> None:
     from scripts.checks.ci_guards import _manifest
 
     entry = next(e for e in _manifest.ENTRIES if e.name == "validate_trusted_plan_screen")
-    assert {"terraform/personal/**", "terraform/github/**", "scripts/ci/terraform_hcl_screen_policy.py"} <= set(
-        entry.pre_globs
-    )
+    assert {"terraform/personal/**", "terraform/github/**", "scripts/ci/terraform_hcl_*.py"} <= set(entry.pre_globs)

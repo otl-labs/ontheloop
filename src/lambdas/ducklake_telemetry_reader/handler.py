@@ -25,7 +25,6 @@ MAX_RESPONSE_BYTES = 6_000_000
 _CALLER_INPUT_CLASSES = frozenset(
     {"InvalidInputException", "ConversionException", "OutOfRangeException", "TypeMismatchException"}
 )
-_DUCKDB_MODULES = frozenset({"_duckdb", "duckdb"})
 
 
 class NamedReadInputError(Exception):
@@ -39,12 +38,12 @@ class NamedReadInputError(Exception):
 
 def _is_caller_input_error(exc: BaseException) -> bool:
     return isinstance(exc, ev.EventReadInputError) or any(
-        c.__name__ in _CALLER_INPUT_CLASSES and c.__module__ in _DUCKDB_MODULES for c in type(exc).__mro__
+        c.__name__ in _CALLER_INPUT_CLASSES and c.__module__ in ev.DUCKDB_MODULES for c in type(exc).__mro__
     )
 
 
 def _is_out_of_memory(exc: BaseException) -> bool:
-    return any(c.__name__ == "OutOfMemoryException" and c.__module__ in _DUCKDB_MODULES for c in type(exc).__mro__)
+    return ev.is_out_of_memory(exc)
 
 
 def _dsn_parameter() -> str:

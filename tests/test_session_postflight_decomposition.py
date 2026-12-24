@@ -9,9 +9,8 @@ scripts/session/postflight.py into scripts/postflight/ cannot silently change be
    test-referenced private symbol) is getattr-able on the facade AND importable via
    `from scripts.session.postflight import <name>`.
 2. Mock interception -- patching scripts.postflight._common._run intercepts through a moved body
-   (remote.run_push) AND through a facade-resident body (run_commit); patching
-   scripts.postflight._common.LOGS_DIR intercepts through a moved body
-   (housekeeping.prune_telemetry_logs).
+   (remote.run_push) AND through a facade-resident body (run_commit); the fixture project steers a
+   moved body's logs folder (housekeeping.prune_telemetry_logs).
 3. Full-inventory residual-site closure -- scans tests/test_session_postflight.py for any
    old-namespace reference to a migrated symbol across both mock idioms present in that suite
    (string-form patch("session_postflight.X"), including line-wrapped call sites, and object-form
@@ -39,6 +38,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.postflight import _common, housekeeping
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 from tests.fixtures.retired_session_cli import RETIRED_POSTFLIGHT_FLAGS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,15 +59,12 @@ _spec.loader.exec_module(_postflight)  # type: ignore[union-attr]
 FROZEN_EXPORTS = frozenset(
     {
         # _common
-        "ROOT",
         "PYTHON",
         "_SSO_PROFILE",
         "MAX_COMMIT_RETRIES",
         "CI_POLL_INTERVAL_SECONDS",
         "CI_POLL_TIMEOUT_SECONDS",
         "DEFAULT_MAX_AGE_DAYS",
-        "LOGS_DIR",
-        "ARCHIVE_DIR",
         "_PRUNE_SKIP_NAMES",
         "logger",
         "_run",
@@ -130,8 +127,8 @@ class TestFacadeCompleteness:
 
 class TestMockInterceptionThroughFacade:
     """Patching scripts.postflight._common._run intercepts through a moved body (remote.run_push)
-    AND a facade-resident body (run_commit); patching _common.LOGS_DIR intercepts through a moved
-    body (housekeeping.prune_telemetry_logs)."""
+    AND a facade-resident body (run_commit); the fixture project steers a moved body
+    (housekeeping.prune_telemetry_logs)."""
 
     def test_common_run_intercepts_facade_resident_body(self) -> None:
         """run_commit stays facade-resident; it must still resolve _run via _common."""
@@ -155,19 +152,15 @@ class TestMockInterceptionThroughFacade:
         push_calls = [c.args[0] for c in mock_run.call_args_list if c.args[0][:2] == ["git", "push"]]
         assert len(push_calls) == 1, f"expected exactly one git push call, got {mock_run.call_args_list}"
 
-    def test_common_logs_dir_intercepts_moved_prune(self, tmp_path: Path) -> None:
-        """prune_telemetry_logs moved to housekeeping.py; patching _common.LOGS_DIR/ARCHIVE_DIR
-        (the single canonical target) must still intercept its behaviour."""
-        logs = tmp_path / "logs"
+    def test_common_logs_dir_intercepts_moved_prune(self, fixture_project: Path) -> None:  # noqa: F811
+        """prune_telemetry_logs moved to housekeeping.py; its logs folder is the resolved project's, so
+        the fixture project steers it."""
+        logs = fixture_project / "logs"
         logs.mkdir()
         archive = logs / "archive"
         old_line = json.dumps({"date": "2020-01-01", "msg": "old"})
         (logs / ".intercept-test.jsonl").write_text(old_line + "\n", encoding="utf-8")
-        with (
-            patch.object(_common, "LOGS_DIR", logs),
-            patch.object(_common, "ARCHIVE_DIR", archive),
-        ):
-            result = housekeeping.prune_telemetry_logs(max_age_days=90)
+        result = housekeeping.prune_telemetry_logs(max_age_days=90)
         assert ".intercept-test.jsonl" in result["pruned"]
         archived = list(archive.glob("*.jsonl"))
         assert len(archived) == 1

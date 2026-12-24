@@ -1,5 +1,6 @@
 """Tests for check_source_registry() (widened scan set, PLAN-convergence-health-prod-drift-red)."""
 
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,22 @@ from tests.fixtures.project_root import fixture_project as fixture_project  # no
 
 def _mk_entry(cid: str) -> dict:
     return {"canonical_id": cid, "description": "d", "signal_interpretation": "s", "added_date": "2026-01-01"}
+
+
+def _raw_probe_count(text: str) -> int:
+    """Quoted entries under every acceptance_probes key, counted from the raw text (flow or block style)."""
+    lines, total = text.split("\n"), 0
+    for n, line in enumerate(lines):
+        key = re.match(r"\s+acceptance_probes:(.*)$", line)
+        if not key:
+            continue
+        chunks = [key.group(1)]
+        for follow in lines[n + 1 :]:
+            if not re.match(r"\s+- [\"']", follow):
+                break
+            chunks.append(follow)
+        total += sum(len(re.findall(r"\"[^\"]*\"|'[^']*'", c)) for c in chunks)
+    return total
 
 
 class TestScannedPaths:
@@ -109,12 +126,15 @@ class TestCheckSourceRegistry:
         assert "brainstorm acceptance_probes[-]" in out
 
     def test_real_registry_acceptance_probes_are_well_formed(self, capsys) -> None:
-        """The repository registry passes the probe shape check and carries the twenty-four registered probes."""
+        """The repository registry passes the probe shape check and counts every registered probe."""
 
         failed: list[str] = []
         check_source_registry(failed)
         assert failed == []
-        assert "24 acceptance probe(s) checked" in capsys.readouterr().out
+        checked = int(re.search(r"(\d+) acceptance probe\(s\) checked", capsys.readouterr().out).group(1))  # type: ignore[union-attr]
+        raw = Path(__file__).resolve().parents[3] / "config" / "agent" / "data_quality" / "source_registry.yaml"
+        assert checked == _raw_probe_count(raw.read_text(encoding="utf-8"))
+        assert checked >= 28
 
     def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
         """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""

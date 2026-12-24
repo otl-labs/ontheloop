@@ -1,0 +1,254 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: decision-id-parser
+intent: >-
+  Build the one decision id parser on decision-entry.yaml id_grammar and move the one check that reads that grammar onto it,
+  so the shipped fields that will name decisions keep On The Loop's ids and an adopter's own apart, and the parser refuses
+  an otl id written as a project's own decision unless the caller says it runs in this repository (rec-5823, Decision 294
+  cl.7).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-decision-id-parser.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5823, release-boundary audit RB-05. It serves T4.24 c7 (deferred_post_mvp)
+  and closes no criterion.
+cites: [dec:275, dec:294]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: scripts/decisions/__init__.py
+    action: Create
+    purpose: The package's one-line docstring; no code.
+  - file: scripts/decisions/ids.py
+    action: Create
+    purpose: >-
+      The one id parser. A frozen DecisionId (issuer, number, clause or None) whose str() is the canonical id.
+      load_id_grammar(source=None) returns the compiled id_grammar.pattern of a file the caller names, else of the
+      release's own contract through scripts.paths.contract_schema("decision-entry.yaml"), read at call time; an
+      unreadable file, a missing key, a bad pattern or one without the issuer, number and clause groups raises
+      IdGrammarError. parse_decision_id(raw, *, grammar=None, legacy=False) matches the whole text and is legal in every
+      repository; legacy=True also reads dec-N of any width, dec:N and "Decision N" as the dec id, and nothing else (an
+      otl id has no legacy form, a legacy form takes no clause). authored_decision_id(raw, *, upstream, grammar=None,
+      legacy=False) is for a field in which a project writes its own decision's id: an otl id raises BadDecisionId unless
+      upstream is True. upstream is required and has no default, and the module derives nothing. The module docstring says
+      which call is for which use and cites otl-294, since this file ships (Decision 294 cl.4). About 55 lines of code; stdlib, PyYAML and scripts.paths only.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/contracts/validate_project_configuration.py
+    action: Modify
+    purpose: >-
+      Rule (q), today the one reader of id_grammar, moves onto the parser as its docstring promises for this rec.
+      _id_pattern is deleted; _check_layers calls load_id_grammar(contracts / "decision-entry.yaml"), so the grammar is
+      still read from the check root and still fails closed; _by_finding calls parse_decision_id without legacy. Every
+      existing finding keeps its words. Two inputs change on purpose: a pattern without the named groups is a finding
+      instead of an IndexError, and an id with a trailing newline no longer matches. The docstring's "moves onto" clause
+      becomes the fact. 550 physical lines today, slightly fewer after.
+    new_imports: [scripts.decisions.ids]
+  - file: scripts/checks/contracts/_manifest.py
+    action: Modify
+    purpose: validate_project_configuration's pre_globs gain "scripts/decisions/*.py", its new import (validate_pre_glob_closure).
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      A directories row, scripts/decisions/ core_engine, sorted after scripts/ci_rca/ (the scripts/ default is
+      repository_only), and one terse amendment_log row. About 160 bytes; the file had 3 left on main 5dffd2da, so this
+      build starts after rec-6460's build (PLAN-reason-on-row, draft PR 3376), which frees about 5,000.
+  - file: docs/contracts/decision-entry.yaml
+    action: Modify
+    purpose: >-
+      shared_parser_note gains one sentence, that decision ids (id_grammar) are read through scripts/decisions/ids.py and
+      never a second pattern; the id_grammar comment drops its "(rec-5823)" pointer; one terse amendment_log row. No key
+      or value of id_grammar, shared_parser or the approval-gated significance key changes. 40,341 bytes of 49,152.
+  - file: tests/decisions/test_ids.py
+    action: Create
+    purpose: >-
+      The mirror module. test_parse_decision_id_reads_id_grammar (rec-5823's acceptance) parses canonical ids and, with a
+      temporary grammar file of another shape, shows the parser follows the file. Also canonical round trip, legacy
+      normalisation (each form refused without legacy), refusal of unknown forms, authoring upstream only, an unusable
+      grammar failing closed, and test_settings_registry_reads_ids_through_the_parser, which gives rule (q) a grammar
+      without its named groups (main raises IndexError). That node sits here because
+      tests/checks/contracts/test_validate_project_configuration.py is at 496 of 500 lines; its existing nodes reach every new
+      line of the check.
+bundled_recommendations: [rec-5823]
+followon_recs: [rec-6735, rec-6743]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A canonical otl or dec id, with or without a clause, parses to its issuer, number and clause, and prints back unchanged.
+  - The accepted canonical form follows id_grammar.pattern in the contract, and no canonical pattern is written in code.
+  - dec-75, dec-0075, dec:75 and Decision 75 read as dec-075 when the caller asks for legacy forms, and are refused otherwise.
+  - An otl id is refused as a project's own id unless the caller passes upstream=True; reading one is never refused.
+  - validate_project_configuration rule (q) reads ids through the parser with its existing findings unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5823 acceptance - the parser reads its form from id_grammar.
+    command: bin/venv-python -m pytest tests/decisions/test_ids.py::test_parse_decision_id_reads_id_grammar -q
+    expected: Exit 0; the node does not exist on main.
+    expected_literals: [1 passed]
+    fix_if: A failure - fix scripts/decisions/ids.py, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: decision-id-parser-reads-grammar
+  - step: 2
+    phase: pre-deploy
+    action: Legacy forms, refusals, upstream-only authoring and the fail-closed grammar read.
+    command: >-
+      bin/venv-python -m pytest tests/decisions/test_ids.py::test_canonical_text_round_trips
+      tests/decisions/test_ids.py::test_legacy_forms_normalise_to_dec
+      tests/decisions/test_ids.py::test_unknown_forms_are_refused_even_as_legacy
+      tests/decisions/test_ids.py::test_otl_id_is_authored_upstream_only
+      tests/decisions/test_ids.py::test_unusable_grammar_fails_closed -q
+    expected: Exit 0.
+    expected_literals: [23 passed]
+    fix_if: A failure - fix scripts/decisions/ids.py, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The fast tier's affected-set selection runs the module on every PR touching the parser or the contract.
+  - step: 3
+    phase: pre-deploy
+    action: Rule (q) reads through the parser; a grammar without its named groups is a finding, not a crash.
+    command: >-
+      bin/venv-python -m pytest tests/decisions/test_ids.py::test_settings_registry_reads_ids_through_the_parser
+      tests/checks/contracts/test_validate_project_configuration.py::test_layers_are_an_ordered_subset_of_precedence
+      tests/checks/contracts/test_validate_project_configuration.py::test_layers_on_a_secret_row_and_a_missing_grammar_fail -q
+    expected: Exit 0; the first node is new (on main the same call raises IndexError), the other two are unchanged and pass on both.
+    expected_literals: [15 passed]
+    fix_if: An unchanged node fails - a finding's words moved; restore them.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The suite runs in the fast tier on every PR touching the check, the parser or either contract.
+  - step: 4
+    phase: pre-deploy
+    action: The new module ships, and the live settings registry and release classification pass their checks.
+    command: >-
+      bin/venv-python -m scripts.checks.contracts.release_table --path scripts/decisions/ids.py &&
+      bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import validate_project_configuration as
+      p; from scripts.checks.contracts.validate_release_classification import validate_release_classification as r; f=[]; p(f);
+      r(f); assert not f, f; print('CHECKS', 'CLEAN')"
+    expected: Exit 0, the line "scripts/decisions/ids.py core_engine" and "CHECKS CLEAN".
+    fix_if: An over-cap contract means rec-6460's build is not merged - stop and wait for it, never raise the cap.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Both checks run in the fast tier on every PR that touches their inputs.
+  - step: 5
+    phase: pre-deploy
+    action: The settings registry check declares its new import in its fast-tier globs.
+    command: >-
+      bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as g; f=[]; g(f);
+      assert not f, f; print('GLOBS', 'CLEAN')"
+    expected: Exit 0 and "GLOBS CLEAN".
+    fix_if: A path is uncovered - add the glob it names to validate_project_configuration's entry.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_pre_glob_closure runs in the fast tier on every PR touching scripts/checks.
+  - step: 6
+    phase: pre-deploy
+    action: Full presubmit tier on the committed clean tree, one background task with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The full tier exits 0 and the validation result attests the current HEAD's tree.
+    fix_if: Any failure; fix in scope and rerun the full tier from the start. A fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/decisions/ids.py
+    behavior: ids follow id_grammar, legacy dec forms are opt-in, and an otl id is authored upstream only
+    verification_step: 2
+    test_selector: tests/decisions/test_ids.py::test_otl_id_is_authored_upstream_only
+    red_green_expectation: red before (no module), green after
+  - source: scripts/decisions/__init__.py
+    behavior: none; the file holds a docstring
+    verification_step: 1
+    test_selector: tests/decisions/test_ids.py::test_parse_decision_id_reads_id_grammar
+    waiver_reason: A docstring-only package file has no behaviour; importing the parser in step 1 already loads it.
+  - source: scripts/checks/contracts/validate_project_configuration.py
+    behavior: rule (q) reads ids through the parser and reports an unusable grammar as a finding
+    verification_step: 3
+    test_selector: tests/decisions/test_ids.py::test_settings_registry_reads_ids_through_the_parser
+    red_green_expectation: red before (IndexError), green after
+  - source: scripts/checks/contracts/_manifest.py
+    behavior: a change to the parser re-runs validate_project_configuration in the fast tier
+    verification_step: 5
+    command: >-
+      bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as g; f=[]; g(f);
+      assert not f, f; print('GLOBS', 'CLEAN')"
+    red_green_expectation: red with the new import and without the glob, green with both
+  - source: docs/contracts/release-classification.yaml
+    behavior: the new package ships as core_engine
+    verification_step: 4
+    command: >-
+      bin/venv-python -m scripts.checks.contracts.release_table --path scripts/decisions/ids.py &&
+      bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import validate_project_configuration as
+      p; from scripts.checks.contracts.validate_release_classification import validate_release_classification as r; f=[]; p(f);
+      r(f); assert not f, f; print('CHECKS', 'CLEAN')"
+    red_green_expectation: red with the new files and without the directories row (both files unclassified), green with it
+  - source: docs/contracts/decision-entry.yaml
+    behavior: none; a note sentence, a comment and a log row change, and no value that a program reads
+    verification_step: 1
+    test_selector: tests/decisions/test_ids.py::test_parse_decision_id_reads_id_grammar
+    waiver_reason: No id_grammar key or value changes, and step 1 reads id_grammar from this file, so a slip there fails it.
+constraints:
+  - Start only after rec-6460's build has merged (rec dependency); never raise the byte cap (Decision 275).
+  - Moving the other id regexes onto the parser is rec-6743; do not touch them here.
+  - No setting, environment read or repository name decides upstream here; see context.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - >-
+    Why a new module. scripts/decisions_md.py stands at 484 of 500 counted lines and PLAN-decisions-checks-onto-resolver
+    (rec-6022, building now) adds about 4; that plan names a leaf module as the way out. scripts/CLAUDE.md bars a third
+    scripts/decision* file at the root. Nothing here edits decisions_md.py, so the two builds share no file. The parser is
+    not re-exported from decisions_md.py, which would add a glob to about 26 check entries.
+  - >-
+    Two blind consults on fable, 2026-12-23. The first - parser only, this home, two calls (read, author), legacy forms opt-in,
+    and rule (q) as the consumer. The second - a required upstream argument with no derivation is mechanical; how shipped code
+    learns it runs upstream is the operator's choice, needed only when a first caller authors an otl id. None does today;
+    rec-5583 carries that question.
+  - >-
+    Decision 294 cl.7 is met in part, and each remainder has an owner - rec-6743 moves the shipping modules' other id patterns
+    (at least eight modules), rec-6735 checks shipped citations (cl.4), rec-5583 carries the upstream question. The parser
+    joins the shared parser as a sibling module named in shared_parser_note, because decisions_md.py has no room.
+  - >-
+    rec-6735 (filed 2026-12-23) owns the shipped-file half of Decision 294 cl.4 that rec-5823's second note added - about 1,218
+    citations in shipping files, so a falling baseline with another risk class.
+  - >-
+    Prototype on main 5dffd2da, 2026-12-23 (the planner's, not committed) - all steps' tests pass; the call the rule (q) node
+    makes raises IndexError on the unchanged check; validate --pre fails only on release-classification.yaml's byte cap, which rec-6460 clears.
+  - >-
+    Breadth declared - selection_budget predicts breadth_waived (234 test modules, through the contracts manifest and the two
+    contracts), so the fast tier's breadth waiver is expected.
+  - >-
+    red_overlap 2026-12-23 - clear, no reds. Near caps after the edit - scripts/checks/contracts/_manifest.py 487 of 500; no
+    other open pull request edits a scope file but 3150, 2731 and the rec-6460 plan's build (the classification table).
+  - >-
+    Plans merged 2026-12-23 sharing files, none in the same lines - settings-current-homes-split (rules (g), (l)), and
+    adapter-cloud, environment-reads-declared, release-import-boundary, folder-agents-md-prep (_manifest.py). The later build
+    brings main in and re-measures _manifest.py; a crossing of 500 SLOC is a stop and report.
+  - tests/checks/contracts/test_validate_project_configuration.py kept - its nodes already cover rule (q)'s changed lines.
+  - >-
+    Decision-scout r2 NO_FLAGS, CITE 275, 294 (r1's one flag, 294 cl.7 remainder unowned, was fixed by rec-6743 and the
+    narrowed intent). Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 2/5
+    -- keeping an adopter's dec ids apart from On The Loop's otl ids lets adopters own decisions beside the shipped ones.
+  - >-
+    Scout build note - the docstring sentence rewritten in validate_project_configuration.py ships, so it cites otl-294#c7,
+    not "Decision 294 cl.7".
+  - No item source, schedule or outcome changes, so there is no item_outcomes ledger. No Lambda, Terraform or gated wording.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6cbc6688ad138a126dfdefecdac7db142d336b11ffb97971ddf186ac3f0dcd7b"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:4b24d32ee37c45b138f57c615fffb8b6d7a7575617bea5d48e5b037e027ef40c"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 8, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158664515768", findings: [{id: "5d:scope[2].purpose~linecount", severity: nit, origin: mechanical, anchor: "scope[2].purpose", subject: "the file is 553 physical lines on main (467 of 500 SLOC); expect about the same after the edit", disposition: build-note}, {id: "5d:scope[2].purpose~wording", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the unusable-grammar finding's trailing exception class name becomes IdGrammarError; that tail is the one intended wording change", disposition: build-note}, {id: "5d:verification_plan[1].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[1].expected_literals", subject: "1, 23 and 15 are the prototype's counts; keep its case lists. A different count is reported as a plan defect, and no node is dropped to match", disposition: build-note}, {id: "12c:verification_plan[3].fix_if", severity: nit, origin: mechanical, anchor: "verification_plan[3].fix_if", subject: "the first execution step measures the byte room before any edit; the cap itself bites at step 6", disposition: build-note}, {id: "12n:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "re-measure _manifest.py after the edit; if it would pass 500 SLOC, stop and report, never raise", disposition: build-note}, {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "the other two arms are asserted by the remaining nodes of step 2's command", disposition: build-note}, {id: "5c:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "dec-0 and dec-00 are refused (BadDecisionId), also as legacy; a clause group that yields non-digits raises BadDecisionId, not ValueError", disposition: build-note}, {id: "12o:verification_plan[1].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "confirm that a change to decision-entry.yaml alone selects tests/decisions/test_ids.py; step 1's graduated node covers the contract side in the full tier either way", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm rec-6460 is closed and docs/contracts/release-classification.yaml has room for about 160 bytes; otherwise stop.
+  - Write tests/decisions/test_ids.py; run steps 1 to 3 and see each fail (the module does not exist yet).
+  - Create scripts/decisions/, move rule (q) onto the parser, and add the glob, the classification row and the contract sentence.
+  - Execute the Verification Plan; loop until it passes; on an unrecoverable failure stop and report (Decision 55).
+  - Graduate step 1, set implementation_declared, and put the Resolves trailer for rec-5823 on the implementation commit.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the change; rule (q) reads the pattern itself again and no other caller exists.

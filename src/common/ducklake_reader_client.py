@@ -201,6 +201,8 @@ _STATE_FIELDS = (
     *_STAMP_FIELDS,
 )
 
+_OPEN_REC_FIELDS = ("id", "status", "source", "file", "title")
+
 VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "open_recs": ("id", "title", "context", "created_timestamp", "automatable"),
     "rec_by_id": ALL_TABLE_COLUMNS,
@@ -235,6 +237,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
         "last_updated_timestamp",
         "total",
     ),
+    "open_recs_page": (*_OPEN_REC_FIELDS, "acceptance", "dependencies", "created_timestamp", "context_v2_json", "total"),
     "open_recs_tally": ("open_count", "aging_count", "non_automatable_count"),
     "preflight_signal_rows": (
         "id",
