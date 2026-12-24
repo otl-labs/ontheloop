@@ -8,7 +8,7 @@ through PYTHONPATH, that checkout's packages/ontheloop-py/src on the same PYTHON
 under `python -I`, puts its own checkout's on sys.path itself.
 
 Read: `-m scripts.X` (a package runs its __main__), `-m pytest`, a scripts/ file path, a heredoc's `from scripts.X import`,
-`bash scripts/ci/x.sh`, and the run: bodies of a local composite action, whose install also serves the job's later steps.
+a scripts/ci/*.sh it starts, and the run: bodies of a local composite action, whose install also serves the job's later steps.
 Any other start that names scripts code (`python -c`, an interpreter held in a variable) is a violation of its own, and so
 is a workflow that does not parse: what the check cannot read, it refuses.
 """
@@ -58,7 +58,12 @@ _UNREAD_RE = re.compile(
 _SCRIPTS_RE = re.compile(r"\bscripts[./]\w")
 _WORKSPACE_RE = re.compile(r"\$\{\{\s*github\.workspace\s*\}\}")
 _HEREDOC_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+(scripts(?:\.\w+)+)", re.MULTILINE)
-_SHELL_RE = re.compile(r"\bbash\s+(scripts/ci/\w+\.sh)")
+# This checkout's shell file: handed to bash, sourced, or run by its path at the start of a command.
+_SHELL_RE = re.compile(
+    r"(?:\b(?:bash|source)(?:[ \t]+-\w+)*[ \t]+|(?:^|[;&|(])[ \t]*(?:\.[ \t]+)?)"
+    r"\"?(?:\$\{?GITHUB_WORKSPACE\}?/|\./)?(?P<file>scripts/ci/\w+\.sh)",
+    re.MULTILINE,
+)
 _CD_RE = re.compile(r"(?:^|(?P<shell>\()|[;&|])[ \t]*cd[ \t]+\"?(?P<to>[^\s\";&|)]+)", re.MULTILINE)
 _INPUT_RE = re.compile(r"\$\{\{\s*inputs\.([\w-]+)\s*\}\}")
 _INSTALL_RE = re.compile(r"(?P<pip>\S*pip)\"?\s+install\b[^\n;&|]*\s-e\s+\"?(?P<tree>[^\s\"]*/)?" + re.escape(PACKAGE) + r"\b")
@@ -243,10 +248,11 @@ def _unread(text: str) -> bool:
 def _needs(text: str, base: str, root: Path, blank: Callable[[str], str]) -> Iterator[Need]:
     yield from _python_needs(text, base)
     for match in _SHELL_RE.finditer(text):
-        script = root / match[1]
+        script = root / match["file"]
         if script.is_file():
-            for need in _python_needs(blank(script.read_text(encoding="utf-8")), _directory(text, match.start(), base)):
-                yield replace(need, position=match.start())
+            start = match.start("file")
+            for need in _python_needs(blank(script.read_text(encoding="utf-8")), _directory(text, start, base)):
+                yield replace(need, position=start)
 
 
 def _is_venv(python: str) -> bool:
@@ -282,7 +288,7 @@ def _clauses(condition: str) -> frozenset[str]:
 
 
 def _any_unread(text: str, root: Path, blank: Callable[[str], str]) -> bool:
-    scripts = [root / match[1] for match in _SHELL_RE.finditer(text)]
+    scripts = [root / match["file"] for match in _SHELL_RE.finditer(text)]
     return _unread(text) or any(_unread(blank(path.read_text(encoding="utf-8"))) for path in scripts if path.is_file())
 
 

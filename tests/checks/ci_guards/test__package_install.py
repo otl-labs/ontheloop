@@ -173,6 +173,32 @@ def test_code_of_another_checkout_needs_that_checkouts_package(
     assert f"Put `{place}/{PACKAGE}/src` on that command's PYTHONPATH" in violation
 
 
+@pytest.mark.parametrize(
+    "start",
+    [
+        "bash scripts/ci/run_it.sh",
+        "bash -e -x scripts/ci/run_it.sh",
+        'bash "$GITHUB_WORKSPACE/scripts/ci/run_it.sh"',
+        'bash "${GITHUB_WORKSPACE}/scripts/ci/run_it.sh"',
+        "bash ${{ github.workspace }}/scripts/ci/run_it.sh",
+        "bash ./scripts/ci/run_it.sh",
+        "source scripts/ci/run_it.sh",
+        ". scripts/ci/run_it.sh",
+        "./scripts/ci/run_it.sh --flag",
+        "true && scripts/ci/run_it.sh",
+        '"$GITHUB_WORKSPACE/scripts/ci/run_it.sh"',
+    ],
+)
+def test_every_way_of_starting_a_shell_file_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str) -> None:
+    script = tmp_path / "scripts" / "ci" / "run_it.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text(f"python -m {MOVES}\n", encoding="utf-8")
+    step = "run: |\n          " + start
+
+    assert len(_job(tmp_path, monkeypatch, step)) == 1
+    assert _job(tmp_path, monkeypatch, f"run: pip install {E}", step) == []
+
+
 def test_a_shell_script_and_a_local_action_are_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     script = tmp_path / "scripts" / "ci" / "run_it.sh"
     script.parent.mkdir(parents=True)
