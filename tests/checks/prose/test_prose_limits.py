@@ -2,9 +2,9 @@
 
 Exercises the REAL scripts.preflight.prose_context.measure_prose_context() code path against
 controlled tmp-tree fixtures: scripts.checks._common.ROOT (this module's own budget-file lookup)
-and scripts.preflight.prose_context._common.ROOT (the measurement resolvers) are both patched to
+is patched and the measurement resolvers are pointed (use_project) to
 tmp_path, and the S2 resolver (the only one that depends on git) is patched directly to bypass the
-git-repo dependency -- per the plan's "patch _common.ROOT + prose_context resolvers" strategy.
+git-repo dependency.
 """
 
 from __future__ import annotations
@@ -16,11 +16,21 @@ import pytest
 
 from scripts.checks import registry
 from scripts.checks.prose.prose_limits import validate_prose_limits
+from scripts.paths import use_project
+from tests.fixtures.project_root import project_file_rel
 
 
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+
+
+def _resolved(root: Path):
+    """Resolve the preflight onto `root` through the real override point."""
+    settings = root / project_file_rel()
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
+    return use_project(root)
 
 
 def _write_budgets(tmp_path: Path, body: str) -> None:
@@ -39,7 +49,7 @@ class TestValidateProseLimits:
     def _run(self, tmp_path: Path, failed: list[str], s2_files: list[Path] | None = None) -> None:
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
-            patch("scripts.preflight.prose_context._common.ROOT", tmp_path),
+            _resolved(tmp_path),
             patch(
                 "scripts.preflight.prose_context._resolve_s2_directory_claude_files",
                 return_value=s2_files or [],
@@ -245,7 +255,7 @@ class TestUnderBudgetFails:
     def _run(tmp_path: Path, failed: list[str], s2_files: list[Path] | None = None) -> None:
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
-            patch("scripts.preflight.prose_context._common.ROOT", tmp_path),
+            _resolved(tmp_path),
             patch("scripts.preflight.prose_context._resolve_s2_directory_claude_files", return_value=s2_files or []),
         ):
             validate_prose_limits(failed)
@@ -337,7 +347,7 @@ class TestExaminedDeclaration:
     def _declaration(tmp_path: Path, failed: list[str]) -> tuple[str, str, int]:
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
-            patch("scripts.preflight.prose_context._common.ROOT", tmp_path),
+            _resolved(tmp_path),
             patch(
                 "scripts.preflight.prose_context._resolve_s2_directory_claude_files",
                 return_value=[tmp_path / "config" / "CLAUDE.md"],

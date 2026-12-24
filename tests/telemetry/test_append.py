@@ -45,6 +45,7 @@ _COLUMNS = {
     "session_id": "VARCHAR",
     "parent_session_id": "VARCHAR",
     "workflow": "VARCHAR",
+    "tags": "VARCHAR[]",
 }
 _NOT_NULL = frozenset({"event_id", "parser_version", "session_started_at", "created_timestamp", "session_id", "producer"})
 
@@ -286,7 +287,7 @@ class TestMergeShapeAndBounds:
         sql = recorder.merge_statements[0]
         assert "sess-ref-1" not in sql
         assert "sess-ref-2" not in sql
-        assert sql.count("CAST(?") >= len(_COLUMNS) * 2
+        assert sql.count("?") == 3
 
 
 class TestEventTableSpecFromProjection:

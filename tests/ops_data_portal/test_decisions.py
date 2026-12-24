@@ -25,7 +25,7 @@ class TestFileDecision:
         decisions_jsonl = tmp_path / ".decisions-index.jsonl"
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_dl_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table") as mock_sync,
             patch("scripts.ops_portal.decisions.gate_write"),
         ):
@@ -68,7 +68,7 @@ class TestFileDecision:
         """_migration_int_id supplies the number on the backfill path (no decision_id field needed)."""
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_dl_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", tmp_path / "dec.jsonl"),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=tmp_path / "dec.jsonl"),
             patch("scripts.ops_portal.decisions._sync_table"),
             patch("scripts.ops_portal.decisions.gate_write"),
         ):
@@ -99,7 +99,7 @@ class TestUpdateDecision:
         with (
             patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=dict(self._EXISTING)),
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as mock_dl_write,
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", decisions_jsonl),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=decisions_jsonl),
             patch("scripts.ops_portal.decisions._sync_table") as mock_sync,
         ):
             from scripts.ops_data_portal import update_decision

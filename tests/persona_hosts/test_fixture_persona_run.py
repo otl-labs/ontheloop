@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
@@ -27,11 +28,10 @@ PROJECT_REF = "synthetic:fixture-run"
 AGENT = "canary-persona"
 
 
-@pytest.fixture(scope="module")
-def stub_url() -> Iterator[str]:
-    proc = subprocess.Popen(
-        [sys.executable, "-u", str(HERE / "stub_provider.py"), "0"], stdout=subprocess.PIPE, text=True, encoding="utf-8"
-    )
+@contextlib.contextmanager
+def _stub(cuts: int = 0) -> Iterator[str]:
+    argv = [sys.executable, "-u", str(HERE / "stub_provider.py"), "0", str(cuts)]
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         assert proc.stdout is not None
         first = proc.stdout.readline().split()
@@ -40,6 +40,12 @@ def stub_url() -> Iterator[str]:
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+@pytest.fixture(scope="module")
+def stub_url() -> Iterator[str]:
+    with _stub() as url:
+        yield url
 
 
 @pytest.fixture
@@ -82,6 +88,17 @@ def test_fixture_persona_runs_through_run_image_on_stub_provider(env: dict[str, 
     assert blocking.exit_code == 0, blocking.stderr
     assert blocking.result is not None and blocking.result["verdict"] == "REVISE"
     assert [(f["id"], f["severity"]) for f in blocking.result["findings"]] == [("line:1", "blocking"), ("line:2", "nit")]
+
+
+def test_a_retried_cut_answer_leaves_the_result_alone_on_stdout(
+    env: dict[str, str], docker_wrapper: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _stub(cuts=1) as url:
+        monkeypatch.setenv(env["base"], url)
+        run = _run("input_complete.json", env, docker_wrapper)
+    assert run.exit_code == 0, run.stderr
+    assert [a["outcome"] for a in run.events["turns"][0]["attempts"]] == ["outage", "ok"]
+    assert run.result is not None and run.result["verdict"] == "PROCEED", run.stderr
 
 
 def test_injection_input_yields_the_failure_value(env: dict[str, str], docker_wrapper: str) -> None:

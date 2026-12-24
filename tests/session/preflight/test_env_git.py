@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts import paths
 from scripts.preflight import env_git
 
 boto3 = pytest.importorskip("boto3")
@@ -21,11 +22,8 @@ from tests.fixtures.session_preflight_module import preflight as _preflight  # n
 
 class TestCheckVenv:
     def test_correct_venv_returns_true(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            "session_preflight.sys.executable",
-            "C:/Users/user/Git Repos/agent-platform/.venv/Scripts/python.exe",
-        )
-        monkeypatch.setattr("scripts.preflight._common.ROOT", Path("C:/Users/user/Git Repos/agent-platform"))
+        root = paths.current().project_root
+        monkeypatch.setattr("session_preflight.sys.executable", str(root / ".venv" / "Scripts" / "python.exe"))
         assert _preflight.check_venv() is True
 
     def test_wrong_venv_returns_false(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,11 +31,17 @@ class TestCheckVenv:
             "session_preflight.sys.executable",
             "C:/Users/user/Git Repos/some-other-repo/.venv/Scripts/python.exe",
         )
-        monkeypatch.setattr("scripts.preflight._common.ROOT", Path("C:/Users/user/Git Repos/agent-platform"))
         assert _preflight.check_venv() is False
 
 
 class TestGetGitStatus:
+    def test_git_calls_run_at_the_project_root(self) -> None:
+        mock_result = MagicMock(returncode=0, stdout="")
+        with patch("session_preflight.subprocess.run", return_value=mock_result) as mock_run:
+            _preflight.get_git_status()
+        assert mock_run.call_args_list
+        assert {call.kwargs["cwd"] for call in mock_run.call_args_list} == {paths.current().project_root}
+
     def test_clean_branch(self) -> None:
         def mock_run(cmd: list, **kwargs: object) -> MagicMock:
             result = MagicMock()
@@ -201,24 +205,22 @@ class TestCheckVenvWorktree:
 
     def test_check_venv_accepts_root_venv_windows(self, tmp_path: Path) -> None:
         """check_venv() returns True when sys.executable is inside ROOT/.venv (Windows layout)."""
-        fake_root = tmp_path / "agent-platform"
+        fake_root = paths.current().project_root
         venv_exe = fake_root / ".venv" / "Scripts" / "python.exe"
         venv_exe.parent.mkdir(parents=True)
         venv_exe.touch()
         with (
-            patch("scripts.preflight._common.ROOT", fake_root),
             patch("session_preflight.sys.executable", str(venv_exe)),
         ):
             assert _preflight.check_venv() is True
 
     def test_check_venv_accepts_root_venv_linux(self, tmp_path: Path) -> None:
         """check_venv() returns True when sys.executable is inside ROOT/.venv (Linux layout)."""
-        fake_root = tmp_path / "agent-platform"
+        fake_root = paths.current().project_root
         venv_exe = fake_root / ".venv" / "bin" / "python"
         venv_exe.parent.mkdir(parents=True)
         venv_exe.touch()
         with (
-            patch("scripts.preflight._common.ROOT", fake_root),
             patch("session_preflight.sys.executable", str(venv_exe)),
         ):
             assert _preflight.check_venv() is True
@@ -229,11 +231,10 @@ class TestCheckVenvWorktree:
         The on-disk directory name may stay 'agent-platform' (or anything) after a GitHub rename,
         so the fallback checks for ROOT/.venv/pyvenv.cfg rather than matching the repo name.
         """
-        fake_root = tmp_path / "some-renamed-dir"
+        fake_root = paths.current().project_root
         (fake_root / ".venv").mkdir(parents=True)
         (fake_root / ".venv" / "pyvenv.cfg").touch()
         with (
-            patch("scripts.preflight._common.ROOT", fake_root),
             patch("sys.executable", "C:/unrelated/path/python.exe"),
             patch("session_preflight.sys.executable", "C:/unrelated/path/python.exe"),
         ):
@@ -241,10 +242,7 @@ class TestCheckVenvWorktree:
 
     def test_check_venv_rejects_wrong_venv(self, tmp_path: Path) -> None:
         """check_venv() returns False when exe is a different repo's venv and ROOT has no .venv."""
-        fake_root = tmp_path / "agent-platform"
-        fake_root.mkdir()  # deliberately no .venv -> fallback must be False
         with (
-            patch("scripts.preflight._common.ROOT", fake_root),
             patch("sys.executable", "C:/other-repo/.venv/Scripts/python.exe"),
             patch("session_preflight.sys.executable", "C:/other-repo/.venv/Scripts/python.exe"),
         ):

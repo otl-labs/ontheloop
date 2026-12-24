@@ -91,7 +91,7 @@ _REQUIRED_PRIVATE = [
 _IMPORTED_NAME_TRAPS = [
     "subprocess",
     "ET",
-    "DECISIONS_JSONL",
+    "decisions_jsonl",
     "RECS_JSONL",
     "Recommendation",
     "validate_source",
@@ -171,9 +171,9 @@ class TestImportedNameTrapTypes:
 
         assert _facade.Recommendation is _rec_cls
 
-    def test_trap_recs_jsonl_and_decisions_jsonl_are_path_constants(self) -> None:
+    def test_trap_recs_jsonl_is_a_path_and_decisions_jsonl_returns_one(self) -> None:
         assert isinstance(_facade.RECS_JSONL, Path)
-        assert isinstance(_facade.DECISIONS_JSONL, Path)
+        assert isinstance(_facade.decisions_jsonl(), Path)
 
 
 class TestRootSingleSource:
