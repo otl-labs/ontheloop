@@ -4,8 +4,8 @@
 -- the agent makes any needed mcp__github__ call BETWEEN invocations (a Python process cannot call
 an MCP tool itself) and hands this CLI the raw payload plus the previous step's on-disk record.
 --phase close takes no --step. Two AWS profile flags carry the per-leg identity split (Decision
-143 / VP5): --profile (default agent_platform) builds the client used for the convergence record,
-the DuckLake reader and the portal write; --state-profile (default agent_platform_admin) builds
+143 / VP5): --profile (default: AWS_PROFILE, then clouds.aws.profile; an admin name is refused)
+builds the client used for the convergence record, the DuckLake reader and the portal write; --state-profile (default agent_platform_admin) builds
 the client used ONLY for the raw tfstate read.
 """
 
@@ -146,15 +146,18 @@ def _dispatch(args: argparse.Namespace) -> PhaseOutcome:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    args.profile = resolve_aws_profile(args.profile)
-    if args.profile in admin_profile_names():
-        print("drain_glue_orphan: --profile (or AWS_PROFILE) names an admin profile; nothing was done", file=sys.stderr)
-        return 1
 
     if args.phase in ("remove", "converge") and args.step is None:
         parser.error(f"--phase {args.phase} requires --step")
     if args.phase == "close" and args.step is not None:
         parser.error("--phase close does not take --step")
+
+    # correlate and remove's verify read only fetched payloads and records, so they need no profile.
+    if args.phase == "close" or args.step == "gate" or (args.phase, args.step) == ("converge", "verify"):
+        args.profile = resolve_aws_profile(args.profile)
+        if args.profile in admin_profile_names():
+            print("drain_glue_orphan: --profile (or AWS_PROFILE) names an admin profile; nothing was done", file=sys.stderr)
+            return 1
 
     try:
         outcome = _dispatch(args)
