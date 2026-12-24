@@ -20,6 +20,7 @@ import ast
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._testpaths import declared_test_roots
 
 # The one pre-existing cross-test import at foundation time (Decision 131): a documented
 # re-export shim ("Redirects to tests/test_verifiers/test_harness.py for package
@@ -91,14 +92,21 @@ def _find_violations(paths: list[Path]) -> list[str]:
 
 @registry.register("validate_no_cross_test_imports", owner="platform")
 def validate_no_cross_test_imports(failed: list[str]) -> None:
-    """Fail when a tests/**/*.py module imports from another test module.
+    """Fail when a module under a declared test root imports from another test module.
 
     conftest.py and tests/fixtures/** are exempt by construction (their module names
     never start with test_) -- see tests/CLAUDE.md "No cross-test imports".
     """
     print("\n=== No-cross-test-import guard ===")
-    tests_dir = _common.ROOT / "tests"
-    paths = sorted(tests_dir.glob("**/*.py"))
+    declared = declared_test_roots(_common.ROOT)
+    if declared.state == "undeclared":
+        print(f"  SKIP: {declared.reason}")
+        registry.skipped(declared.reason)
+        return
+    if declared.state == "invalid":
+        failed.append(f"No-cross-test-import guard: {declared.reason}")
+        return
+    paths = sorted(path for root in declared.roots for path in (_common.ROOT / root).glob("**/*.py"))
     violations, examined = _scan_paths(paths)
     registry.examined(examined, unit="test_modules")
     if violations:

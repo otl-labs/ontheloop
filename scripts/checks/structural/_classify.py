@@ -22,8 +22,7 @@ from typing import Iterator
 import yaml
 
 from scripts.checks import _common
-
-_REGISTRY_REL_PATH = "config/structural_size_budgets.yaml"
+from scripts.paths import role_rel
 
 # Narrow provenance banner: a self-description of authorship ("generated") is not a
 # machine-ownership claim (audit Q8 seed 1) -- a loose regex matched
@@ -45,7 +44,7 @@ def load_registry() -> dict:
     if cached is not None:
         return cached
 
-    path = _common.ROOT / _REGISTRY_REL_PATH
+    path = _common.ROOT / role_rel("structural_size_budgets")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     _registry_cache[root_key] = data
     return data

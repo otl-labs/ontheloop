@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import contract_rel
 
 
 def _load_router(path: Path) -> list | str:
@@ -201,7 +202,7 @@ def validate_placement(failed: list[str], router_path: Path | None = None) -> No
     router_path: override for test isolation (defaults to ROOT/docs/contracts/file-router.yaml).
     """
     print("\n=== File router placement check (RS-04) ===")
-    path = router_path if router_path is not None else _common.ROOT / "docs" / "contracts" / "file-router.yaml"
+    path = router_path if router_path is not None else _common.ROOT / contract_rel("file-router.yaml")
 
     loaded = _load_router(path)
     if isinstance(loaded, str):

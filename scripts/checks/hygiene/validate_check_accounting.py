@@ -25,9 +25,8 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
-
-_BASELINE_REL_PATH = "config/check_accounting_baseline.yaml"
-_CONTRACT_REL_PATH = "docs/contracts/check-accounting.yaml"
+from scripts.checks._marker_guard_state_options import base_role_rel
+from scripts.paths import contract_rel, role_rel
 
 # The ratchet's frozen seed -- the registered checks not yet adopting the declaration obligation
 # when this file landed, less the seven whose checks have since been retired.
@@ -176,19 +175,21 @@ def _check_module_rel_path(name: str) -> str | None:
 
 @registry.register("validate_check_accounting", owner="platform")
 def validate_check_accounting(failed: list[str]) -> None:
-    print(f"\n=== Check-accounting declaration ratchet ({_CONTRACT_REL_PATH}) ===")
+    contract_name = contract_rel("check-accounting.yaml")
+    baseline_rel = role_rel("check_accounting_baseline")
+    print(f"\n=== Check-accounting declaration ratchet ({contract_name}) ===")
     violations: list[str] = []
 
-    contract_path = _common.ROOT / _CONTRACT_REL_PATH
+    contract_path = _common.ROOT / contract_name
     try:
         contract_data = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        failed.append(f"Check-accounting ratchet: {_CONTRACT_REL_PATH}: {exc}")
+        failed.append(f"Check-accounting ratchet: {contract_name}: {exc}")
         return
     declared_vocabulary = set(contract_data.get("status_vocabulary") or []) if isinstance(contract_data, dict) else set()
     if declared_vocabulary != registry.STATUS_VOCABULARY:
         violations.append(
-            f"scripts.checks.registry.STATUS_VOCABULARY != {_CONTRACT_REL_PATH}'s status_vocabulary "
+            f"scripts.checks.registry.STATUS_VOCABULARY != {contract_name}'s status_vocabulary "
             f"(symmetric difference: {sorted(declared_vocabulary ^ registry.STATUS_VOCABULARY)})."
         )
 
@@ -203,7 +204,7 @@ def validate_check_accounting(failed: list[str]) -> None:
         rel_path = module_rel_paths.get(name)
         return rel_path is not None and declares_by_module.get(rel_path, False)
 
-    baseline_path = _common.ROOT / _BASELINE_REL_PATH
+    baseline_path = _common.ROOT / baseline_rel
     current_baseline_text = baseline_path.read_text(encoding="utf-8") if baseline_path.exists() else ""
     current_baseline = set(_load_baseline_entries(current_baseline_text))
 
@@ -213,7 +214,7 @@ def validate_check_accounting(failed: list[str]) -> None:
             continue
         if not _declares(name):
             violations.append(
-                f"{name}: declares no examined()/skipped() outcome and is not in {_BASELINE_REL_PATH} "
+                f"{name}: declares no examined()/skipped() outcome and is not in {baseline_rel} "
                 "-- every new registered check must adopt the accounting declaration on introduction."
             )
 
@@ -221,21 +222,22 @@ def validate_check_accounting(failed: list[str]) -> None:
     unrecognized = current_baseline - _BASELINE_SEED
     if unrecognized:
         violations.append(
-            f"{_BASELINE_REL_PATH} carries {sorted(unrecognized)}, which is NOT in this guard's frozen "
+            f"{baseline_rel} carries {sorted(unrecognized)}, which is NOT in this guard's frozen "
             "_BASELINE_SEED constant -- the baseline is shrink-only with no config-edit-alone admission "
             "path; growing it requires editing _BASELINE_SEED in a reviewed code change."
         )
 
     # (c) shrink-only diff against the committed base -- SKIP loudly on a missing base.
-    base_text = _marker_guard.default_base_reader(_BASELINE_REL_PATH)
+    reader = _marker_guard.default_base_reader
+    base_text = reader(base_role_rel("check_accounting_baseline", reader))
     if base_text is None:
-        print(f"  SKIP: {_BASELINE_REL_PATH} unreachable at origin/main (advisory locally, seeding-safe in CI).")
+        print(f"  SKIP: {baseline_rel} unreachable at origin/main (advisory locally, seeding-safe in CI).")
     else:
         base_baseline = set(_load_baseline_entries(base_text))
         grown = current_baseline - base_baseline
         if grown:
             violations.append(
-                f"{_BASELINE_REL_PATH} grew by {sorted(grown)} relative to origin/main -- the baseline is "
+                f"{baseline_rel} grew by {sorted(grown)} relative to origin/main -- the baseline is "
                 "shrink-only (no marker escape, Decision 165); an entry may be removed, never (re-)added."
             )
 
