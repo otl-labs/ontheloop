@@ -78,6 +78,8 @@ def _facade_patch_symbols(fn: ast.AST) -> set[str]:
 
 def _scan_file(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
+    if text.isascii() and not any(caller in text for caller in _MOVED_CALLERS):
+        return []
     try:
         tree = ast.parse(text, filename=str(path))
     except SyntaxError:

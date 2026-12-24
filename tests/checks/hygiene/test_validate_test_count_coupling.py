@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts.checks import registry
 from scripts.checks.hygiene.validate_test_count_coupling import _find_violations, validate_test_count_coupling
 
 
@@ -134,3 +135,9 @@ class TestRegisteredWrapperEmission:
     def test_clean_tree_appends_nothing(self, tmp_path: Path) -> None:
         failed = self._run(tmp_path, "def test_x():\n    assert len(rows) == 3\n")
         assert failed == []
+
+    def test_declares_how_many_test_files_it_read(self, tmp_path: Path) -> None:
+        with registry.outcome_scope("validate_test_count_coupling"):
+            self._run(tmp_path, "def test_x():\n    assert len(rows) == 3\n")
+            declared = registry.pop_declaration()
+        assert declared is not None and (declared.kind, declared.count, declared.unit) == ("examined", 1, "test_files")
