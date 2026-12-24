@@ -35,15 +35,18 @@ scope:
   - file: tests/test_backlog_health_probe.py
     action: Modify
     purpose: >-
-      Two real-sandbox nodes under the existing skip: a command reaches a server it started itself and cannot reach one the
-      test started on the host's 127.0.0.1 (the test first reaches it from the host, so the refusal means something); and
-      the sandbox has no interface but lo and no route. test_compound_command_runs_every_segment's expected prefix gains the
+      Two real-sandbox nodes in TestRunOne under the existing skip. test_loopback_is_up_and_is_not_the_hosts: a command
+      reaches a server it started itself and cannot reach one the test started on the host's 127.0.0.1 (the test first
+      reaches it from the host, so the refusal means something). test_no_route_leaves_the_sandbox: /proc/net/dev lists only
+      lo and /proc/net/route lists no route, read inside the sandbox, so no `ip` is needed. test_compound_command_runs_every_segment's expected prefix gains the
       new segment; its assertions are unchanged. The module docstring's list of nodes that need the real primitive grows.
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
     Which recs are read, the verdicts a probe can give and where each verdict ends stay as they are, and a true fail still
-    refuses the merge or leaves the rec open; only the accuracy of fail changes, for a test that uses its own localhost.
+    refuses the merge or leaves the rec open. One false red is corrected at its cause, for a test that passes when run
+    directly and uses its own localhost; no bound or outcome is silenced (Decision 299). Benjamin approved it on 2026-12-24,
+    which is the human gate of Decision 235 cl.1 if a reader places the change there.
 bundled_recommendations: [rec-6698]
 followon_recs: []
 infrastructure_dependencies: []
@@ -104,18 +107,18 @@ verification_plan:
   - step: 5
     phase: pre-deploy
     action: >-
-      The changed sandbox engages on a GitHub runner. After the push, start backlog-health on the build branch with dry_run
+      The changed sandbox engages on a GitHub runner. The branch check of the first execution step has already passed. After the push, start backlog-health on the build branch with dry_run
       true, which files, updates and closes nothing (gh api -X POST
       repos/otl-labs/ontheloop/actions/workflows/backlog-health.yml/dispatches -f ref=<branch> -F 'inputs[dry_run]=true');
       J is that run's probe job, and its head is the PR head.
     command: >-
-      : "${J:?set J}" && test "$(gh api repos/otl-labs/ontheloop/actions/jobs/$J --jq '.head_sha + " " + .conclusion')" =
+      git branch --show-current | grep -q '^agent/' && : "${J:?set J}" && test "$(gh api repos/otl-labs/ontheloop/actions/jobs/$J --jq '.head_sha + " " + .conclusion')" =
       "$(git rev-parse HEAD) success" && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
       | grep -E "backlog_health probe\] main_sha=.* isolation_available=True \{'"
     expected: exit 0 and the probe line with isolation_available=True and a non-empty verdict count; the PR body links the run
     fix_if: >-
-      isolation_available=False means the loopback step fails on the runner, so do not merge; a census job refused its role
-      means the branch role no longer admits agent/* branches (rec-4480), so stop and ask this plan's owner for an amendment
+      isolation_available=False means the loopback step fails on the runner, so do not merge; a skipped probe job is not a
+      pass; a census job refused its role means the trust changed after the first execution step, so stop and tell the coordinator
     hermetic: false
     graduation: waive
     graduation_waiver_reason: reads one workflow run as merge evidence; the weekly backlog-health run is the standing check
@@ -130,6 +133,11 @@ test_obligations:
     verification_step: 2
     test_selector: tests/test_backlog_health_probe.py::TestRunOne::test_loopback_is_up_and_is_not_the_hosts
     red_green_expectation: red before (its own server is unreachable), green after
+  - source: scripts/backlog_health/probe.py
+    behavior: the sandbox has no interface but its own lo and no route out
+    verification_step: 2
+    test_selector: tests/test_backlog_health_probe.py::TestRunOne::test_no_route_leaves_the_sandbox
+    red_green_expectation: green before and after; a guard that the change opens no way out
   - source: tests/session/test_merge_step_preview_loopback.py
     behavior: the acceptance node itself
     verification_step: 1
@@ -143,31 +151,47 @@ test_obligations:
 constraints:
   - "Nothing about the gate is loosened: no acceptance is exempted, no verdict is remapped, no route skips the preview, and fails still refuses the merge."
   - "The sandbox gains no reach and no privilege: the namespaces, the read-only bind, the pid cap and the timeouts are untouched."
+  - "The build runs on an agent/* session branch: step 5 needs a role whose trust admits only main and agent/* refs. The coordinator starts the build in a thread whose harness branch has that prefix; no agent makes or renames a branch for it."
   - "Never weaken an existing assertion to land the change (Decision 235)."
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Cause, reproduced on main c195511f: a fresh network namespace starts with lo down, so rec-6092's acceptance, which passes directly, exits 1 in the probe; with lo raised it exits 0."
   - "Why this loosens nothing, measured the same day in the real sandbox: the command already holds every capability inside its own namespace and could raise lo itself today; with lo up, a server on the host's 127.0.0.1 refuses the connection and 1.1.1.1 is still unreachable; lo is the only interface and there is no route."
   - "Rejected: taking the PR's CI result in place of the preview (a proof PR runs no such test, so there is nothing to read, and it would skip the gate), and exempting tests that use localhost (a hole in the gate)."
-  - "Reach: the same sandbox serves premerge, recover, ci.yml's trailer-acceptance-evaluate and the weekly backlog-health probe, so all four stop reporting a false fail for such a test. Open recs whose localhost test already passes may move into backlog-health's already-passes count, which is the truth."
+  - "Reach: the preview (premerge) and the weekly backlog-health probe run such a ::node_id test and stop reporting a false fail. ci.yml's trailer-acceptance-evaluate and merge_step recover share the sandbox but skip junit-routed tests, so they change only for a statically routed command that uses localhost. Open recs whose localhost test already passes may move into backlog-health's already-passes count, which is the truth."
   - "Approved by Benjamin on 2026-12-24 (decision card, write the plan): this approach."
   - "Prototype: /mnt/project-files/merge-gate-loopback-rec-6698/prototype.patch, on main c195511f. Steps 1, 2 and 3 pass on it; steps 1 to 3 are red without it. The build owns every line."
   - "The full-tier job has no namespaces, so the real-sandbox nodes skip there; that is why the acceptance node models the sandbox and steps 2, 3 and 5 prove the real one before the merge."
-  - "Step 5 rests on terraform/personal/oidc_ci_roles.tf admitting refs/heads/agent/*; PLAN-ci-branch-role-main-only (PR 3349, draft) would end that."
+  - "Step 5's role: terraform/personal/oidc_ci_roles.tf admits refs/heads/main and refs/heads/agent/*. PLAN-ci-branch-role-main-only (rec-4480) removes agent/* and says its build merges only after this one. 51 of the last 60 pull request branches were agent/*, 9 claude/* (2026-12-24)."
+  - "Why the runner proof stays before the merge: Benjamin approved the approach on those terms, and a proof on main would come after the closure gate already runs the new sandbox."
   - "Selection budget: breadth_waived (246 test files selected, probe.py's import closure); declared, not split."
-  - "Stale wording left alone: ci.yml, backlog-health.yml and git-ops.yaml still say unshare -rmn, a known leftover of PLAN-backlog-health-probe-reaps-descendants. Adjacent, not bundled: rec-4079, rec-5356."
+  - "Stale wording left alone: ci.yml, backlog-health.yml and git-ops.yaml still say unshare -rmn (git-ops.yaml also says no network, which stays true of every network but the sandbox's own loopback), a known leftover of PLAN-backlog-health-probe-reaps-descendants. Adjacent, not bundled: rec-4079, rec-5356."
   - "Graduated shards kept: backlog-probe-never-false-pass, backlog-probe-reaps-descendants, backlog-health-probe-runs-compound-commands and backlog-health-package-suite."
   - "red_overlap 2026-12-24: blocked by rec-6518 alone (past the 4-hour limit, nothing shared). Deferral: it has its own owner and this plan touches none of its files."
   - "Decision-scout round 1: FLAGS_FOUND; Decisions triaged: 264 of 264; Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1; Serves: NS.6 2/5. CITE 201, 235. WARN 298 folded: item_outcomes says why this is not a pipeline change."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9a7aef2fc8c61b27d2b0dbc90a29c9dd0af04c29d37dae37ca0b18e39fe13bc1"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159580747014
+    findings:
+      - {id: "12c:verification_plan[step=5].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=5].command", subject: "step 5 needs an agent/* branch; the build now checks its branch and the trust before any edit and hands back if either fails, and step 5's command checks the branch too", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the no-route node and how it reads the namespace are named in scope and have a test_obligations row", disposition: fixed}
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "the reach line now separates the two callers that run a junit-routed test from the two that skip it, and notes the git-ops wording", disposition: fixed}
+      - {id: "6:item_outcomes.not_pipeline_reason", severity: nit, origin: judgement, anchor: "item_outcomes.not_pipeline_reason", subject: "the reason says a false red is corrected and names Decision 299 and the approval", disposition: fixed}
 pre_implementation_checklist:
-  - Branch confirmed not on main
+  - Branch confirmed not on main and named agent/*
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - >-
+    Before any edit, run git branch --show-current | grep '^agent/' && grep -n 'refs/heads/agent/' terraform/personal/oidc_ci_roles.tf.
+    If either prints nothing, step 5 cannot run here: stop with nothing changed and ask the coordinator for a thread on an agent/* branch.
   - "Write tests/session/test_merge_step_preview_loopback.py and the two new nodes in tests/test_backlog_health_probe.py; steps 1 to 3 are red on the unchanged probe."
   - "scripts/backlog_health/probe.py: the constant, its use in _isolated_argv and isolation_available, and the docstrings. Post: steps 1 to 3 are green."
   - Execute the rest of the Verification Plan step by step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
