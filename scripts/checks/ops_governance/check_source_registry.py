@@ -4,10 +4,14 @@ PLAN-convergence-health-prod-drift-red / Decision 170)."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from typing import Any, Iterator
 
 from scripts.checks import _common, registry
-from scripts.paths import role_rel
+from scripts.paths import contract_rel, role_rel
+
+_LIVE_ID = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
 
 # The COMPLETE scan set (constraints: exactly this list, never scripts/** wholesale -- src/ and
 # tests/ carry unrelated "source": "..." keys (layer, mock, custom-source) that would
@@ -49,6 +53,106 @@ def _resolve_scanned_paths(root: Path) -> list[Path]:
     return resolved
 
 
+def _entry_findings(entries: Any) -> list[str]:
+    """One string per malformed, duplicate, misspelt or badly joined registry entry."""
+    where = role_rel("source_registry")
+    if not isinstance(entries, list):
+        return [f"{where} entries is not a list"]
+    from scripts.ops_portal.rec_write_guidance import registry_ids  # noqa: PLC0415
+
+    live, _ = registry_ids(entries)
+    findings: list[str] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            findings.append(f"{where} entries[{index}] is not a mapping")
+            continue
+        cid = entry.get("canonical_id")
+        if not isinstance(cid, str) or not cid:
+            findings.append(f"{where} entries[{index}] has no non-empty string canonical_id")
+            continue
+        if cid in seen:
+            findings.append(f"{where} canonical_id '{cid}' is registered more than once")
+        seen.add(cid)
+        if "status" in entry and entry["status"] != "legacy":
+            findings.append(f"{where} '{cid}' status is {entry['status']!r}; the only value is 'legacy'")
+        legacy = entry.get("status") == "legacy"
+        if not legacy and not _LIVE_ID.fullmatch(cid):
+            findings.append(f"{where} live id '{cid}' is not lower case letters and digits joined by single '-' or '_'")
+        if "joins_to" in entry:
+            target = entry["joins_to"]
+            if not legacy:
+                findings.append(f"{where} '{cid}' has joins_to without status legacy")
+            if not isinstance(target, str) or target not in live:
+                findings.append(f"{where} '{cid}' joins_to {target!r} is not a live id")
+    return findings
+
+
+def _persona_references(data: Any) -> Iterator[str]:
+    """executor-personas.yaml: every personas[].registry_key."""
+    rows = data["personas"]
+    if not isinstance(rows, list):
+        raise TypeError("personas is not a list")
+    for row in rows:
+        if "registry_key" in row.keys():
+            yield row["registry_key"]
+
+
+def _surface_references(data: Any) -> Iterator[str]:
+    """config/agents.yaml: every surfaces[].agent."""
+    surfaces = data["surfaces"]
+    if not isinstance(surfaces, list):
+        raise TypeError("surfaces is not a list")
+    for row in surfaces:
+        if "agent" in row.keys():
+            yield row["agent"]
+
+
+def _priority_references(data: Any) -> Iterator[str]:
+    """ops_recommendations.yaml: every source_priority_map key."""
+    yield from data["fields"]["priority"]["derivation"]["source_priority_map"].keys()
+
+
+def _reference_findings(root: Path, live: set[str], legacy: dict[str, str | None]) -> tuple[list[str], dict[str, int]]:
+    """Check the lists that name agents. Returns the findings and the references read per file.
+
+    An absent file is left to the check that owns it. A legacy id is refused, except as a source_priority_map key,
+    which scores stored rows and only has to be registered.
+    """
+    lists = (
+        (contract_rel("executor-personas.yaml"), "registry_key", _persona_references, False),
+        (role_rel("agents"), "agent", _surface_references, False),
+        (contract_rel("ops_recommendations.yaml"), "source_priority_map key", _priority_references, True),
+    )
+    import yaml  # noqa: PLC0415
+
+    findings: list[str] = []
+    counts: dict[str, int] = {}
+    for rel, what, read, stored_rows in lists:
+        path = root / rel
+        if not path.exists():
+            continue
+        try:
+            names = list(read(yaml.safe_load(path.read_text(encoding="utf-8"))))
+            if not all(isinstance(name, str) for name in names):
+                raise TypeError(f"a {what} is not a string")
+        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+            findings.append(f"{rel} could not be read for its {what} references: {type(exc).__name__}: {exc}")
+            continue
+        counts[rel] = len(names)
+        for name in names:
+            if stored_rows:
+                if name not in live and name not in legacy:
+                    findings.append(f"{rel} {what} '{name}' is not a registered id")
+            elif name in legacy:
+                findings.append(f"{rel} {what} '{name}' is a legacy id{_use_instead(legacy[name])}")
+    return findings, counts
+
+
+def _use_instead(joins_to: str | None) -> str:
+    return f"; use '{joins_to}'" if joins_to else ""
+
+
 @registry.register("check_source_registry", owner="platform")
 def check_source_registry(failed: list[str]) -> None:
     """Scan every module in SCANNED_PATHS (the portal surface plus the enumerated producer
@@ -56,10 +160,13 @@ def check_source_registry(failed: list[str]) -> None:
     literals and verifies each is registered. Wired into run_python_checks() -- runs on presubmit
     (pre=True, pre_globs=None -- ungated, so no scanned path can skip the fast tier regardless of
     which file a PR touches).
-    """
-    import re as _re
 
+    Also checks the registry's own entries (_entry_findings) and the lists that name agents
+    (_reference_findings). examined() counts source literals only, not entries or references.
+    """
     import yaml as _yaml
+
+    from scripts.ops_portal.rec_write_guidance import registry_ids  # noqa: PLC0415
 
     print("\n=== Source registry CI guard ===")
 
@@ -71,9 +178,13 @@ def check_source_registry(failed: list[str]) -> None:
         return
 
     registry_data = _yaml.safe_load(registry_path.read_text(encoding="utf-8"))
-    valid_ids: set[str] = {e["canonical_id"] for e in registry_data.get("entries", [])}
-
-    violations: list[str] = []
+    entries = registry_data.get("entries", []) if isinstance(registry_data, dict) else None
+    violations: list[str] = _entry_findings(entries)
+    entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+    live, legacy = registry_ids(entries)
+    valid_ids = live | legacy.keys()
+    reference_violations, reference_counts = _reference_findings(_common.ROOT, live, legacy)
+    violations += reference_violations
 
     scanned_files = [p for p in _resolve_scanned_paths(_common.ROOT) if p.exists()]
 
@@ -82,20 +193,22 @@ def check_source_registry(failed: list[str]) -> None:
         scanned_source = scanned_path.read_text(encoding="utf-8")
         rel_label = scanned_path.relative_to(_common.ROOT).as_posix()
 
-        for match in _re.finditer(r'source\s*==\s*[\'"]([^\'"]+)[\'"]|"source"\s*:\s*"([^"]+)"', scanned_source):
+        for match in re.finditer(r'source\s*==\s*[\'"]([^\'"]+)[\'"]|"source"\s*:\s*"([^"]+)"', scanned_source):
             literal = match.group(1) or match.group(2)
             if not literal or literal.startswith("{"):
                 continue
             literal_count += 1
             if literal not in valid_ids:
                 violations.append(f"{rel_label} hardcoded source '{literal}' not in source_registry.yaml")
+            elif literal in legacy:
+                violations.append(f"{rel_label} hardcoded source '{literal}' is a legacy id{_use_instead(legacy[literal])}")
 
     registry.examined(literal_count, unit="source_literals")
 
     from scripts.ops_portal.acceptance_lint import probe_assert_tokens, registered_probe_error
 
     probe_count = 0
-    for entry in registry_data.get("entries", []):
+    for entry in entries:
         if "acceptance_probes" not in entry:
             continue
         probes = entry["acceptance_probes"]
@@ -121,5 +234,6 @@ def check_source_registry(failed: list[str]) -> None:
     else:
         print(
             f"  PASS: {literal_count} hardcoded source value(s) registered "
-            f"({len(valid_ids)} entries, {len(scanned_files)} files scanned, {probe_count} acceptance probe(s) checked)"
+            f"({len(valid_ids)} entries, {len(scanned_files)} files scanned, {probe_count} acceptance probe(s) checked, "
+            f"{sum(reference_counts.values())} agent reference(s) read)"
         )

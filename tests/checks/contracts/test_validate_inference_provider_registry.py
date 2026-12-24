@@ -14,8 +14,12 @@ import pytest
 import yaml
 
 from scripts.checks import registry
-from scripts.checks.contracts.validate_inference_provider_registry import validate_inference_provider_registry
+from scripts.checks.contracts.validate_inference_provider_registry import (
+    UNRESOLVED_MEMBERS,
+    validate_inference_provider_registry,
+)
 from scripts.llm import model_registry
+from scripts.paths import role_rel
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -182,6 +186,9 @@ def _copy_real_contracts(target: Path) -> Path:
     contracts.mkdir(parents=True)
     for name in (_CONTRACT_NAME, _PROJECT_CONFIG_NAME, "executor-personas.yaml"):
         shutil.copy(_REAL_CONTRACTS / name, contracts / name)
+    registry_rel = role_rel("source_registry")
+    (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
     return contracts
 
 
@@ -447,3 +454,100 @@ class TestCapabilityClass:
 
         self._edit(contracts, _PROJECT_CONFIG_NAME, invert)
         assert any("rule (a)" in f for f in _run(contracts))
+
+
+class TestMemberKeysResolve:
+    """Each project.capability_class.members key names a persona id or a live source-registry id (rec-6111)."""
+
+    @staticmethod
+    def _run(contracts: Path) -> list[str]:
+        failed: list[str] = []
+        validate_inference_provider_registry(failed, contracts_dir=contracts)
+        return failed
+
+    @staticmethod
+    def _edit_members(contracts: Path, add: tuple[str, ...] = (), drop: tuple[str, ...] = ()) -> None:
+        path = contracts / _PROJECT_CONFIG_NAME
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        row = next(r for r in data["settings"] if r.get("id") == "project.capability_class.members")
+        for side in ("local", "cloud"):
+            members = row["defaults"][side]
+            for name in add:
+                members[name] = members["plan_critic"]
+            for name in drop:
+                del members[name]
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    @staticmethod
+    def _registry_path(contracts: Path) -> Path:
+        return contracts.parent.parent / role_rel("source_registry")
+
+    def _register(self, contracts: Path, entry: dict) -> None:
+        path = self._registry_path(contracts)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["entries"].append(entry)
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    def test_unknown_member_key_fails_by_name(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._edit_members(contracts, add=("ghost-agent",))
+
+        failed = self._run(contracts)
+
+        assert any("member ghost-agent is neither a persona id nor a live id in source_registry.yaml" in f for f in failed)
+
+    def test_legacy_member_key_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._edit_members(contracts, add=("implement-session",))
+
+        failed = self._run(contracts)
+
+        assert any("member implement-session is neither" in f for f in failed)
+
+    def test_dropped_unresolved_name_is_stale(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._edit_members(contracts, drop=("consult",))
+
+        assert any("delete consult from UNRESOLVED_MEMBERS" in f for f in self._run(contracts))
+
+    def test_registered_unresolved_name_is_stale(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._register(contracts, {"canonical_id": "recon"})
+
+        assert any("delete recon from UNRESOLVED_MEMBERS" in f for f in self._run(contracts))
+
+    def test_absent_registry_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._registry_path(contracts).unlink()
+
+        assert any("source_registry.yaml could not be read or parsed" in f for f in self._run(contracts))
+
+    def test_unparseable_registry_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._registry_path(contracts).write_text("entries: [unclosed\n", encoding="utf-8")
+
+        assert any("source_registry.yaml could not be read or parsed" in f for f in self._run(contracts))
+
+    def test_registry_without_an_entries_list_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._registry_path(contracts).write_text("entries: nope\n", encoding="utf-8")
+
+        assert any("source_registry.yaml has no entries list" in f for f in self._run(contracts))
+
+    def test_missing_members_row_adds_no_member_finding(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        path = contracts / _PROJECT_CONFIG_NAME
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["settings"] = [r for r in data["settings"] if r.get("id") != "project.capability_class.members"]
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+        failed = self._run(contracts)
+
+        assert any("row project.capability_class.members is missing" in f for f in failed)
+        assert not any("UNRESOLVED_MEMBERS" in f for f in failed)
+
+    def test_unresolved_list_only_shrinks_from_the_three_names(self) -> None:
+        assert set(UNRESOLVED_MEMBERS) <= {"audit_executor", "consult", "recon"}
+
+    def test_this_repository_passes(self) -> None:
+        assert self._run(_REAL_CONTRACTS) == []

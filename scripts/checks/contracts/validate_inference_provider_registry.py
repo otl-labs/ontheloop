@@ -5,7 +5,8 @@ Asserts docs/contracts/inference-provider.yaml's provider_defaults.executor_path
 _VALID_PROVIDERS / _DEFAULT_EXECUTOR_PROVIDER, and that retired_providers stay disjoint from the
 valid set. When the contract carries a tier_model mapping, a further leg resolves every persona and
 tier role through scripts/llm/tier_selection.py (project-configuration.yaml read from the same directory), and a
-capability_class leg checks the class vocabulary, the member and class rows and rule (a) (rec-5646).
+capability_class leg checks the class vocabulary, the member and class rows and rule (a) (rec-5646), and that
+each member key names a persona id or a live source-registry id (rec-6111).
 """
 
 from __future__ import annotations
@@ -16,8 +17,13 @@ import yaml
 
 from scripts.checks import registry
 from scripts.paths import contracts_dir as _contracts_dir
+from scripts.paths import role_rel
 
 _CONTRACT_NAME = "inference-provider.yaml"
+
+# Member keys no agent id resolves yet. Adding a name weakens the check (Decision 235 cl.1) and no base-ref
+# comparison catches it; rec-6714 empties the list.
+UNRESOLVED_MEMBERS = ("audit_executor", "consult", "recon")
 
 
 def _check_provider_defaults(failed: list[str], path: Path, provider_defaults: dict) -> None:
@@ -128,6 +134,47 @@ def _project_file_findings(failed: list[str], target_dir: Path, project_configur
         )
 
 
+def _member_keys(project_configuration: dict) -> list[str]:
+    """The keys of project.capability_class.members across both defaults; empty when the row is unusable."""
+    settings = project_configuration.get("settings")
+    rows = settings if isinstance(settings, list) else []
+    keys: dict[str, None] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("id") == "project.capability_class.members":
+            defaults = row.get("defaults")
+            for side in ("local", "cloud"):
+                members = defaults.get(side) if isinstance(defaults, dict) else None
+                if isinstance(members, dict):
+                    keys.update(dict.fromkeys(members))
+    return list(keys)
+
+
+def _check_member_keys(failed: list[str], target_dir: Path, project_configuration: dict, personas: list[str]) -> None:
+    members = _member_keys(project_configuration)
+    if not members:
+        return
+    from scripts.ops_portal.rec_write_guidance import registry_ids  # noqa: PLC0415
+
+    prefix = "Inference-provider registry: capability_class leg:"
+    path = target_dir.parent.parent / role_rel("source_registry")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        failed.append(f"{prefix} {path} could not be read or parsed: {exc}")
+        return
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        failed.append(f"{prefix} {path} has no entries list")
+        return
+    resolved = set(personas) | registry_ids(entries)[0]
+    for member in members:
+        if member not in resolved and member not in UNRESOLVED_MEMBERS:
+            failed.append(f"{prefix} member {member} is neither a persona id nor a live id in {path.name}")
+    for name in UNRESOLVED_MEMBERS:
+        if name not in members or name in resolved:
+            failed.append(f"{prefix} delete {name} from UNRESOLVED_MEMBERS: it is no longer an unresolved member key")
+
+
 def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> None:
     if not isinstance(data.get("tier_model"), dict):
         return
@@ -149,6 +196,7 @@ def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> 
         failed.append(f"{prefix} {config_path.name} unusable: {exc}")
         return
     _project_file_findings(failed, target_dir, project_configuration)
+    _check_member_keys(failed, target_dir, project_configuration, personas)
     for finding in tier_selection.capability_class_findings(data, project_configuration, personas):
         failed.append(f"{prefix} {finding}")
 
