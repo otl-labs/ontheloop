@@ -36,13 +36,12 @@ from scripts.checks.decisions._baseline import (
     base_file_text,
     baseline_decision_bodies,
     baseline_decision_numbers,
+    decision_rels,
 )
 from scripts.decisions_md import iter_decision_sections
+from scripts.paths import current, role_rel
 
 BaseTextReaderFn = Callable[[Path, str], Optional[str]]
-_DECISION_FILES = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
-_EXEMPT_REL = "config/decision_options_exemptions.yaml"
-_COST_GATE_FILES = {*_DECISION_FILES, _EXEMPT_REL, measure.CONTRACT}
 
 _PER_ENTRY_CAP_BYTES = 6_144
 _STANDING_PRESSURE_MULTIPLIER = 1.2
@@ -60,7 +59,7 @@ def _new_entries_examined_count(root: Path, baseline_numbers: set[int]) -> int:
     mirrors `_per_entry_cap_failures`'s own new-vs-baseline scope, for the Decision 170
     declaration on the fall-through exit path."""
     count = 0
-    for rel in ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"):
+    for rel in decision_rels():
         path = root / rel
         if not path.exists():
             continue
@@ -79,7 +78,7 @@ def _per_entry_cap_failures(root, baseline_numbers: set[int]) -> list[str]:
     `_per_entry_cap_warnings` (WARN-tier): the old name is actively misleading once this appends
     to `failed` instead of only printing."""
     failures: list[str] = []
-    for rel in ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"):
+    for rel in decision_rels():
         path = root / rel
         if not path.exists():
             continue
@@ -107,7 +106,7 @@ def _amendment_delta_warnings(root: Path, baseline_bodies: BaselineBodies) -> li
     cap. A new-in-diff entry (absent from the baseline) is outside this leg's domain -- it is
     already governed by the existing hard-fail per-entry cap above."""
     warnings: list[str] = []
-    for rel in ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"):
+    for rel in decision_rels():
         path = root / rel
         if not path.exists():
             continue
@@ -140,7 +139,7 @@ def _standing_pressure_warning(root: Path) -> list[str]:
     telemetry rather than a per-entry noise floor."""
     threshold = _PER_ENTRY_CAP_BYTES * _STANDING_PRESSURE_MULTIPLIER
     over: list[tuple[int, str, int]] = []
-    for rel in ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"):
+    for rel in decision_rels():
         path = root / rel
         if not path.exists():
             continue
@@ -163,6 +162,10 @@ def _standing_pressure_warning(root: Path) -> list[str]:
     ]
 
 
+def _cost_gate_files() -> set[str]:
+    return {*decision_rels(), role_rel("decision_options_exemptions"), measure.CONTRACT}
+
+
 def _read(path: Path) -> str | None:
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else None
 
@@ -177,11 +180,12 @@ def _measure_findings(
     """Decision 276's size legs over the repository: (fails, warns), each line printed as is."""
     fails: list[str] = []
     warns: list[str] = []
-    head_rows = measure.exemption_rows(_read(root / _EXEMPT_REL))
+    exempt_rel = role_rel("decision_options_exemptions")
+    head_rows = measure.exemption_rows(_read(root / exempt_rel))
     exempt_titles = {title for _, title in head_rows}
-    corpus = {rel: {int(m.group(1)): b for m, b in iter_decision_sections(_read(root / rel) or "")} for rel in _DECISION_FILES}
-    new_entries = {n: b for rel in _DECISION_FILES for n, b in corpus[rel].items() if n not in baseline_numbers}
-    for rel in _DECISION_FILES:
+    corpus = {rel: {int(m.group(1)): b for m, b in iter_decision_sections(_read(root / rel) or "")} for rel in decision_rels()}
+    new_entries = {n: b for rel in decision_rels() for n, b in corpus[rel].items() if n not in baseline_numbers}
+    for rel in decision_rels():
         for n, block in corpus[rel].items():
             if n not in baseline_numbers:
                 issues = measure.measured_cap_issues(block, gov) + measure.options_issues(block, gov, exempt_titles)
@@ -193,8 +197,8 @@ def _measure_findings(
     base_contract = base_text_reader(root, measure.CONTRACT)
     if base_contract is not None:
         base_gov = measure.size_governance(base_contract)
-        base_rows = base_text_reader(root, _EXEMPT_REL)
-        approved = {p.stem for p in (root / "docs" / "plans" / "approved").glob("*.yaml")}
+        base_rows = base_text_reader(root, exempt_rel)
+        approved = {p.stem for p in (root / role_rel("plans") / "approved").glob("*.yaml")}
         row_fails, row_warns = measure.exemption_findings(
             head_rows,
             None if base_rows is None else measure.exemption_rows(base_rows),
@@ -229,7 +233,7 @@ def validate_decisions_size(
     accretion legs -- amendment delta and standing pressure -- that run alongside the per-entry
     cap on the fall-through path. A non-default root always exercises the per-entry sub-check
     (deterministic for tests); the default (production) root skips it whenever this check's own
-    root equals _common.ROOT AND neither DECISIONS file changed in this diff, since this check
+    root is defaulted AND neither DECISIONS file changed in this diff, since this check
     runs UNGATED on every --pre invocation and the git baseline read is not free.
 
     Composes exactly ONE terminal Decision 170 declaration on each of its five reachable exit
@@ -241,26 +245,27 @@ def validate_decisions_size(
     print("\n=== DECISIONS size governance ===")
 
     using_default_root = root is None
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     baseline_reader = baseline_reader or baseline_decision_numbers
     baseline_body_reader = baseline_body_reader or baseline_decision_bodies
     base_text_reader = base_text_reader or base_file_text
 
-    live_path = root / "docs" / "DECISIONS.md"
-    archive_path = root / "docs" / "DECISIONS_ARCHIVE.md"
+    live_rel, archive_rel = decision_rels()
+    live_path = root / live_rel
+    archive_path = root / archive_rel
 
     if not live_path.exists():
-        print("  FAIL: docs/DECISIONS.md not found")
+        print(f"  FAIL: {live_rel} not found")
         failed.append("DECISIONS size governance")
-        registry.skipped("docs/DECISIONS.md not found")
+        registry.skipped(f"{live_rel} not found")
         return
     if not archive_path.exists():
-        print("  FAIL: docs/DECISIONS_ARCHIVE.md not found")
+        print(f"  FAIL: {archive_rel} not found")
         failed.append("DECISIONS size governance")
-        registry.skipped("docs/DECISIONS_ARCHIVE.md not found")
+        registry.skipped(f"{archive_rel} not found")
         return
 
-    if using_default_root and not (set(_common.get_changed_files(root)) & _COST_GATE_FILES):
+    if using_default_root and not (set(_common.get_changed_files(root)) & _cost_gate_files()):
         registry.examined(0, unit="new_decision_entries")
         return
 
