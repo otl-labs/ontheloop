@@ -62,6 +62,7 @@ _SCOPE_WINDOW = "session_started_at >= $part_from AND session_started_at < $part
 _IDENT = re.compile(r"^[a-z][a-z0-9_]*$")
 _LIVE_CTE = {SESSIONS: "s", OBSERVATIONS: "o", AGENTS: "a", TRANSCRIPTS: "t"}
 _JOINS_PLACEHOLDER = "{telemetry_joins}"
+_DATA_NAME = re.compile(r"^[A-Za-z0-9_]+$")
 
 
 class EventReadInputError(Exception):
@@ -313,10 +314,30 @@ def _joins_cte(joins: list[dict[str, str]]) -> str:
     return f"jn AS ({ids}), edges AS ({' UNION ALL '.join(edges)})"
 
 
+def _quote(value: str | None) -> str:
+    return "CAST(NULL AS VARCHAR)" if value is None else "'" + value.replace("'", "''") + "'"
+
+
+def render_data(data: Mapping[str, Any]) -> dict[str, str]:
+    """Template placeholder -> SQL text for a verb's data block (integers, bare identifiers and the rules VALUES list)."""
+    out: dict[str, str] = {}
+    for key, value in data.items():
+        if key == "rules":
+            rows = ", ".join("(" + ", ".join(_quote(v) for v in rule) + ")" for rule in value)
+            out[key] = (
+                f"(VALUES {rows}) AS v(rule_id, observation_type, signature, signature_prefix, disposition, label, class)"
+            )
+        elif isinstance(value, int):
+            out[key] = str(value)
+        elif isinstance(value, str) and _DATA_NAME.match(value):
+            out[key] = value
+        else:
+            raise ValueError(f"event verb data {key!r} must be an int, a bare identifier or the rules list")
+    return out
+
+
 def render_sql(entry: EventRead, semantics: dict[str, Any] | None = None) -> str:
     """Render the verb's template: table names under the telemetry alias, scope, compared columns and registry data."""
-    from src.common.ducklake_event_read_verbs import render_data  # noqa: PLC0415
-
     semantics = semantics if semantics is not None else rt.load_field_semantics()
     alias = rt.TELEMETRY_CATALOG_ALIAS
     projects = rt.resolve_table_spec("ops_projects", semantics).current_table
