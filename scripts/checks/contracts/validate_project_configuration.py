@@ -32,7 +32,7 @@ scripts.settings.schema.value_matches; (q) layers, when present, is {use, by}: u
 precedence.project_and_machine in order, including every file layer the row's homes name, only on a project or machine
 row, and by a non-empty list of otl clause ids matching decision-entry.yaml id_grammar.pattern (read from the check
 root, fail closed) whose Decision exists and is not 224, since only another Decision narrows cl.3's precedence
-(Decision 276 cl.7; the match moves onto the shared id parser with rec-5823, Decision 294 cl.7; the check proves the
+(Decision 276 cl.7; ids are read through scripts.decisions.ids, otl-294#c7; the check proves the
 Decision exists, not that it authorises the narrowing, which scout and critique judge); (r) the settings file at
 files.project_file validates with scripts.settings.schema (a parse error or non-mapping top level is one finding),
 each ports.<id> names a port of ports.yaml and each ports.<id>.adapter one of its adapters; a missing file is no
@@ -51,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 from scripts.checks import registry
 from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
+from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarError, load_id_grammar, parse_decision_id
 from scripts.paths import contract_rel, current
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
@@ -439,33 +440,29 @@ def _check_defaults(body: ProjectConfigurationBody) -> list[str]:
     ]
 
 
-def _id_pattern(contracts: Path) -> tuple[re.Pattern[str] | None, str | None]:
-    try:
-        data = yaml.safe_load((contracts / "decision-entry.yaml").read_text(encoding="utf-8"))
-        return re.compile(data["id_grammar"]["pattern"]), None
-    except (OSError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
-        return None, f"decision-entry.yaml id_grammar.pattern cannot be used for rule (q): {type(exc).__name__}"
-
-
-def _by_finding(row_id: str, ref: str, pattern: re.Pattern[str], decs: set[int]) -> str | None:
-    match = pattern.match(ref)
+def _by_finding(row_id: str, ref: str, grammar: re.Pattern[str], decs: set[int]) -> str | None:
     prefix = f"setting {row_id}: layers.by entry {ref!r}"
-    if match is None:
+    try:
+        found = parse_decision_id(ref, grammar=grammar)
+    except BadDecisionId:
         return f"{prefix} does not match id_grammar.pattern"
-    if match.group("issuer") != "otl" or match.group("clause") is None:
+    if found.issuer != "otl" or found.clause is None:
         return f"{prefix} must be an otl clause id (otl-NNN#cN)"
-    number = int(match.group("number"))
-    if number == 224:
+    if found.number == 224:
         return f"{prefix} cites Decision 224, which sets the precedence; another Decision must narrow it"
-    return None if number in decs else f"{prefix} names no existing Decision"
+    return None if found.number in decs else f"{prefix} names no existing Decision"
 
 
 def _check_layers(body: ProjectConfigurationBody, contracts: Path, decs: set[int]) -> list[str]:
     rows = [r for r in body.settings if r.layers is not None]
     if not rows:
         return []
-    pattern, problem = _id_pattern(contracts)
-    out = [problem] if problem else []
+    out: list[str] = []
+    grammar: re.Pattern[str] | None = None
+    try:
+        grammar = load_id_grammar(contracts / GRAMMAR_CONTRACT)
+    except IdGrammarError as exc:
+        out.append(f"{GRAMMAR_CONTRACT} id_grammar.pattern cannot be used for rule (q): {type(exc).__name__}")
     prec = body.precedence["project_and_machine"]
     for row in rows:
         layers = row.layers
@@ -480,7 +477,7 @@ def _check_layers(body: ProjectConfigurationBody, contracts: Path, decs: set[int
             out.append(f"{head}.use omits {omitted}, a file home the row names")
         if not layers.by:
             out.append(f"{head}.by must be a non-empty list of otl clause ids")
-        out += [f for ref in layers.by if pattern and (f := _by_finding(row.id, ref, pattern, decs))]
+        out += [f for ref in layers.by if grammar and (f := _by_finding(row.id, ref, grammar, decs))]
     return out
 
 
