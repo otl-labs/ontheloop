@@ -157,8 +157,9 @@ scope:
     caller job's later steps, under the action step's own `if:` and the inner one. What it cannot read it refuses by name: a
     workflow that does not parse, and any other start that names scripts code (`python -c`, an interpreter in a variable).
     Two forms of loading by name count as imports: import_module on an f-string that begins "scripts.pkg." (every module it
-    could name) and a list or tuple literal holding "-m", "scripts.X". A start whose own file holds the package's source path
-    as a string literal, as scripts/personas/run.py does, finds the package itself and needs no install.
+    could name) and a list or tuple literal holding "-m", "scripts.X". scripts/personas/run.py finds the package itself and
+    needs no install: that file is named in the check, and only while it still holds the package's source path as a string.
+    Another file with that string, such as validate_first_party_packages.py, still needs the install.
   new_imports:
   - scripts.dependency_graph
   - scripts.checks
@@ -236,8 +237,8 @@ scope:
 - file: tests/ci/test_persona_dispatch_gate.py
   action: Modify
   purpose: >-
-    The gate's PYTHONPATH may carry one more entry, and only the package source of the same checkout. The first entry must
-    still equal --root, so a path that mixes two checkouts still fails.
+    Two exact values, one per kind of step. A gate run from the job's own checkout has PYTHONPATH equal to --root, as today.
+    One run from a second checkout has --root and that checkout's package source, in that order, and nothing else.
 - file: tests/ci/test_notice_digest.py
   action: Modify
   purpose: The exact install command it expects gains the package argument.
@@ -260,7 +261,7 @@ acceptance_criteria:
 - A persona verdict verb, started isolated and with nothing installed, imports the package of the main checkout, and no start that loads code by name escapes the check (VP 2).
 - Every install builds the package with one exact setuptools version (VP 2, VP 3).
 - No job, step, trigger, permission or schedule is added or changed, and no persona image input changes (VP 4).
-- test_notice_digest pins the new install command exactly, and test_persona_dispatch_gate accepts the package source of the gate's own checkout as the only extra PYTHONPATH entry (VP 2).
+- test_notice_digest pins the new install command exactly, and test_persona_dispatch_gate expects one exact PYTHONPATH for each gate step, with the package source exactly where the gate runs from a second checkout (VP 2).
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -607,7 +608,7 @@ constraints:
 - "Install the package only from the checkout; never from an index. Nothing here publishes, registers a name or starts a release workflow."
 - "The persona image, its Dockerfile, its inputs, the persona prompts, the lane definitions and the persona-verdict workflows do not change. The image runs no moving code; the verdict workflows do, through scripts/personas/run.py, which finds the package itself."
 - "bin/venv-python does not change. It runs on every hook, and a warning there would reach every caller's stderr; the session script and the check carry the message."
-- "deploy_gate's freshness command is the check's one exemption: it runs on the runner's bare python3 and its module keeps to the standard library, as its docstring says."
+- "The check exempts two files, each by name. deploy_gate's freshness command runs on the runner's bare python3 and its module keeps to the standard library, as its docstring says. scripts/personas/run.py finds the package itself. A third is a reviewed edit to the check."
 - "MOVING names what moves next: scripts.checks.registry (rec-6817), scripts.paths (rec-6818) and scripts.decisions_md (rec-6819). Each of those plans deletes its own entry; the old path then imports ontheloop, which the check sees by itself."
 - "scripts/validate.py has 6 effective lines of headroom and the call takes 3; put nothing else there. No workflow gains a line."
 - "Graduated records whose tests share an edited module, all kept: corpus-object-availability-probe kept, fast-tier-env-child-env kept, fast-tier-env-install-matches-ci kept, fast-tier-env-reexec-decision kept, ghas-probe-dependency-install kept, python-version-one-file kept, sync-deps-hermetic-stub-uv-install kept, sync-deps-install-mode-config-error-non-fatal-test kept, sync-deps-integration-deselect-not-vacuous kept, sync-deps-missing-tf-version-fails-loudly kept, sync-deps-real-install-marked-integration kept, sync-deps-tests-immune-to-ambient-install-terraform kept, sync-deps-tf-version-check-no-sigpipe kept, dispatch-gate-agent-identity-truth-table kept, persona-dispatch-gate kept, notice-digest-composer kept, notice-digest-gh-retry kept, rec-autoclose-merge-leg-refusal-end-to-end kept, rec-autoclose-trailer-gate-read-oserror kept, trailer-acceptance-evaluator-job-is-credential-free kept, trailer-junit-job-credential-free-and-same-run kept, trailer-range-ci-yml-shape kept, persona-placement-rerun-integrity-read kept, persona-transcript-stage kept, persona-verdict-fixture-run-units kept."
@@ -621,11 +622,12 @@ context:
 - "What the merge starts by itself, as every merge to main does: CI, rec-autoclose, notice-digest, the CI RCA smoke (one short model run, because ci-rca.yml changes) and, by its path filter, decision-census. Each uses the new argument, so each is a live proof. The deploy and image gates run after CI and find no watched path changed (VP 4). terraform-apply-sandbox.yml starts only for terraform/personal/**, which is untouched; terraform-drift.yml runs on its schedule."
 - "Why V2 and no after-merge step: pr-validate and terraform-validate run the new install on the build's own pull request, whose change to run.py also starts the keyless persona-verdict-egress-probe workflow on the new file, the check covers every job statically, and no step here starts a workflow. reconcile.yml, terraform-drift.yml and the content deploy show it at their next ordinary run; ci-rca watches them."
 - "Install time added per job, measured 2026-12-23 in a session on 4 busy cores with pip 24.0: 1.9 s inside the job's own install (2.2 s as a separate pip call), nearly all of it pip fetching setuptools and building the editable wheel. The steps that use PYTHONPATH add nothing. The build reads the runner's own number from its pull request."
-- "Three existing tests pin the changed lines and are edited, none loosened: test_notice_digest and test_validate_rec_autoclose_trailer_gate expect the new text exactly, and test_persona_dispatch_gate accepts one more path entry from the same checkout only."
+- "Three existing tests pin the changed lines and are edited, none loosened: test_notice_digest and test_validate_rec_autoclose_trailer_gate expect the new text exactly, and test_persona_dispatch_gate keeps its equality for a gate in the job's own checkout and expects one exact two-entry path for a second checkout."
 - "Selection breadth, declared and kept whole: 395 test modules, predicted test half 347 to 1325 s against the 1110 s cap, so selection_budget prints breach on its worst case. This departs from its split reading of a breach (Decision 208 cl.1), for two reasons. Measured on 2026-12-23: the prototype's own fast tier ran 403 modules in 379 s in a session, and pull requests with the same prediction took 530 s (run 51413898548) and 267 s (run 51346648109) in CI. A split would leave main with a check that names jobs nobody has fixed, or with installs that nothing guards. If the build's own pr-validate breaches the cap, stop and report it; never edit an allowance."
 - "Decision-scout round 1 (d113ad82): FLAGS_FOUND, two WARN and one NOTE, all taken. Decision 292 cl.4 WARN: both extras are now named where a requirements file is installed. Decision 208 WARN: the breadth line cites cl.1 and says what the build does on a breach. Decision 296 NOTE: a constraint says rec-5594 extends the accepted install forms. Decisions triaged: 264 of 264. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Cite: 208, 247, 292, 296. Serves: NS.7 2/5 (an installable, adopter-owned core needs code to move into the package; this plan only keeps CI and sessions working while it moves)."
 - "Decision-scout round 2 (863f453e): FLAGS_FOUND, one WARN and one NOTE, both taken. Decision 292 cl.3 WARN: subagent-review-smoke.yml now installs the package in the pip line it already has, and reconcile.yml's second checkout is named as the one exception. Decision 208 NOTE: the breadth line says it departs from the split reading, and why. Counts, cites and north star as in round 1."
 - "Decision-scout round 3 (2c755781, after feedback-loop.yml joined the scope): FLAGS_FOUND, two NOTE. Decision 292 cl.3 NOTE: the reason for reconcile.yml's exception was wrong and is corrected. Decision 208 NOTE: the departure is already recorded; nothing further. Decisions triaged: 264 of 264. Roadmap items intersected: 23; CONFLICT: 0; RELATED: 23. Cites and north star as in round 1."
+- "Decision-scout round 4 (d15410be, Amendment 1): FLAGS_FOUND, one WARN and two NOTE. Decision 292 cl.3 WARN, taken: the check exempts scripts/personas/run.py by name instead of any file that holds the path. Decision 235 NOTE, taken: the edited gate test expects exact values. Decision 208 NOTE: already recorded; nothing further. Decisions triaged: 264 of 264. Roadmap items intersected: 25; CONFLICT: 0; RELATED: 25. Cites and north star as in round 1. For rec-5594: distribution.py builds with whatever setuptools its environment has, so the one exact version holds for installs, not yet for the pinned wheel."
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -683,3 +685,7 @@ gate_rounds:
   - {id: "5c:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", disposition: build-note, subject: "BUILD NOTE: the rec-6812 build declares the aws and github extras and lands first, so no pip warning is expected; if one shows, main lacks that build, so stop"}
   - {id: "12c-1:test_obligations[scripts/checks/ci_guards/_manifest.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/ci_guards/_manifest.py]", disposition: build-note, subject: "BUILD NOTE: pin the entry's globs in test_validate_workflow_dependency_install.py: a composite action, package_install.py and a workflow each select the check"}
   - {id: "8:scope[32]", severity: nit, origin: judgement, anchor: "scope[32]", disposition: build-note, subject: "BUILD NOTE: confirm the rec-6827 build is not open before starting; the coordinator sets the order"}
+- gate: decision-scout
+  round: 4
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:372b5c16b65b23d2b1acf1ea82073d253bef850b93e8047136f2e80885b0981d  # pragma: allowlist secret
