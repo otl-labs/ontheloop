@@ -106,10 +106,11 @@ def test_no_ref_line_without_a_working_interpreter(tmp_path: Path) -> None:
 
 
 def test_project_ref_row_is_resolved_at_the_project_file() -> None:
+    from scripts.settings.current_homes import load_current_homes  # noqa: PLC0415
 
     rows = yaml.safe_load((ROOT / "docs" / "contracts" / "project-configuration.yaml").read_text(encoding="utf-8"))["settings"]
     row = next(r for r in rows if r["id"] == "project.ref")
-    home = row["this_repository"]
+    home = load_current_homes()["project.ref"]
     assert (home["status"], home["current_home"], home["owning_item"]) == ("resolved", "ontheloop/project.yaml", "T4.40:c33")
     assert "layers" not in row
 

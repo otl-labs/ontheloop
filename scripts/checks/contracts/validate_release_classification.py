@@ -22,6 +22,10 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.contracts import release_table
 from scripts.checks.contracts.release_table import REASONED, Row, Table
+from scripts.paths import PathRoleError, role
+from scripts.settings import SettingsError
+from scripts.settings.current_homes import ROLE as CURRENT_HOMES_ROLE
+from scripts.settings.current_homes import read_current_homes
 
 BUCKETS = ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
 REQUIRED_EXACT_ONLY = (".claude/commands/", ".claude/skills/", "docs/contracts/")
@@ -43,7 +47,6 @@ _WHY_MAX = 120
 REASON_FORM = '<path>: {repository_only: <a reason_bases key>, why: "<one sentence>"}'
 ROADMAP_RELS = ("docs/ROADMAP-PLATFORM.yaml", "docs/ROADMAP-PLATFORM-ARCHIVE.yaml")
 AUDIT_REL = "audits/release-boundary-79f93f087.yaml"
-PROJECT_CONFIGURATION_REL = "docs/contracts/project-configuration.yaml"
 STAYS_HOME = "stays"
 COUNT_FIX = (
     "a new file, or the extra part of a split, takes its Decision 301 cl.1 home outside config/ in the same change; "
@@ -256,13 +259,12 @@ def _dest_entry_problems(home: str, entries: Any) -> list[str]:
     return out
 
 
-def _dest_current_homes(cfg_path: Path) -> tuple[list[Any], str]:
+def _dest_current_homes(path: Path | None) -> tuple[list[Any], str]:
     try:
-        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-        settings = data["settings"]
-        return [r["this_repository"]["current_home"] for r in settings if isinstance(r.get("this_repository"), dict)], ""
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
-        return [], f"cannot read {PROJECT_CONFIGURATION_REL}: {type(exc).__name__}"
+        homes = read_current_homes(path if path is not None else role(CURRENT_HOMES_ROLE))
+    except (SettingsError, PathRoleError) as exc:
+        return [], f"cannot read the current homes: {exc}"
+    return [entry.get("current_home") for entry in homes.values() if entry is not None], ""
 
 
 def _dest_owners(settings_home: dict[str, bool], paths: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
@@ -288,13 +290,13 @@ def _dest_current_problems(
             continue
         row = ledger.resolve(cur) if isinstance(cur, str) else None
         if row is None or not any(p == cur or (cur.endswith("/") and p.startswith(cur)) for p in tracked):
-            out.append(f"project-configuration current_home {cur!r} matches no tracked config/ file with a home")
+            out.append(f"current_home {cur!r} matches no tracked config/ file with a home")
         elif not settings_home[row.bucket or ""]:
             out.append(f"current_home {cur} sits in home {row.bucket}, which holds no settings (Decision 224 cl.6)")
     return out
 
 
-def _destinations_leg(table: Table, listed: list[str], cfg_path: Path | None) -> list[str]:
+def _destinations_leg(table: Table, listed: list[str], homes_path: Path | None) -> list[str]:
     dest = table.data.get("destinations")
     if not isinstance(dest, dict) or set(dest) != {"homes", "paths"} or not isinstance(dest["paths"], dict):
         return ["destinations must be exactly {homes, paths}, paths a mapping"]
@@ -313,7 +315,7 @@ def _destinations_leg(table: Table, listed: list[str], cfg_path: Path | None) ->
     stale = [e for e in owner if not any(p == e or (e.endswith("/") and p.startswith(e)) for p in tracked)]
     if stale:
         out.append(f"destinations entries matching no tracked file: {', '.join(sorted(stale))} (remove them)")
-    currents, why = _dest_current_homes(cfg_path if cfg_path is not None else _common.ROOT / PROJECT_CONFIGURATION_REL)
+    currents, why = _dest_current_homes(homes_path)
     if why:
         return [*out, why]
     return out + _dest_current_problems(currents, ledger, settings_home, tracked)
@@ -407,7 +409,7 @@ def validate_release_classification(
     base_text: str | None = None,
     roadmap_paths: list[Path] | None = None,
     audit_path: Path | None = None,
-    project_configuration_path: Path | None = None,
+    current_homes_path: Path | None = None,
 ) -> None:
     print("\n=== Release classification table (rec-5563) ===")
     name = "Release classification"
@@ -452,7 +454,7 @@ def validate_release_classification(
     for finding in _reasons_leg(table, roadmaps, audit_path if audit_path is not None else _common.ROOT / AUDIT_REL):
         failed.append(finding)
         detail.append("reasons")
-    for finding in _destinations_leg(table, listed, project_configuration_path):
+    for finding in _destinations_leg(table, listed, current_homes_path):
         failed.append(f"{name}: destinations: {finding}")
         detail.append("destinations")
     base, why = _base_table(base_text)

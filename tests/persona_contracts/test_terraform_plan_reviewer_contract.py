@@ -103,7 +103,7 @@ def test_a_gates_row_for_the_reviewer_is_refused() -> None:
     rows = config["settings"]
     model = next(r for r in rows if r["id"] == "gates.code_reviewer.verdict_source")
     rows.append({**copy.deepcopy(model), "id": f"gates.{PERSONA}.verdict_source"})
-    out = _check_gate_rows(ProjectConfigurationBody.model_validate(config), ROOT)
+    out = _check_gate_rows(ProjectConfigurationBody.model_validate(config), ROOT, {})
     assert any(f"names {PERSONA}, which is not a verdict persona" in line for line in out), out
 
 
