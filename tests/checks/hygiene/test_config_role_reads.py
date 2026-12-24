@@ -202,6 +202,7 @@ REPLACED = {
     "ducklake_version": "config/lambda/ducklake/version.yaml",
     "feature_flags": "config/feature_flags.yaml",
     "fidelity_baseline": "config/agent/data_quality/decisions/fidelity_baseline.yaml",
+    "glossary_read_as": "ontheloop/glossary/read_as.yaml",
     "mypy_baseline": "config/mypy_baseline.yaml",
     "ops_decisions": "config/agent/data_quality/decisions/ops_decisions.yaml",
     "ops_execution_plans": "config/agent/data_quality/decisions/ops_execution_plans.yaml",
