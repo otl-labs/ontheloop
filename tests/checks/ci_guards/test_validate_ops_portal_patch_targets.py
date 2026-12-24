@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from scripts.checks.ci_guards.validate_ops_portal_patch_targets import _find_violations as _ops_portal_patch_violations
 from scripts.checks.ci_guards.validate_ops_portal_patch_targets import validate_ops_portal_patch_targets
+from tests.fixtures.portal_project import use_project_at
 
 
 class TestValidateOpsPortalPatchTargets:
@@ -48,6 +49,33 @@ class TestValidateOpsPortalPatchTargets:
             with patch("scripts.checks._common.ROOT", tmp_path):
                 violations = _ops_portal_patch_violations([path])
             assert len(violations) == 1 and "gate_write" in violations[0], caller
+
+    def test_facade_patch_of_the_decisions_cache_path_is_flagged(self, tmp_path: Path) -> None:
+        """Both the deleted constant and its accessor are caller-bound on file_decision and update_decision."""
+        for symbol in ("DECISIONS_JSONL", "decisions_jsonl"):
+            for caller in ("file_decision({'title': 'd'})", "update_decision('dec-001', {'status': 'x'})"):
+                body = (
+                    "from unittest.mock import patch\n"
+                    "def test_x():\n"
+                    f"    with patch('scripts.ops_data_portal.{symbol}'):\n"
+                    f"        {caller}\n"
+                )
+                path = self._write(tmp_path, f"test_{symbol}_{caller[:6]}.py", body)
+                with use_project_at(tmp_path):
+                    violations = _ops_portal_patch_violations([path])
+                assert len(violations) == 1 and symbol in violations[0], (symbol, caller)
+
+    def test_patch_object_on_the_facade_is_a_declared_blind_spot(self, tmp_path: Path) -> None:
+        body = (
+            "from unittest.mock import patch\n"
+            "def test_x(monkeypatch):\n"
+            "    with patch.object(portal, 'decisions_jsonl'):\n"
+            "        monkeypatch.setattr(portal, 'decisions_jsonl', None)\n"
+            "        file_decision({'title': 'd'})\n"
+        )
+        path = self._write(tmp_path, "test_blind.py", body)
+        with use_project_at(tmp_path):
+            assert _ops_portal_patch_violations([path]) == []
 
     def test_attribute_calls_dynamic_targets_and_unparseable_files_are_tolerated(self, tmp_path: Path) -> None:
         """A moved caller invoked as an attribute is recognised, a non-literal patch target is skipped rather than

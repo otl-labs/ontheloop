@@ -16,11 +16,10 @@ from __future__ import annotations
 import copy
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import _common, registry
-from scripts.checks.ci_guards.validate_dispatch_gated_apply_topology import (
-    _ARTIFACT_MARKER,
-    validate_dispatch_gated_apply_topology,
-)
+from scripts.checks.ci_guards.validate_dispatch_gated_apply_topology import validate_dispatch_gated_apply_topology
 from scripts.verify_ci_workflow import _load
 
 _MODULE = "scripts.checks.ci_guards.validate_dispatch_gated_apply_topology"
@@ -36,6 +35,10 @@ def _run(data: dict) -> list[str]:
         failed: list[str] = []
         validate_dispatch_gated_apply_topology(failed)
     return failed
+
+
+def _job_step(data: dict, job: str, step_id: str) -> dict:
+    return next(step for step in data["jobs"][job]["steps"] if step.get("id") == step_id)
 
 
 def _pre_fix_shape() -> dict:
@@ -105,42 +108,32 @@ class TestPerInvariantNegatives:
         failed = _run(data)
         assert any("(iii)" in item for item in failed), failed
 
-    def test_invariant_iv_fails_when_upload_artifact_step_ungated(self) -> None:
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("if", "success()"),
+            ("env", {"KEY": "tfplan/dispatch/sandbox/fixed.bin"}),
+            ("run", 'aws s3 cp "$WORKDIR/plan.bin" "s3://$CONVERGENCE_BUCKET/$KEY"'),
+        ],
+    )
+    def test_invariant_iv_fails_when_the_store_step_drifts(self, field: str, value: object) -> None:
+        """Ungated, a key two attempts share, or a write that could replace an earlier object."""
         data = copy.deepcopy(_real_workflow())
-        for step in data["jobs"]["apply-sandbox"]["steps"]:
-            if str(step.get("uses", "")).startswith("actions/upload-artifact"):
-                step["if"] = "success()"
+        _job_step(data, "apply-sandbox", "store_fresh_plan")[field] = value
         failed = _run(data)
         assert any("(iv)" in item for item in failed), failed
 
-    def test_invariant_iv_is_not_fooled_by_an_unrelated_earlier_upload(self) -> None:
-        """A first-match `next()` over upload-artifact steps would validate this unrelated,
-        correctly-gated upload and let the real fresh-plan upload go ungated. Marker-anchored
-        selection must still fail."""
+    def test_invariant_iv_fails_when_the_store_step_is_absent(self) -> None:
         data = copy.deepcopy(_real_workflow())
         steps = data["jobs"]["apply-sandbox"]["steps"]
-        decoy = {"name": "Upload some other diagnostic", "uses": "actions/upload-artifact@v4", "if": "always()"}
-        steps.insert(0, decoy)
-        for step in steps:
-            if _ARTIFACT_MARKER in str(step.get("name", "")) and str(step.get("uses", "")).startswith(
-                "actions/upload-artifact"
-            ):
-                step["if"] = "success()"
+        data["jobs"]["apply-sandbox"]["steps"] = [step for step in steps if step.get("id") != "store_fresh_plan"]
         failed = _run(data)
         assert any("(iv)" in item for item in failed), failed
 
-    def test_invariant_iv_fails_when_the_marked_upload_step_is_absent(self) -> None:
+    @pytest.mark.parametrize(("field", "value"), [("if", "success()"), ("env", {"KEY": "tfplan/dispatch/sandbox/fixed.bin"})])
+    def test_invariant_v_fails_when_the_fetch_step_drifts(self, field: str, value: object) -> None:
         data = copy.deepcopy(_real_workflow())
-        steps = data["jobs"]["apply-sandbox"]["steps"]
-        data["jobs"]["apply-sandbox"]["steps"] = [step for step in steps if _ARTIFACT_MARKER not in str(step.get("name", ""))]
-        failed = _run(data)
-        assert any("(iv)" in item for item in failed), failed
-
-    def test_invariant_v_fails_when_download_artifact_step_ungated(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        for step in data["jobs"]["gated-apply"]["steps"]:
-            if str(step.get("uses", "")).startswith("actions/download-artifact"):
-                step["if"] = "success()"
+        _job_step(data, "gated-apply", "fetch_fresh_plan")[field] = value
         failed = _run(data)
         assert any("(v)" in item for item in failed), failed
 
@@ -168,17 +161,15 @@ class TestPerInvariantNegatives:
         failed = _run(data)
         assert any("(vii)" in item for item in failed), failed
 
-    def test_invariant_v_is_not_fooled_by_an_unrelated_earlier_download(self) -> None:
+    @pytest.mark.parametrize(
+        ("job", "step_id", "invariant"),
+        [("apply-sandbox", "store_fresh_plan", "(iv)"), ("gated-apply", "fetch_fresh_plan", "(v)")],
+    )
+    def test_a_second_step_with_the_same_id_fails(self, job: str, step_id: str, invariant: str) -> None:
         data = copy.deepcopy(_real_workflow())
-        steps = data["jobs"]["gated-apply"]["steps"]
-        steps.insert(0, {"name": "Download something else", "uses": "actions/download-artifact@v4", "if": "always()"})
-        for step in steps:
-            if _ARTIFACT_MARKER in str(step.get("name", "")) and str(step.get("uses", "")).startswith(
-                "actions/download-artifact"
-            ):
-                step["if"] = "success()"
+        data["jobs"][job]["steps"].append(copy.deepcopy(_job_step(data, job, step_id)))
         failed = _run(data)
-        assert any("(v)" in item for item in failed), failed
+        assert any(invariant in item for item in failed), failed
 
     def test_invariant_viii_fails_when_apply_sandbox_admits_pull_request(self) -> None:
         """gated-apply carries no event conjunct any more, so a widened apply-sandbox `if` is the
