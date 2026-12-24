@@ -1,0 +1,120 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: canary-reads-the-zip-key-contract
+intent: >-
+  The DuckLake canary rehearsal takes the zip each canary runs from the build contract
+  (build-lambda.yaml deploy_targets.ducklake_function_zip_keys) instead of its own copy, so a renamed zip can't leave
+  the rehearsal testing a stale build, and a function the contract no longer lists stops it before anything is created
+  (rec-6165).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-canary-reads-the-zip-key-contract.yaml
+phase: T4.40 (in_progress; follows c51's rec-6156, closes no criterion)
+cites: [dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/ducklake_smoke/canary.py
+  action: Modify
+  purpose: >-
+    _CANARY_ZIP_KEYS goes. New _canary_zip_keys() returns role -> zip key by looking each _CANARY_PROD_FUNCTION_NAMES value
+    up in scripts.build_lambda_config._build_ducklake_function_zip_keys() (imported inside the function, as
+    _build_lambda_runtime already is in this file) and raises core.SmokeTestFailure naming every absent function.
+    canary_rehearsal calls it first, before the Neon key is fetched or a layer is published. The three role -> function
+    names stay literals: they pick entries of the contract, which has no notion of a role.
+- file: scripts/ducklake_neon_smoke_test.py
+  action: Modify
+  purpose: The package facade re-exports _canary_zip_keys in place of _CANARY_ZIP_KEYS.
+- file: tests/ducklake_neon_smoke_test/test_canary.py
+  action: Modify
+  purpose: >-
+    Three new tests - test_canary_zip_keys_read_the_build_contract (rec-6165's acceptance node),
+    test_canary_function_missing_from_the_contract_fails_before_any_call and
+    test_canary_production_names_are_in_the_build_contract. No existing test or assertion changes.
+closes_criteria: []
+bundled_recommendations: [rec-6165]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- Each canary function is created from the zip key the build contract gives its production function; a changed contract value reaches the create call (VP 1).
+- A production function the contract does not list stops the rehearsal with an error naming it, before any Neon or AWS call (VP 1).
+- The three names are in the real contract with the zips the canary used before, so CI catches a rename (VP 1).
+- No zip key literal is left in the canary module (VP 2).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The canary's zip keys come from the contract, and a missing name fails first.
+  command: >-
+    bin/venv-python -m pytest -q
+    tests/ducklake_neon_smoke_test/test_canary.py::test_canary_zip_keys_read_the_build_contract
+    tests/ducklake_neon_smoke_test/test_canary.py::test_canary_function_missing_from_the_contract_fails_before_any_call
+    tests/ducklake_neon_smoke_test/test_canary.py::test_canary_production_names_are_in_the_build_contract
+    tests/ducklake_neon_smoke_test/test_canary.py::test_canary_rehearsal_happy_path
+    tests/ducklake_neon_smoke_test/test_canary.py::test_canary_rehearsal_functions_torn_down_on_error
+  expected: exit 0, all five nodes pass; with the tests added and the script unedited the first three fail
+  fix_if: a node fails; correct the script, never the assertion
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: these nodes run in the pull request's selected tests and the full tier, so a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: No copy of the zip keys is left, and no reference to the deleted constant.
+  command: >-
+    ! grep -rnE "lambda-packages/|_CANARY_ZIP_KEYS" scripts/ducklake_smoke/canary.py scripts/ducklake_neon_smoke_test.py
+  expected: exit 0, no match
+  fix_if: a match; remove the copy or the stale reference
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: a deletion sweep for this change; the contract test in step 1 is the standing guard
+- step: 3
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/ducklake_smoke/canary.py
+  behavior: every canary's zip key is the build contract's value for its production function, and an absent function fails before any call
+  verification_step: 1
+  test_selector: tests/ducklake_neon_smoke_test/test_canary.py::test_canary_zip_keys_read_the_build_contract
+  red_green_expectation: red before (the literal zip key reaches the create call), green after
+- source: scripts/ducklake_neon_smoke_test.py
+  behavior: the facade still exposes the canary module's names
+  verification_step: 1
+  test_selector: tests/ducklake_neon_smoke_test/test_canary.py::test_canary_rehearsal_happy_path
+  waiver_reason: a one-name re-export swap with no behaviour of its own; an import error would fail every node in step 1
+constraints:
+- No live rehearsal is run; it creates functions, layers and a Neon branch in the production account and would prove nothing the tests don't.
+- No existing assertion changes (Decision 235).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Evidence, 2026-12-24 at main 83cdeae6, the touched files unchanged at 1ebc3eb6 - canary.py lines 28-37 hold the three function names and zip keys; the zip values equal the contract''s today. canary_rehearsal is run by hand only (docs/runbooks/ducklake-catalog-operations.md step 4, before a DuckDB bump); no workflow runs it. The prototype passes all 29 nodes of test_canary.py and test_facade.py.'
+- 'Why V2 with no live step: the three keys the rehearsal sends are byte-identical before and after, pinned by test_canary_production_names_are_in_the_build_contract. No Lambda bundles these files (compute_affected_artifacts returns nothing).'
+- 'Fork settled by a blind consult (/mnt/project-files/config-layout/rec-6213/advisor-brief/ADVICE.md, B1 to B3) - keep the names as lookup keys, resolve every key before the first side effect (published layer versions are never torn down), no live run. Contested there: whether three literal names are themselves a copied list; they are held to the registry by a test, which is Decision 301 clause 4''s other form.'
+- 'rec-6163 (planned next) makes the accessor raise on an unreadable contract instead of falling back. Either order builds; do not wrap the accessor in a broad except, so that error reaches the operator.'
+- 'Prototype to start from: /mnt/project-files/config-layout/rec-6165/build-kit/prototype.patch.'
+- 'red_overlap 2026-12-24 - blocked by rec-6518 (slo_breached, telemetry reader deploy gate), no shared path. Deferred: this plan repairs nothing rec-6518 covers, and the operator ruled on 2026-12-24 that work goes ahead despite rec-6518.'
+- 'The graduated entry on the test file, canary-explicit-project-id, is kept; its node is unchanged. PLAN-aws-profile-literals-use-resolver (rec-6328, unbuilt) edits scripts/ducklake_neon_smoke_test.py on other lines; whichever builds second rebases. PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb (rec-4841). restore_rehearsal.py line 119 builds a content-addressed key from a deploy record, not a copy of this list.'
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- 1. tests/ducklake_neon_smoke_test/test_canary.py - add the three tests before test_canary_rehearsal_budget_constants_unchanged; run VP 1 and see them fail.
+- 2. scripts/ducklake_smoke/canary.py and scripts/ducklake_neon_smoke_test.py - the edits their scope rows name.
+- 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+- 4. Set implementation_declared true in this plan in the build PR.
+- '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6165"; read rec-6165 back closed after the next main full tier.'
+rollback: Revert the merge commit; a hand-run script and its tests, nothing deploys.
