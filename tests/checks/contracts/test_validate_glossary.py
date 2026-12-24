@@ -381,7 +381,7 @@ def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch: py
     assert failed == ["Glossary"] and "FAIL" in out and len(skipped) == 1
 
 
-@pytest.mark.parametrize("text", [None, "", "read_as: [unclosed\n", "- a\n", "amendment_log: []\n"])
+@pytest.mark.parametrize("text", [None, "", "read_as: [unclosed\n", "- a\n", "amendment_log: []\n", "amendment_log: []\nread_as:\n"])
 def test_an_absent_or_malformed_rows_file_fails(repo: Path, capsys: pytest.CaptureFixture[str], text: str | None) -> None:
     (repo / _ROWS).unlink() if text is None else (repo / _ROWS).write_text(text, encoding="utf-8")
     failed = _run(repo)

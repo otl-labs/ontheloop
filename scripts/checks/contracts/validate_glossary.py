@@ -296,7 +296,7 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
         reading = base_dir / role_rel("glossary_read_as")
         rows = yaml.safe_load(reading.read_text(encoding="utf-8"))
         findings = _shape(data, rows, base_dir)
-        data = {**data, "read_as": rows["read_as"]}
+        data = {**data, "read_as": {**rows["read_as"]}}
         if not findings:
             findings += _guidance(data, path)
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
