@@ -250,9 +250,9 @@ class _Reader:
             func = node.func
             if self._getter(func):
                 self._record(True, node.args[0] if node.args else None, node)
-        loaded = isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)
-        if loaded and self._getter(node) and not self._getter_kept(node):
-            self._record(True, None, node)
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            if self._getter(node) and not self._getter_kept(node):
+                self._record(True, None, node)
         if isinstance(node, ast.expr) and not isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
             real = self._whole(node)
             looped = real or isinstance(self._iterated(node), (ast.For, ast.AsyncFor, ast.comprehension))
@@ -284,13 +284,17 @@ class _Reader:
             return bool(up.arg and _MAPPING_NAME.match(up.arg))
         targets, value = _targets(up)
         if value is node:
-            if isinstance(self.parents[up], ast.ClassDef) or any(getattr(t, "id", "") in self.rebound for t in targets):
-                return False
-            return all(isinstance(t, ast.Name) or _named(t) for t in targets)
+            return self._kept(up, targets)
         returned = isinstance(up, ast.Return) or (isinstance(up, ast.Tuple) and isinstance(self.parents[up], ast.Return))
         if isinstance(up, ast.Dict):
             return self._whole(up) and node in up.values and up.keys[up.values.index(node)] is None
         return returned or isinstance(up, (ast.BoolOp, ast.IfExp, ast.arguments))
+
+    def _kept(self, binding: ast.AST, targets: list[ast.expr]) -> bool:
+        """True when the environment is bound where later reads of it are still seen."""
+        if isinstance(self.parents[binding], ast.ClassDef) or any(getattr(t, "id", "") in self.rebound for t in targets):
+            return False
+        return all(isinstance(t, ast.Name) or _named(t) for t in targets)
 
     def _handed_over(self, function: ast.expr, index: int) -> bool:
         if isinstance(function, ast.Name):
