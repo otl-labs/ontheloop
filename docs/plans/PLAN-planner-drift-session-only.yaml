@@ -32,14 +32,15 @@ scope:
     purpose: trusted_plan_workflow_refs keeps terraform-plan-trusted.yml@refs/heads/main alone; the leftover second entry and the comment about it go.
   - file: terraform/personal/oidc.tf
     action: Modify
-    purpose: Comments only. The reserved session name's list of coupled sites drops the retired one and keeps the others' numbers (terraform-drift.yml cites "site 4/5"); one comment stops calling the planner plan+drift.
+    purpose: Comments only. The reserved session name's list of coupled sites counts 4, and says the numbers are the original five kept as labels, with 2 retired (terraform-drift.yml cites "site 4/5"); one comment stops calling the planner plan+drift.
   - file: terraform/personal/oidc_ci_roles.tf
     action: Modify
     purpose: Comment only. The pointer to the planner role describes it as the drift detection role.
   - file: .github/workflows/terraform-github-plan.yml
     action: Modify
     purpose: >-
-      Header comment only. The "Accepted residual until VP 17" sentence goes, since that step was done on 2026-11-16
+      Header comment only. The "Accepted residual until VP 17" sentence goes, since that step was done on 2026-11-16: the
+      operator deleted the old key at the App and the repository secret, and read back that the repository list no longer shows it
       (https://github.com/otl-labs/ontheloop/pull/2051#issuecomment-6923972118); the rec-4538 half of it stays.
   - file: scripts/checks/contracts/validate_github_org_transfer.py
     action: Modify
@@ -49,7 +50,7 @@ scope:
     purpose: Comment only. TRUSTED_WORKFLOWS stays the pull_request_target set and no longer equals the trusted-plan role's workflow list.
   - file: docs/contracts/terraform-personal-cd.yaml
     action: Modify
-    purpose: capability_split, planner_main_sub_iam and durable_record describe the planner role with one trust statement; one amendment_log row (correction).
+    purpose: capability_split, planner_main_sub_iam and durable_record describe the planner role with one trust statement; one terse amendment_log row (correction, at most 160 characters, naming this plan and rec-6600).
   - file: tests/checks/iam_tf/test_planner_has_no_pr_trust.py
     action: Create
     purpose: >-
@@ -144,7 +145,7 @@ verification_plan:
     phase: pre-deploy
     action: The removed statement, the old descriptions and the two retired records are gone from the live surfaces.
     command: >-
-      ! grep -rnE 'AssumePrNonReservedSession|dual-sub|pr-sub|PR-sub (statement|session)|Accepted residual until VP 17'
+      ! grep -rnE 'AssumePrNonReservedSession|dual-sub|[Pp][Rr]-sub|Accepted residual until VP 17'
       terraform/personal docs/contracts/terraform-personal-cd.yaml .github/workflows/terraform-github-plan.yml
       tests/test_terraform_github_pr_plan.py && cd ontheloop/verification_registry/entries &&
       test ! -e planner-role-dual-sub-session-partition.yaml && test ! -e terraform-github-plan-planner-state-grant.yaml &&
@@ -256,18 +257,20 @@ verification_plan:
   - step: 8
     phase: pre-deploy
     action: >-
-      Re-run the trusted plan on the same head (POST repos/otl-labs/ontheloop/actions/runs/{id}/rerun on that head's
-      terraform-plan-trusted.yml run) and, when its comment arrives, check that no trust change is left, and that no
+      Re-run the trusted plan on the same head (the command's first pass starts it) and, when its comment arrives, run the command
+      again to check that no trust change is left, and that no
       drift run since the block turned the record red. Then merge at once, before the next drift run at minute 17 if possible
       and never later than 2 hours after APPLY_DONE.
     command: |-
       N=<build PR number>; T1=<APPLY_DONE as YYYY-MM-DDTHH:MM:00Z>; A=repos/otl-labs/ontheloop; H=$(gh api "$A/pulls/$N" --jq .head.sha); F=$(mktemp)
+      R=$(gh api "$A/actions/workflows/terraform-plan-trusted.yml/runs?head_sha=$H&per_page=1" --jq ".workflow_runs[0] | select(.status == \"completed\" and .updated_at < \"$T1\") | .id")
+      [ -n "$R" ] && gh api -X POST "$A/actions/runs/$R/rerun" && echo "RERUN_STARTED $R"
       gh api "$A/issues/$N/comments?per_page=100" --jq ".[] | select(.created_at > \"$T1\") | select(.body | startswith(\"### terraform/personal speculative plan (trusted, Decision 238)\")) | .body | @json" | grep -F "$H" | tail -n 1 | jq -r . > "$F"
       grep -qF "0 to import, 0 to add, 1 to change, 0 to destroy (0 replaced)." "$F" && grep -qF "Predicted guard verdict: PASS" "$F" &&
       [ "$(grep '^| aws_' "$F")" = '| aws_iam_role_policy.github_ci_planner | update | policy |' ] && echo ONLY_THE_POLICY
       for R in $(gh api "$A/actions/workflows/terraform-drift.yml/runs?per_page=10" --jq ".workflow_runs[] | select(.created_at > \"$T1\" and .conclusion != \"success\") | .id"); do
       J=$(gh api "$A/actions/runs/$R/jobs" --jq '.jobs[0].id'); gh api "$A/actions/jobs/$J/logs" | grep -q 'Argument list too long' && echo "DRIFT_RUN $R CRASHED_UNRECORDED" || echo "DRIFT_RUN $R CHECK_IT"; done; echo DRIFT_READ
-    expected: ONLY_THE_POLICY, then DRIFT_READ with no CHECK_IT line before it.
+    expected: RERUN_STARTED on the first pass; on the second, ONLY_THE_POLICY, then DRIFT_READ with no CHECK_IT line before it.
     fix_if: >-
       Any other row, or a guard verdict other than PASS - do not merge; the operator pastes the undo form and the
       plan owner is told. No comment yet - wait for the run, never merge without it. CHECK_IT - wait for the run to end and read it;
@@ -379,6 +382,11 @@ test_obligations:
     verification_step: 2
     test_selector: tests/verification_graduation
     waiver_reason: A moved data record has no behaviour of its own; the loader suite holds that it skips this folder, and step 3 checks both paths.
+  - source: tests/test_terraform_github_pr_plan.py
+    behavior: only the trusted github plan role's document may name tfstate/github, by its exact one-object read; the planner's names nothing there
+    verification_step: 1
+    test_selector: tests/test_terraform_github_pr_plan.py::TestPlannerStateGrant
+    red_green_expectation: red before (the planner's document names it in one Allow statement), green after
 constraints:
   - >-
     Three things need Benjamin on the build PR, on one card once checks and code review are green: their words naming step 7's block (the plan's
@@ -389,11 +397,12 @@ constraints:
     the merge's apply waits for their approval if the plan reviewer returns REVISE (Decision 265).
   - Between APPLY_DONE and the merge no other terraform/personal pull request merges; the build tells the coordinator when the window opens and closes.
   - Agents never run terraform apply (Decision 283 cl.3). The block is the operator's; the merge's own push run does the rest.
-  - The session conditions on ConvergenceRecordWrite and DriftSessionSecretParameterRead stay (Decision 237 cl.2), and so do validate_planner_secret_value_reads and validate_convergence_writer_isolation. No check is loosened (Decision 235). The build records each line validate_weakening_candidates prints in weakening_dispositions as planned-change, citing the matching test_obligations row; a line that fits none is a plan defect.
+  - The session conditions on ConvergenceRecordWrite and DriftSessionSecretParameterRead stay (Decision 237 cl.2), and so do validate_planner_secret_value_reads and validate_convergence_writer_isolation. No check is loosened (Decision 235). The build records each line validate_weakening_candidates prints in weakening_dispositions as planned-change, citing the matching test_obligations row; a line that fits none is a plan defect. The prototype prints nine, and each fits a row (test_obligations 0, 1, 2, 5 and the last).
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Operator approval: Benjamin, 2026-12-22 23:40Z, \"Write all four plans\" (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyG5UuhfEH8Adfmg1yUu4Bey): this plan, its merge on green after the first critique PROCEED, and closing rec-4619, rec-4627 and rec-4629 once step 11 passes."
   - "Decision-scout r1: FLAGS_FOUND. Decisions triaged: 265 of 265. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5. CITE: 143, 223, 235, 237, 238, 244, 247, 256, 265, 277, 283. Flag 277 WARN (the window's drift reading was overstated) -> infrastructure_dependencies and step 8 corrected; 265 -> step 9 and the card; 283 -> the card shows the planned rows."
+  - "Closed after step 11, not bundled, because their own acceptance names other fixes: rec-4627 and rec-4629 concern the session step 10 shows is gone; rec-4619's remaining ask was settled by Decision 238 cl.4. The operator approved closing them on the same card."
   - "Dependencies met: rec-6598 live, rec-6599 merged 7c736225 and proven, rec-4230 live 454a045b."
   - "Decided with notice: the role description is corrected in the same two-role apply (it names a job the role lost)."
   - "Decided with notice: terraform-drift.yml keeps its \"site 4/5\" comment, so the coupled-site numbers stay and only the count changes; PR 3352 (rec-4255) edits that workflow."
@@ -402,12 +411,27 @@ context:
   - "Graduated records whose test files are edited, kept unchanged and still passing: github-org-transfer-evaluator-tests, github-org-transfer-terraform-github-root-row, secret-parameters-expand, terraform-github-plan-report-classifier, terraform-github-plan-trusted, trusted-plan-identity, trusted-plan-sids-no-github-state."
   - "Overlaps: rec-6662 (being planned) may remove DucklakeLambdaPackagesWrite first, and either order works. PLAN-ci-branch-role-main-only (rec-4480, unbuilt) edits other hunks of oidc.tf, oidc_ci_roles.tf and terraform-personal-cd.yaml, and its gated apply must not be waiting when step 7 runs. The second to land takes main in by update-branch."
   - "Measured breadth, declared: selection_budget predicts breadth_waived (253 test files, test half 214-813 s of an 813 s allowance), because validate_github_org_transfer.py is imported by the check registry; the other files alone are within budget."
-  - "Prototype: 6186 tests of the touched suites pass on main 4d057fda; on 376201d2 it applies, its own six test files pass and the screen prints PASS, and step 7's block passed 13 stand-in runs (apply, undo and each refusal)."
+  - "Prototype: 6186 tests of the touched suites pass on main 4d057fda; on 376201d2 it applies, its own six test files pass and the screen prints PASS, tests/test_terraform_github_pr_plan.py shrinks by 19 lines, and step 7's block passed 13 stand-in runs (apply, undo and each refusal)."
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:59dadabbdbde05a3a534bb0f176805e4f4df8929311d7f31733e6c0ae3f7acb9
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159748612265
+    findings:
+      - {id: "12c-1:scope[tests/test_terraform_github_pr_plan.py]", severity: blocking, origin: mechanical, anchor: "scope[tests/test_terraform_github_pr_plan.py] and constraints[3]", subject: "test_obligations row added for the restated TestPlannerStateGrant", disposition: fixed}
+      - {id: "8:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose (.github/workflows/terraform-github-plan.yml)", subject: "the scope row states the recorded read-back that the old key and the repository secret are gone", disposition: fixed}
+      - {id: "5d:verification_plan[step=8].command", severity: nit, origin: judgement, anchor: "verification_plan[step=8].command", subject: "the re-run request is in the command", disposition: fixed}
+      - {id: "5d:verification_plan[step=8].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=8].expected and verification_plan[step=3].command", subject: "step 3 sweeps every PR-sub form; execution_steps closes the window's own tf_drift rec", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose (terraform/personal/oidc.tf)", subject: "the comment says the numbers are the original five kept as labels", disposition: fixed}
+      - {id: "12n:scope[tests/test_terraform_github_pr_plan.py]", severity: nit, origin: mechanical, anchor: "scope[tests/test_terraform_github_pr_plan.py]", subject: "measured on the prototype, the file shrinks by 19 lines", disposition: fixed}
+      - {id: "5b:scope[docs/contracts/terraform-personal-cd.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/terraform-personal-cd.yaml]", subject: "the scope row asks for a terse row", disposition: fixed}
+      - {id: "12k:bundled_recommendations", severity: nit, origin: judgement, anchor: "bundled_recommendations and execution_steps[4]", subject: "context says why the three recs close and by which route", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -419,7 +443,7 @@ execution_steps:
   - "terraform/personal (four files), then the two checks, the restated tests, the workflow header and the contract, as scoped. git mv the two records to entries/deprecated/ (Decision 176 pt 5)."
   - "Run steps 1-4, open the PR and get checks and code review green. Then run steps 5 and 6 and post the card the constraints describe, with step 7's block, SRC filled."
   - "After the operator's paste: step 8, then merge at once with scripts.session.merge_pr. If anything blocks the merge for 2 hours, the operator pastes the undo form."
-  - "After the merge: steps 9-11, then the proof PR (docs/plans/proof/planner-drift-session-only.yaml, post-merge-proof.yaml), which alone carries Resolves: rec-6600. Then close rec-4619, rec-4627 and rec-4629 through the ops portal, naming the approval card, and tell the coordinator, since rec-6601 waits on this."
+  - "After the merge: steps 9-11, then the proof PR (docs/plans/proof/planner-drift-session-only.yaml, post-merge-proof.yaml), which alone carries Resolves: rec-6600. Then close rec-4619, rec-4627 and rec-4629 through the ops portal (not the proof PR), naming the approval card, and any tf_drift rec a drift run filed for this plan's own window, naming step 9's run; and tell the coordinator, since rec-6601 waits on this."
   - "Report: what was implemented, verification results"
 rollback: >-
   Before the merge: step 7's block again with SRC set to the main sha it printed and WANT=2, which puts both trusts and the
