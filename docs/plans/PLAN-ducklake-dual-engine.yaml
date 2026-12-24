@@ -39,11 +39,9 @@ scope:
   - file: src/lambdas/ducklake_maintenance/restore_rehearsal_file_catalog.py
     action: Modify
     purpose: The empty file catalog it creates is held at the declared format too, else 2.x makes a 1.1 file whose columns do not match the copy.
-  - file: src/lambdas/ducklake_maintenance/ducklake_telemetry_writer_role.sql
+  - file: src/lambdas/ducklake_writer/smoke_actions.py
     action: Modify
-    purpose: >-
-      DELETE on ducklake_table_column_stats, and on no other table; the measured-grants comment says it was measured on 2.0.1 and that 1.5.4 issues none. The file only takes effect
-      when an operator re-runs provision_telemetry_login, which this plan does not ask for.
+    purpose: action_partition_probe reads the merge call's result; 2.x streams results, so an unread one may not have finished its work.
   - file: scripts/checks/misc/validate_ducklake_version_lockstep.py
     action: Modify
     purpose: The compiled duckdb pin must equal the declared version; today any higher pin passes (rec-3840).
@@ -69,11 +67,15 @@ scope:
     purpose: >-
       New node test_open_connection_holds_the_catalog_format_on_a_2x_engine and a node that a stated engine unequal to the live one
       is refused; the read-only node derives its expected suffix from the engine.
-  - file: tests/lambdas/ducklake_maintenance/test_catalog_logins.py
+  - file: tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py
     action: Modify
-    purpose: >-
-      New node test_writer_stats_delete_is_the_only_delete. The "no DELETE anywhere" assertions become "DELETE on that one table
-      only"; the assertions on structural tables, INSERT and UPDATE do not change.
+    purpose: New node test_partition_probe_reads_the_merge_result_before_it_measures.
+  - file: tests/common/test_ducklake_current_compaction_engine.py
+    action: Modify
+    purpose: Its three rewrite calls read their results before the COMMIT (unread, the race node failed in about 4 of 80 runs on 2.0.1); no assertion changes.
+  - file: tests/common/test_ducklake_partition_conformance.py
+    action: Modify
+    purpose: The merge call's result is read, for the same reason; no assertion changes.
   - file: tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py
     action: Modify
     purpose: A node that the init ATTACH carries the format option on a 2.x engine and not on 1.x.
@@ -91,24 +93,23 @@ followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - On 1.5.4 every ATTACH statement is unchanged and every DuckLake test passes.
-  - On 2.0.1 the same tests pass, a new catalog is created in format 1.0, and the scoped telemetry logins can append.
+  - On 2.0.1 the same tests pass except those six, and a new catalog is created in format 1.0.
   - With DUCKLAKE_ENGINE_VERSION unset, the engine check behaves as today. Set, it must equal the live engine and be a declared rehearsed version; empty is refused.
-  - The telemetry writer template grants DELETE on ducklake_table_column_stats and on nothing else.
+  - No permission changes. Six named login nodes stay red on 2.0.1 until the rehearsal settles the grant (context).
   - A compiled duckdb pin above the declared version fails the lockstep check.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The engine rules, the stated-engine setting, the catalog format option and the single DELETE grant.
+    action: The engine rules, the stated-engine setting and the catalog format option.
     command: >-
       bin/venv-python -m pytest
       "tests/common/test_ducklake_runtime.py::test_open_connection_holds_the_catalog_format_on_a_2x_engine"
       "tests/common/test_ducklake_runtime.py::test_a_stated_engine_unequal_to_the_live_one_is_refused"
       "tests/test_ducklake_version.py::test_expected_engine_is_the_functions_own_setting"
-      "tests/test_ducklake_version.py::test_expected_engine_refuses_an_unrehearsed_or_empty_setting"
-      "tests/lambdas/ducklake_maintenance/test_catalog_logins.py::test_writer_stats_delete_is_the_only_delete" -q
+      "tests/test_ducklake_version.py::test_expected_engine_refuses_an_unrehearsed_or_empty_setting" -q
     expected: exit 0; red before (the nodes are absent)
-    expected_literals: ["7 passed"]
-    fix_if: a 2.x ATTACH lacks the format option, an unlisted or empty setting is accepted, or another table gains DELETE
+    expected_literals: ["6 passed"]
+    fix_if: a 2.x ATTACH lacks the format option, or an unlisted or empty setting is accepted
     hermetic: true
     graduation: graduate
     graduation_check_id: ducklake-dual-engine-rules
@@ -127,13 +128,14 @@ verification_plan:
     graduation_check_id: ducklake-version-lockstep-exact-pin
   - step: 3
     phase: pre-deploy
-    action: The data-quality checks run on a real engine, and the copied file catalog is held at the declared format.
+    action: The data-quality checks run on a real engine, the copied file catalog is held at the declared format, and the partition probe reads its merge.
     command: >-
       bin/venv-python -m pytest
       "tests/test_ducklake_dq_checks_duckdb.py::test_every_kind_counts_planted_violations"
-      "tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py::test_init_attach_holds_the_declared_format_on_a_2x_engine" -q
-    expected: exit 0, 3 passed (needs duckdb, so not hermetic)
-    fix_if: the lambda form is rejected, or the init ATTACH lacks the option on 2.x
+      "tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py::test_init_attach_holds_the_declared_format_on_a_2x_engine"
+      "tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py::test_partition_probe_reads_the_merge_result_before_it_measures" -q
+    expected: exit 0, 4 passed (needs duckdb, so not hermetic)
+    fix_if: the lambda form is rejected, the init ATTACH lacks the option on 2.x, or a merge result is unread
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -151,9 +153,10 @@ verification_plan:
       sed "s/1\.5\.4/2.0.1/g" config/lambda/ducklake/version.yaml > "$W/v.yaml";
       bin/venv-python -m pytest -q -n 2 $N; bin/venv-python -m pytest -q $P;
       export DUCKLAKE_VERSION_CONFIG="$W/v.yaml";
-      "$W/venv/bin/python" -m pytest -q -n 2 $N; "$W/venv/bin/python" -m pytest -q $P'
+      "$W/venv/bin/python" -m pytest -q -n 2 $N; "$W/venv/bin/python" -m pytest -q $P
+      -k "not test_measured_grants_cover_every_writer_verb and not test_owner_creates_then_scoped_login_verifies_seeds_and_writes"'
     expected: all four pytest runs exit 0
-    fix_if: a node fails on one engine only; fix the code so both pass, never skip a node on one engine and never lower an assertion
+    fix_if: a node fails on one engine only; fix the code so both pass; never leave out a node beyond the two tests named in the command and never lower an assertion
     hermetic: false
     graduation: not-applicable
   - step: 5
@@ -205,10 +208,10 @@ test_obligations:
     verification_step: 3
     test_selector: tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py::test_init_attach_holds_the_declared_format_on_a_2x_engine
     red_green_expectation: red before (node absent), green after
-  - source: src/lambdas/ducklake_maintenance/ducklake_telemetry_writer_role.sql
-    behavior: the writer can replace column statistics and delete nothing else
-    verification_step: 1
-    test_selector: tests/lambdas/ducklake_maintenance/test_catalog_logins.py::test_writer_stats_delete_is_the_only_delete
+  - source: src/lambdas/ducklake_writer/smoke_actions.py
+    behavior: the merge has finished before the layout is measured
+    verification_step: 3
+    test_selector: tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py::test_partition_probe_reads_the_merge_result_before_it_measures
     red_green_expectation: red before (node absent), green after
   - source: scripts/checks/misc/validate_ducklake_version_lockstep.py
     behavior: a compiled pin above the declared version is refused
@@ -219,18 +222,19 @@ constraints:
   - No engine, layer, Terraform, requirements or catalog format change. verified_engine_versions stays ["1.5.4"].
   - The engine check stays an exact equality and is never widened to a range or a list of accepted live versions.
   - DuckLake format 1.1 cannot be undone; no code path may create or migrate to it.
-  - No operator step. The grant is due in the later rehearsal; an earlier re-run of provision_telemetry_login applies it too, which is harmless since 1.5.4 issues no such DELETE.
+  - No operator step and no grant change; delete-grant.patch in the handoff folder is not part of this plan.
 context:
   - "Decision-scout round 1: FLAGS_FOUND. Decisions triaged: 262 of 262. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. CITE 79, 99, 230, 235, 249, 291. Serves: NS.1 2/5."
   - "Decision 99 (WARN), deferred: DUCKLAKE_ENGINE_VERSION only selects among versions declared in version.yaml and nothing sets it here. rec-4253, the first change to set it, carries the amendment to Decision 99."
-  - "Decision 230 cl.3 and 291 cl.3 (NOTE): the DELETE is ahead of what 1.5.4 issues, on a statistics table and never a structure table. Decision 235: the narrowed no-DELETE assertion in test_catalog_logins.py is named in scope for the operator to approve."
+  - "Delete permission (operator's choice on the project thread's decision card, 2026-12-24): left out of this plan. Measured on 2.0.1: a commit that removes one of a table's data files sends DELETE on ducklake_table_column_stats. For the telemetry writer that is registering a tenant or project, or changing a project's details; ordinary appends send UPDATE and pass. The rehearsal re-measures on the 2.0.x it moves to, then asks. Until then two login tests (six nodes) are red on 2.0.1 and left out of step 4's 2.0.1 run by name; both still run on 1.5.4."
+  - "Unread results: the maintenance code already reads every table-function result; smoke_actions.py was the one call in src that did not (grep of src for ducklake_ table functions, 2026-12-24)."
   - "Order of the whole upgrade: rec-6670 (this plan); rec-4253 (each engine's layers live side by side, with DUCKLAKE_ENGINE_VERSION set on every function); a rehearsal on canary functions and a database clone; rec-4810 (the switch); removal of the old layers."
   - "Why a setting: layers and environment change in one UpdateFunctionConfiguration call, while version.yaml ships in the code zip by another workflow, so a plain bump makes all functions refuse between the two (read from deploy-ducklake-lambdas.yml and ducklake_lambdas.tf, not run)."
-  - "Rehearsal 2026-12-23, local Postgres 16 and local files: unedited code fails 19 engine nodes on 2.0.1 that pass on 1.5.4 (the causes in rec-6670, and two tests that read the old profile format); both engines read, write, merge and compact one format 1.0 catalog in turn with equal checksums, and place rows in the same bucket partitions."
+  - "Rehearsal 2026-12-23, local Postgres 16 and local files: unedited code failed 19 engine nodes on 2.0.1 that pass on 1.5.4 (the causes in rec-6670, and two tests that read the old profile format); both engines read, write, merge and compact one format 1.0 catalog in turn with equal checksums, and place rows in the same bucket partitions."
   - "UNPROVEN here, owned by the rehearsal step: S3, live functions, memory near the limits, unpacked package size of the maintenance function."
   - "Finding for the switch, not this plan: at the telemetry reader's 300 MB limit a busy-day text read that fits on 1.5.4 runs out of memory on 2.0.1 unless enable_external_file_cache is off and disable_parquet_prefetching is on. rec-6603's reader fix sets both, so it goes live before the switch."
   - "All ten transaction blocks in src were read: each rolls back on any error, so 2.0's abort-on-error needs no edit."
-  - "Kept, their nodes unedited: tests/test_ducklake_dq_checks.py kept; graduated shards ducklake-lockstep-reports-requirements-exception, ducklake-lockstep-reports-unreadable-surface, ducklake-session-utc-timezone, telemetry-catalog-logins-closed-table and telemetry-owner-role-membership kept."
+  - "Kept, their nodes unedited: tests/test_ducklake_dq_checks.py kept; graduated shards ducklake-lockstep-reports-requirements-exception, ducklake-lockstep-reports-unreadable-surface, ducklake-session-utc-timezone, telemetry-owner-role-membership, ducklake-ec6-probe-measures-calendar-days, ops-row-rules-contracts and ops-writer-typed-terminal-errors kept."
   - "The telemetry content reader bundles the same files but has its own approved deploy; it picks this up with rec-6603's deploy. Unset setting and 1.5.4 layers mean the old code stays right until then."
   - "Unbuilt work on the same files: rec-6603 (content reader and event reads), rec-6634 (append.py MERGE parameters, same test file tests/telemetry/test_append_ducklake_integration.py), rec-3908 (PR 3321, maintenance handler). None edits a line this plan edits; whichever lands second brings main in."
   - "Independent consult 2026-12-23 recommended the setting plus side-by-side layers and this cut; adopted, with a declared list of rehearsed engines."
