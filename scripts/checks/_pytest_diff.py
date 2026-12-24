@@ -611,7 +611,7 @@ def run_pytest_diff(changed_tests: list[str], failed: list[str]) -> None:
 
     cov_flags, scope_state = _prepare_diff_coverage()
     print("\n=== Tests (pytest -- explicit changed files) ===")
-    cmd = [_common.PYTHON, "-m", "pytest", *runnable, "-m", "not integration", "-v", *_PYTEST_FLAGS, *cov_flags]
+    cmd = [_common.PYTHON, "-m", "pytest", *runnable, "-m", "not integration", *_PYTEST_FLAGS, *cov_flags]
     result = _common.run(cmd, capture_output=True, text=True, encoding="utf-8", cwd=_common.ROOT)
     print(result.stdout or "", end="")
     print(result.stderr or "", end="")
@@ -655,7 +655,7 @@ def run_pytest_diff(changed_tests: list[str], failed: list[str]) -> None:
         return
 
     print("\n=== Tests (pytest -- reactive re-run on survivors) ===")
-    rerun_cmd = [_common.PYTHON, "-m", "pytest", *survivors, "-m", "not integration", "-v", *_PYTEST_FLAGS]
+    rerun_cmd = [_common.PYTHON, "-m", "pytest", *survivors, "-m", "not integration", *_PYTEST_FLAGS]
     rerun_result = _common.run(rerun_cmd, cwd=_common.ROOT)
     # Two real invocations happened (primary + this reactive re-run): the primary invocation's
     # coverage.json is still on disk but no longer a trustworthy diff-coverage snapshot (see

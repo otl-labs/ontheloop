@@ -18,17 +18,17 @@ from scripts.checks._decision_chain import declared_supersedes, resolve_live
 from scripts.checks._decision_chain import superseded as _superseded
 from scripts.checks.decisions.envelope_rules import dotted_value, split_delegated_key
 from scripts.decisions_md import (
+    decision_rels,
     extract_entry_envelope,
     extract_superseded_by,
     extract_title_borne_supersedes,
     is_compacted_stub,
     iter_decision_sections,
 )
+from scripts.paths import contract_rel, role_rel
 
 BaseReaderFn = Callable[[Path, str], Optional[str]]
-CONTRACT = "docs/contracts/decision-compaction.yaml"
-MANIFEST_DIR = "docs/decision-migration/consolidations"
-_FILES = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
+CONTRACT = contract_rel("decision-compaction.yaml")
 _DISPOSITIONS = ("restated", "delegated", "moved", "held", "stanza", "retired")
 _META = ("status", "date", "warehouse-id", "related", "superseded-by")
 _MARKER = re.compile(r"^\*\*([^*]+?):\*\*")
@@ -62,7 +62,7 @@ def load_threshold(root: Path) -> int | None:
 
 def load_rows(root: Path) -> list[dict]:
     try:
-        rows = json.loads((root / "docs/decisions-index.json").read_text(encoding="utf-8"))["decisions"]
+        rows = json.loads((root / role_rel("decisions_index")).read_text(encoding="utf-8"))["decisions"]
     except (OSError, ValueError, KeyError, TypeError):
         return []
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
@@ -94,7 +94,7 @@ def candidates(rows: list[dict], threshold: int) -> dict[int, int]:
 
 
 def entry_sizes(root: Path) -> dict[int, int]:
-    text = _read(root / _FILES[0])
+    text = _read(root / decision_rels()[0])
     return {int(m.group(1)): len(b.encode("utf-8")) for m, b in iter_decision_sections(text or "")}
 
 
@@ -267,9 +267,10 @@ def _check_holds(root: Path, check: Any) -> bool:
 
 def load_manifests(root: Path) -> list[tuple[str, dict]]:
     found = []
-    for path in sorted((root / MANIFEST_DIR).glob("*.yaml")):
+    directory = role_rel("decision_migration_consolidations")
+    for path in sorted((root / directory).glob("*.yaml")):
         data = _yaml(_read(path))
-        found.append((f"{MANIFEST_DIR}/{path.name}", data if isinstance(data, dict) else {}))
+        found.append((directory + path.name, data if isinstance(data, dict) else {}))
     return found
 
 
@@ -304,7 +305,7 @@ def _point_map_stubs(entries: dict[int, str]) -> list[tuple[int, str]]:
 
 def _entries(root: Path) -> dict[int, str]:
     found: dict[int, str] = {}
-    for rel in _FILES:
+    for rel in decision_rels():
         for match, block in iter_decision_sections(_read(root / rel) or ""):
             found.setdefault(int(match.group(1)), block)
     return found
@@ -404,7 +405,7 @@ def _frozen_problems(
             if lost or gone
             else []
         )
-    base = base_reader(root, _FILES[0])
+    base = base_reader(root, decision_rels()[0])
     if base is None:
         print(f"  SKIP: {tag} freeze and base-text checks (origin/main unreachable); resolve checks still ran.")
         return []
@@ -520,7 +521,7 @@ def manifest_problems(root: Path, base_reader: BaseReaderFn) -> list[str]:
 def scan(root: Path, base_reader: BaseReaderFn) -> tuple[list[str], int]:
     """(problems, examined): manifest units checked, else point-map stubs scanned outside Decision 277's victims."""
     manifests = load_manifests(root)
-    entries = _entries(root) if manifests or "Point map: " in (_read(root / _FILES[0]) or "") else {}
+    entries = _entries(root) if manifests or "Point map: " in (_read(root / decision_rels()[0]) or "") else {}
     rows = {r["number"]: r for r in load_rows(root) if isinstance(r.get("number"), int)}
     problems: list[str] = []
     for rel, data in manifests:
