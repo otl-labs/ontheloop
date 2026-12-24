@@ -5,7 +5,7 @@ verb), derived from ..."): derives every KEY_PLANS key and event_id from the cal
 REJECTS any caller-supplied derived column; stamps tenant_id/project_id (already resolved,
 canonical) and one created_timestamp; runs the strict gate.py row gate before any SQL; collapses
 intra-batch duplicates that differ only in created_timestamp/producer_version and rejects any
-other conflicting ones; then runs ONE transaction, ONE MERGE over a typed multi-row VALUES source,
+other conflicting ones; then runs ONE transaction, ONE MERGE whose source is one JSON document holding every row,
 bound to (producer, event_id, parser_version) AND the batch's UTC calendar-day range: a matched row
 whose content differs (every stored column except created_timestamp and producer_version) errors
 loudly (grain enforced at the write boundary); an identical or producer_version-only re-send is a
@@ -26,6 +26,7 @@ is reachable without duckdb installed; only calling append_events() needs a live
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -53,6 +54,7 @@ _STRUCTURAL_NOT_NULL = frozenset({"producer", "event_id", "parser_version", "ses
 _ALWAYS_DERIVED = frozenset({"event_id", "created_timestamp", "tenant_id", "project_id"})
 _GRAIN_KEY = ("producer", "event_id", "parser_version")
 _STRUCTURAL_EXCLUDED = frozenset({"created_timestamp", "producer_version"})
+_TIMESTAMP_TYPE = "TIMESTAMP WITH TIME ZONE"
 _CONFLICT_TOKEN = "TELEMETRY_GRAIN_CONFLICT"
 _CONFLICT_EVENT_ID_RE = re.compile(re.escape(_CONFLICT_TOKEN) + r": conflicting row for event_id=([0-9A-Z]{26})")
 
@@ -236,13 +238,34 @@ def _day_bounds(session_started_at_values: list[datetime]) -> tuple[datetime, da
     return lower, upper
 
 
+def _document_type(sql_type: str) -> Any:
+    """The type a column has inside the JSON document: a timestamp travels as text and is cast in the source SELECT."""
+    if sql_type.endswith("[]"):
+        return [sql_type[:-2]]
+    return "VARCHAR" if sql_type == _TIMESTAMP_TYPE else sql_type
+
+
+def _rows_document(ordered_columns: list[tuple[str, str]], rows: list[dict[str, Any]]) -> str:
+    """Every column of every row, a missing one as null: from_json_strict refuses an object that lacks a declared key."""
+    names = [name for name, _ in ordered_columns]
+    return json.dumps(
+        [{name: row.get(name) for name in names} for row in rows],
+        ensure_ascii=False,  # an escaped lone surrogate would reach DuckDB, whose error quotes the document
+        separators=(",", ":"),
+        allow_nan=False,
+        default=datetime.isoformat,
+    )
+
+
 def _build_merge_sql(
-    catalog: str, table: str, ordered_columns: list[tuple[str, str]], row_count: int, compare_excluded: frozenset[str]
+    catalog: str, table: str, ordered_columns: list[tuple[str, str]], compare_excluded: frozenset[str]
 ) -> str:
+    """One statement text per table: the row count never reaches it. from_json_strict, because from_json stores NULL for a
+    value its declared type cannot hold."""
     columns = [c for c, _ in ordered_columns]
     col_list = ", ".join(columns)
-    one_row = "(" + ", ".join(f"CAST(? AS {sql_type})" for _, sql_type in ordered_columns) + ")"
-    values_clause = ", ".join([one_row] * row_count)
+    structure = json.dumps([{name: _document_type(sql_type) for name, sql_type in ordered_columns}])
+    source = ", ".join(f"CAST(d.{name} AS {sql_type}) AS {name}" for name, sql_type in ordered_columns)
     insert_values = ", ".join(f"s.{c}" for c in columns)
     on_clause = " AND ".join(f"t.{c} = s.{c}" for c in _GRAIN_KEY)
     compare_columns = [c for c in columns if c not in compare_excluded]
@@ -250,7 +273,7 @@ def _build_merge_sql(
     s_tuple = ", ".join(f"s.{c}" for c in compare_columns)
     return (
         f"MERGE INTO {catalog}.{table} AS t "
-        f"USING (VALUES {values_clause}) AS s({col_list}) "
+        f"USING (SELECT {source} FROM (SELECT unnest(from_json_strict(CAST(? AS JSON), '{structure}')) AS d)) AS s "
         f"ON {on_clause} AND t.session_started_at >= ? AND t.session_started_at < ? "
         f"WHEN MATCHED AND ({t_tuple}) IS DISTINCT FROM ({s_tuple}) "
         f"THEN ERROR ('{_CONFLICT_TOKEN}: conflicting row for event_id=' || s.event_id) "
@@ -335,11 +358,8 @@ def execute_prepared(con: duckdb.DuckDBPyConnection, prepared: PreparedBatch, *,
         return AppendResult(submitted=prepared.submitted, collapsed=prepared.collapsed, inserted=0)
     ordered_columns = list(table_spec.columns.items())
     lower, upper = _day_bounds([r["session_started_at"] for r in prepared.rows])
-    sql = _build_merge_sql(catalog, table_spec.table, ordered_columns, len(prepared.rows), table_spec.compare_excluded)
-    params: list[Any] = []
-    for row in prepared.rows:
-        params.extend(row.get(col) for col, _ in ordered_columns)
-    params.extend([lower, upper])
+    sql = _build_merge_sql(catalog, table_spec.table, ordered_columns, table_spec.compare_excluded)
+    params = [_rows_document(ordered_columns, prepared.rows), lower, upper]
     try:
         result_row = con.execute(sql, params).fetchone()
     except Exception as exc:

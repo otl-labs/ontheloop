@@ -60,7 +60,7 @@ def _older(root: Path, *, noted: bool = True) -> str:
 
 def _build(root: Path, *, entry_on_base: bool) -> None:
     _git(root, "init", "-q", "-b", "main")
-    for rel in ("docs/contracts/glossary.yaml", "docs/contracts/instruction-architecture.yaml", "docs/CLAUDE.md"):
+    for rel in ("docs/contracts/glossary.yaml", "docs/contracts/instruction-architecture.yaml", "docs/AGENTS.md"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_REPO / rel, root / rel)
     glossary = root / "docs/contracts/glossary.yaml"
@@ -325,7 +325,7 @@ def test_rejects_term_missing_do_not_use_for(repo: Path, capsys: pytest.CaptureF
 
 
 def test_rejects_missing_ambient_pointer(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (repo / "docs/CLAUDE.md").write_text("# no pointer\n", encoding="utf-8")
+    (repo / "docs/AGENTS.md").write_text("# no pointer\n", encoding="utf-8")
     failed = _run(repo)
     out = capsys.readouterr().out
     assert failed == ["Glossary"] and "ambient pointer" in out

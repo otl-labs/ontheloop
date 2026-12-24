@@ -39,7 +39,6 @@ class TestPytestCurrentTestAbsent:
         process (scripts.s3_log_store.get_backend() then reports "s3" instead of "local"
         repo-wide). The try/finally below is the deliberate, explicit cleanup.
         """
-        preflight_report = tmp_path / ".preflight-report.json"
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
         monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
         try:
@@ -60,7 +59,6 @@ class TestPytestCurrentTestAbsent:
                 # test skips even the one-per-process live compute for behaviour it does not
                 # exercise.
                 patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-                patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
                 patch("builtins.print"),
             ):
                 _preflight.main()
@@ -71,7 +69,6 @@ class TestPytestCurrentTestAbsent:
 
 class TestWrongVenvCriticalBranch:
     def test_wrong_venv_prints_critical_and_activate_hint(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
         printed: list[str] = []
 
         def _capture(*args: object, **kwargs: object) -> None:
@@ -95,7 +92,6 @@ class TestWrongVenvCriticalBranch:
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
             patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print", side_effect=_capture),
         ):
             exit_code = _preflight.main()
@@ -106,7 +102,7 @@ class TestWrongVenvCriticalBranch:
 
 class TestLogSyncCommittedClearsUncommitted:
     def test_committed_log_sync_clears_uncommitted_flag(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch(
@@ -129,7 +125,6 @@ class TestLogSyncCommittedClearsUncommitted:
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
             patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -141,7 +136,7 @@ class TestTerraformPendingTupleUnpack:
     def test_tuple_result_unpacks_terraform_pending_and_convergence_health(self, tmp_path: Path) -> None:
         """check_terraform_pending's documented return shape is (bool|None, dict|None) -- a real
         tuple, not the bare bool most other tests in this package stub it to."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         convergence_health = {"status": "green", "red_age_hours": 0.0, "unapplied_backlog": 0, "stuck_approvals": 0}
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
@@ -163,7 +158,6 @@ class TestTerraformPendingTupleUnpack:
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
             patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -176,7 +170,7 @@ class TestWarmSyncExceptionWhenCredsOk:
     def test_warm_sync_exception_does_not_crash_main(self, tmp_path: Path) -> None:
         """creds_status == 'ok' takes the warm_sync branch; a raised exception there is
         best-effort and must not propagate out of main()."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
@@ -195,7 +189,6 @@ class TestWarmSyncExceptionWhenCredsOk:
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
             patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             exit_code = _preflight.main()
@@ -208,7 +201,6 @@ class TestWarmSyncExceptionWhenCredsOk:
 
 class TestProvisionalContractsEmpty:
     def test_no_provisional_contracts_due_prints_none(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
         printed: list[str] = []
 
         def _capture(*args: object, **kwargs: object) -> None:
@@ -232,7 +224,6 @@ class TestProvisionalContractsEmpty:
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
             patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print", side_effect=_capture),
         ):
             _preflight.main()
@@ -245,7 +236,6 @@ class TestCiRcaLivenessRenderer:
     """rec-3638: main() renders the ci_rca_liveness_alert payload to stderr at session open."""
 
     def _run_main(self, tmp_path: Path, *, liveness_alert: dict | None) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
@@ -260,7 +250,6 @@ class TestCiRcaLivenessRenderer:
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=liveness_alert),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
             patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
         ):
             _preflight.main()
 

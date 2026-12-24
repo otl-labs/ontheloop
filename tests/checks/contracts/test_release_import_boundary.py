@@ -1,0 +1,303 @@
+"""validate_release_import_boundary: shipped code gains no import of repository_only code (rec-5814)."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.checks import _common
+from scripts.checks.contracts import _manifest as contracts_manifest
+from scripts.checks.contracts import release_import_boundary as rib
+from scripts.checks.contracts import release_table
+
+_BODY = "\n".join(f"x{i} = {i}" for i in range(30)) + "\n"
+_TABLE = """\
+directories:
+  .claude/hooks/: core_engine
+  packages/: core_engine
+  tools/: repository_only
+  scripts/: core_engine
+  scripts/own/: repository_only
+  src/: core_engine
+files:
+  scripts/cand.py: {candidate: core_engine, rec: rec-1}
+  scripts/half.py: {split: [core_engine, repository_only], rec: rec-2}
+"""
+_FILES = {
+    ".importlinter": "[importlinter]\nroot_packages =\n    src\n    scripts\n",
+    release_table.CONTRACT_REL: _TABLE,
+    ".claude/hooks/hook.py": "def main():\n    from scripts import clean\n",
+    "packages/dist/src/lib/__init__.py": "",
+    "tools/own_tool.py": "from scripts.own import tool\n",
+    "src/__init__.py": "",
+    "scripts/__init__.py": "",
+    "scripts/clean.py": _BODY,
+    "scripts/legacy.py": f"from scripts.own import tool\n{_BODY}",
+    "scripts/cand.py": f"import scripts.own.tool\n{_BODY}",
+    "scripts/half.py": "",
+    "scripts/own/__init__.py": "",
+    "scripts/own/tool.py": f"TOOL = 1\n{_BODY}",
+    "scripts/own/other.py": "from scripts.own import tool\nOTHER = 2\n",
+}
+
+
+class Repo:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.git("init", "-q", "-b", "work")
+        for rel, text in _FILES.items():
+            self.write(rel, text)
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=self.path, capture_output=True, check=True)
+
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c")
+
+    def write(self, rel: str, text: str) -> None:
+        target = self.path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def move(self, old: str, new: str) -> None:
+        text = (self.path / old).read_text(encoding="utf-8")
+        (self.path / old).unlink()
+        self.write(new, text)
+
+    def rows(self, old: str, new: str) -> None:
+        assert old in _TABLE
+        self.write(release_table.CONTRACT_REL, _TABLE.replace(old, new))
+
+    def check(self) -> list[str]:
+        failed: list[str] = []
+        rib.validate_release_import_boundary(failed, root=self.path)
+        return failed
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repo:
+    for name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_BEFORE", _common.FULL_TIER_PREV_ENV, _common.FULL_TIER_LAST_GREEN_ENV):
+        monkeypatch.delenv(name, raising=False)
+    return Repo(tmp_path)
+
+
+def _one(failed: list[str], importer: str, target: str) -> None:
+    assert len(failed) == 1, failed
+    assert f"{importer} ships but imports {target}, which is repository_only" in failed[0]
+
+
+def test_planted_core_import_of_repository_only_module_fails(repo: Repo) -> None:
+    assert repo.check() == []
+    repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
+    _one(repo.check(), "scripts.clean", "scripts.own.tool")
+
+
+@pytest.mark.parametrize(
+    ("rel", "importer"),
+    [
+        ("scripts/half.py", "scripts.half"),
+        (".claude/hooks/hook.py", ".claude/hooks/hook.py"),
+        ("packages/dist/src/lib/__init__.py", "packages/dist/src/lib/__init__.py"),
+        ("packages/dist/src/lib/fresh.py", "packages/dist/src/lib/fresh.py"),
+        ("scripts/no_init/loose.py", "scripts.no_init.loose"),
+    ],
+)
+@pytest.mark.parametrize(
+    "text",
+    ["def f():\n    from scripts.own import other\n", "import scripts.own.other\n", "from scripts.own.other import OTHER\n"],
+)
+def test_split_rows_and_shipped_files_outside_the_roots_are_importers(repo: Repo, rel: str, importer: str, text: str) -> None:
+    repo.write(rel, text)
+    _one(repo.check(), importer, "scripts.own.other")
+
+
+def test_edge_already_at_the_base_passes_and_cannot_return(repo: Repo) -> None:
+    repo.write("scripts/legacy.py", f"from scripts.own import tool\nY = 1\n{_BODY}")
+    assert repo.check() == []
+    repo.write("scripts/legacy.py", _BODY)
+    assert repo.check() == []
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.write("scripts/legacy.py", f"from scripts.own import tool\n{_BODY}")
+    _one(repo.check(), "scripts.legacy", "scripts.own.tool")
+
+
+def test_removing_one_edge_never_buys_another(repo: Repo) -> None:
+    repo.write("scripts/legacy.py", _BODY)
+    repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
+    _one(repo.check(), "scripts.clean", "scripts.own.tool")
+
+
+def test_reclassified_rows(repo: Repo) -> None:
+    repo.rows("files:\n", "files:\n  scripts/own/other.py: core_engine\n")
+    _one(repo.check(), "scripts.own.other", "scripts.own.tool")
+    repo.rows("files:\n", "files:\n  scripts/own/other.py: core_engine\n  scripts/own/tool.py: core_engine\n")
+    assert repo.check() == []
+    repo.rows("{candidate: core_engine, rec: rec-1}", "core_engine")
+    assert repo.check() == []
+    repo.write("scripts/legacy.py", f"from scripts import clean\n{_BODY}")
+    repo.rows("files:\n", "files:\n  scripts/clean.py: repository_only\n")
+    assert sorted(f.split(" ships")[0].split(": ")[1] for f in repo.check()) == [".claude/hooks/hook.py", "scripts.legacy"]
+
+
+def test_moved_importer_and_target_carry_their_edge(repo: Repo) -> None:
+    repo.move("scripts/legacy.py", "scripts/pkg/renamed.py")
+    repo.write("scripts/pkg/__init__.py", "")
+    assert repo.check() == []
+    repo.move("scripts/own/tool.py", "scripts/own/kit.py")
+    repo.write("scripts/pkg/renamed.py", f"from scripts.own import kit\n{_BODY}")
+    repo.write("scripts/cand.py", f"import scripts.own.kit\n{_BODY}")
+    repo.write("scripts/own/other.py", "OTHER = 2\n")
+    assert repo.check() == []
+
+
+def test_copy_that_keeps_the_old_importer_fails(repo: Repo) -> None:
+    repo.write("scripts/copied.py", (repo.path / "scripts/legacy.py").read_text(encoding="utf-8"))
+    _one(repo.check(), "scripts.copied", "scripts.own.tool")
+
+
+def test_module_split_into_a_package_keeps_one_edge(repo: Repo) -> None:
+    repo.git("rm", "-q", "scripts/legacy.py")
+    repo.write("scripts/legacy/__init__.py", "from scripts.legacy.part import x1\n")
+    repo.write("scripts/legacy/part.py", "from scripts.own import tool\nx1 = 1\n")
+    assert repo.check() == []
+    repo.write("scripts/legacy/more.py", "from scripts.own import tool\n")
+    assert len(repo.check()) == 1
+
+
+@pytest.mark.parametrize(
+    ("break_it", "says"),
+    [
+        (lambda r: r.git("update-ref", "-d", "refs/remotes/origin/main"), "no diff base resolves"),
+        (lambda r: r.write("scripts/clean.py", "def (\n"), "the import graph could not be built"),
+        (lambda r: r.write(release_table.CONTRACT_REL, "files: []\n"), "this tree: ValueError"),
+        (lambda r: r.write(".importlinter", "[importlinter]\nroot_packages =\n    gone\n"), "not at the top of the tree"),
+    ],
+)
+def test_an_unreadable_side_fails(repo: Repo, break_it, says: str) -> None:  # type: ignore[no-untyped-def]
+    break_it(repo)
+    failed = repo.check()
+    assert len(failed) == 1 and says in failed[0], failed
+
+
+def test_an_unreadable_base_fails(repo: Repo) -> None:
+    repo.write(release_table.CONTRACT_REL, "files: []\n")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.write(release_table.CONTRACT_REL, _TABLE)
+    failed = repo.check()
+    assert len(failed) == 1 and "diff base" in failed[0], failed
+
+
+def test_live_tree_reads_and_the_check_never_ships(capsys: pytest.CaptureFixture[str]) -> None:
+    side = rib.read_side(_common.ROOT)
+    assert "scripts.validate" in side.imports and ".claude/hooks/merge_gate.py" in side.imports
+    assert "scripts.session.merge_checks" in side.imports[".claude/hooks/merge_gate.py"]
+    table = release_table.load()
+    shipped = {f for f in rib._python_files(_common.ROOT) if rib._ships(table.resolve(f))}
+    assert "packages/ontheloop-py/src/ontheloop/__init__.py" in shipped
+    assert {rib._node(f, side.roots) for f in shipped} <= set(side.imports)
+    row = table.resolve("scripts/checks/contracts/release_import_boundary.py")
+    assert row is not None and row.bucket == rib.REPOSITORY_ONLY
+    assert rib.main(["--list"]) == 0
+    assert f"{len(side.edges)} edge(s)" in capsys.readouterr().out
+
+
+def test_registered_ungated_in_both_tiers() -> None:
+    name = "validate_release_import_boundary"
+    entry = next(e for e in contracts_manifest.ENTRIES if e.name == name)
+    assert entry.pre and entry.pre_globs is None and entry.full_segment == "full_after_lint"
+
+
+def test_relative_import_in_a_file_outside_the_graph_is_resolved(repo: Repo) -> None:
+    repo.write("scripts/no_init/loose.py", "from ..own import other\n")
+    _one(repo.check(), "scripts.no_init.loose", "scripts.own.other")
+
+
+def test_names_beside_a_submodule_still_import_the_module(repo: Repo) -> None:
+    repo.write(".claude/hooks/hook.py", "from scripts.own import tool, NAME\n")
+    assert sorted(f.split(" imports ")[1].split(",")[0] for f in repo.check()) == ["scripts.own", "scripts.own.tool"]
+
+
+def test_an_unreadable_tree_is_declared_skipped(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    reasons: list[str] = []
+    monkeypatch.setattr(rib.registry, "skipped", reasons.append)
+    repo.write("scripts/clean.py", "def (\n")
+    assert repo.check() and reasons == ["this tree cannot be read"]
+
+
+def test_a_file_with_no_table_row_is_not_an_importer(repo: Repo) -> None:
+    repo.write("elsewhere/script.py", "from scripts.own import tool\n")
+    assert repo.check() == []
+
+
+def test_a_tree_git_cannot_list_fails(repo: Repo) -> None:
+    (repo.path / ".git").rename(repo.path / "git-gone")
+    failed = repo.check()
+    assert len(failed) == 1 and "the Python files cannot be listed" in failed[0], failed
+
+
+@pytest.mark.parametrize(
+    ("missing", "says"),
+    [(".importlinter", ".importlinter cannot be read"), (release_table.CONTRACT_REL, "the tree cannot be exported")],
+)
+def test_a_base_without_an_input_fails(repo: Repo, missing: str, says: str) -> None:
+    repo.git("rm", "-q", "--cached", missing)
+    repo.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "drop")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    failed = repo.check()
+    assert len(failed) == 1 and "diff base" in failed[0] and says in failed[0], failed
+
+
+def test_a_base_resolver_error_is_reported(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unusable(root: Path | None = None) -> str:
+        raise RuntimeError("push range unknown")
+
+    monkeypatch.setattr(rib._common, "status_diff_base", unusable)
+    failed = repo.check()
+    assert len(failed) == 1 and "no usable diff base: push range unknown" in failed[0], failed
+
+
+@pytest.mark.parametrize(
+    ("row", "files", "importer", "target"),
+    [
+        (
+            "",
+            {"scripts/own/loose/priv.py": "", "scripts/clean.py": "from scripts.own.loose import priv\n"},
+            "scripts.clean",
+            "scripts.own.loose.priv",
+        ),
+        (
+            ".claude/hooks/priv.py",
+            {".claude/hooks/priv.py": "", ".claude/hooks/hook.py": "import priv\n"},
+            ".claude/hooks/hook.py",
+            ".claude/hooks/priv.py",
+        ),
+        (
+            "packages/dist/src/lib/priv.py",
+            {"packages/dist/src/lib/priv.py": "", "packages/dist/src/lib/use.py": "from . import priv\n"},
+            "packages/dist/src/lib/use.py",
+            "packages/dist/src/lib/priv.py",
+        ),
+        (
+            "packages/dist/src/lib/priv.py",
+            {"packages/dist/src/lib/priv.py": "", "packages/dist/src/lib/use.py": "from lib import priv\n"},
+            "packages/dist/src/lib/use.py",
+            "packages/dist/src/lib/priv.py",
+        ),
+        ("", {"scripts/clean.py": "import tools.own_tool\n"}, "scripts.clean", "tools/own_tool.py"),
+    ],
+)
+def test_a_target_outside_the_linter_graph_is_seen(
+    repo: Repo, row: str, files: dict[str, str], importer: str, target: str
+) -> None:
+    if row:
+        repo.rows("files:\n", f"files:\n  {row}: repository_only\n")
+    for rel, text in files.items():
+        repo.write(rel, text)
+    _one(repo.check(), importer, target)

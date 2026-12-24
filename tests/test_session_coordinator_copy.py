@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from scripts.session import coordinator_copy as cc
+from tests.fixtures.project_root import project_file_rel
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -27,7 +28,11 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
+    settings = repo / project_file_rel()
+    settings.parent.mkdir(parents=True)
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
     _commit(repo, "contract: one\n")
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
     monkeypatch.chdir(repo)
     return repo
 
@@ -153,3 +158,11 @@ def test_crlf_contract_round_trips_byte_identical(repo: Path, tmp_path: Path) ->
     assert cc.main(["check", str(out), "--ref", "main"]) == 0
     copy.write_bytes(copy.read_bytes().replace(b"\r\n", b"\n"))
     assert cc.main(["check", str(out), "--ref", "main"]) == 1
+
+
+def test_profiles_list_from_a_subdirectory(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = "coordinator-harness-x.yaml"
+    (repo / cc.CONTRACT).with_name(profile).write_text("harness: x\n", encoding="utf-8")
+    _commit(repo, "contract: one\n")
+    monkeypatch.chdir(repo / "docs")
+    assert set(cc.expected("main")) == {"coordinator.yaml", profile}

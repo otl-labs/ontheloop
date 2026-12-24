@@ -219,6 +219,12 @@ def test_tree_allows_main_only_and_docs() -> None:
     assert rules(files) == set()
 
 
+def test_agents_md_is_a_doc_file_and_unknown_markdown_still_fails() -> None:
+    assert "AGENTS.md" in screen.DOC_FILES
+    assert rules({"AGENTS.md": "", "a.tf": GOOD}) == set()
+    assert "file_not_tf" in rules({"NOTES.md": "", "a.tf": GOOD})
+
+
 def test_read_root_rejects_subdirectory_and_bad_names(tmp_path: Path) -> None:
     (tmp_path / "sub").mkdir()
     (tmp_path / ".terraform").mkdir()

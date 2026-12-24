@@ -7,12 +7,34 @@ runner, which exports AWS_ACCESS_KEY_ID into the environment).
 
 from __future__ import annotations
 
+import ast
 import os
+import sys
+from pathlib import Path
 from unittest import mock
 
-from scripts.aws_profile import resolve_aws_profile
+import pytest
 
-_CREDENTIAL_ENV_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME", "AWS_PROFILE", "AWS_CONFIG_FILE")
+from scripts import aws_profile
+from scripts.aws_profile import (
+    AdminProfileRefused,
+    ProfileUnavailable,
+    admin_profile_names,
+    configured_profile,
+    pinned_profile,
+    resolve_aws_profile,
+)
+from scripts.settings import SettingsError
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
+
+_CREDENTIAL_ENV_KEYS = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_LAMBDA_FUNCTION_NAME",
+    "AWS_PROFILE",
+    "AWS_CONFIG_FILE",
+    "OTL_AWS_PROFILE",
+    "OTL_PROJECT_ROOT",
+)
 
 
 def _env(**overrides: str) -> dict[str, str]:
@@ -118,3 +140,133 @@ def test_config_defaults_to_the_home_file_and_an_unreadable_path_counts_as_absen
         assert resolve_aws_profile() == "agent_platform"
     with mock.patch.dict(os.environ, _env(AWS_CONFIG_FILE=str(tmp_path), AWS_ACCESS_KEY_ID="proxy-injected"), clear=True):
         assert resolve_aws_profile() is None
+
+
+def _project(root: Path, profile: str | None = "from_setting") -> None:
+    aws = "{}" if profile is None else f"{{profile: '{profile}'}}"
+    (root / "ontheloop" / "project.yaml").write_text(f"schema_version: 1\nclouds: {{aws: {aws}}}\n", encoding="utf-8")
+
+
+def test_profile_name_comes_from_the_setting(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project)
+    with mock.patch.dict(os.environ, _env(), clear=True):
+        assert resolve_aws_profile() == "from_setting"
+        assert configured_profile() == "from_setting"
+
+
+def test_explicit_and_aws_profile_beat_the_setting(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project)
+    with mock.patch.dict(os.environ, _env(AWS_PROFILE="ambient"), clear=True):
+        assert resolve_aws_profile() == "ambient"
+        assert resolve_aws_profile("explicit-profile") == "explicit-profile"
+
+
+def test_unset_setting_means_the_default_chain(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project, None)
+    with mock.patch.dict(os.environ, _env(), clear=True):
+        assert resolve_aws_profile() is None
+
+
+def test_empty_setting_means_the_default_chain(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project, " ")
+    with mock.patch.dict(os.environ, _env(), clear=True):
+        assert configured_profile() is None
+        assert resolve_aws_profile() is None
+
+
+def test_default_none_reads_no_setting(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project)
+    with mock.patch.dict(os.environ, _env(), clear=True):
+        assert resolve_aws_profile(default=None) is None
+
+
+@pytest.mark.parametrize("layer", ["project_file", "clone_file", "override_variable"])
+def test_admin_name_from_a_settings_layer_is_refused(fixture_project: Path, layer: str) -> None:  # noqa: F811
+    admin = admin_profile_names()[0]
+    _project(fixture_project, admin if layer == "project_file" else "from_setting")
+    extra = {}
+    if layer == "clone_file":
+        clone = fixture_project / "ontheloop" / ".local" / "config.yaml"
+        clone.parent.mkdir(parents=True)
+        clone.write_text(f"schema_version: 1\nclouds: {{aws: {{profile: ' {admin} '}}}}\n", encoding="utf-8")
+    if layer == "override_variable":
+        extra["OTL_AWS_PROFILE"] = admin
+    with mock.patch.dict(os.environ, _env(**extra), clear=True):
+        for call in (resolve_aws_profile, pinned_profile):
+            with pytest.raises(AdminProfileRefused, match=layer):
+                call()
+    with mock.patch.dict(os.environ, _env(AWS_ACCESS_KEY_ID="AKIAEXAMPLE", **extra), clear=True):
+        with pytest.raises(AdminProfileRefused):
+            resolve_aws_profile()
+
+
+def test_admin_name_in_aws_profile_is_returned(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project)
+    admin = admin_profile_names()[0]
+    with mock.patch.dict(os.environ, _env(AWS_PROFILE=admin), clear=True):
+        assert resolve_aws_profile() == admin
+        assert resolve_aws_profile(admin) == admin
+
+
+@pytest.mark.parametrize("text", ["gate: {}\n", "gate: {admin_profiles: []}\n", "- not a mapping\n"])
+def test_admin_list_that_cannot_be_read_is_loud(tmp_path: Path, text: str) -> None:
+    contract = tmp_path / "protected-actions.yaml"
+    contract.write_text(text, encoding="utf-8")
+    with mock.patch("scripts.paths.contract_schema", return_value=contract):
+        with pytest.raises(ValueError, match="admin_profiles"):
+            admin_profile_names()
+
+
+def test_settings_errors_are_loud_without_env_credentials(fixture_project: Path) -> None:  # noqa: F811
+    (fixture_project / "ontheloop" / "project.yaml").write_text("schema_version: 1\nnot_a_key: 1\n", encoding="utf-8")
+    with mock.patch.dict(os.environ, _env(), clear=True):
+        with pytest.raises(SettingsError):
+            resolve_aws_profile()
+        with pytest.raises(SettingsError):
+            pinned_profile()
+
+
+def test_settings_errors_fall_to_the_default_chain_under_env_credentials(fixture_project: Path) -> None:  # noqa: F811
+    (fixture_project / "ontheloop" / "project.yaml").write_text("schema_version: 1\nnot_a_key: 1\n", encoding="utf-8")
+    with mock.patch.dict(os.environ, _env(AWS_ACCESS_KEY_ID="AKIAEXAMPLE"), clear=True):
+        assert resolve_aws_profile() is None
+        assert pinned_profile() is None
+
+
+def test_lambda_never_loads_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "scripts.settings", None)
+    with mock.patch.dict(os.environ, _env(AWS_LAMBDA_FUNCTION_NAME="some-fn"), clear=True):
+        assert resolve_aws_profile() is None
+        assert pinned_profile() is None
+
+
+def test_no_module_top_import_of_the_settings_loader() -> None:
+    tree = ast.parse(Path(aws_profile.__file__).read_text(encoding="utf-8"))
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names += [f"{node.module}.{a.name}" for a in node.names] + [str(node.module)]
+    banned = ("scripts.settings", "scripts.paths", "yaml")
+    assert not [n for n in names if n in banned or n.startswith(tuple(f"{b}." for b in banned))]
+
+
+def test_pinned_profile_ignores_aws_profile(fixture_project: Path, tmp_path: Path) -> None:  # noqa: F811
+    _project(fixture_project)
+    admin = admin_profile_names()[0]
+    with mock.patch.dict(os.environ, _env(AWS_PROFILE=admin), clear=True):
+        assert pinned_profile() == "from_setting"
+    text = "[profile from_setting]\ncredential_process = /x\n"
+    env = _with_config(tmp_path, text, AWS_ACCESS_KEY_ID="proxy-injected", AWS_PROFILE=admin)
+    with mock.patch.dict(os.environ, env, clear=True):
+        assert pinned_profile() == "from_setting"
+
+
+def test_pinned_profile_unset_raises_without_env_credentials(fixture_project: Path) -> None:  # noqa: F811
+    _project(fixture_project, None)
+    with mock.patch.dict(os.environ, _env(), clear=True):
+        with pytest.raises(ProfileUnavailable):
+            pinned_profile()
+    with mock.patch.dict(os.environ, _env(AWS_ACCESS_KEY_ID="AKIAEXAMPLE"), clear=True):
+        assert pinned_profile() is None
