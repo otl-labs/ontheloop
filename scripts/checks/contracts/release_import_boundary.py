@@ -1,0 +1,225 @@
+"""Shipped code never imports repository_only code (rec-5814; release-boundary audit RB-04).
+
+An edge is one import from a module whose release-classification row names a shipping bucket (a bucket row, a candidate,
+or a split with a shipping part) to a module whose row is repository_only. Imports inside functions and type-checking
+imports count. The importers are the modules of the import-linter root packages plus every other Python file whose row
+ships (.claude/hooks/, packages/), wherever it lies, so a shipped file outside the roots is read and never passed over.
+
+Edges already there are not listed anywhere: they are read from the diff base, each commit judged under its own table
+(Decision 187 cl.1's shape), so the set only shrinks and nothing can go stale. A new edge passes only when it takes the
+place of one base edge that this change removes, where each end is the same module, a git-detected move of it, or a
+module inside the package it became. One base edge pays for one new edge.
+
+Not seen here: a module loaded by a string (a _manifest.py module= field, importlib.import_module; rec-6720), and an edge
+to a split or candidate module (rec-5820, rec-5815). The edges already there are rec-6718's. Direct edges suffice: a
+chain from shipped code to repository_only code always holds one, since split and candidate modules count as importers.
+
+CLI: python -m scripts.checks.contracts.release_import_boundary --list
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import configparser
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import tempfile
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from scripts.checks import _common, registry
+from scripts.checks.contracts import release_table
+from scripts.checks.deps.validate_vendor_sdk_boundary import _modname, _moves
+
+REPOSITORY_ONLY = "repository_only"
+LINTER_REL = ".importlinter"
+FIX = (
+    "move what both sides need into a shipping module, pass it in as an argument, or, if adopters need the imported module "
+    "too, classify it as shipping in the same change once it imports no repository_only module itself"
+)
+_GRAPH_SCRIPT = """
+import json, sys
+tree, roots = sys.argv[1], json.loads(sys.argv[2])
+sys.path.insert(0, tree)
+import grimp
+g = grimp.build_graph(*roots, cache_dir=None)
+json.dump({m: sorted(g.find_modules_directly_imported_by(m)) for m in sorted(g.modules)}, sys.stdout)
+"""
+Edge = tuple[str, str]
+
+
+class BoundaryError(Exception):
+    """A side of the comparison that cannot be read; the check fails and never skips."""
+
+
+@dataclass(frozen=True)
+class Side:
+    imports: dict[str, list[str]]
+    edges: frozenset[Edge]
+    packages: frozenset[str]
+    roots: tuple[str, ...]
+
+
+def _ships(row: release_table.Row | None) -> bool:
+    if row is None:
+        return False
+    return any(b != REPOSITORY_ONLY for b in (row.parts or (row.bucket,)))
+
+
+def _root_packages(text: str) -> list[str]:
+    cfg = configparser.ConfigParser()
+    cfg.read_string(text)
+    return cfg.get("importlinter", "root_packages").split()
+
+
+def _module_file(tree: Path, module: str) -> str:
+    rel = module.replace(".", "/")
+    return f"{rel}/__init__.py" if (tree / rel / "__init__.py").is_file() else f"{rel}.py"
+
+
+def _graph(tree: Path, roots: list[str]) -> dict[str, list[str]]:
+    missing = [r for r in roots if not (tree / r / "__init__.py").is_file()]
+    if missing:
+        raise BoundaryError(f"root package(s) {missing} of {LINTER_REL} are not at the top of the tree")
+    argv = [sys.executable, "-I", "-c", _GRAPH_SCRIPT, str(tree), json.dumps(roots)]
+    run = subprocess.run(argv, cwd=tree, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    if run.returncode != 0:
+        raise BoundaryError(f"the import graph could not be built: {(run.stderr.strip().splitlines() or ['no output'])[-1]}")
+    return json.loads(run.stdout)
+
+
+def _file_imports(tree: Path, rel: str, modules: Iterable[str]) -> list[str]:
+    known, found = set(modules), set()
+    package = Path(rel).parent.parts
+    for node in ast.walk(ast.parse((tree / rel).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            parents = package[: len(package) - node.level + 1] if node.level else ()
+            module = ".".join([*parents, *([node.module] if node.module else [])])
+            subs = [f"{module}.{a.name}" for a in node.names]
+            found |= {sub if sub in known else module for sub in subs}
+    return sorted(found & known)
+
+
+def _python_files(root: Path) -> list[str]:
+    listed = _common.run(["git", "ls-files", "-zco", "--exclude-standard", "--", "*.py"], capture_output=True, cwd=root)
+    if listed.returncode != 0:
+        raise BoundaryError("the Python files cannot be listed")
+    return sorted({f for f in listed.stdout.decode("utf-8").split("\0") if f and (root / f).is_file()})
+
+
+def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
+    """The imports and the shipped -> repository_only edges of one tree, under that tree's own table."""
+    try:
+        table = release_table.load(tree / release_table.CONTRACT_REL)
+        roots = _root_packages((tree / LINTER_REL).read_text(encoding="utf-8"))
+        graph = _graph(tree, roots)
+        rows = {m: table.resolve(_module_file(tree, m)) for m in graph}
+        nodes = {_node(f, roots): f for f in (_python_files(tree) if files is None else files)}
+        read = {n: f for n, f in nodes.items() if n not in graph and _ships(table.resolve(f))}
+        graph |= {n: _file_imports(tree, f, rows) for n, f in read.items()}
+        rows |= {n: table.resolve(f) for n, f in read.items()}
+    except (OSError, ValueError, SyntaxError, yaml.YAMLError, configparser.Error) as exc:
+        raise BoundaryError(f"{type(exc).__name__}: {exc}") from exc
+    closed = {m for m, row in rows.items() if row is not None and row.kind == "bucket" and row.bucket == REPOSITORY_ONLY}
+    edges = frozenset((m, t) for m, targets in graph.items() if _ships(rows[m]) for t in targets if t in closed)
+    packages = frozenset(m for m in graph if (tree / m.replace(".", "/") / "__init__.py").is_file())
+    return Side(graph, edges, packages, tuple(roots))
+
+
+def _base_side(root: Path, base: str) -> Side:
+    shown = _common.run(["git", "show", f"{base}:{LINTER_REL}"], capture_output=True, cwd=root)
+    if shown.returncode != 0:
+        raise BoundaryError(f"{LINTER_REL} cannot be read")
+    wanted = [":(glob)**/*.py", LINTER_REL, release_table.CONTRACT_REL]
+    packed = _common.run(["git", "archive", "--format=tar", base, "--", *wanted], capture_output=True, cwd=root)
+    if packed.returncode != 0:
+        raise BoundaryError("the tree cannot be exported")
+    with tempfile.TemporaryDirectory() as tmp:
+        with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+            tar.extractall(tmp, filter="data")
+        tree = Path(tmp).resolve()
+        return read_side(tree, sorted(f.relative_to(tree).as_posix() for f in tree.rglob("*.py")))
+
+
+def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[Edge]:
+    """Head edges that neither the base holds nor a removed base edge pays for."""
+    sources: dict[str, set[str]] = {}
+    for old, new in moves:
+        sources.setdefault(_node(new, head.roots), set()).add(_node(old, base.roots))
+
+    def origins(node: str) -> list[str]:
+        parts = node.split(".")
+        above = {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
+        became = {p for p in above if p in base.imports and p not in base.packages and p in head.packages}
+        return [node, *sorted((sources.get(node, set()) | became) - {node})]
+
+    gone, out = set(base.edges - head.edges), []
+    for importer, target in sorted(head.edges - base.edges):
+        payer = next((e for e in ((a, b) for a in origins(importer) for b in origins(target)) if e in gone), None)
+        if payer is None:
+            out.append((importer, target))
+        else:
+            gone.remove(payer)
+    return out
+
+
+def _node(path: str, roots: Iterable[str]) -> str:
+    return _modname(path) if path.split("/")[0] in roots else path
+
+
+@registry.register("validate_release_import_boundary", owner="platform")
+def validate_release_import_boundary(failed: list[str], root: Path | None = None) -> None:
+    """Fail when shipped code gains an import of repository_only code against the diff base (rec-5814)."""
+    print("\n=== Shipped code imports no repository_only code (rec-5814) ===")
+    name = "Release import boundary"
+    root = (root or _common.ROOT).resolve()
+    try:
+        head = read_side(root)
+    except BoundaryError as exc:
+        failed.append(f"{name}: this tree: {exc}")
+        registry.skipped("this tree cannot be read")
+        return
+    registry.examined(len(head.imports), unit="modules")
+    try:
+        base = _common.status_diff_base(root=root)
+    except RuntimeError as exc:
+        failed.append(f"{name}: no usable diff base: {exc}")
+        return
+    if base is None:
+        failed.append(f"{name}: no diff base resolves, so new imports cannot be told from old ones; run git fetch origin main")
+        return
+    try:
+        before = _base_side(root, base)
+    except BoundaryError as exc:
+        failed.append(f"{name}: diff base {base}: {exc}")
+        return
+    new = unfunded(head, before, _moves(root, base)) if head.edges - before.edges else []
+    for importer, target in new:
+        failed.append(f"{name}: {importer} ships but imports {target}, which is repository_only; {FIX}")
+        print(f"  FAIL: {importer} -> {target}")
+    print(f"  {len(head.edges)} such import(s) remain, {len(before.edges)} at the base; list them with --list")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="release_import_boundary")
+    parser.add_argument("--list", action="store_true", required=True, help="print every remaining edge")
+    parser.parse_args(argv)
+    edges = read_side(_common.ROOT).edges
+    for importer, target in sorted(edges, key=lambda e: (e[1], e[0])):
+        print(f"{target} <- {importer}")
+    print(f"{len(edges)} edge(s), {len(Counter(t for _, t in edges))} repository_only module(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
