@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 from pathlib import Path
@@ -228,6 +229,63 @@ C1_SITES = [
 ]
 
 
+def _captured_acceptance(call) -> str:
+    """The acceptance of the one rec the filer really writes (file_rec patched, CI unset)."""
+    with patch.dict(os.environ, {}, clear=False), patch("scripts.ops_data_portal.file_rec", return_value="rec-1") as filed:
+        os.environ.pop("CI", None)
+        call()
+    assert filed.called
+    return filed.call_args.args[0]["acceptance"]
+
+
+def _breach_local() -> str:
+    from scripts.checks import _budget_recs
+
+    with patch.object(_budget_recs, "find_recs", return_value=[]):
+        return _captured_acceptance(lambda: _budget_recs._file_budget_breach_rec(400.0, ["a.py"], "pytest"))
+
+
+def _bypass_local() -> str:
+    from scripts.checks import _budget_recs
+
+    return _captured_acceptance(lambda: _budget_recs._file_budget_bypass_rec(400.0, ["a.py"], "why"))
+
+
+def _breach_ingest() -> str:
+    from scripts.convergence_health import budget_ingest
+
+    group = {"branch": "b", "dominant_phase": "pytest", "worst": {"elapsed_s": 400.0}}
+    with (
+        patch.object(budget_ingest, "_build_ingest_context", return_value="ctx"),
+        patch.object(budget_ingest, "_outcome_label", return_value="breach"),
+    ):
+        return budget_ingest._build_ingest_rec_fields(group)["acceptance"]
+
+
+def _warn_audit() -> str:
+    from scripts.ops_portal import ci_rca_runtime
+
+    row = {"id": "rec-9", "source": "ci_rca", "created_timestamp": "2099-01-01", "context_v2_json": "{}x"}
+    return _captured_acceptance(
+        lambda: ci_rca_runtime.back_validate_ci_rca(cache_rows=[row], since="2000-01-01", refile_audit=True)
+    )
+
+
+def _fallback_placeholder() -> str:
+    from scripts.ci_rca import fallback
+
+    return fallback._acceptance(None, ".github/workflows/ci.yml")
+
+
+C2_SITES = [
+    ("budget_breach", "--assert-breach-quiet", _breach_local),
+    ("budget_breach", "--assert-breach-quiet", _breach_ingest),
+    ("budget_bypass", "--assert-bypass-quiet", _bypass_local),
+    ("ci_rca_warn_period_audit", "--assert-conformant", _warn_audit),
+    ("ci_rca", "--assert-workflow-green", _fallback_placeholder),
+]
+
+
 CONFORMING_SITES = [
     ("code-smell", lambda: __import__("scripts.checks.hygiene.derived_list_recs", fromlist=["x"]).acceptance_for("a/b.py")),
     (
@@ -258,6 +316,7 @@ CONFORMING_SITES = [
     ("manual", lambda: __import__("scripts.ops_portal.maintenance_ops", fromlist=["x"]).SELFTEST_ROUNDTRIP_ACCEPTANCE),
     *[(source, sample) for source, _token, sample in SELF_CLOSING_SITES],
     *[(source, sample) for source, _token, sample in C1_SITES],
+    *[(source, sample) for source, _token, sample in C2_SITES],
 ]
 
 
@@ -299,17 +358,23 @@ def test_telemetry_security_and_cost_templates_are_closable(source: str, token: 
     assert text.startswith(registered_probe(source, token))
 
 
-PENDING_FILERS: tuple[str, ...] = (
-    "scripts/checks/_budget_recs.py",
-    "scripts/convergence_health/budget_ingest.py",
-    "scripts/ops_portal/ci_rca_runtime.py",
-    "scripts/ci_rca/fallback.py",
-)
+@pytest.mark.parametrize(("source", "token", "sample"), C2_SITES, ids=[f"{s}-{i}" for i, (s, _t, _f) in enumerate(C2_SITES)])
+def test_budget_audit_and_fallback_templates_are_closable(source: str, token: str, sample) -> None:
+    text = sample()
+    ok, msg = lint_acceptance_command(text, closable_for_source=source)
+    assert ok, msg
+    assert text.startswith(registered_probe(source, token))
 
 
-@pytest.mark.parametrize("path", PENDING_FILERS)
-def test_pending_filers_are_known_sites(path: str) -> None:
-    assert (ROOT / path).is_file()
+def test_no_machine_filer_is_pending() -> None:
+    """Every probe source has a filer row, and every probe module declares its token."""
+    covered = {source for source, _sample in CONFORMING_SITES}
+    assert {e["canonical_id"] for e in load_source_registry() if e.get("acceptance_probes")} <= covered
+    for source, module, token in _probe_keys():
+        path = ROOT.joinpath(*module.split("."))
+        target = path / "__main__.py" if path.is_dir() else path.with_suffix(".py")
+        assert token in target.read_text(encoding="utf-8"), f"{source}: {module} does not declare {token}"
+    assert "PENDING" + "_FILERS" not in globals()
 
 
 def test_registered_probe_selects_by_assert_token() -> None:

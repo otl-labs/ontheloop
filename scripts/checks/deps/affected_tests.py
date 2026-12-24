@@ -18,7 +18,8 @@ can only grow, never shrink):
      so a deleted module's importer is selected even when no test text mentions its path/basename
      -- PLUS extra-tree .py candidates (a changed .py outside src/|scripts/|tests/).
      The text channels scan test modules (tests/**/test_*.py) only (Decision 281 cl.2: edited-set floor unchanged).
-  3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use).
+  3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use). A changed registered check also maps to
+     its registry's mirror tests (affected_graph._registry_dispatching).
   4. conftest-subtree rule (a changed tests/**/conftest.py selects EVERY test_*.py under it,
      PROTECTED/uncapped) -- pytest imports a conftest for every test collected beneath it, a real
      structural dependency, not a heuristic, so this channel is unconditional (W2-D, amends
@@ -97,9 +98,10 @@ _UNRANKED_DISTANCE = 1 << 30
 # Channels that are NEVER capped, in provenance-precedence order (a test hit by several channels
 # is attributed to the first one here). Decision 135 permits deferring only the transitive
 # import-closure residue; every other channel is either the edited set itself or a precise,
-# bounded edge. mirror_map joins them because it is a curated exact source<->test mapping, not a
-# closure -- deferring it is what let `A <new source>.py` reach main with its own mirror test
-# unrun. conftest_subtree_structural joins them (W2-D): pytest importing a conftest for every
+# bounded edge. mirror_map joins them because it is a curated exact source<->test mapping, plus the
+# one registry that runs a manifest-named check (rec-6492), not a closure -- deferring it is what
+# let `A <new source>.py` reach main with its own mirror test unrun.
+# conftest_subtree_structural joins them (W2-D): pytest importing a conftest for every
 # test beneath it is a structural dependency, not a heuristic, so capping it silently drops real
 # coverage (tests/checks/conftest.py alone governs 176 test files). The cappable remainder is
 # just ("import_closure_transitive",).

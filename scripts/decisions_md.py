@@ -69,6 +69,15 @@ _DECISIONS_MD_PATHS = [
     _REPO_ROOT / "docs" / "DECISIONS_ARCHIVE.md",
 ]
 
+
+def decision_rels() -> tuple[str, str]:
+    """(live, archive) decision file paths relative to the project root; the one home of the pair."""
+    # Imported here: decisions_index runs from trees that carry this module without scripts/paths.
+    from scripts.paths import role_rel
+
+    return role_rel("decisions"), role_rel("decisions_archive")
+
+
 _DECISION_HEADING_RE = re.compile(
     r"^#{2,3}\s+Decision\s+(\d+):\s*(.+)$",
     re.MULTILINE,

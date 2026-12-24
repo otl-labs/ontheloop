@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.decisions.validate_delegated_key_changes import validate_delegated_key_changes
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 KEY = "config/knob.yaml#sec.cap"
 DECISIONS = "docs/DECISIONS.md"
@@ -178,9 +179,8 @@ class TestCostGatesAndSentinels:
         run = _Run(tmp_path, {DECISIONS: _entry(1), ARCHIVE: ""}, {DECISIONS: _entry(1), ARCHIVE: ""})
         assert run.go({1}) == ([], "examined", 0)
 
-    def test_the_production_root_with_no_decisions_or_yaml_change_examines_zero(self, tmp_path: Path) -> None:
+    def test_the_production_root_with_no_decisions_or_yaml_change_examines_zero(self, fixture_project: Path) -> None:
         with (
-            patch("scripts.checks._common.ROOT", tmp_path),
             patch("scripts.checks._common.get_changed_files", return_value=["a.py"]),
         ):
             failed: list[str] = []
@@ -191,10 +191,9 @@ class TestCostGatesAndSentinels:
             declaration = registry.pop_declaration()
         assert failed == [] and declaration is not None and declaration.kind == "examined"
 
-    def test_the_production_root_with_a_yaml_change_runs_the_check(self, tmp_path: Path) -> None:
-        run = _setup(tmp_path, 2, 12)
+    def test_the_production_root_with_a_yaml_change_runs_the_check(self, fixture_project: Path) -> None:
+        run = _setup(fixture_project, 2, 12)
         with (
-            patch("scripts.checks._common.ROOT", tmp_path),
             patch("scripts.checks._common.get_changed_files", return_value=["x.yaml"]),
         ):
             failed: list[str] = []
@@ -252,11 +251,8 @@ def _manifest_root(tmp_path: Path, target_present: bool) -> None:
         (tmp_path / rel).write_text(text, encoding="utf-8")
 
 
-def _production_run(tmp_path: Path, changed: list[str], baseline: set[int] | None, base_text: str | None):
-    with (
-        patch("scripts.checks._common.ROOT", tmp_path),
-        patch("scripts.checks._common.get_changed_files", return_value=changed),
-    ):
+def _production_run(changed: list[str], baseline: set[int] | None, base_text: str | None):
+    with patch("scripts.checks._common.get_changed_files", return_value=changed):
         failed: list[str] = []
         registry.pop_declaration()
         validate_delegated_key_changes(failed, baseline_reader=lambda r: baseline, base_text_reader=lambda r, rel: base_text)
@@ -274,20 +270,20 @@ def _production_run(tmp_path: Path, changed: list[str], baseline: set[int] | Non
     ids=["py_only_diff", "base_without_delegates", "origin_main_unreachable", "full_path"],
 )
 def test_unresolved_manifest_target_fails_on_any_diff(
-    tmp_path: Path, changed: list[str], baseline: set[int] | None, base_text: str | None
+    fixture_project: Path, changed: list[str], baseline: set[int] | None, base_text: str | None
 ) -> None:
-    _manifest_root(tmp_path, target_present=False)
-    failed, _ = _production_run(tmp_path, changed, baseline, base_text)
+    _manifest_root(fixture_project, target_present=False)
+    failed, _ = _production_run(changed, baseline, base_text)
     assert "Consolidation manifests" in failed
 
 
-def test_a_resolving_manifest_passes_and_counts_its_units(tmp_path: Path) -> None:
-    _manifest_root(tmp_path, target_present=True)
-    failed, declaration = _production_run(tmp_path, ["a.py"], set(), None)
+def test_a_resolving_manifest_passes_and_counts_its_units(fixture_project: Path) -> None:
+    _manifest_root(fixture_project, target_present=True)
+    failed, declaration = _production_run(["a.py"], set(), None)
     assert failed == [] and declaration.kind == "examined" and declaration.count == 1
     assert declaration.unit == "consolidation_units"
 
 
-def test_with_no_manifest_the_check_is_unchanged(tmp_path: Path) -> None:
-    failed, declaration = _production_run(tmp_path, ["a.py"], set(), "delegates:")
+def test_with_no_manifest_the_check_is_unchanged(fixture_project: Path) -> None:
+    failed, declaration = _production_run(["a.py"], set(), "delegates:")
     assert failed == [] and declaration.count == 0 and declaration.unit == "base_delegations"
