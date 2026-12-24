@@ -122,6 +122,43 @@ def test_fails_naming_the_commit_on_any_other_difference(tmp_path: Path, case: s
     assert "VERIFY OK" not in out and not (tmp_path / "commit-map.txt").exists()
 
 
+def _verify_lines(tmp_path: Path, pair: rr.Pair, capsys: pytest.CaptureFixture[str]) -> tuple[int, list[str]]:
+    (tmp_path / "expected-refs.txt").unlink(missing_ok=True)
+    capsys.readouterr()
+    code = vf.main(_args(tmp_path, pair))
+    return code, [line for line in capsys.readouterr().out.splitlines() if line.startswith("VERIFY")]
+
+
+@pytest.mark.parametrize("kind", ["branch", "tag"])
+def test_fails_when_a_ref_points_at_an_unmapped_commit(tmp_path: Path, kind: str, capsys) -> None:
+    """The ref moves to a mapped commit with the same parent, tree and counts as its own, so only the map tells."""
+    pair = rr.pair(tmp_path)
+    when = {"GIT_AUTHOR_DATE": "1700009999 +0000", "GIT_COMMITTER_DATE": "1700009999 +0000"}
+    old, new = (
+        rr.git(root, "commit-tree", f"{tips[-1]}^{{tree}}", "-p", tips[-2], "-m", "sibling", env=when)
+        for root, tips in ((pair.original, pair.old), (pair.rewritten, pair.new))
+    )
+    rr.filter_repo_map(pair.map_file, {**dict(zip(pair.old, pair.new)), old: new})
+    rr.git(pair.original, kind, "side", old)
+    rr.git(pair.rewritten, kind, "side", new)
+    code, lines = _verify_lines(tmp_path, pair, capsys)
+    assert code == 0 and lines[0].startswith("VERIFY OK refs=2"), lines
+    rr.git(pair.rewritten, kind, "-f", "side", pair.new[-1])
+    name = f"refs/{'heads' if kind == 'branch' else 'tags'}/side"
+    assert _verify_lines(tmp_path, pair, capsys) == (1, [f"VERIFY FAIL commit={old} field=target ref={name}"])
+    assert not (tmp_path / "expected-refs.txt").exists()
+
+
+@pytest.mark.parametrize("message", ["another release", "release", None])
+def test_fails_naming_the_tag_when_a_tag_differs_beyond_the_rules(tmp_path: Path, message: str | None, capsys) -> None:
+    """An annotated tag fails whether its rewritten counterpart differs, matches, or (None) is a lightweight tag."""
+    pair = rr.pair(tmp_path)
+    rr.git(pair.original, "tag", "-a", "-m", "release", "v1", pair.old[-1])
+    rr.git(pair.rewritten, "tag", *(["-a", "-m", message] if message else []), "v1", pair.new[-1])
+    tag = rr.git(pair.original, "rev-parse", "refs/tags/v1")
+    assert _verify_lines(tmp_path, pair, capsys) == (1, [f"VERIFY FAIL commit={tag} field=target ref=refs/tags/v1"])
+
+
 def test_writes_the_map_and_expected_refs(tmp_path: Path, capsys) -> None:
     pair = rr.pair(tmp_path)
     rr.git(pair.original, "tag", "v1", pair.old[0])

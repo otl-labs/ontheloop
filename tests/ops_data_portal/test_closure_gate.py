@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import yaml
 
+from scripts.ops_portal.closure_basis import SYNTHETIC_PROBE, SYNTHETIC_PROBE_FINGERPRINT, attested_record_for
 from scripts.ops_portal.closure_gate import (
     ACCEPTANCE_VERDICTS,
     ARTIFACT_KINDS,
@@ -247,20 +248,17 @@ class TestAcceptanceVerdict:
     def test_status_preserving_write_with_absent_record_is_a_noop(self) -> None:
         assert_acceptance_verdict("open", "open", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
 
-    def test_status_preserving_write_with_invalid_record_is_a_noop(self) -> None:
-        """Mirrors assert_closure_obligation's own gating (Decision 186 point 3): a write that is
-        not a first-hop transition into a bound status never reaches the record check at all, so
-        even a present, badly-keyed record does not raise here."""
-        assert_acceptance_verdict(
-            "closed", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
-        )
+    def test_invalid_record_refused_on_reclose(self) -> None:
+        with pytest.raises(AcceptanceVerdictRefused):
+            assert_acceptance_verdict(
+                "closed", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
+            )
 
-    def test_second_hop_into_bound_status_with_invalid_record_is_a_noop(self) -> None:
-        """The obligation was already discharged at the first hop into a bound status; a later
-        declined -> superseded hop is ungated here exactly as it is in assert_closure_obligation."""
-        assert_acceptance_verdict(
-            "declined", "superseded", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
-        )
+    def test_invalid_record_refused_on_second_hop(self) -> None:
+        with pytest.raises(AcceptanceVerdictRefused):
+            assert_acceptance_verdict(
+                "declined", "superseded", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
+            )
 
 
 class TestContractParity:
@@ -573,8 +571,8 @@ def test_basis_and_verdict_keys_refused() -> None:
     _refused(_stored(), "exactly rec_id and basis", record={**basis_record_for("rec-1"), "verdict": HOLDS})
 
 
-def test_basis_reclose_is_noop() -> None:
-    _basis(_stored(status="closed", source="planning"))
+def test_basis_rechecked_on_reclose() -> None:
+    _refused(_stored(status="closed", source="planning"), "not ci_rca")
 
 
 def test_basis_ignores_write_supplied_last_seen() -> None:
@@ -592,3 +590,33 @@ def test_verdict_record_path_unchanged() -> None:
 
 def test_closure_bases_disjoint_from_acceptance_verdicts() -> None:
     assert CLOSURE_BASES.isdisjoint(ACCEPTANCE_VERDICTS)
+
+
+def _attested(rec_id: str = "rec-1", **kw) -> None:  # noqa: ANN003
+    _basis(_stored(source="planning"), record=attested_record_for(rec_id, "chat-ok-1", "superseded"), **kw)
+
+
+def test_attested_record_accepted_on_close() -> None:
+    _attested()
+
+
+def test_attested_record_for_other_rec_refused() -> None:
+    with pytest.raises(AcceptanceVerdictRefused, match="names"):
+        _attested("rec-2")
+
+
+def test_attested_record_with_closing_sha_refused() -> None:
+    with pytest.raises(AcceptanceVerdictRefused, match="commit-bound"):
+        _attested(sha="abc1234")
+
+
+def test_attested_record_on_non_close_refused() -> None:
+    with pytest.raises(AcceptanceVerdictRefused, match="only a close"):
+        _attested(status="open")
+
+
+def test_synthetic_probe_ignores_write_supplied_context() -> None:
+    stored = _stored(context_v2_json=json.dumps({"fingerprint": "a" * 64}))
+    supplied = json.dumps({"fingerprint": SYNTHETIC_PROBE_FINGERPRINT})
+    record = basis_record_for("rec-1", SYNTHETIC_PROBE)
+    _refused(stored, "fingerprint", record=record, merged_extra={"context_v2_json": supplied})
