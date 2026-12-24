@@ -286,6 +286,15 @@ def test_an_s3_policy_of_literal_deny_statements_is_green() -> None:
         _s3_policy(value='jsonencode({\n Version = "2012-10-17"\n })'),
         _s3_policy(value="data.aws_iam_policy_document.github_ci_branch.json"),
         _s3_policy(value=f"jsonencode({{\n Statement = [{_DENY}]\n }}) == local.x ? local.y : local.z"),
+        _s3_policy(f"[{_DENY.replace('Effect = ', '(local.k) = local.v' + chr(10) + ' Effect = ')}]"),
+        _s3_policy(
+            f"[{_DENY.replace('Effect = ', chr(34) + '${local.k}' + chr(34) + ' : local.v' + chr(10) + ' Effect = ')}]"
+        ),
+        _s3_policy("local.statements").replace("policy = ", "/* c */ policy = "),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", 'trimsuffix(local.b, "}")'),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "local.b # }"),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "<<EOF\n}\nEOF"),
+        'resource "aws_s3_bucket_policy" "p" { policy = local.policy }\n',
         _s3_policy("local.statements", kind="aws_s3_bucket"),
         _s3_policy("local.statements", kind="aws_s3control_access_point_policy"),
         _s3_policy("local.statements", kind="aws_s3tables_table_bucket_policy", key="resource_policy"),
@@ -308,6 +317,16 @@ def test_ci_branch_check_follow_on_a(policy: str) -> None:
 )
 def test_ci_branch_check_follow_on_d(line: str) -> None:
     more = f"{line}\n role = aws_iam_role.github_ci_branch.name\n}}\n"
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + more))
+
+
+def test_comments_and_brackets_in_strings_leave_a_deny_policy_green() -> None:
+    policy = _s3_policy(f"[{_DENY.replace(chr(34) + 'Deny' + chr(34), chr(34) + 'Deny' + chr(34) + ' # why }')}]")
+    assert mod.write_problems(_hcl() + policy.replace('Sid = "D"', 'Sid = "a/*{"')) == []
+
+
+def test_a_block_comment_is_a_finding() -> None:
+    more = '/* c */ resource "aws_iam_role_policy" "more-writes" {\n role = aws_iam_role.github_ci_branch.name\n}\n'
     assert any("cannot read it" in p for p in mod.write_problems(_hcl() + more))
 
 

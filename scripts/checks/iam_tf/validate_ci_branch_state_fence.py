@@ -35,7 +35,9 @@ _POLICY_RESOURCE_RE = re.compile(r'resource\s+"aws_iam_(?:role_polic\w+|policy_a
 _BLOCK_LINE_RE = re.compile(r"^[ \t]*(?:resource|data)\b(?![ \t]*[=.])[^\n]*", re.MULTILINE)
 _READABLE_BLOCK_LINE_RE = re.compile(r'[ \t]*(?:resource|data)[ \t]+"\w+"[ \t]+"\w+"[ \t]*\{.*')
 _S3_RESOURCE_RE = re.compile(r'resource\s+"(aws_s3\w*)"\s+"(\w+)"\s*\{')
-_POLICY_ATTR_RE = re.compile(r"^[ \t]*(?:resource_)?policy[ \t]*=[ \t]*", re.MULTILINE)
+_POLICY_ATTR_RE = re.compile(r"(?<![\w.])(?:resource_)?policy[ \t]*=(?![=>])[ \t]*")
+_STRING_OR_COMMENT_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"|(?:#|//)[^\n]*')
+_COMPUTED_KEY_RE = re.compile(r'\)[ \t]*[=:]|"[^"\n]*[$\\][^"\n]*"[ \t]*[=:]')
 _STATEMENT_LIST_RE = re.compile(r"^[ \t]*Statement[ \t]*=[ \t]*\[", re.MULTILINE)
 _DENY_LINE_RE = re.compile(r'^[ \t]*Effect[ \t]*=[ \t]*"Deny"[ \t]*,?[ \t]*$', re.MULTILINE)
 _ROLE_REF_RE = re.compile(rf"\baws_iam_role\.{_ROLE}\.|agent-platform-github-ci-branch\"")
@@ -128,21 +130,31 @@ def _is_deny_only(policy: str) -> bool:
         statement = _vir._extract_block(rest, 0)
         if len(_DENY_LINE_RE.findall(statement)) != 1 or len(re.findall(r"\bEffect\b", statement)) != 1:
             return False
+        if _COMPUTED_KEY_RE.search(statement):
+            return False
         effects += 1
         rest = rest[len(statement) + 2 :]
     return effects > 0 and rest.startswith("]") and not rest[1:].strip()
 
 
+def _mask(text: str) -> str:
+    """text without trailing comments, and with no bracket or comment marker left inside a string."""
+    return _STRING_OR_COMMENT_RE.sub(lambda m: re.sub(r"[{}\[\]/*]", "_", m[0]) if m[0][0] == '"' else "", text)
+
+
 def _root_problems(text: str) -> list[str]:
+    text = _mask(text)
     problems = [
         f"block line {line.strip()!r} is not one line with two quoted word labels, so the check cannot read it"
         for line in _BLOCK_LINE_RE.findall(text)
         if not _READABLE_BLOCK_LINE_RE.fullmatch(line)
     ]
+    if "/*" in text:
+        problems.append("terraform/personal holds a block comment, so the check cannot read it")
     for match in _S3_RESOURCE_RE.finditer(text):
         body = _vir._extract_block(text, match.end() - 1)
         values = [body[m.end() :] for m in _POLICY_ATTR_RE.finditer(body)]
-        if not all(_is_deny_only(value) for value in values):
+        if "<<" in body or not all(_is_deny_only(value) for value in values):
             problems.append(f"{match[1]}.{match[2]} has a policy that is not a jsonencode list of literal Deny statements")
     return problems
 
