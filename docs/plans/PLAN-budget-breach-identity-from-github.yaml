@@ -8,7 +8,7 @@ intent: >-
   text into the rec: the hourly ingest leaves out runs from forks, takes the run's identity from GitHub, and accepts from the budget block
   only a phase that has the shape of a check's name (rec-6867).
 plan_type: IMPLEMENTATION
-implementation_declared: true
+implementation_declared: false
 verification_tier: V2
 plan_path: docs/plans/PLAN-budget-breach-identity-from-github.yaml
 phase: T4.40 (writer-acceptance follow-up to rec-6804's build, PR 3463; closes no criterion)
@@ -47,7 +47,7 @@ scope:
   action: Modify
   purpose: >-
     The SURVIVOR_PINS row of test_collect.py goes, because that file no longer names the retired repository and the check fails on a pin
-    without a match. The row of conftest.py stays.
+    without a match. The row of conftest.py stays, and no new test file names the retired repository.
 - file: tests/convergence_health/test_budget_episode.py
   action: Create
   purpose: The two functions on their own, among them that an honest block gives the same episode as today and that every phase the fast tier times keeps its name.
@@ -87,10 +87,17 @@ acceptance_criteria:
 verification_plan:
 - step: 1
   phase: pre-deploy
-  action: The rec's own acceptance and the new module's tests.
+  action: The rec's own acceptance (all three classes of test_block_trust.py) and the new module's tests.
   command: >-
-    bin/venv-python -m pytest tests/convergence_health/budget_ingest/test_block_trust.py
-    tests/convergence_health/test_budget_episode.py -q
+    bin/venv-python -m pytest
+    tests/convergence_health/budget_ingest/test_block_trust.py::TestForkRunsAreLeftOut
+    tests/convergence_health/budget_ingest/test_block_trust.py::TestTheRunIsIdentifiedByGitHub
+    tests/convergence_health/budget_ingest/test_block_trust.py::TestThePhaseCannotWriteTheRec
+    tests/convergence_health/test_budget_episode.py::test_a_run_counts_only_when_github_says_it_is_this_repositorys
+    tests/convergence_health/test_budget_episode.py::test_a_listing_that_does_not_name_both_repositories_raises
+    tests/convergence_health/test_budget_episode.py::test_an_honest_block_gives_the_episode_it_always_gave
+    tests/convergence_health/test_budget_episode.py::test_every_phase_the_fast_tier_times_keeps_its_name
+    -q
   expected: exit 0
   fix_if: a fork test fails with KeyError on the archive (it was downloaded); the honest-block test fails (an honest rec would change its key)
   hermetic: true
@@ -104,7 +111,7 @@ verification_plan:
     T="tests/convergence_health/budget_ingest tests/session/preflight/test_budget_quiet.py"
     git diff "$B" HEAD -- $T | grep -E '^-[^-]' || true
     test "$(git diff "$B" HEAD -- $T | grep -cE '^- +assert ')" = 3
-    bin/venv-python -m pytest $T tests/convergence_health/test___main__.py tests/ops_portal/test_acceptance_closable.py tests/checks/contracts/test__retired_identity.py -q
+    bin/venv-python -m pytest $T tests/convergence_health/budget_ingest/test_dedupe.py::TestFacadeSurface tests/convergence_health/test___main__.py tests/ops_portal/test_acceptance_closable.py tests/checks/contracts/test__retired_identity.py -q
   expected: >-
     exit 0. The three removed assertions are run_id == "555", repository == "benjamin-blake/theseus" and repository == "unknown", each
     replaced by GitHub's value; every other removed line is an import or fixture wiring.
@@ -141,7 +148,7 @@ verification_plan:
         seen += 1
         got = episode_from(block, a, repo)
         differ += [(a["id"], k) for k in ("branch", "run_id", "repository", "dominant_phase") if got[k] != str(block.get(k) or "unknown")]
-    print(f"IDENTITY own={len(own)} forks={len(listing['artifacts']) - len(own)} compared={seen} differ={differ}")
+    print(f"IDENTITY own={len(own)} forks={sum(not a['expired'] and from_fork(a) for a in listing['artifacts'])} compared={seen} differ={differ}")
     sys.exit(1 if differ or not seen else 0)
     PY
   expected: exit 0 and an IDENTITY line with compared above 0 and differ=[]
@@ -165,7 +172,7 @@ verification_plan:
     Reconcile one closed window (Decision 298 cl.5). T0 is a full UTC hour after the build merge, T1 is T0 + 24 h, and the step runs
     at least 3 h after T1. GitHub's own listing says which artifacts there were and whose runs they came from. Each breach of this
     repository's runs must be delivered (a rec of GitHub's branch and the phase was filed at or after it, or names it or a newer one) or
-    dropped (a resolved one was written at or after it); each fork artifact must be counted as left out. Read-only, from a thread session.
+    dropped (only a later write to a resolved one covers it); each fork artifact must be counted as left out. Read-only, from a thread session.
   command: |-
     : "${T0:?set T0, ISO-8601 UTC}"; export T0 T1="${T1:-$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ)}"
     export GH_TOKEN="${GH_TOKEN:-$(gh auth token)}"; test -n "$GH_TOKEN" && AWS_PROFILE=agent_platform bin/venv-python - <<'PY'
@@ -197,10 +204,10 @@ verification_plan:
         marks, breach = (f"Branch: {branch}.", f"Dominant phase: {e['dominant_phase']}."), at(e["created_at"])
         hits = [r for r in rows if all(m in (r.get("context") or "") for m in marks)]
         named = [m.group(1) for r in hits if (m := re.search(r"Latest breach: ([0-9]\S+) ", r["context"]))]
-        if any(at(x) >= breach for x in [*named, *(r["created_timestamp"] for r in hits)]):
+        if any(at(x) >= breach for x in [*named, *(r["created_timestamp"] for r in hits)] if x):
             return "delivered"
         closed = [r["last_updated_timestamp"] for r in hits if r["status"] in bi.RESOLVED_REC_STATUSES]
-        return "dropped" if any(at(x) >= breach for x in closed) else "unaccounted"
+        return "dropped" if any(at(x) >= breach for x in closed if x) else "unaccounted"
     ends = [(ending(e), e) for e in breaches]
     n = Counter(end for end, _ in ends)
     other = sum(e["outcome"] == "non_test_breach" for e in scan["episodes"])
@@ -223,6 +230,8 @@ verification_plan:
     No T0 or no token is BLOCKED and recorded, never a pass. For an UNACCOUNTED line, count the artifacts newer than it at the next
     successful convergence-health run: 100 or more is rec-6003's accepted loss, recorded there with the run id, and another window is
     read; fewer is a defect of this plan, fixed forward. An unreadable artifact is recorded on rec-6829 and another window is read.
+    expired above 0 means the window was read too late: take a newer T0. A KeyError or TypeError on workflow_run means GitHub's listing
+    changed shape; the hourly step is then red too, and it is fixed forward.
   hermetic: false
   graduation: not-applicable
   after_merge: true
@@ -264,6 +273,16 @@ test_obligations:
   verification_step: 1
   test_selector: tests/convergence_health/budget_ingest/test_block_trust.py::TestThePhaseCannotWriteTheRec
   red_green_expectation: red before (two markers in the context), green after
+- source: scripts/checks/contracts/_retired_identity.py
+  behavior: the pin of a file that no longer names the retired repository is gone, and the check passes on the tree
+  verification_step: 2
+  test_selector: tests/checks/contracts/test__retired_identity.py::test_live_tree_passes
+  red_green_expectation: green before; red once test_collect.py changes while its pin stays, green with the pin removed
+- source: scripts/convergence_health/__init__.py
+  behavior: the module list in the docstring names the new module
+  verification_step: 2
+  test_selector: tests/convergence_health/budget_ingest/test_dedupe.py::TestFacadeSurface
+  waiver_reason: One docstring line changes and no export or statement does, so there is no behaviour to test.
 item_outcomes:
   pipeline: true
   outcomes:
@@ -326,8 +345,21 @@ pre_implementation_checklist:
 execution_steps:
 - test_block_trust.py and the conftest.py change, run once to see them fail on the unchanged module.
 - scripts/convergence_health/budget_episode.py, then budget_ingest.py and __init__.py as their scope rows say, then the other tests and the pin.
+- implementation_declared flips to true in the build PR, in the commit that adds the tests and the graduated shard of VP 1.
 - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
 - 'Report: what was implemented, verification results, the live lines of steps 3 and 4'
 - After the merge, run step 6 on a closed window and open the proof PR (docs/plans/proof/budget-breach-identity-from-github.yaml), which carries the Resolves trailer for rec-6867; the build PR carries none
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:4b8350e2ae950075df34927535ae45c149d78ae03188a1c978972f86bd9e300c'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159628824885"
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:implementation_declared", severity: blocking, origin: mechanical, anchor: "implementation_declared", subject: "implementation_declared is false in the plan PR; the build flips it with the tests and the shard", disposition: fixed}
+  - {id: "5d:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "the pin's scope row says that no new test names the retired repository", disposition: applied-wording}
+  - {id: "12c:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "missing stamps are skipped and fix_if covers expired; a rec filed after the breach stays delivered, resolved or not, and the action now says so", disposition: fixed}
+  - {id: "5d:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "forks counts only unexpired artifacts of forks", disposition: fixed}
+  - {id: "5b:plan_obligations", severity: nit, origin: judgement, anchor: "context", subject: "re-run plan_obligations at build start; the size line in context gives the figure to measure", disposition: build-note}
