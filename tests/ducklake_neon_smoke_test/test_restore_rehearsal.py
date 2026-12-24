@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.aws_profile import admin_profile_names, resolve_aws_profile
 from scripts.ducklake_smoke import restore_rehearsal as rr
 from scripts.ducklake_smoke import restore_rehearsal_aws as aws
 from scripts.ducklake_smoke import restore_rehearsal_evidence as ev
@@ -541,6 +542,23 @@ def test_version_recovery_refuses_profile(tmp_path, capsys):
     with patch.object(rr.aws, "session", side_effect=AssertionError("session opened")):
         assert rr.version_recovery(_vr_args(tmp_path, profile="agent_platform_admin")) == 1
     assert "--profile is refused" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["run", "version-recovery"])
+def test_an_omitted_dev_profile_resolves_and_never_names_an_admin_profile(command, monkeypatch, capsys):
+    argv = [command, "--profile", "operator", "--project-id", "proj-1", "--run-id", RUN]
+    seen: list[str | None] = []
+    handler = "run" if command == "run" else "version_recovery"
+    monkeypatch.setattr(rr, handler, lambda args: seen.append(args.dev_profile) or 0)
+    monkeypatch.setattr(rr, "resolve_aws_profile", lambda name: name or "resolved")
+    assert rr.main(argv) == 0 and seen == ["resolved"]
+    monkeypatch.setattr(rr, "resolve_aws_profile", resolve_aws_profile)
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    monkeypatch.setenv("AWS_PROFILE", admin_profile_names()[0])
+    with patch.object(rr.aws, "session", side_effect=AssertionError("session opened")):
+        assert rr.main(argv) == 1
+    assert seen == ["resolved"] and "nothing was created" in capsys.readouterr().out
 
 
 def test_verify_evidence_subcommand(tmp_path, capsys):

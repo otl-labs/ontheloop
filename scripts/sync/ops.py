@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
+from scripts.aws_profile import resolve_aws_profile
 from scripts.paths import current, role
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,6 @@ _TABLE_TO_LOCAL: dict[str, str] = {
 
 # Retired recs cache (Decision 215): never written; any pre-existing copy is deleted on every sync.
 _RETIRED_RECS_CACHE = ".recommendations-log.jsonl"
-_SSO_PROFILE = "agent_platform"
 _REQUIRED_REC_FIELDS = ["title", "source", "effort", "priority"]
 
 
@@ -272,11 +272,12 @@ def _coerce_ops_execution_plans_row(row: dict) -> dict:
     return row
 
 
-def check_sso(profile: str = _SSO_PROFILE) -> bool:
-    """Return True if the given SSO profile has valid credentials."""
+def check_sso(profile: str | None = None) -> bool:
+    """Return True if the resolved profile (or the default chain when none resolves) has valid credentials."""
     try:
+        name = resolve_aws_profile(profile)
         result = subprocess.run(
-            ["aws", "sts", "get-caller-identity", "--profile", profile],
+            ["aws", "sts", "get-caller-identity", *(["--profile", name] if name else [])],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -289,7 +290,7 @@ def check_sso(profile: str = _SSO_PROFILE) -> bool:
         return False
 
 
-def _pull_single_table_with_rows(table: str, profile: str = _SSO_PROFILE) -> tuple[int, list[dict] | None]:
+def _pull_single_table_with_rows(table: str, profile: str | None = None) -> tuple[int, list[dict] | None]:
     """Pull a single ops table from the DuckLake reader; overwrite the local JSONL and return the rows.
 
     Returns (row_count, rows). On reader failure returns (0, None) -- the second element is None
@@ -317,7 +318,7 @@ def _pull_single_table_with_rows(table: str, profile: str = _SSO_PROFILE) -> tup
     return 0, None
 
 
-def _pull_single_table(table: str, profile: str = _SSO_PROFILE) -> int:
+def _pull_single_table(table: str, profile: str | None = None) -> int:
     """Pull a single ops table from the DuckLake reader and overwrite the local JSONL file.
 
     The reader is the sole backend for every migrated table (Decision 84 I-1): on reader failure
@@ -434,7 +435,7 @@ def _write_rows_to_local(table: str, rows: list[dict], local_path: Path) -> int:
     return len(rows)
 
 
-def _rebuild_with_failures(profile: str = _SSO_PROFILE) -> tuple[dict[str, int], list[str]]:
+def _rebuild_with_failures(profile: str | None = None) -> tuple[dict[str, int], list[str]]:
     """Pull every migrated table once; return (counts, failed table names).
 
     A table is failed only when its reader pull returned None (reader unreachable) -- a
@@ -449,7 +450,7 @@ def _rebuild_with_failures(profile: str = _SSO_PROFILE) -> tuple[dict[str, int],
     return counts, failed
 
 
-def _rebuild_local_cache(profile: str = _SSO_PROFILE) -> dict[str, int]:
+def _rebuild_local_cache(profile: str | None = None) -> dict[str, int]:
     """Read current-state and overwrite local JSONL files with fresh data.
 
     DESTRUCTIVE: overwrites local JSONL files with warehouse state. Every migrated
@@ -461,7 +462,7 @@ def _rebuild_local_cache(profile: str = _SSO_PROFILE) -> dict[str, int]:
     return _rebuild_with_failures(profile)[0]
 
 
-def sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
+def sync(profile: str | None = None) -> dict[str, object]:
     """Rebuild the local read caches from the DuckLake reader.
 
     Returns:
@@ -473,7 +474,7 @@ def sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
     return {"pulled": counts, "failed": failed}
 
 
-def warm_sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
+def warm_sync(profile: str | None = None) -> dict[str, object]:
     """Single warm-up pass for preflight: pull every migrated table ONCE.
 
     This is the ONE serial reader touch that absorbs the Neon cold-resume before the preflight
@@ -504,7 +505,9 @@ def warm_sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync ops tables from the DuckLake reader to local JSONL cache")
     parser.add_argument("command", choices=["sync"], help="Subcommand to run")
-    parser.add_argument("--profile", default=_SSO_PROFILE, help=f"AWS SSO profile (default: {_SSO_PROFILE})")
+    parser.add_argument(
+        "--profile", default=None, help="AWS profile (default: AWS_PROFILE, then clouds.aws.profile)"
+    )
     args = parser.parse_args()
 
     if args.command == "sync":

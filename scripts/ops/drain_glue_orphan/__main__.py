@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from scripts.aws_profile import admin_profile_names, resolve_aws_profile
 from scripts.ci import reconcile_target
 from scripts.ops.drain_glue_orphan._phases import (
     PhaseOutcome,
@@ -51,7 +52,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m scripts.ops.drain_glue_orphan")
     parser.add_argument("--phase", choices=("remove", "converge", "close"), required=True)
     parser.add_argument("--step", choices=("gate", "correlate", "verify"), default=None)
-    parser.add_argument("--profile", default="agent_platform")
+    parser.add_argument("--profile", default=None)
     parser.add_argument("--state-profile", default="agent_platform_admin")
     parser.add_argument("--runs-json", default=None, help="gate: agent-fetched actions_list(list_workflow_runs) payload")
     parser.add_argument("--gate-record", default=None, help="correlate: this phase's own --out record from --step gate")
@@ -145,6 +146,10 @@ def _dispatch(args: argparse.Namespace) -> PhaseOutcome:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    args.profile = resolve_aws_profile(args.profile)
+    if args.profile in admin_profile_names():
+        print("drain_glue_orphan: --profile (or AWS_PROFILE) names an admin profile; nothing was done", file=sys.stderr)
+        return 1
 
     if args.phase in ("remove", "converge") and args.step is None:
         parser.error(f"--phase {args.phase} requires --step")
