@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterator
 
 from scripts.checks import _common
+
 # Re-exported: sloc_limits reads the limit from here (Decision 104).
 from scripts.checks.sloc.limit import SLOC_LIMIT as _SLOC_LIMIT  # noqa: F401
 
