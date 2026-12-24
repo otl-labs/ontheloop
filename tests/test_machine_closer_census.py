@@ -25,6 +25,7 @@ CLOSERS: dict[str, str] = {
     "scripts/convergence_health/budget_ingest.py": NON_CLOSING,
     "scripts/convergence_health/sensor_liveness.py": NON_CLOSING,
     "scripts/ops_portal/ci_rca_runtime.py": NON_CLOSING,
+    "scripts/ci_rca/class_tally.py": NON_CLOSING,
     "scripts/ops_portal/rec_pause.py": NON_CLOSING,
     "scripts/telemetry_verify/alarms.py": NON_CLOSING,
     "scripts/backlog_health/escalate.py": RESIDUAL,

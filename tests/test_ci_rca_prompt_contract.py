@@ -131,9 +131,10 @@ class TestRepairTrackInstructions:
         assert "--priority High" in agent_text
         assert "High` for a Track A red" in agent_text
 
-    def test_preventive_action_omitted_only_for_track_a(self, agent_text: str) -> None:
-        assert "Omit `preventive_action` only when `repair_track` is `test_defect`" in agent_text
-        assert "except preventive_action for a Track A red" in agent_text
+    def test_preventive_action_is_optional(self, agent_text: str) -> None:
+        assert "`preventive_action` is optional on either track" in agent_text
+        assert "except preventive_action, which is optional" in agent_text
+        assert "why_chain" in agent_text
 
     def test_hard_rules_name_the_fast_lane(self, agent_text: str) -> None:
         assert "the fast lane for a red the portal files High (Decision 226)" in agent_text

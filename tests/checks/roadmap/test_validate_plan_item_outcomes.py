@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import shutil
 import subprocess
 import sys
@@ -13,11 +12,9 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-# Loaded by name, not by import statement: a static import edge to a check module pulls this test into the capped
-# affected-set layer that tests/checks/registry/test_manifest_contracts.py::TestAffectedSetSurvival pins.
-module = importlib.import_module(".".join(("scripts", "checks", "roadmap", "validate_plan_item_outcomes")))
-plan_needs_ledger = module.plan_needs_ledger
-validate_plan_item_outcomes = module.validate_plan_item_outcomes
+from scripts.checks.roadmap import _manifest
+from scripts.checks.roadmap import validate_plan_item_outcomes as module
+from scripts.checks.roadmap.validate_plan_item_outcomes import plan_needs_ledger, validate_plan_item_outcomes
 
 _REPO = Path(__file__).resolve().parents[3]
 _SCHEDULED = "on:\n  schedule:\n    - cron: '5 * * * *'\njobs: {}\n"
@@ -146,8 +143,7 @@ def test_leg_b_bad_inputs_fail(tree: Path) -> None:
 
 
 def test_check_registered() -> None:
-    manifest = importlib.import_module(".".join(("scripts", "checks", "roadmap", "_manifest")))
-    entry = next(e for e in manifest.ENTRIES if e.name == "validate_plan_item_outcomes")
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_plan_item_outcomes")
     assert entry.pre is True
 
 
