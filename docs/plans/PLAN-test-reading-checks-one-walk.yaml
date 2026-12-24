@@ -1,0 +1,193 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: test-reading-checks-one-walk
+intent: >-
+  Three fast-tier checks that read every test file stop walking whole syntax trees to find statements, so broad build PRs with
+  every test green stop failing on the fast tier's fixed 270 s limit for work that is not tests. Every finding stays the same (rec-6960).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-test-reading-checks-one-walk.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6960 (Medium, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:170, dec:208, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/hygiene/_statement_walk.py
+    action: Create
+    purpose: >-
+      child_statements(node) yields the statements, except handlers and match cases directly under a node, in field order;
+      walk_statements(node) yields the node and everything of those kinds below it, in ast.walk's order. No expression holds a statement,
+      so skipping expression fields loses none. The one home for this walk.
+  - file: scripts/checks/hygiene/validate_test_count_coupling.py
+    action: Modify
+    purpose: >-
+      _iter_scope_nodes becomes _iter_scope_statements over child_statements, scope discovery uses walk_statements, and a scope's
+      tainted names are collected only once that scope shows a len(...) == N assert. The check also declares how many test files it
+      read, registry.examined(len(paths), unit="test_files"), as its two siblings do. Findings, waivers and messages unchanged.
+    new_imports: [scripts.checks.hygiene._statement_walk]
+  - file: config/check_accounting_baseline.yaml
+    action: Modify
+    purpose: >-
+      Drop validate_test_count_coupling. The rule on this shrink-only list (Decision 170) is that editing a listed check's module
+      must also make it declare what it examined.
+  - file: scripts/checks/hygiene/validate_raises_discrimination.py
+    action: Modify
+    purpose: >-
+      resolve_raises_names, with_bindings and _scopes use walk_statements (imports, with blocks and scopes are statements). After a
+      successful parse, an ASCII file that never contains the word raises returns no sites; after the parse, so the count of
+      skipped files is unchanged. _scope_nodes keeps its full walk, because raises calls are expressions; its docstring follows the rename.
+    new_imports: [scripts.checks.hygiene._statement_walk]
+  - file: scripts/checks/ci_guards/validate_ops_portal_patch_targets.py
+    action: Modify
+    purpose: >-
+      _scan_file returns before parsing when an ASCII file contains none of the _MOVED_CALLERS names, since a finding needs a call to
+      one. A non-ASCII file is always parsed, because Python folds look-alike characters in identifiers.
+  - file: tests/checks/hygiene/test__statement_walk.py
+    action: Create
+    purpose: >-
+      TestWalkStatements: same nodes and order as ast.walk filtered to statements, over a source using every block kind; a
+      lambda body is not a block. TestGateCost: each check opens no syntax node (or parses no file) it cannot need, counted and never
+      timed; and a non-ASCII spelling of a guarded name is still found by both checks with a text test.
+  - file: tests/checks/hygiene/test_validate_test_count_coupling.py
+    action: Modify
+    purpose: New TestRegisteredWrapperEmission::test_declares_how_many_test_files_it_read. Existing tests untouched.
+bundled_recommendations: [rec-6960]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Three existing checks reach the same findings with less work; nothing new takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The three checks report exactly what main's code reports over the same tree, with their name lists widened so that each has findings to compare.
+  - None of the three opens an expression, or parses a file, that cannot hold one of its findings.
+  - The three checks still read every Python file under tests/; no scope, name list, waiver rule or message changes.
+  - The count-coupling check declares the number of test files it read and leaves the accounting baseline.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each check skips the work that cannot produce a finding, and still finds a guarded name spelled with non-ASCII characters.
+    command: bin/venv-python -m pytest tests/checks/hygiene/test__statement_walk.py::TestGateCost -q
+    expected: exit 0; red before (the test file does not exist; with only the three checks unchanged, three of the four tests fail).
+    fix_if: a check walks expressions or parses a file it could have ruled out, or a text test drops a non-ASCII spelling
+    hermetic: true
+    expected_literals: ["4 passed"]
+    graduation: graduate
+    graduation_check_id: test-reading-checks-skip-needless-walks
+  - step: 2
+    phase: pre-deploy
+    action: The statement walk yields what ast.walk yields, in the same order, for every kind of block.
+    command: bin/venv-python -m pytest tests/checks/hygiene/test__statement_walk.py::TestWalkStatements -q
+    expected: exit 0; red before (neither the module nor the test exists).
+    fix_if: a block field is missing (handlers, cases and finalbody are the easy ones to lose) or the order differs
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: graduate
+    graduation_check_id: statement-walk-matches-ast-walk
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Main's three checks and this branch's read this branch's tests/, with the name lists widened and waivers ignored in memory so
+      that each has findings; the findings must match exactly. About 20 s.
+    command: |-
+      H=$PWD; B=$(mktemp -d)/base; git fetch -q origin main && git worktree add -q --detach "$B" origin/main
+      scan() { (cd "$1" && OTL_PROJECT_ROOT="$H" "$H/bin/venv-python" -c '
+      import os
+      from scripts.checks import _common
+      from scripts.checks.ci_guards import validate_ops_portal_patch_targets as p
+      from scripts.checks.hygiene import validate_raises_discrimination as r, validate_test_count_coupling as c
+      assert p.__file__.startswith(os.getcwd()) and str(_common.ROOT) == os.environ["OTL_PROJECT_ROOT"]
+      c._CURATED_TOKENS |= {"rows", "result", "results", "recs", "failed", "calls", "entries"}
+      c._assert_has_waiver = lambda *_: False
+      symbols = p._MOVED_CALLERS["file_decision"][1] | {"_get_reader", "_reader", "ROOT", "validate_rec"}
+      p._MOVED_CALLERS.update({name: ("x", symbols) for name in ("file_rec", "update_rec", "main", "sync")})
+      files = sorted((_common.ROOT / "tests").glob("**/*.py"))
+      patches, raises, counts = p._find_violations(files), r.scan_tests(), [v for f in files for v in c._scan_file(f)]
+      assert patches and raises and counts
+      print(len(patches), len(raises), len(counts)); print(patches, raises, counts)'); }
+      scan "$B" > "$B.old" & scan "$H" > "$B.new"; wait
+      test -s "$B.new" && cmp "$B.old" "$B.new" && echo FINDINGS_IDENTICAL && head -1 "$B.new"; rc=$?
+      git worktree remove --force "$B"; (exit $rc)
+    expected: exit 0, FINDINGS_IDENTICAL, then three counts above zero (80, 2734 and 514 on the prototype).
+    fix_if: the outputs differ; the new walk lost, added or reordered a finding, so fix the walk and never the comparison
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with origin/main in a temporary worktree, which means nothing once both hold the same code; steps 1 and 2 are the standing guards.
+  - step: 4
+    phase: pre-deploy
+    action: The three checks' suites pass, including the new declaration test, and no existing test line is removed.
+    command: >-
+      bin/venv-python -m pytest tests/checks/hygiene/test_validate_test_count_coupling.py
+      tests/checks/hygiene/test_validate_raises_discrimination.py tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py -q
+      && test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')"
+    expected: exit 0
+    fix_if: a test fails (the behaviour moved) or an existing test line was changed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites that every full tier already runs, plus a claim about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
+test_obligations:
+  - source: scripts/checks/hygiene/_statement_walk.py
+    behavior: every statement, except handler and match case is yielded once, in ast.walk's order
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__statement_walk.py::TestWalkStatements
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/checks/hygiene/validate_test_count_coupling.py
+    behavior: a file with no len(...) == N assert has no expression opened (its new declaration is proven by step 4)
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__statement_walk.py::TestGateCost::test_count_coupling_opens_no_expression_without_a_candidate
+    red_green_expectation: red before (every node is opened), green after
+  - source: scripts/checks/hygiene/validate_raises_discrimination.py
+    behavior: a file that never says raises has no expression opened
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__statement_walk.py::TestGateCost::test_raises_scan_opens_no_expression_when_raises_is_never_named
+    red_green_expectation: red before (every node is opened), green after
+  - source: scripts/checks/ci_guards/validate_ops_portal_patch_targets.py
+    behavior: a file that names no moved caller is not parsed
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__statement_walk.py::TestGateCost::test_patch_targets_parses_no_file_that_names_no_moved_caller
+    red_green_expectation: red before (every file is parsed), green after
+constraints:
+  - Never raise the 270 s limit, narrow a check's file scope, drop a finding, or move a check to another tier (Decisions 208, 235).
+  - Tests count work done and never assert a duration; runner speed varies about 2.5 times.
+  - No existing test or manifest entry is edited; the one config edit removes the baseline line named in scope.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why: 3 of 10 broad PRs on 2026-12-24 passed 270 s with every test green (runs 51617913409 at 285 s, 51649759329 at 273 s, 51651311520 at 335 s then 293 s), and 4 more runs were at 240 to 270 s. Across about 990 runs since 12-10, cost per unit of runner speed is flat since 12-16: slow runners tip a total that is already close."
+  - "Cost on slow CI runners (budget.phase_times in each run's selection-manifest artifact): count coupling 12 to 14 s, raises discrimination 11 to 14 s, patch targets 8 to 10 s."
+  - "Locally on 33633721: 7.1 to 3.0 s, 6.6 to 3.0 s, 4.6 to 0.2 s; 18.3 to 6.2 s together. Expected on a slow runner: about 20 to 25 s off. That clears the 273, 285 and 293 s runs, not the 335 s one, which also needs rec-6962 (the plan-reader re-run, awaiting an operator choice)."
+  - "Profile: parsing all of tests/ takes 1.9 s; the rest is repeated ast.walk. That is why the plan shares a walk and not a parse cache."
+  - "Prototype of all seven files, 7 new tests passing, the three cost tests red on main's checks: /mnt/project-files/fast-tier-non-test-cost/PROTOTYPE.diff (outside the repo; steps 1 to 4 prove its claims). The walk also matched ast.walk on all 2,854 Python files in the repository."
+  - "Left out: validate_no_cross_test_imports (open PR 3494 edits it; about 1 s to gain); validate_cc_limits and validate_recs_read_topology (rec-6138, ws-ci-reform; about 2 s each); validate_root_scoped_diff_base's own _iter_scope_nodes, which looks for calls and needs expressions."
+  - "Open recs on these files (rec-3643, 3644, 3645, 3648, 3650, 4181, 5326) change what the checks find. None is bundled: this plan changes no finding."
+  - "New first-party imports: the two hygiene checks import the walker, inside their own manifest glob scripts/checks/hygiene/**, so no manifest row changes. The walker ships by directory default; the count-coupling check is repository_only and may import shipped code."
+  - "Selection budget: breadth_waived; editing any check module selects 226 of 1,623 test modules (predicted 185 to 700 s). Inherent to the change, not a reason to split."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Existing tests reach every changed line of the other two checks: tests/checks/hygiene/test_validate_raises_discrimination.py kept, tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py kept."
+  - "Graduated shard kept, its test and command unchanged: test-count-coupling-wrapper-appends."
+  - "Overlaps 2026-12-24: of the open PRs only PR 3153 (PLAN-ratchet-rule-once) edits a file here, config/check_accounting_baseline.yaml; this change removes one line, so whichever merges second rebases. red_overlap: verdict clear, no reds."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/checks/hygiene/test__statement_walk.py and _statement_walk.py first; see the three cost tests fail on the unchanged checks.
+  - validate_test_count_coupling.py, with its declaration, test and baseline line; then validate_raises_discrimination.py, then validate_ops_portal_patch_targets.py.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with "Resolves rec-6960" in the form its trailer rule gives; read the rec back as closed.
+  - 'Report: what was implemented, verification results, and the three checks'' phase times from the pr-validate selection-manifest artifact when they are among the ten it lists'
+rollback: Revert the build commit. No stored data changes.
