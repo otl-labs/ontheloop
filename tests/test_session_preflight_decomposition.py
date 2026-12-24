@@ -29,6 +29,7 @@ import contextlib
 import importlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,6 +38,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.paths import use_project
 from scripts.preflight import (
     _common,
     alerts,
@@ -57,6 +59,7 @@ from scripts.preflight import (
 from scripts.preflight.recs_signals_source import RecsSignalInputs
 from scripts.roadmap import platform_roadmap
 from tests.fixtures.platform_roadmap_state import live_state_dict
+from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.retired_session_cli import RETIRED_PREFLIGHT_FLAGS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -154,13 +157,7 @@ assert len(FROZEN_REPORT_KEYS) == 57, "frozen report key list itself drifted -- 
 FROZEN_EXPORTS = frozenset(
     {
         # _common
-        "ROOT",
-        "TERRAFORM_DIR",
-        "ROADMAP_FILE",
-        "ROADMAP_PLATFORM_PATH",
-        "DECISIONS_FILE",
         "STRATEGIC_REVIEW_LOOKBACK_DAYS",
-        "PRIORITY_QUEUE_FILE",
         "_NON_AUTOMATABLE_SOFTCAP",
         "_READER_SENTINEL",
         "_make_reader",
@@ -242,7 +239,7 @@ FROZEN_EXPORTS = frozenset(
         "main",
         "_slim_roadmap_state",
         "_format_preflight_summary",
-        "PREFLIGHT_REPORT",
+        "report_path",
         # back-compat dead re-import (rec-2210) -- must keep resolving even though nothing calls it
         "_sync_ops_pull",
     }
@@ -253,7 +250,7 @@ FROZEN_EXPORTS = frozenset(
 _MOVED_SYMBOLS = FROZEN_EXPORTS - {
     "main",
     "_slim_roadmap_state",
-    "PREFLIGHT_REPORT",
+    "report_path",
     "_sync_ops_pull",
 }
 
@@ -274,7 +271,7 @@ def _warm_sync_stub() -> dict:
     }
 
 
-def _base_stub_specs(report_path: Path) -> list[tuple[object, str, object]]:
+def _base_stub_specs() -> list[tuple[object, str, object]]:
     """Return (target, attr, return_value) triples covering every external dependency main() touches.
 
     creds_status defaults to "unavailable" so the ci_rca_probe_health escalation early-return path
@@ -335,18 +332,17 @@ def _base_stub_specs(report_path: Path) -> list[tuple[object, str, object]]:
         ),
         (context_docs, "_scan_provisional_contracts", []),
         (platform_roadmap, "compute_state_dict", live_state_dict),
-        (_preflight, "PREFLIGHT_REPORT", report_path),
     ]
 
 
 # Attributes that main()/its callees read as plain VALUES rather than call as functions --
 # these are patched via direct replacement (new=value); everything else in _base_stub_specs is a
 # function attribute and is patched via return_value=value so calling it yields that value.
-_DIRECT_VALUE_ATTRS = {(_preflight, "PREFLIGHT_REPORT"), (platform_roadmap, "compute_state_dict")}
+_DIRECT_VALUE_ATTRS = {(platform_roadmap, "compute_state_dict")}
 
 
 @contextlib.contextmanager
-def _stubbed_main_env(report_path: Path, overrides: dict[tuple[object, str], object] | None = None):
+def _stubbed_main_env(overrides: dict[tuple[object, str], object] | None = None):
     """Patch every external dependency main() touches; `overrides` swaps in distinctive values.
 
     overrides keys are (module_object, attr_name) pairs matching a row in _base_stub_specs; any
@@ -354,7 +350,7 @@ def _stubbed_main_env(report_path: Path, overrides: dict[tuple[object, str], obj
     scripts.sync.ops.warm_sync, which is not a moved symbol and is patched by string target).
     """
     overrides = overrides or {}
-    specs = list(_base_stub_specs(report_path))
+    specs = list(_base_stub_specs())
     consumed = set()
     for i, (target, attr, _default) in enumerate(specs):
         key = (target, attr)
@@ -379,11 +375,13 @@ def _run_stubbed_main(
     tmp_path: Path, capsys: pytest.CaptureFixture, overrides: dict[tuple[object, str], object] | None = None
 ) -> tuple[int, dict, str]:
     """Run main() with every external dependency stubbed; return (exit_code, report_dict, stdout)."""
-    report_path = tmp_path / ".preflight-report.json"
-    with _stubbed_main_env(report_path, overrides):
-        exit_code = _preflight.main()
+    root = make_fixture_project(tmp_path)
+    # main()'s Phase A/B workers do not see the use_project ContextVar, so set the environment variable too.
+    with use_project(root), patch.dict(os.environ, {"OTL_PROJECT_ROOT": str(root)}):
+        with _stubbed_main_env(overrides):
+            exit_code = _preflight.main()
+        report = json.loads(_preflight.report_path().read_text(encoding="utf-8"))
     stdout = capsys.readouterr().out
-    report = json.loads(report_path.read_text(encoding="utf-8"))
     return exit_code, report, stdout
 
 

@@ -15,8 +15,8 @@ from unittest.mock import patch
 import pytest
 
 import scripts.platform_roadmap_state
-import scripts.preflight._common as _common
 import tests.fixtures.platform_roadmap_state as fixtures
+from scripts.paths import role
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ class TestLiveStateMemo:
         calls, mock = _spy
         fixtures.live_state_dict()
         fixtures.live_state_dict(str(fixtures._LIVE_ROADMAP))
-        fixtures.live_state_dict(_common.ROADMAP_PLATFORM_PATH)
+        fixtures.live_state_dict(role("roadmap"))
         assert mock.call_count == 1
         assert calls == [None]
 

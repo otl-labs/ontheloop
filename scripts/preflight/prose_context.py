@@ -28,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from scripts.preflight import _common
+from scripts import paths
 
 BYTES_PER_TOKEN = 4
 _CHURN_LOOKBACK_DAYS = 90
@@ -45,7 +45,7 @@ def _read_bytes(path: Path) -> int:
 
 def _relpath(path: Path) -> str:
     try:
-        return path.resolve().relative_to(_common.ROOT).as_posix()
+        return path.resolve().relative_to(paths.current().project_root).as_posix()
     except (OSError, ValueError):
         return path.as_posix()
 
@@ -58,7 +58,7 @@ def _resolve_s1_root_load_set(root: Path | None = None) -> list[Path]:
     """
     resolved: list[Path] = []
     seen: set[Path] = set()
-    queue: list[Path] = [(root or _common.ROOT) / "CLAUDE.md"]
+    queue: list[Path] = [(root or paths.current().project_root) / "CLAUDE.md"]
     while queue:
         current = queue.pop(0)
         if not current.exists():
@@ -92,7 +92,7 @@ def _git_tracked_files() -> list[str]:
             encoding="utf-8",
             errors="replace",
             timeout=15,
-            cwd=_common.ROOT,
+            cwd=paths.current().project_root,
         )
     except (OSError, subprocess.SubprocessError):
         return []
@@ -104,21 +104,21 @@ def _git_tracked_files() -> list[str]:
 def _resolve_s2_directory_claude_files() -> list[Path]:
     """Non-root **/CLAUDE.md, git-tracked only (excludes .venv/untracked)."""
     tracked = _git_tracked_files()
-    return sorted(_common.ROOT / p for p in tracked if _NON_ROOT_CLAUDE_MD_RE.match(p))
+    return sorted(paths.current().project_root / p for p in tracked if _NON_ROOT_CLAUDE_MD_RE.match(p))
 
 
 def _resolve_s3_commands() -> list[Path]:
-    d = _common.ROOT / ".claude" / "commands"
+    d = paths.current().project_root / ".claude" / "commands"
     return sorted(d.glob("*.md")) if d.is_dir() else []
 
 
 def _resolve_s4_skill_entries() -> list[Path]:
-    d = _common.ROOT / ".claude" / "skills"
+    d = paths.current().project_root / ".claude" / "skills"
     return sorted(d.glob("*/SKILL.md")) if d.is_dir() else []
 
 
 def _resolve_s8_project_context() -> list[Path]:
-    p = _common.ROOT / "docs" / "PROJECT_CONTEXT.md"
+    p = paths.role("project_context")
     return [p] if p.exists() else []
 
 
@@ -152,7 +152,7 @@ def _churned_relpaths(lookback_days: int = _CHURN_LOOKBACK_DAYS) -> set[str] | N
             encoding="utf-8",
             errors="replace",
             timeout=20,
-            cwd=_common.ROOT,
+            cwd=paths.current().project_root,
         )
     except (OSError, subprocess.SubprocessError):
         return None
