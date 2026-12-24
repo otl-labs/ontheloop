@@ -29,12 +29,14 @@ from scripts.checks.ci_guards._persona_verdict_keyed import (
     PERSONA,
     PROBE,
     REGION_ENV,
+    RESULTS,
+    RESULTS_FALLBACK,
     RUN_JOBS,
     SELF_CHECK,
     WHEELS,
     keyed_problems,
 )
-from scripts.checks.ci_guards._persona_verdict_post import post_problems
+from scripts.checks.ci_guards._persona_verdict_post import FALLBACK_RESULTS, RUN_RESULTS, post_problems
 from scripts.checks.ci_guards._shared import is_sha_pinned
 
 TRIGGER = ".github/workflows/persona-verdict-trigger.yml"
@@ -71,11 +73,12 @@ WAKE_ENV = {
 WAKE_NEEDS = ["prepare", "post"]
 ARTIFACT_DIRS = {
     "persona-verdict-prepared": "prepared",
-    "persona-verdict-results": "results",
-    "persona-verdict-results-fallback": "results-fallback",
+    RESULTS: "results",
+    RESULTS_FALLBACK: "results",
+    RUN_RESULTS: "results",
+    FALLBACK_RESULTS: "results-fallback",
     "persona-verdict-wheels": "wheels",
 }
-UPLOAD_DIRS = {"persona-verdict-results-fallback": "results"}
 RUN_CONDITION = CONDITIONS["run"]
 UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI"]
 VERDICT_RUN_NAME = "persona-verdict ${{ github.event.workflow_run.event }} ${{ github.event.workflow_run.head_sha }}"
@@ -302,7 +305,7 @@ def _artifact_problems(jobs: dict[str, Any], evidence: dict[str, Any] | None) ->
                 seen.add((name, str(step.get("name", "")), artifact))
                 if with_.get("retention-days") != 1 or isinstance(with_.get("retention-days"), bool):
                     out.append(f"{VERDICT}: upload {artifact} retention-days is not exactly 1")
-                if with_.get("path") != f"{WORKDIR}/{UPLOAD_DIRS.get(artifact, ARTIFACT_DIRS.get(artifact, '?'))}":
+                if with_.get("path") != f"{WORKDIR}/{ARTIFACT_DIRS.get(artifact, '?')}":
                     out.append(f"{VERDICT}: upload {artifact} path is not its work directory")
             if action == "actions/download-artifact":
                 if with_.get("path") != f"{WORKDIR}/{ARTIFACT_DIRS.get(artifact, '?')}":

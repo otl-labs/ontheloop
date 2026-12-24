@@ -102,26 +102,33 @@ def _assert_no_current_version_expiration_rule(block: str) -> None:
 
 
 _STAGING_LOCAL = "local.transcript_staging_data_prefix"
+# Every exempt hand-off rule: its prefix local, its id and its days (Decision 303 cl.4; Decision 277 for the plan file).
+_HANDOFF_RULES = {
+    _STAGING_LOCAL: ("transcript-staging-expiry", 7),
+    "local.dispatch_plan_data_prefix": ("dispatch-plan-expiry", 2),
+}
 
 
-def _split_staging_rule(block: str) -> tuple[list[str], list[str]]:
-    """(governed rules, staging rules): Decision 303 cl.4 exempts only the rule naming the staging prefix local."""
+def _split_handoff_rules(block: str) -> tuple[list[str], list[str]]:
+    """(governed rules, hand-off rules): only a rule naming a hand-off prefix local is exempt."""
     rules = split_rule_blocks(block)
-    return [r for r in rules if _STAGING_LOCAL not in r], [r for r in rules if _STAGING_LOCAL in r]
+    handoff = [r for r in rules if any(local in r for local in _HANDOFF_RULES)]
+    return [r for r in rules if r not in handoff], handoff
 
 
-def _assert_staging_rule_exact(block: str) -> None:
-    """The one exempt rule is pinned exactly: any other shape, a second staging rule or a literal prefix fails."""
-    _, staging = _split_staging_rule(block)
-    assert len(staging) == 1, f"expected exactly one rule naming {_STAGING_LOCAL}, found {len(staging)}"
-    rule = staging[0]
-    assert re.search(r'\bid\s*=\s*"transcript-staging-expiry"', rule), "staging rule id changed"
-    assert re.search(r'\bstatus\s*=\s*"Enabled"', rule), "staging rule is not Enabled"
-    assert re.search(r'\bprefix\s*=\s*"\$\{local\.transcript_staging_data_prefix\}/"', rule), (
-        "staging prefix is not the local with a slash"
+def _assert_handoff_rule_exact(block: str, local: str = _STAGING_LOCAL) -> None:
+    """An exempt rule is pinned exactly: any other shape, a second rule on its prefix or a literal prefix fails."""
+    rule_id, days = _HANDOFF_RULES[local]
+    named = [r for r in split_rule_blocks(block) if local in r]
+    assert len(named) == 1, f"expected exactly one rule naming {local}, found {len(named)}"
+    rule = named[0]
+    assert re.search(rf'\bid\s*=\s*"{rule_id}"', rule), f"{rule_id}: id changed"
+    assert re.search(r'\bstatus\s*=\s*"Enabled"', rule), f"{rule_id} is not Enabled"
+    assert re.search(rf'\bprefix\s*=\s*"\$\{{{re.escape(local)}\}}/"', rule), (
+        f"{rule_id}: prefix is not the local with a slash"
     )
-    assert re.search(r"(?<!noncurrent_version_)\bexpiration\s*\{\s*days\s*=\s*7\s*\}", rule), (
-        "staging expiration is not days = 7"
+    assert re.search(rf"(?<!noncurrent_version_)\bexpiration\s*\{{\s*days\s*=\s*{days}\s*\}}", rule), (
+        f"{rule_id}: expiration is not days = {days}"
     )
     assert re.search(r"noncurrent_version_expiration\s*\{\s*noncurrent_days\s*=\s*1\s*\}", rule), "noncurrent_days is not 1"
     assert re.search(r"abort_incomplete_multipart_upload\s*\{\s*days_after_initiation\s*=\s*1\s*\}", rule), "abort is not 1"
@@ -220,14 +227,15 @@ class TestDataLakeLifecycleGoverned:
 
     def test_no_current_version_expiration_rule(self) -> None:
         block = _single_data_lake_lifecycle_block(tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR))
-        governed, _ = _split_staging_rule(block)
+        governed, _ = _split_handoff_rules(block)
         _assert_no_current_version_expiration_rule("\n".join(governed))
-        _assert_staging_rule_exact(block)
+        for local in _HANDOFF_RULES:
+            _assert_handoff_rule_exact(block, local)
 
     def test_expired_object_delete_marker_is_present(self) -> None:
         """PER-RULE: rec-3907's acceptance criterion 1 second half, now asserted on every rule."""
         block = _single_data_lake_lifecycle_block(tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR))
-        assert_every_rule_has_expired_object_delete_marker(_split_staging_rule(block)[0])
+        assert_every_rule_has_expired_object_delete_marker(_split_handoff_rules(block)[0])
 
     def test_noncurrent_days_bound_to_snapshot_retain_days(self) -> None:
         """PER-RULE (the load-bearing reshape): the predecessor guard re.searched only the FIRST
@@ -238,7 +246,7 @@ class TestDataLakeLifecycleGoverned:
         from src.common.ducklake_maintenance import SNAPSHOT_RETAIN_DAYS
 
         block = _single_data_lake_lifecycle_block(tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR))
-        assert_every_rule_noncurrent_days(_split_staging_rule(block)[0], SNAPSHOT_RETAIN_DAYS)
+        assert_every_rule_noncurrent_days(_split_handoff_rules(block)[0], SNAPSHOT_RETAIN_DAYS)
 
     def test_every_declared_data_prefix_local_is_covered_or_declared_excluded(self) -> None:
         file_texts = tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR)
@@ -486,6 +494,14 @@ _STAGING_RULE_TF = """
 """
 
 
+_DISPATCH_PLAN_RULE_TF = (
+    _STAGING_RULE_TF.replace("transcript-staging-expiry", "dispatch-plan-expiry")
+    .replace("transcript_staging_data_prefix", "dispatch_plan_data_prefix")
+    .replace("days = 7", "days = 2")
+)
+_HANDOFF_RULE_TF = {_STAGING_LOCAL: _STAGING_RULE_TF, "local.dispatch_plan_data_prefix": _DISPATCH_PLAN_RULE_TF}
+
+
 def _with_staging(staging_rule: str = _STAGING_RULE_TF, prod_rule: str = _PROD_RULE_TF) -> str:
     return (
         'resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {\n'
@@ -496,54 +512,69 @@ def _with_staging(staging_rule: str = _STAGING_RULE_TF, prod_rule: str = _PROD_R
 
 
 class TestStagingRuleExemption:
-    """Decision 303 cl.4 / Decision 235 cl.1 (operator-approved): one exempt rule, pinned exactly."""
+    """Decision 303 cl.4 / Decision 235 cl.1 (operator-approved): each exempt rule is pinned exactly."""
 
-    def test_good_configuration_passes_every_split_guard(self) -> None:
-        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging()})
-        governed, staging = _split_staging_rule(block)
-        assert len(governed) == 1 and len(staging) == 1, "fixture does not split into one governed and one staging rule"
+    @pytest.mark.parametrize("local", sorted(_HANDOFF_RULES))
+    def test_good_configuration_passes_every_split_guard(self, local: str) -> None:
+        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(_HANDOFF_RULE_TF[local])})
+        governed, handoff = _split_handoff_rules(block)
+        assert len(governed) == 1 and len(handoff) == 1, "fixture does not split into one governed and one hand-off rule"
         _assert_no_current_version_expiration_rule("\n".join(governed))
         assert_every_rule_has_expired_object_delete_marker(governed)
         assert_every_rule_noncurrent_days(governed, 30)
         assert_every_rule_enabled(split_rule_blocks(block))
         assert_every_rule_prefix_derived_with_trailing_slash(split_rule_blocks(block))
-        _assert_staging_rule_exact(block)
+        _assert_handoff_rule_exact(block, local)
 
     def test_current_version_expiration_on_another_rule_still_trips(self) -> None:
         prod = _PROD_RULE_TF.replace(
             "expired_object_delete_marker = true", "expired_object_delete_marker = true\n      days = 45"
         )
         block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(prod_rule=prod)})
-        governed, _ = _split_staging_rule(block)
+        governed, _ = _split_handoff_rules(block)
         with pytest.raises(AssertionError):
             _assert_no_current_version_expiration_rule("\n".join(governed))
 
-    def test_staging_rule_shape_drift_trips(self) -> None:
-        drifted = {
-            "days other than 7": _STAGING_RULE_TF.replace("days = 7", "days = 30"),
-            "noncurrent days other than 1": _STAGING_RULE_TF.replace("noncurrent_days = 1", "noncurrent_days = 30"),
-            "literal prefix": _STAGING_RULE_TF.replace('"${local.transcript_staging_data_prefix}/"', '"transcript-staging/"'),
-            "disabled": _STAGING_RULE_TF.replace('"Enabled"', '"Disabled"'),
-            "delete marker added": _STAGING_RULE_TF.replace("days = 7", "days = 7\n      expired_object_delete_marker = true"),
-            "second staging rule": _STAGING_RULE_TF + _STAGING_RULE_TF.replace("transcript-staging-expiry", "extra"),
-        }
-        for label, rule in drifted.items():
-            block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(rule)})
-            with pytest.raises(AssertionError):
-                _assert_staging_rule_exact(block)
-            assert label
+    @pytest.mark.parametrize("local", sorted(_HANDOFF_RULES))
+    @pytest.mark.parametrize(
+        ("change", "to"),
+        [
+            pytest.param("days = {days}\n", "days = 30\n", id="other days"),
+            pytest.param("noncurrent_days = 1", "noncurrent_days = 30", id="other noncurrent days"),
+            pytest.param('"${{{local}}}/"', '"a-literal-prefix/"', id="literal prefix"),
+            pytest.param('"Enabled"', '"Disabled"', id="disabled"),
+            pytest.param(
+                "days = {days}\n", "days = {days}\n      expired_object_delete_marker = true\n", id="delete marker added"
+            ),
+        ],
+    )
+    def test_handoff_rule_shape_drift_trips(self, local: str, change: str, to: str) -> None:
+        rule, days = _HANDOFF_RULE_TF[local], _HANDOFF_RULES[local][1]
+        change, to = change.format(days=days, local=local), to.format(days=days, local=local)
+        assert rule.count(change) == 1, "the drift does not change the rule"
+        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(rule.replace(change, to))})
+        with pytest.raises(AssertionError):
+            _assert_handoff_rule_exact(block, local)
+
+    @pytest.mark.parametrize("local", sorted(_HANDOFF_RULES))
+    def test_a_second_rule_on_a_handoff_prefix_trips(self, local: str) -> None:
+        rule = _HANDOFF_RULE_TF[local]
+        extra = rule.replace(_HANDOFF_RULES[local][0], "extra")
+        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(rule + extra)})
+        with pytest.raises(AssertionError, match="exactly one rule"):
+            _assert_handoff_rule_exact(block, local)
 
     def test_exemption_does_not_reach_a_rule_without_the_staging_local(self) -> None:
         rule = _STAGING_RULE_TF.replace("transcript-staging-expiry", "other-expiry").replace(
             "transcript_staging_data_prefix", "ducklake_smoke_data_prefix"
         )
         block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(rule)})
-        governed, staging = _split_staging_rule(block)
+        governed, staging = _split_handoff_rules(block)
         assert len(governed) == 2 and staging == []
         with pytest.raises(AssertionError):
             _assert_no_current_version_expiration_rule("\n".join(governed))
         with pytest.raises(AssertionError):
-            _assert_staging_rule_exact(block)
+            _assert_handoff_rule_exact(block)
 
 
 class TestMergeOpsPassFailedAlarm:

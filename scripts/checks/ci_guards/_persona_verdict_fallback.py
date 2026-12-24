@@ -16,7 +16,9 @@ ROLES = {"run": "primary", FALLBACK_JOB: "warm_fetched_escape_hatch"}
 OUTAGE_DISJUNCT = "(needs.run.outputs.primary_outage == 'true' || needs.prepare.outputs.fallback_drill == 'true')"
 OUTAGE_ENV = "${{ needs.run.outputs.outage_routes }}"
 PERMISSIONS = {"contents": "read", "id-token": "write"}
-JOB_KEYS = {"needs", "if", "environment", "runs-on", "timeout-minutes", "permissions", "steps"}
+JOB_KEYS = {"needs", "if", "environment", "runs-on", "timeout-minutes", "outputs", "permissions", "steps"}
+ATTEMPT = "${{ github.run_attempt }}"
+FALLBACK_OUTPUTS = {"results_attempt": ATTEMPT}
 PREPARE_OUTPUTS = {
     "allowlisted": "${{ steps.resolve.outputs.allowlisted }}",
     "fixture": "${{ steps.route.outputs.fixture }}",
@@ -48,6 +50,7 @@ def fallback_problems(jobs: dict[str, Any]) -> list[str]:
     want_outputs = {
         "primary_outage": f"${{{{ steps.{persona}.outputs.primary_outage }}}}",
         "outage_routes": f"${{{{ steps.{persona}.outputs.outage_routes }}}}",
+        "results_attempt": ATTEMPT,
     }
     if run.get("outputs") != want_outputs:
         out.append(f"{w}: the run job's outputs are not exactly {want_outputs}")
@@ -70,5 +73,7 @@ def fallback_problems(jobs: dict[str, Any]) -> list[str]:
         out.append(f"{w}: the Environment is not exactly persona-verdict, run's")
     extra = sorted(set(fallback) - JOB_KEYS)
     if extra:
-        out.append(f"{w}: job-level keys {extra} are outside the closed set (no strategy, matrix, outputs or env)")
+        out.append(f"{w}: job-level keys {extra} are outside the closed set (no strategy, matrix or env)")
+    if fallback.get("outputs") != FALLBACK_OUTPUTS:
+        out.append(f"{w}: outputs are not exactly the closed set {FALLBACK_OUTPUTS}")
     return out

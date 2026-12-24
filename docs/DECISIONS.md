@@ -2,6 +2,101 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 316: update_rec's close gate accepts two more recomputed bases and an attested operator approval, and refuses a close with no record once every closer carries one (amends Decision 201 clauses 2 and 3 and Decision 308 clauses 1, 3 and 4) (Decided)
+
+```yaml
+number: 316
+status: Decided
+decided_date: "2026-12-24"
+kind:
+  value: direction
+  justification: >-
+    Clause 3 adds a gate: a hand close through update_rec needs a citation of the operator's approval unless a machine
+    record grounds it; undone, any caller closes a rec again with nothing to show for it.
+amends: [201, 308]
+plan: closure-record-kinds
+significance:
+  value: numbered_decision
+  justification: >-
+    It reverses Decision 201 cl.2 (an absent verdict is not refused) and widens Decision 308 cl.1 (the one basis),
+    ratified clauses that change only by an entry; git-ops.yaml trailer_acceptance_gate (considered) carries the field
+    semantics, never the rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-24
+**Warehouse ID:** dec-316 (per Decision 84 backfill)
+
+**Problem:** update_rec checks a closing record only when one is supplied, and only on a rec's first close. Of the
+fourteen closers Decision 308 cl.3 pinned as residual, only the CLI's --verdict-run route supplies one. So a rec can be
+closed with nothing on record to say why, and a later move (closed to superseded) is never checked. No record kind
+exists for the closers' real grounds: a monitor whose signal cleared, a probe closing its own test rec, or an operator
+who said yes.
+
+**Intent:** no rec is closed through update_rec without a record that says on what ground, and the record never claims
+more than the gate checked.
+
+**Decision:**
+1. **Three bases (amends Decision 308 cl.1).** Each is recomputed from the stored row and the source registry, never
+   from the write, and is refused beside a closing sha. stale_no_recurrence is unchanged. synthetic_probe: a
+   source=ci_rca row whose stored fingerprint is the dedup probe's fixed one. monitor_cleared, accepted from
+   rec-6403's build on, which also makes the monitors supply it: the stored acceptance starts with a probe registered
+   for the stored source, and a source=ci_rca row also names scripts/ci_rca/dedup.py as its file, because that monitor
+   shares its source with real CI failures. A basis shows that a closer is acting
+   on its own kind of rec. It does not show that the monitor's reading was right, and never that an acceptance holds
+   (Decision 189).
+2. **An attested approval is named for what it is.** {rec_id, attested: operator_approval, approval_ref,
+   closure_verdict} records the calling agent's claim that the operator approved. The gate checks the rec id and the
+   shape of the reference, nothing more, so this is not an approval the engine reads and Decision 310's
+   human_approval adapter is not involved. Only the CLI's --closure-approval-ref route builds one, and a test fails
+   on any other builder. Replacing the claim with an approval read through that adapter (Decision 310 cl.5) is
+   rec-6402's; recording who wrote a close is rec-6347's.
+3. **A close with no record is refused, from rec-6403's build on (amends Decision 201 cl.2 and cl.3, Decision 308
+   cl.3).** That build gives every remaining closer its record and turns the refusal on in the same change. From then,
+   update_rec refuses a write that moves a rec's status to closed, declined or superseded from any other status, one of
+   those three included, unless its acceptance_verdict argument carries a holds verdict (Decision 201), a basis (clause
+   1) or an attested approval (clause 2). A write that leaves the status as it was needs no record. A refused close
+   writes nothing and raises. Until that build, an absent record still passes and the census's residual list stands.
+4. **A supplied record is always checked (amends Decision 201 cl.2 and Decision 308 cl.1).** From this entry on, a
+   record, a basis included, is checked on every write whose resulting status is one of the three, not only on the
+   first close.
+5. **What is still open, and who owns it (amends Decision 308 cl.3 and cl.4).** The refusal, monitor_cleared and the
+   emptied census are rec-6403's. A close of a rec whose plan still awaits its post-merge proof is rec-6732's. The gate runs in the portal
+   client: moving it into the writer's own transaction (Decision 210 cl.2 and cl.5) is rec-6733's, and until then a
+   session writing around the portal stays Decision 186's declared gap.
+6. **Coverage (Decision 181 cl.2).** Clauses 1, 2 and 4: tests/ops_portal/test_closure_basis.py and
+   tests/ops_data_portal/test_closure_gate.py. Clause 3 and clause 1's monitor_cleared: not enforced until rec-6403's
+   build, whose acceptance is tests/test_machine_closer_census.py::test_every_closer_is_verdict_bound. Clause 5 names
+   its owners.
+
+**Options considered:** Re-run each monitor's probe inside the gate -- rejected: the gate runs in jobs that hold writer
+credentials (Decision 201 cl.4), and it could never move into the writer. Treat an operator approval as a basis --
+rejected: the gate cannot recompute it, so the name would claim a check that did not happen. Leave a move between two
+closed statuses unchecked, as Decision 186 does for its obligation -- rejected: relabelling a declined rec as superseded
+or closed is a new claim about why it ended. Refuse at once -- rejected: every closer that has no record yet would fail.
+
+```yaml reversal-conditions
+decision: 316
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: refusal-not-landed
+    kind: manual
+    description: "rec-6403's build has not merged by review_by: a close with no record still passes, so escalate, never re-defer (clause 3)."
+  - id: monitor-close-false-clear
+    kind: manual
+    description: "More than two recs closed on monitor_cleared in a quarter are filed again by the same monitor within 7 days: the monitor's reading needs a check of its own (clause 1)."
+  - id: refused-legitimate-close
+    kind: manual
+    description: "A close the operator wanted has no record kind that fits it: add a kind through a new entry, never widen an existing one (clause 3)."
+```
+
+**Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 308 (amended), 310; rec-6736,
+rec-6403, rec-6732, rec-6733, rec-6347, rec-6402.
+
+---
+
+
 ## Decision 315: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
 
 ```yaml
@@ -545,6 +640,8 @@ conditions:
 ```
 
 **Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 298; rec-3999, rec-6403, rec-3096.
+
+> **Amended by Decision 316 (2026-12-24):** Clause 1's one basis becomes three (synthetic_probe joins stale_no_recurrence, and monitor_cleared from rec-6403's build on), each checked on every write into closed, declined or superseded and not only on the first close; clause 3's residual is emptied by rec-6403's build, except the pre-proof close, now rec-6732's; clause 4's move into the writer is rec-6733's (Decision 316 cl.1 and cl.3-5).
 
 ---
 
@@ -8703,6 +8800,8 @@ rec-3867, rec-3999, rec-4000, rec-4001.
 
 > **Amended by Decision 308 (2026-12-20):** Clause 2's gate also accepts a closure-basis record (stale_no_recurrence), recomputed from the stored row and never an acceptance verdict; the inactivity sweep supplies it, and clause 3's remaining fail-open is pinned by tests/test_machine_closer_census.py and owned by rec-6403 (Decision 308 cl.1-3).
 
+> **Amended by Decision 316 (2026-12-24):** Clause 2's gate checks a supplied record on every write into closed, declined or superseded, and also accepts an attested operator approval; from rec-6403's build on, a move into one of those statuses with no record is refused, which ends clause 3's fail-open for non-trailer callers (Decision 316 cl.1-4).
+
 ---
 
 ## Decision 199: Telemetry event-journal model -- append-only lifecycle events, write-boundary-derived identity, derived-at-read state/friction/cost (amends Decisions 95, 96 clauses 1 and 3, 97 clauses 1-4) (Decided)
@@ -11647,6 +11746,12 @@ after 3 rounds with all blocking items applied. Roadmap/queue refs (not DECISION
 > moves no record to red or green, because no review or apply ran. The same gate stands before the
 > acknowledge-and-retry review, so Decision 183 point 1's guard-PASS cell also holds for admitted
 > dispatchers only.
+
+> **Update (2026-12-23, PLAN-dispatch-plan-private-handoff, rec-4230):** Point 2 route (ii)'s hand-off of the
+> fresh plan.bin is one object in the private bucket that holds the saved plans, not a run-scoped artifact. It
+> is written once, and a lifecycle rule on its own prefix expires it (Decision 192's rule covers lakehouse
+> prefixes, which this is not). No Actions artifact carries a plan file. The sha256 pair, the approval and
+> every route are unchanged. Read the reversal conditions' "upload-artifact step" as `store_fresh_plan`.
 
 ## Decision 159: push-context diff-base class fix restores the post-merge diff-aware validation layer; a bounded, tamper-guarded coverage baseline unblocks the 100%-coverage gate going live (Decided)
 

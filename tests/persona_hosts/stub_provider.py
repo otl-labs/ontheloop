@@ -8,6 +8,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 _HITS = 0
+_CUTS = 0
 _TOOL_ARGS = {"blob": "notes", "mode": "lines"}
 _NUMBERED = re.compile(r"^(\d+): (.*)$")
 _PREFIXES = (("BLOCKING:", "blocking"), ("NIT:", "nit"))
@@ -79,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        self.wfile.write(payload[:20] if _HITS <= _CUTS else payload)
 
     def log_message(self, *args: object) -> None:
         return
@@ -87,6 +88,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    _CUTS = int(sys.argv[2]) if len(sys.argv) > 2 else 0  # the first N answers stop after their headers and 20 bytes
     server = HTTPServer(("127.0.0.1" if port == 0 else "0.0.0.0", port), Handler)  # noqa: S104 -- in-network stub
     print(f"STUB_PORT {server.server_address[1]}", flush=True)
     server.serve_forever()
