@@ -140,6 +140,7 @@ def _classified_paths() -> set[str]:
 
 
 def test_every_spec_module_is_classified() -> None:
+    # Module-grained: a second RegistrySpec added to an already-classified module is not caught.
     classified = _classified_paths()
     unclassified = []
     for path in sorted((ROOT / "scripts").rglob("*.py")):
