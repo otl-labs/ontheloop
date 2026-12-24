@@ -32,6 +32,26 @@ _ALLOWED_SUB_RE = re.compile(
     r"(?:flatten\(\s*)?\[\s*for repo in local\.github_repos\s*:\s*\[?\s*"
     rf"{_ALLOWED_SUBJECT}(?:\s*,\s*{_ALLOWED_SUBJECT})*\s*,?\s*\]?\s*\]\s*\)?\s*[\n}}]"
 )
+_ASSUME_ROLE_ONLY_RE = re.compile(r'\bAction\s*=\s*"sts:AssumeRole"')
+
+
+def _is_literal_statement_list(trust: str) -> bool:
+    """True when the trust is jsonencode of an object whose Statement list holds object literals and nothing else."""
+    masked = _mask(trust)
+    opening = re.match(r"assume_role_policy\s*=\s*jsonencode\(\s*\{", masked.lstrip())
+    lists = list(re.finditer(r"\bStatement\s*=\s*\[", masked))
+    if opening is None or len(lists) != 1:
+        return False
+    depth, outside = 0, []
+    for index in range(lists[0].end(), len(masked)):
+        char = masked[index]
+        if char == "]" and depth == 0:
+            rest = masked[index + 1 :]
+            return not "".join(outside).strip(", \n\t") and re.match(r"\s*\}|[ \t]*\n\s*\w+\s*=", rest) is not None
+        if depth == 0 and char != "{":
+            outside.append(char)
+        depth += {"{": 1, "[": 1, "}": -1, "]": -1}.get(char, 0)
+    return False
 
 
 def trust_problems(text: str) -> list[str]:
@@ -79,11 +99,12 @@ def github_trust_problems(files: dict[str, str]) -> list[str]:
                 if _INDIRECT_RE.search(_strip_comments(documents.get(source.group(2), "Federated"))):
                     problems.append(f"{role.group(1)}: a GitHub trust is written inline, never in a policy document")
             else:
-                statements = _jsonencode_statement_blocks(body[source.start() :])
-                if not statements:
-                    problems.append(f"{role.group(1)}: no trust statement found")
-                for stmt in statements:
-                    if _WEB_IDENTITY_RE.search(stmt) and (stmt.count(":sub") != 1 or not _ALLOWED_SUB_RE.search(stmt)):
+                trust = body[source.start() :]
+                if not _is_literal_statement_list(trust):
+                    problems.append(f"{role.group(1)}: the trust is not a literal list of statements")
+                for stmt in _jsonencode_statement_blocks(trust):
+                    plain = _ASSUME_ROLE_ONLY_RE.search(stmt) and not _WEB_IDENTITY_RE.search(stmt)
+                    if not plain and (stmt.count(":sub") != 1 or not _ALLOWED_SUB_RE.search(stmt)):
                         problems.append(f"{role.group(1)}: the sub condition is not a list of allowed subjects")
     return problems
 
@@ -175,3 +196,20 @@ def test_a_wider_subject_on_any_role_is_reported(subject: str) -> None:
 )
 def test_an_unreadable_or_unconditioned_trust_is_reported(text: str) -> None:
     assert github_trust_problems({"x.tf": text})
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        '[{ Action = "sts:AssumeRole" }, local.wide]',
+        'concat([{ Action = "sts:AssumeRole" }], local.wide)',
+        '[{ Action = "sts:AssumeRole" }] == [] ? [] : local.wide',
+        "[for s in local.wide : s]",
+        '[{ Action = "sts:*", Principal = local.p }]',
+        '[{ NotAction = "sts:AssumeRole", Principal = local.p }]',
+    ],
+)
+def test_a_trust_statement_the_check_cannot_read_is_reported(statements: str) -> None:
+    role = 'resource "aws_iam_role" "r" {\n  assume_role_policy = jsonencode({\n    Statement = %s\n  })\n}\n'
+    assert github_trust_problems({"x.tf": role % '[{ Action = "sts:AssumeRole" }]'}) == []
+    assert github_trust_problems({"x.tf": role % statements})
