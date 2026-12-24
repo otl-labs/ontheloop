@@ -45,7 +45,7 @@ def _run_main_under_seams(preflight_report: Path) -> None:
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
         patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-        patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
+        patch("session_preflight.report_path", return_value=preflight_report),
         patch("builtins.print"),
     ):
         _preflight.main()
@@ -54,7 +54,7 @@ def _run_main_under_seams(preflight_report: Path) -> None:
 class TestYamlParseBudget:
     def test_one_main_call_keeps_pure_python_yaml_under_budget(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Measures the credentials-unavailable branch of main() over the REAL repo tree (never a
-        tmp fixture -- _common.ROOT is not patched here).
+        tmp fixture -- the resolver is not overridden here).
 
         compute_state_dict is stubbed to {} because the plan-corpus walkers are measured by
         TestPlanCorpusWalkerBudget below, not here. That stub also
