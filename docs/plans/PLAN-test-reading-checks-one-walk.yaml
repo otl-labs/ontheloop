@@ -19,9 +19,10 @@ scope:
   - file: scripts/checks/hygiene/_statement_walk.py
     action: Create
     purpose: >-
-      child_statements(node) yields the statements, except handlers and match cases directly under a node, in field order;
-      walk_statements(node) yields the node and everything of those kinds below it, in ast.walk's order. No expression holds a statement,
-      so skipping expression fields loses none. The one home for this walk.
+      child_statements(node) yields the statements directly under a node, plus its exception handlers and match cases, in field order;
+      walk_statements(node) yields the node, then everything of those kinds below it, in ast.walk's order, so statements inside handler and
+      case bodies are reached. No expression holds a statement, so skipping expression fields loses none. The one home for this walk,
+      for a check in any domain; its docstring says so.
   - file: scripts/checks/hygiene/validate_test_count_coupling.py
     action: Modify
     purpose: >-
@@ -63,7 +64,7 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - The three checks report exactly what main's code reports over the same tree, with their name lists widened so that each has findings to compare.
-  - None of the three opens an expression, or parses a file, that cannot hold one of its findings.
+  - None of the three opens an expression that cannot hold one of its findings, and patch-targets parses no file that cannot hold one. The raises check still parses every file, so that unparseable ones stay counted as skipped.
   - The three checks still read every Python file under tests/; no scope, name list, waiver rule or message changes.
   - The count-coupling check declares the number of test files it read and leaves the accounting baseline.
 verification_plan:
@@ -93,7 +94,7 @@ verification_plan:
       Main's three checks and this branch's read this branch's tests/, with the name lists widened and waivers ignored in memory so
       that each has findings; the findings must match exactly. About 20 s.
     command: |-
-      H=$PWD; B=$(mktemp -d)/base; git fetch -q origin main && git worktree add -q --detach "$B" origin/main
+      H=$(pwd -P); B=$(cd "$(mktemp -d)" && pwd -P)/base; git fetch -q origin main && git worktree add -q --detach "$B" origin/main
       scan() { (cd "$1" && OTL_PROJECT_ROOT="$H" "$H/bin/venv-python" -c '
       import os
       from scripts.checks import _common
@@ -118,10 +119,11 @@ verification_plan:
     graduation_waiver_reason: Compares this branch with origin/main in a temporary worktree, which means nothing once both hold the same code; steps 1 and 2 are the standing guards.
   - step: 4
     phase: pre-deploy
-    action: The three checks' suites pass, including the new declaration test, and no existing test line is removed.
+    action: The three checks' suites pass, including the new declaration test, the baseline lists no check that declares, and no existing test line is removed.
     command: >-
       bin/venv-python -m pytest tests/checks/hygiene/test_validate_test_count_coupling.py
-      tests/checks/hygiene/test_validate_raises_discrimination.py tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py -q
+      tests/checks/hygiene/test_validate_raises_discrimination.py tests/checks/ci_guards/test_validate_ops_portal_patch_targets.py
+      tests/checks/hygiene/test_validate_check_accounting.py::TestRosterCarriesNoFullyDeclaringModule -q
       && test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')"
     expected: exit 0
     fix_if: a test fails (the behaviour moved) or an existing test line was changed
@@ -144,10 +146,20 @@ test_obligations:
     test_selector: tests/checks/hygiene/test__statement_walk.py::TestWalkStatements
     red_green_expectation: red before (no such module), green after
   - source: scripts/checks/hygiene/validate_test_count_coupling.py
-    behavior: a file with no len(...) == N assert has no expression opened (its new declaration is proven by step 4)
+    behavior: a file with no len(...) == N assert has no expression opened
     verification_step: 1
     test_selector: tests/checks/hygiene/test__statement_walk.py::TestGateCost::test_count_coupling_opens_no_expression_without_a_candidate
     red_green_expectation: red before (every node is opened), green after
+  - source: scripts/checks/hygiene/validate_test_count_coupling.py
+    behavior: the check declares how many test files it read
+    verification_step: 4
+    test_selector: tests/checks/hygiene/test_validate_test_count_coupling.py::TestRegisteredWrapperEmission::test_declares_how_many_test_files_it_read
+    red_green_expectation: red before (nothing is declared), green after
+  - source: config/check_accounting_baseline.yaml
+    behavior: the baseline lists no check that already declares what it examined
+    verification_step: 4
+    test_selector: tests/checks/hygiene/test_validate_check_accounting.py::TestRosterCarriesNoFullyDeclaringModule
+    red_green_expectation: red once the check declares and its line is still listed, green when the line goes
   - source: scripts/checks/hygiene/validate_raises_discrimination.py
     behavior: a file that never says raises has no expression opened
     verification_step: 1
@@ -161,12 +173,12 @@ test_obligations:
 constraints:
   - Never raise the 270 s limit, narrow a check's file scope, drop a finding, or move a check to another tier (Decisions 208, 235).
   - Tests count work done and never assert a duration; runner speed varies about 2.5 times.
-  - No existing test or manifest entry is edited; the one config edit removes the baseline line named in scope.
+  - No existing test line or manifest entry is changed; the one test-file edit adds a test, and the one config edit removes the baseline line named in scope.
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Why: 3 of 10 broad PRs on 2026-12-24 passed 270 s with every test green (runs 51617913409 at 285 s, 51649759329 at 273 s, 51651311520 at 335 s then 293 s), and 4 more runs were at 240 to 270 s. Across about 990 runs since 12-10, cost per unit of runner speed is flat since 12-16: slow runners tip a total that is already close."
   - "Cost on slow CI runners (budget.phase_times in each run's selection-manifest artifact): count coupling 12 to 14 s, raises discrimination 11 to 14 s, patch targets 8 to 10 s."
-  - "Locally on 33633721: 7.1 to 3.0 s, 6.6 to 3.0 s, 4.6 to 0.2 s; 18.3 to 6.2 s together. Expected on a slow runner: about 20 to 25 s off. That clears the 273, 285 and 293 s runs, not the 335 s one, which also needs rec-6962 (the plan-reader re-run, awaiting an operator choice)."
+  - "Locally on 33633721: 7.1 to 3.0 s, 6.6 to 3.0 s, 4.6 to 0.2 s; 18.3 to 6.2 s together. Extrapolated, not measured: about 20 to 25 s off on a slow runner, which would clear the 273, 285 and 293 s runs. The build report's CI phase times are the receipt. The 335 s run also needs rec-6962 (the plan-reader re-run, awaiting an operator choice)."
   - "Profile: parsing all of tests/ takes 1.9 s; the rest is repeated ast.walk. That is why the plan shares a walk and not a parse cache."
   - "Prototype of all seven files, 7 new tests passing, the three cost tests red on main's checks: /mnt/project-files/fast-tier-non-test-cost/PROTOTYPE.diff (outside the repo; steps 1 to 4 prove its claims). The walk also matched ast.walk on all 2,854 Python files in the repository."
   - "Left out: validate_no_cross_test_imports (open PR 3494 edits it; about 1 s to gain); validate_cc_limits and validate_recs_read_topology (rec-6138, ws-ci-reform; about 2 s each); validate_root_scoped_diff_base's own _iter_scope_nodes, which looks for calls and needs expressions."
@@ -180,6 +192,7 @@ context:
   - "Overlaps 2026-12-24: of the open PRs only PR 3153 (PLAN-ratchet-rule-once) edits a file here, config/check_accounting_baseline.yaml; this change removes one line, so whichever merges second rebases. red_overlap: verdict clear, no reds."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7767179dd1c8eca607262e2f4b6269438654e3628db08fbe94a217350ab707af"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 7, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159723152446", findings: [{id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the criterion now says the raises check still parses every file", disposition: fixed}, {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "child_statements wording says handler and match-case bodies are walked", disposition: fixed}, {id: "5c:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "step 3 uses physical paths for both roots", disposition: fixed}, {id: "12c-1:config/check_accounting_baseline.yaml", severity: nit, origin: judgement, anchor: "scope[2].file", subject: "the baseline line and the declaration each have a linked obligation, run by step 4", disposition: fixed}, {id: "5d:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "the constraint names the one added test", disposition: fixed}, {id: "10:context", severity: nit, origin: judgement, anchor: "context[2]", subject: "the CI saving is marked as extrapolated, with the build report as its receipt", disposition: fixed}, {id: "8:scope[0]", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "the walker is stated as the one home for checks in any domain", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
