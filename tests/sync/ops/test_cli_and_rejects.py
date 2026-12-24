@@ -18,7 +18,7 @@ class TestWriteSyncReject:
         """_write_sync_reject() appends a JSONL entry with reason and row."""
         from scripts.sync.ops import _write_sync_reject
 
-        reject_log = tmp_path / "logs" / "debug" / "dq-sync-rejects.jsonl"
+        reject_log = tmp_path / "ontheloop" / ".local" / "logs" / "debug" / "dq-sync-rejects.jsonl"
         with use_project_at(tmp_path):
             _write_sync_reject({"id": "rec-bad"}, "invalid id prefix")
 
@@ -30,7 +30,8 @@ class TestWriteSyncReject:
         """_write_sync_reject() logs a warning and does not raise when the write fails."""
         from scripts.sync.ops import _write_sync_reject
 
-        blocking_file = tmp_path / "logs"
+        blocking_file = tmp_path / "ontheloop" / ".local" / "logs"
+        blocking_file.parent.mkdir(parents=True)
         blocking_file.write_text("not a directory", encoding="utf-8")
 
         with use_project_at(tmp_path):
@@ -42,7 +43,7 @@ class TestWriteDecisionsSyncReject:
         """_write_decisions_sync_reject() appends a JSONL entry with reason and row."""
         from scripts.sync.ops import _write_decisions_sync_reject
 
-        reject_log = tmp_path / "logs" / "debug" / "decisions-sync-rejects.jsonl"
+        reject_log = tmp_path / "ontheloop" / ".local" / "logs" / "debug" / "decisions-sync-rejects.jsonl"
         with use_project_at(tmp_path):
             _write_decisions_sync_reject({"id": "dec-010"}, "dual-write invariant violated")
 
@@ -54,7 +55,8 @@ class TestWriteDecisionsSyncReject:
         """_write_decisions_sync_reject() logs a warning and does not raise when the write fails."""
         from scripts.sync.ops import _write_decisions_sync_reject
 
-        blocking_file = tmp_path / "logs"
+        blocking_file = tmp_path / "ontheloop" / ".local" / "logs"
+        blocking_file.parent.mkdir(parents=True)
         blocking_file.write_text("not a directory", encoding="utf-8")
 
         with use_project_at(tmp_path):
