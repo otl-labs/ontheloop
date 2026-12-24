@@ -14,9 +14,9 @@ from scripts.checks.decisions import consolidation as c
 
 ROOT = Path(__file__).resolve().parents[3]
 DEC = "docs/DECISIONS.md"
-CT = "docs/contracts/c.yaml"
-DT = "docs/contracts/d.yaml"
-MREL = f"{c.MANIFEST_DIR}/m.yaml"
+CT, DT = "docs/contracts/c.yaml", "docs/contracts/d.yaml"
+MDIR = "docs/decision-migration/consolidations"
+MREL = f"{MDIR}/m.yaml"
 THING, SUB, OTHER, TB = f"{CT}#thing", f"{CT}#thing.sub", f"{CT}#thing.other", f"{CT}#text_bound"
 HELD = f"{DT}#held"
 CHECK = "tests/t.py::test_x"
@@ -356,10 +356,10 @@ def test_a_stub_pointing_at_277_or_a_missing_or_superseded_entry_needs_no_manife
 
 
 def test_load_manifests_reads_a_malformed_file_as_empty(tmp_path: Path) -> None:
-    (tmp_path / c.MANIFEST_DIR).mkdir(parents=True)
-    (tmp_path / c.MANIFEST_DIR / "x.yaml").write_text("- a\n- b\n", encoding="utf-8")
-    (tmp_path / c.MANIFEST_DIR / "y.yaml").write_text(": : :\n\t-", encoding="utf-8")
-    assert c.load_manifests(tmp_path) == [(f"{c.MANIFEST_DIR}/x.yaml", {}), (f"{c.MANIFEST_DIR}/y.yaml", {})]
+    (tmp_path / MDIR).mkdir(parents=True)
+    (tmp_path / MDIR / "x.yaml").write_text("- a\n- b\n", encoding="utf-8")
+    (tmp_path / MDIR / "y.yaml").write_text(": : :\n\t-", encoding="utf-8")
+    assert c.load_manifests(tmp_path) == [(f"{MDIR}/x.yaml", {}), (f"{MDIR}/y.yaml", {})]
     assert c.manifest_problems(tmp_path, lambda r, rel: None)[0].endswith("must be lists")
 
 

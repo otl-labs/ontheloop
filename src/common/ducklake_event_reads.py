@@ -395,7 +395,13 @@ def execute_entry(con: Any, entry: EventRead, params: Any, limit: Any = None) ->
 
 
 def _telemetry_opener(
-    meta_schema: str, data_path: str, extension_directory: str, dsn_parameter: str | None = None, read_only: bool = False
+    meta_schema: str,
+    data_path: str,
+    extension_directory: str,
+    dsn_parameter: str | None = None,
+    read_only: bool = False,
+    memory_limit: str = TELEMETRY_MEMORY_LIMIT,
+    settings: tuple[str, ...] = (),
 ) -> Callable[[], Any]:
     options: dict[str, Any] = {"read_only": True} if read_only else {}
 
@@ -408,15 +414,33 @@ def _telemetry_opener(
             alias=rt.TELEMETRY_CATALOG_ALIAS,
             **options,
         )
-        con.execute(f"SET memory_limit='{TELEMETRY_MEMORY_LIMIT}'")
+        con.execute(f"SET memory_limit='{memory_limit}'")
         con.execute(f"SET temp_directory='{TELEMETRY_TEMP_DIRECTORY}'")
         con.execute(f"SET max_temp_directory_size='{TELEMETRY_MAX_TEMP_SIZE}'")
+        for setting in settings:
+            con.execute(f"SET {setting}")
         return con
 
     return opener
 
 
 _INTERRUPTED_SLOTS: set[str] = set()
+DUCKDB_MODULES = frozenset({"_duckdb", "duckdb"})
+
+
+def is_out_of_memory(exc: BaseException) -> bool:
+    """Whether *exc* is DuckDB's own OutOfMemoryException, by name, so no handler imports duckdb for it."""
+    return any(c.__name__ == "OutOfMemoryException" and c.__module__ in DUCKDB_MODULES for c in type(exc).__mro__)
+
+
+def drop_connection_after_out_of_memory(exc: BaseException) -> None:
+    """Close the warm telemetry connection when *exc* is an out-of-memory error; any other error leaves it open.
+
+    DuckDB 1.5.4 can keep the failed query's memory for the life of the connection. The caller still answers the error and
+    never retries the read, so the cost is one ATTACH per out-of-memory read (Decision 88 cl.1(i)).
+    """
+    if is_out_of_memory(exc):
+        rt.reset_warm_connection(TELEMETRY_SLOT)
 
 
 def _catalog_probe_sql() -> str:
@@ -443,10 +467,17 @@ def deadline_guard(
 
 
 def telemetry_acquirer(
-    meta_schema: str, data_path: str, extension_directory: str, *, dsn_parameter: str | None = None, read_only: bool = False
+    meta_schema: str,
+    data_path: str,
+    extension_directory: str,
+    *,
+    dsn_parameter: str | None = None,
+    read_only: bool = False,
+    memory_limit: str = TELEMETRY_MEMORY_LIMIT,
+    settings: tuple[str, ...] = (),
 ) -> Callable[..., tuple[Any, dict[str, Any]]]:
     """The telemetry-slot acquire callable: opened lazily; the first acquire after a deadline interrupt probes the catalog."""
-    opener = _telemetry_opener(meta_schema, data_path, extension_directory, dsn_parameter, read_only)
+    opener = _telemetry_opener(meta_schema, data_path, extension_directory, dsn_parameter, read_only, memory_limit, settings)
 
     def acquire(force_reopen: bool = False) -> tuple[Any, dict[str, Any]]:
         probe = _catalog_probe_sql() if TELEMETRY_SLOT in _INTERRUPTED_SLOTS else "SELECT 1"
