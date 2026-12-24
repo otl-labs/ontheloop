@@ -339,9 +339,8 @@ class TestAgentIdReferences:
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content if isinstance(content, str) else yaml.safe_dump(content), encoding="utf-8")
-        with patch("scripts.checks._common.ROOT", root):
-            failed: list[str] = []
-            check_source_registry(failed)
+        failed: list[str] = []
+        check_source_registry(failed)
         out = capsys.readouterr().out
         assert bool(failed) == ("FAIL:" in out)
         return out
@@ -363,12 +362,12 @@ class TestAgentIdReferences:
             ({"canonical_id": 7}, "entries[3] has no non-empty string canonical_id"),
         ],
     )
-    def test_malformed_entry_fails(self, tmp_path: Path, capsys, extra: object, expected: str) -> None:
-        out = self._run(tmp_path, capsys, self._entries(extra))
+    def test_malformed_entry_fails(self, fixture_project: Path, capsys, extra: object, expected: str) -> None:
+        out = self._run(fixture_project, capsys, self._entries(extra))
         assert expected in out and "source_registry.yaml" in out
 
-    def test_entries_not_a_list_fails(self, tmp_path: Path, capsys) -> None:
-        assert "source_registry.yaml entries is not a list" in self._run(tmp_path, capsys, "nope")
+    def test_entries_not_a_list_fails(self, fixture_project: Path, capsys) -> None:
+        assert "source_registry.yaml entries is not a list" in self._run(fixture_project, capsys, "nope")
 
     @pytest.mark.parametrize(
         ("rel", "content", "expected"),
@@ -386,8 +385,8 @@ class TestAgentIdReferences:
             ),
         ],
     )
-    def test_bad_reference_fails(self, tmp_path: Path, capsys, rel: str, content: dict, expected: str) -> None:
-        out = self._run(tmp_path, capsys, self._entries(), {rel: content})
+    def test_bad_reference_fails(self, fixture_project: Path, capsys, rel: str, content: dict, expected: str) -> None:
+        out = self._run(fixture_project, capsys, self._entries(), {rel: content})
         assert f"{rel} {expected}" in out
 
     @pytest.mark.parametrize(
@@ -400,25 +399,25 @@ class TestAgentIdReferences:
             (contract_rel("ops_recommendations.yaml"), {"fields": {}}),
         ],
     )
-    def test_malformed_referenced_file_fails(self, tmp_path: Path, capsys, rel: str, content: object) -> None:
-        out = self._run(tmp_path, capsys, self._entries(), {rel: content})
+    def test_malformed_referenced_file_fails(self, fixture_project: Path, capsys, rel: str, content: object) -> None:
+        out = self._run(fixture_project, capsys, self._entries(), {rel: content})
         assert f"FAIL: {rel} could not be read" in out
 
-    def test_undecodable_referenced_file_fails(self, tmp_path: Path, capsys) -> None:
+    def test_undecodable_referenced_file_fails(self, fixture_project: Path, capsys) -> None:
         rel = contract_rel("executor-personas.yaml")
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_bytes(b"\xff\xfe")
-        out = self._run(tmp_path, capsys, self._entries())
+        (fixture_project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (fixture_project / rel).write_bytes(b"\xff\xfe")
+        out = self._run(fixture_project, capsys, self._entries())
         assert f"FAIL: {rel} could not be read" in out
 
-    def test_legacy_producer_literal_fails(self, tmp_path: Path, capsys) -> None:
+    def test_legacy_producer_literal_fails(self, fixture_project: Path, capsys) -> None:
         producer = 'ROW = {"source": "implement-session"}\n'
-        out = self._run(tmp_path, capsys, self._entries(), {"scripts/ops_data_portal.py": producer})
+        out = self._run(fixture_project, capsys, self._entries(), {"scripts/ops_data_portal.py": producer})
         assert "ops_data_portal.py hardcoded source 'implement-session' is a legacy id; use 'implement-agent'" in out
 
-    def test_well_formed_tree_passes_and_absent_files_add_nothing(self, tmp_path: Path, capsys) -> None:
+    def test_well_formed_tree_passes_and_absent_files_add_nothing(self, fixture_project: Path, capsys) -> None:
         stored = {"fields": {"priority": {"derivation": {"source_priority_map": {"Old Cron": 3}}}}}
-        out = self._run(tmp_path, capsys, self._entries(), {contract_rel("ops_recommendations.yaml"): stored})
+        out = self._run(fixture_project, capsys, self._entries(), {contract_rel("ops_recommendations.yaml"): stored})
         assert "PASS:" in out and "1 agent reference(s) read" in out
 
     def test_this_repository_passes_and_marks_its_legacy_rows(self, capsys) -> None:
