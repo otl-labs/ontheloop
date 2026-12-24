@@ -1,0 +1,265 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: pull-request-package-prefix
+intent: >-
+  Terraform creates and approved applies install Lambda packages that a main-branch job built (NS.9: what reaches production
+  is what was checked). A pull request's build uploads to a folder of its own, lambda-packages/pr/, which the merge-time job
+  compares its build with; only main's jobs write the keys an apply reads (rec-6662, last of rec-4254's three children).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+implementation_declared: true
+plan_path: docs/plans/PLAN-pull-request-package-prefix.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6662
+  (High, ws-agents-in-github), split of rec-4254. Closes no roadmap criterion.
+cites: [dec:77, dec:143, dec:154, dec:235, dec:238, dec:277, dec:283]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: scripts/ci/ducklake_artifacts.py
+    action: Modify
+    purpose: >-
+      One helper names the pull request keys, lambda-packages/pr/<sha>/<name>. upload_only builds with build_ducklake_only and
+      uploads every zip and inputs.json there and nowhere else, then prints DUCKLAKE_PR_UPLOAD_OK with the count and the
+      folder. The push comparison reads its reference zips and inputs.json from there. The push job writes the fixed and
+      per-commit keys from its own build as today, and in the identical case also its own inputs.json beside the per-commit
+      zips. DUCKLAKE_ARTIFACT_NAMES grows from seven to the build contract's ten, so main fills every key Terraform names.
+      fetch_reviewed and the superseded-by.json pointer keep their keys and behaviour.
+  - file: scripts/ci/ducklake_inputs.py
+    action: Modify
+    purpose: _FUNCTION_MANIFEST_SLUG gains the maintenance-smoke, telemetry writer and telemetry reader zips, so a moved input is attributed for them too.
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: github_ci_pr's DucklakeLambdaPackagesWrite narrows to lambda-packages/pr/*/ducklake-*.zip and lambda-packages/pr/*/inputs.json; two comments follow.
+  - file: terraform/personal/oidc_pipeline_roles.tf
+    action: Modify
+    purpose: >-
+      github_ci_planner loses DucklakeLambdaPackagesWrite, which no job uses since rec-6599, and its mention in the header
+      comment. Nothing else in the file changes (agreed with rec-6600's planner, whose plan owns the rest).
+  - file: .github/actions/build-ducklake-artifacts/action.yml
+    action: Modify
+    purpose: Input descriptions and the upload-only echo line name the pull request folder and the ten artifacts. No command changes.
+  - file: .github/workflows/terraform-apply-sandbox.yml
+    action: Modify
+    purpose: Comments only, naming where each job writes. NEAR_CAP relief - the edit adds no effective line.
+  - file: docs/contracts/terraform-personal-cd.yaml
+    action: Modify
+    purpose: capability_split names the pull request folder; convergence_write_mechanism.reviewed_bytes says main's jobs build and alone write what is fetched; one terse amendment_log row (correction).
+  - file: docs/contracts/environment-taxonomy.yaml
+    action: Modify
+    purpose: conformance.ducklake_detail's two sentences on the fetch route say the same; one terse amendment_log row (governance_note_add). axis_a and guard_classification are untouched.
+  - file: tests/checks/iam_tf/test_lambda_code_reference.py
+    action: Create
+    purpose: >-
+      Every s3_key in terraform/personal is a literal directly under lambda-packages/; the deploy role is the only role there
+      whose policy document can write a named or per-commit package key; the push job's list equals the build contract's.
+      Red cases for a misplaced key and for three wider grants.
+  - file: tests/checks/iam_tf/test_ci_pr_artifact_grants.py
+    action: Modify
+    purpose: The allowed write prefix is lambda-packages/pr/; the key list comes from upload_only; the refused keys gain the fixed key, the per-commit zip and inputs.json, and both pointer keys; a whole-folder grant is a red case.
+  - file: tests/test_ducklake_artifacts.py
+    action: Modify
+    purpose: Push tests seed the reference under pr/; the identical case uses real zips and reads back main's inputs.json; the literal roster count moves to the contract comparison above.
+  - file: tests/test_ducklake_attribution.py
+    action: Modify
+    purpose: Push tests seed the reference under pr/; the upload-only tests assert the full key set, the --skip-upload build and the printed line.
+  - file: tests/test_ducklake_inputs.py
+    action: Modify
+    purpose: The 2026-10-17 capture test iterates the seven names its fixture recorded, no longer the current list.
+bundled_recommendations: [rec-6662]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283). Expected trusted plan on the build PR: 0 to import, 0 to
+    add, 2 to change, 0 to destroy, the two inline role policies above, predicted guard verdict PASS (in-budget inline policy
+    updates, environment-taxonomy.yaml guard_classification). Both are narrower than today.
+  - No Lambda-packaged file is in scope and no function or layer resource changes, so nothing is redeployed.
+  - "Order inside the merge's push run: the build step compares with the pull request folder and fills main's keys, then the apply narrows the policies. The build PR's own upload already matches today's grant, because lambda-packages/*/ducklake-*.zip covers pr/<sha>/."
+acceptance_criteria:
+  - The deploy role is the only role in terraform/personal that writes a key Terraform names or fetch_reviewed copies from, beside the apply role (step 1; live in step 8).
+  - The merge-time job fills every DuckLake key Terraform names from its own build, all ten packages (steps 1 and 7).
+  - The build PR's own artifact run writes ten packages and inputs.json under lambda-packages/pr/<head sha>/ (step 5).
+  - rec-6662's acceptance command passes (step 1; the proof PR's closure re-runs it on main).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node, the contract comparison, the red cases and the pull request role's grant tests (the first two are red on origin/main).
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_lambda_code_reference.py tests/checks/iam_tf/test_ci_pr_artifact_grants.py -q
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: A failure - fix the grant or the key, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: main-only-package-keys
+  - step: 2
+    phase: pre-deploy
+    action: Run the build, comparison, attribution and fetch suites, whose fail-closed nodes keep their assertions.
+    command: bin/venv-python -m pytest tests/test_ducklake_artifacts.py tests/test_ducklake_attribution.py tests/test_ducklake_inputs.py -q
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: A fail-closed node goes green for the wrong reason or red - fix the module, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Three existing records (ducklake-zip-inputs-moved, ducklake-fetch-set-equals-assert-set, ducklake-fetch-fails-closed-missing) already hold these suites' fail-closed nodes; they and ducklake-artifacts-suite, ducklake-deps-layer-reproducible and pr-role-artifact-grants are kept unchanged.
+  - step: 3
+    phase: pre-deploy
+    action: Run the suites that read these workflows, roles and contracts, the format check and the expression screen.
+    command: >-
+      bin/venv-python -m pytest -q tests/checks/iam_tf tests/checks/ci_guards/test_ducklake_artifacts_role.py
+      tests/checks/ci_guards/test_validate_dispatch_gated_apply_topology.py tests/test_convergence_infra_error_acceptance.py
+      tests/test_aws_region_action.py && terraform fmt -check terraform/personal &&
+      bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
+    expected: All pass; the format check exits 0 and the screen prints PASS.
+    fix_if: A failure in a neighbouring test - fix inside scope; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-suite run of the touched area; the fast tier and the terraform-validate check run these on every PR touching these files.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: On the build PR's final head, read its own ducklake-artifacts job log for the upload line. A green job alone proves nothing, because the sign-in is continue-on-error.
+    command: >-
+      N=<build PR number>; A=repos/otl-labs/ontheloop/actions; H=$(gh api "repos/otl-labs/ontheloop/pulls/$N" --jq .head.sha) &&
+      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$H&event=pull_request&per_page=5" --jq '.workflow_runs[0].id') &&
+      J=$(gh api "$A/runs/$R/jobs" --jq '.jobs[] | select(.name == "ducklake-artifacts") | .id') && test -n "$J" &&
+      gh api "$A/jobs/$J/logs" | grep -qF "DUCKLAKE_PR_UPLOAD_OK: 10 packages and inputs.json at lambda-packages/pr/$H/" &&
+      echo "PR_FOLDER_FILLED run=$R"
+    expected: PR_FOLDER_FILLED with the run id.
+    fix_if: No line - do not merge, because the merge's push run would find no reference and stop. Read the log; a denied upload goes to the plan owner, never a wider grant.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: Read the build PR's trusted plan comment for the build head.
+    command: >-
+      N=<build PR number>; H=$(gh api "repos/otl-labs/ontheloop/pulls/$N" --jq .head.sha); gh api
+      "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal
+      speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/prpp-plan.txt &&
+      grep -qF "0 to import, 0 to add, 2 to change, 0 to destroy (0 replaced)." /tmp/prpp-plan.txt &&
+      grep -qF "aws_iam_role_policy.github_ci_pr" /tmp/prpp-plan.txt && grep -qF "aws_iam_role_policy.github_ci_planner" /tmp/prpp-plan.txt &&
+      grep -qF "Predicted guard verdict: PASS" /tmp/prpp-plan.txt && echo TWO_POLICY_UPDATES
+    expected: TWO_POLICY_UPDATES, so the merge changes the two inline policies and nothing else.
+    fix_if: Any other planned change - it is not this PR's; stop and report it to the plan owner before merging.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: Confirm the merge's own push run compared its build with the pull request folder, filled main's keys, then applied the saved plan.
+    command: >-
+      M=<merge sha>; A=repos/otl-labs/ontheloop/actions;
+      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq '.workflow_runs[0] |
+      select(.conclusion == "success") | .id') && test -n "$R" && J=$(gh api "$A/runs/$R/jobs" --jq '.jobs[] | select(.name ==
+      "apply-sandbox") | select(any(.steps[]; (.name | startswith("Terraform apply (same plan file")) and .conclusion ==
+      "success")) | .id') && test -n "$J" && gh api "$A/jobs/$J/logs" |
+      grep -qE "DUCKLAKE_ZIP_IDEMPOTENT_OK|DUCKLAKE_ZIP_INPUTS_MOVED: " && echo "APPLIED run=$R"
+    expected: APPLIED with the run id.
+    fix_if: No successful run or no comparison line - read the run's failing or waiting job and report it to the plan owner. Never apply by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs only on the push to main that the merge makes.
+    after_merge_due_days: 3
+  - step: 8
+    phase: post-deploy
+    action: Read both live role policies back. The pull request role may write packages only under pr/, and the planner role no longer writes any.
+    command: >-
+      export AWS_PROFILE=agent_platform; P=agent-platform-github-ci;
+      aws iam get-role-policy --role-name $P-pr --policy-name $P-pr --output json |
+      jq -e '[.PolicyDocument.Statement[] | select(.Effect == "Allow") | select([.Action] | flatten | any(startswith("s3:Put")))
+      | .Resource] | flatten | sort | map(sub("^arn:aws:s3:::[^/]+/"; "")) ==
+      ["lambda-packages/pr/*/ducklake-*.zip", "lambda-packages/pr/*/inputs.json"]' &&
+      aws iam get-role-policy --role-name $P-planner --policy-name $P-planner --output json |
+      jq -e '[.PolicyDocument.Statement[] | [.Resource] | flatten | .[] | select(contains("lambda-packages"))] == []' && echo LIVE_GRANTS_NARROW
+    expected: LIVE_GRANTS_NARROW after two true lines.
+    fix_if: A false line - the apply did not land the policy; read step 7's run and report to the plan owner.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The policies change only when the merge's push run applies them.
+    after_merge_due_days: 3
+test_obligations:
+  - source: scripts/ci/ducklake_artifacts.py
+    behavior: a pull request's upload stays in its own folder, main's jobs fill every key an apply reads, and a missing or unexplained reference still stops the push run
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_lambda_code_reference.py::test_the_push_job_uploads_every_ducklake_package_the_build_makes
+    red_green_expectation: red before (three packages missing from the list), green after
+  - source: scripts/ci/ducklake_inputs.py
+    behavior: each function zip in the push job's list has a manifest to attribute a moved input to
+    verification_step: 2
+    test_selector: tests/test_ducklake_inputs.py::test_every_function_zip_has_a_tracked_manifest
+    red_green_expectation: red before (three zips have none), green after
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the pull request role can write only its own folder
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ci_pr_artifact_grants.py::test_pr_role_writes_only_the_lambda_packages_prefix
+    red_green_expectation: red before (the grant names the old keys), green after
+  - source: terraform/personal/oidc_pipeline_roles.tf
+    behavior: the deploy role is the only role in terraform/personal that can write main's package keys
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_lambda_code_reference.py::test_terraform_names_only_the_main_build_prefix
+    red_green_expectation: red before (the writer set differs), green after
+  - source: .github/actions/build-ducklake-artifacts/action.yml
+    behavior: the upload-only branch still calls the artifacts module
+    verification_step: 2
+    test_selector: tests/test_ducklake_attribution.py::test_upload_only_branch_invokes_artifacts_module
+    waiver_reason: Descriptions and one echo line change, no command; the existing node holds the wiring and step 5 reads the live run.
+  - source: .github/workflows/terraform-apply-sandbox.yml
+    behavior: a comment-only edit
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_ducklake_artifacts_role.py
+    waiver_reason: A comment has no behaviour to go red; the job's sign-in stays held by the existing nodes and step 5 reads the live run.
+  - source: docs/contracts/terraform-personal-cd.yaml
+    behavior: the contract names who writes which package keys
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Descriptive prose no code reads; step 1 holds the grants themselves and the contract checks hold the file's shape.
+  - source: docs/contracts/environment-taxonomy.yaml
+    behavior: the fetch route's description matches the code
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Descriptive prose no code reads; step 1 holds the grants themselves and the contract checks hold the file's shape.
+constraints:
+  - No s3_key, function, layer, trust statement or approval gate changes, and no grant is added or widened. The planner role's other statements stay (rec-6600 owns them).
+  - fetch_reviewed and the pointer keep their keys, so a reconcile of an earlier commit reads what it reads today.
+  - Agents never run terraform apply (Decision 283); the only apply is the merge's own push run.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decided with notice: pull request uploads move and main's keys stay, where rec-6662's candidate was a new folder for main. Moving main's keys would edit all twelve s3_key values, add s3_key to every ignore_changes list and leave current state naming the old keys."
+  - "Decided with notice: the per-commit comparison stays MD5 (Decision 77 parity). Its result decides whether to stop; the installed bytes are always the push job's own build."
+  - "publish_canary_layers needs no edit: it is an operator-run command that reads a per-commit or fixed key, which only main's jobs and the operator write after this change."
+  - "rec-6662's deploy-map half is owned elsewhere: PLAN-ducklake-lambda-names-two-way (rec-6907, PR 3522) for DuckLake functions and PLAN-prod-lambda-names-two-way (rec-6213) for prod. rec-4248 (copy-only fetch) stays its own rec; it edits fetch_reviewed, which this plan leaves alone."
+  - "Shared files: rec-6600's plan edits oidc_pipeline_roles.tf and terraform-personal-cd.yaml (agreed: this plan removes one statement, either order works; no merge of this PR between its CloudShell step and its merge). rec-4253's plan edits ducklake_artifacts.py (agreed: it reads inputs.json from the per-commit folder, never from pr/)."
+  - "Unbuilt plans sharing a file, other hunks; the later build brings main in: PLAN-ci-branch-role-main-only, PLAN-config-role-reads-remaining, PLAN-package-installed-everywhere, PLAN-private-values-outside-checkout, PLAN-trusted-plan-digest-handover."
+  - "Measured breadth, declared: selection_budget predicts breadth_waived for the scope (test half 72.8-275.2 s of a 275 s allowance, elapsed 129-433 s), because the workflow and role files select the suites that read them."
+  - "Open-PR sweep 2026-12-24: no open pull request touches terraform/personal, terraform-apply-sandbox.yml or ducklake_artifacts.py. One that last ran before this merge has no pr/ folder, so its merge would stop at the comparison; the pre-merge step below covers it."
+  - "Approach options and notes that stay private: /mnt/project-files/package-identity-rec-4254/."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/checks/iam_tf/test_lambda_code_reference.py and the test_ci_pr_artifact_grants.py edits first; see them fail on the unchanged tree."
+  - "scripts/ci/ducklake_artifacts.py and scripts/ci/ducklake_inputs.py, then their three test modules (new node test_every_function_zip_has_a_tracked_manifest in tests/test_ducklake_inputs.py)."
+  - "The two role files, the composite action and workflow comments, and the two contracts, as scoped; measure terraform-apply-sandbox.yml against its cap."
+  - "Run steps 1-4 and open the PR. terraform-apply-sandbox.yml is a code-owner file, so the PR needs Benjamin's GitHub approval; ask once checks and code review are green."
+  - "Run steps 5 and 6 on the final head; a new head needs both again."
+  - "Before merging: list open pull requests that change terraform/personal and give the list to the coordinator, whose threads bring main in after this merge; the newest convergence-health.yml run's HealthVerdict line is green; no terraform-apply-sandbox push run is in progress, none has applied since this head's trusted plan ran, and the PR does not land between rec-6600's admin step and its merge."
+  - "After the merge, run steps 7 and 8 and open the proof PR (docs/plans/proof/pull-request-package-prefix.yaml, post-merge-proof.yaml), which alone carries the Resolves trailer; then tell the coordinator, because rec-4254's three children are then done."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the squash commit through a PR. The reverted build uploads to the old keys, which the pull request role can write
+  again only once the revert is applied, so its push run stops at the comparison and the acknowledged dispatch
+  (deploy-paths.yaml) applies it.
