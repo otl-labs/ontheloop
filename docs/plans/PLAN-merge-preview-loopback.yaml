@@ -1,0 +1,168 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: merge-preview-loopback
+intent: >-
+  The merge preview stops refusing a green, reviewed PR because a rec's own acceptance test talks to a stub it starts on
+  127.0.0.1. The probe sandbox raises its own private loopback before the command; every other limit of the sandbox stays,
+  and the preview is still run on every merge (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-merge-preview-loopback.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6698 (ws-agents-in-github). No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:201]
+amends: []
+introduces: []
+scope:
+  - file: scripts/backlog_health/probe.py
+    action: Modify
+    purpose: >-
+      One module constant holds a one-line program, run by sys.executable with -I -S, that sets lo up with the SIOCSIFFLAGS
+      ioctl (`ip` is absent from the CC-web image). _isolated_argv runs it right after the leading trap, before the mount,
+      the pid cap and the command, and isolation_available runs the same constant, so a host where it fails reads
+      isolation_unavailable and never a false fail. _NS_PREFIX, the read-only bind, the pid cap, the timeouts and the
+      verdicts are unchanged. The docstrings say the only interface is the sandbox's own loopback, which is not the host's.
+  - file: tests/session/test_merge_step_preview_loopback.py
+    action: Create
+    purpose: >-
+      The acceptance node, which never skips - merge_step's real preview, census and evaluate over a stub test, with a
+      sandbox model whose loopback starts down. A second node runs the same stub test in the real sandbox and skips, with an
+      "env:" reason, only where the host refuses namespaces.
+  - file: tests/test_backlog_health_probe.py
+    action: Modify
+    purpose: >-
+      Two real-sandbox nodes under the existing skip: a command reaches a server it started itself and cannot reach one the
+      test started on the host's 127.0.0.1 (the test first reaches it from the host, so the refusal means something); and
+      the sandbox has no interface but lo and no route. test_compound_command_runs_every_segment's expected prefix gains the
+      new segment; its assertions are unchanged. The module docstring's list of nodes that need the real primitive grows.
+bundled_recommendations: [rec-6698]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "bin/venv-python -m pytest tests/session/test_merge_step_preview_loopback.py::test_loopback_node_previews_holds -q passes."
+  - "In the real sandbox a command reaches a localhost server it started, cannot reach one on the host's localhost, and has no route out."
+  - "The acceptance that made premerge refuse PR 3346 (rec-6092's) gets a pass from the probe."
+  - "The sandbox still engages on a GitHub runner with the change in place, proven before the merge."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The preview reads holds for an acceptance that needs loopback, and every probe argv keeps its shape.
+    command: >-
+      bin/venv-python -m pytest
+      tests/session/test_merge_step_preview_loopback.py::test_loopback_node_previews_holds
+      tests/test_backlog_health_probe.py::TestRunOne::test_compound_command_runs_every_segment -q
+    expected: exit 0, two nodes passed; red before (the preview prints fails and returns False)
+    fix_if: the bring-up is missing or comes after the command; fix the probe, never the model or an assertion
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: merge-preview-loopback-holds
+  - step: 2
+    phase: pre-deploy
+    action: The same in the real sandbox of this container, the place where merge_step premerge runs; no node may skip.
+    command: >-
+      bin/venv-python -m pytest tests/session/test_merge_step_preview_loopback.py tests/test_backlog_health_probe.py -q -rs
+      | tee /dev/stderr | grep -E '^=+ [0-9]+ passed in '
+    expected: >-
+      exit 0 and a summary line with passed only (a skip or a failure adds a word and fails the grep); red before on the
+      real-sandbox preview node and on the node that reaches its own server
+    fix_if: >-
+      a skip means this container has no namespaces, so run the step in one that does; a command that reaches the host's
+      server is a sandbox hole, so stop and report
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: needs a host that allows unprivileged namespaces, which the full-tier job does not; step 1 carries the standing regression
+  - step: 3
+    phase: pre-deploy
+    action: The acceptance that blocked PR 3346 passes through the probe.
+    command: >-
+      bin/venv-python -c "from pathlib import Path; from scripts.backlog_health import probe;
+      print('VERDICT', probe.run_one('bin/venv-python -m pytest tests/persona_hosts/local_container/test_cli_capture.py::test_local_run_sends_rows_and_transcripts_after_the_result -q', repo_root=Path.cwd()))"
+      | tee /dev/stderr | grep -qx 'VERDICT pass'
+    expected: exit 0 and the line VERDICT pass; red before (VERDICT fail)
+    fix_if: fail means the sandbox still differs from a direct run in some way this test needs; find it, never exempt the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: replays one past refusal in the real sandbox; step 1 carries the standing regression
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: the full tier is the hand-off gate itself and cannot run inside the registry it runs (recursion refusal)
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      The changed sandbox engages on a GitHub runner. After the push, start backlog-health on the build branch with dry_run
+      true, which files, updates and closes nothing (gh api -X POST
+      repos/otl-labs/ontheloop/actions/workflows/backlog-health.yml/dispatches -f ref=<branch> -F 'inputs[dry_run]=true');
+      J is that run's probe job, and its head is the PR head.
+    command: >-
+      : "${J:?set J}" && test "$(gh api repos/otl-labs/ontheloop/actions/jobs/$J --jq '.head_sha + " " + .conclusion')" =
+      "$(git rev-parse HEAD) success" && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
+      | grep -E "backlog_health probe\] main_sha=.* isolation_available=True \{'"
+    expected: exit 0 and the probe line with isolation_available=True and a non-empty verdict count; the PR body links the run
+    fix_if: >-
+      isolation_available=False means the loopback step fails on the runner, so do not merge; a census job refused its role
+      means the branch role no longer admits agent/* branches (rec-4480), so stop and ask this plan's owner for an amendment
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: reads one workflow run as merge evidence; the weekly backlog-health run is the standing check
+test_obligations:
+  - source: scripts/backlog_health/probe.py
+    behavior: a command that needs loopback previews holds instead of fails
+    verification_step: 1
+    test_selector: tests/session/test_merge_step_preview_loopback.py::test_loopback_node_previews_holds
+    red_green_expectation: red before (the preview prints fails), green after
+  - source: scripts/backlog_health/probe.py
+    behavior: the sandbox reaches its own localhost and never the host's
+    verification_step: 2
+    test_selector: tests/test_backlog_health_probe.py::TestRunOne::test_loopback_is_up_and_is_not_the_hosts
+    red_green_expectation: red before (its own server is unreachable), green after
+  - source: tests/session/test_merge_step_preview_loopback.py
+    behavior: the acceptance node itself
+    verification_step: 1
+    test_selector: tests/session/test_merge_step_preview_loopback.py::test_loopback_node_previews_holds
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_backlog_health_probe.py
+    behavior: every existing assertion holds with the new segment in place
+    verification_step: 2
+    test_selector: tests/test_backlog_health_probe.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+constraints:
+  - "Nothing about the gate is loosened: no acceptance is exempted, no verdict is remapped, no route skips the preview, and fails still refuses the merge."
+  - "The sandbox gains no reach and no privilege: the namespaces, the read-only bind, the pid cap and the timeouts are untouched."
+  - "Never weaken an existing assertion to land the change (Decision 235)."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause, reproduced on main c195511f: a fresh network namespace starts with lo down, so rec-6092's acceptance, which passes directly, exits 1 in the probe; with lo raised it exits 0."
+  - "Why this loosens nothing, measured the same day in the real sandbox: the command already holds every capability inside its own namespace and could raise lo itself today; with lo up, a server on the host's 127.0.0.1 refuses the connection and 1.1.1.1 is still unreachable; lo is the only interface and there is no route."
+  - "Rejected: taking the PR's CI result in place of the preview (a proof PR runs no such test, so there is nothing to read, and it would skip the gate), and exempting tests that use localhost (a hole in the gate)."
+  - "Reach: the same sandbox serves premerge, recover, ci.yml's trailer-acceptance-evaluate and the weekly backlog-health probe, so all four stop reporting a false fail for such a test. Open recs whose localhost test already passes may move into backlog-health's already-passes count, which is the truth."
+  - "Prototype: /mnt/project-files/merge-gate-loopback-rec-6698/prototype.patch, on main c195511f. Steps 1, 2 and 3 pass on it; steps 1 to 3 are red without it. The build owns every line."
+  - "The full-tier job has no namespaces, so the real-sandbox nodes skip there; that is why the acceptance node models the sandbox and steps 2, 3 and 5 prove the real one before the merge."
+  - "Step 5 rests on terraform/personal/oidc_ci_roles.tf admitting refs/heads/agent/*; PLAN-ci-branch-role-main-only (PR 3349, draft) would end that."
+  - "Selection budget: breadth_waived (246 test files selected, probe.py's import closure); declared, not split."
+  - "Stale wording left alone: ci.yml, backlog-health.yml and git-ops.yaml still say unshare -rmn, a known leftover of PLAN-backlog-health-probe-reaps-descendants. Adjacent, not bundled: rec-4079, rec-5356."
+  - "Graduated shards kept: backlog-probe-never-false-pass, backlog-probe-reaps-descendants, backlog-health-probe-runs-compound-commands and backlog-health-package-suite."
+  - "red_overlap 2026-12-24: blocked by rec-6518 alone (past the 4-hour limit, nothing shared). Deferral: it has its own owner and this plan touches none of its files."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Write tests/session/test_merge_step_preview_loopback.py and the two new nodes in tests/test_backlog_health_probe.py; steps 1 to 3 are red on the unchanged probe."
+  - "scripts/backlog_health/probe.py: the constant, its use in _isolated_argv and isolation_available, and the docstrings. Post: steps 1 to 3 are green."
+  - Execute the rest of the Verification Plan step by step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - "Open the build PR, run step 5 on its head, and merge on green with Resolves: rec-6698."
+  - "Report: what was implemented, verification results"
+rollback: Revert the squash commit; the preview then refuses such an acceptance again and an operator merge is the release valve.
