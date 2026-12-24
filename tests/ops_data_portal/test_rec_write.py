@@ -424,7 +424,7 @@ class TestMigrationParams:
         """_skip_sync=True on file_decision flows to _refresh_cache_after_write(append_only=True)."""
         with (
             patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}),
-            patch("scripts.ops_portal.decisions.DECISIONS_JSONL", tmp_path / "dec.jsonl"),
+            patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=tmp_path / "dec.jsonl"),
             patch("scripts.ops_portal.decisions._refresh_cache_after_write") as mock_refresh,
         ):
             from scripts.ops_data_portal import file_decision

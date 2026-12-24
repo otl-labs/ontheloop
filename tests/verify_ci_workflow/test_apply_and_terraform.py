@@ -255,8 +255,9 @@ def _recovery_topology_data(*, fresh_signal: str = _FRESH, route_step: bool = Tr
             "run": 'echo "sha256=..." >> "$GITHUB_OUTPUT"',
         },
         {
+            "id": "store_fresh_plan",
             "if": f"{fresh_signal} && steps.guard_fresh.outputs.routed == 'true'",
-            "uses": "actions/upload-artifact@v4",
+            "run": 'echo "key=..." >> "$GITHUB_OUTPUT"',
         },
     ]
     return {
@@ -265,14 +266,17 @@ def _recovery_topology_data(*, fresh_signal: str = _FRESH, route_step: bool = Tr
                 "outputs": {
                     "fresh_plan_pending": "${{ steps.upload_fresh_plan_sha256.outcome == 'success' }}",
                     "fresh_plan_sha256": "${{ steps.upload_fresh_plan_sha256.outputs.sha256 }}",
+                    "fresh_plan_key": "${{ steps.store_fresh_plan.outputs.key }}",
                 },
                 "steps": steps,
             },
             "gated-apply-reconcile": {
                 "steps": [
                     {
+                        "id": "fetch_fresh_plan",
                         "if": "needs.apply-reconcile.outputs.fresh_plan_pending == 'true'",
-                        "uses": "actions/download-artifact@v4",
+                        "env": {"KEY": "${{ needs.apply-reconcile.outputs.fresh_plan_key }}"},
+                        "run": "aws s3api get-object",
                     },
                     {
                         "if": "needs.apply-reconcile.outputs.fresh_plan_pending == 'true'",
@@ -336,12 +340,12 @@ class TestRecoveryWorkflowTopologyFailPath:
             with pytest.raises(AssertionError, match="fresh_plan_pending job output"):
                 _check_recovery_workflow_topology()
 
-    def test_recovery_workflow_topology_rejects_ungated_download_step(self) -> None:
+    def test_recovery_workflow_topology_rejects_ungated_fetch_step(self) -> None:
         data = _recovery_topology_data()
         data["jobs"]["gated-apply-reconcile"]["steps"][0].pop("if")
         with patch("scripts.verify_ci_workflow._apply._load") as mock_load:
             mock_load.return_value = data
-            with pytest.raises(AssertionError, match="download step is not gated"):
+            with pytest.raises(AssertionError, match="fetch step is not gated"):
                 _check_recovery_workflow_topology()
 
     def test_recovery_workflow_topology_rejects_dropped_stale_signature_detection(self) -> None:
