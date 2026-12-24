@@ -1,0 +1,242 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: preflight-report-under-runtime-root
+intent: >-
+  The session preflight report moves from the project root's logs/ to the resolver's runtime root (ontheloop/.local/logs/),
+  so this per-clone file sits in an adopter's one On The Loop folder (Decision 295 cl.2). Its writer, both code readers and
+  every instruction that tells an agent to open it move together, through one path function (rec-5958).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-preflight-report-under-runtime-root.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5958, Low, the carrier of the Decision 295 cl.2 deferral in the resolver
+  migrations of T4.40; closes no criterion)
+closes_criteria: []
+cites: [dec:226, dec:235, dec:295]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/preflight_report.py
+    action: Create
+    purpose: >-
+      The report's one home. report_path() returns role("logs") / ".preflight-report.json" (the runtime role rec-5956 added; the
+      file name stays in the owning module, no new role row). write_report(report) creates the folder, writes the JSON as today
+      (indent 2, UTF-8), then unlinks project_root / "logs" / ".preflight-report.json" and returns the path. The unlink runs only
+      after a completed write; an OSError from it is logged, not raised. Nothing reads the old place as a fallback.
+    new_imports: [scripts.paths]
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: >-
+      report_path() (defined here by rec-5953's build) is deleted; the module re-exports report_path and write_report from the
+      new module and main() calls write_report(report) in place of its own mkdir and write_text. The unused json import goes and
+      the module docstring names the new module instead of a path.
+    new_imports: [scripts.session.preflight_report]
+  - file: scripts/session/metrics.py
+    action: Modify
+    purpose: >-
+      preflight_report_path() (defined here by rec-5952's build) is replaced by
+      `from scripts.session.preflight_report import report_path as preflight_report_path`, so the name tests patch survives.
+      metrics_log_path() is unchanged (rec-6938).
+    new_imports: [scripts.session.preflight_report]
+  - file: scripts/ci_rca/red_overlap.py
+    action: Modify
+    purpose: >-
+      ROOT, CONTRACT_PATH and REPORT_PATH are deleted. run() resolves both defaults inside its existing try, before the reader
+      call: contract or paths.contract("red-main-recovery.yaml"), then report or preflight_report.report_path(). An unresolvable
+      project therefore reads exit 2 (unavailable), never a crash with exit 1, which callers read as blocked. The contract moves
+      with the report so one verdict never takes its SLO from one tree and its report from another. No rule changes.
+    new_imports: [scripts.paths, scripts.session.preflight_report]
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: Step 1 names ontheloop/.local/logs/.preflight-report.json (one path).
+  - file: .claude/commands/implement.md
+    action: Modify
+    purpose: Step 1 names the new path (one path).
+  - file: .claude/commands/audit.md
+    action: Modify
+    purpose: The preflight step names the new path (one path).
+  - file: .claude/commands/orient.md
+    action: Modify
+    purpose: >-
+      Step 1's freshness check, Step 2's projection one-liner and the acceptance-probe snippet name the new path; Step 2's input
+      list says "the preflight cache (Step 1's file)".
+  - file: .claude/skills/orient/SKILL.md
+    action: Modify
+    purpose: >-
+      One line above the Inputs table names the new path; its eleven rows and the Momentum source line say "preflight cache".
+  - file: .claude/skills/planning/SKILL.md
+    action: Modify
+    purpose: >-
+      The Preflight Constraints lead-in says "the preflight report" (its command names the path). Not one of the two gated
+      sections, so no approval run.
+  - file: .claude/skills/implement/SKILL.md
+    action: Modify
+    purpose: The same lead-in, the same words.
+  - file: .claude/skills/audit-prompt/SKILL.md
+    action: Modify
+    purpose: >-
+      Anatomy row 5 names the new path and drops logs/.recommendations-log.jsonl, a cache preflight stopped writing (Decision 215);
+      the drop also keeps the file within its byte budget.
+  - file: config/prose_budgets.yaml
+    action: Modify
+    purpose: The four edited skills' S4 entries are lowered to their new byte sizes (they shrink; no raise).
+  - file: ontheloop/roadmap/read_sets.yaml
+    action: Modify
+    purpose: The two exclude rows for the report (plan, implement) name the new path; reasons unchanged.
+  - file: tests/test_session_preflight_report.py
+    action: Create
+    purpose: >-
+      The new module's mirror test, on fixture_project: the home, a write that replaces the report and removes the old copy, no
+      old folder created, a failed write that keeps the old copy, an undeletable old copy that only warns.
+  - file: tests/session/preflight/test_preflight_reads_through_resolver.py
+    action: Modify
+    purpose: >-
+      New test_report_path_under_runtime_root (rec-5958's acceptance): the preflight's writer lands under runtime_root / "logs"
+      and a planted old copy is gone. test_report_path_follows_project_root keeps its name and expects the runtime path under
+      the fixture project (a graduated record names that node).
+  - file: tests/session/preflight/test_yaml_parse_budget.py
+    action: Modify
+    purpose: >-
+      Runs main() over the real checkout, so its patch moves from session_preflight.report_path to session_preflight.write_report;
+      otherwise the test would write and delete this checkout's own report.
+  - file: tests/test_ci_rca_red_overlap.py
+    action: Modify
+    purpose: >-
+      New TestInputs nodes: test_defaults_read_the_resolved_project, test_an_old_place_report_excludes_nothing,
+      test_no_project_is_unavailable_not_blocked. The two constant patches become patches of the path functions, and the shipped
+      SLO test reads paths.contract("red-main-recovery.yaml").
+  - file: tests/test_session_metrics.py
+    action: Modify
+    purpose: >-
+      test_log_paths_sit_under_the_project_root expects the metrics log at the project root's logs/ and the report at the
+      runtime root's, each as an exact path.
+bundled_recommendations: [rec-5958]
+followon_recs: []
+infrastructure_dependencies:
+  - "None. No scope file is packed in a Lambda or copied into the persona image, and no Terraform changes."
+acceptance_criteria:
+  - The preflight writes its report under the runtime root's logs/ from any working directory, and a completed write leaves no copy at the project root's logs/.
+  - red_overlap and the session metrics read the report from that same function; a report at the old place is never read.
+  - red_overlap answers exit 2 (unavailable) when no project resolves, and every other verdict is as before.
+  - No command, skill, script, test or registry row names the old path, and no prose budget is raised.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance node, the new module's tests, red_overlap's input, CLI and policy classes, and the metrics path node pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/session/preflight/test_preflight_reads_through_resolver.py::test_report_path_under_runtime_root
+      tests/session/preflight/test_preflight_reads_through_resolver.py::test_report_path_follows_project_root
+      tests/test_session_preflight_report.py::test_the_report_sits_in_the_clones_own_state
+      tests/test_session_preflight_report.py::test_a_write_replaces_the_report_and_removes_the_old_copy
+      tests/test_session_preflight_report.py::test_a_write_never_creates_the_old_folder
+      tests/test_session_preflight_report.py::test_a_failed_write_keeps_the_old_copy
+      tests/test_session_preflight_report.py::test_an_old_copy_that_cannot_be_deleted_only_warns
+      tests/test_ci_rca_red_overlap.py::TestInputs
+      tests/test_ci_rca_red_overlap.py::TestCli
+      tests/test_ci_rca_red_overlap.py::TestPolicySource
+      tests/test_session_metrics.py::test_log_paths_sit_under_the_project_root
+      -q && echo REPORT-OK
+    expected: The selected nodes pass and the marker prints last.
+    hermetic: true
+    expected_literals: [REPORT-OK]
+    fix_if: A node fails; fix the code or the fixture project, never the assertion (Decision 235).
+    graduation: graduate
+    graduation_check_id: preflight-report-under-runtime-root
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Stale-reference sweep; no live file names the old path. The root .gitignore row (old clones), plans, audits, Decisions and
+      the audit prompts are history and stay.
+    command: >-
+      test -z "$(git grep -lP '(?<!\.local/)logs/\.preflight-report\.json' -- .claude scripts tests ontheloop config docs/contracts)"
+      && echo SWEEP-OK
+    expected: No file is listed and the marker prints.
+    hermetic: true
+    expected_literals: [SWEEP-OK]
+    fix_if: A file still names the old path; re-point it, or word it as "the preflight report".
+    graduation: waive
+    graduation_waiver_reason: a wrong path fails at once for the agent that opens it, because the old copy is deleted on every write, so a standing text scan would guard little more
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      A real preflight in this checkout moves the report and red_overlap reads it. It runs as the session's own agent_platform
+      user, calls read verbs only and writes nothing outside this checkout.
+    command: >-
+      timeout 300 bin/venv-python -m scripts.session.preflight && test -s ontheloop/.local/logs/.preflight-report.json && test
+      ! -e logs/.preflight-report.json && { bin/venv-python -m scripts.ci_rca.red_overlap --plan
+      docs/plans/PLAN-preflight-report-under-runtime-root.yaml; test $? -ne 2; } && test -z "$(git status --porcelain --
+      ontheloop logs)" && echo LIVE-PREFLIGHT-OK
+    expected: The summary names the new path and the marker prints last.
+    hermetic: false
+    fix_if: The report is at the old place or red_overlap reads unavailable; fix the path function. A reader outage is retried, never waived.
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 281 cl.1), then the full tier in the background from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse into the tier that runs it
+test_obligations:
+  - source: scripts/session/preflight_report.py
+    behavior: the report has one home under the runtime root and a completed write removes the old copy
+    verification_step: 1
+    test_selector: tests/test_session_preflight_report.py::test_a_write_replaces_the_report_and_removes_the_old_copy
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/session/preflight.py
+    behavior: the preflight writes through the new module
+    verification_step: 1
+    test_selector: tests/session/preflight/test_preflight_reads_through_resolver.py::test_report_path_under_runtime_root
+    red_green_expectation: red before (no write_report, old path), green after
+  - source: scripts/session/metrics.py
+    behavior: the metrics read the report from the preflight's own path function
+    verification_step: 1
+    test_selector: tests/test_session_metrics.py::test_log_paths_sit_under_the_project_root
+    red_green_expectation: red before (project root's logs/), green after
+  - source: scripts/ci_rca/red_overlap.py
+    behavior: the default contract and report come from the resolved project, and no project reads as unavailable
+    verification_step: 1
+    test_selector: tests/test_ci_rca_red_overlap.py::TestInputs
+    red_green_expectation: red before (file-location constants), green after
+constraints:
+  - No rescue agents or workaround loops (Decision 55).
+  - The priority queue, the metrics and plan-audit logs, dq-latest.json and the other logs/debug files do not move here (rec-6938, rec-6934, rec-6932).
+  - run_log_sync, run_log_housekeeping, scripts/s3_log_store.py and scripts/sync/ops.py are untouched (rec-6935, rec-6938).
+  - AGENTS.md is untouched (rec-6731, gated text). No verdict persona image, prompt or lane definition changes.
+  - No existing assertion is loosened; the three changed ones expect the new path exactly (Decision 235).
+context:
+  - "Builds after rec-5953 (PR 3480) and rec-5952: both are rec-5958's dependencies, and the code named in scope as theirs is not on main yet. Prototype on main 454a045b plus both: /mnt/project-files/resolver-migrations/rec-5958/prototype.patch."
+  - "Design: blind consult 2026-12-24, /mnt/project-files/resolver-migrations/rec-5958/advisor-brief/ADVICE.md (the operator delegated mechanical forks to a consult, 2026-12-23). Fork notices, decided with notice: a leaf module for the path instead of a role row; delete the old copy, never read it; the contract path moves with the report path."
+  - "Narrowed: rec-5958 also named the queue and two logs. All together predict a breach (1263 s against 1110 s), so they are rec-6938 with its own outcome and tests."
+  - "selection_budget: breadth_waived, declared: 19 paths, 112 selected, predicted CI test half 272-1059 s."
+  - "Why the old copy must go: red_overlap drops the reds a report calls likely resolved, so a stale report could hide a live red; a missing one drops nothing."
+  - "Graduated records naming touched nodes: preflight-reads-through-resolver (rec-5953) names test_report_path_follows_project_root, which keeps its name; red-overlap-fails-closed and red-overlap-ordered-rules name whole classes, all kept; preflight-yaml-parse-budget and yaml-parse-spy-frame-walk are kept, since only a patch target changes in their file. None is edited."
+  - "Overlap with unbuilt plans, no shared line: PLAN-rec-guidance-from-contract (planning SKILL.md), PLAN-writer-refuses-unclosable-acceptance (implement.md, plan.md), PLAN-ratchet-rule-once (prose_budgets.yaml header). Whoever builds second updates from main."
+  - "red_overlap, 2026-12-24: clear, no open red."
+  - "Coverage home: each changed script is held at 100% from its own mirror test (test_session_preflight_report.py, test_ci_rca_red_overlap.py, test_session_metrics.py); --pre does not catch a gap."
+  - "Stale comment left for its owner: scripts/sync/ops.py line 61 says the queue moves under rec-5958; rec-6938 deletes that line."
+  - "Prose budgets equal current sizes: re-measure the four skills after merging main and lower, never raise."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-5953 and rec-5952 are closed and their builds are on the branch
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Put the test files in place first and record the red run of step 1.
+  - Create scripts/session/preflight_report.py, then re-point preflight.py, metrics.py and red_overlap.py.
+  - Re-point the commands, skills and read-set rows, then lower the four prose budgets to the measured sizes.
+  - Execute the Verification Plan; loop until pass; an unrecoverable failure stops for RCA (Decision 55).
+  - "Report: what was implemented, verification results. The squash carries Resolves: rec-5958."
+rollback: Revert the build commit; the next preflight writes logs/.preflight-report.json again and the ignored runtime copy is inert.
+weakening_dispositions:
+- {candidate: "[assertion-changed] tests/session/preflight/test_preflight_reads_through_resolver.py::test_report_path_follows_project_root", disposition: planned-change, cite: "acceptance_criteria[0]"}
+- {candidate: "[assertion-changed] tests/test_ci_rca_red_overlap.py::TestPolicySource::test_shipped_contract_value_is_a_positive_int", disposition: planned-change, cite: "acceptance_criteria[1]"}
+- {candidate: "[assertion-changed] tests/test_session_metrics.py::test_log_paths_sit_under_the_project_root", disposition: planned-change, cite: "acceptance_criteria[1]"}
