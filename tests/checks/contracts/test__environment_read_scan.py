@@ -92,6 +92,15 @@ def test_a_write_a_copy_or_another_mapping_is_no_read(body: str) -> None:
         ("import os\nK = 'X'\ndef f(K):\n    return os.environ.get(K)", "f"),
         ("import os\nK = 'X'\ndef f(names):\n    for K in names:\n        os.environ.get(K)", "f"),
         ("import os\nK = 'X'\nK = input()\nos.environ.get(K)", "<module>"),
+        ("import os\nfrom src.lib import NAME\nNAME = input()\nos.environ.get(NAME)", "<module>"),
+        ("import os\nK = 'X'\ndef set_k():\n    global K\n    K = input()\nos.environ.get(K)", "<module>"),
+        (
+            (
+                "import os\ndef f(x):\n    return x['ZZ']\nclass D:\n    def f(self, env):\n        return 1\n"
+                "def g():\n    return f(os.environ)"
+            ),
+            "g",
+        ),
     ],
 )
 def test_a_name_that_does_not_resolve_is_a_computed_read(body: str, site: str) -> None:

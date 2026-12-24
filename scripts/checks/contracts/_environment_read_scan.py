@@ -82,12 +82,12 @@ class Sources:
         self._texts = {module_name(rel): text for rel, text in sources.items()}
         self._constants: dict[str, dict[str, str]] = {}
         self.trees = {rel: _parse(text) for rel, text in sources.items() if _MENTION.search(text)}
-        self.parameters: dict[str, dict[str, list[str]]] = {}
+        self.parameters: dict[tuple[str, str], list[list[str]]] = {}
         for rel, tree in self.trees.items():
             for node in ast.walk(tree) if tree is not None else ():
                 if isinstance(node, _Function):
                     names = [a.arg for a in [*node.args.posonlyargs, *node.args.args] if a.arg not in ("self", "cls")]
-                    self.parameters.setdefault(node.name, {})[module_name(rel)] = names
+                    self.parameters.setdefault((module_name(rel), node.name), []).append(names)
 
     def constants(self, module: str) -> dict[str, str]:
         if module not in self._constants:
@@ -96,21 +96,23 @@ class Sources:
         return self._constants[module]
 
     def takes_env(self, module: str, name: str, index: int) -> bool:
-        """The named module's function takes a parameter called env at index; an unresolved callee takes none."""
-        names = self.parameters.get(name, {}).get(module, [])
-        return index < len(names) and bool(_MAPPING_NAME.match(names[index]))
+        """Every function of that name in the module takes a parameter called env at index; an unresolved callee has none."""
+        found = self.parameters.get((module, name), [])
+        return bool(found) and all(index < len(names) and _MAPPING_NAME.match(names[index]) for names in found)
 
 
 class _Reader:
     def __init__(self, module: str, tree: ast.Module, sources: Sources) -> None:
         self.found, self.sources, self.local = ModuleReads(), sources, string_constants(tree)
         self.module, self.modules = module, dict[str, str]()
+        self.imported_names = set[str]()
         self.os_names, self.getenv_names = {"os"}, set[str]()
         self.parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
         nodes = [tree, *self.parents]
         imported = {name for node in nodes for name in self._import(node)}
         self.bound: dict[ast.AST, set[str]] = {tree: imported}
         self.stored = self._stored(nodes)
+        self.rebound = {name for node in nodes if isinstance(node, ast.Global) for name in node.names}
         for node in nodes:
             self._bind(node)
         for node in nodes:
@@ -131,6 +133,7 @@ class _Reader:
                     self.getenv_names.add(name)
                 elif (value := self.sources.constants(node.module).get(alias.name)) is not None:
                     self.local.setdefault(name, value)
+                    self.imported_names.add(name)
                 else:
                     self.modules[name] = f"{node.module}.{alias.name}"
 
@@ -156,13 +159,15 @@ class _Reader:
         return out
 
     def _constant(self, node: ast.Name) -> str | None:
-        """The module constant node names, unless a function around it or a second assignment rebinds the name."""
+        """The module constant node names, unless a function around it, a global or another assignment rebinds the name."""
         scope = self._scope(node)
         while not isinstance(scope, ast.Module):
             if node.id in self.stored.get(scope, ()):
                 return None
             scope = self._scope(self.parents[scope])
-        return None if self.stored.get(scope, []).count(node.id) > 1 else self.local.get(node.id)
+        own = 0 if node.id in self.imported_names else 1
+        rebound = node.id in self.rebound or self.stored.get(scope, []).count(node.id) > own
+        return None if rebound else self.local.get(node.id)
 
     def _scope(self, node: ast.AST) -> ast.AST:
         while not isinstance(node, (_Function, ast.Lambda, ast.Module)):
