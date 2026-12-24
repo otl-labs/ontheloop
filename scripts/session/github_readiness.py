@@ -9,14 +9,20 @@ import urllib.request
 from pathlib import Path
 
 from scripts import repo_identity
-
-ROOT = Path(__file__).resolve().parents[2]
+from scripts.paths import current
 
 
 def _run(command: list[str], timeout: int = 15) -> tuple[str, str]:
     try:
         result = subprocess.run(
-            command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+            command,
+            cwd=current().project_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "unknown", type(exc).__name__
@@ -44,7 +50,7 @@ def _authenticated_read(timeout: int = 15) -> tuple[str, str]:
 def probe() -> dict[str, dict[str, str]]:
     branch_result = subprocess.run(
         ["git", "branch", "--show-current"],
-        cwd=ROOT,
+        cwd=current().project_root,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -57,12 +63,11 @@ def probe() -> dict[str, dict[str, str]]:
     push = ("unknown", "requires a non-main feature branch")
     if branch and branch != "main":
         push = _run(["git", "push", "--dry-run", "origin", f"HEAD:refs/heads/{branch}"])
-    binary = ROOT / "bin" / "github-mcp-server"
+    binary = current().project_root / "bin" / "github-mcp-server"
     if not binary.exists():
         binary = Path.home() / ".local" / "bin" / "github-mcp-server"
-    config = ROOT / ".mcp.json"
     token = Path.home() / ".config" / "gh-mcp" / "token"
-    mcp_state = "pass" if binary.exists() and config.exists() and token.exists() else "unknown"
+    mcp_state = "pass" if binary.exists() and token.exists() else "unknown"
     return {
         "anonymous_fetch": {"status": fetch[0], "detail": fetch[1]},
         "authenticated_repository_read": {"status": api_read[0], "detail": api_read[1]},

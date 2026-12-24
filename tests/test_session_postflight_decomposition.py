@@ -18,9 +18,9 @@ scripts/session/postflight.py into scripts/postflight/ cannot silently change be
 4. Argparse flag-surface freeze via --help (all 13 flags).
 5. Behavioural self-reinvocation contract -- patches scripts.postflight._common._run, calls
    run_close(), and asserts the recorded argv is exactly
-   [PYTHON, "scripts/session/postflight.py", "--pre-commit-sanity"]. This is deliberately
+   [PYTHON, "-m", "scripts.session.postflight", "--pre-commit-sanity"]. This is deliberately
    behavioural rather than textual: a plain source-grep for the callsite (VP step 5) would also
-   match the module docstring's "python scripts/session/postflight.py ..." usage lines if not
+   match the module docstring's "-m scripts.session.postflight ..." usage lines if not
    carefully anchored; observing the actual recorded subprocess argv has no such ambiguity.
 """
 
@@ -225,7 +225,7 @@ class TestArgparseFlagSurfaceFrozen:
 
 
 class TestSelfReinvocationBehavioural:
-    """run_close's self-reinvocation (`_run([PYTHON, "scripts/session/postflight.py",
+    """run_close's self-reinvocation (`_run([PYTHON, "-m", "scripts.session.postflight",
     "--pre-commit-sanity"])`) is proven BEHAVIOURALLY here, not just by source grep (VP step 5) --
     a bare textual grep for the argv fragments would also match the module docstring's usage
     lines; recording the actual subprocess argv at call time has no such false-positive risk.
@@ -254,6 +254,6 @@ class TestSelfReinvocationBehavioural:
             rc = _postflight.run_close()
 
         assert rc == 0
-        reinvocations = [c for c in recorded if len(c) >= 2 and c[1] == "scripts/session/postflight.py"]
+        reinvocations = [c for c in recorded if c[1:3] == ["-m", "scripts.session.postflight"]]
         assert len(reinvocations) == 1, f"expected exactly one self-reinvocation call, got {recorded}"
-        assert reinvocations[0] == [_common.PYTHON, "scripts/session/postflight.py", "--pre-commit-sanity"]
+        assert reinvocations[0] == [_common.PYTHON, "-m", "scripts.session.postflight", "--pre-commit-sanity"]
