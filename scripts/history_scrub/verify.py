@@ -1,10 +1,11 @@
 """Equality proof of a history rewrite, and attribution of skips that appear only after it (rec-5843).
 
-Rewrite mode compares refs/heads and refs/tags of --original and --rewritten: the same ref names, and per ref a tip
-tree equal to the original's with the text rules applied and the same rev-list and first-parent counts; for every
-git-filter-repo commit-map pair the same author, committer, encoding and other non-signature headers, the same tree
-shape, parents equal to the mapped originals, the message equal to the message rules applied to the original, and every
-differing blob equal to the text rules applied to the original (signature headers are ignored: a rewrite drops them).
+Rewrite mode compares refs/heads and refs/tags of --original and --rewritten: the same ref names, and per ref the commit
+the map pairs with the original's (an annotated tag has none, so it fails), a tip tree equal to the original's with the
+text rules applied and the same rev-list and first-parent counts; for every git-filter-repo commit-map pair the same
+author, committer, encoding and other non-signature headers, the same tree shape, parents equal to the mapped originals,
+the message equal to the message rules applied to the original, and every differing blob equal to the text rules applied
+to the original (signature headers are ignored: a rewrite drops them).
 Then the rewritten repository must scan clean. It prints every changed path and whether it is a deploy input, then
 VERIFY OK (writing the commit map and the expected refs) or one VERIFY FAIL line per failure naming the commit and the
 field. Values are never printed: a path or ref name that matches a rule is shown as its object id.
@@ -174,10 +175,11 @@ def _tip_tree(repo: Path, tip: str) -> str:
     return sc.git(repo, "rev-parse", f"{tip}^{{tree}}").strip()
 
 
-def check_refs(original: Path, rewritten: Path, comparer: Comparer, outcome: Outcome) -> dict[str, str]:
-    """Ref set, then per ref: the rewritten tip tree equals the original tip tree with the text rules applied (a tip
-    that holds a hit differs only by the rules; compared afresh per ref, so a shared tree pair is judged for each), and
-    equal rev-list and first-parent counts."""
+def check_refs(original: Path, rewritten: Path, rows: dict[str, str], comparer: Comparer, outcome: Outcome) -> dict[str, str]:
+    """Ref set, then per ref: the rewritten ref names the commit the map pairs with the original's (an annotated tag has no
+    row, so one always fails: verify does not compare tag objects), its tip tree equals the original's with the text rules
+    applied (a tip that holds a hit differs only by the rules; compared afresh per ref, so a shared tree pair is judged for
+    each), and its rev-list and first-parent counts are equal."""
     old_refs, new_refs = dict(sc.refs(original)), dict(sc.refs(rewritten))
     for name in sorted(old_refs.keys() ^ new_refs.keys()):
         sha = old_refs.get(name) or new_refs[name]
@@ -189,6 +191,8 @@ def check_refs(original: Path, rewritten: Path, comparer: Comparer, outcome: Out
         comparer.fresh().tree(_tip_tree(original, old_tip), _tip_tree(rewritten, new_tip), "", old_tip, probe)
         if probe.failures:
             outcome.fail(old_tip, "tip_tree", where)
+        if rows.get(old_tip) != new_tip:
+            outcome.fail(old_tip, "target", where)
         if _count(original, old_tip) != _count(rewritten, new_tip):
             outcome.fail(old_tip, "count", where)
         if _count(original, old_tip, "--first-parent") != _count(rewritten, new_tip, "--first-parent"):
@@ -209,7 +213,7 @@ def verify(
     mask_rules = [*text_rules, *message_rules, *scan_rules]
     with sc.CatFile(original) as old, sc.CatFile(rewritten) as new:
         comparer = Comparer(old, new, text_rules, message_rules, mask_rules, is_input)
-        new_refs = check_refs(original, rewritten, comparer, outcome)
+        new_refs = check_refs(original, rewritten, rows, comparer, outcome)
         for commit in sc.git(original, "rev-list", "--branches", "--tags").split():
             target = rows.get(commit)
             if target is None or target == ZERO:
