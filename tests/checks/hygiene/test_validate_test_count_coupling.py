@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from scripts.checks import registry
 from scripts.checks.hygiene.validate_test_count_coupling import _find_violations, validate_test_count_coupling
+from tests.fixtures.portal_project import use_project_at
 
 
 class TestValidateTestCountCoupling:
@@ -149,7 +150,7 @@ class TestScanEdges:
     def _scan(self, tmp_path: Path, body: str) -> list[str]:
         path = tmp_path / "test_edge.py"
         path.write_text(body, encoding="utf-8")
-        with patch("scripts.checks._common.ROOT", tmp_path):
+        with use_project_at(tmp_path):
             return _find_violations([path])
 
     def test_curated_call_and_annotated_alias_are_flagged(self, tmp_path: Path) -> None:

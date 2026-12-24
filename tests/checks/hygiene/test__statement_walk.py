@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
-from scripts.checks import _common
 from scripts.checks.ci_guards import validate_ops_portal_patch_targets as patch_targets
 from scripts.checks.hygiene import validate_raises_discrimination as raises_discrimination
 from scripts.checks.hygiene import validate_test_count_coupling as count_coupling
 from scripts.checks.hygiene._statement_walk import child_statements, walk_statements
+from tests.fixtures.portal_project import use_project_at
 
 _EVERY_BLOCK = """
 import os
@@ -85,7 +84,7 @@ class TestGateCost:
 
     def test_count_coupling_opens_no_expression_without_a_candidate(self, tmp_path: Path, expanded: list[ast.AST]) -> None:
         path = self._write(tmp_path, "def test_x():\n    rows = load(TABLE_NAMES)\n    assert rows == [1, (2, 3)]\n")
-        with patch.object(_common, "ROOT", tmp_path):
+        with use_project_at(tmp_path):
             assert count_coupling._scan_file(path) == []
         assert expanded == []
 
@@ -101,7 +100,7 @@ class TestGateCost:
         parsed: list[str] = []
         real = ast.parse
         monkeypatch.setattr(ast, "parse", lambda source, *args, **kw: (parsed.append(source), real(source, *args, **kw))[1])
-        with patch.object(_common, "ROOT", tmp_path):
+        with use_project_at(tmp_path):
             assert patch_targets._scan_file(path) == []
         assert parsed == []
 
@@ -111,7 +110,7 @@ class TestGateCost:
             '    with patch("scripts.ops_data_portal.gate_write"):\n        \uff46ile_decision()\n'
         )
         path = self._write(tmp_path, body)
-        with patch.object(_common, "ROOT", tmp_path):
+        with use_project_at(tmp_path):
             assert len(patch_targets._scan_file(path)) == 1
         body = "import pytest\n\n\ndef test_x():\n    with pytest.\uff52aises(Exception):\n        f()\n"
         path = self._write(tmp_path, body)
