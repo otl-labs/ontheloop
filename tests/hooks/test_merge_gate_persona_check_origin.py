@@ -154,8 +154,9 @@ def test_a_working_tree_edit_cannot_turn_a_refusal_into_an_allow(case: _Case) ->
     n, sha = case.pr([_run("success", 1, app_id=None)])
     path = case.project / fx.CONFIG_REL
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(fx.config_text(app_id=None), encoding="utf-8")
-    assert case.go(n, sha).returncode == 2
+    path.write_text(fx.local_config_text(), encoding="utf-8")
+    r = case.go(n, sha)
+    assert r.returncode == 2 and "scout-inputs" not in r.stderr
 
 
 def test_a_ruleset_required_persona_check_is_pinned_while_every_row_reads_in_session(case: _Case) -> None:
