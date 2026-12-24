@@ -266,6 +266,10 @@ def test_an_s3_policy_of_literal_deny_statements_is_green() -> None:
     assert mod.write_problems(_hcl() + _s3_policy(f"[\n{_DENY},\n{_DENY},\n]")) == []
 
 
+def _with_key(key: str) -> str:
+    return _s3_policy(f"[{_DENY.replace('Resource = ', f'{key} = local.v{chr(10)} Resource = ')}]")
+
+
 @pytest.mark.parametrize(
     "policy",
     [
@@ -290,11 +294,16 @@ def test_an_s3_policy_of_literal_deny_statements_is_green() -> None:
         _s3_policy(
             f"[{_DENY.replace('Effect = ', chr(34) + '${local.k}' + chr(34) + ' : local.v' + chr(10) + ' Effect = ')}]"
         ),
-        _s3_policy("local.statements").replace("policy = ", "/* c */ policy = "),
         _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", 'trimsuffix(local.b, "}")'),
         _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "local.b # }"),
         _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "<<EOF\n}\nEOF"),
         'resource "aws_s3_bucket_policy" "p" { policy = local.policy }\n',
+        _with_key('"Eff%{if true}ect%{endif}"'),
+        _with_key("local.keys[local.i]"),
+        _with_key("true ? local.k : local.j"),
+        _s3_policy("[{for k, v in local.m : k => v}]"),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", 'lookup("https://x", {\n })'),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", '"${\n local.b\n }"'),
         _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", '"${replace(local.b, "}", "")}"'),
         _s3_policy(f"""[{_DENY.replace('Resource = "*"', 'Resource = "${join("#", [])}" }, { Effect = "Allow"')}]"""),
         _s3_policy("local.statements", kind="aws_s3_bucket"),
@@ -327,9 +336,21 @@ def test_comments_and_brackets_in_strings_leave_a_deny_policy_green() -> None:
     assert mod.write_problems(_hcl() + policy.replace('Sid = "D"', 'Sid = "a/*{"')) == []
 
 
+def test_a_deny_policy_with_a_url_in_a_one_line_condition_is_green() -> None:
+    condition = 'Condition = { StringLike = { "aws:x" = "https://a//#" } }\n Resource = '
+    assert mod.write_problems(_hcl() + _s3_policy(f"[{_DENY.replace('Resource = ', condition)}]")) == []
+
+
+@pytest.mark.parametrize("tail", ['x = "open\n', 'x = "${a # b}"\n', 'x = "${a"\n', "x = <<EOF\nno end\n", "/* open\n"])
+def test_text_the_reader_cannot_finish_is_a_finding(tail: str) -> None:
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + f"locals {{\n {tail}}}\n"))
+
+
 def test_a_block_comment_is_a_finding() -> None:
     more = '/* c */ resource "aws_iam_role_policy" "more-writes" {\n role = aws_iam_role.github_ci_branch.name\n}\n'
     assert any("cannot read it" in p for p in mod.write_problems(_hcl() + more))
+    hidden = _s3_policy("local.statements").replace("policy = ", "/* c */ policy = ")
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + hidden))
 
 
 @pytest.mark.parametrize("line", ["data = local.x", "  data.aws_iam_policy_document.x.json,", "resource = local.y"])
@@ -342,3 +363,7 @@ def test_entry_point_reports_a_write_outside_the_list(monkeypatch: pytest.Monkey
     failed: list[str] = []
     mod.validate_ci_branch_state_fence(failed)
     assert len(failed) == 1 and "s3:PutObject" in failed[0]
+
+
+def test_a_string_left_open_at_the_end_of_the_text_cannot_be_read() -> None:
+    assert mod._tokens('x = "open') is None
