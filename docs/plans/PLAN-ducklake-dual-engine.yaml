@@ -15,7 +15,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6670 (Medium, ws-agents-in-github), split of rec-4810. No tier_item is
   targeted and no exit criterion closes.
 closes_criteria: []
-cites: [dec:79, dec:99, dec:230, dec:235, dec:249, dec:291]
+cites: [dec:79, dec:99, dec:230, dec:235, dec:249, dec:272, dec:291]
 scope:
   - file: src/common/ducklake_version.py
     action: Modify
@@ -170,13 +170,30 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      The governed code deploy ships the new code on the 1.5.4 layers, and a recommendation write and read still work.
-    command: >-
-      gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&status=success&per_page=1"
-      --jq ".workflow_runs[0].head_sha" && bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip
+      The governed code deploy ships the new code on the 1.5.4 layers to every function it owns, each smoke job passes, and a
+      recommendation write and read still work.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-ducklake-dual-engine.yaml) && test -n "$build" || { echo "WAIT: no build on main"; exit 1; }
+      runs=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[].id')
+      bad=0
+      for pair in deploy-serving:smoke deploy-maintenance:maintenance-smoke deploy-telemetry-twin:telemetry-twin-smoke deploy-telemetry:telemetry-smoke; do
+        ok=
+        for id in $runs; do
+          jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+          job=$(echo "$jobs" | sed -n "s/^${pair%:*} //p"); test -n "$job" || continue
+          echo "$jobs" | grep -q "^${pair#*:} " || continue
+          deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+          git merge-base --is-ancestor "$build" "$deployed" && ok=contains
+          echo "${pair%:*} run $id deployed $deployed ${ok:-lacks the build}"
+          break
+        done
+        test -n "$ok" || bad=1
+      done
+      test "$bad" = 0 && bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip
     expected: >-
-      the head_sha is this merge or a descendant of it (git merge-base --is-ancestor), the run's deploy job did not skip, and the
-      round trip prints its success line
+      four lines "<deploy job> run <id> deployed <sha> contains", then the round trip prints its success line, exit 0. The commit
+      is the deploy gate's choice (LAMBDA_ARTIFACT_SHA, Decision 249 cl.2), never the run's head_sha. Before the deploy exists,
+      WAIT or "lacks the build" is a wait, not a failure.
     fix_if: the round trip fails with a version error; revert the merge, never edit the function by hand
     hermetic: false
     after_merge: true
@@ -224,8 +241,8 @@ constraints:
   - DuckLake format 1.1 cannot be undone; no code path may create or migrate to it.
   - No operator step and no grant change; delete-grant.patch in the handoff folder is not part of this plan.
 context:
-  - "Decision-scout round 1: FLAGS_FOUND. Decisions triaged: 262 of 262. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. CITE 79, 99, 230, 235, 249, 291. Serves: NS.1 2/5."
-  - "Decision 99 (WARN), deferred: DUCKLAKE_ENGINE_VERSION only selects among versions declared in version.yaml and nothing sets it here. rec-4253, the first change to set it, carries the amendment to Decision 99."
+  - "Decision-scout round 2: FLAGS_FOUND, no BLOCK. Decisions triaged: 262 of 262. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. CITE 79, 99, 230, 235, 249, 272, 291. Serves: NS.1 2/5."
+  - "Decision 99 (WARN), deferred: DUCKLAKE_ENGINE_VERSION only selects among versions declared in version.yaml and nothing sets it here. rec-4253, the first change to set it, carries the amendment to Decision 99. Decision 249 (NOTE), fixed: step 6 reads the commit the gate deployed, not the run's head_sha."
   - "Delete permission (operator's choice on the project thread's decision card, 2026-12-24): left out of this plan. Measured on 2.0.1: a commit that removes one of a table's data files sends DELETE on ducklake_table_column_stats. For the telemetry writer that is registering a tenant or project, or changing a project's details; ordinary appends send UPDATE and pass. The rehearsal re-measures on the 2.0.x it moves to, then asks. Until then two login tests (six nodes) are red on 2.0.1 and left out of step 4's 2.0.1 run by name; both still run on 1.5.4."
   - "Unread results: the maintenance code already reads every table-function result; smoke_actions.py was the one call in src that did not (grep of src for ducklake_ table functions, 2026-12-24)."
   - "Order of the whole upgrade: rec-6670 (this plan); rec-4253 (each engine's layers live side by side, with DUCKLAKE_ENGINE_VERSION set on every function); a rehearsal on canary functions and a database clone; rec-4810 (the switch); removal of the old layers."
@@ -235,12 +252,13 @@ context:
   - "Finding for the switch, not this plan: at the telemetry reader's 300 MB limit a busy-day text read that fits on 1.5.4 runs out of memory on 2.0.1 unless enable_external_file_cache is off and disable_parquet_prefetching is on. rec-6603's reader fix sets both, so it goes live before the switch."
   - "All ten transaction blocks in src were read: each rolls back on any error, so 2.0's abort-on-error needs no edit."
   - "Kept, their nodes unedited: tests/test_ducklake_dq_checks.py kept; graduated shards ducklake-lockstep-reports-requirements-exception, ducklake-lockstep-reports-unreadable-surface, ducklake-session-utc-timezone, telemetry-owner-role-membership, ducklake-ec6-probe-measures-calendar-days, ops-row-rules-contracts and ops-writer-typed-terminal-errors kept."
-  - "The telemetry content reader bundles the same files but has its own approved deploy; it picks this up with rec-6603's deploy. Unset setting and 1.5.4 layers mean the old code stays right until then."
-  - "Unbuilt work on the same files: rec-6603 (content reader and event reads), rec-6634 (append.py MERGE parameters, same test file tests/telemetry/test_append_ducklake_integration.py), rec-3908 (PR 3321, maintenance handler). None edits a line this plan edits; whichever lands second brings main in."
+  - "Decision 79 (WARN), deferred: the telemetry content reader bundles both edited modules but has its own approved deploy (Decision 272 cl.1), and rec-5333, open, decides whether a shared-module edit owes it one. It picks this up at its next deploy; with the setting unset and 1.5.4 layers its old code stays right until then."
+  - "Work on nearby files: rec-6603 (PR 3371) and rec-6634 (PR 3462) are on main and touch no scope file; rec-3908 (PR 3321, maintenance handler) is open. None edits a line this plan edits; whichever lands second brings main in."
   - "Independent consult 2026-12-23 recommended the setting plus side-by-side layers and this cut; adopted, with a declared list of rehearsed engines."
-  - "Prototype and handoff: /mnt/project-files/duckdb-2-upgrade-rec-4810/ (prototype.patch applies to main at a7a74038)."
+  - "Prototype and handoff: /mnt/project-files/duckdb-2-upgrade-rec-4810/ (prototype.patch applies to main at f9bfadac, 2026-12-24)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:759ffd18008bc0b1054550a48340845319bf19b7fdbf2bdd9495efde94628030"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:95a7b67b75e84d797e2ed94e473c783b0c22ad9b7ee132d1edfa4705e4ee163b"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
