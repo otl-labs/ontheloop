@@ -33,6 +33,7 @@ from scripts.telemetry_capture import transport
 from scripts.telemetry_capture.state import DEFAULT_CATALOG, paired_catalog
 from scripts.telemetry_verify import compare, derive, monitor_compare
 from scripts.telemetry_verify.alarms import raise_alarms
+from scripts.telemetry_verify.quiet import logging_silenced
 from scripts.telemetry_verify.rows import decode_rows, read_tree
 from src.telemetry_client import blob_delivery as bd
 from src.turn_capture.record_turn import PARSER_VERSION, PRODUCER
@@ -412,8 +413,8 @@ def parser() -> argparse.ArgumentParser:
     return built
 
 
+@logging_silenced()
 def main(argv: list[str] | None = None, *, env: golden.Env | None = None, hooks: Hooks | None = None) -> int:
-    logging.disable(logging.CRITICAL)
     args = parser().parse_args(argv)
     hooks = hooks or Hooks()
     if hooks.caller is None:
@@ -446,4 +447,6 @@ def main(argv: list[str] | None = None, *, env: golden.Env | None = None, hooks:
 
 
 if __name__ == "__main__":  # pragma: no cover
+    # Restored by main(); the process itself stays silent until it exits, since late warnings can carry a host.
+    logging.disable(logging.CRITICAL)
     sys.exit(main())

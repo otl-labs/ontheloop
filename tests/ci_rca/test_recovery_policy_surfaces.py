@@ -51,6 +51,14 @@ class TestDecisionEntry:
         # Decision 73 compacted (rec-5445): its note retired with its body, and its stub names Decision 226 instead.
         assert "Decision 226" in _entry(73)
 
+    def test_class_tally_amendment_is_annotated_on_226(self) -> None:
+        log = _read("docs/DECISIONS.md")
+        note = re.search(
+            r"^> \*\*Amended by Decision (\d+) \(\d{4}-\d{2}-\d{2}\):\*\* Clause 5", decision_entry(log, 226), re.M
+        )
+        assert note, "Decision 226 carries no clause 5 Amended-by line"
+        assert "A prevention is owed when a failing check comes back" in decision_entry(log, int(note.group(1)))
+
     def test_slo_hours_match_the_contract(self) -> None:
         entry = _entry(226)
         hours = _yaml("docs/contracts/red-main-recovery.yaml")["recovery_policy"]["slo_hours"]
@@ -78,6 +86,14 @@ class TestContractPolicy:
         surface = contract["evaluator"]["agent_surface"]
         assert (ROOT / surface).is_file()
 
+    def test_update_priority_rule_is_declared(self) -> None:
+        text = (ROOT / "docs/contracts/ops_recommendations.yaml").read_text(encoding="utf-8")
+        line = next(ln for ln in text.splitlines() if ln.startswith('        ci_rca: "Decision 226'))
+        assert "update_rec" in line and "rec-6722" in line
+        coverage = _yaml("docs/contracts/red-main-recovery.yaml")["recovery_policy"]["coverage"]
+        selector = "tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule"
+        assert selector in coverage["cl1_track_and_priority"]
+
     def test_policy_values_match_the_code_constants(self) -> None:
         from scripts.ops_portal import closure_gate
 
@@ -87,6 +103,11 @@ class TestContractPolicy:
         assert policy["test_path_prefix"] == closure_gate._TEST_PATH_PREFIX
         assert tuple(policy["bookkeeping_prefixes"]) == closure_gate.bookkeeping_prefixes()
         assert policy["preventive"]["window_days"] == 90 and policy["preventive"]["threshold"] == 2
+
+    def test_class_key_policy_names_the_built_key(self) -> None:
+        preventive = _yaml("docs/contracts/red-main-recovery.yaml")["recovery_policy"]["preventive"]
+        assert "ci_rca_schema" in preventive["class_key"] and "class_key" in preventive["class_key"]
+        assert preventive["window_days"] == 90 and preventive["threshold"] == 2
 
     def test_halt_rules_in_order(self) -> None:
         rules = _yaml("docs/contracts/red-main-recovery.yaml")["recovery_policy"]["halt"]["rules"]
@@ -100,7 +121,11 @@ class TestContractPolicy:
                 assert path.is_file(), selector
                 for part in selector.split("::")[1:]:
                     assert part in path.read_text(encoding="utf-8"), selector
-        assert sorted(coverage["residuals"].values()) == ["rec-4441", "rec-4442", "rec-4444"]
+        assert sorted(coverage["residuals"].values()) == ["rec-4442", "rec-4444"]
+        for selector in coverage["cl5_class_tally"]:
+            path = ROOT / selector.split("::")[0]
+            assert path.is_file(), selector
+            assert selector.split("::")[-1] in path.read_text(encoding="utf-8"), selector
 
     def test_lifecycle_projection_fields_and_disposition(self) -> None:
         lifecycle = _yaml("docs/contracts/ci-rca-lifecycle.yaml")

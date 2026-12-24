@@ -47,10 +47,9 @@ name: deploy-ducklake-lambdas
 #      and cannot see production ops_decisions (why deploy run 8 reported green over a broken
 #      table).
 #   4. deploy-serving (needs reconcile-gate AND deploy-maintenance -- Actions cannot read a
-#      non-listed job's outputs): `--ducklake-deploy-only` skips build/upload entirely and deploys
-#      writer + reader + catalog-dr from the artifacts deploy-maintenance already uploaded (avoids
-#      a double build/upload of the same artifacts, and desynchronising a deploy record's
-#      code_sha256 from the S3 bytes it names).
+#      non-listed job's outputs): `--ducklake-deploy-only` builds only the writer, reader and
+#      catalog-dr zips in this job, sends them straight to Lambda and uploads nothing (rec-6661): no leg
+#      installs a zip read back from lambda-packages/.
 #   5. deploy-telemetry-twin (needs deploy-maintenance): deploys the smoke-pinned telemetry writer twin, ungated on
 #      the reconcile state (it holds only smoke rows) like the maintenance functions.
 #   6. telemetry-twin-smoke (needs deploy-telemetry-twin, maintenance-smoke AND deploy-serving, with !cancelled() and
@@ -176,7 +175,7 @@ jobs:
         # NOT blanket: it is scoped by DEPLOY_ROLE_PROVISIONED (see below).
         id: oidc_deploy
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -218,10 +217,9 @@ jobs:
         run: pip install pyyaml pydantic
 
       - name: Build + upload ALL DuckLake artifacts, deploy maintenance + maintenance-smoke only
-        # Builds and uploads all artifacts (every function zip + three layers) as before -- deploy-
-        # serving later reuses these same uploaded artifacts via --ducklake-deploy-only, so they
-        # must not be built twice. --ducklake-functions narrows WHICH functions get their code
-        # updated to just the two maintenance functions (DOUBLE-BUILD avoidance).
+        # Uploads every function zip and the three layers, which Terraform and the restore rehearsal read; the
+        # later legs build their own function zips. --ducklake-functions narrows WHICH functions get their code
+        # updated to just the two maintenance functions.
         id: deploy_code
         if: steps.oidc_deploy.outcome == 'success'
         run: |
@@ -250,7 +248,7 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
 
       - name: Configure AWS credentials (OIDC -- github_ci_branch role, DuckLake maintenance-smoke invoke)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -356,7 +354,7 @@ jobs:
         # DEPLOY_ROLE_PROVISIONED repo variable (T2.49 / DEP-12, one shared role/signal).
         id: oidc_deploy
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -385,10 +383,9 @@ jobs:
         if: steps.oidc_deploy.outcome == 'success'
         run: pip install pyyaml pydantic
 
-      - name: Deploy the serving functions from existing S3 artifacts (--ducklake-deploy-only)
-        # No build/upload here -- deploy-maintenance already built + uploaded all artifacts
-        # this run. Skipping the rebuild avoids the DOUBLE-BUILD hazard (re-uploading identical
-        # bytes and desynchronising a deploy record's code_sha256 from the S3 key it names).
+      - name: Deploy the serving functions from zips built in this job (--ducklake-deploy-only)
+        # The function zips are built here from the gate-sha checkout and sent straight to Lambda (rec-6661). Nothing is
+        # read from lambda-packages/, and nothing is uploaded: deploy-maintenance already uploaded this run's artifacts.
         id: deploy_code
         if: steps.oidc_deploy.outcome == 'success'
         run: |
@@ -425,7 +422,7 @@ jobs:
         # DEPLOY_ROLE_PROVISIONED repo variable (T2.49 / DEP-12, one shared role/signal).
         id: oidc_deploy
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -454,10 +451,9 @@ jobs:
         if: steps.oidc_deploy.outcome == 'success'
         run: pip install pyyaml pydantic
 
-      - name: Deploy the smoke telemetry writer twin from existing S3 artifacts (--ducklake-deploy-only)
-        # No build/upload here -- deploy-maintenance already built + uploaded all artifacts
-        # this run. Skipping the rebuild avoids the DOUBLE-BUILD hazard (re-uploading identical
-        # bytes and desynchronising a deploy record's code_sha256 from the S3 key it names).
+      - name: Deploy the smoke telemetry writer twin from zips built in this job (--ducklake-deploy-only)
+        # The function zips are built here from the gate-sha checkout and sent straight to Lambda (rec-6661). Nothing is
+        # read from lambda-packages/, and nothing is uploaded: deploy-maintenance already uploaded this run's artifacts.
         id: deploy_code
         if: steps.oidc_deploy.outcome == 'success'
         run: |
@@ -486,7 +482,7 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
 
       - name: Configure AWS credentials (OIDC -- github_ci_branch role, DuckLake telemetry twin invoke)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -551,7 +547,7 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
 
       - name: Configure AWS credentials (OIDC -- github_ci_branch role, DuckLake writer+reader invoke)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -627,7 +623,7 @@ jobs:
         # DEPLOY_ROLE_PROVISIONED repo variable (T2.49 / DEP-12, one shared role/signal).
         id: oidc_deploy
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
@@ -670,10 +666,9 @@ jobs:
             echo "::notice::TELEMETRY_PRODUCTION_HOLD - the production telemetry writer and reader are not redeployed until the pending column is added (docs/contracts/deploy-paths.yaml, code-deploy recovery)."
           fi
 
-      - name: Deploy the production telemetry functions from existing S3 artifacts (--ducklake-deploy-only)
-        # No build/upload here -- deploy-maintenance already built + uploaded all artifacts
-        # this run. Skipping the rebuild avoids the DOUBLE-BUILD hazard (re-uploading identical
-        # bytes and desynchronising a deploy record's code_sha256 from the S3 key it names).
+      - name: Deploy the production telemetry functions from zips built in this job (--ducklake-deploy-only)
+        # The function zips are built here from the gate-sha checkout and sent straight to Lambda (rec-6661). Nothing is
+        # read from lambda-packages/, and nothing is uploaded: deploy-maintenance already uploaded this run's artifacts.
         id: deploy_code
         if: steps.oidc_deploy.outcome == 'success' && steps.hold.outputs.held == 'false'
         run: |
@@ -702,7 +697,7 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
 
       - name: Configure AWS credentials (OIDC -- github_ci_branch role, DuckLake telemetry writer and reader invoke)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         env:
           MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
