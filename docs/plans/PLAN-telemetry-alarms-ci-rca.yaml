@@ -1,0 +1,132 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-alarms-ci-rca
+intent: >-
+  When a telemetry alarm goes into ALARM, CI-RCA diagnoses it from the function's own logs and files or bumps one Critical rec
+  for that alarm. Recursive improvement depends on full telemetry capture, so a capture failure must reach a root cause, not
+  only an inbox (rec-6855, NS.6). Emails stay on until the route is proven; switching them off is its own rec.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-telemetry-alarms-ci-rca.yaml
+phase: >-
+  rec-6855: the alarm route of the telemetry functions T2.36 (complete) put in production; closes no criterion.
+closes_criteria: []
+cites: [dec:39, dec:55, dec:101, dec:142, dec:205, dec:226, dec:250, dec:267, dec:270, dec:297]
+amends: []
+introduces: []
+scope:
+  - file: config/ci_rca/telemetry_alarms.yaml
+    action: Create
+    purpose: >-
+      The one list. routed holds the name prefix ducklake-telemetry- and the five exact dead-man names
+      (agent-platform-workflow-dispatch-not-fired- for persona-telemetry-send, telemetry-arrival, telemetry-causal-chain,
+      telemetry-golden-replay and telemetry-verification). evidence maps a name prefix (longest wins) to the log group that
+      explains it, with the source paths the diagnosis should open. The Terraform literals repeat it and a test holds them equal.
+  - file: scripts/ci_rca/telemetry_alarm.py
+    action: Create
+    purpose: >-
+      The deterministic check. It reads the routed alarms and their state history since the saved cursor (26 h when there is none),
+      and reports each alarm with at least one new change into ALARM once, however many episodes it had. For each it prints the
+      alarm's metric, threshold, state reason and datapoints, its episodes of the last seven days, and counts from its log group
+      around the episode, grouped by an allow-list of fields (action or verb, component, status, error class, repository frame,
+      runtime error type; for the API log, route, status, integration status). No other field, raw line, ARN or id is ever printed
+      (Decision 101). It writes one junit case per alarm whose type and message hold the alarm name only, so the fingerprint is
+      stable per alarm. It reads one line from every listed log group on every run, so a lost permission is red the same day. It
+      waits until 90 s after the run was created before reading, which covers an alarm the dispatcher's 60 s skip window dropped.
+      Exit 0 with no new alarm, 1 with one, 2 when a source could not be read (cursor not moved).
+  - file: .github/workflows/telemetry-alarm.yml
+    action: Create
+    purpose: >-
+      Runs the check on main as the CI branch role, started by the alarm event through the dispatcher, by its daily row and by
+      hand. Cursor in the Actions cache (persona-telemetry-send precedent), saved only after the pytest-junit artifact is uploaded.
+      One job, no LLM.
+  - file: .github/workflows/ci-rca.yml
+    action: Modify
+    purpose: >-
+      Adds telemetry-alarm to the watched list; for that workflow leaves ANCHOR_SHA empty (the per-commit status layer would
+      skip a second alarm on the same main head) and sets CI_RCA_LIVE_STATE; adds queue max to the concurrency group, since GitHub
+      otherwise cancels an older pending run of the same head and workflow.
+  - file: scripts/ops_portal/ci_rca_lifecycle.py
+    action: Modify
+    purpose: >-
+      classify_closed_head reads CI_RCA_LIVE_STATE and then never answers drop. An alarm reports live state, not a commit, so
+      "the failing commit is older than the fix" does not apply to it; both callers go through this function.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: telemetry-alarm row, not_a_gate and watched, red once per new alarm and never while one merely stays in ALARM.
+  - file: .claude/agents/scheduled/ci-rca.md
+    action: Modify
+    purpose: >-
+      A short section for a telemetry-alarm bundle: the failing case is an alarm, the log holds the evidence, open the source paths
+      it names, name the failing code in --file, and say what is unproven instead of naming the alarm as the cause.
+  - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    action: Modify
+    purpose: Row telemetry-alarm, daily, skip window 60 s; a header line says one event rule may also start this row.
+  - file: .github/workflows/deploy-prod-lambdas.yml
+    action: Modify
+    purpose: The smoke's expected row list gains telemetry-alarm.
+  - file: terraform/personal/telemetry_alarm_route.tf
+    action: Create
+    purpose: >-
+      The daily rule, target, permission and not-fired alarm of the row, plus one event rule on CloudWatch alarm state changes
+      into ALARM for the routed names, with the same constant input to the same dispatcher and its own invoke permission.
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: >-
+      The CI branch role reads the routed alarms' state history, and FilterLogEvents on the listed log groups only (telemetry
+      reader, writer, writer smoke, maintenance and the DuckLake API access log).
+  - file: docs/contracts/github-actions-evidence.yaml
+    action: Modify
+    purpose: The new workflow's pytest-junit upload row, and one amendment_log entry.
+  - file: docs/contracts/ci-rca-lifecycle.yaml
+    action: Modify
+    purpose: >-
+      One amendment_log entry and one terse row on live-state signals (the file is 13 lines under its cap): one rec per alarm, always a regression on a closed head, and closure only on a merged fix or an
+      operator disposition, never because the alarm went back to OK.
+  - file: tests/test_ci_rca_telemetry_alarm.py
+    action: Create
+    purpose: >-
+      rec-6855's acceptance node plus the check's behaviour: every telemetry alarm in Terraform is routed and has evidence, the
+      Terraform literals equal the list, episodes, cursor, allow-list with planted identifiers, junit to one
+      bundle per alarm, a closed head read as a regression under CI_RCA_LIVE_STATE and as a drop without it, and the workflow's shape.
+  - file: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py
+    action: Modify
+    purpose: >-
+      The stack test reads the new file, holds the new row, and holds the one event rule beside the row rules (shard
+      scheduled-workflow-dispatch-stack is kept).
+bundled_recommendations: [rec-6855]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Draft; settled before critique.
+infrastructure_dependencies:
+  - "Order: the merge's automatic apply creates the rules and the grants; the dispatcher's new row ships through deploy-prod-lambdas after main's CI. An alarm in between makes the dispatcher log an unknown row and email its error alarm; the first daily run then reads the missed alarm from history."
+acceptance_criteria:
+  - Every telemetry alarm in terraform/personal reaches a CI-RCA watched red run when it goes into ALARM, including one that clears again before the run reads it.
+  - Two different alarms on one main commit give two recs; the same alarm again bumps its open rec and starts no second diagnosis.
+  - The same alarm after its rec closed files a new rec marked as a regression, whatever commit main is on.
+  - The diagnosis run is given log evidence from around the alarm, and nothing it prints or uploads holds an id, ARN, caller or transcript text.
+  - A forced reader failure ends in one CI-RCA rec for ducklake-telemetry-reader-errors.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The route end to end over fakes, with its red cases.
+    command: bin/venv-python -m pytest tests/test_ci_rca_telemetry_alarm.py::test_every_telemetry_alarm_reaches_ci_rca -q
+    expected: exit 0
+    fix_if: an alarm is unrouted
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: telemetry-alarms-reach-ci-rca
+test_obligations: []
+constraints:
+  - No step before the merge relies on the CI branch role from an agent branch (rec-4480 removes that trust).
+context:
+  - "Draft for the decision scout and the alignment sign-off; the verification plan and test obligations are completed after it."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+execution_steps:
+  - Completed after the alignment sign-off.
