@@ -1,0 +1,365 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ducklake-dual-engine
+intent: >-
+  The DuckLake code runs correctly on DuckDB 1.5.4, which production uses, and on DuckDB 2.0.x, and a function can state
+  which rehearsed engine its layers carry. Nothing live changes engine. This is the first step of the DuckDB 2.0 upgrade
+  (rec-4810): it lets the later switch change a function's layers and its expected engine in one AWS call, without the
+  period in which every function refuses to connect.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ducklake-dual-engine.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6670 (Medium, ws-agents-in-github), split of rec-4810. No tier_item is
+  targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:79, dec:99, dec:230, dec:235, dec:249, dec:272, dec:291]
+scope:
+  - file: src/common/ducklake_version.py
+    action: Modify
+    purpose: >-
+      New attach_format_option(engine_version): the ATTACH option that holds a catalog at the declared format on a 2.x
+      engine, empty on 1.x (1.5.4 rejects the option). New expected_engine_version(): the pin when DUCKLAKE_ENGINE_VERSION is
+      unset, else that value, refused with ValueError when it is empty, not in verified_engine_versions, or that key is not a list.
+  - file: src/common/ducklake_runtime.py
+    action: Modify
+    purpose: >-
+      assert_duckdb_version compares the live engine with expected_engine_version(), still by exact equality;
+      open_connection appends attach_format_option to the ATTACH options.
+  - file: config/lambda/ducklake/version.yaml
+    action: Modify
+    purpose: >-
+      Gains verified_engine_versions, ["1.5.4"] here, so no function can state 2.x yet. The bump instructions name the module that exists,
+      requirements.in and the pip-compile step (rec-3842).
+  - file: src/common/ducklake_dq_checks.py
+    action: Modify
+    purpose: The list_filter arrow lambda becomes the lambda keyword form, which both engines accept.
+  - file: src/lambdas/ducklake_maintenance/restore_rehearsal_file_catalog.py
+    action: Modify
+    purpose: The empty file catalog it creates is held at the declared format too, else 2.x makes a 1.1 file whose columns do not match the copy.
+  - file: src/lambdas/ducklake_writer/smoke_actions.py
+    action: Modify
+    purpose: action_partition_probe reads the merge call's result; 2.x streams results, so an unread one may not have finished its work.
+  - file: scripts/checks/misc/validate_ducklake_version_lockstep.py
+    action: Modify
+    purpose: The compiled duckdb pin must equal the declared version; today any higher pin passes (rec-3840).
+  - file: docs/runbooks/ducklake-catalog-operations.md
+    action: Modify
+    purpose: >-
+      version_bump_surfaces and step 1 of the clone-rehearsal gate name scripts.sync.ducklake_version (the module that exists),
+      requirements.in as the floor it syncs and requirements.txt as the pip-compile output (rec-3842).
+  - file: tests/fixtures/duckdb_profile.py
+    action: Create
+    purpose: Reads DuckLake scans and the statement text from a JSON profile in the 1.5 shape and the 2.x shape.
+  - file: tests/fixtures/ducklake_pg_stage.py
+    action: Modify
+    purpose: >-
+      The stage's version check reads the pin through the loader, so DUCKLAKE_VERSION_CONFIG can name a 2.x engine; it stays an
+      equality. The stage also fails when a catalog it created is not in the declared format (1.0), read from ducklake_metadata.
+  - file: tests/test_ducklake_version.py
+    action: Modify
+    purpose: >-
+      Nodes for attach_format_option, expected_engine_version (unset; stated; refused for "", "2.0.0" and "2", three cases of one node;
+      no list declared) and the header's instructions. The literal 1.5.4 assertion becomes: the loader's pin equals the value read
+      straight from the file the loader resolves (DUCKLAKE_VERSION_CONFIG when set), is X.Y.Z and is in that file's
+      verified_engine_versions, so the switch need not edit this file.
+  - file: tests/test_sync_ducklake_version.py
+    action: Modify
+    purpose: The unmocked node compares with the loader, not a version literal.
+  - file: tests/common/test_ducklake_runtime.py
+    action: Modify
+    purpose: >-
+      New node test_open_connection_holds_the_catalog_format_on_a_2x_engine and a node that a stated engine unequal to the live one
+      is refused; the read-only node derives its expected suffix from the engine.
+  - file: tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py
+    action: Modify
+    purpose: New node test_partition_probe_reads_the_merge_result_before_it_measures.
+  - file: tests/common/test_ducklake_current_compaction_engine.py
+    action: Modify
+    purpose: Its three rewrite calls read their results before the COMMIT (unread, the race node failed in about 4 of 80 runs on 2.0.1); no assertion changes.
+  - file: tests/common/test_ducklake_partition_conformance.py
+    action: Modify
+    purpose: The merge call's result is read, for the same reason; no assertion changes.
+  - file: tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py
+    action: Modify
+    purpose: A node, two cases, that the init ATTACH carries the format option on 2.0.1 and not on 1.5.4.
+  - file: tests/checks/misc/test_validate_ducklake_version_lockstep.py
+    action: Modify
+    purpose: TestCompiledPinMatchesSsot::test_pin_above_ssot_is_rejected (rec-3840).
+  - file: tests/telemetry/test_append_ducklake_integration.py
+    action: Modify
+    purpose: The one-file merge node reads its scans through the new fixture; its assertion does not change.
+  - file: tests/common/test_ducklake_event_read_verbs_integration.py
+    action: Modify
+    purpose: Both scan nodes read through the new fixture; their assertions do not change.
+bundled_recommendations: [rec-6670, rec-3840, rec-3842]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - On 1.5.4 every ATTACH statement is unchanged and step 4's test files pass (all DuckLake engine tests but the S3 storage file, rec-6892).
+  - >-
+    On 2.0.1 step 4's test files pass except the six nodes it leaves out by name, and every catalog the Postgres stage creates is in
+    format 1.0 (the stage reads the version from ducklake_metadata and fails otherwise).
+  - With DUCKLAKE_ENGINE_VERSION unset, the engine check behaves as today. Set, it must equal the live engine and be a declared rehearsed version; empty is refused.
+  - A compiled duckdb pin above the declared version fails the lockstep check.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The engine rules, the stated-engine setting and the catalog format option.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/common/test_ducklake_runtime.py::test_open_connection_holds_the_catalog_format_on_a_2x_engine"
+      "tests/common/test_ducklake_runtime.py::test_a_stated_engine_unequal_to_the_live_one_is_refused"
+      "tests/test_ducklake_version.py::test_attach_format_option_follows_the_engine_line"
+      "tests/test_ducklake_version.py::test_expected_engine_is_the_functions_own_setting"
+      "tests/test_ducklake_version.py::test_expected_engine_refuses_an_unrehearsed_or_empty_setting" -q
+    expected: exit 0; red before (the nodes are absent)
+    expected_literals: ["9 passed"]
+    fix_if: a 2.x ATTACH lacks the format option, or an unlisted or empty setting is accepted
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: ducklake-dual-engine-rules
+  - step: 2
+    phase: pre-deploy
+    action: The lockstep check refuses a pin above the declared version, and the bump instructions name real modules.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/misc/test_validate_ducklake_version_lockstep.py::TestCompiledPinMatchesSsot::test_pin_above_ssot_is_rejected"
+      "tests/test_ducklake_version.py::test_ssot_header_names_only_importable_modules_and_every_step" -q
+    expected: exit 0; red before (the nodes are absent)
+    expected_literals: ["2 passed"]
+    fix_if: the check accepts 1.9.9 against 1.5.4, or a named module cannot be imported
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: ducklake-version-lockstep-exact-pin
+  - step: 3
+    phase: pre-deploy
+    action: The data-quality checks run on a real engine, the copied file catalog is held at the declared format, and the partition probe reads its merge.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/test_ducklake_dq_checks_duckdb.py::test_every_kind_counts_planted_violations"
+      "tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py::test_init_attach_holds_the_declared_format_on_a_2x_engine"
+      "tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py::test_partition_probe_reads_the_merge_result_before_it_measures" -q
+    expected: exit 0, 4 passed (the init ATTACH node has two cases; needs duckdb, so not hermetic)
+    fix_if: the lambda form is rejected, the init ATTACH lacks the option on 2.x, or a merge result is unread
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Needs duckdb, which the fast tier does not install; the full tier runs the three files on every main commit, and step 4 repeats
+      them on 2.0.1.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The engine test files on real DuckDB 1.5.4, then on real DuckDB 2.0.1 in a throwaway copy of the venv, whose version file
+      declares 2.0.1 through DUCKLAKE_VERSION_CONFIG. Start a local Postgres 16 first, so the scoped logins and grants are real; the files that use it share login names, so they run in one process.
+      test_ducklake_maintenance_storage.py is left out on both engines because it needs live S3 credentials; the rehearsal runs it (rec-6892).
+    command: >-
+      bash -euo pipefail -c '
+      : "${DUCKLAKE_TEST_PG_ADMIN_DSN:?}"; W=$(mktemp -d);
+      F=$(git grep -lE "duckdb|ducklake" -- "tests/common/test_*.py" "tests/telemetry/test_*.py" "tests/lambdas/**/test_*.py"
+      "tests/test_ducklake_*.py" "tests/test_sync_ducklake_version.py" | grep -v test_ducklake_maintenance_storage.py);
+      P=$(grep -lE "ducklake_pg_stage|PG_ADMIN_DSN" $F); N=$(grep -LE "ducklake_pg_stage|PG_ADMIN_DSN" $F);
+      cp -rL .venv "$W/venv"; "$W/venv/bin/python" -m pip install -q duckdb==2.0.1;
+      sed "s/1\.5\.4/2.0.1/g" config/lambda/ducklake/version.yaml > "$W/v.yaml";
+      bin/venv-python -m pytest -q -n 2 $N; bin/venv-python -m pytest -q $P;
+      export DUCKLAKE_VERSION_CONFIG="$W/v.yaml";
+      "$W/venv/bin/python" -m pytest -q -n 2 $N; "$W/venv/bin/python" -m pytest -q $P
+      -k "not test_measured_grants_cover_every_writer_verb and not test_owner_creates_then_scoped_login_verifies_seeds_and_writes"'
+    expected: all four pytest runs exit 0
+    fix_if: a node fails on one engine only; fix it in the scope rows (profile shape, lambda form, format read, an unread result) so both pass, and send any other 2.x failure back as a plan amendment; never leave out a node beyond the two tests named in the command and never lower an assertion
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: The full tier before the commit.
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0
+    fix_if: any failure this change causes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and steps 1 and 2 carry the durable regressions.
+  - step: 6
+    phase: post-deploy
+    action: >-
+      The governed code deploy ships the new code on the 1.5.4 layers to every function it owns, each smoke job passes, and a
+      recommendation write and read still work. Reads GitHub with the session's token; the round trip writes and retires one test-
+      rec through the ops API as the session's agent_platform identity.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-ducklake-dual-engine.yaml) && test -n "$build" || { echo "WAIT: no build on main"; exit 1; }
+      runs=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[].id')
+      bad=0
+      for pair in deploy-serving:smoke deploy-maintenance:maintenance-smoke deploy-telemetry-twin:telemetry-twin-smoke deploy-telemetry:telemetry-smoke; do
+        ok=
+        for id in $runs; do
+          jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+          job=$(echo "$jobs" | sed -n "s/^${pair%:*} //p"); test -n "$job" || continue
+          echo "$jobs" | grep -q "^${pair#*:} " || continue
+          deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+          git merge-base --is-ancestor "$build" "$deployed" && ok=contains
+          echo "${pair%:*} run $id deployed $deployed ${ok:-lacks the build}"
+          break
+        done
+        test -n "$ok" || bad=1
+      done
+      test "$bad" = 0 && bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip
+    expected: >-
+      four lines "<deploy job> run <id> deployed <sha> contains", then the round trip prints its success line, exit 0. The commit
+      is the deploy gate's choice (LAMBDA_ARTIFACT_SHA, Decision 249 cl.2), never the run's head_sha. Before the deploy exists,
+      WAIT or "lacks the build" is a wait, not a failure.
+    fix_if: the round trip fails with a version error; revert the merge, never edit the function by hand
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The deploy workflow runs only on a merge to main whose full tier is green.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for ducklake_telemetry_content_reader: the next deploy the operator approves for another change (this build never
+      dispatches one, Decision 272 cl.1) ships a commit containing the build. Waits on the operator; reported pending, and if none
+      came by the proof PR its row reads UNPROVEN under rec-5333.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-ducklake-dual-engine.yaml) && test -n "$build" || { echo "WAIT: no build on main"; exit 1; }
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        git merge-base --is-ancestor "$build" "$deployed" && ok=contains
+        echo "run $id deployed $deployed ${ok:-lacks the build}"
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha> contains", exit 0. "lacks the build" means no approved deploy since the merge: a wait, not a failure.'
+    fix_if: the deploy failed (the content channel's own recovery); never dispatch one from here
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: src/common/ducklake_version.py
+    behavior: a function that states a rehearsed engine expects that one, not the pin (step 1's other nodes assert the refusal and the format option)
+    verification_step: 1
+    test_selector: tests/test_ducklake_version.py::test_expected_engine_is_the_functions_own_setting
+    red_green_expectation: red before (node absent), green after
+  - source: src/common/ducklake_runtime.py
+    behavior: a 2.x ATTACH holds the catalog at format 1.0 (test_a_stated_engine_unequal_to_the_live_one_is_refused, step 1, asserts the refusal)
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_runtime.py::test_open_connection_holds_the_catalog_format_on_a_2x_engine
+    red_green_expectation: red before (node absent), green after
+  - source: config/lambda/ducklake/version.yaml
+    behavior: the bump instructions name only modules that exist, and every step
+    verification_step: 2
+    test_selector: tests/test_ducklake_version.py::test_ssot_header_names_only_importable_modules_and_every_step
+    red_green_expectation: red before (node absent), green after
+  - source: src/common/ducklake_dq_checks.py
+    behavior: the list check runs on both engines
+    verification_step: 3
+    test_selector: tests/test_ducklake_dq_checks_duckdb.py::test_every_kind_counts_planted_violations
+    red_green_expectation: green on 1.5.4 before and after; on 2.0.1 red before, green after
+  - source: src/lambdas/ducklake_maintenance/restore_rehearsal_file_catalog.py
+    behavior: the init ATTACH carries the declared-format option on a 2.x engine and not on 1.x (step 4 runs the real copy)
+    verification_step: 3
+    test_selector: tests/lambdas/ducklake_maintenance/test_restore_rehearsal_file_catalog.py::test_init_attach_holds_the_declared_format_on_a_2x_engine
+    red_green_expectation: red before (node absent), green after
+  - source: src/lambdas/ducklake_writer/smoke_actions.py
+    behavior: the merge has finished before the layout is measured
+    verification_step: 3
+    test_selector: tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py::test_partition_probe_reads_the_merge_result_before_it_measures
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/checks/misc/validate_ducklake_version_lockstep.py
+    behavior: a compiled pin above the declared version is refused
+    verification_step: 2
+    test_selector: tests/checks/misc/test_validate_ducklake_version_lockstep.py::TestCompiledPinMatchesSsot::test_pin_above_ssot_is_rejected
+    red_green_expectation: red before (node absent), green after
+constraints:
+  - No engine, layer, Terraform, requirements or catalog format change. verified_engine_versions stays ["1.5.4"].
+  - The engine check stays an exact equality and is never widened to a range or a list of accepted live versions.
+  - >-
+    DuckLake format 1.1 cannot be undone: no code that opens a deployed catalog, or a copy of one, may create or migrate to it. A few
+    test files attach throwaway local catalogs directly and may hold 1.1 on 2.x.
+  - No new operator step (step 7 waits on a deploy Decision 272 already gates) and no grant change; delete-grant.patch in the handoff folder is not part of this plan.
+context:
+  - "Decision-scout round 2: FLAGS_FOUND, no BLOCK. Decisions triaged: 262 of 262. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. CITE 79, 99, 230, 235, 249, 272, 291. Serves: NS.1 2/5."
+  - "Decision 99 (WARN), deferred: DUCKLAKE_ENGINE_VERSION only selects among versions declared in version.yaml and nothing sets it here. rec-4253, the first change to set it, carries the amendment to Decision 99. Decision 249 (NOTE), fixed: step 6 reads the commit the gate deployed, not the run's head_sha."
+  - "Delete permission (operator's choice on the project thread's decision card, 2026-12-24): left out of this plan. Measured on 2.0.1: a commit that removes one of a table's data files sends DELETE on ducklake_table_column_stats. For the telemetry writer that is registering a tenant or project, or changing a project's details; ordinary appends send UPDATE and pass. The rehearsal re-measures on the 2.0.x it moves to, then asks. Until then two login tests (six nodes) are red on 2.0.1 and left out of step 4's 2.0.1 run by name; both still run on 1.5.4."
+  - "Unread results: the maintenance code already reads every table-function result; smoke_actions.py was the one call in src that did not (grep of src for ducklake_ table functions, 2026-12-24)."
+  - "Order of the whole upgrade: rec-6670 (this plan); rec-4253 (each engine's layers live side by side, with DUCKLAKE_ENGINE_VERSION set on every function); a rehearsal on canary functions and a database clone; rec-4810 (the switch); removal of the old layers."
+  - "Why a setting: layers and environment change in one UpdateFunctionConfiguration call, while version.yaml ships in the code zip by another workflow, so a plain bump makes all functions refuse between the two (read from deploy-ducklake-lambdas.yml and ducklake_lambdas.tf, not run)."
+  - "Rehearsal 2026-12-23, local Postgres 16 and local files: unedited code failed 19 engine nodes on 2.0.1 that pass on 1.5.4 (the causes in rec-6670, and two tests that read the old profile format); both engines read, write, merge and compact one format 1.0 catalog in turn with equal checksums, and place rows in the same bucket partitions."
+  - "UNPROVEN here, owned by the rehearsal step: S3, live functions, memory near the limits, unpacked package size of the maintenance function."
+  - "Finding for the switch, not this plan: at the telemetry reader's 300 MB limit a busy-day text read that fits on 1.5.4 runs out of memory on 2.0.1 unless enable_external_file_cache is off and disable_parquet_prefetching is on. rec-6603's reader fix sets both, so it goes live before the switch."
+  - "All ten transaction blocks in src were read: each rolls back on any error, so 2.0's abort-on-error needs no edit."
+  - "Kept, their nodes unedited: tests/test_ducklake_dq_checks.py kept; graduated shards ducklake-lockstep-reports-requirements-exception, ducklake-lockstep-reports-unreadable-surface, ducklake-session-utc-timezone, telemetry-owner-role-membership, ducklake-ec6-probe-measures-calendar-days, ops-row-rules-contracts and ops-writer-typed-terminal-errors kept."
+  - "Decision 79, answered: the telemetry content reader bundles both edited modules and stays outside its channel's watched set (Decision 272 cl.1), so its deploy step is step 7, met by the next deploy the operator approves (rec-5333 owns the general rule). Until then its old code is right: setting unset, 1.5.4 layers. rec-4810 must not switch that function before step 7 passes."
+  - "data-pipeline (active) is affected only through its src/ wildcard: no handler imports ducklake_version.py, its manifest leaves out ducklake_runtime.py, and PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py) watches no src/common path, so no build, deploy or smoke step is owed and its copy refreshes at the next prod deploy."
+  - "Work on nearby files: rec-6603 (PR 3371) and rec-6634 (PR 3462) are on main and touch no scope file; rec-3908 (PR 3321, maintenance handler) is open. None edits a line this plan edits; whichever lands second brings main in."
+  - "Independent consult 2026-12-23 recommended the setting plus side-by-side layers and this cut; adopted, with a declared list of rehearsed engines."
+  - "Prototype and handoff: /mnt/project-files/duckdb-2-upgrade-rec-4810/ (prototype.patch applies to main at f9bfadac, 2026-12-24)."
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/test_ducklake_version.py::test_pinned_duckdb_version_reads_real_config", disposition: growth-safe-pin, cite: "tests/test_ducklake_version.py::test_pinned_duckdb_version_reads_real_config"}
+  - {candidate: "[assertion-changed] tests/test_sync_ducklake_version.py::test_get_pinned_version_real", disposition: growth-safe-pin, cite: "tests/test_sync_ducklake_version.py::test_get_pinned_version_real"}
+  - {candidate: "[assertion-changed] tests/common/test_ducklake_runtime.py::test_open_connection_read_only_adds_the_attach_option", disposition: refactor, cite: "tests/common/test_ducklake_runtime.py::test_open_connection_read_only_adds_the_attach_option"}
+  - {candidate: "[assertion-changed] tests/telemetry/test_append_ducklake_integration.py::TestDayBoundedMergeReadsExactlyOneFile::test_day_bounded_merge_scans_only_the_touched_day", disposition: refactor, cite: "tests/telemetry/test_append_ducklake_integration.py::TestDayBoundedMergeReadsExactlyOneFile"}
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:759ffd18008bc0b1054550a48340845319bf19b7fdbf2bdd9495efde94628030"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:95a7b67b75e84d797e2ed94e473c783b0c22ad9b7ee132d1edfa4705e4ee163b"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 6
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159629604071
+    findings:
+      - {id: "12b:verification_plan[step=6]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=6]", subject: "the content reader's deploy step was missing", disposition: fixed}
+      - {id: "12b:affected_artifacts", severity: blocking, origin: mechanical, anchor: "affected_artifacts", subject: "data-pipeline was not disposed of", disposition: fixed}
+      - {id: "6:context[10]", severity: blocking, origin: judgement, anchor: "context[10]", subject: "the deferral leaned on Decision 272 cl.1 against its Coverage line", disposition: fixed}
+      - {id: "12o:verification_plan[step=3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "waive, not not-applicable", disposition: fixed}
+      - {id: "12o:verification_plan[step=5]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=5]", subject: "waive, not not-applicable", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=src/lambdas/ducklake_maintenance/restore_rehearsal_file_catalog.py]", severity: blocking, origin: mechanical, anchor: "test_obligations[source=src/lambdas/ducklake_maintenance/restore_rehearsal_file_catalog.py]", subject: "the behaviour claimed more than its node asserts", disposition: fixed}
+      - {id: "5d:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "throwaway test catalogs may hold 1.1", disposition: fixed}
+      - {id: "5d:scope[src/common/ducklake_version.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_version.py]", subject: "case counts stated; step 4's real copy reads the file catalog through the READ_ONLY ATTACH on 2.0.1", disposition: fixed}
+      - {id: "5c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "identities and step 4's needs stated", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/misc/validate_ducklake_version_lockstep.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/misc/validate_ducklake_version_lockstep.py]", subject: "a non-list key is refused with ValueError; a second pin line is refused by pip itself", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "criteria made decidable; the stage now reads the format", disposition: fixed}
+      - {id: "5d:scope[docs/runbooks/ducklake-catalog-operations.md]", severity: nit, origin: mechanical, anchor: "scope[docs/runbooks/ducklake-catalog-operations.md]", subject: "the clone-rehearsal step is fixed too", disposition: fixed}
+      - {id: "5d:scope[tests/test_ducklake_version.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_ducklake_version.py]", subject: "replacement assertion and weakening dispositions recorded", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159652623296
+    findings:
+      - {id: "5d:scope[docs/runbooks/ducklake-catalog-operations.md]", severity: blocking, origin: mechanical, anchor: "scope[docs/runbooks/ducklake-catalog-operations.md]", subject: "the row names scripts.sync.ducklake_version; on main step 1 already does, line 144 (the dead name is in version.yaml's header only)", disposition: fixed}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "limited to step 4's files", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=src/common/ducklake_version.py]", severity: nit, origin: judgement, anchor: "test_obligations[source=src/common/ducklake_version.py]", subject: "both behaviours narrowed; step 1 names the format option node", disposition: fixed}
+      - {id: "5d:scope[tests/test_ducklake_version.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_ducklake_version.py]", subject: "reads the file the loader resolves", disposition: fixed}
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "fix_if says which 2.x failures are in scope; the prototype passed step 4 on 2026-12-24", disposition: fixed}
+      - {id: "5c:verification_plan[step=4]", severity: nit, origin: mechanical, anchor: "verification_plan[step=4]", subject: "pytest-xdist is in the checklist", disposition: fixed}
+      - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "no new operator step", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159669126285
+    findings:
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "only TestG4RealPathShapeAnchor needs S3: also run the rest of test_ducklake_maintenance_storage.py on 2.0.1 and report it beside step 4", disposition: build-note}
+      - {id: "5d:scope[tests/common/test_ducklake_current_compaction_engine.py]", severity: nit, origin: judgement, anchor: "scope[tests/common/test_ducklake_current_compaction_engine.py]", subject: "read the result of all three unread rewrite calls, the one that ends in ROLLBACK included", disposition: build-note}
+      - {id: "5d:verification_plan[step=1]", severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: "keep prototype.patch's cases: the no-list case is its own node, not named in step 1; the named nodes give 9 (1 + 1 + 3 + 1 + 3)", disposition: build-note}
+      - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "exit 1 with 'lacks the build' is the pending outcome: report it as pending, not as a failure", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - A local Postgres 16 is running and DUCKLAKE_TEST_PG_ADMIN_DSN names it
+  - Step 4 copies a populated .venv that carries pytest-xdist (requirements-dev), and installs duckdb 2.0.1 in the copy, so PyPI must be reachable
+execution_steps:
+  - Apply prototype.patch if it still applies cleanly to main; otherwise make the same edits by hand from the scope rows.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; the code deploy ships the previous code on the unchanged 1.5.4 layers.
