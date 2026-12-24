@@ -88,7 +88,11 @@ def _run_in_process(row: dict, root: Path) -> tuple[bool, str]:
         result = materialize_check_in_tree(row, root).run()
     except GraduationError as exc:
         return False, _first_line(str(exc))
-    return result.status.value == "PASS", _first_line(result.message or result.actual)
+    if result.status.value == "PASS":
+        return True, ""
+    return False, "; ".join(
+        p for p in (_first_line(result.message or result.actual), nodes.failure_summary(result.actual)) if p
+    )
 
 
 def _make_rg_stub_dir() -> str:
@@ -208,22 +212,30 @@ def validate_graduated_rerun(failed: list[str], root: Path | None = None) -> Non
     sensitive = [o for o in outcomes if o.load_sensitive]
     for o in sensitive:
         print(f"load-sensitive (failed in the pool, passed alone): {o.check_id}")
+    details: list[str] = []
     if listed is None:
         failed.append(problem)
+        details.append(f"known_red.yaml: {problem}")
         listed = []
     live = {o.check_id for o in outcomes}
     seen: set[str] = set()
     for check_id in listed:
         if check_id in seen:
             failed.append(f"known_red.yaml lists {check_id} twice; remove the duplicate")
+            details.append(f"{check_id}: listed twice in known_red.yaml")
         seen.add(check_id)
         if check_id not in live:
             failed.append(f"known_red.yaml lists {check_id}: retired or renamed; remove it")
+            details.append(f"{check_id}: listed in known_red.yaml but not live")
         elif check_id not in red:
             failed.append(f"known_red.yaml lists {check_id}: passes; remove it from known_red.yaml")
+            details.append(f"{check_id}: listed in known_red.yaml but passes")
     for check_id in sorted(set(red) - seen):
         o = red[check_id]
         failed.append(f"graduated record {check_id} (guard_target {o.guard_target}) is red: {o.detail}")
+        details.append(f"{check_id}: {o.detail}")
+    if details:
+        registry.failure_detail(details)
     listed_red = len(set(red) & seen)
     print(f"{len(outcomes)} graduated_records examined, {len(red)} red ({listed_red} listed), {len(sensitive)} load-sensitive")
     registry.examined(len(outcomes), unit="graduated_records")

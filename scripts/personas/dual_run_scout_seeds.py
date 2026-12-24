@@ -1,7 +1,10 @@
 """Read-only scorer for a seed-plan bank of the decision_scout dual-run (rec-5808; Decision 221 cl.2 and cl.4).
 
 CLI: python -m scripts.personas.dual_run_scout_seeds score --key K --plans DIR --run-sheet R --day-from D1 --day-to D2
-[--profile P]. Prints one JSON object; exit 0, or 1 with a typed `error: <class word>` line on stderr. No GitHub write, no
+[--in-session-from D3 --in-session-to D4] [--profile P]. The Actions lane reads D1..D2; the in-session lane reads D3..D4 (give
+both or neither; neither means D1..D2), since in-session telemetry files under the day the root session started. The output
+records both ranges as actions_days and in_session_days. Prints one JSON object; exit 0, or 1 with a typed
+`error: <class word>` line on stderr (in_session_range_incomplete when only one in-session day is given). No GitHub write, no
 warehouse write. Outside scripts/personas/dual_run so no reset source moves.
 """
 
@@ -265,8 +268,17 @@ def _valid(row: Row) -> tuple[str, ...]:
     return (*row.verdicts.blocking, *row.verdicts.clear)
 
 
-def live_loader(git: Git, day_from: str, day_to: str, profile: str | None) -> Callable[[list[dict[str, Any]]], Reads]:
-    """The reads dual_run's window_facts makes for a plan_pr row, over the run's days."""
+def live_loader(
+    git: Git,
+    day_from: str,
+    day_to: str,
+    profile: str | None,
+    *,
+    in_session_from: str | None = None,
+    in_session_to: str | None = None,
+) -> Callable[[list[dict[str, Any]]], Reads]:
+    """The reads dual_run's window_facts makes for a plan_pr row; the in-session lane has its own days when given."""
+    in_from, in_to = in_session_from or day_from, in_session_to or day_to
 
     def load(_runs: list[dict[str, Any]]) -> Reads:
         from scripts.telemetry_capture import read_route
@@ -275,7 +287,7 @@ def live_loader(git: Git, day_from: str, day_to: str, profile: str | None) -> Ca
         app_id = findings_read.verdict_app_id(ROOT)
         actions, gaps = findings_read.read_actions(_github_get, repo, app_id, day_from, day_to)
         named, content = read_route.make_routed_reader(profile).named, read_route.content_reader(profile)
-        in_rows, printed = findings_read.read_in_session_subjects(named, content, day_from, day_to)
+        in_rows, printed = findings_read.read_in_session_subjects(named, content, in_from, in_to)
         show_at = _show_at(git, repo)
         return Reads(actions, gaps, in_rows, printed, show_at, plan_pairing.tree_loader(show_at))
 
@@ -288,6 +300,8 @@ def _parser() -> argparse.ArgumentParser:
     sc = sub.add_parser("score")
     for name in ("key", "plans", "run-sheet", "day-from", "day-to"):
         sc.add_argument(f"--{name}", required=True)
+    sc.add_argument("--in-session-from", default=None)
+    sc.add_argument("--in-session-to", default=None)
     sc.add_argument("--profile", default=None)
     return parser
 
@@ -297,8 +311,15 @@ def main(argv: list[str] | None = None, git: Git | None = None) -> int:
     git = git or registration.make_git(ROOT)
     try:
         findings_read._days(args.day_from, args.day_to)
-        load = live_loader(git, args.day_from, args.day_to, args.profile)
+        if (args.in_session_from is None) != (args.in_session_to is None):
+            raise ScoreError("in_session_range_incomplete")
+        in_from, in_to = args.in_session_from or args.day_from, args.in_session_to or args.day_to
+        findings_read._days(in_from, in_to)
+        own = {"in_session_from": args.in_session_from, "in_session_to": args.in_session_to} if args.in_session_from else {}
+        load = live_loader(git, args.day_from, args.day_to, args.profile, **own)
         result = score(Path(args.key), Path(args.plans), Path(args.run_sheet), load, git, Path(__file__))
+        result["actions_days"] = [args.day_from, args.day_to]
+        result["in_session_days"] = [in_from, in_to]
         print(json.dumps(result, sort_keys=True))
     except ScoreError as exc:
         print(f"error: {exc}", file=sys.stderr)

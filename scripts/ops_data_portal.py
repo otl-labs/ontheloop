@@ -85,6 +85,7 @@ from scripts.ops_portal.ci_rca_schema import (  # noqa: F401
     _validate_ci_rca_context_v2,
     _validate_ci_rca_dispute,
     apply_track_rules,
+    assert_derived_priority,
 )
 from scripts.ops_portal.cli import main
 from scripts.ops_portal.closure_gate import (  # noqa: F401
@@ -527,6 +528,7 @@ def update_rec(
         ctx_for_stamp.update(closure_stamps)
         merged["context_v2_json"] = json.dumps(ctx_for_stamp)
 
+    assert_derived_priority(updates, existing, merged)
     gate_write("ops_recommendations", merged, insert=False, existing=existing)
 
     Recommendation.model_validate(merged)  # raises on failure

@@ -1,0 +1,138 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: claude-p-retry-sigpipe
+intent: >-
+  The claude -p retry wrapper returns claude's own exit code. Today it returns 141 at random when claude finishes
+  before the wrapper has finished writing the prompt to it, which fails an unrelated full tier and costs a re-run
+  (rec-5983).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-claude-p-retry-sigpipe.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5983 (Medium, ws-agents-in-github). No tier_item is claimed.
+cites:
+- dec:55
+implementation_declared: true
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: scripts/ci/claude_p_retry.sh
+  action: Modify
+  purpose: >-
+    On the line that pipes the prompt into claude, `|| LAST_EXIT=$?` becomes `|| LAST_EXIT=${PIPESTATUS[1]}`, so the
+    attempt's exit code is claude's and never the prompt writer's SIGPIPE (141). One comment line above it says why.
+    Nothing else changes - retries, transient detection, manifest lines, flags and output files stay as they are.
+- file: tests/test_ci_claude_p_retry.py
+  action: Modify
+  purpose: >-
+    New node test_wrapper_returns_zero_when_a_pipeline_reader_exits_early. With the existing stub (behaviour
+    stderr_warning_json, which never reads stdin and exits 0) and a 1,000,000-character prompt on stdin, larger than
+    the pipe buffer, so the writer always gets SIGPIPE, the wrapper returns 0 and its manifest result line records
+    exit 0. Existing nodes are unchanged; TestReviseNotRetried and TestPersistentTransientExhausts already hold that a
+    failing claude still fails the wrapper.
+bundled_recommendations:
+- rec-5983
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- When claude exits 0 without reading its prompt, the wrapper returns 0 and records exit 0 in the capture manifest.
+- When claude exits non-zero, the wrapper still returns non-zero, with the same attempts as today.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: rec-5983 acceptance - a claude that exits early does not turn the wrapper's exit code into 141.
+  command: >-
+    bin/venv-python -m pytest
+    tests/test_ci_claude_p_retry.py::test_wrapper_returns_zero_when_a_pipeline_reader_exits_early -q
+  expected: exit 0; red before (once the node exists the unfixed wrapper returns 141 every time)
+  expected_literals:
+  - 1 passed
+  fix_if: the wrapper returns 141 or any other non-zero code; fix the exit capture in claude_p_retry.sh, never the assertion
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: claude-p-retry-claude-own-exit
+- step: 2
+  phase: pre-deploy
+  action: The wrapper's own suite, the filing test that failed at random and the seam contract suite pass with no existing node edited.
+  command: >-
+    bin/venv-python -m pytest tests/test_ci_claude_p_retry.py tests/ci_rca/test_filing_stderr_preamble.py
+    tests/ci/test_claude_p_seam_contract.py -q
+  expected: exit 0
+  fix_if: an existing node fails; fix the wrapper, never the pinned assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: These suites already run in both tiers; step 1 graduates the new behaviour.
+- step: 3
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, one background task with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: any failure; fix and rerun the full tier from the start
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/ci/claude_p_retry.sh
+  behavior: the wrapper's exit code and manifest exit are claude's own, never the prompt writer's SIGPIPE
+  verification_step: 1
+  test_selector: tests/test_ci_claude_p_retry.py::test_wrapper_returns_zero_when_a_pipeline_reader_exits_early
+  red_green_expectation: red before (141), green after
+constraints:
+- The prompt stays on a pipe; do not write it to a file, and do not wrap printf in `|| true` (its subshell dies of the signal, so that changes nothing).
+- Retry count and transient signatures are untouched; a claude that returns a verdict is still never retried (the wrapper's own rule under Decision 55).
+- No rescue agents or workaround loops (Decision 55)
+context:
+- >-
+  Cause confirmed 2026-12-23. The measurements are recorded on rec-5983, not re-derivable from the tree; step 1
+  measures the every-time case again: with a stub that never reads stdin, 23 of 1,500 runs at 32 in
+  parallel returned 141, and a 1 MB prompt returns 141 every time. With the change both are 0, and a claude exit of 7
+  still returns 7.
+- >-
+  No caller loses a guard. ci-rca.yml, ci-rca-smoke.yml and subagent-plan-review/review.sh all run the wrapper with
+  `|| true` and judge its output file; only tests, scripts/ci/claude_p_seam_contract.py and the manifest's exit field
+  read the exit code.
+- >-
+  The build's merge changes a file the CI RCA Smoke run names, so that workflow makes one real model run on the merge
+  commit (about $0.72, the existing trigger); a red smoke is a watched red on main. It needs no proof row, because the
+  rec closes on step 1.
+- >-
+  Sign-off: the operator asked on 2026-12-23 for unclaimed CI failures to be claimed and resolved in this workspace;
+  this fix has no fork, cost, loosened check or gated wording, so nothing further is asked of them.
+- >-
+  Step 1 graduates to a new shard, ontheloop/verification_registry/entries/claude-p-retry-claude-own-exit.yaml. Kept
+  unchanged - claude-p-retry-session-manifest, claude-p-retry-stderr-transient-retry, claude-p-retry-stdout-only-output,
+  and syspath-injection-test-under-polluted-path, which only runs the same test file. red_overlap 2026-12-23 - clear, no reds.
+- Not bundled - rec-2336 (the wrapper's "overloaded" signature), a change to what counts as transient.
+- >-
+  Decision-scout r1 NO_FLAGS, CITE 55. Decisions triaged: 262 of 262. Roadmap items intersected: 1; CONFLICT: 0;
+  RELATED: 1. Serves: none 1/5. PR 3351.
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:537ca93159687015cd5a94a4698f9823bd9e3a05cb1881470a1ee4658461388a"}
+- gate: plan-critique
+  round: 1
+  verdict: PROCEED
+  blocking: 0
+  nits: 4
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158526602568"
+  category_consistency: []
+  findings:
+  - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "the context says which measurements are recorded on the rec and which the build repeats", disposition: applied-wording}
+  - {id: "12c:verification_plan[step=2].command", severity: nit, origin: judgement, anchor: "verification_plan[step=2].command", subject: "with step 2 also run tests/ci_rca/test_agent_permissions_untrusted_workspace.py, whose stub never reads its prompt either", disposition: build-note}
+  - {id: "12o:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "the new graduated shard is named and the unrelated kept one is explained", disposition: applied-wording}
+  - {id: "5d:verification_plan[step=1].fix_if", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].fix_if", subject: "fix_if covers any non-zero exit", disposition: applied-wording}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Add the test node to tests/test_ci_claude_p_retry.py and run step 1; it fails with 141.
+- Change the exit capture in scripts/ci/claude_p_retry.sh and add the one-line comment.
+- Execute the Verification Plan; loop until it passes.
+- Graduate step 1, set implementation_declared, and put the Resolves trailer for rec-5983 on the implementation commit.
+- 'Report: what was implemented, verification results'
+rollback: Revert the one line; the random 141 returns.
