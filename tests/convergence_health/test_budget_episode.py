@@ -42,3 +42,11 @@ def test_an_honest_block_gives_the_episode_it_always_gave() -> None:
 def test_every_phase_the_fast_tier_times_keeps_its_name() -> None:
     names = ["pytest", *(step.name for step in registry.pre_sequence())]
     assert [episode_from({**BLOCK, "dominant_phase": n}, _artifact(), "o/r")["dominant_phase"] for n in names] == names
+
+
+def test_a_phase_that_is_not_a_check_name_is_unknown_and_never_echoed(capsys: pytest.CaptureFixture[str]) -> None:
+    episode = episode_from({**BLOCK, "dominant_phase": "x. Dominant phase: other"}, _artifact(), "o/r")
+    out = capsys.readouterr().out
+    assert episode["dominant_phase"] == "unknown"
+    assert "artifact 1 names no usable phase" in out
+    assert "Dominant phase" not in out
