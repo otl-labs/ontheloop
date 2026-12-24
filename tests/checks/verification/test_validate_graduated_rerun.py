@@ -1,6 +1,7 @@
 """Mirror of scripts/checks/verification/validate_graduated_rerun.py (standing re-run of graduated records)."""
 
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -105,6 +106,24 @@ class TestRerun:
         failed = _run(tmp_path)
         assert failed
         assert "twice" in failed[0]
+
+    def test_every_failure_is_declared_under_a_stable_head(self, tmp_path: Path) -> None:
+        """The head (text before the first ": ") is what CI RCA groups on: the record, never the failing test."""
+        _record(tmp_path, "rec-red", RED)
+        _record(tmp_path, "rec-ok")
+        _listed(tmp_path, ["rec-ok", "rec-gone", "rec-gone"])
+        assert len(_run(tmp_path)) == 5
+        items = registry.pop_failure_detail()
+        assert items is not None
+        assert [i.split(": ", 1)[0] for i in items] == ["rec-ok", "rec-gone", "rec-gone", "rec-gone", "rec-red"]
+        (tmp_path / known_red_rel()).unlink()
+        _run(tmp_path)
+        items = registry.pop_failure_detail()
+        assert items is not None
+        assert items[0].startswith("known_red.yaml: ")
+        _listed(tmp_path, ["rec-red"])
+        assert _run(tmp_path) == []
+        assert registry.pop_failure_detail() is None
 
     def test_missing_list_file_fails(self, tmp_path: Path) -> None:
         _record(tmp_path, "rec-ok")
@@ -267,6 +286,33 @@ class TestHelpers:
         assert '"passed": true' in capsys.readouterr().out
         assert rerun._child_main(["--check-id", "absent", "--root", str(tmp_path)]) == 0
         assert "not found" in capsys.readouterr().out
+
+    def test_red_pytest_command_detail_names_failing_node(self, tmp_path: Path) -> None:
+        (tmp_path / "tests").mkdir()
+        body = (
+            "import pytest\n\n\n@pytest.mark.parametrize('v', ['a b', 'c - d'])\n"
+            "def test_boom(v): assert v == 'c - d', 'secret-looking message'\n\n\ndef test_ok(): pass\n"
+        )
+        (tmp_path / "tests" / "test_x.py").write_text(body, encoding="utf-8")
+        run = f"echo a-plugin-warning >&2; {sys.executable} -m pytest tests/test_x.py -q"
+        _record(tmp_path, "rec-exit", ["bash", "-c", run])
+        _record(
+            tmp_path,
+            "rec-match",
+            primitive_slot="command_output_matches",
+            check_spec={"command": ["bash", "-c", run], "expected": "3 passed", "use_regex": True},
+        )
+        _listed(tmp_path, [])
+        failed = _run(tmp_path)
+        named = "failing: tests/test_x.py::test_boom[a b]; 1 failed, 2 passed"
+        assert [f.split(" is red: ", 1)[1] for f in failed] == [
+            f"Command exited 1; {named}",
+            f"Expected pattern '3 passed'; {named}",
+        ]
+        assert registry.pop_failure_detail() == [
+            f"rec-exit: Command exited 1; {named}",
+            f"rec-match: Expected pattern '3 passed'; {named}",
+        ]
 
     def test_malformed_known_red_list_fails(self, tmp_path: Path) -> None:
         _record(tmp_path, "rec-ok")

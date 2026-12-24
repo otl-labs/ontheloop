@@ -198,6 +198,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=False,
         help="File non_conformant recs as source=ci_rca_warn_period_audit (capped per invocation); default is report-only",
     )
+    bv.add_argument("--assert-conformant", metavar="PARENT_ID", help="Read-only probe of one parent rec; exit 0, 1 or 2")
     bv.add_argument(
         "--json",
         action="store_true",
@@ -295,6 +296,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         update_decision,
         update_rec,
     )
+    from scripts.ops_portal.warn_period_probe import assert_conformant  # noqa: PLC0415
 
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -522,6 +524,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 1
         print(json.dumps(result, indent=2))
         return 0
+
+    if args.back_validate and args.assert_conformant is not None:
+        if args.refile_audit or args.json_output:
+            print("ERROR: --assert-conformant takes neither --refile-audit nor --json", file=sys.stderr)
+            return 2
+        return assert_conformant(args.assert_conformant, since=args.since, profile=args.profile)
 
     if args.back_validate:
         result = back_validate_ci_rca(since=args.since, refile_audit=args.refile_audit, profile=args.profile)

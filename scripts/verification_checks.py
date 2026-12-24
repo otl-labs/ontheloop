@@ -73,7 +73,8 @@ class CommandExitZeroCheck(BaseCheck):
         return CheckResult(
             status=CheckStatus.FAIL,
             message=f"Command exited {result.returncode}",
-            actual=result.stderr.strip() or result.stdout.strip(),
+            # Both streams: pytest names its failures on stdout while a plugin warning alone fills stderr (rec-6146).
+            actual="\n".join(s for s in (result.stdout.strip(), result.stderr.strip()) if s),
         )
 
 

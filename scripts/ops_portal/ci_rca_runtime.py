@@ -22,7 +22,7 @@ from scripts.ops_portal.ci_rca_schema import (
     _load_and_verify_bundle,
     _stamp_warn_mode_reject,
     _validate_ci_rca_context_v2,
-    preventive_deficiency,
+    class_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -228,6 +228,9 @@ def _run_ci_rca_cross_check(
         context_v2_json["failure_category"] = bundle["failure_category"]
     if bundle.get("workflow_to_tier_resolution"):
         context_v2_json["workflow_tier"] = bundle["workflow_to_tier_resolution"]
+    key = class_key(bundle)
+    if key:
+        context_v2_json["class_key"] = key
     # ci-rca-identity-lifecycle: affected_nodeids (v2 junit-parsed cause-group membership) and
     # escape_class (Decision 135 selection-manifest attribution, when the workflow step stamped
     # it onto the bundle) are likewise portal-derived from the verified bundle, never agent-authored.
@@ -337,6 +340,31 @@ def _run_ci_rca_cross_check(
     _stamp_warn_mode_reject(context_v2_json, tags or ["cross_check_disagreement"])
 
 
+def classify_ci_rca_row(row: dict) -> tuple[str, list[str]]:
+    """(bucket, failing_checks) for one source=ci_rca row; the report and the warn-period probe both read it."""
+    ctx_raw = row.get("context_v2_json") or ""
+    if not ctx_raw:
+        return "legacy_no_schema", []
+    if isinstance(ctx_raw, str):
+        try:
+            ctx = json.loads(ctx_raw)
+        except json.JSONDecodeError:
+            ctx = {}
+    else:
+        ctx = ctx_raw
+    if not isinstance(ctx, dict):
+        ctx = {}
+    deficiencies = _validate_ci_rca_context_v2(ctx)
+    warn_marker = ctx.get("warn_mode_reject") or {}
+    # CIRCA-04: exclude ALL schema_-prefixed marker tags (not just the bare "schema_deficiency"),
+    # since the per-rule stamp site now stamps stable schema_<rule> tags (e.g.
+    # schema_why_chain_too_long) that must not double-count as a non_schema_reason.
+    non_schema_reasons = [r for r in warn_marker.get("reasons", []) if not r.startswith("schema")]
+    if deficiencies or non_schema_reasons:
+        return "non_conformant", deficiencies + non_schema_reasons
+    return "conformant", []
+
+
 def back_validate_ci_rca(
     cache_rows: Optional[list[dict]] = None,
     since: str = _CI_RCA_BACK_VALIDATE_DEFAULT_SINCE,
@@ -397,29 +425,11 @@ def back_validate_ci_rca(
         if created < since:
             continue
         rec_id = row.get("id", "")
-        ctx_raw = row.get("context_v2_json") or ""
-        if not ctx_raw:
+        bucket, failing_checks = classify_ci_rca_row(row)
+        if bucket == "legacy_no_schema":
             legacy_no_schema.append({"id": rec_id, "has_context_v2": False})
-            continue
-        if isinstance(ctx_raw, str):
-            try:
-                ctx = json.loads(ctx_raw)
-            except json.JSONDecodeError:
-                ctx = {}
-        else:
-            ctx = ctx_raw
-        if not isinstance(ctx, dict):
-            ctx = {}
-        deficiencies = _validate_ci_rca_context_v2(ctx)
-        warn_marker = ctx.get("warn_mode_reject") or {}
-        # CIRCA-04: exclude ALL schema_-prefixed marker tags (not just the bare "schema_deficiency"),
-        # since the per-rule stamp site now stamps stable schema_<rule> tags (e.g.
-        # schema_why_chain_too_long) that must not double-count as a non_schema_reason.
-        non_schema_reasons = [r for r in warn_marker.get("reasons", []) if not r.startswith("schema")]
-        if "preventive_required" not in non_schema_reasons:
-            deficiencies = deficiencies + preventive_deficiency(ctx)
-        if deficiencies or non_schema_reasons:
-            non_conformant.append({"id": rec_id, "has_context_v2": True, "failing_checks": deficiencies + non_schema_reasons})
+        elif bucket == "non_conformant":
+            non_conformant.append({"id": rec_id, "has_context_v2": True, "failing_checks": failing_checks})
         else:
             conformant.append({"id": rec_id, "has_context_v2": True})
 
@@ -446,6 +456,7 @@ def back_validate_ci_rca(
 
     if refile_audit:
         from scripts.ops_data_portal import file_rec  # noqa: PLC0415
+        from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
 
         to_file = non_conformant[:cap]
         result["audit_cap_reached"] = len(non_conformant) > cap
@@ -458,10 +469,7 @@ def back_validate_ci_rca(
                     f"back_validate_ci_rca flagged parent {entry['id']} as non-conformant against the "
                     f"current CI_RCA_STRICT_MODE schema. Failing checks: {failing}."
                 ),
-                "acceptance": (
-                    f"grep -q '{entry['id']}' logs/.recommendations-log.jsonl "
-                    "&& grep -q '\"source\"' logs/.recommendations-log.jsonl"
-                ),
+                "acceptance": " ".join([registered_probe("ci_rca_warn_period_audit", "--assert-conformant"), entry["id"]]),
                 "effort": "XS",
                 "priority": "Low",
                 "source": "ci_rca_warn_period_audit",

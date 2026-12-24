@@ -14,6 +14,7 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.ops_rec_rows import reader_rec_row  # noqa: E402
 
 
 class TestCLI:
@@ -546,3 +547,24 @@ def test_update_rec_close_requires_closure_verdict(capsys: pytest.CaptureFixture
     assert rc == 0
     updates = mock_facade.call_args.args[1]
     assert updates["resolution"] == "[closure_verdict=superseded; approval_ref=ok-1]"
+
+
+def test_update_rec_ci_rca_priority_must_equal_derived(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """--priority on a ci_rca rec must equal the priority its repair track derives (rec-6381)."""
+    from scripts.ops_data_portal import main
+
+    existing = reader_rec_row(
+        source="ci_rca", priority="Critical", context_v2_json=json.dumps({"repair_track": "product_regression"})
+    )
+    with (
+        patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=existing),
+        patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as mock_write,
+        patch("scripts.ops_data_portal._sync_table"),
+        patch("scripts.ops_data_portal.RECS_JSONL", tmp_path / "recs.jsonl"),
+    ):
+        for extra in ([], ["--title", "A new title for this rec"]):
+            assert main(["--update-rec", "rec-4001", "--priority", "Low", *extra]) == 1
+            assert "Critical" in capsys.readouterr().err
+            mock_write.assert_not_called()
+        assert main(["--update-rec", "rec-4001", "--priority", "Critical"]) == 0
+    assert mock_write.call_args[0][1]["priority"] == "Critical"

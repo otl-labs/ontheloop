@@ -193,3 +193,32 @@ class TestBundleEmissionFanOut:
                     taxonomy_path=taxonomy_file,
                 )
         assert len(bundles) == 1
+
+
+def test_bundle_carries_the_checks_own_detail(tmp_path, taxonomy_file):
+    """The signature keeps only each item's head; the bundle keeps the item, so it names the failing test (rec-6146)."""
+    log_path = tmp_path / "log.txt"
+    log_path.write_text("boom\n")
+    result_path = tmp_path / "validation-result.json"
+
+    def bundle(details):
+        attributions = [{"check": "validate_sloc_limits", "label": "red"}]
+        record = {"failed_check_attributions": attributions, "failed_check_details": details}
+        result_path.write_text(json.dumps(record))
+        with patch("scripts.ci_rca.tier_map.probe_runtime", return_value=("median=50ms", 0.05)):
+            with patch("scripts.ci_rca.tier_map.build_tier_membership", return_value={}):
+                [found] = generate_bundles(
+                    log_file=log_path,
+                    workflow_name="CI",
+                    workflow_run_id=1,
+                    taxonomy_path=taxonomy_file,
+                    validation_result_path=result_path,
+                )
+        return found
+
+    one = bundle({"validate_sloc_limits": ["rec-x: failing: tests/a.py::test_one"]})
+    two = bundle({"validate_sloc_limits": ["rec-x: failing: tests/a.py::test_two"]})
+    assert one["failed_check_detail"] == ["rec-x: failing: tests/a.py::test_one"]
+    assert one["affected_nodeids"] == []
+    assert one["fingerprint"] == two["fingerprint"]
+    assert "failed_check_detail" not in bundle({})
