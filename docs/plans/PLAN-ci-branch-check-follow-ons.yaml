@@ -1,0 +1,149 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "ci-branch-check-follow-ons"
+intent: >-
+  The standing check on the CI branch role's S3 write list also holds two rules about terraform/personal itself: every S3
+  resource policy is a literal Deny-only policy, and every resource and data block opens in the one form the text checks
+  read. This completes the check rec-6663 built (rec-6706, rec-6695).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ci-branch-check-follow-ons.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6706
+  and rec-6695, follow-ons of rec-6663. Closes no roadmap criterion.
+cites: [dec:129, dec:235, dec:303]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    action: Modify
+    purpose: >-
+      write_problems also runs a new _root_problems(text). Rule 1 (rec-6706): every line that opens a resource or data block
+      is one line with two quoted word labels and its brace; any other form is a finding. Rule 2 (rec-6695): in every
+      aws_s3* resource, a policy or resource_policy argument is a jsonencode object whose one Statement list holds only
+      objects with a literal Effect "Deny"; an Allow, a computed effect, statement, list or policy is a finding. One
+      sentence is added to the end of the docstring's second paragraph. fence_problems, WRITE_PATTERNS and every
+      existing rule stay as they are.
+  - file: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py
+    action: Modify
+    purpose: >-
+      Adds the two acceptance nodes test_ci_branch_check_follow_on_d and test_ci_branch_check_follow_on_a, each
+      parametrised over the forms its rule refuses, plus green cases for a Deny-only policy and for lines that open no
+      block. No existing test changes.
+bundled_recommendations: [rec-6706, rec-6695]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The registered check fails on a resource or data block that does not open with two quoted word labels on one line.
+  - The registered check fails on an S3 resource policy that is not a jsonencode list of literal Deny statements.
+  - terraform/personal passes unchanged; no .tf file is edited.
+  - The acceptance nodes of rec-6706 and rec-6695 pass (steps 1 and 2).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run rec-6706's acceptance node (red on origin/main with the test added, green on HEAD).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_ci_branch_check_follow_on_d -q
+    expected: Every case passes.
+    fix_if: A case that stays green without the rule, or red with it - fix _root_problems, never drop the case.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The standing registry entry ci-branch-state-fence already re-runs this whole test file, so the node is guarded from its merge; a second entry would register the same guard twice.
+  - step: 2
+    phase: pre-deploy
+    action: Run rec-6695's acceptance node (red on origin/main with the test added, green on HEAD).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_ci_branch_check_follow_on_a -q
+    expected: Every case passes.
+    fix_if: A case that stays green without the rule, or red with it - fix _root_problems, never drop the case.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The standing registry entry ci-branch-state-fence already re-runs this whole test file, so the node is guarded from its merge; a second entry would register the same guard twice.
+  - step: 3
+    phase: pre-deploy
+    action: Run the registered check itself on the real terraform/personal, through its entry point.
+    command: bin/venv-python -m scripts.checks.iam_tf.validate_ci_branch_state_fence
+    expected: Exits 0 and prints the PASS line for github_ci_branch.
+    expected_literals: ["PASS: github_ci_branch carries DenyStatePlanAndReviewTranscriptIO"]
+    fix_if: A finding on the real tree - read the named block; if main has gained such a block, stop and report to the plan owner, never relax the rule.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The check is registered in the fast and full tiers, which already run it on the real tree on every change to terraform/personal.
+  - step: 4
+    phase: pre-deploy
+    action: Run the whole iam_tf suite, the existing cases of this file unedited.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/ -q
+    expected: All pass.
+    fix_if: A neighbouring test fails - fix inside scope; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Breadth over standing tests - the full tier (step 5) runs the whole suite before hand-off, and the fast tier runs the subset this diff affects.
+  - step: 5
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    behavior: a resource or data block opened in any other form is a finding
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_ci_branch_check_follow_on_d
+    red_green_expectation: red before, green after
+  - source: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    behavior: an S3 resource policy that is not literal Deny-only is a finding
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_ci_branch_check_follow_on_a
+    red_green_expectation: red before, green after
+constraints:
+  - Nothing is loosened - every existing rule and test stays (Decision 235).
+  - No .tf file, AWS permission, workflow or other check changes.
+  - The repository is public - commits, PR text and comments say what the check requires and nothing more; background stays in the private hand-off.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval: Benjamin, 2026-12-24 15:38:19Z, \"yes to all!\" to a list whose item 6 is planning and building this fix. It changes no AWS permission, loosens no check and touches no gated wording, so it returns to him for nothing else."
+  - "One plan for both recs: one file, one outcome, one revert. rec-6696, rec-6697 and rec-6702 edit the same file and stay open."
+  - "Why rule 1 covers every block, not only policies: the other iam_tf checks read the same root with the same label pattern, so one rule keeps them all readable. Every block in terraform/personal already has the form (main c195511f)."
+  - "Prototype on main c195511f: the 22 cases of the two nodes go red to green, tests/checks/iam_tf passes (1,718), and the fast tier passes."
+  - "Overlap: PLAN-ci-branch-role-main-only (rec-4480, PR 3349, not merged) edits the first paragraph of the same docstring and no code here; this plan edits only the end of the second. Either order works. Open PRs 3356, 3370 and 3321 touch neither scope file, and 3370's terraform/personal/main.tf edit leaves the bucket policy alone."
+  - "red_overlap 2026-12-24: blocked by rec-6518 (slo_breached, 45 h), shared paths none. Deferred: its repair is planned by its owner, and this plan touches no telemetry reader file."
+  - "Decision-scout round 1 (7bf2c7a5): FLAGS_FOUND, no contradiction; CITE 129, 235, 303. Decisions triaged: 264 of 264. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5."
+  - "Its one flag (NOTE, Decision 252): rec-5030's PROD to SIT replication may need one Allow in this root's bucket policy. Accepted: that plan admits it then as one pinned statement (Decision 235 cl.1), never by relaxing rule 2 generally."
+  - "Decision 303 cl.2: rule 2 accepts the staging fence's Denies as written; a finding is never fixed by reshaping them."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:8f344f9e5e46eb93e53e7b9c39b940452963a904d79420f403a8b819b3d75142"
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159560099677
+    findings:
+      - {id: "5c:scope[scripts/checks/iam_tf/validate_ci_branch_state_fence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_ci_branch_state_fence.py].purpose", subject: "a policy that is a string or heredoc, a jsonencode object with no Statement list, and a bare resource or data keyword line are findings too; give each a red case in the matching acceptance node", disposition: build-note}
+      - {id: "5d:verification_plan[4].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[4].graduation_waiver_reason", subject: "step 4's waiver reason now names the full tier for the whole suite", disposition: applied-wording}
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "the prototype figures are context only; quote the build's own counts in its PR", disposition: build-note}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "bring main in at build start and re-run plan_obligations for headroom and unbuilt plans on the same files", disposition: build-note}
+      - {id: "10:scope[scripts/checks/iam_tf/validate_ci_branch_state_fence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_ci_branch_state_fence.py].purpose", subject: "a label with other characters or a comment after the brace of a block line: keep the first a finding and let the second pass, as the prototype does", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/checks/iam_tf/test_validate_ci_branch_state_fence.py -- add the two acceptance nodes and the green cases; see the nodes fail."
+  - "scripts/checks/iam_tf/validate_ci_branch_state_fence.py -- _root_problems, its call in write_problems, and the docstring sentence."
+  - "Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)"
+  - "Open the PR; its squash commit carries Resolves: rec-6706, rec-6695."
+  - "Report: what was implemented, verification results"
+rollback: Revert the squash commit through a PR; nothing is deployed.
