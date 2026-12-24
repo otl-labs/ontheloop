@@ -577,6 +577,16 @@ def test_undeclared_roots_take_the_loud_fallback_with_the_default_edited_set(wor
     assert at.derive_affected_tests([], repo_root=work)["selected"] == []
 
 
+def test_undeclared_source_roots_take_the_loud_fallback_with_the_edited_set(work: Path) -> None:
+    (work / "tests" / "test_a.py").parent.mkdir(exist_ok=True)
+    (work / "tests" / "test_a.py").write_text("", encoding="utf-8")
+    (work / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8")
+    result = at.derive_affected_tests([("M", "tests/test_a.py"), ("M", "scripts/a.py")], repo_root=work)
+    assert result["selected"] == ["tests/test_a.py"]
+    assert result["manifest"]["fallback"] is True
+    assert "[tool.mypy] files" in result["manifest"]["fallback_reason"]
+
+
 def test_a_declared_root_conftest_forces_every_root(work: Path) -> None:
     declare_testpaths(work, "a", "b")
     declare_source_roots(work)
