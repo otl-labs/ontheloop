@@ -67,9 +67,13 @@ def _project(root: Path, profile: str | None) -> None:
 
 
 class TestCaptureSignsAsPlatformDev:
-    def test_admin_ambient_profile_is_not_honoured(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        for key in ("AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME"):
-            monkeypatch.delenv(key, raising=False)
+    def test_admin_ambient_profile_is_not_honoured(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        fixture_project: Path,  # noqa: F811
+    ) -> None:
+        _clean_env(monkeypatch)
+        _project(fixture_project, "agent_platform")
         monkeypatch.setenv("AWS_PROFILE", "agent_platform_admin")
         seen = _fake_boto(monkeypatch)
         transport.make_client({}, None, Budget.start(10.0))

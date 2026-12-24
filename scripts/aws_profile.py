@@ -26,7 +26,13 @@ import os
 from pathlib import Path
 
 SETTING_KEY = "clouds.aws.profile"
-_FROM_SETTING = object()
+
+
+class _FromSetting:
+    """The type of the default that means: read the setting."""
+
+
+_FROM_SETTING = _FromSetting()
 
 
 class AdminProfileRefused(ValueError):
@@ -96,7 +102,7 @@ def _self_sufficient_profile(name: str) -> bool:
     return parser.has_option(section, "credential_process")
 
 
-def resolve_aws_profile(explicit: str | None = None, default: str | None | object = _FROM_SETTING) -> str | None:
+def resolve_aws_profile(explicit: str | None = None, default: str | _FromSetting | None = _FROM_SETTING) -> str | None:
     """Return the profile name for boto3.Session(profile_name=...), or None for the default chain.
 
     Returns None when running in AWS Lambda (AWS_LAMBDA_FUNCTION_NAME set). The name is the explicit override, then
@@ -109,8 +115,7 @@ def resolve_aws_profile(explicit: str | None = None, default: str | None | objec
         return None
     name = explicit or os.environ.get("AWS_PROFILE")
     if not name:
-        chosen = _setting_or_none_under_env_credentials() if default is _FROM_SETTING else default
-        name = str(chosen) if chosen is not None else None
+        name = _setting_or_none_under_env_credentials() if isinstance(default, _FromSetting) else default
     if os.environ.get("AWS_ACCESS_KEY_ID"):
         return name if name and _self_sufficient_profile(name) else None
     return name
