@@ -4,6 +4,8 @@ An edge is one import from a module whose release-classification row names a shi
 or a split with a shipping part) to a module whose row is repository_only. Imports inside functions and type-checking
 imports count. The importers are the modules of the import-linter root packages plus every other Python file whose row
 ships (.claude/hooks/, packages/), wherever it lies, so a shipped file outside the roots is read and never passed over.
+The targets are likewise every repository_only Python file: what the linter's graph does not hold is found by reading
+each shipped file, where a name may also resolve beside or above the file, as it does when a script runs.
 
 Edges already there are not listed anywhere: they are read from the diff base, each commit judged under its own table
 (Decision 187 cl.1's shape), so the set only shrinks and nothing can go stale. A new edge passes only when it takes the
@@ -96,18 +98,25 @@ def _graph(tree: Path, roots: list[str]) -> dict[str, list[str]]:
     return json.loads(run.stdout)
 
 
-def _file_imports(tree: Path, rel: str, modules: Iterable[str]) -> list[str]:
-    known, found = set(modules), set()
+def _file_imports(tree: Path, rel: str, names: dict[str, str]) -> set[str]:
+    """The modules of this tree that one file imports; an absolute name may also resolve beside or above the file."""
     package = Path(rel).parent.parts
+    above = [".".join(package[:i]) for i in range(len(package), 0, -1)]
+
+    def resolve(name: str, absolute: bool) -> str | None:
+        tries = [name, *(f"{prefix}.{name}" for prefix in above)] if absolute else [name]
+        return next((names[t] for t in tries if t in names), None)
+
+    found: set[str | None] = set()
     for node in ast.walk(ast.parse((tree / rel).read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
-            found |= {a.name for a in node.names}
+            found |= {resolve(a.name, True) for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             parents = package[: len(package) - node.level + 1] if node.level else ()
             module = ".".join([*parents, *([node.module] if node.module else [])])
-            subs = [f"{module}.{a.name}" for a in node.names]
-            found |= {sub if sub in known else module for sub in subs}
-    return sorted(found & known)
+            absolute = not node.level
+            found |= {resolve(f"{module}.{a.name}", absolute) or resolve(module, absolute) for a in node.names}
+    return {f for f in found if f is not None}
 
 
 def _python_files(root: Path) -> list[str]:
@@ -123,11 +132,15 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
         table = release_table.load(tree / release_table.CONTRACT_REL)
         roots = _root_packages((tree / LINTER_REL).read_text(encoding="utf-8"))
         graph = _graph(tree, roots)
-        rows = {m: table.resolve(_module_file(tree, m)) for m in graph}
         nodes = {_node(f, roots): f for f in (_python_files(tree) if files is None else files)}
-        read = {n: f for n, f in nodes.items() if n not in graph and _ships(table.resolve(f))}
-        graph |= {n: _file_imports(tree, f, rows) for n, f in read.items()}
-        rows |= {n: table.resolve(f) for n, f in read.items()}
+        names = {_modname(f): n for n, f in nodes.items()} | {m: m for m in graph}
+        rows = {n: table.resolve(f) for n, f in nodes.items()}
+        rows |= {m: table.resolve(_module_file(tree, m)) for m in graph}
+        linted = frozenset(graph)
+        for node, rel in nodes.items():
+            if _ships(rows[node]):
+                found = _file_imports(tree, rel, names)
+                graph[node] = sorted(set(graph[node]) | (found - linted)) if node in linted else sorted(found)
     except (OSError, ValueError, SyntaxError, yaml.YAMLError, configparser.Error) as exc:
         raise BoundaryError(f"{type(exc).__name__}: {exc}") from exc
     closed = {m for m, row in rows.items() if row is not None and row.kind == "bucket" and row.bucket == REPOSITORY_ONLY}

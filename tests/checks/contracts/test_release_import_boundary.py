@@ -261,3 +261,43 @@ def test_a_base_resolver_error_is_reported(repo: Repo, monkeypatch: pytest.Monke
     monkeypatch.setattr(rib._common, "status_diff_base", unusable)
     failed = repo.check()
     assert len(failed) == 1 and "no usable diff base: push range unknown" in failed[0], failed
+
+
+@pytest.mark.parametrize(
+    ("row", "files", "importer", "target"),
+    [
+        (
+            "",
+            {"scripts/own/loose/priv.py": "", "scripts/clean.py": "from scripts.own.loose import priv\n"},
+            "scripts.clean",
+            "scripts.own.loose.priv",
+        ),
+        (
+            ".claude/hooks/priv.py",
+            {".claude/hooks/priv.py": "", ".claude/hooks/hook.py": "import priv\n"},
+            ".claude/hooks/hook.py",
+            ".claude/hooks/priv.py",
+        ),
+        (
+            "packages/dist/src/lib/priv.py",
+            {"packages/dist/src/lib/priv.py": "", "packages/dist/src/lib/use.py": "from . import priv\n"},
+            "packages/dist/src/lib/use.py",
+            "packages/dist/src/lib/priv.py",
+        ),
+        (
+            "packages/dist/src/lib/priv.py",
+            {"packages/dist/src/lib/priv.py": "", "packages/dist/src/lib/use.py": "from lib import priv\n"},
+            "packages/dist/src/lib/use.py",
+            "packages/dist/src/lib/priv.py",
+        ),
+        ("", {"scripts/clean.py": "import tools.own_tool\n"}, "scripts.clean", "tools/own_tool.py"),
+    ],
+)
+def test_a_target_outside_the_linter_graph_is_seen(
+    repo: Repo, row: str, files: dict[str, str], importer: str, target: str
+) -> None:
+    if row:
+        repo.rows("files:\n", f"files:\n  {row}: repository_only\n")
+    for rel, text in files.items():
+        repo.write(rel, text)
+    _one(repo.check(), importer, target)
