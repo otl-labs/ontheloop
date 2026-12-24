@@ -80,7 +80,12 @@ def _reads(contract: Contract, root: Path) -> tuple[dict[str, ModuleReads], list
         p for p in tracked_paths(root) if p.endswith(".py") and p.startswith(tuple(contract.trees)) and (root / p).is_file()
     ]
     findings = [f"tree {t} holds no Python file" for t in contract.trees if not any(p.startswith(t) for p in paths)]
-    sources = {p: (root / p).read_text(encoding="utf-8") for p in paths}
+    sources = {}
+    for p in paths:
+        try:
+            sources[p] = (root / p).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            findings.append(f"{p} is not UTF-8, so its reads are unknown")
     found, unread = scan(sources)
     return found, findings + unread
 
@@ -102,7 +107,11 @@ def _check_names(contract: Contract, read: dict[str, str], variables: set[str]) 
         for name, at in sorted(read.items())
         if name not in variables and name not in declared and not name.startswith(prefixes)
     ]
-    findings += [f"{name} has more than one home: keep one" for name, n in declared.items() if n > 1 or name in variables]
+    findings += [
+        f"{name} has more than one home: keep one"
+        for name, n in declared.items()
+        if n > 1 or name in variables or name.startswith(prefixes)
+    ]
     findings += [f"{name} is listed and nothing reads it: remove the row" for name in declared if name not in read]
     return findings
 

@@ -86,6 +86,8 @@ def test_a_write_a_copy_or_another_mapping_is_no_read(body: str) -> None:
         ("from src.gone import MISSING\ndef f(env):\n    return env.get(MISSING)", "f"),
         ("def f(env, part):\n    return env.get(f'{part}_X')", "f"),
         ("import os\ndef g(calls):\n    return calls[0](os.environ)", "g"),
+        ("import os\ndef f():\n    global E\n    E = os.environ", "f"),
+        ("import os\nclass C:\n    e = os.environ", "C"),
         ("import os\ndef g():\n    return {'e': os.environ}", "g"),
         ("import os\nclass C:\n    def f(self):\n        self.lookup = os.environ.get", "C.f"),
         ("import os\ndef show(env):\n    return 1\ndef g(m):\n    return m.show(os.environ)", "g"),
@@ -105,6 +107,21 @@ def test_a_write_a_copy_or_another_mapping_is_no_read(body: str) -> None:
 )
 def test_a_name_that_does_not_resolve_is_a_computed_read(body: str, site: str) -> None:
     assert _scan(body) == (set(), {site})
+
+
+@pytest.mark.parametrize(
+    ("body", "reads"),
+    [
+        ("import os\ng = os.getenv\ng('X')", ({"X"}, set())),
+        ("import os\ndef f(get=os.getenv):\n    return get('X')", ({"X"}, set())),
+        ("from os import getenv\ng = getenv\ng('X')", ({"X"}, set())),
+        ("import os\ndef f(names):\n    return map(os.getenv, names)", (set(), {"f"})),
+        ("from os import getenv\ndef f(names):\n    return map(getenv, names)", (set(), {"f"})),
+        ("import os\nclass C:\n    def f(self):\n        self.get = os.getenv", (set(), {"C.f"})),
+    ],
+)
+def test_an_aliased_getenv_is_never_silent(body: str, reads: tuple[set[str], set[str]]) -> None:
+    assert _scan(body) == reads
 
 
 def test_a_file_that_does_not_parse_is_a_finding_only_when_it_names_the_environment() -> None:

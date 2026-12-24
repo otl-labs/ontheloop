@@ -140,13 +140,16 @@ class _Reader:
     def _bind(self, node: ast.AST) -> None:
         targets, value = _targets(node)
         names = [t.id for t in targets if isinstance(t, ast.Name)]
-        if value is not None and self._whole(value):
+        if value is not None and self._getter(value):
+            self.getenv_names.update(names)
+        elif value is not None and self._whole(value):
             self.bound.setdefault(self._scope(node), set()).update(names)
         elif isinstance(value, ast.Attribute) and value.attr == "get" and self._whole(value.value):
             self.getenv_names.update(names)
         elif isinstance(node, ast.arguments):
             taken = {name for name, default in _defaults(node) if self._whole(default)}
             self.bound.setdefault(self.parents[node], set()).update(taken)
+            self.getenv_names.update(name for name, default in _defaults(node) if self._getter(default))
 
     def _stored(self, nodes: list[ast.AST]) -> dict[ast.AST, list[str]]:
         """The names each scope binds itself: its parameters and every assignment in it."""
@@ -168,6 +171,18 @@ class _Reader:
         own = 0 if node.id in self.imported_names else 1
         rebound = node.id in self.rebound or self.stored.get(scope, []).count(node.id) > own
         return None if rebound else self.local.get(node.id)
+
+    def _getter(self, node: ast.AST) -> bool:
+        """os.getenv, or a name already bound to it or to os.environ.get."""
+        return self._os_attr(node, "getenv") or (isinstance(node, ast.Name) and node.id in self.getenv_names)
+
+    def _getter_kept(self, node: ast.AST) -> bool:
+        """True when a getter is called, or kept under a plain name or as a parameter default."""
+        up = self.parents[node]
+        if isinstance(up, ast.arguments) or (isinstance(up, ast.Call) and up.func is node):
+            return True
+        targets, value = _targets(up)
+        return value is node and all(isinstance(t, ast.Name) for t in targets)
 
     def _scope(self, node: ast.AST) -> ast.AST:
         while not isinstance(node, (_Function, ast.Lambda, ast.Module)):
@@ -233,8 +248,11 @@ class _Reader:
     def _visit(self, node: ast.AST) -> None:
         if isinstance(node, ast.Call):
             func = node.func
-            if self._os_attr(func, "getenv") or (isinstance(func, ast.Name) and func.id in self.getenv_names):
+            if self._getter(func):
                 self._record(True, node.args[0] if node.args else None, node)
+        loaded = isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)
+        if loaded and self._getter(node) and not self._getter_kept(node):
+            self._record(True, None, node)
         if isinstance(node, ast.expr) and not isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
             real = self._whole(node)
             looped = real or isinstance(self._iterated(node), (ast.For, ast.AsyncFor, ast.comprehension))
@@ -266,6 +284,8 @@ class _Reader:
             return bool(up.arg and _MAPPING_NAME.match(up.arg))
         targets, value = _targets(up)
         if value is node:
+            if isinstance(self.parents[up], ast.ClassDef) or any(getattr(t, "id", "") in self.rebound for t in targets):
+                return False
             return all(isinstance(t, ast.Name) or _named(t) for t in targets)
         returned = isinstance(up, ast.Return) or (isinstance(up, ast.Tuple) and isinstance(self.parents[up], ast.Return))
         if isinstance(up, ast.Dict):

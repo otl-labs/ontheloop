@@ -178,6 +178,17 @@ def test_rejects_an_empty_tree_and_a_file_that_does_not_parse(run: Callable[...,
     assert "names the environment and does not parse" in run("def broken(:\n")
 
 
+def test_a_prefixed_name_with_its_own_row_has_two_homes(run: Callable[..., str]) -> None:
+    out = run("E = os.environ.get('GITHUB_SHA')\n", lambda c: c["supplied_fact"].update(GITHUB_SHA="x"))
+    assert "GITHUB_SHA has more than one home" in out
+
+
+def test_a_source_that_is_not_utf8_is_named(run: Callable[..., str], tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/latin.py").write_bytes(b"# \xff\n")
+    assert "src/latin.py is not UTF-8" in run()
+
+
 @pytest.mark.parametrize(
     "change",
     [
