@@ -344,7 +344,7 @@ def test_workflow_shape() -> None:
     names = [s.get("uses", "").split("@")[0] for s in steps]
     assert names.index("actions/setup-python") > 1
     assert all(s["if"] == "steps.map.outputs.present == 'true'" for s in steps[2:])
-    assert any(s.get("run") == "python -m pip install pyyaml -c requirements.txt" for s in steps)
+    assert any(s.get("run") == "python -m pip install pyyaml -c requirements.txt -e packages/ontheloop-py" for s in steps)
     assert not re.search(r"run:.*\$\{\{", text) and "secrets." not in text and "id-token" not in text
     for step in steps:
         assert "${{" not in step.get("run", "")

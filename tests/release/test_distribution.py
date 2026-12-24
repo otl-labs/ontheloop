@@ -161,6 +161,19 @@ def test_a_refused_build_reports_the_backend_output(tmp_path: Path) -> None:
         distribution.build(tmp_path / "dist", root)
 
 
+def test_the_build_backend_is_one_exact_version() -> None:
+    needs = [Requirement(line) for line in _PYPROJECT["build-system"]["requires"]]
+    assert [(need.name, [spec.operator for spec in need.specifier]) for need in needs] == [("setuptools", ["=="])]
+
+
+def test_a_build_uses_the_environments_backend_whatever_the_pin(tmp_path: Path) -> None:
+    manifest = (ROOT / distribution.BUILD_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    other = re.sub(r"setuptools==[\d.]+", "setuptools==77.0.1", manifest)
+    assert other != manifest
+    root = _project(tmp_path / "repo", {distribution.BUILD_ROOT + "pyproject.toml": other})
+    assert all(archive.is_file() for archive in distribution.build(tmp_path / "dist", root))
+
+
 def _pins(name: str) -> dict[str, str]:
     text = (ROOT / name).read_text(encoding="utf-8")
     return {canonicalize_name(m[1]): m[2] for m in re.finditer(r"^([A-Za-z0-9._-]+)==([^\s;]+)", text, re.M)}

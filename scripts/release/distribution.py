@@ -34,7 +34,10 @@ def _tracked(root: Path, prefix: str) -> dict[str, bytes]:
 
 
 def build(dest: Path, root: Path | None = None) -> tuple[Path, Path]:
-    """Build the sdist, and the wheel from that sdist, into dest without network access; return (wheel, sdist)."""
+    """Build the sdist, and the wheel from that sdist, into dest without network access; return (wheel, sdist).
+
+    The backend is this environment's setuptools, whichever version that is: the pin in pyproject.toml is for installs.
+    """
     root = root or _common.ROOT
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
@@ -42,7 +45,8 @@ def build(dest: Path, root: Path | None = None) -> tuple[Path, Path]:
             target = tree / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        command = [sys.executable, "-m", "build", "--no-isolation", "--outdir", str(dest), str(tree)]
+        options = ["--no-isolation", "--skip-dependency-check", "--outdir", str(dest)]
+        command = [sys.executable, "-m", "build", *options, str(tree)]
         result = _common.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=scratch)
     if result.returncode != 0:
         raise BuildFailedError((result.stdout + result.stderr)[-2000:])
