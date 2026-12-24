@@ -36,7 +36,8 @@ _POLICY_RESOURCE_RE = re.compile(r'resource\s+"aws_iam_(?:role_polic\w+|policy_a
 _BLOCK_LINE_RE = re.compile(r"^[ \t]*(?:resource|data)\b(?![ \t]*[=.])[^\n]*", re.MULTILINE)
 _READABLE_BLOCK_LINE_RE = re.compile(r'[ \t]*(?:resource|data)[ \t]+"\w+"[ \t]+"\w+"[ \t]*\{.*')
 _TOKEN_RE = re.compile(
-    r"(?P<space>[ \t\r]+|(?:#|//)[^\n]*)|(?P<block>/\*(?:.*?\*/)?)|(?P<heredoc><<-?(?P<tag>\w+)[ \t\r]*\n.*?^[ \t]*(?P=tag)[ \t\r]*$)"
+    r"(?P<space>[ \t\r]+|(?:#|//)[^\n]*)|(?P<block>/\*(?:.*?\*/)?)"
+    r"|(?P<heredoc><<-?(?P<tag>\w+)[ \t\r]*\n.*?^[ \t]*(?P=tag)[ \t\r]*$)"
     r"|(?P<word>[\w-]+)|(?P<mark>==|=>|!=|<=|>=|<<|.|\n)",
     re.DOTALL | re.MULTILINE,
 )
