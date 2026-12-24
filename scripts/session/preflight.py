@@ -22,8 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path  # noqa: F401  (kept for back-compat test patch targets, e.g. session_preflight.Path.cwd)
 
+from scripts import paths
 from scripts.preflight import (
-    _common,
     alerts,
     awaiting_proof,
     aws_infra,
@@ -50,13 +50,7 @@ from scripts.preflight import (
 from scripts.preflight._common import (  # noqa: F401
     _NON_AUTOMATABLE_SOFTCAP,
     _READER_SENTINEL,
-    DECISIONS_FILE,
-    PRIORITY_QUEUE_FILE,
-    ROADMAP_FILE,
-    ROADMAP_PLATFORM_PATH,
-    ROOT,
     STRATEGIC_REVIEW_LOOKBACK_DAYS,
-    TERRAFORM_DIR,
     _make_reader,
     _parse_ts_utc,
     _row_ts,
@@ -158,7 +152,9 @@ from scripts.preflight.summary import _format_preflight_summary  # noqa: F401
 from scripts.roadmap import platform_roadmap
 from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F401  (kept for back-compat test patch targets)
 
-PREFLIGHT_REPORT = _common.ROOT / "logs" / ".preflight-report.json"
+
+def report_path() -> Path:
+    return paths.current().project_root / "logs" / ".preflight-report.json"
 
 
 def main(roadmap_detail: str = "slim") -> int:
@@ -172,7 +168,7 @@ def main(roadmap_detail: str = "slim") -> int:
     venv_ok = env_git.check_venv()
     if not venv_ok:
         print(f"CRITICAL: Wrong virtual environment. sys.executable={sys.executable}")
-        print(f"Expected the venv at '{_common.ROOT / '.venv'}'.")
+        print(f"Expected the venv at '{paths.current().project_root / '.venv'}'.")
         env_git._print_activate_hint()
 
     # Run log sync before git_status so a successful sync clears the dirty tree
@@ -353,9 +349,7 @@ def main(roadmap_detail: str = "slim") -> int:
 
     # Dedupe decisions_max_updated: timestamp fetched once in Phase B; reuse for both
     # roadmap compute_state_dict calls rather than re-issuing the verb.
-    platform_roadmap_state = platform_roadmap.compute_state_dict(
-        _common.ROADMAP_PLATFORM_PATH, latest_decision_ts=latest_decision_ts
-    )
+    platform_roadmap_state = platform_roadmap.compute_state_dict(paths.role("roadmap"), latest_decision_ts=latest_decision_ts)
 
     report: dict = {
         "venv_ok": venv_ok,
@@ -435,10 +429,11 @@ def main(roadmap_detail: str = "slim") -> int:
     prose_context.print_prose_context_report(report["prose_context"])
 
     # Ensure logs/ directory exists
-    PREFLIGHT_REPORT.parent.mkdir(parents=True, exist_ok=True)
-    PREFLIGHT_REPORT.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_file = report_path()
+    report_file.parent.mkdir(parents=True, exist_ok=True)
+    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    print(summary._format_preflight_summary(report, PREFLIGHT_REPORT))
+    print(summary._format_preflight_summary(report, report_file))
 
     return 0 if venv_ok else 1
 

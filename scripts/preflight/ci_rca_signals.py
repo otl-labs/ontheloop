@@ -13,6 +13,7 @@ from typing import cast
 
 import yaml
 
+from scripts import paths
 from scripts.preflight import _common
 from src.common.ducklake_reader_client import DuckLakeReader
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
@@ -488,9 +489,7 @@ def annotate_prior_deferrals(correlation: dict[str, list[dict]], plans_dir: Path
 
     Short-circuits to a no-op (zero docs/plans reads) when `correlation["unresolved"]` is empty.
     `plans_dir=None` -- the sole production call shape, since scripts/session/preflight.py passes
-    no directory -- resolves to `_common.ROOT / "docs" / "plans"`, an absolute, cwd-INDEPENDENT
-    path identical to the one callers pass explicitly; `_common` is already imported by this
-    module, so no new import is needed. Mutates and returns the SAME correlation dict in place:
+    no directory -- resolves to the plans path role at call time. Mutates and returns the SAME correlation dict in place:
     `correlate_recs_with_commits` (scripts/preflight/correlation.py:134 and :136, the append
     sites for the `rec = {**rec, ...}` sibling-cluster branch built at :129) appends the SAME
     dict objects to `unresolved` and to the full rec list, so this in-place annotation is also
@@ -502,7 +501,7 @@ def annotate_prior_deferrals(correlation: dict[str, list[dict]], plans_dir: Path
     if not unresolved:
         return correlation
 
-    resolved_dir = plans_dir if plans_dir is not None else _common.ROOT / "docs" / "plans"
+    resolved_dir = plans_dir if plans_dir is not None else paths.role("plans")
     rec_ids = {rec.get("id", "") for rec in unresolved if isinstance(rec, dict) and rec.get("id")}
     try:
         deferrals = _scan_prior_deferrals(rec_ids, resolved_dir)
