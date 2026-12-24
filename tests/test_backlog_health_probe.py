@@ -52,6 +52,12 @@ class TestIsolationAvailable:
         probe.isolation_available(tmp_path, runner=runner)
         _assert_ns_tokens(runner.call_args.args[0])
 
+    def test_probes_the_loopback_bring_up(self, tmp_path: Path) -> None:
+        """rec-6698: a host where the bring-up fails must read isolation_unavailable, never a false fail."""
+        runner = MagicMock(return_value=MagicMock(returncode=0))
+        probe.isolation_available(tmp_path, runner=runner)
+        assert probe._LOOPBACK_UP in runner.call_args.args[0][-1].split(" && ")
+
     def test_binds_repo_root_not_slash(self, tmp_path: Path) -> None:
         """Regression (VP step 11, live workflow_dispatch): binding `/` onto itself is not a
         safe proxy for binding a real subdirectory -- some filesystems reject the former while

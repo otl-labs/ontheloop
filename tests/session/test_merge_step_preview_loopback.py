@@ -56,7 +56,8 @@ def test_loopback_node_previews_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo, rows = _repo_and_rows(tmp_path)
-    monkeypatch.setattr(probe, "run_all", partial(probe.run_all, runner=_sandbox_model))
+    modelled = partial(probe.isolation_available, runner=_sandbox_model)
+    monkeypatch.setattr(probe, "run_all", partial(probe.run_all, runner=_sandbox_model, isolation_check=modelled))
     assert ms._preview(["rec-1"], repo, "0" * 40, rows, None) is True
     assert "PREVIEW rec-1 holds arm=pass" in capsys.readouterr().out
 
