@@ -107,15 +107,24 @@ def _evidence_ref(sha: str, pending_dir: Path) -> dict[str, str]:
     return {"sha256": sha, "s3_uri": f"s3://{bucket}/ci-rca-evidence/{sha}.json", "upload_status": "ok"}
 
 
+_REGISTRY_GUARD_NODE = (
+    "tests/checks/ops_governance/test_check_source_registry.py"
+    "::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed"
+)
+
+
 def _acceptance(bundle: Optional[dict], workflow_file: str) -> str:
     nodeids = [str(n) for n in ((bundle or {}).get("affected_nodeids") or [])][:5]
     if nodeids:
         return "bin/venv-python -m pytest " + " ".join(shlex.quote(n) for n in nodeids) + " -q"
-    base = Path(workflow_file).name
-    return (
-        f"gh run list --workflow {shlex.quote(base)} --branch main --limit 1 --json conclusion "
-        "--jq '.[0].conclusion' | grep -qx success"
-    )
+    try:
+        from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+        probe = registered_probe("ci_rca", "--assert-workflow-green")
+    except Exception as exc:  # noqa: BLE001
+        print(f"::error::CI RCA fallback: workflow-green probe not resolved ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return f"bin/venv-python -m pytest {_REGISTRY_GUARD_NODE} -q"
+    return f"{probe} {shlex.quote(Path(workflow_file).name)}"
 
 
 def _unobserved(bundle: Optional[dict]) -> list[dict[str, int]]:
@@ -196,7 +205,7 @@ def compose(  # noqa: PLR0913
         "recurrence_class": "novel",
         "corrective_action": (
             "Diagnose the failure from the run and the evidence bundle, then record the cause or fix forward. "
-            "When the acceptance is the gh run list placeholder, replace it through update_rec with the fix's "
+            "When the acceptance is the workflow-green placeholder, replace it through update_rec with the fix's "
             "own discriminating test before writing "
             "the Resolves trailer (Decision 201); never close this record by hand."
         ),
@@ -219,6 +228,12 @@ def compose(  # noqa: PLR0913
         f"agent terminal subtype {subtype}, "
         f"step outcomes {run['step_outcomes']}, {jobs_no_step} failing job(s) ran no step."
     )
+    acceptance = _acceptance(bundle if bundle_sha else None, workflow_file)
+    if _REGISTRY_GUARD_NODE in acceptance:
+        context += (
+            " The workflow-green probe could not be resolved at filing (registry unreadable, or the probe missing or "
+            "ambiguous), so the acceptance is the registry guard test."
+        )
     fields: dict[str, Any] = {
         "title": _clamp(
             f"{run['workflow_name']} red at {sha7}: {check if bundle else category} not diagnosed (CI RCA fallback)", 80
@@ -230,7 +245,7 @@ def compose(  # noqa: PLR0913
         "risk": "medium",
         "tags": ["ci-rca-fallback"],
         "context": context,
-        "acceptance": _acceptance(bundle if bundle_sha else None, workflow_file),
+        "acceptance": acceptance,
     }
     return fields, ctx
 

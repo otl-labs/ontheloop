@@ -1,7 +1,8 @@
 """Detective controls for the scheduled workflow dispatcher App (Decision 267 clause 5, rec-4233).
 
 Each convergence-health tick reads (1) the repository's OIDC subject template, (2) the runs created in the last three
-hours, with and without the bot as actor, and (3) every workflow's state, and files one deduped rec per class through
+hours, with and without the bot as actor (the listing of every run in 30-minute slices, rec-6672), and (3) every
+workflow's state, and files one deduped rec per class through
 scripts.rec_episode.run_episode (source workflow_dispatch_integrity). The three breach classes are High and never
 close automatically (run_episode is called for them only while a finding exists); integrity_blind is Medium and closes
 on the first tick whose reads all succeed. A portal write failure propagates (Decision 84 I-4).
@@ -15,6 +16,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
+from scripts.personas.run_listing import list_window
 from scripts.rec_episode import find_recs, run_episode
 from src.data.handlers.workflow_dispatcher_handler import load_register
 
@@ -23,10 +25,10 @@ MODULE_FILE = "scripts/convergence_health/dispatch_integrity.py"
 BREACH_CLASSES = ("oidc_subject", "off_register_run", "disabled_workflow")
 BLIND = "integrity_blind"
 CLASSES = (*BREACH_CLASSES, BLIND)
-WINDOW = timedelta(hours=3)
+WINDOW_HOURS = 3
+SLICE = timedelta(minutes=30)
 PAGE_SIZE = 100
 PAGES_ACTOR = 5
-PAGES_ALL = 10
 PAGES_WORKFLOWS = 2
 ACTIONS_BOT = "github-actions[bot]"
 PLACEMENT_WORKFLOW = "persona-verdict.yml"
@@ -142,10 +144,14 @@ def _check(cls: str, caller: Callable[[str], Any], api_base: str, now: datetime,
         data = _read(caller, f"{api_base}/actions/oidc/customization/sub")
         return [] if data.get("use_default") is True else ["oidc_subject:custom"]
     if cls == "off_register_run":
-        since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = (now - timedelta(hours=WINDOW_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
         bot = urllib.parse.quote(register["app"]["bot_login"], safe="")
         runs_a = _listing(caller, f"{api_base}/actions/runs?actor={bot}&created=>={since}", PAGES_ACTOR)
-        runs_b = _listing(caller, f"{api_base}/actions/runs?created=>={since}", PAGES_ALL)
+        runs_b, complete = list_window(
+            lambda url: _read(caller, url), f"{api_base}/actions/runs", now, WINDOW_HOURS, None, SLICE
+        )
+        if not complete:
+            raise _Blind(f"a {SLICE.seconds // 60}-minute slice of the run listing is full or unreadable")
         unique = {run.get("id"): run for run in runs_a + runs_b}
         return off_register_findings(list(unique.values()), register)
     workflows = _listing(caller, f"{api_base}/actions/workflows?", PAGES_WORKFLOWS, key="workflows")

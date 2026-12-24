@@ -14,6 +14,11 @@ from tests.persona_backends import fakes
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _persona_host(monkeypatch):
+    monkeypatch.setenv(run_persona.HOST_MARKER, "1")
+
+
 def _args(tmp_path, input_data=None):
     inp = tmp_path / "in.json"
     inp.write_text(json.dumps(fakes.good_input() if input_data is None else input_data), encoding="utf-8")
@@ -299,3 +304,10 @@ def test_content_log_is_closed_and_absent_when_nothing_is_sent(tmp_path, monkeyp
     _patch(monkeypatch, [])
     assert run_persona.main(_args(tmp_path, {"change_id": "c"})) == 0
     assert not (tmp_path / "content.jsonl").exists()
+
+
+def test_main_returns_2_before_it_reads_any_argument(monkeypatch, capsys):
+    monkeypatch.delenv(run_persona.HOST_MARKER)
+    assert run_persona.main(["--no-such-argument"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.startswith("refused: no persona host")

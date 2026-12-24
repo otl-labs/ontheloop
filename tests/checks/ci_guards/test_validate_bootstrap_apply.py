@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from scripts.checks.ci_guards import validate_bootstrap_apply as v
+from scripts.checks.ci_guards import validate_trusted_plan_environment as trusted
 
 Tree = tuple[dict[str, Any] | None, dict[str, str], str, str, str, list[str]]
 
@@ -216,6 +217,15 @@ def test_region_change_still_triggers_bootstrap() -> None:
     pinned = "terraform/bootstrap/variables.tf"
     assert any(fnmatch(pinned, glob) for glob in v.PUSH_PATHS)
     assert not any(path.endswith("/aws-region") for path in v.PUSH_PATHS)
+
+
+def test_push_paths_hold_every_module_the_hcl_screen_imports() -> None:
+    from fnmatch import fnmatch
+
+    modules = trusted._closure({"scripts/ci/terraform_hcl_screen.py"}, trusted._repo_reader())
+    named = {path for path in modules if not path.endswith("__init__.py")}
+    assert len(named) > 1
+    assert [path for path in sorted(named) if not any(fnmatch(path, glob) for glob in v.PUSH_PATHS)] == []
 
 
 def test_preview_step_passes_both_check_mode_flags(wf: dict[str, Any]) -> None:

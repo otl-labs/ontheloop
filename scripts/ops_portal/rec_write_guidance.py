@@ -201,8 +201,8 @@ def get_rec_write_guidance(
                     "product_regression; the portal derives priority from it (Decision 226)."
                 ),
                 "preventive_action": (
-                    "str, 100-800 chars; omit only for a Track A red -- repair_track test_defect on a CI-tier "
-                    "workflow with no regression (none owed, Decision 226); required otherwise."
+                    "optional str, 100-800 chars; write one only when the evidence shows a systemic change. No single red "
+                    "owes one (Decision 226): code files one class rec when a failing check comes back."
                 ),
                 "evidence_bundle_ref": (
                     "optional object: {sha256: 64 hex chars, s3_uri: s3://..., upload_status: str}. "
