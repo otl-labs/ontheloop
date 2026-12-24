@@ -57,6 +57,7 @@ ARTIFACTS = {
     "persona-verdict-results": ("run", UPLOAD_NAME),
     "persona-verdict-results-fallback": ("run-fallback", UPLOAD_NAME_FALLBACK),
 }
+RESULTS_NAME = re.compile(r"(persona-verdict-results(?:-fallback)?)(?:-[1-9][0-9]*)?")
 LISTING_HOURS = 72
 SETTLE = timedelta(hours=6)
 GET_CAP = 200
@@ -86,6 +87,12 @@ END_ORDER = (
     "empty no_upload baselined foreign deferred"
 ).split()
 NOT_OUTCOMES = frozenset({"handled", "rows"})
+
+
+def results_job(name: Any) -> str | None:
+    """The job that uploaded a results artifact, named with or without its attempt (rec-6362), else None."""
+    match = RESULTS_NAME.fullmatch(name) if isinstance(name, str) else None
+    return ARTIFACTS[match.group(1)][0] if match else None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -279,11 +286,11 @@ class Sweep:
         kept = [
             a
             for a in listing.get("artifacts", [])
-            if isinstance(a, dict) and a.get("name") in ARTIFACTS and a.get("expired") is not True
+            if isinstance(a, dict) and results_job(a.get("name")) and a.get("expired") is not True
         ]
         if not kept:
             listed_expired = any(
-                isinstance(a, dict) and a.get("name") in ARTIFACTS and a.get("expired") is True
+                isinstance(a, dict) and results_job(a.get("name")) and a.get("expired") is True
                 for a in listing.get("artifacts", [])
             )
             return self.lost(rid, attempt, run, old, listed_expired)
@@ -338,7 +345,7 @@ class Sweep:
         return True
 
     def artifact(self, rid: str, attempt: int, artifact: dict[str, Any]) -> bool:
-        job = ARTIFACTS[artifact["name"]][0]
+        job = results_job(artifact["name"]) or ""
         size = artifact.get("size_in_bytes")
         if not isinstance(size, int) or size > BODY_CAP:
             self.counts["invalid"] += 1

@@ -53,9 +53,11 @@ SEQUENCE = (
     "post",
     "final-check",
 )
-FALLBACK_RESULTS = "persona-verdict-results-fallback"
-ARTIFACTS = {"persona-verdict-prepared", "persona-verdict-results", FALLBACK_RESULTS, WHEELS}
-OPTIONAL = {"persona-verdict-prepared", "persona-verdict-results", FALLBACK_RESULTS}
+# The attempt that last ran the uploading job; empty when it did not run, so the name matches no artifact (rec-6362).
+RUN_RESULTS = "persona-verdict-results-${{ needs.run.outputs.results_attempt }}"
+FALLBACK_RESULTS = "persona-verdict-results-fallback-${{ needs.run-fallback.outputs.results_attempt }}"
+ARTIFACTS = {"persona-verdict-prepared", RUN_RESULTS, FALLBACK_RESULTS, WHEELS}
+OPTIONAL = {"persona-verdict-prepared", RUN_RESULTS, FALLBACK_RESULTS}
 POST_ENV = {
     "GH_TOKEN": "${{ github.token }}",
     "AWS_ACCOUNT_ID": ACCOUNT_ENV,
@@ -78,7 +80,7 @@ def _kind(step: dict[str, Any]) -> str:
         kinds = {
             WHEELS: "wheels",
             "persona-verdict-prepared": "prepared",
-            "persona-verdict-results": "results",
+            RUN_RESULTS: "results",
             FALLBACK_RESULTS: "results-fallback",
         }
         return kinds.get(str(name), "download?")
