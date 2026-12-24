@@ -141,3 +141,28 @@ class TestRegisteredWrapperEmission:
             self._run(tmp_path, "def test_x():\n    assert len(rows) == 3\n")
             declared = registry.pop_declaration()
         assert declared is not None and (declared.kind, declared.count, declared.unit) == ("examined", 1, "test_files")
+
+
+class TestScanEdges:
+    """Branches the statement-only scan reaches only with these shapes."""
+
+    def _scan(self, tmp_path: Path, body: str) -> list[str]:
+        path = tmp_path / "test_edge.py"
+        path.write_text(body, encoding="utf-8")
+        with patch("scripts.checks._common.ROOT", tmp_path):
+            return _find_violations([path])
+
+    def test_curated_call_and_annotated_alias_are_flagged(self, tmp_path: Path) -> None:
+        body = (
+            "def test_x():\n"
+            "    entries: list = load_source_registry()\n"
+            "    assert len(entries) == 2\n"
+            "    assert len(portal.load_source_registry()) == 2\n"
+        )
+        assert len(self._scan(tmp_path, body)) == 2
+
+    def test_chained_comparison_is_not_a_count_assertion(self, tmp_path: Path) -> None:
+        assert self._scan(tmp_path, "def test_x():\n    assert 1 == len(TABLE_NAMES) == 1\n") == []
+
+    def test_an_unparseable_file_is_skipped(self, tmp_path: Path) -> None:
+        assert self._scan(tmp_path, "def test_x(:\n") == []
