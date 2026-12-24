@@ -229,7 +229,7 @@ def test_nothing_local_turns_a_refusal_into_an_allow(case: _Case) -> None:
     case.set_main(code_reviewer="actions")
     n, sha = case.pr()
     (case.project / fx.CONFIG_REL).parent.mkdir(parents=True, exist_ok=True)
-    (case.project / fx.CONFIG_REL).write_text(fx.config_text(), encoding="utf-8")
+    (case.project / fx.CONFIG_REL).write_text(fx.local_config_text(), encoding="utf-8")
     env = {"OTL_CODE_REVIEWER_VERDICT_SOURCE": "in_session", "OTL_VERDICT_SOURCE": "in_session"}
     r = case.go(n, sha, env=env, verdictSource="in_session", skipPersonaLeg=True)
     assert r.returncode == 2 and _CODE in r.stderr

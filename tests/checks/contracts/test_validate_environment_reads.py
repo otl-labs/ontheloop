@@ -1,0 +1,228 @@
+"""validate_environment_reads (rec-6725): each rule on a small tree, and this repository's own list."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts.checks import registry
+from scripts.checks.contracts import _manifest, release_table
+from scripts.checks.contracts import validate_environment_reads as module
+
+READS = """import os
+A = os.environ.get('SUPPLIED')
+B = os.environ['HANDED']
+C = os.getenv('PENDING')
+D = os.environ.get('OTL_ROW')
+"""
+MODULES = ("validate_environment_reads", "_environment_read_scan")
+SETTINGS = {
+    "settings": [
+        {"id": "project.row", "variable": "OTL_ROW", "exports": []},
+        {"id": "clouds.aws.profile", "variable": None, "exports": ["VENDOR", "EXPORTED"]},
+    ]
+}
+
+
+def _contract() -> dict[str, Any]:
+    return {
+        "contract": {"id": "environment-reads"},
+        "amendment_log": [],
+        "semantics": {},
+        "trees": ["src/"],
+        "supplied_prefixes": {"GITHUB_": "GitHub Actions"},
+        "supplied_fact": {"SUPPLIED": "the operating system"},
+        "deploy_output": {},
+        "process_handoff": {"HANDED": "ci.yml"},
+        "vendor_inputs": {},
+        "pending": {"PENDING": "rec-1"},
+        "computed": {},
+    }
+
+
+@pytest.fixture
+def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., str]:
+    monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
+    monkeypatch.setattr(module, "_dec_numbers", lambda _root: {224})
+
+    def _run(
+        source: str = "",
+        edit: Callable[[dict[str, Any]], None] | None = None,
+        base: dict[str, Any] | None = None,
+        text: str = "",
+        reachable: bool = True,
+    ) -> str:
+        raw = _contract()
+        if edit:
+            edit(raw)
+        files = {
+            "src/a.py": READS + source,
+            "ci.yml": "env:\n  HANDED: 1\n",
+            module.CONTRACT_REL: yaml.safe_dump(raw) + text,
+            module._SETTINGS_REL: yaml.safe_dump(SETTINGS),
+        }
+        for rel, body in files.items():
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_text(body, encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+        def read_base(rel: str) -> str | None:
+            if rel == module.CONTRACT_REL:
+                return yaml.safe_dump(base) if base is not None else None
+            return "settings: []" if reachable else None
+
+        failed: list[str] = []
+        capsys.readouterr()
+        module.validate_environment_reads(failed, tmp_path, read_base)
+        out = capsys.readouterr().out
+        assert bool(failed) == ("FAIL" in out)
+        return out
+
+    return _run
+
+
+def test_accepts_a_tree_whose_every_read_has_one_home(run: Callable[..., str]) -> None:
+    assert "PASS: all 4 environment names have one home" in run()
+
+
+def test_rejects_undeclared_environment_read(run: Callable[..., str]) -> None:
+    out = run("E = os.environ.get('NEW_SWITCH')\n")
+    assert "src/a.py:6 reads NEW_SWITCH, which has no home" in out
+    assert out.count("FAIL") == 1
+
+
+def test_a_settings_row_export_does_not_cover_a_read(run: Callable[..., str]) -> None:
+    assert "reads EXPORTED, which has no home" in run("E = os.environ.get('EXPORTED')\n")
+
+
+def test_a_vendor_input_needs_a_row_that_exports_it_and_a_clause(run: Callable[..., str]) -> None:
+    read = "E = os.environ.get('VENDOR')\n"
+    good = {"VENDOR": {"row": "clouds.aws.profile", "basis": "otl-224#c3"}}
+    assert "PASS" in run(read, lambda c: c.update(vendor_inputs=good))
+    bad = {"VENDOR": {"row": "project.row", "basis": "otl-9#c1"}}
+    out = run(read, lambda c: c.update(vendor_inputs=bad))
+    assert (
+        "settings row project.row does not export it" in out
+        and "basis otl-9#c1 is no clause (otl-N#cN) of an existing Decision" in out
+    )
+
+
+def test_a_supplied_prefix_covers_its_names(run: Callable[..., str]) -> None:
+    assert "PASS" in run("E = os.environ.get('GITHUB_SHA')\n")
+
+
+def test_rejects_a_name_with_two_homes(run: Callable[..., str]) -> None:
+    assert "SUPPLIED has more than one home" in run(edit=lambda c: c["pending"].update(SUPPLIED="rec-1"))
+    assert "OTL_ROW has more than one home" in run(edit=lambda c: c["supplied_fact"].update(OTL_ROW="x"))
+    assert "duplicate key 'pending'" in run(text="pending: {}\n")
+
+
+def test_rejects_a_row_nothing_reads(run: Callable[..., str]) -> None:
+    assert "GONE is listed and nothing reads it" in run(edit=lambda c: c["supplied_fact"].update(GONE="x"))
+
+
+@pytest.mark.parametrize("section", ["process_handoff", "deploy_output"])
+def test_rejects_a_setter_that_never_names_the_variable(run: Callable[..., str], section: str) -> None:
+    def edit(raw: dict[str, Any]) -> None:
+        del raw["process_handoff"]["HANDED"]
+        raw[section]["HANDED"] = "src/b.yml"
+
+    assert "HANDED: src/b.yml is absent or never names it" in run(edit=edit)
+
+
+def test_a_setter_naming_only_a_longer_variable_is_rejected(run: Callable[..., str]) -> None:
+    out = run("E = os.environ.get('HAND')\n", lambda c: c["process_handoff"].update(HAND="ci.yml"))
+    assert "HAND: ci.yml is absent or never names it" in out
+
+
+def test_pending_only_shrinks_and_names_an_owner(run: Callable[..., str]) -> None:
+    assert "PASS" in run(base={"pending": {"PENDING": "rec-1", "OLD": "rec-2"}})
+    assert "pending PENDING is new" in run(base={"pending": {}})
+    assert "PASS" in run(edit=lambda c: c["pending"].update(PENDING="T1.1:c1"))
+    assert "owner T9.9 is no rec and no open roadmap item" in run(edit=lambda c: c["pending"].update(PENDING="T9.9"))
+
+
+def test_a_closed_roadmap_item_or_a_met_criterion_owns_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def item(ident: str, status: str) -> SimpleNamespace:
+        criteria = [SimpleNamespace(id="c1", status="open"), SimpleNamespace(id="c2", status="met")]
+        return SimpleNamespace(id=ident, status=status, exit_criteria=criteria)
+
+    roadmap = SimpleNamespace(tier_items=[item("T1.1", "in_progress"), item("T1.2", "complete")])
+    monkeypatch.setattr(module, "load_roadmap", lambda _path: roadmap)
+    assert module._open_owners(tmp_path) == {"T1.1", "T1.1:c1"}
+
+
+def test_an_unreachable_base_says_so_and_a_new_file_does_not(run: Callable[..., str]) -> None:
+    assert "SKIP (pending only shrinks): origin/main unreachable" in run(reachable=False)
+    assert "SKIP" not in run()
+
+
+def test_a_computed_read_needs_a_row_and_its_names_need_homes(run: Callable[..., str]) -> None:
+    source = "def pick(key):\n    return os.environ.get(key)\n"
+    assert "add src/a.py::pick to computed" in run(source)
+    assert "PASS" in run(source, lambda c: c["computed"].update({"src/a.py::pick": ["SUPPLIED"]}))
+    out = run(source, lambda c: c["computed"].update({"src/a.py::pick": "The caller names it."}))
+    assert "PASS" in out and "1 computed rows list no name" in out
+    out = run(source, lambda c: c["computed"].update({"src/a.py::pick": ["OTHER"], "src/a.py::gone": "x"}))
+    assert "reads OTHER, which has no home" in out and "computed row src/a.py::gone has no such read" in out
+
+
+def test_rejects_an_empty_tree_and_a_file_that_does_not_parse(run: Callable[..., str]) -> None:
+    assert "tree lib/ holds no Python file" in run(edit=lambda c: c["trees"].append("lib/"))
+    assert "names the environment and does not parse" in run("def broken(:\n")
+
+
+def test_a_prefixed_name_with_its_own_row_has_two_homes(run: Callable[..., str]) -> None:
+    out = run("E = os.environ.get('GITHUB_SHA')\n", lambda c: c["supplied_fact"].update(GITHUB_SHA="x"))
+    assert "GITHUB_SHA has more than one home" in out
+
+
+def test_a_source_that_is_not_utf8_is_named(run: Callable[..., str], tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/latin.py").write_bytes(b"# \xff\n")
+    assert "src/latin.py is not UTF-8" in run()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"notes": "x"},
+        {"trees": []},
+        {"trees": "src/"},
+        {"supplied_prefixes": {"": "anything"}},
+        {"supplied_prefixes": {"G": "anything"}},
+        {"supplied_fact": {"SUPPLIED": " "}},
+        {"supplied_fact": ["SUPPLIED"]},
+        {"pending": {"PENDING": None}},
+        {"computed": {"src/a.py::pick": []}},
+        {"vendor_inputs": {"VENDOR": "clouds.aws.profile"}},
+    ],
+)
+def test_a_malformed_contract_fails_closed(run: Callable[..., str], change: dict[str, Any]) -> None:
+    assert "is not readable" in run(edit=lambda c: c.update(change))
+
+
+def test_a_missing_key_or_bad_yaml_fails_closed(run: Callable[..., str]) -> None:
+    assert "is not readable" in run(edit=lambda c: c.pop("pending"))
+    assert "cannot parse" in run(text="pending: [\n")
+
+
+@pytest.mark.parametrize("rel", [module.CONTRACT_REL, *(f"scripts/checks/contracts/{n}.py" for n in MODULES)])
+def test_the_new_files_stay_out_of_the_release(rel: str) -> None:
+    row = release_table.load().resolve(rel)
+    assert row is not None and row.bucket == "repository_only"
+
+
+def test_this_repository_passes_in_both_tiers() -> None:
+    failed: list[str] = []
+    module.validate_environment_reads(failed)
+    assert failed == []
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_environment_reads")
+    assert entry.pre and not entry.pre_globs and entry.full_segment == "full_after_lint"
+    assert registry.resolve(entry.name) is module.validate_environment_reads

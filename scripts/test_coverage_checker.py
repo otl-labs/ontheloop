@@ -462,10 +462,10 @@ def check_per_file_coverage(source_files: list[Path]) -> list[str]:
         except ValueError:
             continue
         rel_str = str(rel).replace("\\", "/")
-        threshold = baseline.get(rel_str, 100.0)
+        threshold = baseline.get(rel_str, coverage_baseline.DEFAULT_COVERAGE_PCT)
         if not coverage_baseline.compare(pct, rel_str, baseline):
-            if threshold >= 100.0:
-                errors.append(f"{rel}: {pct:.1f}% line coverage (expected 100%)")
+            if threshold >= coverage_baseline.DEFAULT_COVERAGE_PCT:
+                errors.append(f"{rel}: {pct:.1f}% line coverage (expected {coverage_baseline.DEFAULT_COVERAGE_PCT:.0f}%)")
             else:
                 errors.append(f"{rel}: {pct:.1f}% line coverage (expected >= {threshold:.1f}%)")
 
