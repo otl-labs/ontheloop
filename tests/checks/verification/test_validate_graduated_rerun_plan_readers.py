@@ -72,6 +72,17 @@ def test_unlisted_red_plan_reader_fails(tmp_path: Path) -> None:
     assert "rec-red" in failed[0]
 
 
+def test_failures_are_declared_under_the_record_id(tmp_path: Path) -> None:
+    _record(tmp_path, "rec-red", PLAN_RED)
+    _run(tmp_path)
+    items = registry.pop_failure_detail()
+    assert items is not None
+    assert [i.split(": ", 1)[0] for i in items] == ["known_red.yaml", "rec-red"]
+    _listed(tmp_path, ["rec-red"])
+    assert _run(tmp_path) == []
+    assert registry.pop_failure_detail() is None
+
+
 def test_listed_red_plan_reader_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _record(tmp_path, "rec-red", PLAN_RED)
     _listed(tmp_path, ["rec-red"])

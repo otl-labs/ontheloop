@@ -111,3 +111,11 @@ def test_cli_path_and_list(capsys: pytest.CaptureFixture[str], monkeypatch: pyte
     monkeypatch.setattr(rt, "tracked_paths", lambda root=None: ["docs/contracts/zz-none.yaml"])
     assert rt.main(["--list", "unclassified"]) == 0
     assert capsys.readouterr().out.splitlines() == ["docs/contracts/zz-none.yaml"]
+
+
+def test_reasoned_row_loads_as_repository_only() -> None:
+    table = rt.loads("directories:\n  src/: core_engine\nfiles:\n  src/a.py: {repository_only: one_off, why: x}\n")
+    row = table.resolve("src/a.py")
+    assert row == rt.Row("bucket", bucket="repository_only")
+    assert row.reason == {"repository_only": "one_off", "why": "x"}
+    assert rt.describe("src/a.py", row) == "src/a.py repository_only"
