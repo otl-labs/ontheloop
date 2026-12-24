@@ -1,0 +1,374 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-tool-filter
+implementation_declared: false
+intent: >-
+  An agent can ask which verdict-persona runs called a given tool and get the answer from metadata alone:
+  `telemetry_content persona KEY --from DAY --to DAY --tool NAME` lists only the runs that called NAME, with their call and
+  error counts, and says how many runs could not be checked because their producer did not record tool calls, so a missing
+  run is never read as "did not call". No transcript text is read.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-tool-filter.yaml
+phase: >-
+  T4.32 (persona foundation: reading persona evidence for the flip comparison Decision 229 cl.4 calls for; closes no
+  criterion). rec-6438, split from rec-6273 on 2026-12-21; depends on rec-6102 (litellm tool_call rows, merged 2026-12-23).
+closes_criteria: []
+cites: [dec:207, dec:215, dec:231, dec:236, dec:239, dec:272, dec:282, dec:55, dec:79, dec:84]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_event_read_verbs.py
+    action: Modify
+    purpose: >-
+      New PERSONA_TOOL_CALLS_SQL over AGENTS, SESSIONS and OBSERVATIONS only (never TRANSCRIPTS, never the metadata column,
+      rec-5490) and the agent-facing EventRead persona_tool_calls_window (params persona, day_from, day_to, the same persona
+      binding and window rule as persona_runs_window; no tool parameter). Grain: one row per persona agent run, the rows
+      persona_runs_window returns for the same window. The pr CTE moves out of _PERSONA_RUN_CTES into its own constant that
+      both verbs compose (persona_runs_window's SQL text is unchanged). Per run session: tool_call opens deduped as
+      TOOL_USE_ROLLUP_SQL's op does (first open per session_id, observation_id) and the latest close as its oc does;
+      tool_call_count, tool_error_count (closes with outcome error) and tool_counts, a list of
+      struct(tool_name, call_count, error_count) ordered by tool_name (an unnamed call keeps a NULL tool_name), the precedent
+      being label_counts. parser_version is gen.v_star for (producer, session_id). tool_calls_recorded is
+      coalesce(producer = 'claude_code' OR (producer = 'litellm' AND parser_version >= {litellm_tool_calls_from}), FALSE), so it
+      is false for any other producer and for a run whose session has no open row (no v_star), never NULL, with litellm_tool_calls_from = 3 carried as the verb's data so a change re-versions the verb. When
+      tool_calls_recorded is false, tool_call_count, tool_error_count and tool_counts are NULL (never 0, never []); when true
+      and the session has no call they are 0, 0 and []. render_data, _quote and _NAME move to ducklake_event_reads.py
+      (their only runtime caller is render_sql there) and are re-exported here, so the module stays under 500 SLOC with no
+      new src module: a new module changes the content reader's manifest, its operator-gated protective set (Decision 272
+      cl.1).
+  - file: src/common/ducklake_event_reads.py
+    action: Modify
+    purpose: >-
+      Receives render_data, _quote and _NAME unchanged (render_sql imports them locally instead of lazily from the verbs
+      module). No behaviour change; every verb's SQL text and read version stay the same.
+  - file: src/common/event_usage_fields.py
+    action: Modify
+    purpose: >-
+      New PERSONA_TOOL_FIELDS: persona, producer, agent_run_id, session_id, parser_version, tool_calls_recorded,
+      tool_call_count, tool_error_count, tool_counts, then the tree stamps persona_runs_window carries.
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: VERB_FIELDS gains persona_tool_calls_window = PERSONA_TOOL_FIELDS (at most two lines with its import).
+  - file: scripts/telemetry_reads/persona_tools.py
+    action: Create
+    purpose: >-
+      The --tool filter. Reads persona_tool_calls_window through the same windowed helper and windows as the listing (with
+      --pr, the same one-day reads), joins on (session_id, agent_run_id), and keeps the listed runs whose tool_counts holds
+      an entry whose tool_name equals NAME exactly (case-sensitive, the full stored name, e.g. mcp__server__tool). Each
+      kept run's list line gains " tool=NAME tool_calls=N tool_errors=M". Always prints, before the mode's output,
+      "tool NAME: matched=A recorded_without=B not_recorded=C unread=D" and, when C > 0, "not_recorded: the producer did not
+      record tool calls for these runs; they were not searched and are not \"did not call\"". unread counts listed runs with
+      no row in the tool read and is never folded into recorded_without. When A = 0, one bounded line
+      "tool names seen: <up to 20 names, sorted> (+K more)". --counts, --read and --search then act on the matched runs only.
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      persona gains --tool NAME (one plain string; no list, prefix or case folding) and calls persona_tools when it is
+      given; without --tool there is no second read and every output is unchanged. Usage and help text name the flag. The
+      file stays at or below 480 SLOC (472 on main 2026-12-23).
+  - file: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
+    action: Modify
+    purpose: >-
+      _check_persona_runs adds one persona_tool_calls_window read for persona all over today, checked for exactly the
+      declared columns and, on every row, that tool_calls_recorded false carries NULL counts.
+  - file: docs/contracts/ducklake_telemetry_reader.yaml
+    action: Modify
+    purpose: >-
+      The "Persona runs verb" invariant names persona_tool_calls_window: its grain, the recorded rule and its data value,
+      NULL counts when not recorded, and that it reads no transcript table. One terse amendment_log row (semantic_break
+      false: a verb is added, none changes), at most 160 characters.
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: >-
+      persona_tool_calls_window joins read_surface.named_verbs under telemetry_agents (the roster groups a verb by its SQL's
+      first table, and the verb composes AGENTS, SESSIONS, OBSERVATIONS in that order, as persona_runs_window does), with one terse amendment_log row
+      (Decision 282 cl.4). Run `bin/venv-python -m scripts.checks.contracts.amendment_compact --write` on the file and compact
+      only what it selects (none on main 2026-12-23); never hand-compact a refused row (cl.1, cl.3).
+  - file: tests/telemetry_reads/test_persona_tools.py
+    action: Create
+    purpose: >-
+      With fakes of both verbs: test_persona_tool_filter_lists_only_runs_that_called_the_tool (rec-6438's acceptance; three
+      runs, one calls the tool, one calls others, one litellm run before parser_version 3; only the first is listed, with
+      its counts); test_persona_tool_filter_reports_unrecorded_runs_apart (footer counts, the not_recorded line, unread kept
+      apart); test_persona_tool_filter_names_tools_seen_when_nothing_matches (bounded names line);
+      test_persona_without_tool_sends_no_tool_read; test_persona_tool_filter_narrows_counts_read_and_search.
+  - file: tests/telemetry/test_persona_tool_calls.py
+    action: Create
+    purpose: >-
+      The SQL against real DuckDB on a seeded catalog: a claude_code run with Bash twice (one error close) and Skill once; a
+      litellm parser_version 2 run (recorded false, NULL counts); a litellm parser_version 3 run with no call (recorded
+      true, 0, 0, []); a repeated open row counted once; an unknown producer recorded false; rows match persona_runs_window's
+      runs for the window. test_litellm_tool_calls_from_matches_the_producer pins the data value to
+      src/turn_capture/litellm_producer.PARSER_VERSION at the version that first emitted tool calls (3).
+  - file: tests/common/test_ducklake_event_read_memory.py
+    action: Modify
+    purpose: >-
+      New test_persona_tool_calls_week_fits_the_reader_memory over the existing persona week fixture, with tool_call open and
+      close rows added for its runs, at the reader's own memory and spill limits. Other nodes unchanged.
+  - file: tests/test_event_usage_fields.py
+    action: Modify
+    purpose: >-
+      test_persona_tool_fields_match_the_tool_verb_and_carry_no_content (unique, equals VERB_FIELDS, no content column); the
+      reader contract test also expects persona_tool_calls_window in the invariant.
+  - file: tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py
+    action: Modify
+    purpose: >-
+      The fake answers persona_tool_calls_window and the verb order list gains it. New
+      test_reader_gate_reads_persona_tool_calls (declared columns pass; undeclared columns or a non-NULL count on an
+      unrecorded row fail).
+bundled_recommendations: [rec-6438]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A read verb, a command-line filter and its deploy gate; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    Lambda gating (Decision 79): the three bundling artifacts are as in PLAN-persona-listing-row-counts.
+    ducklake_telemetry_reader ships by deploy-ducklake-lambdas.yml behind telemetry-smoke (steps 4 and 5).
+    ducklake_telemetry_content_reader bundles the two changed reader modules (ducklake_event_reads.py and
+    ducklake_event_read_verbs.py) but serves neither persona verb, and its protective set excludes them (Decision 272 cl.1),
+    so the merge asks the operator nothing; its Decision 79 step is step 6, read on the next deploy he approves.
+    data-pipeline bundles the same two modules and no handler serves the new verb. No
+    Terraform, IAM, route or manifest change.
+acceptance_criteria:
+  - persona_tool_calls_window returns one row per persona run with per-tool call and error counts, from metadata only.
+  - A run whose producer did not record tool calls carries tool_calls_recorded false and NULL counts, never 0.
+  - telemetry_content persona --tool NAME lists only the runs that called NAME and prints matched, recorded_without, not_recorded and unread counts; without --tool nothing changes.
+  - On production, claude_code runs and litellm runs sent at parser_version 3 are found by --tool, and earlier litellm runs are counted as not recorded.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The CLI filter, declared columns, contract text and deploy gate (fast tier).
+    command: >-
+      bin/venv-python -m pytest
+      tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_lists_only_runs_that_called_the_tool
+      tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_reports_unrecorded_runs_apart
+      tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_names_tools_seen_when_nothing_matches
+      tests/telemetry_reads/test_persona_tools.py::test_persona_without_tool_sends_no_tool_read
+      tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_narrows_counts_read_and_search
+      tests/test_event_usage_fields.py::test_persona_tool_fields_match_the_tool_verb_and_carry_no_content
+      tests/test_event_usage_fields.py::test_reader_contract_declares_the_persona_runs_verb
+      tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py::test_reader_gate_reads_persona_tool_calls
+      tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs -q
+    expected: exit 0 with every test passing; red before (the new module, nodes and verb are absent).
+    fix_if: the filter drops or miscounts a run, an unrecorded run is counted as recorded_without, or a declared list, contract or the roster misses the verb
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: persona-tool-filter-from-metadata
+  - step: 2
+    phase: pre-deploy
+    action: The SQL against real DuckDB, at the reader's own memory limit.
+    command: >-
+      bin/venv-python -c "import duckdb" && bin/venv-python -m pytest
+      tests/telemetry/test_persona_tool_calls.py
+      tests/common/test_ducklake_event_read_memory.py::test_persona_tool_calls_week_fits_the_reader_memory
+      tests/common/test_ducklake_event_read_memory.py::test_persona_week_fits_the_reader_memory
+      tests/common/test_ducklake_event_read_verbs.py::test_verb_fields_match_event_verb_output_columns
+      tests/common/test_ducklake_event_read_verbs.py::test_render_data_accepts_only_integers_identifiers_and_the_rules_list -q
+    expected: exit 0 with every test passing and none skipped; red before (the verb does not exist).
+    fix_if: a count is wrong, an unrecorded run carries a number, or the week runs out of memory (never raise the limit)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These modules need duckdb, which the fast tier does not install; the full tier runs them and step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 4
+    phase: post-deploy
+    action: The governed deploy shipped the telemetry reader with the build, and its production gate is green.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-persona-tool-filter.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select((.name=="deploy-telemetry" or .name=="telemetry-smoke") and .conclusion=="success") | .name + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id> deployed <sha>" then contains, exit 0: the newest successful run with a green telemetry-smoke deployed a
+      commit containing the build. Non-zero before that run exists is a wait, not a failure.
+    fix_if: >-
+      the deploy failed or was held: read deploy-paths.yaml's code-deploy recovery, never break-glass by default. A
+      telemetry-smoke failure on persona_tool_calls_window is this build's to RCA (Decision 55).
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Production: claude_code runs found by --tool Bash, then litellm runs found by --tool read_tree with the runs sent before
+      parser_version 3 counted as not recorded.
+    command: |
+      d=$(mktemp -d); day() { date -u -d "$1 days ago" +%F; }
+      bin/venv-python -m scripts.telemetry_content persona all --producer claude_code --from "$(day 7)" --to "$(day 1)" --tool Bash >"$d/cc" 2>"$d/cc.err" || exit 1
+      grep '^tool Bash: ' "$d/cc" | tee /dev/stderr | grep -qE 'matched=[1-9][0-9]* .*not_recorded=0 unread=0$' || exit 1
+      bin/venv-python -m scripts.telemetry_content persona all --producer litellm --from 2026-12-23 --to "$(day 1)" --tool read_tree >"$d/lm" 2>"$d/lm.err" || exit 1
+      grep '^tool read_tree: ' "$d/lm" | tee /dev/stderr | grep -qE 'matched=[1-9][0-9]* .*unread=0$' || exit 1
+      grep -c ' tool=read_tree tool_calls=[1-9]' "$d/lm" | awk '$1 > 0 {print "TOOL_FILTER_OK", $1; ok=1} END {exit !ok}'
+    expected: >-
+      both footer lines echoed, the claude_code one with matched at least 1, not_recorded=0 and unread=0, the litellm one with
+      matched at least 1 and unread=0 (not_recorded counts the runs of 2026-12-23 sent before rec-6102's merge), then
+      "TOOL_FILTER_OK <n>" and exit 0.
+    fix_if: >-
+      litellm matched=0 with not_recorded equal to every run: rec-6102's rows have not arrived, so read rec-6102's proof
+      (its step 7) before RCA here. not_recorded above 0 for claude_code, or unread above 0: the recorded rule or the join is
+      wrong; RCA (Decision 55). A 413 or out-of-memory answer: stop reading for 15 minutes and RCA, never raise the limit.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed telemetry reader (step 4) and rec-6102's litellm tool_call rows on production.
+    after_merge_due_days: 3
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader: its next deploy the operator approves (this build never dispatches one) ships a
+      commit containing the build. Waits on the operator; reported pending.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-persona-tool-filter.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge (wait, never dispatch), or the deploy failed (the content channel's own recovery)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: scripts/telemetry_reads/persona_tools.py
+    behavior: --tool lists only runs that called the tool, with their counts
+    verification_step: 1
+    test_selector: tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_lists_only_runs_that_called_the_tool
+    red_green_expectation: red before (no module, no flag), green after
+  - source: scripts/telemetry_reads/persona_tools.py
+    behavior: unrecorded and unread runs are counted apart from runs recorded without the tool
+    verification_step: 1
+    test_selector: tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_reports_unrecorded_runs_apart
+    red_green_expectation: red before (no module, no flag), green after
+  - source: scripts/telemetry_content.py
+    behavior: without --tool the persona command sends no tool read
+    verification_step: 1
+    test_selector: tests/telemetry_reads/test_persona_tools.py::test_persona_without_tool_sends_no_tool_read
+    red_green_expectation: >-
+      green before and after: it pins that the change adds no read without --tool; the flag's own red comes from the two
+      persona_tools nodes above
+  - source: src/common/ducklake_event_read_verbs.py
+    behavior: per-run tool counts, NULL when not recorded, and a busy week fits the reader's memory
+    verification_step: 2
+    test_selector: tests/telemetry/test_persona_tool_calls.py
+    red_green_expectation: red before (the verb is not registered), green after
+  - source: src/common/ducklake_event_reads.py
+    behavior: render_data keeps its accepted and refused inputs after the move
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_event_read_verbs.py::test_render_data_accepts_only_integers_identifiers_and_the_rules_list
+    red_green_expectation: green before and after (a move; the node guards it)
+  - source: src/common/event_usage_fields.py
+    behavior: the tool verb's declared columns match what it returns and name no content
+    verification_step: 1
+    test_selector: tests/test_event_usage_fields.py::test_persona_tool_fields_match_the_tool_verb_and_carry_no_content
+    red_green_expectation: red before (no PERSONA_TOOL_FIELDS), green after
+  - source: src/common/ducklake_reader_client.py
+    behavior: VERB_FIELDS carries persona_tool_calls_window as the SQL returns it
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_event_read_verbs.py::test_verb_fields_match_event_verb_output_columns
+    red_green_expectation: red once the verb is registered without its fields, green after
+  - source: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
+    behavior: the deploy gate reads the tool verb and fails on undeclared columns or a count on an unrecorded run
+    verification_step: 1
+    test_selector: tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py::test_reader_gate_reads_persona_tool_calls
+    red_green_expectation: red before (the gate never sends the verb), green after
+  - source: docs/contracts/ducklake_telemetry_reader.yaml
+    behavior: the reader contract names persona_tool_calls_window
+    verification_step: 1
+    test_selector: tests/test_event_usage_fields.py::test_reader_contract_declares_the_persona_runs_verb
+    red_green_expectation: red before (the invariant does not name it), green after
+  - source: docs/contracts/read-engine.yaml
+    behavior: the verb roster matches the live registries
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs
+    red_green_expectation: red once the verb is registered without its roster entry, green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py::test_happy_path_prints_the_fixed_line"
+    disposition: planned-change
+    cite: "test_obligations[7]"
+constraints:
+  - TELEMETRY_MEMORY_LIMIT, threads, the 6 MB answer cap and the seven-day window stay as they are.
+  - No transcript table, content, content_uri or content_sha256 in the new verb (Decision 236 cl.3); text is read only through the masked content reader (Decision 239).
+  - persona_runs_window's SQL text, columns and read version do not change (rec-6537's deploy proof is still pending).
+  - The verb and the CLI report evidence only and grade nothing (Decision 231).
+  - This build never dispatches a content reader deploy (Decision 272 cl.1); step 6 reads the next approved one.
+  - No budget raise; if a file passes 500 SLOC after the planned move, stop and ask the planner.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Why metadata alone now works (live reads 2026-12-23, day 2026-12-20, session_tree_rows): a claude_code code-review run session holds its own tool_call open and close rows with name (Bash 7, Skill 1, SubagentHandback 1); a litellm run session holds model_call rows only. rec-6102 (PR 3331, merged 2026-12-23, producer litellm-3, parser_version 3) makes litellm runs sent after that merge emit one open and one close per call; earlier runs never will, hence the recorded rule. litellm tool names are read_tree and read_input (src/persona_backends)."
+  - "Shape: a blind Fable 5.2 consult (/mnt/project-files/transcript-search-rec-6438/advisor-brief/ADVICE.md) chose a separate verb over a tool parameter on persona_runs_window: that verb reads transcripts for its row counts and its rec-6537 change is unproven, and a server-side filter would hide the runs that were never recorded. The cost is a second read, made only when --tool is given."
+  - "Sizes (SLOC = non-blank, non-comment) on main 0d3537c6: ducklake_event_read_verbs.py 471, ducklake_event_reads.py 424, ducklake_reader_client.py 492 (+2), event_usage_fields.py 132, telemetry_content.py 472, persona_listing.py 108 (unchanged), tests/test_telemetry_content.py 494 (unchanged: the acceptance test lives in the new tests/telemetry_reads/test_persona_tools.py, and rec-6438's acceptance names that node). Measure all before and after and record the counts in the PR."
+  - "Overlap: rec-6537's build (PR 3323) edited the same verbs module and listing; this plan composes its pr CTE and leaves its SQL alone. rec-6274, rec-6272, rec-6276 and rec-6603 work in the content reader and telemetry_content.py's slice, search and row commands, not the persona listing; if one of their builds touches telemetry_content.py first, re-measure its SLOC before editing."
+  - "red_overlap 2026-12-23 08:35Z: blocked only by rec-6518's SLO (no shared files). Deferral: PLAN-persona-listing-row-counts (rec-6537, build merged in PR 3323) repairs rec-6518 and its deploy proof is pending; this plan touches none of rec-6518's failing lines."
+  - "Order: build any time; step 5 needs rec-6102's rows on production (its proof step 7 is due 2026-12-26), so step 5 is read on or after that day."
+  - "Related, not bundled: rec-6636 (persona comparison reads; can use this verb), rec-6210 (call caps), rec-6439 (litellm close outcomes at the backend, which sharpens tool_error_count for read_tree)."
+  - "Coverage homes: tests/common/test_ducklake_event_read_verbs.py kept (its per-verb column node reaches the new verb); tests/common/ducklake_reader_client kept (one VERB_FIELDS entry, read by that node); tests/common/ducklake_event_reads kept (a move: render_data's own node in test_ducklake_event_read_verbs.py guards it); tests/test_telemetry_content.py kept (the --tool lines are covered from tests/telemetry_reads/test_persona_tools.py, which calls telemetry_content's entry point)."
+  - "Kept graduated shards (every node id stays; the gate and memory tests only gain nodes): friction-signature-registration-and-cli, persona-listing-returns-counts, persona-runs-window-binding-and-cli, telemetry-conflict-report-fits-reader-memory, telemetry-reader-deploy-gate, telemetry-reader-smoke-covers-verification-verbs, telemetry-reads-gated-on-the-telemetry-reader, telemetry-tool-rollup-fits-reader-memory."
+  - "Unbuilt plans on the same files: PLAN-aws-profile-resolver-reads-setting (ducklake_reader_client.py) and PLAN-cross-day-transcript-search (read-engine.yaml, telemetry_content.py); whichever builds second rebases and re-measures SLOC. ducklake_reader_client.py is at 492 of 500 and gains up to 2 lines (the VERB_FIELDS entry and its import); if main passes 497 first, stop and tell the planner."
+  - "Operator: approach approved 2026-12-24 16:44Z on the approach card (separate tool read), which counts as 'write the plan'."
+  - "Decision-scout r1: FLAGS_FOUND, one NOTE, folded: 282 (read-engine.yaml compaction runs the tool and compacts only what it selects). CITE 55, 79, 84, 207, 215, 231, 236, 239, 272, 282. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.5 4/5."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Tests first (filter, footer, columns, gate, SQL, memory week); see them fail for the reasons the plan gives.
+  - src/common -- move render_data, then the pr CTE split, the new SQL and verb, the column list and VERB_FIELDS.
+  - scripts/telemetry_reads/persona_tools.py, the --tool flag and the deploy gate.
+  - The two contracts.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml; the Resolves trailer follows post-merge-proof.yaml for a plan with after-merge steps; then steps 4 and 5 and the proof PR, with step 6 UNPROVEN on rec-5333 until the operator's next content deploy.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the next governed deploy removes the verb. No data or schema change.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:64588f372d1a7dd03d38a914153031c0cf37314774f2edad0e6015987291be78
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158448840837
+    findings:
+      - {id: "5d:weakening_dispositions", severity: nit, origin: mechanical, anchor: "weakening_dispositions", subject: "the gate's happy-path test changes its assertions; declared as a planned change", disposition: applied-wording}
+      - {id: "5d:scope", severity: nit, origin: mechanical, anchor: "scope[8].purpose", subject: "the roster groups by the SQL's first table, so the verb sits under telemetry_agents", disposition: applied-wording}
+      - {id: "5d:infrastructure_dependencies", severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "the content reader bundles two of the changed modules, named", disposition: applied-wording}
+      - {id: "5d:constraints", severity: nit, origin: judgement, anchor: "context[3]", subject: "ducklake_reader_client.py gains up to two lines; stop threshold now 497", disposition: applied-wording}
+      - {id: "5d:tool_calls_recorded", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "tool_calls_recorded is coalesced to false when the session has no open row", disposition: applied-wording}
+      - {id: "10:claude_code-recorded-floor", severity: nit, origin: judgement, anchor: "context[0]", subject: "BUILD NOTE: first confirm live (tool_use_rollup, is_root false) that every claude_code generation with persona runs has tool_call rows; else add a parser_version floor", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "split: a second obligation names the unrecorded-runs node", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1].red_green_expectation", subject: "the without --tool node is green before and after; the red comes from the persona_tools nodes", disposition: applied-wording}
