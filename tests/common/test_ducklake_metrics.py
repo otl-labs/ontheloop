@@ -134,3 +134,42 @@ class TestResponseBytesField:
     def test_absent_when_omitted(self, capsys):
         line = self._line(capsys)
         assert "response_bytes" not in line and len(line) == 8
+
+
+class TestHandledFailures:
+    """An answer of 500 or above counts itself, whichever route carried the call (rec-6630)."""
+
+    def _line(self, capsys, monkeypatch, status):
+        import json
+
+        from src.common.ducklake_metrics import log_invocation
+
+        monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agent-platform-ducklake-telemetry-content")
+        capsys.readouterr()
+        log_invocation("telemetry_content_reader", "named_read", status, None, None, False, 1.0)
+        return json.loads(capsys.readouterr().out)
+
+    @pytest.mark.parametrize("status", [500, 503, 504])
+    def test_a_5xx_line_carries_the_count_for_its_function(self, capsys, monkeypatch, status):
+        line = self._line(capsys, monkeypatch, status)
+        assert line["_aws"]["CloudWatchMetrics"] == [
+            {
+                "Namespace": "DuckLakeInvocation",
+                "Dimensions": [["FunctionName"]],
+                "Metrics": [{"Name": "HandledFailures", "Unit": "Count"}],
+            }
+        ]
+        assert isinstance(line["_aws"]["Timestamp"], int)
+        assert (line["FunctionName"], line["HandledFailures"]) == ("agent-platform-ducklake-telemetry-content", 1)
+
+    def test_a_missing_function_name_never_leaves_the_dimension_empty(self, monkeypatch):
+        from src.common.ducklake_metrics import add_handled_failure
+
+        monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "")
+        line: dict = {}
+        add_handled_failure(line, 500)
+        assert line["FunctionName"] == "unknown"
+
+    @pytest.mark.parametrize("status", [200, 400, 404, 413])
+    def test_any_other_line_carries_no_metric(self, capsys, monkeypatch, status):
+        assert "_aws" not in self._line(capsys, monkeypatch, status)
