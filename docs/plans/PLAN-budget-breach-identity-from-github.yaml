@@ -1,0 +1,333 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: budget-breach-identity-from-github
+intent: >-
+  A pull request's own code no longer decides which branch, run or repository a CI budget breach is filed under, and cannot write extra
+  text into the rec: the hourly ingest leaves out runs from forks, takes the run's identity from GitHub, and accepts from the budget block
+  only a phase that has the shape of a check's name (rec-6867).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-budget-breach-identity-from-github.yaml
+phase: T4.40 (writer-acceptance follow-up to rec-6804's build, PR 3463; closes no criterion)
+cites:
+- dec:103
+- dec:128
+- dec:131
+- dec:182
+- dec:235
+- dec:298
+- dec:299
+- dec:55
+amends: []
+introduces: []
+scope:
+- file: scripts/convergence_health/budget_episode.py
+  action: Create
+  purpose: >-
+    One episode, and which runs count. from_fork(artifact) compares workflow_run.head_repository_id with workflow_run.repository_id: any
+    other value, null included, is a fork. A repository_id that is not an integer, or no head_repository_id key, raises ValueError.
+    episode_from(budget, artifact, repository) is _episode_from moved here, with branch, run_id and head_sha from workflow_run only and
+    repository from the caller. The dominant phase is kept only when it fully matches [A-Za-z][A-Za-z0-9_]{0,99}; an empty one is
+    "unknown" as today, any other is "unknown" with a printed line that names the artifact and never the raw value.
+  new_imports: []
+- file: scripts/convergence_health/budget_ingest.py
+  action: Modify
+  purpose: >-
+    _episode_from goes. collect_budget_episodes asks from_fork inside its existing per-artifact try, after the expired check and before the
+    download; a fork's artifact is counted as `fork`, printed and skipped, and leaves the downloadable count. The scan and the result of
+    ingest_budget_breaches gain the `fork` count. The repository passed to episode_from is the owner and name the function already resolves.
+  new_imports: [scripts.convergence_health.budget_episode]
+- file: scripts/convergence_health/__init__.py
+  action: Modify
+  purpose: One line in the docstring's module list. No export changes.
+- file: scripts/checks/contracts/_retired_identity.py
+  action: Modify
+  purpose: >-
+    The SURVIVOR_PINS row of test_collect.py goes, because that file no longer names the retired repository and the check fails on a pin
+    without a match. The row of conftest.py stays.
+- file: tests/convergence_health/test_budget_episode.py
+  action: Create
+  purpose: The two functions on their own, among them that an honest block gives the same episode as today and that every phase the fast tier times keeps its name.
+- file: tests/convergence_health/budget_ingest/test_block_trust.py
+  action: Create
+  purpose: The rec's acceptance. Whole ticks over a fork's run, a block that names another branch, run and repository, and phases that carry rec text.
+- file: tests/convergence_health/budget_ingest/conftest.py
+  action: Modify
+  purpose: >-
+    _artifact gains repository_id and head_repository_id. _artifacts_of(blocks) builds the artifacts of honest runs, in which GitHub names
+    the branch and run id the block names, and _ingest_one uses it.
+- file: tests/convergence_health/budget_ingest/test_collect.py
+  action: Modify
+  purpose: >-
+    Three expected values change, since they stated the behaviour this plan removes: run_id 555 becomes 9001 and the repository
+    becomes otl-labs/ontheloop in two tests. The exact-dict test gains `fork`. Nothing else changes.
+- file: tests/convergence_health/budget_ingest/test_dedupe.py
+  action: Modify
+  purpose: The helper _tick and the import use _artifacts_of. No test body changes.
+- file: tests/convergence_health/budget_ingest/test_grouping.py
+  action: Modify
+  purpose: The helper _scan and the import use _artifacts_of. No test body changes.
+- file: tests/session/preflight/test_budget_quiet.py
+  action: Modify
+  purpose: The helper _rows_after_ingest patches a scan that carries the new `fork` count. No test body changes.
+bundled_recommendations:
+- rec-6867
+closes_criteria: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- An artifact whose run came from another repository, or from one that no longer exists, is counted and printed, never downloaded and never filed (VP 1).
+- Branch, run id, head sha and repository of a filed rec are GitHub's, whatever the block says (VP 1).
+- A phase that is not shaped like a check's name is filed as "unknown", and the rec holds exactly one "Dominant phase:" and one "Latest breach:" text (VP 1).
+- An honest run gives the same episode as before, in the tests and on the newest live artifacts (VP 1, VP 4).
+- A listing without repository ids, or a window whose own runs all fail to download, still fails the step (VP 1).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The rec's own acceptance and the new module's tests.
+  command: >-
+    bin/venv-python -m pytest tests/convergence_health/budget_ingest/test_block_trust.py
+    tests/convergence_health/test_budget_episode.py -q
+  expected: exit 0
+  fix_if: a fork test fails with KeyError on the archive (it was downloaded); the honest-block test fails (an honest rec would change its key)
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: budget-breach-identity-from-github
+- step: 2
+  phase: pre-deploy
+  action: Every suite that reads these modules passes, and the lines removed from existing tests are the ones the scope rows name.
+  command: |-
+    set -e; git fetch origin main --quiet; B=$(git merge-base HEAD origin/main)
+    T="tests/convergence_health/budget_ingest tests/session/preflight/test_budget_quiet.py"
+    git diff "$B" HEAD -- $T | grep -E '^-[^-]' || true
+    test "$(git diff "$B" HEAD -- $T | grep -cE '^- +assert ')" = 3
+    bin/venv-python -m pytest $T tests/convergence_health/test___main__.py tests/ops_portal/test_acceptance_closable.py tests/checks/contracts/test__retired_identity.py -q
+  expected: >-
+    exit 0. The three removed assertions are run_id == "555", repository == "benjamin-blake/theseus" and repository == "unknown", each
+    replaced by GitHub's value; every other removed line is an import or fixture wiring.
+  fix_if: another assertion prints as removed (restore it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: The ingest runs on live data without writing.
+  command: AWS_PROFILE=agent_platform GH_TOKEN="${GH_TOKEN:-$(gh auth token)}" bin/venv-python -m scripts.convergence_health --budget-ingest --dry-run
+  expected: >-
+    exit 0 and one "budget_ingest result" line with 'dry_run': True and a 'fork' count. A session whose GitHub calls go through the
+    injecting proxy sets GH_TOKEN to a placeholder. Copy the line into the build report.
+  fix_if: "every artifact is unreadable (GitHub's listing no longer carries repository_id)"
+  hermetic: false
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: On the newest 40 live artifacts, the episode built from GitHub's record equals what the block claims, so no existing rec changes its key.
+  command: |-
+    export GH_TOKEN="${GH_TOKEN:-$(gh auth token)}"; bin/venv-python - <<'PY'
+    import os, sys
+    from scripts.convergence_health import budget_ingest as bi
+    from scripts.convergence_health.budget_episode import episode_from, from_fork
+    token, repo = os.environ["GH_TOKEN"], "otl-labs/ontheloop"
+    listing = bi._make_github_caller(token)(f"https://api.github.com/repos/{repo}/actions/artifacts?name={bi.ARTIFACT_NAME}&per_page=40")
+    own = [a for a in listing["artifacts"] if not a["expired"] and not from_fork(a)]
+    fetch, seen, differ = bi._make_artifact_fetcher(token), 0, []
+    for a in own:
+        block = bi.extract_budget_block(fetch(a["archive_download_url"]))
+        if block is None:
+            continue
+        seen += 1
+        got = episode_from(block, a, repo)
+        differ += [(a["id"], k) for k in ("branch", "run_id", "repository", "dominant_phase") if got[k] != str(block.get(k) or "unknown")]
+    print(f"IDENTITY own={len(own)} forks={len(listing['artifacts']) - len(own)} compared={seen} differ={differ}")
+    sys.exit(1 if differ or not seen else 0)
+    PY
+  expected: exit 0 and an IDENTITY line with compared above 0 and differ=[]
+  fix_if: >-
+    A differing artifact comes from a pull request that changes the budget block itself (read its diff and say so in the report), or an
+    honest field has another shape than this plan assumes (stop, report a plan defect).
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, on the committed clean tree and before the hand-off push.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+- step: 6
+  phase: post-deploy
+  action: >-
+    Reconcile one closed window (Decision 298 cl.5). T0 is a full UTC hour after the build merge, T1 is T0 + 24 h, and the step runs
+    at least 3 h after T1. GitHub's own listing says which artifacts there were and whose runs they came from. Each breach of this
+    repository's runs must be delivered (a rec of GitHub's branch and the phase was filed at or after it, or names it or a newer one) or
+    dropped (a resolved one was written at or after it); each fork artifact must be counted as left out. Read-only, from a thread session.
+  command: |-
+    : "${T0:?set T0, ISO-8601 UTC}"; export T0 T1="${T1:-$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ)}"
+    export GH_TOKEN="${GH_TOKEN:-$(gh auth token)}"; test -n "$GH_TOKEN" && AWS_PROFILE=agent_platform bin/venv-python - <<'PY'
+    import os, re, sys
+    from collections import Counter
+    from datetime import datetime, timezone
+    from scripts.convergence_health import budget_ingest as bi
+    from src.common.ducklake_reader_client import make_reader
+    t0, t1 = os.environ["T0"], os.environ["T1"]
+    page = bi._make_github_caller(os.environ["GH_TOKEN"])
+    listed, n = [], 1
+    while True:
+        got = page(f"https://api.github.com/repos/otl-labs/ontheloop/actions/artifacts?name={bi.ARTIFACT_NAME}&per_page=100&page={n}")["artifacts"]
+        listed += got
+        if len(got) < 100 or got[-1]["created_at"] < t0:
+            break
+        n += 1
+    window = {a["id"]: a for a in listed if t0 <= a["created_at"] < t1}
+    runs = {i: a["workflow_run"] for i, a in window.items()}
+    forks = sum(r["head_repository_id"] != r["repository_id"] for i, r in runs.items() if not window[i]["expired"])
+    scan = bi.collect_budget_episodes(gh_caller=lambda url: {"artifacts": list(window.values())}, per_page=max(len(window), 1))
+    breaches = [e for e in scan["episodes"] if e["outcome"] in bi.INGESTED_OUTCOMES]
+    rows = make_reader(profile="agent_platform").current_state("ops_recommendations", row_filter="source = 'budget_breach'")
+    def at(raw):
+        d = datetime.fromisoformat(str(raw))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    def ending(e):
+        branch = runs[e["artifact_id"]]["head_branch"]
+        marks, breach = (f"Branch: {branch}.", f"Dominant phase: {e['dominant_phase']}."), at(e["created_at"])
+        hits = [r for r in rows if all(m in (r.get("context") or "") for m in marks)]
+        named = [m.group(1) for r in hits if (m := re.search(r"Latest breach: ([0-9]\S+) ", r["context"]))]
+        if any(at(x) >= breach for x in [*named, *(r["created_timestamp"] for r in hits)]):
+            return "delivered"
+        closed = [r["last_updated_timestamp"] for r in hits if r["status"] in bi.RESOLVED_REC_STATUSES]
+        return "dropped" if any(at(x) >= breach for x in closed) else "unaccounted"
+    ends = [(ending(e), e) for e in breaches]
+    n = Counter(end for end, _ in ends)
+    other = sum(e["outcome"] == "non_test_breach" for e in scan["episodes"])
+    calm = Counter(e["outcome"] for e in scan["episodes"] if e["outcome"] not in {*bi.INGESTED_OUTCOMES, "non_test_breach"})
+    print(f"BREACH_IDENTITY_RECONCILE from={t0} to={t1} artifacts={len(window)} forks={forks} left_out={scan['fork']} breaches={len(breaches)}",
+          f"delivered={n['delivered']} dropped={n['dropped']} unaccounted={n['unaccounted']} unreadable={scan['unreadable']}",
+          f"expired={scan['expired']} non_test_breach={other} no_block={scan['without_budget']} not_breach={dict(calm)}")
+    for end, e in ends:
+        if end != "delivered":
+            print(end.upper(), e["branch"], e["dominant_phase"], e["run_id"], e["created_at"])
+    total = scan["fork"] + len(breaches) + other + scan["without_budget"] + sum(calm.values()) + scan["unreadable"] + scan["expired"]
+    sys.exit(1 if total != len(window) or n["unaccounted"] or scan["unreadable"] or scan["expired"] or scan["fork"] != forks or not window else 0)
+    PY
+  expected: >-
+    exit 0 and a BREACH_IDENTITY_RECONCILE line with artifacts above 0, breaches equal to delivered plus dropped, left_out equal to forks,
+    unaccounted, unreadable and expired all 0, and the counts adding up to artifacts. The line, T0 and T1 go into the proof, and each DROPPED line is recorded on rec-6805.
+    breaches=0 or forks=0 is a true equality but shows no such item being handled; say so in the proof, VP 1 carries both cases.
+    It takes several minutes; run it in the background.
+  fix_if: >-
+    No T0 or no token is BLOCKED and recorded, never a pass. For an UNACCOUNTED line, count the artifacts newer than it at the next
+    successful convergence-health run: 100 or more is rec-6003's accepted loss, recorded there with the run id, and another window is
+    read; fewer is a defect of this plan, fixed forward. An unreadable artifact is recorded on rec-6829 and another window is read.
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: Needs a closed 24 h window of real hourly runs of the merged code.
+  after_merge_due_days: 7
+test_obligations:
+- source: scripts/convergence_health/budget_episode.py
+  behavior: any head repository other than this one, null included, is a fork
+  verification_step: 1
+  test_selector: tests/convergence_health/test_budget_episode.py::test_a_run_counts_only_when_github_says_it_is_this_repositorys
+  red_green_expectation: red before (no such module), green after
+- source: scripts/convergence_health/budget_episode.py
+  behavior: a listing without either repository field raises instead of counting every run as a fork
+  verification_step: 1
+  test_selector: tests/convergence_health/test_budget_episode.py::test_a_listing_that_does_not_name_both_repositories_raises
+  red_green_expectation: red before (no such module), green after
+- source: scripts/convergence_health/budget_episode.py
+  behavior: an honest block gives the episode it always gave, and every phase the fast tier times keeps its name
+  verification_step: 1
+  test_selector: tests/convergence_health/test_budget_episode.py::test_every_phase_the_fast_tier_times_keeps_its_name
+  red_green_expectation: red before (no such module), green after; red if the pattern refuses a check name in use
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: a fork's run is not downloaded and not filed, and is counted and printed
+  verification_step: 1
+  test_selector: tests/convergence_health/budget_ingest/test_block_trust.py::TestForkRunsAreLeftOut::test_a_fork_run_is_never_downloaded_nor_filed
+  red_green_expectation: red before (no fork count, the archive is asked for), green after
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: forks in the window do not hide that every own artifact failed to download
+  verification_step: 1
+  test_selector: tests/convergence_health/budget_ingest/test_block_trust.py::TestForkRunsAreLeftOut::test_forks_do_not_hide_a_broken_download_path
+  red_green_expectation: green after; red if forks stay in the downloadable count
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: the block's own branch, run id and repository never reach the rec
+  verification_step: 1
+  test_selector: tests/convergence_health/budget_ingest/test_block_trust.py::TestTheRunIsIdentifiedByGitHub::test_the_blocks_branch_run_and_repository_are_ignored
+  red_green_expectation: red before (filed under the block's branch), green after
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: a phase that carries rec text is filed as unknown with one marker of each kind, and the probe of that rec is not clear
+  verification_step: 1
+  test_selector: tests/convergence_health/budget_ingest/test_block_trust.py::TestThePhaseCannotWriteTheRec
+  red_green_expectation: red before (two markers in the context), green after
+item_outcomes:
+  pipeline: true
+  outcomes:
+  - {outcome: "filed, updated or unchanged: a rec of GitHub's branch and the phase names this breach or a newer one, as rec-6804's build does", ends: delivered}
+  - {outcome: "filed under the phase unknown: the block's phase is not shaped like a check name; the breach still gets its rec", ends: delivered}
+  - {outcome: "dropped: a resolved rec of its branch and phase was written at or after the breach, so the probe counts that write", ends: named_loss, accepted_by: rec-6805}
+  - {outcome: "left out: the run came from a fork; counted and printed each tick, and the breach reds the pull request's own run", ends: named_loss, accepted_by: rec-6867}
+  - {outcome: "failed: the listing, every own download, the reader or the portal fails; the step exits 1 and the next tick re-derives", ends: red}
+  - {outcome: "one unreadable artifact among readable ones: counted and printed, read again each tick", ends: named_loss, accepted_by: rec-6829}
+  - {outcome: "never listed: more than 100 newer artifacts landed before the next successful tick", ends: named_loss, accepted_by: rec-6003}
+  - {outcome: "non_test_breach: not ingested, it reds the run and the step summary reports it", ends: named_loss, accepted_by: "dec:182"}
+  drain:
+    arrival_per_day: "420 artifacts on the worst measured day; the fastest 100 took 2.1 h"
+    capacity_per_pass: "100, one page (DEFAULT_ARTIFACT_PAGE)"
+    passes_per_day: "20 successful runs on the slowest full day; the worst gap between two was 9.8 h"
+    deadline: "the next 100 artifacts, about 2 h at the worst rate; past it rec-6003 owns the loss"
+    measured:
+    - "420 selection-manifest-artifacts-api 2026-12-23"
+    - "20 convergence-health-runs-api-day-2026-12-22 2026-12-23"
+    - "2.1 hours-for-the-fastest-100-artifacts-api 2026-12-23"
+    - "9.8 worst-gap-hours-audits/background-pipeline-silent-loss-c2700fdf.yaml 2026-12-03"
+  denominator: >-
+    GitHub's listing of selection-manifest artifacts created in the window, every page, kept to those of forks (by the head repository
+    GitHub records for the run) and those whose budget block reads breach, forced_ceiling_breach or non_test_breach. The step lists them
+    itself; the ingest reads only the newest page. Every other artifact is printed as not_breach or no_block, so the line adds up to artifacts.
+  reconcile_step: 6
+constraints:
+- "What this does not stop, stated so nobody reads more into it: a pull request from a branch of this repository still writes its own block, so it can misreport its own run's outcome, times or phase; and the pull request role can call the warehouse writer (rec-4205). Whether that matters for the breach probe is the operator's question on rec-6805, not this plan's."
+- "The fork test runs before the download, so no byte a fork wrote is opened in a job that holds warehouse credentials."
+- "A null head repository is a fork (GitHub returns null when the fork was deleted). A listing without the head_repository_id key, or without a repository_id, is not: its shape changed, and counting every run as a fork would hide every breach behind a green step (Decision 55)."
+- "Decision 299 cl.1: no outcome of this repository's runs leaves red. One corner changes: a window that holds only forks' artifacts no longer fails when their downloads fail, because they are not downloaded. A window that mixes the two gets stricter."
+- "Decision 298 cl.3, deferred by name as in rec-6804's plan: the one page of 100 artifacts can be outrun, and that loss is rec-6003's (Agents in GitHub). This plan makes it no larger."
+- "The phase pattern is the shape of a name, not the list of registered checks: a pull request that adds a check may breach on it before main knows the name. The first character is a letter because the phase is an argument of the rec's stored acceptance command."
+- "Decision 235: the three changed assertions state the values this plan changes on purpose (the block's identity won). No other assertion changes, and none is removed without its replacement."
+- "scripts/convergence_health/__init__.py re-exports names from budget_ingest, and rec-6804's after-merge step uses _make_github_caller, ARTIFACT_NAME, collect_budget_episodes, INGESTED_OUTCOMES and RESOLVED_REC_STATUSES: keep them all where they are."
+- "Do not edit .github/workflows/convergence-health.yml. Its header stays true: pr-validate still runs for forks and still holds no credentials."
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "Decision-scout r1 (d8514355): FLAGS_FOUND, all taken. Decision 298 WARN (denominator narrowed and step 6 adds up to every artifact; cl.3 deferral named), Decision 250 NOTE (a listing without the head repository key raises), Decision 299 added to the cites with its corner named. Decisions triaged: 264 of 264. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Cite: 55, 103, 128, 131, 182, 235, 298, 299. Serves: NS.6 3/5 -- A budget_breach rec closes on a probe. The plan stops a fork, or a block naming another run, from shaping what that probe reads, so the closure rests on GitHub's record. It is partial: a same-repository pull request still writes its own outcome and phase."
+- "Why now: the operator allowed rec-6805 (the breach probe counts breaches, not edits) on 2026-12-24 on the condition that what counts as a real breach cannot be manipulated by people opening a pull request. Read in the code the same day: _episode_from prefers the block's branch and run id over GitHub's, the phase and repository go into the rec unchecked, and nothing compares the run's head repository with this one."
+- "Reproduced on main d9b2dacc: 14 of the 15 cases of test_block_trust.py fail there, among them a block that files its breach under another branch and a phase that writes a second 'Latest breach:' into the rec."
+- "Live on 2026-12-24: the newest 100 artifacts all come from this repository; on the newest 60, branch, run id, repository and phase from GitHub's record equal the block's in 60 of 60. So the merge changes no existing rec's key."
+- "Tried on the prototype, 2026-12-24: step 3 swept 100 artifacts (fork 0, unreadable 0) and filed nothing; step 4 compared 40, differ=[]; step 6 over 2026-12-23T12:00Z to 2026-12-24T12:00Z read 291 artifacts, 0 forks, 0 breaches, 0 unaccounted, in about 3 minutes."
+- "Approach: blind consult, /mnt/project-files/writer-acceptance/rec-6805/advisor-brief-2/BRIEF.md and ADVICE.md. Rejected: signing the block (the signer would run the pull request's code); reading the outcome from the job's conclusion (a red run does not say it was the budget); refusing the artifact on a bad phase (it would drop a breach)."
+- "Prototype: /mnt/project-files/writer-acceptance/rec-6867/prototype.patch, exactly this scope, on main d9b2dacc. The suites of VP 1 and 2 pass, and both modules read 100% covered."
+- "Size on the prototype: budget_ingest.py 478 of 500 SLOC (496 on main), budget_episode.py 40. This leaves room for rec-6805's change."
+- "Order: rec-6805's plan (parked) and rec-6003 (Agents in GitHub, no plan) edit budget_ingest.py after this build and rebase on it. PR 3150 edits other lines of _retired_identity.py; whichever lands second rebases. No other open PR or unbuilt plan edits a scope file."
+- "rec-6804's after-merge step may still be open when this lands. It keeps working: it uses only names this plan keeps, and a fork's artifact is in neither side of its equality."
+- "red_overlap 2026-12-24: blocked by rec-6518 (slo_breached, shared paths none), a telemetry reader fault this plan neither repairs nor touches, so the plan is deferred-with-reason past it; the build re-runs red_overlap before it starts."
+- "Graduated records that run tests/session/preflight/test_budget_quiet.py: budget-quiet-probes is kept as it is, since only a helper's patched scan changes there."
+- "budget-ingest-new-breach-files runs three classes of test_dedupe.py and is kept as it is, since only the helper _tick changes there."
+- "Coverage runs use --cov=scripts/convergence_health, never the dotted module."
+- "No deploy: no scope file is packaged in a Lambda. The hourly workflow runs main."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- test_block_trust.py and the conftest.py change, run once to see them fail on the unchanged module.
+- scripts/convergence_health/budget_episode.py, then budget_ingest.py and __init__.py as their scope rows say, then the other tests and the pin.
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results, the live lines of steps 3 and 4'
+- After the merge, run step 6 on a closed window and open the proof PR (docs/plans/proof/budget-breach-identity-from-github.yaml), which carries the Resolves trailer for rec-6867; the build PR carries none
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:4b8350e2ae950075df34927535ae45c149d78ae03188a1c978972f86bd9e300c'}  # pragma: allowlist secret
