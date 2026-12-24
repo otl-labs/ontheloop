@@ -26,3 +26,12 @@ def test_dedupe_block_is_written_once_and_shared() -> None:
     assert sql.SESSIONS_WINDOW_SQL.count(sql.STATE_CTES) == sql.SESSIONS_WINDOW_ALL_SQL.count(sql.STATE_CTES) == 1
     assert sql.STATE_CTES in state and sql.STATE_CTES in sql.AGENT_RUN_STATE_SQL
     assert "row(" in sql.conflict_select(sql.SESSIONS) and "count(DISTINCT row(" in sql.conflict_select(sql.OBSERVATIONS)
+
+
+def test_a_left_out_column_leaves_every_other_part_of_the_dedupe_alone() -> None:
+    body = "SELECT 1"
+    default = sql.compose((sql.TRANSCRIPTS,), body)
+    late = sql.compose((sql.TRANSCRIPTS,), body, without="content")
+    assert default == sql.compose((sql.TRANSCRIPTS,), body, without="") and "EXCLUDE" not in default
+    assert late.count("SELECT x.* EXCLUDE (content) FROM") == 1
+    assert late.replace("x.* EXCLUDE (content)", "x.*") == default
