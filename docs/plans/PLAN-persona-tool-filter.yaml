@@ -32,8 +32,8 @@ scope:
       tool_call_count, tool_error_count (closes with outcome error) and tool_counts, a list of
       struct(tool_name, call_count, error_count) ordered by tool_name (an unnamed call keeps a NULL tool_name), the precedent
       being label_counts. parser_version is gen.v_star for (producer, session_id). tool_calls_recorded is
-      producer = 'claude_code' OR (producer = 'litellm' AND parser_version >= {litellm_tool_calls_from}), false for any other
-      producer, with litellm_tool_calls_from = 3 carried as the verb's data so a change re-versions the verb. When
+      coalesce(producer = 'claude_code' OR (producer = 'litellm' AND parser_version >= {litellm_tool_calls_from}), FALSE), so it
+      is false for any other producer and for a run whose session has no open row (no v_star), never NULL, with litellm_tool_calls_from = 3 carried as the verb's data so a change re-versions the verb. When
       tool_calls_recorded is false, tool_call_count, tool_error_count and tool_counts are NULL (never 0, never []); when true
       and the session has no call they are 0, 0 and []. render_data, _quote and _NAME move to ducklake_event_reads.py
       (their only runtime caller is render_sql there) and are re-exported here, so the module stays under 500 SLOC with no
@@ -51,7 +51,7 @@ scope:
       tool_call_count, tool_error_count, tool_counts, then the tree stamps persona_runs_window carries.
   - file: src/common/ducklake_reader_client.py
     action: Modify
-    purpose: VERB_FIELDS gains persona_tool_calls_window = PERSONA_TOOL_FIELDS (one line).
+    purpose: VERB_FIELDS gains persona_tool_calls_window = PERSONA_TOOL_FIELDS (at most two lines with its import).
   - file: scripts/telemetry_reads/persona_tools.py
     action: Create
     purpose: >-
@@ -83,7 +83,8 @@ scope:
   - file: docs/contracts/read-engine.yaml
     action: Modify
     purpose: >-
-      persona_tool_calls_window joins read_surface.named_verbs under telemetry_observations, with one terse amendment_log row
+      persona_tool_calls_window joins read_surface.named_verbs under telemetry_agents (the roster groups a verb by its SQL's
+      first table, and the verb composes AGENTS, SESSIONS, OBSERVATIONS in that order, as persona_runs_window does), with one terse amendment_log row
       (Decision 282 cl.4). Run `bin/venv-python -m scripts.checks.contracts.amendment_compact --write` on the file and compact
       only what it selects (none on main 2026-12-23); never hand-compact a refused row (cl.1, cl.3).
   - file: tests/telemetry_reads/test_persona_tools.py
@@ -127,9 +128,10 @@ infrastructure_dependencies:
   - >-
     Lambda gating (Decision 79): the three bundling artifacts are as in PLAN-persona-listing-row-counts.
     ducklake_telemetry_reader ships by deploy-ducklake-lambdas.yml behind telemetry-smoke (steps 4 and 5).
-    ducklake_telemetry_content_reader bundles the three src/common modules but serves neither persona verb, and its
-    protective set excludes them (Decision 272 cl.1), so the merge asks the operator nothing; its Decision 79 step is step
-    6, read on the next deploy he approves. data-pipeline bundles only the column lists and no handler reads them. No
+    ducklake_telemetry_content_reader bundles the two changed reader modules (ducklake_event_reads.py and
+    ducklake_event_read_verbs.py) but serves neither persona verb, and its protective set excludes them (Decision 272 cl.1),
+    so the merge asks the operator nothing; its Decision 79 step is step 6, read on the next deploy he approves.
+    data-pipeline bundles the same two modules and no handler serves the new verb. No
     Terraform, IAM, route or manifest change.
 acceptance_criteria:
   - persona_tool_calls_window returns one row per persona run with per-tool call and error counts, from metadata only.
@@ -255,15 +257,22 @@ verification_plan:
     after_merge_due_days: 30
 test_obligations:
   - source: scripts/telemetry_reads/persona_tools.py
-    behavior: --tool lists only runs that called the tool and reports unrecorded and unread runs apart
+    behavior: --tool lists only runs that called the tool, with their counts
     verification_step: 1
     test_selector: tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_lists_only_runs_that_called_the_tool
+    red_green_expectation: red before (no module, no flag), green after
+  - source: scripts/telemetry_reads/persona_tools.py
+    behavior: unrecorded and unread runs are counted apart from runs recorded without the tool
+    verification_step: 1
+    test_selector: tests/telemetry_reads/test_persona_tools.py::test_persona_tool_filter_reports_unrecorded_runs_apart
     red_green_expectation: red before (no module, no flag), green after
   - source: scripts/telemetry_content.py
     behavior: without --tool the persona command sends no tool read
     verification_step: 1
     test_selector: tests/telemetry_reads/test_persona_tools.py::test_persona_without_tool_sends_no_tool_read
-    red_green_expectation: red before (the flag is unknown), green after
+    red_green_expectation: >-
+      green before and after: it pins that the change adds no read without --tool; the flag's own red comes from the two
+      persona_tools nodes above
   - source: src/common/ducklake_event_read_verbs.py
     behavior: per-run tool counts, NULL when not recorded, and a busy week fits the reader's memory
     verification_step: 2
@@ -299,7 +308,10 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs
     red_green_expectation: red once the verb is registered without its roster entry, green after
-weakening_dispositions: []
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/ducklake_neon_smoke_test/test_lambda_telemetry_reader_gates.py::test_happy_path_prints_the_fixed_line"
+    disposition: planned-change
+    cite: "test_obligations[7]"
 constraints:
   - TELEMETRY_MEMORY_LIMIT, threads, the 6 MB answer cap and the seven-day window stay as they are.
   - No transcript table, content, content_uri or content_sha256 in the new verb (Decision 236 cl.3); text is read only through the masked content reader (Decision 239).
@@ -311,14 +323,15 @@ constraints:
 context:
   - "Why metadata alone now works (live reads 2026-12-23, day 2026-12-20, session_tree_rows): a claude_code code-review run session holds its own tool_call open and close rows with name (Bash 7, Skill 1, SubagentHandback 1); a litellm run session holds model_call rows only. rec-6102 (PR 3331, merged 2026-12-23, producer litellm-3, parser_version 3) makes litellm runs sent after that merge emit one open and one close per call; earlier runs never will, hence the recorded rule. litellm tool names are read_tree and read_input (src/persona_backends)."
   - "Shape: a blind Fable 5.2 consult (/mnt/project-files/transcript-search-rec-6438/advisor-brief/ADVICE.md) chose a separate verb over a tool parameter on persona_runs_window: that verb reads transcripts for its row counts and its rec-6537 change is unproven, and a server-side filter would hide the runs that were never recorded. The cost is a second read, made only when --tool is given."
-  - "Sizes (SLOC = non-blank, non-comment) on main 0d3537c6: ducklake_event_read_verbs.py 471, ducklake_event_reads.py 424, ducklake_reader_client.py 492 (+1), event_usage_fields.py 132, telemetry_content.py 472, persona_listing.py 108 (unchanged), tests/test_telemetry_content.py 494 (unchanged: the acceptance test lives in the new tests/telemetry_reads/test_persona_tools.py, and rec-6438's acceptance names that node). Measure all before and after and record the counts in the PR."
+  - "Sizes (SLOC = non-blank, non-comment) on main 0d3537c6: ducklake_event_read_verbs.py 471, ducklake_event_reads.py 424, ducklake_reader_client.py 492 (+2), event_usage_fields.py 132, telemetry_content.py 472, persona_listing.py 108 (unchanged), tests/test_telemetry_content.py 494 (unchanged: the acceptance test lives in the new tests/telemetry_reads/test_persona_tools.py, and rec-6438's acceptance names that node). Measure all before and after and record the counts in the PR."
   - "Overlap: rec-6537's build (PR 3323) edited the same verbs module and listing; this plan composes its pr CTE and leaves its SQL alone. rec-6274, rec-6272, rec-6276 and rec-6603 work in the content reader and telemetry_content.py's slice, search and row commands, not the persona listing; if one of their builds touches telemetry_content.py first, re-measure its SLOC before editing."
   - "red_overlap 2026-12-23 08:35Z: blocked only by rec-6518's SLO (no shared files). Deferral: PLAN-persona-listing-row-counts (rec-6537, build merged in PR 3323) repairs rec-6518 and its deploy proof is pending; this plan touches none of rec-6518's failing lines."
   - "Order: build any time; step 5 needs rec-6102's rows on production (its proof step 7 is due 2026-12-26), so step 5 is read on or after that day."
   - "Related, not bundled: rec-6636 (persona comparison reads; can use this verb), rec-6210 (call caps), rec-6439 (litellm close outcomes at the backend, which sharpens tool_error_count for read_tree)."
   - "Coverage homes: tests/common/test_ducklake_event_read_verbs.py kept (its per-verb column node reaches the new verb); tests/common/ducklake_reader_client kept (one VERB_FIELDS entry, read by that node); tests/common/ducklake_event_reads kept (a move: render_data's own node in test_ducklake_event_read_verbs.py guards it); tests/test_telemetry_content.py kept (the --tool lines are covered from tests/telemetry_reads/test_persona_tools.py, which calls telemetry_content's entry point)."
   - "Kept graduated shards (every node id stays; the gate and memory tests only gain nodes): friction-signature-registration-and-cli, persona-listing-returns-counts, persona-runs-window-binding-and-cli, telemetry-conflict-report-fits-reader-memory, telemetry-reader-deploy-gate, telemetry-reader-smoke-covers-verification-verbs, telemetry-reads-gated-on-the-telemetry-reader, telemetry-tool-rollup-fits-reader-memory."
-  - "Unbuilt plans on the same files: PLAN-aws-profile-resolver-reads-setting (ducklake_reader_client.py) and PLAN-cross-day-transcript-search (read-engine.yaml, telemetry_content.py); whichever builds second rebases and re-measures SLOC. ducklake_reader_client.py is at 492 of 500 and gains 1 line; if main passes 498 first, stop and tell the planner."
+  - "Unbuilt plans on the same files: PLAN-aws-profile-resolver-reads-setting (ducklake_reader_client.py) and PLAN-cross-day-transcript-search (read-engine.yaml, telemetry_content.py); whichever builds second rebases and re-measures SLOC. ducklake_reader_client.py is at 492 of 500 and gains up to 2 lines (the VERB_FIELDS entry and its import); if main passes 497 first, stop and tell the planner."
+  - "Operator: approach approved 2026-12-24 16:44Z on the approach card (separate tool read), which counts as 'write the plan'."
   - "Decision-scout r1: FLAGS_FOUND, one NOTE, folded: 282 (read-engine.yaml compaction runs the tool and compacts only what it selects). CITE 55, 79, 84, 207, 215, 231, 236, 239, 272, 282. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.5 4/5."
 pre_implementation_checklist:
   - Branch confirmed not on main
@@ -340,3 +353,18 @@ gate_rounds:
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:64588f372d1a7dd03d38a914153031c0cf37314774f2edad0e6015987291be78
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158448840837
+    findings:
+      - {id: "5d:weakening_dispositions", severity: nit, origin: mechanical, anchor: "weakening_dispositions", subject: "the gate's happy-path test changes its assertions; declared as a planned change", disposition: applied-wording}
+      - {id: "5d:scope", severity: nit, origin: mechanical, anchor: "scope[8].purpose", subject: "the roster groups by the SQL's first table, so the verb sits under telemetry_agents", disposition: applied-wording}
+      - {id: "5d:infrastructure_dependencies", severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "the content reader bundles two of the changed modules, named", disposition: applied-wording}
+      - {id: "5d:constraints", severity: nit, origin: judgement, anchor: "context[3]", subject: "ducklake_reader_client.py gains up to two lines; stop threshold now 497", disposition: applied-wording}
+      - {id: "5d:tool_calls_recorded", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "tool_calls_recorded is coalesced to false when the session has no open row", disposition: applied-wording}
+      - {id: "10:claude_code-recorded-floor", severity: nit, origin: judgement, anchor: "context[0]", subject: "BUILD NOTE: first confirm live (tool_use_rollup, is_root false) that every claude_code generation with persona runs has tool_call rows; else add a parser_version floor", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "split: a second obligation names the unrecorded-runs node", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1].red_green_expectation", subject: "the without --tool node is green before and after; the red comes from the persona_tools nodes", disposition: applied-wording}
