@@ -45,7 +45,7 @@ def load_id_grammar(source: Path | Traversable | None = None) -> re.Pattern[str]
     target = source if source is not None else contract_schema(GRAMMAR_CONTRACT)
     try:
         pattern = re.compile(yaml.safe_load(target.read_text(encoding="utf-8"))["id_grammar"]["pattern"])
-    except (OSError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
+    except (OSError, UnicodeError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
         raise IdGrammarError(type(exc).__name__) from exc
     if missing := sorted(_GROUPS - set(pattern.groupindex)):
         raise IdGrammarError(f"the pattern names no {', '.join(missing)} group")
@@ -59,7 +59,7 @@ def parse_decision_id(raw: str, *, grammar: re.Pattern[str] | None = None, legac
         clause = match["clause"]
         try:
             return DecisionId(match["issuer"], int(match["number"]), int(clause) if clause else None)
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             raise BadDecisionId(f"{raw!r} has a number or clause that is not digits") from exc
     if legacy and (match := _LEGACY.fullmatch(raw)):
         return DecisionId("dec", int(match["number"]))

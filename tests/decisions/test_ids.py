@@ -42,6 +42,11 @@ def test_parse_decision_id_reads_id_grammar(tmp_path: Path) -> None:
     )
     with pytest.raises(BadDecisionId):
         parse_decision_id("dec-7#cx", grammar=loose)
+    optional = load_id_grammar(
+        _grammar_file(tmp_path, "id_grammar: {pattern: '^(?P<issuer>dec)(?:-(?P<number>[0-9]+))?(?P<clause>)$'}\n")
+    )
+    with pytest.raises(BadDecisionId):
+        parse_decision_id("dec", grammar=optional)
 
 
 @pytest.mark.parametrize("raw", ["otl-196", "otl-196#c12", "dec-084", "otl-1000#c1"])
@@ -91,6 +96,9 @@ def test_otl_id_is_authored_upstream_only() -> None:
 def test_unusable_grammar_fails_closed(tmp_path: Path, body: str, reason: str) -> None:
     with pytest.raises(IdGrammarError, match=reason):
         load_id_grammar(_grammar_file(tmp_path, body))
+    (tmp_path / "bytes.yaml").write_bytes(b"\xff")
+    with pytest.raises(IdGrammarError, match="UnicodeDecodeError"):
+        load_id_grammar(tmp_path / "bytes.yaml")
     with pytest.raises(IdGrammarError, match="FileNotFoundError"):
         load_id_grammar(tmp_path / "absent.yaml")
 
