@@ -36,7 +36,7 @@ _BLOCK_LINE_RE = re.compile(r"^[ \t]*(?:resource|data)\b(?![ \t]*[=.])[^\n]*", r
 _READABLE_BLOCK_LINE_RE = re.compile(r'[ \t]*(?:resource|data)[ \t]+"\w+"[ \t]+"\w+"[ \t]*\{.*')
 _S3_RESOURCE_RE = re.compile(r'resource\s+"(aws_s3\w*)"\s+"(\w+)"\s*\{')
 _POLICY_ATTR_RE = re.compile(r"(?<![\w.])(?:resource_)?policy[ \t]*=(?![=>])[ \t]*")
-_STRING_OR_COMMENT_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"|(?:#|//)[^\n]*')
+_TOKEN_RE = re.compile(r"\\.|\$\$\{|%%\{|[$%]\{|/\*|(?:#|//)[^\n]*|.|\n", re.DOTALL)
 _COMPUTED_KEY_RE = re.compile(r'\)[ \t]*[=:]|"[^"\n]*[$\\][^"\n]*"[ \t]*[=:]')
 _STATEMENT_LIST_RE = re.compile(r"^[ \t]*Statement[ \t]*=[ \t]*\[", re.MULTILINE)
 _DENY_LINE_RE = re.compile(r'^[ \t]*Effect[ \t]*=[ \t]*"Deny"[ \t]*,?[ \t]*$', re.MULTILINE)
@@ -138,8 +138,24 @@ def _is_deny_only(policy: str) -> bool:
 
 
 def _mask(text: str) -> str:
-    """text without trailing comments, and with no bracket or comment marker left inside a string."""
-    return _STRING_OR_COMMENT_RE.sub(lambda m: re.sub(r"[{}\[\]/*]", "_", m[0]) if m[0][0] == '"' else "", text)
+    """text without comments, and with nothing inside a string that reads as a bracket, comment or closing quote."""
+    out, stack = [], []  # open '"' strings and, inside them, open '{' interpolations
+    for match in _TOKEN_RE.finditer(text):
+        token, top = match[0], stack[-1] if stack else ""
+        if token == "\n":
+            stack.clear()
+        elif token == '"':
+            stack.pop() if top == '"' else stack.append('"')
+        elif top == '"' and token in ("${", "%{"):
+            stack.append("{")
+        elif top == "{" and token in ("{", "}"):
+            stack.append("{") if token == "{" else stack.pop()
+        elif top != '"' and token.startswith(("#", "//")):
+            continue
+        if stack and not (token == '"' and len(stack) == 1):
+            token = re.sub(r'[{}\[\]/*#"]', "_", token)
+        out.append(token)
+    return "".join(out)
 
 
 def _root_problems(text: str) -> list[str]:

@@ -295,6 +295,8 @@ def test_an_s3_policy_of_literal_deny_statements_is_green() -> None:
         _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "local.b # }"),
         _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "<<EOF\n}\nEOF"),
         'resource "aws_s3_bucket_policy" "p" { policy = local.policy }\n',
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", '"${replace(local.b, "}", "")}"'),
+        _s3_policy(f"""[{_DENY.replace('Resource = "*"', 'Resource = "${join("#", [])}" }, { Effect = "Allow"')}]"""),
         _s3_policy("local.statements", kind="aws_s3_bucket"),
         _s3_policy("local.statements", kind="aws_s3control_access_point_policy"),
         _s3_policy("local.statements", kind="aws_s3tables_table_bucket_policy", key="resource_policy"),
