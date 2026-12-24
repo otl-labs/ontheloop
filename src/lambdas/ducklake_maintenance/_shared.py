@@ -62,6 +62,7 @@ CATALOG_METRICS = frozenset(
         "GcReferencedMissing",
         "GcDeletedSnapshots",
         "GcDeferredFiles",
+        "GcDrainCutoffDays",
         "MergeOpsPassFailed",
         "MergeOpsTablesCount",
         "MergeOpsFilesAfterTotal",
