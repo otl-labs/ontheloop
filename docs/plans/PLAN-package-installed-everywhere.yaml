@@ -159,11 +159,16 @@ scope:
     needs the install at or before it, for the same interpreter, under conditions the step also has; code of a second
     checkout needs that checkout's source on its own PYTHONPATH. An install inside a local composite action counts for the
     caller job's later steps, under the action step's own `if:` and the inner one. What it cannot read it refuses by name: a
-    workflow that does not parse, and any other start that names scripts code (`python -c`, an interpreter in a variable).
+    workflow that does not parse, and any other start that names scripts code (`python -c`, an interpreter in a variable), in a
+    workflow or in a scripts/ci shell file it starts. A script path assigned to a shell variable counts as a start. A `run:`
+    that is not text is read as its text. Only `-e packages/ontheloop-py` of the job's own checkout counts as the install: not
+    a name from an index, a copy without -e, or another checkout's path. A start that names a module the tree does not hold
+    needs nothing: it fails by itself.
     Two forms of loading by name count as imports: import_module on an f-string that begins "scripts.pkg." (every module it
     could name) and a list or tuple literal holding "-m", "scripts.X". scripts/personas/run.py finds the package itself and
     needs no install: that file is named in the check, and only while it still holds the package's source path as a string.
-    Another file with that string, such as validate_first_party_packages.py, still needs the install.
+    Another file with that string, such as validate_first_party_packages.py, still needs the install. The one other
+    exemption is the command `scripts.ci.deploy_gate freshness`; deploy_gate's resolve command needs the install.
   new_imports:
   - scripts.dependency_graph
   - scripts.checks
@@ -320,7 +325,7 @@ verification_plan:
     "$V/v/bin/python" -c "import ontheloop; print(ontheloop.__file__)"
     "$V/v/bin/pip" install -v --no-deps --force-reinstall -e packages/ontheloop-py 2>&1 | grep -o "Successfully installed setuptools.*"
     bash bin/sync-deps.sh && bash bin/sync-deps.sh --check
-    PYTHONPATH=. "$V/v/bin/python" scripts/ci/persona_dispatch_gate.py --root .
+    unset GITHUB_EVENT_NAME; PYTHONPATH=. "$V/v/bin/python" scripts/ci/persona_dispatch_gate.py --root .
     git worktree add --detach "$V/tool" HEAD --quiet; (cd / && PYTHONPATH="$V/tool:$V/tool/packages/ontheloop-py/src" "$R/bin/venv-python" "$V/tool/scripts/ci/persona_dispatch_gate.py" --root "$V/tool")
     git worktree remove --force "$V/tool"; rm -rf "$V"
   expected: >-
@@ -557,10 +562,10 @@ test_obligations:
   test_selector: tests/checks/ci_guards/test_validate_workflow_dependency_install.py::test_a_job_that_imports_the_package_without_installing_it_fails
   red_green_expectation: red before, green after
 - source: scripts/checks/ci_guards/_manifest.py
-  behavior: the entry still resolves, and a pull request that changes only a composite action or the new module runs the check
+  behavior: a pull request that changes only a workflow, a composite action, the new check module or package_install.py runs the check
   verification_step: 2
-  test_selector: tests/checks/ci_guards/test__manifest.py
-  waiver_reason: three literal globs in an existing entry; the manifest's own tests check that the entry resolves
+  test_selector: tests/checks/ci_guards/test_validate_workflow_dependency_install.py::test_a_diff_to_any_file_the_check_reads_selects_it
+  red_green_expectation: red before (the three narrower globs miss the composite action and package_install.py), green after
 - source: scripts/checks/deps/fast_tier_harness_support.py
   behavior: the package joins the install, and two checkouts never share a cached environment
   verification_step: 2
@@ -600,7 +605,7 @@ test_obligations:
   behavior: the validator reaches the stop before its own imports can fail
   verification_step: 2
   test_selector: tests/validate/test_missing_package.py::test_validate_stops_before_its_own_imports
-  red_green_expectation: red before (a traceback), green after
+  red_green_expectation: red before (no remedy is printed and the validator runs on), green after
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
@@ -617,9 +622,9 @@ constraints:
 - "Install the package only from the checkout; never from an index. Nothing here publishes, registers a name or starts a release workflow."
 - "The persona image, its Dockerfile, its inputs, the persona prompts, the lane definitions and the persona-verdict workflows do not change. The image runs no moving code; the verdict workflows do, through scripts/personas/run.py, which finds the package itself."
 - "bin/venv-python does not change. It runs on every hook, and a warning there would reach every caller's stderr; the session script and the check carry the message."
-- "The check exempts two files, each by name. deploy_gate's freshness command runs on the runner's bare python3 and its module keeps to the standard library, as its docstring says. scripts/personas/run.py finds the package itself. A third is a reviewed edit to the check."
+- "The check has two exemptions. The command `scripts.ci.deploy_gate freshness` runs on the runner's bare python3 and imports the standard library only, as deploy_gate's docstring says; `deploy_gate resolve` loads scripts.paths by name and is checked like any other start. The file scripts/personas/run.py finds the package itself. A third is a reviewed edit to the check."
 - "MOVING names what moves next: scripts.checks.registry (rec-6817), scripts.paths (rec-6818) and scripts.decisions_md (rec-6819). Each of those plans deletes its own entry; the old path then imports ontheloop, which the check sees by itself."
-- "scripts/validate.py has 6 effective lines of headroom and the call takes 3; put nothing else there. No workflow gains a line."
+- "scripts/validate.py goes from 494 to 497 of 500 effective lines: the call takes 3; put nothing else there. No workflow gains a line, and _manifest.py gains none. If any of them crosses its cap, stop and report a plan defect. Give the validate.py count in the PR."
 - "Graduated records whose tests share an edited module, all kept: corpus-object-availability-probe kept, fast-tier-env-child-env kept, fast-tier-env-install-matches-ci kept, fast-tier-env-reexec-decision kept, ghas-probe-dependency-install kept, python-version-one-file kept, sync-deps-hermetic-stub-uv-install kept, sync-deps-install-mode-config-error-non-fatal-test kept, sync-deps-integration-deselect-not-vacuous kept, sync-deps-missing-tf-version-fails-loudly kept, sync-deps-real-install-marked-integration kept, sync-deps-tests-immune-to-ambient-install-terraform kept, sync-deps-tf-version-check-no-sigpipe kept, dispatch-gate-agent-identity-truth-table kept, persona-dispatch-gate kept, notice-digest-composer kept, notice-digest-gh-retry kept, rec-autoclose-merge-leg-refusal-end-to-end kept, rec-autoclose-trailer-gate-read-oserror kept, trailer-acceptance-evaluator-job-is-credential-free kept, trailer-junit-job-credential-free-and-same-run kept, trailer-range-ci-yml-shape kept, persona-placement-rerun-integrity-read kept, persona-transcript-stage kept, persona-verdict-fixture-run-units kept."
 - No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
 context:
@@ -653,7 +658,7 @@ execution_steps:
 - The workflows and the composite action, until the check names no job. Run the check as soon as it exists, before any workflow edit, and compare the workflows it names with the scope. A job added to main since the plan gets the argument too, if its workflow is in scope; another workflow is a plan defect.
 - scripts/personas/run.py, the setuptools pin and the option in scripts/release/distribution.py. The prototype is made on main 1feca770, which holds the rec-6812 build.
 - The twelve test modules of the scope rows; test__manifest.py stays as it is.
-- 'Record two planned-change rows in weakening_dispositions, both citing acceptance_criteria[7]: "[assertion-changed] tests/ci/test_notice_digest.py::test_workflow_shape" and "[assertion-changed] tests/ci/test_persona_dispatch_gate.py::test_every_dispatch_gate_step_passes_token_and_root".'
+- 'Record two planned-change rows in weakening_dispositions, which stays empty until this step because its keys name the build''s own diff, both citing acceptance_criteria[7]: "[assertion-changed] tests/ci/test_notice_digest.py::test_workflow_shape" and "[assertion-changed] tests/ci/test_persona_dispatch_gate.py::test_every_dispatch_gate_step_passes_token_and_root".'
 - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
 - 'Report: what was implemented, verification results, and the install seconds that the pull request''s own pr-validate and terraform-validate jobs show'
 gate_rounds:
@@ -712,3 +717,19 @@ gate_rounds:
   - {id: "12c-1:test_obligations[scripts/checks/ci_guards/_manifest.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/ci_guards/_manifest.py]", disposition: build-note, subject: "BUILD NOTE: a test in test_validate_workflow_dependency_install.py pins that a composite action, package_install.py and a workflow each select the check"}
   - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", disposition: build-note, subject: "BUILD NOTE: step 3's gate calls prove startup only; a run with GITHUB_EVENT_NAME=workflow_dispatch and no GH_TOKEN would also show that the package loads"}
   - {id: "5d:scope[30].purpose", severity: nit, origin: judgement, anchor: "scope[30].purpose", disposition: build-note, subject: "BUILD NOTE: add refusal nodes for a bad install spelling and a run that is not a string; measure _package_install.py against 500 lines and stop if it crosses"}
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/159633533426
+  blocking: 2
+  nits: 6
+  category_consistency: []
+  findings:
+  - {id: "5d:scope[10].purpose", severity: blocking, origin: judgement, anchor: "scope[10].purpose", disposition: fixed, subject: "nine install lines in deploy-ducklake-lambdas.yml since PR 3466; deploy-prod-lambdas.yml joins the scope too, so the measured total is 55, not 54"}
+  - {id: "5c:scope[30].purpose", severity: blocking, origin: judgement, anchor: "scope[30].purpose", disposition: fixed, subject: "the exemption is the freshness command only, as the prototype has it; deploy_gate resolve is checked"}
+  - {id: "5d:execution_steps[5]", severity: nit, origin: judgement, anchor: "execution_steps[5]", disposition: fixed, subject: "the step says why weakening_dispositions is empty until the build"}
+  - {id: "5d:verification_plan[2].expected", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", disposition: fixed, subject: "GITHUB_EVENT_NAME is unset; the setuptools line stays exact because step 3 ran as written on two trials"}
+  - {id: "5c:constraints[10]", severity: nit, origin: judgement, anchor: "scope[30].purpose", disposition: fixed, subject: "an absent module, a path in a variable, a shell file and a bad install spelling are stated, each with a test node; conditions were stated already"}
+  - {id: "12c-1:test_obligations[scripts/checks/ci_guards/_manifest.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/ci_guards/_manifest.py]", disposition: fixed, subject: "the waiver is replaced by a node that pins the globs"}
+  - {id: "12n:scope[39].purpose", severity: nit, origin: judgement, anchor: "scope[39].purpose", disposition: fixed, subject: "the constraint gives the line budget, 494 to 497 of 500, and says to stop if a file crosses its cap"}
+  - {id: "12l:phase", severity: nit, origin: mechanical, anchor: phase, disposition: build-note, subject: "BUILD NOTE: closes_criteria stays empty; T4.40 c36 flips with rec-5593's last child; say so in the PR"}
