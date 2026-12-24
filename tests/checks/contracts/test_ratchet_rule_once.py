@@ -251,6 +251,7 @@ def test_coverage_default_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
     paths = [ROOT / "scripts/checks/misc/coverage_baseline.py", ROOT / "scripts/test_coverage_checker.py"]
     floats = [name for name, node in _constants(paths) if isinstance(node.value, float) and node.value == 100.0]
     assert floats == ["coverage_baseline.py"]
+    assert [n.value for _, n in _constants(paths) if isinstance(n.value, str) and "expected 100" in n.value] == []
 
 
 def test_mypy_default_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
