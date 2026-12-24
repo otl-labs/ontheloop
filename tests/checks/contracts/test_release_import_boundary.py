@@ -229,3 +229,35 @@ def test_an_unreadable_tree_is_declared_skipped(repo: Repo, monkeypatch: pytest.
     monkeypatch.setattr(rib.registry, "skipped", reasons.append)
     repo.write("scripts/clean.py", "def (\n")
     assert repo.check() and reasons == ["this tree cannot be read"]
+
+
+def test_a_file_with_no_table_row_is_not_an_importer(repo: Repo) -> None:
+    repo.write("elsewhere/script.py", "from scripts.own import tool\n")
+    assert repo.check() == []
+
+
+def test_a_tree_git_cannot_list_fails(repo: Repo) -> None:
+    (repo.path / ".git").rename(repo.path / "git-gone")
+    failed = repo.check()
+    assert len(failed) == 1 and "the Python files cannot be listed" in failed[0], failed
+
+
+@pytest.mark.parametrize(
+    ("missing", "says"),
+    [(".importlinter", ".importlinter cannot be read"), (release_table.CONTRACT_REL, "the tree cannot be exported")],
+)
+def test_a_base_without_an_input_fails(repo: Repo, missing: str, says: str) -> None:
+    repo.git("rm", "-q", "--cached", missing)
+    repo.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "drop")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    failed = repo.check()
+    assert len(failed) == 1 and "diff base" in failed[0] and says in failed[0], failed
+
+
+def test_a_base_resolver_error_is_reported(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unusable(root: Path | None = None) -> str:
+        raise RuntimeError("push range unknown")
+
+    monkeypatch.setattr(rib._common, "status_diff_base", unusable)
+    failed = repo.check()
+    assert len(failed) == 1 and "no usable diff base: push range unknown" in failed[0], failed
