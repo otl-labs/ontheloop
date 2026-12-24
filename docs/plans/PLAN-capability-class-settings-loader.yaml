@@ -51,14 +51,16 @@ scope:
   action: Create
   purpose: >-
     rec-6306's acceptance node plus one node per other reader. Each writes a different class setting into a temporary project's
-    settings file and reads it back - transport and CLI, cold start, the image layout under python -I, an unusable settings file
-    (missing, wrong type), the read at a commit, and the consult skill's documented command.
+    settings file and reads it back - transport and CLI, cold start, the image layout under python -I, the read at a commit, and the consult skill's documented command.
 - file: tests/fixtures/litellm_capture.py
   action: Modify
   purpose: contracts_copy also copies the settings file, and selection() passes the loaded values.
 - file: tests/test_llm_tier_selection.py
   action: Modify
-  purpose: test_cli_check_same_vendor_fixture builds its root with contracts_copy, since the CLI now needs a settings file. No assertion changes.
+  purpose: >-
+    New node test_load_capability_reads_the_project_file_and_refuses_an_unusable_one (a value in the project file wins; a file of the
+    wrong shape and a missing one are refused). It stands here because the coverage gate measures tier_selection.py by this file alone.
+    test_cli_check_same_vendor_fixture builds its root with contracts_copy, since the CLI now needs a settings file; no assertion changes.
 bundled_recommendations: [rec-6306]
 followon_recs: [rec-6931]
 item_outcomes:
@@ -115,6 +117,7 @@ verification_plan:
       (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q -o addopts= "$node" > /dev/null 2>&1; echo "red $file rc=$?")
       git -C "$W" checkout --quiet HEAD -- .
     done <<PAIRS
+    scripts/llm/tier_selection.py|tests/test_llm_tier_selection.py::test_load_capability_reads_the_project_file_and_refuses_an_unusable_one
     scripts/llm/litellm_transport.py|tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader
     scripts/llm/litellm_cold_start.py|tests/llm/test_tier_selection_settings.py::test_cold_start_reads_the_settings_file
     config/persona_image.yaml|tests/checks/ci_guards/test_validate_persona_image_digest.py::test_live_repository_is_green
@@ -124,7 +127,7 @@ verification_plan:
     tests/fixtures/litellm_capture.py|tests/test_llm_litellm_transport.py::TestContractSwap::test_model_swap_is_a_contract_edit
     PAIRS
     git worktree remove --force "$W"; rm -f "$W.base" "$W.head"
-  expected: selections_equal with one line per persona and role plus the OK line, then seven red lines, each rc=1; the worktree is removed and the checkout is untouched
+  expected: selections_equal with one line per persona and role plus the OK line, then eight red lines, each rc=1; the worktree is removed and the checkout is untouched
   fix_if: cmp differs (a selection changed; fix load_capability); rc 0 (the node does not discriminate, tighten it); rc 2 or 4 (a collection error or renamed node, never a pass)
   hermetic: false
   graduation: waive
@@ -153,10 +156,10 @@ verification_plan:
   graduation_waiver_reason: reads one pull request's job as merge evidence; the conformance suite is already the standing check on every diff that touches an image input
 test_obligations:
 - source: scripts/llm/tier_selection.py
-  behavior: both settings are read through the loader and an unusable settings file refuses the selection
+  behavior: both settings are read through the loader, and a settings file of the wrong shape or a missing one refuses the selection
   verification_step: 2
-  test_selector: tests/llm/test_tier_selection_settings.py::test_an_unusable_settings_file_refuses_the_selection
-  red_green_expectation: red before (no load_capability), green after
+  test_selector: tests/test_llm_tier_selection.py::test_load_capability_reads_the_project_file_and_refuses_an_unusable_one
+  red_green_expectation: red with the merge base's file, which has no load_capability (VP 3), green after
 - source: scripts/llm/litellm_transport.py
   behavior: the request carries the loaded class setting
   verification_step: 1
@@ -198,7 +201,7 @@ test_obligations:
   test_selector: tests/test_llm_litellm_transport.py::TestContractSwap::test_model_swap_is_a_contract_edit
   red_green_expectation: red with the merge base's file (VP 3), green after
 - source: tests/test_llm_tier_selection.py
-  behavior: the CLI still refuses two roles on one vendor
+  behavior: the CLI still refuses two roles on one vendor, over a root that holds a settings file
   verification_step: 2
   test_selector: tests/test_llm_tier_selection.py::test_cli_check_same_vendor_fixture
   red_green_expectation: green before; red against the new CLI without the fixture change; green after
@@ -222,7 +225,7 @@ context:
 - "Decision-scout round 1: FLAGS_FOUND, one NOTE (Decision 224 cl.5), folded into the constraints. CITE dec:55, 205, 224, 235, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.3 3/5 -- Moving the readers onto the settings loader is a precondition for changing a persona's class by an edit to ontheloop/project.yaml. The benefit arrives only when rec-6931 lifts the refusal."
 - "tests/test_llm_litellm_transport.py kept and tests/test_llm_litellm_cold_start.py kept: their nodes run the changed calls unedited, over the fixture root that now holds a settings file."
 - "Consult (claude-fable-5-2, blind, 2026-12-24; /mnt/project-files/project-settings-move/rec-6306/advisor-brief/ADVICE.md): keep the refusal, leave count.py, copy scripts/paths/ whole and three settings modules, optional argument with one behavioural test per caller. On marking the rows resolved it was unsure; they stay open instead."
-- "Trial on main e84ed7cd (kit: /mnt/project-files/project-settings-move/rec-6306/build-kit/prototype.patch, which still applies on 15ec9142; the build owns every line): 2297 tests pass over the image, persona, transport and CI-guard suites; VP 3 prints selections_equal 11 and seven red lines, each rc=1."
+- "Trial on main e84ed7cd (kit: /mnt/project-files/project-settings-move/rec-6306/build-kit/prototype.patch, which still applies on 15ec9142; the build owns every line): 2297 tests pass over the image, persona, transport and CI-guard suites; VP 3 prints selections_equal 11 and eight red lines, each rc=1; the coverage half of VP 2 passes at 100%. The full tier (VP 4) and the image under Docker (VP 5) are left to the build."
 - "Image files other work holds: PR 3498 (run_persona.py, merged 804b83d7) and PR 3501 (rec-6737, project-configuration.yaml, held) both wait for the next shared re-pin. This plan touches neither file, so it can merge on either side of them. rec-6097 and rec-6098 (Agents in GitHub, unplanned) edit config/persona_image.yaml's consumers block, not build.copy. rec-6813's build adds data files to scripts/paths/, which the folder copy covers. rec-6741 later copies shipped contract forms into the image."
 - "New image inputs mean that a later edit of ontheloop/project.yaml or scripts/paths/ runs the conformance step on its pull request and lets the publish channel build an image. An invalid key in ontheloop/project.yaml would stop a persona in an image built from that commit; validate_project_configuration refuses such a key on every pull request."
 - "Order: after rec-6304's readers and the count.py change, rec-6931 marks the rows. rec-6714 waits for this build."
@@ -238,7 +241,7 @@ pre_implementation_checklist:
 - The coordinator has confirmed the image timing
 execution_steps:
 - "Apply the kit's prototype.patch with git apply --3way on current main, or write the same change from the scope rows."
-- "Tests first: tests/llm/test_tier_selection_settings.py is red on the unchanged sources. Then tier_selection, the two callers and the fixture."
+- "Tests first: tests/llm/test_tier_selection_settings.py and the new node of tests/test_llm_tier_selection.py are red on the unchanged sources. Then tier_selection, the two callers and the fixture."
 - "The three image lists together, then the consult skill's command; the skill shrinks, so lower its config/prose_budgets.yaml entry to the measured bytes (sanctioned by prose_budgets_ratchet_down, no scope row)."
 - "Add VP 1's registry entry, ontheloop/verification_registry/entries/capability-classes-through-settings-loader.yaml: primitive_slot test_selector, guard_target scripts/llm/tier_selection.py, guard_symbol load_capability, plan_slug and check_id as in this plan (sanctioned by the graduated_registry_shard row, no scope row)."
 - "Commit, then execute Verification Plan steps 1 to 4 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
@@ -247,3 +250,14 @@ execution_steps:
 rollback: Revert the squash commit. The pinned image does not contain the change until a re-pin, so nothing running has to be rolled back before one.
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:388430850c99791e303448a22108c7b4dbd18a7a57d5136f488a8c257ceb2835'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 2
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/159716835016
+  findings:
+  - {id: "5d:verification_plan[2]", severity: blocking, origin: judgement, anchor: "verification_plan[2]", subject: "The coverage gate measures tier_selection.py by its mapped test file alone, which never reached the refusal branch", disposition: fixed}
+  - {id: "12c-1:test_obligations[scripts/llm/tier_selection.py]", severity: blocking, origin: judgement, anchor: "test_obligations[scripts/llm/tier_selection.py]", subject: "The obligation's node asserted half its behaviour and stood outside the mapped test file", disposition: fixed}
+  - {id: "5d:context[225]", severity: nit, origin: judgement, anchor: "context[225]", subject: "The trial evidence did not cover the coverage half of VP 2 or the full tier", disposition: fixed}
+  - {id: "5d:test_obligations[scripts/llm/tier_selection.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/llm/tier_selection.py]", subject: "The red-before claim was an absent node, and VP 3 had no pair for tier_selection.py", disposition: fixed}
