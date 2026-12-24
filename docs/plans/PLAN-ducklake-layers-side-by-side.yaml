@@ -1,0 +1,151 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ducklake-layers-side-by-side
+intent: >-
+  A new DuckLake layer version is published beside the one the live functions use, never in its place, and every function
+  that carries the engine layers is told which engine it runs. This is the second step of the DuckDB 2.0 upgrade (rec-4810):
+  after it, moving all functions to a new engine, or back, is one small Terraform change that deletes nothing.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ducklake-layers-side-by-side.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-4253 (Medium, ws-agents-in-github), after rec-6670. No tier_item is
+  targeted and no exit criterion closes.
+closes_criteria: []
+amends: []
+introduces: []
+cites: [dec:99]
+scope:
+  - file: terraform/personal/ducklake_lambdas.tf
+    action: Modify
+    purpose: >-
+      The locals ducklake_engine_version ("1.5.4"), ducklake_deps_layer_arn and ducklake_extensions_layer_arn replace the read
+      of version.yaml: the one place that says which engine and layers the functions run. The two live layer rows stay as the
+      1.5.4 rows, with literal descriptions equal to today's text, an s3_key that names engine and pins, prevent_destroy, and
+      s3_key under ignore_changes (their versions came from the old shared key), so their plan is empty. Writer and reader use
+      the locals and state DUCKLAKE_ENGINE_VERSION. The SILENT-FREEZE comments go.
+  - file: terraform/personal/ducklake_catalog_dr.tf
+    action: Modify
+    purpose: The pgclient layer row gains prevent_destroy and loses the SILENT-FREEZE comment; catalog-dr, which carries the deps layer, uses the local and states the engine.
+  - file: terraform/personal/ducklake_maintenance.tf
+    action: Modify
+    purpose: The function uses the two layer locals and states the engine.
+  - file: terraform/personal/ducklake_maintenance_smoke.tf
+    action: Modify
+    purpose: The function uses the two layer locals and states the engine.
+  - file: terraform/personal/ducklake_telemetry_writer.tf
+    action: Modify
+    purpose: The function uses the two layer locals and states the engine.
+  - file: terraform/personal/ducklake_telemetry_writer_smoke.tf
+    action: Modify
+    purpose: The function uses the two layer locals and states the engine.
+  - file: terraform/personal/ducklake_telemetry_reader.tf
+    action: Modify
+    purpose: The function uses the two layer locals and states the engine.
+  - file: scripts/build_lambda_config.py
+    action: Modify
+    purpose: >-
+      New ducklake_layer_key(zip_name): the S3 key Terraform publishes a zip from. For the deps and extensions layers it is
+      lambda-packages/ducklake-<kind>-<engine>-<8 hex of the pins>-layer.zip; for every other zip lambda-packages/<name>.
+  - file: scripts/build_lambda_deploy.py
+    action: Modify
+    purpose: upload_to_s3 and publish_canary_layers use that key where they used lambda-packages/<name>. The per-commit key and all zip names stay.
+  - file: scripts/ci/ducklake_inputs.py
+    action: Modify
+    purpose: A layer's row in inputs.json records its publish_key.
+  - file: scripts/ci/ducklake_artifacts.py
+    action: Modify
+    purpose: >-
+      The push and dispatch uploads write each layer to its publish key, and the dispatch upload also writes inputs.json.
+      fetch_reviewed copies each layer onto the key its own build recorded, because Reconcile runs this file from main, whose
+      pins may have moved; no record means the plain key, an unreadable one fails closed.
+  - file: scripts/ci/terraform_hcl_screen_policy.py
+    action: Modify
+    purpose: >-
+      config/lambda/ducklake/version.yaml leaves file_paths and config_files, because Terraform no longer reads it. Until then
+      the trusted plan refuses every pull request that changes that file, the switch (rec-4810) included.
+  - file: scripts/checks/iam_tf/validate_ducklake_layer_rows.py
+    action: Create
+    purpose: >-
+      Fails when a layer row lacks prevent_destroy or the source_code_hash marker, takes its description or key from elsewhere
+      or shares a key; when the current pins have no row; when the engine is not in verified_engine_versions or a chosen layer
+      is another engine's, or an old row of the pinned engine; when a function carries an engine layer without the locals or
+      without stating the engine.
+  - file: scripts/checks/iam_tf/_manifest.py
+    action: Modify
+    purpose: The new check's Entry, in the fast and full tiers, with globs for the HCL, version.yaml, build_lambda_config.py and build-lambda.yaml.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The new check's function_to_category row (schema_drift, as validate_ducklake_version_lockstep).
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: The new check's repository_only row (operator_deployment), beside validate_ducklake_version_lockstep's; one new amendment_log entry if the file keeps one.
+  - file: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py
+    action: Create
+    purpose: The rules on synthetic HCL, the switch and its rollback, the eight functions of the real tree, and an unreadable tree.
+  - file: tests/test_build_lambda_config.py
+    action: Modify
+    purpose: A layer's key moves with its engine and its pins and with nothing else.
+  - file: tests/test_build_lambda_packaging.py
+    action: Modify
+    purpose: The dual-write node expects the layer's publish key.
+  - file: tests/test_ducklake_artifacts.py
+    action: Modify
+    purpose: A node for the recorded key (used, absent, unreadable); the dispatch nodes build real zips and expect inputs.json; the roster node expects the publish keys.
+  - file: tests/test_terraform_hcl_screen.py
+    action: Modify
+    purpose: The grammar node's file() example names feature_flags.yaml, the one file still allowed.
+  - file: tests/test_trusted_plan_overlay.py
+    action: Modify
+    purpose: version.yaml leaves the refused files.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: Decision 99's dated note, from docs/plans/approved/ducklake-layers-side-by-side.yaml.
+  - file: docs/contracts/environment-taxonomy.yaml
+    action: Modify
+    purpose: ducklake_detail says how a layer version is published and which key each layer uses (conformance text only, no guard or axis change); one new amendment_log entry.
+  - file: docs/runbooks/ducklake-catalog-operations.md
+    action: Modify
+    purpose: Section 2's surfaces, step 5 and rollback name the layer rows and the engine selection.
+  - file: ontheloop/verification_registry/entries/ducklake-layers-ignore-source-code-hash-eq-3.yaml
+    action: Delete
+    purpose: It fails as soon as a fourth layer row exists, which is what this plan makes routine. validate_ducklake_layer_rows holds the same marker on every row, whatever their number.
+bundled_recommendations: [rec-4253]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR and CI pipeline (Decision 283). Expected trusted plan: 0 to import, 0 to add, 8 to change
+    (one environment value on each function), 0 to destroy; guard PASS, so the merge applies it without an approval.
+  - rec-6670's build must be on main first. It adds verified_engine_versions to version.yaml and the code that reads DUCKLAKE_ENGINE_VERSION.
+acceptance_criteria:
+  - No edit to an existing layer row can replace it; the plan refuses instead.
+  - A changed dependency or engine pin fails the fast tier until a new layer row exists for it.
+  - All eight DuckLake functions in terraform/personal state the engine their layers carry, and it is a rehearsed one.
+  - The build PR's trusted plan adds and destroys nothing and changes eight functions in place.
+  - After the merge the functions answer as before.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: draft
+    command: bin/venv-python -m pytest "tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_layer_republish_never_destroys_a_live_version" -q
+    expected: exit 0
+    fix_if: red
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: ducklake-layer-rows
+constraints:
+  - No engine, layer version, zip name, requirements or catalog format change, and no edit to config/lambda/ducklake/version.yaml.
+  - No IAM change. The new keys match the pull request role's existing lambda-packages/ducklake-*.zip grant.
+  - The telemetry content reader's own layer pins stay (Decision 272 cl.2); rec-4810 moves them.
+context:
+  - Decision-scout pending.
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+execution_steps:
+  - Draft; completed after the approach is approved.
