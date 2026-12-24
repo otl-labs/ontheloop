@@ -139,7 +139,8 @@ def _is_deny_only(policy: str) -> bool:
 
 def _mask(text: str) -> str:
     """text without comments, and with nothing inside a string that reads as a bracket, comment or closing quote."""
-    out, stack = [], []  # open '"' strings and, inside them, open '{' interpolations
+    out: list[str] = []
+    stack: list[str] = []  # open '"' strings and, inside them, open '{' interpolations
     for match in _TOKEN_RE.finditer(text):
         token, top = match[0], stack[-1] if stack else ""
         if token == "\n":
