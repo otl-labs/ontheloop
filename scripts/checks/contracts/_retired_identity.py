@@ -87,7 +87,6 @@ SURVIVOR_PINS: dict[str, str] = {
     "tests/checks/contracts/test__retired_identity.py": "fixtures for this guard's patterns",
     "tests/checks/hygiene/test_validate_licence_consistency.py": "later-slug fixtures of the licence check",
     "tests/convergence_health/budget_ingest/conftest.py": "synthetic repository field of a captured manifest",
-    "tests/convergence_health/budget_ingest/test_collect.py": "synthetic repository field of a captured manifest",
     "tests/session/preflight/test_main_branches.py": "captured run URL in an alert fixture",
     "tests/test_convergence_classify.py": "captured run URL",
 }
