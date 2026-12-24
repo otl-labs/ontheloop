@@ -18,6 +18,7 @@ _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
 _COPIED = (
     _CONTRACT,
+    "ontheloop/settings/current_homes.yaml",
     "docs/contracts/ports.yaml",
     "docs/contracts/path-roles.yaml",
     "docs/contracts/release-classification.yaml",

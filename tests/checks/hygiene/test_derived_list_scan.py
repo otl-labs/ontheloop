@@ -23,6 +23,8 @@ _FIRST_PARTY = {
     "scripts.checks.hygiene",
     "scripts.checks.hygiene.derived_list_scan",
     "scripts.checks.hygiene.derived_list_rank",
+    "scripts.checks.sloc",
+    "scripts.checks.sloc.limit",
     "scripts.paths",
     "scripts.paths.contracts",
     "scripts.paths.roles",
