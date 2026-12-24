@@ -23,11 +23,13 @@ scope:
     purpose: >-
       One more leg of validate_placement, which already takes the git ls-files snapshot and runs on every pull request.
       _LITERAL_READERS holds file-kind globs, never a list of files or paths: .github/*, bin/*, *.sh, *.bash, *.tf, *.hcl,
-      *.tftpl, src/lambdas/*/manifest.yaml and the pre-commit configuration. In each tracked file of those kinds, every
+      *.tftpl, src/lambdas/*/manifest.yaml and .pre-commit-config.y*ml (a glob, because the exact file name is a gated
+      repository path in a shipping module). In each tracked file of those kinds, every
       config/ or ontheloop/ path at the repository root is read, including behind ./, ../, a leading slash (CODEOWNERS),
       $VAR/, ${VAR}/, $(...)/ and ${{ github.workspace }}/. It passes when it is a tracked file or folder, or git-ignored.
       A path cut short by a glob, a variable or an escape passes when some tracked path starts with the part before it.
-      Whole-line comments and Terraform description lines are not read (rec-6834). Each finding reads `<file>:<line> names <path>`, the form step 2 matches.
+      Whole-line comments and Terraform description lines are not read (rec-6834). The leg adds no registry.examined call:
+      the last call wins, and an existing node pins the routes count. Each finding reads `<file>:<line> names <path>`, the form step 2 matches.
       The module docstring states what the leg does not see.
   - file: tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py
     action: Create
@@ -35,7 +37,7 @@ scope:
       Real git repositories under tmp_path through make_fixture_project, no mocks. Each reader kind passes, then fails once
       the file it names has moved; mentions that read no missing file pass; a partial path that matches nothing fails; an
       unreadable file fails; and on this repository, dropping config/ and ontheloop/ from the snapshot turns every live
-      reader red.
+      reader of a tracked path red. If that node finds a form the pattern misses, widen the pattern, never the node.
 bundled_recommendations: [rec-6161]
 followon_recs: []
 infrastructure_dependencies: []
@@ -83,8 +85,8 @@ verification_plan:
           validate_placement(failed)
       print(len(failed), [f for f in failed if "terraform/personal/feature_flags.tf:14 names config/feature_flags.yaml" in f] != [])
       EOF
-      "$R/bin/venv-python" "$W/../probe.py"; git mv config/feature_flags.yaml ontheloop/feature_flags.yaml
-      "$R/bin/venv-python" "$W/../probe.py"
+      env -u OTL_PROJECT_ROOT "$R/bin/venv-python" "$W/../probe.py"; git mv config/feature_flags.yaml ontheloop/feature_flags.yaml
+      env -u OTL_PROJECT_ROOT "$R/bin/venv-python" "$W/../probe.py"
     expected: >-
       0 False, then 1 True. Commit the scope files first, because the worktree reads HEAD. If a merged plan has already moved
       config/feature_flags.yaml, use another file a .tf file reads and say so in the build report.
@@ -104,7 +106,9 @@ verification_plan:
     fix_if: a line is uncovered or an older node fails; the leg changed something the file-router legs rely on
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: validate_test_coverage holds the same floor on every pull request that changes the module
+    graduation_waiver_reason: >-
+      validate_test_coverage holds the same 100% floor in the full tier, before hand-off (step 4) and after every merge to
+      main; it does not run on a pull request, and a shard would only repeat it
   - step: 4
     phase: pre-deploy
     action: Fast tier on the PR head (advisory locally, PR CI decides), then the full tier in the background from the top-level session with a 2 h limit.
@@ -131,8 +135,9 @@ constraints:
   - "One build at a time on validate_placement.py: rec-6026 (PLAN-small-check-domains-onto-resolver.yaml) edits its default router read, one line this plan does not touch. rec-6026 is first in the queue; whichever lands second rebases."
   - "Land this before the next build that moves a file out of config/ (open recs rec-6112, rec-6117, rec-6259, rec-6332, rec-6333, rec-6334 and rec-6335). If one of them is about to start, tell the coordinator."
   - "If a config move landed first and this leg finds a reader it left behind, that is a live bug on main: stop and report it to the coordinator. Do not repair it here and do not add an exemption."
-  - "The globs in _LITERAL_READERS name kinds of file. Never add a single file, a path or an exemption to them (Decision 301 cl.4)."
+  - "The globs in _LITERAL_READERS name kinds of file. Never add a single file, a path or an exemption to them: a list of readers or paths would be one more copy to keep (Decision 301 cl.4), and this leg needs none."
   - "Keep the code in validate_placement.py. A helper module would need its own release-classification row, and a repository_only one would be an import that rec-5814's boundary check refuses."
+  - "The module ships, so its new text cites an On The Loop decision only as otl-NNN and names no rec. The prototype does."
   - "Do not edit a comment, a description, CODEOWNERS, a workflow or a Terraform file. The stale comments are rec-6834, the git-ignored asset row in the data-pipeline manifest is rec-6835."
   - No CI job, workflow or step; no assertion in an existing test is loosened or removed (Decision 235).
   - No rescue agents or workaround loops (Decision 55).
@@ -214,3 +219,46 @@ gate_rounds:
         anchor: "verification_plan[step=2]"
         subject: steps 2 and 3 say they are local, with no identity or network
         disposition: applied-wording
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159192180916
+    findings:
+      - id: "5d:verification_plan[step=3].graduation_waiver_reason"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_plan[step=3].graduation_waiver_reason"
+        subject: the waiver now says the coverage floor runs in the full tier, not on a pull request
+        disposition: fixed
+      - id: "5d:scope[0].purpose"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[0].purpose"
+        subject: the scope row spells the pre-commit entry as a glob and says why
+        disposition: fixed
+      - id: "12c:verification_plan[step=2].command"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=2].command"
+        subject: both probe runs drop OTL_PROJECT_ROOT
+        disposition: fixed
+      - id: "12c-1:scope[0].purpose"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[0].purpose"
+        subject: the scope row says the leg adds no registry.examined call
+        disposition: fixed
+      - id: "10:scope[1].purpose"
+        severity: nit
+        origin: judgement
+        anchor: "scope[1].purpose"
+        subject: the scope row says tracked paths only, and to widen the pattern rather than the node
+        disposition: fixed
+      - id: "6:constraints[3]"
+        severity: nit
+        origin: mechanical
+        anchor: "constraints[3]"
+        subject: the constraint gives its own reason and cites clause 4 only for the copy
+        disposition: fixed
