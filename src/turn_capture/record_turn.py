@@ -31,8 +31,8 @@ from src.turn_capture.transcript import ROOT, TranscriptTree, read_lines, sessio
 from src.turn_capture.transcripts import Ctx, Sidecars, build_transcripts
 
 PRODUCER = "claude_code"
-PARSER_VERSION = 11
-PRODUCER_VERSION = "turn-capture-11"
+PARSER_VERSION = 12
+PRODUCER_VERSION = "turn-capture-12"
 FULL_OUTPUT_CAP_BYTES = 8388608
 BILLING_SHAPES = ("fixed_non_rollover_allowance",)
 IDENTITY = ("agent_type", "definition_sha256")

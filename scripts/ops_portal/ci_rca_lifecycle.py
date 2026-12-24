@@ -22,7 +22,7 @@ from typing import Optional
 
 from scripts.checks.verification import proof_file
 from scripts.history_scrub.commit_map import CommitMap
-from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority, preventive_deficiency
+from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority
 from scripts.ops_portal.closure_gate import changed_files, closure_stamps_applicable, confirmed_repair_track
 from scripts.ops_portal.closure_refusal import (
     ESCAPE_CLOSURE_REFUSAL_MARKER,
@@ -304,7 +304,7 @@ def correct_rec_context(
     if context_updates.get("repair_track") == "test_defect" and ctx.get("repair_track") != "test_defect":
         raise RuntimeError(f"correct_rec_context: {rec_id} can only be re-tracked toward product_regression -- refusing.")
     merged = {**ctx, **context_updates}
-    deficiencies = _validate_ci_rca_context_v2(merged) + preventive_deficiency(merged)
+    deficiencies = _validate_ci_rca_context_v2(merged)
     if deficiencies:
         raise RuntimeError(f"correct_rec_context: merged context_v2_json for {rec_id} fails validation: {deficiencies}")
 

@@ -200,6 +200,8 @@ def _mirror_budget_notice_to_summary(title: str, message: str) -> None:
 def _build_unit_test_cmd() -> list[str]:
     """Return the pytest command for the 'Unit tests + coverage' step.
 
+    No "-v" here: pyproject.toml's addopts pass one, and a second one prints a failing assertion's values whole (rec-6574).
+
     VTS-10/13 (audit validate-test-suite-4df4d48): full-tier parity with the fast tier's
     _PYTEST_FLAGS -- adds -n auto (xdist parallelism) and the SAME fixed --randomly-seed in place
     of "last" (rec-2653: a fixed integer seed overrides pyproject.toml's addopts
@@ -220,7 +222,6 @@ def _build_unit_test_cmd() -> list[str]:
         "-m",
         "pytest",
         "tests/",
-        "-v",
         "-m",
         "not integration",
         "-n",

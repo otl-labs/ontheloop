@@ -42,13 +42,11 @@ from typing import Optional
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.decisions import consolidation
+from scripts.checks.decisions._baseline import decision_rels
 from scripts.decisions_md import _extract_title_relation_targets, _iter_decision_sections, extract_entry_envelope
-
-_LIVE_REL_PATH = "docs/DECISIONS.md"
-_ARCHIVE_REL_PATH = "docs/DECISIONS_ARCHIVE.md"
-_WAIVERS_REL_PATH = "config/decision_supersession_waivers.yaml"
+from scripts.paths import current, role_rel
 
 _RELATION_WORDS = ("amends", "supersedes")
 _WAREHOUSE_ID_RE = re.compile(r"\*\*Warehouse ID:\*\*\s*(\S+)")
@@ -74,7 +72,7 @@ def extract_supersession_edges(root: Path) -> list[tuple[int, int, str]]:
     VP non-vacuity assertion both consume.
     """
     edges: set[tuple[int, int, str]] = set()
-    for rel_path in (_LIVE_REL_PATH, _ARCHIVE_REL_PATH):
+    for rel_path in decision_rels():
         path = root / rel_path
         if not path.exists():
             continue
@@ -97,7 +95,7 @@ def _combined_number_to_block(root: Path) -> dict[int, str]:
     """First-wins number->block across LIVE then ARCHIVE (mirrors parse_decisions_md's dedup: a
     DECISIONS.md entry wins over a DECISIONS_ARCHIVE.md entry sharing the same number)."""
     blocks: dict[int, str] = {}
-    for rel_path in (_LIVE_REL_PATH, _ARCHIVE_REL_PATH):
+    for rel_path in decision_rels():
         path = root / rel_path
         if not path.exists():
             continue
@@ -111,7 +109,7 @@ def _combined_number_to_block(root: Path) -> dict[int, str]:
 
 def _heading_count(root: Path) -> int:
     total = 0
-    for rel_path in (_LIVE_REL_PATH, _ARCHIVE_REL_PATH):
+    for rel_path in decision_rels():
         path = root / rel_path
         if path.exists():
             total += len(_iter_decision_sections(path.read_text(encoding="utf-8", errors="replace")))
@@ -123,21 +121,22 @@ def _is_annotated(superseder: int, victim_block: str) -> bool:
 
 
 def _load_waivers(root: Path, failed: list[str]) -> Optional[set[tuple[int, int]]]:
-    path = root / _WAIVERS_REL_PATH
+    waivers_rel = role_rel("decision_supersession_waivers")
+    path = root / waivers_rel
     if not path.exists():
-        failed.append(f"{_GUARD_NAME}: {_WAIVERS_REL_PATH} not found")
+        failed.append(f"{_GUARD_NAME}: {waivers_rel} not found")
         return None
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
-        failed.append(f"{_GUARD_NAME}: could not parse {_WAIVERS_REL_PATH}: {exc}")
+        failed.append(f"{_GUARD_NAME}: could not parse {waivers_rel}: {exc}")
         return None
     if not isinstance(data, dict):
-        failed.append(f"{_GUARD_NAME}: {_WAIVERS_REL_PATH} has an unexpected top-level shape")
+        failed.append(f"{_GUARD_NAME}: {waivers_rel} has an unexpected top-level shape")
         return None
     if "live_archive_pair_allowlist" in data:
         failed.append(
-            f"{_GUARD_NAME}: {_WAIVERS_REL_PATH} still carries live_archive_pair_allowlist, which is retired "
+            f"{_GUARD_NAME}: {waivers_rel} still carries live_archive_pair_allowlist, which is retired "
             "(a live/archive duplicate number is a FAIL with no waiver, Decision 163)"
         )
         return None
@@ -147,13 +146,14 @@ def _load_waivers(root: Path, failed: list[str]) -> Optional[set[tuple[int, int]
             waived.add((int(entry["superseder"]), int(entry["victim"])))
         except (KeyError, TypeError, ValueError):
             failed.append(
-                f"{_GUARD_NAME}: malformed waiver entry #{index} in {_WAIVERS_REL_PATH} (needs integer superseder and victim)"
+                f"{_GUARD_NAME}: malformed waiver entry #{index} in {waivers_rel} (needs integer superseder and victim)"
             )
             return None
     return waived
 
 
 def _check_supersession_annotations(root: Path, waived: set[tuple[int, int]], issues: list[str]) -> tuple[bool, int]:
+    waivers_rel = role_rel("decision_supersession_waivers")
     edges = extract_supersession_edges(root)
     combined = _combined_number_to_block(root)
     any_fail = False
@@ -165,29 +165,28 @@ def _check_supersession_annotations(root: Path, waived: set[tuple[int, int]], is
             if is_waived:
                 issues.append(
                     f"  WARN: waiver {superseder}->{victim} is stale (Decision {victim} is now "
-                    f"annotated) -- consider removing it from {_WAIVERS_REL_PATH}."
+                    f"annotated) -- consider removing it from {waivers_rel}."
                 )
             continue
         if is_waived:
             continue
         issues.append(
             f"  FAIL: Decision {superseder} supersedes/amends Decision {victim} ({fname}) with no "
-            f"forward pointer on the victim's block, and no waiver in {_WAIVERS_REL_PATH}."
+            f"forward pointer on the victim's block, and no waiver in {waivers_rel}."
         )
         any_fail = True
     extracted = {(superseder, victim) for superseder, victim, _ in edges}
     for superseder, victim in sorted(waived - extracted):
-        issues.append(
-            f"  FAIL: orphan waiver {superseder}->{victim} in {_WAIVERS_REL_PATH} names no extracted edge -- delete it."
-        )
+        issues.append(f"  FAIL: orphan waiver {superseder}->{victim} in {waivers_rel} names no extracted edge -- delete it.")
         any_fail = True
     return any_fail, len(edges)
 
 
 def _check_duplicate_numbers(root: Path, issues: list[str]) -> bool:
     any_fail = False
+    live_rel, archive_rel = decision_rels()
     numbers_by_file: dict[str, set[int]] = {}
-    for rel_path in (_LIVE_REL_PATH, _ARCHIVE_REL_PATH):
+    for rel_path in decision_rels():
         path = root / rel_path
         content = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
         counts: dict[int, int] = {}
@@ -200,15 +199,15 @@ def _check_duplicate_numbers(root: Path, issues: list[str]) -> bool:
                 any_fail = True
         numbers_by_file[rel_path] = set(counts)
 
-    for n in sorted(numbers_by_file[_LIVE_REL_PATH] & numbers_by_file[_ARCHIVE_REL_PATH]):
-        issues.append(f"  FAIL: Decision {n} appears in both {_LIVE_REL_PATH} and {_ARCHIVE_REL_PATH}.")
+    for n in sorted(numbers_by_file[live_rel] & numbers_by_file[archive_rel]):
+        issues.append(f"  FAIL: Decision {n} appears in both {live_rel} and {archive_rel}.")
         any_fail = True
     return any_fail
 
 
 def _check_warehouse_id_conformance(root: Path, issues: list[str]) -> bool:
     any_fail = False
-    for rel_path in (_LIVE_REL_PATH, _ARCHIVE_REL_PATH):
+    for rel_path in decision_rels():
         path = root / rel_path
         if not path.exists():
             continue
@@ -231,10 +230,10 @@ def validate_supersession_annotations(failed: list[str], root: Path | None = Non
     """Enforce the supersession-annotation, duplicate-number, and Warehouse-ID invariants.
 
     root is a test/dogfood injection seam (mirrors validate_decision_entry_conformance) --
-    defaults to _common.ROOT.
+    defaults to the active project root.
     """
     print(f"\n=== {_GUARD_NAME} (DPI-01/DPI-06/DPI-03-ext) ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     threshold = consolidation.load_threshold(root)
     warn = consolidation.candidates_warn_line(consolidation.load_rows(root), threshold) if threshold else None
     if warn:

@@ -70,7 +70,7 @@ import zipfile
 from typing import Any, Callable, Optional, cast
 
 from scripts import repo_identity
-from scripts.checks._budget_recs import _find_open_budget_breach_rec
+from scripts.checks._budget_recs import _find_open_budget_breach_rec, breach_acceptance
 from scripts.convergence_health.approvals import _make_github_caller
 from scripts.rec_episode import find_recs
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
@@ -365,7 +365,7 @@ def _build_ingest_rec_fields(group: dict[str, Any]) -> dict[str, Any]:
         "effort": "S",
         "priority": "Medium",
         "context": _build_ingest_context(group),
-        "acceptance": "bin/venv-python -m scripts.validate --pre",
+        "acceptance": breach_acceptance(group["dominant_phase"]),
         "risk": "low",
         "automatable": False,
     }

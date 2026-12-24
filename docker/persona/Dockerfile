@@ -1,4 +1,4 @@
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 ENV HOME=/tmp
 COPY docker/persona/requirements-persona.txt /tmp/requirements-persona.txt
 RUN --mount=type=secret,id=build_ca,required=false \
@@ -19,6 +19,7 @@ COPY src/turn_capture/litellm_usage.py /app/src/turn_capture/litellm_usage.py
 COPY docs/contracts/personas/ /app/docs/contracts/personas/
 COPY docs/contracts/inference-provider.yaml /app/docs/contracts/inference-provider.yaml
 COPY docs/contracts/project-configuration.yaml /app/docs/contracts/project-configuration.yaml
+ENV PERSONA_HOST=1
 USER 10001:10001
 WORKDIR /app
 ENTRYPOINT ["python", "-I", "/app/scripts/run_persona.py"]

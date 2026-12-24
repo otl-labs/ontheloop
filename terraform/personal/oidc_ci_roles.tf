@@ -44,14 +44,22 @@ data "aws_iam_policy_document" "github_ci_branch" {
   source_policy_documents = [data.aws_iam_policy_document.ci_ssm_refresh_read.json]
 
   statement {
-    sid    = "S3ReadWrite"
-    effect = "Allow"
-    actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-      "s3:DeleteObject"
-    ]
+    sid       = "S3Read"
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.data_lake.arn}/*"]
+  }
+
+  statement {
+    # The only objects jobs under this role write: ci-rca's evidence bundles and the monthly cost report (rec-6663).
+    # validate_ci_branch_state_fence pins the list, so a new writer adds its object names in both places.
+    sid     = "S3WriteOwnReports"
+    effect  = "Allow"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.data_lake.arn}/ci-rca-evidence/*.json",
+      "${aws_s3_bucket.data_lake.arn}/cost-reconciliation-reports/*.md"
+    ]
   }
 
   statement {
@@ -61,7 +69,7 @@ data "aws_iam_policy_document" "github_ci_branch" {
     # able to READ the record (ci-rca
     # anchors its refusal dedup on the red record's commit) but must NOT write or delete it --
     # an explicit Deny makes the two-member writer-set integrity claim true at the IAM layer
-    # (explicit Deny overrides the bucket-wide S3ReadWrite Allow above; GetObject is untouched).
+    # (explicit Deny holds whatever the Allows above grant; GetObject is untouched).
     # Full privilege-tiering landed at Wave 4 / T2.23 (bootstrap root); this Deny is the Wave-1
     # enforcement among CI roles.
     sid    = "DenyConvergenceRecordWrite"
@@ -75,7 +83,7 @@ data "aws_iam_policy_document" "github_ci_branch" {
 
   statement {
     # The agent/* trust runs unreviewed code under this role, so it must not read, overwrite or delete Terraform
-    # state, saved plans or review transcripts (rec-4632); the bucket-wide S3ReadWrite Allow above is overridden.
+    # state, saved plans or review transcripts (rec-4632); this overrides S3Read, and S3WriteOwnReports' evidence pattern.
     sid    = "DenyStatePlanAndReviewTranscriptIO"
     effect = "Deny"
     actions = [

@@ -3,7 +3,7 @@
 Legs: (1) shape, (2) sorted, (3) completeness (every tracked or new untracked path resolves), (4) stale rows,
 (5) redundant rows, (6) pins equal the split and candidate row counts, and a pin rises against the base only when a
 new or changed split or candidate row names a rec that already owns a same-kind row there, and (7) reasons: every
-repository_only row that overrides a shipping directory default carries one checked reason (rec-6020), and (8)
+repository_only row that overrides a shipping directory default carries one checked reason on the row (rec-6020), and (8)
 destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
 from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108).
 The import and wheel-contents legs are later recs (rec-5814, rec-5593); the path-read leg is validate_file_location_roots'
@@ -21,7 +21,7 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.contracts import release_table
-from scripts.checks.contracts.release_table import Row, Table
+from scripts.checks.contracts.release_table import REASONED, Row, Table
 
 BUCKETS = ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
 REQUIRED_EXACT_ONLY = (".claude/commands/", ".claude/skills/", "docs/contracts/")
@@ -31,7 +31,6 @@ TABLE_KEYS = (
     "exact_only",
     "pins",
     "reason_bases",
-    "reasons",
     "directories",
     "files",
     "destinations",
@@ -41,6 +40,7 @@ _PIN_KEYS = {"split_max": "split", "candidate_max": "candidate"}
 _UNTIL_KEYS = ("rec", "tier_item", "audit_row")
 _NO_UNTIL_BASES = ("one_off", "repository_instance_data")
 _WHY_MAX = 120
+REASON_FORM = '<path>: {repository_only: <a reason_bases key>, why: "<one sentence>"}'
 ROADMAP_RELS = ("docs/ROADMAP-PLATFORM.yaml", "docs/ROADMAP-PLATFORM-ARCHIVE.yaml")
 AUDIT_REL = "audits/release-boundary-79f93f087.yaml"
 PROJECT_CONFIGURATION_REL = "docs/contracts/project-configuration.yaml"
@@ -82,36 +82,39 @@ def _valid_pins(pins: Any) -> bool:
 
 def _until_problems(key: str, until: Any, basis: Any) -> list[str]:
     if basis in _NO_UNTIL_BASES:
-        return [f"reasons {key!r}: until is refused for basis {basis}"]
+        return [f"reason on {key!r}: until is refused for basis {basis}"]
     if not isinstance(until, dict) or len(until) != 1 or next(iter(until)) not in _UNTIL_KEYS:
-        return [f"reasons {key!r}: until must be a one-key mapping of {list(_UNTIL_KEYS)}"]
+        return [f"reason on {key!r}: until must be a one-key mapping of {list(_UNTIL_KEYS)}"]
     kind, value = next(iter(until.items()))
     if not isinstance(value, str) or not value:
-        return [f"reasons {key!r}: until {kind} must be a non-empty string"]
+        return [f"reason on {key!r}: until {kind} must be a non-empty string"]
     if kind == "rec" and not _REC_RE.match(value):
-        return [f"reasons {key!r}: until rec {value!r} is not rec-N"]
+        return [f"reason on {key!r}: until rec {value!r} is not rec-N"]
     return []
 
 
-def _reason_problems(key: str, entry: Any, bases: Any) -> list[str]:
-    if not isinstance(entry, dict):
-        return [f"reasons {key!r} must be a mapping"]
-    if not {"basis", "why"} <= set(entry) or not set(entry) <= {"basis", "why", "until"}:
-        return [f"reasons {key!r} must be exactly basis and why, plus optional until"]
+def _reason_problems(key: str, entry: dict[Any, Any], bases: Any) -> list[str]:
+    if not {REASONED, "why"} <= set(entry) or not set(entry) <= {REASONED, "why", "until"}:
+        return [f"reason on {key!r} must be exactly repository_only and why, plus optional until"]
     out: list[str] = []
-    basis, why = entry["basis"], entry["why"]
+    basis, why = entry[REASONED], entry["why"]
     if not isinstance(basis, str) or (isinstance(bases, dict) and basis not in bases):
-        out.append(f"reasons {key!r}: basis {basis!r} is not a reason_bases key")
+        out.append(f"reason on {key!r}: basis {basis!r} is not a reason_bases key")
     if not isinstance(why, str) or not 1 <= len(why) <= _WHY_MAX or "\n" in why:
-        out.append(f"reasons {key!r}: why must be one line of 1 to {_WHY_MAX} characters")
+        out.append(f"reason on {key!r}: why must be one line of 1 to {_WHY_MAX} characters")
     if "until" in entry:
         out += _until_problems(key, entry["until"], basis)
     return out
 
 
-def _reasons_shape(data: dict[str, Any]) -> list[str]:
+def _reasoned(table: Table) -> dict[str, dict[str, Any]]:
+    return {k: r.reason for k, r in {**table.directories, **table.files}.items() if r.reason is not None}
+
+
+def _reasons_shape(table: Table) -> list[str]:
     out: list[str] = []
-    bases, reasons = data.get("reason_bases"), data.get("reasons")
+    data = table.data
+    bases = data.get("reason_bases")
     if "reason_bases" in data and (
         not isinstance(bases, dict)
         or not bases
@@ -119,11 +122,9 @@ def _reasons_shape(data: dict[str, Any]) -> list[str]:
     ):
         out.append("reason_bases must be a non-empty mapping of string keys to non-empty strings")
     if "reasons" in data:
-        if not isinstance(reasons, dict) or not all(isinstance(k, str) for k in reasons):
-            out.append("reasons must be a mapping with string keys")
-        else:
-            for key, entry in reasons.items():
-                out += _reason_problems(key, entry, bases)
+        out.append(f"top-level reasons is retired; write each reason on its row, {REASON_FORM}")
+    for key, entry in _reasoned(table).items():
+        out += _reason_problems(key, entry, bases)
     return out
 
 
@@ -154,7 +155,7 @@ def _shape(table: Table) -> list[str]:
         out += _row_problems(key, row, order or list(BUCKETS))
     if "pins" in data and not _valid_pins(data["pins"]):
         out.append("pins must be exactly {split_max, candidate_max}, each an int (not a bool) of zero or more")
-    return out + _reasons_shape(data)
+    return out + _reasons_shape(table)
 
 
 def _overrides(table: Table) -> list[str]:
@@ -205,17 +206,17 @@ def _until_findings(reasons: dict[str, Any], roadmaps: list[Path], audit: Path) 
 
 def _reasons_leg(table: Table, roadmaps: list[Path], audit: Path) -> list[str]:
     name = "Release classification"
-    reasons = table.data["reasons"]
+    reasons = _reasoned(table)
     overrides = _overrides(table)
     out = []
     missing = [k for k in overrides if k not in reasons]
     if missing:
-        fix = '<key>: {basis: <a reason_bases key>, why: "<one sentence>"} under reasons'
-        out.append(f"{name}: reasons: no reason for {', '.join(missing)} (add {fix})")
+        out.append(f"{name}: reasons: no reason for {', '.join(missing)} (write the row as {REASON_FORM})")
     orphans = sorted(k for k in reasons if k not in overrides)
     if orphans:
         out.append(
-            f"{name}: reasons: {', '.join(orphans)} names no repository_only override of a shipping default (remove it)"
+            f"{name}: reasons: {', '.join(orphans)} carries a reason but is no repository_only override of a shipping "
+            "default (write the bare bucket name)"
         )
     unresolved = _until_findings(reasons, roadmaps, audit)
     if unresolved:
@@ -425,11 +426,7 @@ def validate_release_classification(
     for leg, keys, fix in (
         (
             "sorted",
-            [
-                n
-                for n, m in (("directories", table.directories), ("files", table.files), ("reasons", table.data["reasons"]))
-                if list(m) != sorted(m)
-            ],
+            [n for n, m in (("directories", table.directories), ("files", table.files)) if list(m) != sorted(m)],
             "sort the keys ascending",
         ),
         ("stale", _stale(table, set(listed)), "remove the row"),

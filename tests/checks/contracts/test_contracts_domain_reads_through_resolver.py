@@ -101,8 +101,8 @@ def test_tier_a_guard_is_repository_only_with_reason() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     row = table.resolve(GUARD)
     assert row is not None and row.bucket == "repository_only"
-    reason = table.data["reasons"][GUARD]
-    assert reason["basis"] == "no_adopter_subject"
+    reason = row.reason
+    assert reason is not None and reason["repository_only"] == "no_adopter_subject"
     assert reason["until"] == {"tier_item": "T4.24"}
 
 
