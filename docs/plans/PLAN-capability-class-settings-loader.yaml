@@ -1,0 +1,247 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: capability-class-settings-loader
+intent: >-
+  Every live reader of the capability class settings (which class each persona has, and each class's model, thinking and
+  effort) reads them through the settings loader, in a checkout and inside the persona image alike, so a project's own
+  settings file can hold them (rec-6306, child 5 of rec-5590, T4.40 c33; Decision 224 cl.3).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-capability-class-settings-loader.yaml
+phase: T4.40 (child 5 of rec-5590 under c33; closes no criterion, rec-5590 closes c33 after rec-6304 and rec-6931)
+closes_criteria: []
+cites: [dec:55, dec:170, dec:205, dec:224, dec:235, dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/llm/tier_selection.py
+  action: Modify
+  purpose: >-
+    New Capability (members, classes) and load_capability(root), which reads both settings through scripts.settings.load with
+    the schema of the same root's registry and turns SettingsError and ProjectRootNotFound into TierSelectionError.
+    resolve and resolve_all take an optional keyword capability; None reads the rows' built-in defaults, for a caller that
+    holds only the two contracts (dual_run/count.py at an old commit). The CLI passes the loaded values. load() keeps its pair.
+  new_imports: [scripts.paths, scripts.settings]
+- file: scripts/llm/litellm_transport.py
+  action: Modify
+  purpose: _prepare passes tier_selection.load_capability(call.root) to resolve.
+- file: scripts/llm/litellm_cold_start.py
+  action: Modify
+  purpose: _resolve passes tier_selection.load_capability(root) to resolve.
+- file: config/persona_image.yaml
+  action: Modify
+  purpose: >-
+    build.copy gains scripts/paths/ (a folder, so the data files rec-6813 adds there come along), scripts/settings/__init__.py,
+    loader.py and schema.py, and ontheloop/project.yaml. digest and source_commit do not change (no re-pin here).
+- file: docker/persona/Dockerfile
+  action: Modify
+  purpose: One COPY line for each new build.copy entry, same relative path under /app.
+- file: docker/persona/Dockerfile.dockerignore
+  action: Modify
+  purpose: One allow line for each new build.copy entry (validate_persona_image_digest holds the three lists equal).
+- file: .claude/skills/consult/SKILL.md
+  action: Modify
+  purpose: The Dispatch section's sentence and one-line command read the consult class's model through scripts.settings; the printed model does not change.
+- file: tests/llm/__init__.py
+  action: Create
+  purpose: Empty package file, as its sibling test folders have.
+- file: tests/llm/test_tier_selection_settings.py
+  action: Create
+  purpose: >-
+    rec-6306's acceptance node plus one node per other reader. Each writes a different class setting into a temporary project's
+    settings file and reads it back - transport and CLI, cold start, the image layout under python -I, an unusable settings file
+    (missing, wrong type), the read at a commit, and the consult skill's documented command.
+- file: tests/fixtures/litellm_capture.py
+  action: Modify
+  purpose: contracts_copy also copies the settings file, and selection() passes the loaded values.
+- file: tests/test_llm_tier_selection.py
+  action: Modify
+  purpose: test_cli_check_same_vendor_fixture builds its root with contracts_copy, since the CLI now needs a settings file. No assertion changes.
+bundled_recommendations: [rec-6306]
+followon_recs: [rec-6931]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    No workflow, trigger or item flow changes. The same two settings are read through another function, with the same values.
+infrastructure_dependencies: []
+acceptance_criteria:
+- "tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader passes - a class setting in the project's settings file changes the request the LiteLLM transport sends and the CLI's line (rec-6306's acceptance)."
+- "The cold-start probe, the consult skill's command and a persona run laid out from the image's own COPY lines read the same loaded values."
+- "A missing or invalid settings file refuses the selection by name; it never falls back to the defaults."
+- "This repository's resolved selections are the ones of the merge base for every persona and role (VP 3)."
+- "The dual-run's read at a commit still resolves, and no file under scripts/personas/dual_run/ changes."
+- "The image built from the build PR's head passes the conformance suite under real Docker (VP 5)."
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: rec-6306's acceptance - a value in the settings file reaches the transport's request and the CLI.
+  command: bin/venv-python -m pytest tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader -q
+  expected: exit 0, one test passed
+  fix_if: the request keeps the default effort; the reader still takes the registry row. Fix the reader, never the assertion
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: capability-classes-through-settings-loader
+- step: 2
+  phase: pre-deploy
+  action: The changed suites pass and the three changed modules stay covered.
+  command: >-
+    bin/venv-python -m pytest tests/llm/test_tier_selection_settings.py tests/test_llm_tier_selection.py tests/test_llm_litellm_transport.py
+    tests/test_llm_litellm_cold_start.py tests/test_smoke_test_inference_credentials.py tests/test_consult_skill_contract.py
+    tests/test_run_persona.py tests/persona_hosts/test_fixture_persona_run.py tests/persona_contracts tests/personas/test_dual_run.py
+    tests/checks/ci_guards/test_validate_persona_image_digest.py tests/checks/contracts/test_validate_inference_provider_registry.py
+    -q -n 4 && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files
+    scripts/llm/tier_selection.py scripts/llm/litellm_transport.py scripts/llm/litellm_cold_start.py
+  expected: exit 0, no failure or error, and the coverage checker reports no gap
+  fix_if: "'holds no ontheloop/project.yaml' means a fixture root lacks the settings file (build it with contracts_copy); anything else, fix the source, never the assertion"
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole suites that the fast and full tiers already select for these files
+- step: 3
+  phase: pre-deploy
+  action: >-
+    On the committed tree, this repository's selections equal the merge base's, and each changed file put back to the merge base
+    turns the node that guards it red.
+  command: |-
+    set -e; git fetch origin main --quiet; R=$(pwd); B=$(git merge-base HEAD origin/main); W=$(mktemp -d)
+    git worktree add --detach "$W" "$B" --quiet
+    (cd "$W" && "$R/bin/venv-python" -m scripts.llm.tier_selection --check) > "$W.base"
+    bin/venv-python -m scripts.llm.tier_selection --check > "$W.head"
+    cmp "$W.base" "$W.head" && echo "selections_equal $(wc -l < "$W.head")"
+    git -C "$W" checkout --quiet --detach "$(git rev-parse HEAD)"; set +e
+    while IFS='|' read -r file node; do
+      git -C "$W" checkout --quiet "$B" -- "$file"
+      (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q -o addopts= "$node" > /dev/null 2>&1; echo "red $file rc=$?")
+      git -C "$W" checkout --quiet HEAD -- .
+    done <<PAIRS
+    scripts/llm/litellm_transport.py|tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader
+    scripts/llm/litellm_cold_start.py|tests/llm/test_tier_selection_settings.py::test_cold_start_reads_the_settings_file
+    config/persona_image.yaml|tests/checks/ci_guards/test_validate_persona_image_digest.py::test_live_repository_is_green
+    docker/persona/Dockerfile|tests/llm/test_tier_selection_settings.py::test_the_image_layout_reads_its_own_settings_file
+    docker/persona/Dockerfile.dockerignore|tests/llm/test_tier_selection_settings.py::test_the_image_layout_reads_its_own_settings_file
+    .claude/skills/consult/SKILL.md|tests/llm/test_tier_selection_settings.py::test_the_consult_skill_command_prints_the_loaded_model
+    tests/fixtures/litellm_capture.py|tests/test_llm_litellm_transport.py::TestContractSwap::test_model_swap_is_a_contract_edit
+    PAIRS
+    git worktree remove --force "$W"; rm -f "$W.base" "$W.head"
+  expected: selections_equal with one line per persona and role plus the OK line, then seven red lines, each rc=1; the worktree is removed and the checkout is untouched
+  fix_if: cmp differs (a selection changed; fix load_capability); rc 0 (the node does not discriminate, tighten it); rc 2 or 4 (a collection error or renamed node, never a pass)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+- step: 5
+  phase: pre-deploy
+  action: >-
+    The image built from the build PR runs under real Docker. J is the current head's pr-validate job id, read again after any
+    push or re-run; its conformance step runs because the diff touches image inputs.
+  command: >-
+    : "${J:?set J}" && test "$(gh api repos/otl-labs/ontheloop/actions/jobs/$J --jq '.steps[] | select(.name |
+    startswith("Persona image conformance")) | .conclusion')" = success && echo "conformance job=$J success"
+  expected: exit 0 and the line naming the job (a skipped step fails this)
+  fix_if: a persona cannot start; a module or file is missing from build.copy. Add it to all three lists, never change the suite
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: reads one pull request's job as merge evidence; the conformance suite is already the standing check on every diff that touches an image input
+test_obligations:
+- source: scripts/llm/tier_selection.py
+  behavior: both settings are read through the loader and an unusable settings file refuses the selection
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_an_unusable_settings_file_refuses_the_selection
+  red_green_expectation: red before (no load_capability), green after
+- source: scripts/llm/litellm_transport.py
+  behavior: the request carries the loaded class setting
+  verification_step: 1
+  test_selector: tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader
+  red_green_expectation: red with the merge base's file (VP 3), green after
+- source: scripts/llm/litellm_cold_start.py
+  behavior: the probe resolves with the loaded class setting
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_cold_start_reads_the_settings_file
+  red_green_expectation: red with the merge base's file (VP 3), green after
+- source: config/persona_image.yaml
+  behavior: build.copy, the Dockerfile and its ignore file name the same paths
+  verification_step: 2
+  test_selector: tests/checks/ci_guards/test_validate_persona_image_digest.py::test_live_repository_is_green
+  red_green_expectation: red with the merge base's file alone (VP 3), green after
+- source: docker/persona/Dockerfile
+  behavior: exactly the copied files are enough to read the settings under python -I
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_the_image_layout_reads_its_own_settings_file
+  red_green_expectation: red with the merge base's file (VP 3), green after
+- source: docker/persona/Dockerfile.dockerignore
+  behavior: the build context lets the new files through
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_the_image_layout_reads_its_own_settings_file
+  red_green_expectation: red with the merge base's file (VP 3), green after
+- source: .claude/skills/consult/SKILL.md
+  behavior: the documented command prints the consult class's loaded model
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_the_consult_skill_command_prints_the_loaded_model
+  red_green_expectation: red with the merge base's file (VP 3), green after
+- source: tests/llm/test_tier_selection_settings.py
+  behavior: the acceptance node itself
+  verification_step: 1
+  test_selector: tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader
+  waiver_reason: the test file is itself the evidence for the source rows above
+- source: tests/fixtures/litellm_capture.py
+  behavior: a copied root holds a settings file, so the transport can resolve from it
+  verification_step: 2
+  test_selector: tests/test_llm_litellm_transport.py::TestContractSwap::test_model_swap_is_a_contract_edit
+  red_green_expectation: red with the merge base's file (VP 3), green after
+- source: tests/test_llm_tier_selection.py
+  behavior: the CLI still refuses two roles on one vendor
+  verification_step: 2
+  test_selector: tests/test_llm_tier_selection.py::test_cli_check_same_vendor_fixture
+  red_green_expectation: green before; red against the new CLI without the fixture change; green after
+- source: tests/llm/__init__.py
+  behavior: package marker, no behaviour
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_capability_classes_read_through_loader
+  waiver_reason: an empty package file has no behaviour to guard
+constraints:
+- "Start condition: Agents in GitHub's answer on the image timing, passed on by the coordinator (rec-6306). The build changes image inputs but not the pin, so no running verdict persona changes until a later re-pin, which is a separate pull request that only the operator merges."
+- "This build never edits config/persona_image.yaml's digest or source_commit lines, any persona prompt or contract, any lane definition, or a file under scripts/personas/."
+- "The build PR's description says the image half is live only after the next re-pin that contains its merge commit."
+- "No setting's value changes. ontheloop/project.yaml is not edited: this repository uses the shipped defaults."
+- "Both rows stay open and validate_inference_provider_registry keeps refusing the key in the project file, with its text unchanged: selection_at in scripts/personas/dual_run/count.py still reads the defaults at a commit, so a project value would change a persona without changing the dual-run fingerprint. rec-6931 carries that reader, the refusal (the operator's word, Decision 235 cl.1) and the rows. Never lift the refusal here."
+- "capability stays optional on resolve and resolve_all, and count.py stays unedited: it catches TypeError and would read every commit as selection_error."
+- "The check keeps validating the rows' defaults. It reads what ships, not what a project sets."
+- "One persona image input list, three files: add each path to build.copy, the Dockerfile and its ignore file in the same commit."
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "Decision-scout round 1 runs on this draft."
+- "tests/test_llm_litellm_transport.py kept and tests/test_llm_litellm_cold_start.py kept: their nodes run the changed calls unedited, over the fixture root that now holds a settings file."
+- "Consult (claude-fable-5-2, blind, 2026-12-24; /mnt/project-files/project-settings-move/rec-6306/advisor-brief/ADVICE.md): keep the refusal, leave count.py, copy scripts/paths/ whole and three settings modules, optional argument with one behavioural test per caller. On marking the rows resolved it was unsure; they stay open instead."
+- "Trial on main e84ed7cd (kit: /mnt/project-files/project-settings-move/rec-6306/build-kit/prototype.patch, which still applies on 15ec9142; the build owns every line): 2297 tests pass over the image, persona, transport and CI-guard suites; VP 3 prints selections_equal 11 and seven red lines, each rc=1."
+- "Image files other work holds: PR 3498 (run_persona.py, merged 804b83d7) and PR 3501 (rec-6737, project-configuration.yaml, held) both wait for the next shared re-pin. This plan touches neither file, so it can merge on either side of them. rec-6097 and rec-6098 (Agents in GitHub, unplanned) edit config/persona_image.yaml's consumers block, not build.copy. rec-6813's build adds data files to scripts/paths/, which the folder copy covers. rec-6741 later copies shipped contract forms into the image."
+- "New image inputs mean that a later edit of ontheloop/project.yaml or scripts/paths/ runs the conformance step on its pull request and lets the publish channel build an image. An invalid key in ontheloop/project.yaml would stop a persona in an image built from that commit; validate_project_configuration refuses such a key on every pull request."
+- "Order: after rec-6304's readers and the count.py change, rec-6931 marks the rows. rec-6714 waits for this build."
+- "Breadth on 2026-12-24: 322 modules, predicted test half 312.8 to 1196.5 s, a worst-case breach; the trial's fast tier ran them in 328.0 s against an allowance of 1110 s (8546 passed). One image list with its readers cannot land in halves, so no split."
+- "Lambda assessment: no manifest lists a scope file; no deploy owed."
+- "red_overlap 2026-12-24: clear, no reds. No open pull request edits a scope file. docs/plans/PLAN-persona-host-onto-resolver.yaml (rec-5961, unbuilt, waits for rec-5959 and rec-5960) adds the same scripts/paths/ line to the three image lists and edits load() in tier_selection.py; whichever builds second rebases and keeps one copy of that line. The agnosticism check's pre_globs already hold scripts/paths/** and scripts/settings/** (CHECKS_TOP_GLOBS)."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- The coordinator has confirmed the image timing
+execution_steps:
+- "Apply the kit's prototype.patch with git apply --3way on current main, or write the same change from the scope rows."
+- "Tests first: tests/llm/test_tier_selection_settings.py is red on the unchanged sources. Then tier_selection, the two callers and the fixture."
+- "The three image lists together, then the consult skill's command; the skill shrinks, so lower its config/prose_budgets.yaml entry to the measured bytes (sanctioned by prose_budgets_ratchet_down, no scope row)."
+- "Add VP 1's registry entry, ontheloop/verification_registry/entries/capability-classes-through-settings-loader.yaml: primitive_slot test_selector, guard_target scripts/llm/tier_selection.py, guard_symbol load_capability, plan_slug and check_id as in this plan (sanctioned by the graduated_registry_shard row, no scope row)."
+- "Commit, then execute Verification Plan steps 1 to 4 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
+- "Open the build PR, run step 5 on its head, merge on green with Resolves: rec-6306, and give the coordinator the merge commit for the next re-pin."
+- "Report: what was implemented and the verification results."
+rollback: Revert the squash commit. The pinned image does not contain the change until a re-pin, so nothing running has to be rolled back before one.
+gate_rounds: []
