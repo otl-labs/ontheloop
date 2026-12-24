@@ -19,6 +19,10 @@ from src.common.ducklake_event_reads import EventRead, EventReadInputError
 from src.telemetry.identity import decode_time_prefix
 
 READ_WINDOW_DAYS = 90
+# This reader's own DuckDB limit and settings (rec-6603), measured to read a day with three times the text of the biggest so
+# far (2026-12-22, 396 MB) inside the function's 1,024 MB; the structured telemetry reader keeps ev.TELEMETRY_MEMORY_LIMIT.
+CONTENT_MEMORY_LIMIT = "500MB"
+CONTENT_READER_SETTINGS = ("enable_external_file_cache=false", "disable_parquet_prefetching=true")
 
 _PURPOSE_RANK = (
     "CASE tr.purpose WHEN 'prompt' THEN 0 WHEN 'system' THEN 1 WHEN 'thinking' THEN 2 WHEN 'response' THEN 3 "
@@ -40,24 +44,40 @@ _TREE_PIN = (
     + "))"
 )
 
+# Text last: the tree's rows are deduped, ordered and paged without content, then only the page's text is read, so a read's
+# memory follows the page and not the day. The join back is null-safe on the kept row's hash, URI and omission reason, so a
+# conflicted grain key serves the kept row's text once, and never another row's text for one whose text was withheld.
+_TREE_ORDER = (
+    "(tr.session_id = $session_id) DESC, fe.first_ts, tr.session_id, tr.event_timestamp, "
+    f"coalesce(tr.source_ordinal, -1), {_BLOCK_INDEX}, {_FULL_ROLE}, {_PURPOSE_RANK}, tr.producer, tr.event_id, "
+    "tr.parser_version"
+)
+_TEXT_KEY = "session_id, producer, event_id, parser_version"
+_TEXT_FORM = ("content_sha256", "content_uri", "content_omitted_reason")
+_SAME_FORM = " AND ".join(f"txt.{c} IS NOT DISTINCT FROM page.{c}" for c in _TEXT_FORM)
+_SAME_KEY = " AND ".join(f"txt.{c} = page.{c}" for c in _TEXT_KEY.split(", "))
 SESSION_TRANSCRIPT_SQL = compose(
     (TRANSCRIPTS,),
     _TREE_PIN + ", tree AS (SELECT t.* FROM t JOIN tk USING (" + _TREE_KEY + ")), "
     "first_ev AS (SELECT session_id, min(event_timestamp) AS first_ts FROM tree GROUP BY session_id), "
     "tree_conflicts AS (SELECT list(struct_pack(table_name := table_name, producer := producer, event_id := event_id, "
     "parser_version := parser_version) ORDER BY table_name, producer, event_id, parser_version) AS conflicted_grain_keys "
-    "FROM conflicts WHERE session_id IN (SELECT session_id FROM tree)) "
-    "SELECT tr.session_id AS session_id, tr.producer AS producer, tr.event_id AS event_id, "
+    "FROM conflicts WHERE session_id IN (SELECT session_id FROM tree)), "
+    "page AS (SELECT tr.session_id AS session_id, tr.producer AS producer, tr.event_id AS event_id, "
     "tr.parser_version AS parser_version, tr.event_timestamp AS event_timestamp, tr.source_ordinal AS source_ordinal, "
-    "tr.purpose AS purpose, tr.origin AS origin, tr.content AS content, tr.content_uri AS content_uri, "
+    "tr.purpose AS purpose, tr.origin AS origin, tr.content_uri AS content_uri, "
     "tr.content_sha256 AS content_sha256, tr.content_bytes AS content_bytes, "
     "tr.content_omitted_reason AS content_omitted_reason, tr.session_started_at AS tree_started_at, "
-    "count(*) OVER () AS total_rows, "
+    f"count(*) OVER () AS total_rows, row_number() OVER (ORDER BY {_TREE_ORDER}) AS rn "
+    f"FROM tree tr JOIN first_ev fe USING (session_id) ORDER BY {_TREE_ORDER} LIMIT $max_rows OFFSET $offset), "
+    f"txt AS (SELECT {_TEXT_KEY}, {', '.join(_TEXT_FORM)}, any_value(content) AS content FROM {{transcripts}} "
+    f"WHERE {{scope}} AND content IS NOT NULL AND event_id IN (SELECT event_id FROM page) "
+    f"AND ({_TEXT_KEY}) IN (SELECT ({_TEXT_KEY}) FROM page) "
+    f"GROUP BY {_TEXT_KEY}, {', '.join(_TEXT_FORM)}) "
+    "SELECT page.* EXCLUDE (rn), txt.content AS content, "
     "coalesce((SELECT conflicted_grain_keys FROM tree_conflicts), []) AS conflicted_grain_keys "
-    "FROM tree tr JOIN first_ev fe USING (session_id) "
-    "ORDER BY (tr.session_id = $session_id) DESC, fe.first_ts, tr.session_id, tr.event_timestamp, "
-    f"coalesce(tr.source_ordinal, -1), {_BLOCK_INDEX}, {_FULL_ROLE}, {_PURPOSE_RANK}, tr.producer, tr.event_id, "
-    "tr.parser_version LIMIT $max_rows OFFSET $offset",
+    f"FROM page LEFT JOIN txt ON {_SAME_KEY} AND {_SAME_FORM} ORDER BY page.rn",
+    without="content",
 )
 
 PURPOSES = ("prompt", "system", "thinking", "response", "tool_input", "tool_result", "tool_output")

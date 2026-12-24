@@ -130,7 +130,9 @@ def test_tree_window_treats_naive_as_utc_and_utc_now_is_aware() -> None:
 
 def test_session_transcript_orders_by_the_declared_keys_in_order() -> None:
     sql = " ".join(cv.SESSION_TRANSCRIPT_SQL.split())
-    order_by = sql.rsplit("ORDER BY ", 1)[1]
+    page = sql.split("page AS (", 1)[1].split("), txt AS (", 1)[0]
+    assert sql.endswith("ORDER BY page.rn") and f"row_number() OVER (ORDER BY {cv._TREE_ORDER}) AS rn" in page
+    order_by = page.rsplit("ORDER BY ", 1)[1]
     keys = [
         "(tr.session_id = $session_id) DESC",
         "fe.first_ts",
@@ -148,6 +150,15 @@ def test_session_transcript_orders_by_the_declared_keys_in_order() -> None:
         found = order_by.find(key, cursor)
         assert found >= 0, key
         cursor = found + len(key)
+
+
+def test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known() -> None:
+    late = [name for name, entry in cv.CONTENT_READS.items() if "x.* EXCLUDE (content)" in entry.sql]
+    assert late == ["session_transcript_masked"]
+    assert not any("EXCLUDE (content)" in entry.sql for entry in EVENT_READS.values())
+    before_page, after_page = cv.SESSION_TRANSCRIPT_SQL.split("), txt AS (", 1)
+    assert "content," not in before_page.replace("EXCLUDE (content)", "").split("page AS (", 1)[1]
+    assert "event_id IN (SELECT event_id FROM page)" in after_page
 
 
 def test_slice_values_needs_exactly_one_anchor_and_bounded_caps() -> None:

@@ -331,6 +331,8 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/ports.yaml",
             "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",
+            "docs/contracts/import-boundary.yaml",
+            "docs/contracts/project-configuration.yaml",
             "AGENTS.md",
             "docs/ROADMAP-PLATFORM.yaml",
             "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
