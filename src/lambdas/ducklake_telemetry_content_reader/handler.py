@@ -18,6 +18,8 @@ from src.common import ducklake_handler_errors as handler_errors
 from src.common import ducklake_read_deadline as deadline
 from src.common import ducklake_runtime as rt
 from src.common.ducklake_content_read_verbs import (
+    CONTENT_MEMORY_LIMIT,
+    CONTENT_READER_SETTINGS,
     CONTENT_READS,
     content_read_version,
     in_read_window,
@@ -143,7 +145,13 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
             return _response(404, {"ok": False, "error_type": "outside_read_window", "verb": verb})
         meta_schema, data_path = ev.telemetry_pin()
         acquire = ev.telemetry_acquirer(
-            meta_schema, data_path, EXTENSION_DIRECTORY, dsn_parameter=_dsn_parameter(), read_only=True
+            meta_schema,
+            data_path,
+            EXTENSION_DIRECTORY,
+            dsn_parameter=_dsn_parameter(),
+            read_only=True,
+            memory_limit=CONTENT_MEMORY_LIMIT,
+            settings=CONTENT_READER_SETTINGS,
         )
         under_deadline = deadline.runner(remaining_ms, None, lambda: ev._INTERRUPTED_SLOTS.add(ev.TELEMETRY_SLOT))
         con, conn_meta = acquire()
@@ -246,6 +254,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         status = response["statusCode"]
         return response
     except Exception as exc:
+        ev.drop_connection_after_out_of_memory(exc)
         action = payload.get("action")
         status, body = handler_errors.terminal(
             exc,

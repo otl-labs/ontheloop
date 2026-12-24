@@ -31,21 +31,23 @@ def _tracked() -> list[str]:
 
 def test_reclassified_check_modules_carry_a_reason(tmp_path: Path) -> None:
     table = release_table.load()
-    reasons = table.data["reasons"]
+    reasons = {k: r.reason for k, r in {**table.directories, **table.files}.items() if r.reason is not None}
     bases = table.data["reason_bases"]
     overrides = [k for k in mod._overrides(table) if k.startswith(PREFIX)]
     assert overrides
     for key in overrides:
         entry = reasons.get(key)
         assert entry is not None, key
-        assert entry["basis"] in bases and entry["why"].strip(), key
+        assert entry["repository_only"] in bases and entry["why"].strip(), key
     failed: list[str] = []
     mod.validate_release_classification(failed, paths=_tracked())
     assert failed == []
     victim = next(k for k in overrides if "until" not in reasons[k])
     text = (_common.ROOT / release_table.CONTRACT_REL).read_text(encoding="utf-8")
-    kept = [ln for ln in text.split("\n") if not ln.startswith(f"  {victim}: {{basis:")]
-    assert len(kept) == len(text.split("\n")) - 1
+    row = f"  {victim}: {{repository_only:"
+    lines = text.split("\n")
+    assert sum(ln.startswith(row) for ln in lines) == 1
+    kept = [f"  {victim}: repository_only" if ln.startswith(row) else ln for ln in lines]
     removed: list[str] = []
     contract = tmp_path / "probe.yaml"
     contract.write_text("\n".join(kept), encoding="utf-8")

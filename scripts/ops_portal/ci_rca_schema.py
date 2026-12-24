@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from scripts.ops_portal._common import _AWS_REGION
+from scripts.ops_portal.closure_gate import parse_context_json
 from scripts.paths import current
 
 _CI_RCA_VALID_MODES = frozenset({"warn", "strict"})
@@ -212,6 +213,25 @@ def is_track_a(context: dict) -> bool:
 
 def derive_ci_rca_priority(context: dict) -> str:
     return "High" if is_track_a(context) else "Critical"
+
+
+def assert_derived_priority(updates: dict, existing: dict, merged: dict) -> None:
+    """Refuse an update that passes a ci_rca rec a priority its context does not derive (Decision 226 cl.1).
+
+    Binds on the passed key, so an update that carries a stored mismatched priority forward still writes. A merged
+    context that parses empty falls back to the stored one, so blanking the context does not avoid the rule.
+    """
+    if "priority" not in updates or merged.get("source") != "ci_rca":
+        return
+    context = parse_context_json(merged.get("context_v2_json")) or parse_context_json(existing.get("context_v2_json"))
+    if not context:
+        return
+    derived = derive_ci_rca_priority(context)
+    if updates["priority"] != derived:
+        raise ValueError(
+            f"update_rec: a ci_rca rec takes the priority its repair track derives (Decision 226): its context "
+            f"derives {derived}, not {updates['priority']}. Change the track with correct_rec_context."
+        )
 
 
 _PORTAL_OWNED_KEYS = ("workflow_tier", "repair_track_confirmed", "regression_of", "class_key")

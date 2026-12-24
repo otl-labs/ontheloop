@@ -135,7 +135,7 @@ def test_rejects_kind_homes_secret_naming_tracked_home(root: Path, capsys: pytes
 
 
 def test_rejects_home_not_allowed_for_kind(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "clouds.aws.profile")["homes"].update(local="project_file"))
+    _mutate(root, lambda d: _row(d, "ports.catalog.local_file.path")["homes"].update(local="project_file"))
     _expect_failure(root, capsys, "is not allowed for kind")
 
 
