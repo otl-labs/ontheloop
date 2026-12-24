@@ -158,8 +158,9 @@ class TestScanEdges:
             "    entries: list = load_source_registry()\n"
             "    assert len(entries) == 2\n"
             "    assert len(portal.load_source_registry()) == 2\n"
+            "    assert len(portal.TABLE_NAMES) == 2\n"
         )
-        assert len(self._scan(tmp_path, body)) == 2
+        assert len(self._scan(tmp_path, body)) == 3
 
     def test_chained_comparison_is_not_a_count_assertion(self, tmp_path: Path) -> None:
         assert self._scan(tmp_path, "def test_x():\n    assert 1 == len(TABLE_NAMES) == 1\n") == []
