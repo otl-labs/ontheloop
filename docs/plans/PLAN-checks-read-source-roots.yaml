@@ -4,9 +4,9 @@ handoff_policy:
   timeout_disposition: blocked
 slug: checks-read-source-roots
 intent: >-
-  Lint, the full tier's 37% coverage floor and every check that reads the repository's own Python source read the one
-  list of source roots (rec-6814), so a module that moves into the ontheloop package is judged by the same rules as
-  before. The move toward an installable core (NS.7) then cannot drop a check without a word.
+  The full tier's 37% coverage floor and every check that reads the repository's own Python source read the one list
+  of source roots (rec-6814), and lint is held to it, so a module that moves into the ontheloop package is judged by
+  the same rules as before. The move toward an installable core (NS.7) then cannot drop a check without a word.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-checks-read-source-roots.yaml
@@ -32,9 +32,11 @@ scope:
   - file: scripts/checks/_scaffolding.py
     action: Modify
     purpose: >-
-      _LINT_TARGETS gains packages/ (ruff check and format). _build_unit_test_cmd passes one --cov per declared root
-      except scripts, in place of the literal --cov=src, so a src module that moves stays under the 37% floor. scripts
-      stays out: it is not measured today, and tracing it is the 4.3x cost _pytest_diff.py records.
+      _LINT_TARGETS gains packages/ (ruff check and format). It stays a literal, wider than the list (tests/, all of
+      packages/); test_every_declared_root_is_seen_live fails when a declared root lies under none of its entries
+      (Decision 301 cl.4). _build_unit_test_cmd passes one --cov per declared root except scripts, in place of the
+      literal --cov=src, so a src module that moves stays under the 37% floor. scripts stays out: it is not measured
+      today, and tracing it is the 4.3x cost _pytest_diff.py records.
   - file: docs/contracts/presubmit-tool-pin-escalation.yaml
     action: Modify
     purpose: >-
@@ -69,8 +71,12 @@ scope:
     action: Modify
     purpose: >-
       Scans every declared root except scripts (today: src) for CREATE TABLE, and follows an imported table name into
-      any root. On a pull request it still triggers on src/** only: contracts/_manifest.py is 487 of 500 lines with
-      five unbuilt plans adding rows, so its row waits; the full tier reads the package on every merge.
+      any root.
+  - file: scripts/checks/contracts/_manifest.py
+    action: Modify
+    purpose: >-
+      validate_table_registration gains PACKAGE_GLOBS. Write its pre_globs on one line (it fits in 127): the row then
+      shrinks, and this near-cap file goes from 486 to 480 of 500 lines. Its other pre_globs stay as they are.
   - file: scripts/checks/hygiene/_manifest.py
     action: Modify
     purpose: >-
@@ -161,7 +167,8 @@ scope:
   - file: tests/checks/deps/test_package_source_root.py
     action: Modify
     purpose: >-
-      test_every_declared_root_is_seen_live also asserts that PACKAGE_GLOBS covers each nested root.
+      test_every_declared_root_is_seen_live also asserts that PACKAGE_GLOBS covers each nested root and that every
+      declared root lies under a lint target.
   - file: tests/checks/hygiene/test_validate_first_party_packages.py
     action: Modify
     purpose: >-
@@ -264,7 +271,7 @@ acceptance_criteria:
   - "A faulty module in packages/ontheloop-py/src/ontheloop fails lint and each of the scanners in scope, and every listed resolver finds a package module by its import name."
   - "The full tier's 37% floor measures the package folder beside src; fail_under is still 37."
   - "For scripts and src nothing is judged less: each scanner reads at least the files it read before, and every whitelist, baseline and rule is unchanged."
-  - "A changed package file runs the seven pull-request scanners that a changed scripts file runs."
+  - "On a pull request a changed package file runs the seven scanners a changed scripts file runs, and the table check a changed src file runs."
   - "No CI job, workflow or step is added."
 verification_plan:
   - step: 1
@@ -472,6 +479,12 @@ test_obligations:
       an unregistered table created in the package fails
     verification_step: 1
     test_selector: tests/checks/deps/test_package_source_checks.py::test_a_table_created_in_the_package_must_be_registered
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/contracts/_manifest.py
+    behavior: >-
+      a package change triggers the table check
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_checks.py::test_a_package_change_runs_the_scanner_on_a_pull_request
     red_green_expectation: "red before, green after"
   - source: scripts/checks/hygiene/_manifest.py
     behavior: >-
@@ -732,8 +745,8 @@ constraints:
   - "fail_under stays 37 or higher, never lower. No assertion in an existing test is loosened or removed (Decision 235); the one weakening_dispositions row is a call that gains an argument. The build keeps that row equal to the candidates it really has."
   - "Coverage homes: each changed source reaches 100% in its own mirror test (validate_test_coverage). tests/checks/test__schema.py kept, tests/validate kept, tests/checks/ci_guards/test_validate_trusted_plan_environment.py kept, tests/checks/ci_guards/test_validate_workflow_dependency_install.py kept: their existing nodes reach every changed line."
   - "Graduated shards kept, not edited; the nodes they name keep their names and claims: acceptance-literal-lint-guard, capture-decision-delegates-registry, capture-registry-agent-canonical-ids, complexity-non-outlier-prompt-files-not-flagged, complexity-prompt-density-outlier-flagged, create-table-must-be-registered, episode-lookup-projection-guard, first-party-packages-guard, full-tier-failure-lines-bounded, plan-amendment-loosening-candidate, precommit-baseline-targeted-scan-contract-pin, red-case-floor-within-package-deletion, status-line-emitters, subprocess-encoding-violation-not-absolved-by-later-text, vacuity-unjustified-fails-closed, weakening-candidates-discriminate, weakening-candidates-report-only, weakening-dispositions-recorded."
-  - "No budget raise (Decision 128). Measure every NEAR_CAP row against main first (scripts.roadmap.plan_obligations --plan). test_validate_weakening_dispositions.py is at 496 of 500 and its edit adds no line. If main has grown past what a row can take, stop and report a plan defect."
-  - "Leave these alone: the nine rec-6825 rows and the two rec-6820 rows of PARTIAL_LIST_EXEMPT, contracts/_manifest.py, docs/contracts/git-ops.yaml (it quotes --cov=src, which the command still holds)."
+  - "No budget raise (Decision 128). Measure every NEAR_CAP row against main first (scripts.roadmap.plan_obligations --plan). test_validate_weakening_dispositions.py is at 496 of 500 and its edit adds no line; contracts/_manifest.py is at 486 and its edit removes six. If main has grown past what a row can take, stop and report a plan defect."
+  - "Leave these alone: the nine rec-6825 rows and the two rec-6820 rows of PARTIAL_LIST_EXEMPT, docs/contracts/git-ops.yaml (it quotes --cov=src, which the command still holds)."
   - "No CI job, workflow or step; nothing is published, named or released."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
@@ -742,9 +755,10 @@ context:
   - "Fork, decided with notice: [tool.coverage.run] source is deleted, not extended. An extended copy would be the second list this work removes (Decision 301)."
   - "selection_budget on this scope: breadth_waived, 327 test files, test half 287 to 1092 s against 1110 s. Its high end is a worst case: PR 3150's run 51413898548 selected 343 modules, was predicted 389 to 1429 s, took 793.7 s (tests 530.2 s of 1110 s) and passed. So it stays one pull request."
   - "red_overlap 2026-12-24 (main 7be3c22e): blocked, slo_breached, by rec-6518 and rec-6784, shared paths none for either. Deferral rationale: both are telemetry reader defects owned by another workspace, no file here is in their scope, and this pull request adds a plan only. The build starts once red_overlap reads clear or the operator defers them."
-  - "Other unbuilt plans on these files, no shared lines: small-check-domains-onto-resolver and shipped-path-tables (rec-6026, rec-6813: hygiene/_manifest.py, structural-assumptions.yaml), ops-caches-under-runtime-root (rec-5956: validate_decisions_local_writes.py), aws-profile-literals-use-resolver (rec-6328: _scaffolding.py), rec-6823 (validate_acceptance_literals.py and its test), ci-rca-taxonomy-split (test_validate_recs_read_topology.py) and the plans that add their own structural-assumptions.yaml row. The later one rebases."
+  - "Other unbuilt plans on these files, no shared lines: small-check-domains-onto-resolver and shipped-path-tables (rec-6026, rec-6813: hygiene/_manifest.py, structural-assumptions.yaml), ops-caches-under-runtime-root (rec-5956: validate_decisions_local_writes.py), aws-profile-literals-use-resolver (rec-6328: _scaffolding.py), rec-6823 (validate_acceptance_literals.py and its test), PRs 3150 and 3418 and the plans of rec-5814, rec-5823, rec-6725 and rec-6813 (contracts/_manifest.py, other rows), ci-rca-taxonomy-split (test_validate_recs_read_topology.py) and the plans that add their own structural-assumptions.yaml row. The later one rebases."
   - "new_imports is left off the scope rows on purpose, as in rec-6814's plan: the lint reads main's COMMON_GLOBS, which gains _source_roots.py only with rec-6814's build; validate_pre_glob_closure in step 3 proves it."
   - "rec-6817 and rec-6818, the first parts that move code, depend on this plan and rec-6825, so no module moves while a check skips the package."
+  - "Decision-scout round 1: FLAGS_FOUND, two NOTEs, both adopted: a live test holds the lint targets to every declared root (Decision 301 cl.4), and validate_table_registration's pull-request trigger gains the package (Decision 181). CITE 128, 211, 235, 292, 301. Decisions triaged: 264 of 264. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 3/5 -- It is a prerequisite, not a step an adopter sees: with every check reading the package folder, core code can move into the installable distribution without losing lint, coverage or governance checks."
 pre_implementation_checklist:
   - "Branch confirmed not on main"
   - "docs/PROJECT_CONTEXT.md read"
@@ -763,4 +777,5 @@ execution_steps:
   - "Open the build PR with Resolves: rec-6827 in the squash-merge body; merge on green through scripts.session.merge_pr."
   - "Report: what was implemented, verification results"
 rollback: Revert the squash commit. The checks go back to their own lists; no data or state changes.
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:14cb2aaad229380be32d7ce7bc49442cbf5281b8b2bb00a65344c5c3ffe020cb"}
