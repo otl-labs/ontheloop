@@ -283,9 +283,8 @@ def test_main_exit_code_follows_failures(monkeypatch: pytest.MonkeyPatch, capsys
 
 
 patch_sites = mod.patch_sites
-# scripts.validate is built at run time: a whole-string module path is a dependency-graph edge, and a new test joining the
-# distance-2 layer of tests/checks/registry/test_manifest_contracts.py::TestAffectedSetSurvival's 20 modules breaches its
-# residue budget (layer 2 holds 34 of 35).
+# scripts.validate is built at run time: a whole-string module path is a dependency-graph edge, which would select this
+# test for every change below scripts.validate.
 _COMMON_ROOT = "scripts.checks._common.ROOT"
 _COMMON_RUN = "scripts.checks._common.run"
 _VALIDATE_ROOT = ".".join(("scripts", "validate", "ROOT"))
