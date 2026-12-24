@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 from pathlib import Path
 
@@ -90,6 +91,29 @@ def test_main_root_is_derived_from_the_file_and_goes_first(monkeypatch: pytest.M
     assert run.main(["post"]) == 0
     assert sys.path[0] == str(ROOT) and called == ["scripts.personas.post_verdict"]
     assert sys.path.count(str(ROOT)) == 1
+
+
+def test_a_verb_finds_the_main_checkouts_package_from_an_isolated_start(tmp_path: Path) -> None:
+    # As the verdict jobs start it: -I, no package installed (-S), another working directory. The root ontheloop/ content
+    # folder alone would import as an empty namespace package, whose origin is None.
+    main = tmp_path / "main"
+    package = main / "packages/ontheloop-py/src/ontheloop/__init__.py"
+    verb = "import ontheloop\n\n\ndef main(argv):\n    print(ontheloop.__spec__.origin)\n    return 0\n"
+    files = {
+        main / "ontheloop/project.yaml": "",
+        package: "",
+        main / "scripts/__init__.py": "",
+        main / "scripts/personas/__init__.py": "",
+        main / "scripts/personas/run.py": Path(run.__file__).read_text(encoding="utf-8"),
+        main / "scripts/personas/wake.py": verb,
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    command = [sys.executable, "-I", "-S", str(main / "scripts/personas/run.py"), "wake"]
+    env = {"PERSONA_SNAPSHOT": str(tmp_path / "snapshot")}
+    result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert (result.returncode, result.stdout.strip()) == (0, str(package)), result.stderr
 
 
 def test_override_render_verb_dispatches_to_override_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
