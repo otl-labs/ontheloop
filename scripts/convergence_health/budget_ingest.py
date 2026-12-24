@@ -25,21 +25,26 @@ ingested one would coexist for the same episode. Every ingested rec therefore ca
 recorded in the title and context instead) -- a second source value would be invisible to that
 matcher and would double-file.
 
-A RESOLVED REC IS NEVER RESURRECTED. The trigger here is an IMMUTABLE artifact inside its 14-day
-retention window, not a live condition, so closing the rec does not remove the trigger: an
-open-recs-only dedupe re-files a human-closed rec on the very next hourly tick, and keeps doing so
-for up to 14 days. This module therefore consults recs in ANY status, taking the status-aware shape
-scripts/ci_rca/dedup.py already established ("a CLOSED head is never bumped" -- a closed-head match
+A RESOLVED REC IS NEVER RESURRECTED, AND A NEW BREACH IS NEVER DROPPED. The trigger here is an
+IMMUTABLE artifact inside its 14-day retention window, not a live condition, so closing the rec does
+not remove the trigger: an open-recs-only dedupe re-files a human-closed rec on the very next hourly
+tick, and keeps doing so for up to 14 days. This module therefore consults recs in ANY status, taking
+the status-aware shape scripts/ci_rca/dedup.py already established ("a CLOSED head is never bumped" -- a closed-head match
 routes to drop, never to a bump or a reopen). MECHANISM, chosen as the simplest one the reachable
 reader verbs support: `open_recs` cannot serve this at all (it filters `status = 'open'`
 server-side), so `recs_by_title_prefix` -- any status, bound to `Fast-tier budget%on {branch}` --
 narrows to that branch's budget recs, and `rec_by_id` then pulls each RESOLVED candidate's full row
 so the SAME two (branch, dominant_phase) markers can be matched against its context. An episode
-matching a resolved rec is DROPPED: no file, no update, no reopen (Decision 103 forbids the silent
-reactivation regardless).
+matching a resolved rec is DROPPED (no file, no update, no reopen) while every one of its artifacts
+is at or before the last write to every matching resolved rec. An artifact newer than that is a new
+breach, and files a NEW rec: the resolved one stays resolved. The quiet probe
+(scripts/preflight/budget_quiet.py) sees breaches only through rec writes, so a dropped new breach
+would let it read clear while CI still breaches. An episode or rec stamp that cannot be parsed
+counts as new, the same fail-closed direction as ci_rca_lifecycle.classify_closed_head.
 
 NO-OP UPDATES ARE SKIPPED. The update leg fires only when the computed title or context actually
-differs from what the open rec already stores. Without that guard an unchanged episode writes one
+differs from what the open rec already stores. The context names the latest breach, so a newer
+breach always differs. Without that guard an unchanged episode writes one
 identical SCD2 history row per hourly tick -- ~336 over an artifact's retention, times every
 concurrently-open episode.
 
@@ -67,6 +72,7 @@ import json
 import os
 import urllib.request
 import zipfile
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional, cast
 
 from scripts import repo_identity
@@ -85,6 +91,9 @@ MANIFEST_MEMBER = "selection-manifest.json"
 # no CI-uploaded manifest can carry it, and this path would file it under the wrong source
 # ("budget_breach"), hiding it from every budget_bypass consumer.
 INGESTED_OUTCOMES: tuple[str, ...] = ("breach", "forced_ceiling_breach")
+
+# Any write moves last_updated_timestamp, the resolving one included; there is no resolution stamp.
+_REC_STAMPS: tuple[str, ...] = ("created_timestamp", "last_updated_timestamp")
 
 RESOLVED_REC_STATUSES: frozenset[str] = STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
 
@@ -297,7 +306,8 @@ def _group_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     limits differ (`breach` at 300s with `forced_ceiling_breach` at 1500s), and pairing the group
     max elapsed with some other episode's limit_s reports a ratio against a limit the worst run
     never had -- exactly what scripts/validate.py's _BUDGET_LIMIT_BY_OUTCOME exists to prevent.
-    Ties keep the first-seen episode (the listing is newest-first).
+    Ties keep the first-seen episode (the listing is newest-first). `latest` is the episode of the
+    newest artifact; an unparseable stamp counts as newest.
     """
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for episode in episodes:
@@ -312,6 +322,7 @@ def _group_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "runs": 1,
                 "outcomes": [episode["outcome"]],
                 "worst": episode,
+                "latest": episode,
             }
             continue
         group["runs"] += 1
@@ -319,7 +330,27 @@ def _group_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
             group["outcomes"].append(episode["outcome"])
         if episode["elapsed_s"] > group["worst"]["elapsed_s"]:
             group["worst"] = episode
+        if _stamp(episode["created_at"], _NEWEST) > _stamp(group["latest"]["created_at"], _NEWEST):
+            group["latest"] = episode
     return list(groups.values())
+
+
+_OLDEST = datetime.min.replace(tzinfo=timezone.utc)
+_NEWEST = datetime.max.replace(tzinfo=timezone.utc)
+
+
+def _stamp(raw: Any, missing: datetime) -> datetime:
+    """An ISO stamp as an aware datetime, or `missing` when it is absent or unparseable."""
+    try:
+        parsed = datetime.fromisoformat(str(raw or ""))
+    except ValueError:
+        return missing
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _last_write(recs: list[dict[str, Any]]) -> datetime:
+    """The latest write to any of these recs. A stamp that does not parse never hides a breach."""
+    return max((_stamp(rec.get(key), _OLDEST) for rec in recs for key in _REC_STAMPS), default=_OLDEST)
 
 
 def _outcome_label(group: dict[str, Any]) -> str:
@@ -332,7 +363,7 @@ def _build_ingest_context(group: dict[str, Any]) -> str:
     Carries the two dedupe markers VERBATIM ("Branch: {branch}." / "Dominant phase: {phase}.") --
     they are the matcher's whole contract, not decoration.
     """
-    worst = group["worst"]
+    worst, latest = group["worst"], group["latest"]
     elapsed_min = worst["elapsed_s"] / 60
     limit_min = worst["limit_s"] / 60
     return (
@@ -342,6 +373,7 @@ def _build_ingest_context(group: dict[str, Any]) -> str:
         f"Branch: {group['branch']}. Dominant phase: {group['dominant_phase']}. "
         f"Worst run: https://github.com/{worst['repository']}/actions/runs/{worst['run_id']} "
         f"(head {worst['head_sha'][:12]}). "
+        f"Latest breach: {latest['created_at'] or 'unknown'} (run {latest['run_id']}). "
         "The pr-validate job is credential-free, so the local filing path "
         "(scripts/checks/_budget_recs.py) deliberately skips the portal write in CI and only "
         "mirrors the diagnostic to the step summary. The breach itself reds pr-validate, so the "
@@ -349,8 +381,8 @@ def _build_ingest_context(group: dict[str, Any]) -> str:
         "head that is later fixed and merged leaves no warehouse trace at all; this "
         "convergence-health sensor is the warehouse-ingestion leg for that population. Deduped on "
         "(branch, dominant_phase) against the same markers the local path writes, so a repeat "
-        "breach updates this rec rather than filing a second one -- and once this rec is resolved "
-        "the episode is dropped, never re-filed. Investigate which check caused the overrun and "
+        "breach updates this rec rather than filing a second one. Once this rec is resolved, only a "
+        "breach newer than its last write files a new rec. Investigate which check caused the overrun and "
         "move it to the full tier or optimise it."
     )
 
@@ -399,22 +431,26 @@ def _fetch_resolved_budget_recs(branch: str, profile: Optional[str] = None) -> l
     return resolved
 
 
-def _find_resolved_budget_breach_rec(recs: list[dict[str, Any]], branch: str, dominant_phase: str) -> Optional[dict[str, Any]]:
-    """Return the first RESOLVED budget_breach rec matching (branch, dominant_phase), or None.
+def _resolved_matches(recs: list[dict[str, Any]], branch: str, dominant_phase: str) -> list[dict[str, Any]]:
+    """Every RESOLVED budget_breach rec matching (branch, dominant_phase); one key can have several.
 
     Deliberately mirrors _find_open_budget_breach_rec's marker contract -- the same two context
     substrings, the opposite status half -- so the open and resolved halves of the dedupe can never
     disagree about what one episode is.
     """
-    branch_marker = f"Branch: {branch}."
-    phase_marker = f"Dominant phase: {dominant_phase}."
-    for rec in recs:
-        if rec.get("source") != "budget_breach" or rec.get("status") not in RESOLVED_REC_STATUSES:
-            continue
-        context = rec.get("context") or ""
-        if branch_marker in context and phase_marker in context:
-            return rec
-    return None
+    markers = (f"Branch: {branch}.", f"Dominant phase: {dominant_phase}.")
+    return [
+        rec
+        for rec in recs
+        if rec.get("source") == "budget_breach"
+        and rec.get("status") in RESOLVED_REC_STATUSES
+        and all(marker in (rec.get("context") or "") for marker in markers)
+    ]
+
+
+def _find_resolved_budget_breach_rec(recs: list[dict[str, Any]], branch: str, dominant_phase: str) -> Optional[dict[str, Any]]:
+    """Return the first RESOLVED budget_breach rec matching (branch, dominant_phase), or None."""
+    return next(iter(_resolved_matches(recs, branch, dominant_phase)), None)
 
 
 def _decide_action(
@@ -468,7 +504,8 @@ def _resolved_match_for(
     cache: dict[str, list[dict[str, Any]]],
     profile: Optional[str],
 ) -> Optional[dict[str, Any]]:
-    """Resolved-rec half of the dedupe for one group, fetched once per branch and memoised."""
+    """The resolved rec whose episode this group repeats, or None when there is none or the group holds
+    a breach newer than every matching rec's last write. Fetched once per branch and memoised."""
     branch = group["branch"]
     if resolved_recs is None:
         if branch not in cache:
@@ -476,7 +513,10 @@ def _resolved_match_for(
         candidates = cache[branch]
     else:
         candidates = resolved_recs
-    return _find_resolved_budget_breach_rec(candidates, branch, group["dominant_phase"])
+    phase = group["dominant_phase"]
+    if _stamp(group["latest"]["created_at"], _NEWEST) > _last_write(_resolved_matches(candidates, branch, phase)):
+        return None
+    return _find_resolved_budget_breach_rec(candidates, branch, phase)
 
 
 def ingest_budget_breaches(
