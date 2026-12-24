@@ -27,7 +27,7 @@ scope:
       config/ or ontheloop/ path at the repository root is read, including behind ./, ../, a leading slash (CODEOWNERS),
       $VAR/, ${VAR}/, $(...)/ and ${{ github.workspace }}/. It passes when it is a tracked file or folder, or git-ignored.
       A path cut short by a glob, a variable or an escape passes when some tracked path starts with the part before it.
-      Whole-line comments and Terraform description lines are not read (rec-6834). The finding names file, line and path.
+      Whole-line comments and Terraform description lines are not read (rec-6834). Each finding reads `<file>:<line> names <path>`, the form step 2 matches.
       The module docstring states what the leg does not see.
   - file: tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py
     action: Create
@@ -40,7 +40,9 @@ bundled_recommendations: [rec-6161]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - rec-6161's acceptance nodes pass.
+  - >-
+    rec-6161's acceptance passes: test_reader_of_a_moved_config_file_fails and test_live_readers_are_all_seen in
+    tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py.
   - >-
     With config/feature_flags.yaml moved and terraform/personal/feature_flags.tf left alone, validate_placement fails and
     names that file and line, though the read sits in try() and Terraform itself would plan green.
@@ -50,8 +52,14 @@ verification_plan:
     phase: pre-deploy
     action: Every reader kind is caught when its config file moves, and nothing else is.
     command: >-
-      bin/venv-python -m pytest tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py -q
-    expected: exit 0, every node passed (red before - the file does not exist and the leg is missing)
+      bin/venv-python -m pytest
+      tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_reader_of_a_moved_config_file_fails
+      tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_mention_that_reads_no_missing_file_passes
+      tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_path_matching_no_tracked_file_fails
+      tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_unreadable_reader_fails
+      tests/checks/hygiene/validate_placement/test_config_literals_name_tracked_paths.py::test_live_readers_are_all_seen
+      -q
+    expected: exit 0, every named node passed (red before - the file does not exist and the leg is missing)
     fix_if: a node fails; fix the pattern in validate_placement.py, never the assertion (Decision 235)
     hermetic: true
     graduation: waive
@@ -60,7 +68,9 @@ verification_plan:
       would only repeat them
   - step: 2
     phase: pre-deploy
-    action: The real case, in a scratch checkout of the build commit - a config file moves and its Terraform reader is forgotten.
+    action: >-
+      The real case, in a scratch checkout of the build commit - a config file moves and its Terraform reader is forgotten.
+      Local only, no AWS identity or network; one worktree under mktemp, removed on exit.
     command: |-
       set -e; R=$(pwd); W=$(mktemp -d)/wt; git worktree add --quiet --detach "$W" HEAD
       trap 'cd "$R"; git worktree remove --force "$W"' EXIT; cd "$W"
@@ -84,7 +94,9 @@ verification_plan:
     graduation_waiver_reason: writes a worktree outside the checkout; step 1 holds the same rule for good
   - step: 3
     phase: pre-deploy
-    action: The rest of the check is unchanged, and the module stays fully covered by its own test package.
+    action: >-
+      The rest of the check is unchanged, and the module stays fully covered by its own test package. Local only, no AWS
+      identity or network.
     command: >-
       bin/venv-python -m pytest tests/checks/hygiene/validate_placement -q --cov=scripts.checks.hygiene.validate_placement
       --cov-report=term-missing --cov-fail-under=100
@@ -125,8 +137,8 @@ constraints:
   - No CI job, workflow or step; no assertion in an existing test is loosened or removed (Decision 235).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Gap confirmed on main 4478fd75: no check reads these files for config paths (validate_file_location_roots reads .py only, the Lambda manifest checks fail on a dead config row but skip a missing asset, scripts/lambda_manifest.py:246). 62 paths are named there today, all tracked or git-ignored, so the leg lands green."
-  - "Tested prototype of both rows: /mnt/project-files/config-layout/rec-6161/PROTOTYPE.diff. Steps 1 to 3 pass on it; the leg adds about 0.45 s to the check. The build owns every line."
+  - "Gap confirmed on main 4478fd75: no check reads these files for config paths (validate_file_location_roots reads .py only, the Lambda manifest checks fail on a dead config row but skip a missing asset, scripts/lambda_manifest.py:246). The 62 paths on the lines the leg reads are all tracked or git-ignored, so it lands green. Nine more mentions are stale, all in whole-line comments or one Terraform description, which is why the leg must skip those (rec-6834)."
+  - "Tested prototype of both rows: /mnt/project-files/config-layout/rec-6161/PROTOTYPE.diff. Steps 1 to 3 pass on it; the leg adds about 0.45 s to the check and takes validate_placement.py from 218 to 274 of 500 SLOC. The build owns every line."
   - "Blind consult: /mnt/project-files/config-layout/rec-6161/advisor-brief/ADVICE.md. Adopted: read every position rather than known read calls, skip whole-line comments, accept git-ignored paths, read ontheloop/ as well as config/, include CODEOWNERS and the pre-commit file. Adapted: it would count Terraform descriptions unless that delays landing; the one stale description is in terraform/organization, an admin-only root in CODEOWNERS, so descriptions wait for rec-6834. Rejected: a separate helper module (constraints), and printing stale comments on every run (rec-6834 fixes them)."
   - "Fork, decided with notice: the leg sits in validate_placement, a link-validity check with the tracked snapshot and no pre_globs. A check that starts only on a changed reader would miss the pull request that moves the file."
   - "What the leg cannot see, for the planners of the moves: a path joined from parts in Lambda code (src/common/ducklake_version.py, ducklake_scd2_schema.py, src/common/config.py), and a split file that stays tracked after the key its reader wants has left (Decision 301 homes `split`)."
@@ -153,3 +165,52 @@ gate_rounds:
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:6ba0bd5418574985041cae0d99881b0fd34b560c9ca91cd14d7ac28d8216593d
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159186860053
+    findings:
+      - id: "5d:context[0]"
+        severity: nit
+        origin: mechanical
+        anchor: "context[0]"
+        subject: the context now says which stale mentions the leg skips
+        disposition: applied-wording
+      - id: "5d:verification_plan[step=2].command"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[step=2].command"
+        subject: the scope row states the finding's form, which step 2 matches
+        disposition: applied-wording
+      - id: "5d:scope[1].purpose"
+        severity: nit
+        origin: judgement
+        anchor: "scope[1].purpose"
+        subject: "read only files in the snapshot the check already took, so the mocked tests see no reader; the new fixture writes a one-route router file (the prototype does both)"
+        disposition: build-note
+      - id: "11:acceptance_criteria[0]"
+        severity: nit
+        origin: mechanical
+        anchor: "acceptance_criteria[0]"
+        subject: the criterion names both acceptance nodes
+        disposition: applied-wording
+      - id: "12n:scope[0]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[0]"
+        subject: the context gives the size of the module before and after
+        disposition: applied-wording
+      - id: "12c:verification_plan[step=4]"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=4]"
+        subject: "run the full tier as its own background task with a 2 h limit, then take the verdict from validation_result --verify-head in a separate call"
+        disposition: build-note
+      - id: "5c:verification_plan[step=2]"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=2]"
+        subject: steps 2 and 3 say they are local, with no identity or network
+        disposition: applied-wording
