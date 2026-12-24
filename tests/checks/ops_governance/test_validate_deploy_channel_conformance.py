@@ -427,7 +427,7 @@ def _add(t: Path) -> None:
     _put(t, _NEW_TF, _new())
 
 
-_BAD_ENTRY = "must hold exactly rec"
+_BAD_ENTRY = f"{_X} (ducklake_new.tf) must hold exactly rec"
 _BAD_SHAPE = "ducklake_awaiting_wiring mapping"
 _DUCKLAKE_CASES = [
     ("agree", lambda t: None, []),

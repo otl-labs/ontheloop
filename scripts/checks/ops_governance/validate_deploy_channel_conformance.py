@@ -401,14 +401,14 @@ def _check_ducklake_names(failed: list[str], contract: dict) -> None:
             "mapping and a ducklake_awaiting_wiring mapping ({} when nothing waits)."
         )
         return
+    names = None if _none_found(failed, "ducklake") else _tf_names(failed, "ducklake")
+    declared_in = {name: f" ({file_name})" for name, file_name in (names or {}).items()}
     failed.extend(
-        f"Deploy-channel conformance: ducklake_awaiting_wiring {name} must hold exactly rec (rec-NNNN) and declared (a date)."
+        f"Deploy-channel conformance: ducklake_awaiting_wiring {name}{declared_in.get(name, '')} must hold exactly rec "
+        "(rec-NNNN) and declared (a date)."
         for name, entry in awaiting.items()
         if not _is_awaiting_entry(entry)
     )
-    if _none_found(failed, "ducklake"):
-        return
-    names = _tf_names(failed, "ducklake")
     if names is None:
         return
     for problem, wrong in (
@@ -421,7 +421,7 @@ def _check_ducklake_names(failed: list[str], contract: dict) -> None:
         ("in ducklake_function_zip_keys, so remove it from ducklake_awaiting_wiring", set(mapped) & set(awaiting)),
     ):
         failed.extend(
-            f"Deploy-channel conformance: ducklake function {name}{f' ({names[name]})' if name in names else ''} is {problem}."
+            f"Deploy-channel conformance: ducklake function {name}{declared_in.get(name, '')} is {problem}."
             for name in sorted(wrong)
         )
 
