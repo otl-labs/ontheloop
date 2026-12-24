@@ -47,7 +47,9 @@ scope:
     purpose: The compiled duckdb pin must equal the declared version; today any higher pin passes (rec-3840).
   - file: docs/runbooks/ducklake-catalog-operations.md
     action: Modify
-    purpose: version_bump_surfaces and step 1 of the clone-rehearsal gate name requirements.in as the floor and requirements.txt as the pip-compile output (rec-3842).
+    purpose: >-
+      version_bump_surfaces and step 1 of the clone-rehearsal gate name scripts.sync.ducklake_version (the module that exists),
+      requirements.in as the floor it syncs and requirements.txt as the pip-compile output (rec-3842).
   - file: tests/fixtures/duckdb_profile.py
     action: Create
     purpose: Reads DuckLake scans and the statement text from a JSON profile in the 1.5 shape and the 2.x shape.
@@ -61,7 +63,8 @@ scope:
     purpose: >-
       Nodes for attach_format_option, expected_engine_version (unset; stated; refused for "", "2.0.0" and "2", three cases of one node;
       no list declared) and the header's instructions. The literal 1.5.4 assertion becomes: the loader's pin equals the value read
-      straight from version.yaml, is X.Y.Z and is in verified_engine_versions, so the switch need not edit this file.
+      straight from the file the loader resolves (DUCKLAKE_VERSION_CONFIG when set), is X.Y.Z and is in that file's
+      verified_engine_versions, so the switch need not edit this file.
   - file: tests/test_sync_ducklake_version.py
     action: Modify
     purpose: The unmocked node compares with the loader, not a version literal.
@@ -95,7 +98,7 @@ bundled_recommendations: [rec-6670, rec-3840, rec-3842]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - On 1.5.4 every ATTACH statement is unchanged and every DuckLake test passes.
+  - On 1.5.4 every ATTACH statement is unchanged and step 4's test files pass (all DuckLake engine tests but the S3 storage file, rec-6892).
   - >-
     On 2.0.1 step 4's test files pass except the six nodes it leaves out by name, and every catalog the Postgres stage creates is in
     format 1.0 (the stage reads the version from ducklake_metadata and fails otherwise).
@@ -109,10 +112,11 @@ verification_plan:
       bin/venv-python -m pytest
       "tests/common/test_ducklake_runtime.py::test_open_connection_holds_the_catalog_format_on_a_2x_engine"
       "tests/common/test_ducklake_runtime.py::test_a_stated_engine_unequal_to_the_live_one_is_refused"
+      "tests/test_ducklake_version.py::test_attach_format_option_follows_the_engine_line"
       "tests/test_ducklake_version.py::test_expected_engine_is_the_functions_own_setting"
       "tests/test_ducklake_version.py::test_expected_engine_refuses_an_unrehearsed_or_empty_setting" -q
     expected: exit 0; red before (the nodes are absent)
-    expected_literals: ["6 passed"]
+    expected_literals: ["9 passed"]
     fix_if: a 2.x ATTACH lacks the format option, or an unlisted or empty setting is accepted
     hermetic: true
     graduation: graduate
@@ -164,7 +168,7 @@ verification_plan:
       "$W/venv/bin/python" -m pytest -q -n 2 $N; "$W/venv/bin/python" -m pytest -q $P
       -k "not test_measured_grants_cover_every_writer_verb and not test_owner_creates_then_scoped_login_verifies_seeds_and_writes"'
     expected: all four pytest runs exit 0
-    fix_if: a node fails on one engine only; fix the code so both pass; never leave out a node beyond the two tests named in the command and never lower an assertion
+    fix_if: a node fails on one engine only; fix it in the scope rows (profile shape, lambda form, format read, an unread result) so both pass, and send any other 2.x failure back as a plan amendment; never leave out a node beyond the two tests named in the command and never lower an assertion
     hermetic: false
     graduation: not-applicable
   - step: 5
@@ -236,12 +240,12 @@ verification_plan:
     after_merge_due_days: 30
 test_obligations:
   - source: src/common/ducklake_version.py
-    behavior: the stated engine is honoured only when rehearsed, and the format option follows the engine line
+    behavior: a function that states a rehearsed engine expects that one, not the pin (step 1's other nodes assert the refusal and the format option)
     verification_step: 1
     test_selector: tests/test_ducklake_version.py::test_expected_engine_is_the_functions_own_setting
     red_green_expectation: red before (node absent), green after
   - source: src/common/ducklake_runtime.py
-    behavior: a 2.x ATTACH holds the catalog at format 1.0, and a stated engine unequal to the live one is refused
+    behavior: a 2.x ATTACH holds the catalog at format 1.0 (test_a_stated_engine_unequal_to_the_live_one_is_refused, step 1, asserts the refusal)
     verification_step: 1
     test_selector: tests/common/test_ducklake_runtime.py::test_open_connection_holds_the_catalog_format_on_a_2x_engine
     red_green_expectation: red before (node absent), green after
@@ -276,7 +280,7 @@ constraints:
   - >-
     DuckLake format 1.1 cannot be undone: no code that opens a deployed catalog, or a copy of one, may create or migrate to it. A few
     test files attach throwaway local catalogs directly and may hold 1.1 on 2.x.
-  - No operator step and no grant change; delete-grant.patch in the handoff folder is not part of this plan.
+  - No new operator step (step 7 waits on a deploy Decision 272 already gates) and no grant change; delete-grant.patch in the handoff folder is not part of this plan.
 context:
   - "Decision-scout round 2: FLAGS_FOUND, no BLOCK. Decisions triaged: 262 of 262. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. CITE 79, 99, 230, 235, 249, 272, 291. Serves: NS.1 2/5."
   - "Decision 99 (WARN), deferred: DUCKLAKE_ENGINE_VERSION only selects among versions declared in version.yaml and nothing sets it here. rec-4253, the first change to set it, carries the amendment to Decision 99. Decision 249 (NOTE), fixed: step 6 reads the commit the gate deployed, not the run's head_sha."
@@ -322,13 +326,27 @@ gate_rounds:
       - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "criteria made decidable; the stage now reads the format", disposition: fixed}
       - {id: "5d:scope[docs/runbooks/ducklake-catalog-operations.md]", severity: nit, origin: mechanical, anchor: "scope[docs/runbooks/ducklake-catalog-operations.md]", subject: "the clone-rehearsal step is fixed too", disposition: fixed}
       - {id: "5d:scope[tests/test_ducklake_version.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_ducklake_version.py]", subject: "replacement assertion and weakening dispositions recorded", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159652623296
+    findings:
+      - {id: "5d:scope[docs/runbooks/ducklake-catalog-operations.md]", severity: blocking, origin: mechanical, anchor: "scope[docs/runbooks/ducklake-catalog-operations.md]", subject: "the row names scripts.sync.ducklake_version; on main step 1 already does, line 144 (the dead name is in version.yaml's header only)", disposition: fixed}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "limited to step 4's files", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=src/common/ducklake_version.py]", severity: nit, origin: judgement, anchor: "test_obligations[source=src/common/ducklake_version.py]", subject: "both behaviours narrowed; step 1 names the format option node", disposition: fixed}
+      - {id: "5d:scope[tests/test_ducklake_version.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_ducklake_version.py]", subject: "reads the file the loader resolves", disposition: fixed}
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "fix_if says which 2.x failures are in scope; the prototype passed step 4 on 2026-12-24", disposition: fixed}
+      - {id: "5c:verification_plan[step=4]", severity: nit, origin: mechanical, anchor: "verification_plan[step=4]", subject: "pytest-xdist is in the checklist", disposition: fixed}
+      - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "no new operator step", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
   - A local Postgres 16 is running and DUCKLAKE_TEST_PG_ADMIN_DSN names it
-  - Step 4 copies a populated .venv and installs duckdb 2.0.1 in the copy, so PyPI must be reachable
+  - Step 4 copies a populated .venv that carries pytest-xdist (requirements-dev), and installs duckdb 2.0.1 in the copy, so PyPI must be reachable
 execution_steps:
   - Apply prototype.patch if it still applies cleanly to main; otherwise make the same edits by hand from the scope rows.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
