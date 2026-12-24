@@ -22,6 +22,7 @@ def _scan(body: str) -> tuple[set[str], set[str]]:
         ("import os\nos.environ.get('X')", "X"),
         ("import os\nos.environ.setdefault('X', '1')", "X"),
         ("import os\nos.environ['X']", "X"),
+        ("import os\nos.environ['X'] += 'a'", "X"),
         ("import os\nsaved = os.environ.pop('X', None)", "X"),
         ("import os\nread = os.environ.get\nread('X')", "X"),
         ("import os\nchild = {**os.environ, 'Y': '1'}\nchild['X']", "X"),
@@ -85,6 +86,12 @@ def test_a_write_a_copy_or_another_mapping_is_no_read(body: str) -> None:
         ("from src.gone import MISSING\ndef f(env):\n    return env.get(MISSING)", "f"),
         ("def f(env, part):\n    return env.get(f'{part}_X')", "f"),
         ("import os\ndef g(calls):\n    return calls[0](os.environ)", "g"),
+        ("import os\ndef g():\n    return {'e': os.environ}", "g"),
+        ("import os\nclass C:\n    def f(self):\n        self.lookup = os.environ.get", "C.f"),
+        ("import os\ndef show(env):\n    return 1\ndef g(m):\n    return m.show(os.environ)", "g"),
+        ("import os\nK = 'X'\ndef f(K):\n    return os.environ.get(K)", "f"),
+        ("import os\nK = 'X'\ndef f(names):\n    for K in names:\n        os.environ.get(K)", "f"),
+        ("import os\nK = 'X'\nK = input()\nos.environ.get(K)", "<module>"),
     ],
 )
 def test_a_name_that_does_not_resolve_is_a_computed_read(body: str, site: str) -> None:

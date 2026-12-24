@@ -7,7 +7,8 @@ os.environ or of a name bound to it is a computed read, and so is a loop over an
 fails instead of passing. A read's key resolves from a literal, a module string constant, or one imported from another
 scanned module; one that does not resolve is a computed read of its enclosing function. On a mapping that is only named env,
 a key that is no variable name is no read. Not seen: an environment a function returns, or a parameter called env passes on,
-that is then read under another name; reflection (getattr, vars, a renamed os attribute); a third-party library's reads.
+that is then read under another name; reflection (getattr, vars, a renamed os attribute); os.environb and os.getenvb; a
+third-party library's reads.
 """
 
 from __future__ import annotations
@@ -95,10 +96,9 @@ class Sources:
         return self._constants[module]
 
     def takes_env(self, module: str, name: str, index: int) -> bool:
-        """The function's parameter at index is called env: the one in module when known, else every one of that name."""
-        by_module = self.parameters.get(name, {})
-        found = [by_module[module]] if module in by_module else list(by_module.values())
-        return bool(found) and all(index < len(names) and _MAPPING_NAME.match(names[index]) for names in found)
+        """The named module's function takes a parameter called env at index; an unresolved callee takes none."""
+        names = self.parameters.get(name, {}).get(module, [])
+        return index < len(names) and bool(_MAPPING_NAME.match(names[index]))
 
 
 class _Reader:
@@ -110,6 +110,7 @@ class _Reader:
         nodes = [tree, *self.parents]
         imported = {name for node in nodes for name in self._import(node)}
         self.bound: dict[ast.AST, set[str]] = {tree: imported}
+        self.stored = self._stored(nodes)
         for node in nodes:
             self._bind(node)
         for node in nodes:
@@ -143,6 +144,25 @@ class _Reader:
         elif isinstance(node, ast.arguments):
             taken = {name for name, default in _defaults(node) if self._whole(default)}
             self.bound.setdefault(self.parents[node], set()).update(taken)
+
+    def _stored(self, nodes: list[ast.AST]) -> dict[ast.AST, list[str]]:
+        """The names each scope binds itself: its parameters and every assignment in it."""
+        out: dict[ast.AST, list[str]] = {}
+        for node in nodes:
+            if isinstance(node, ast.arg):
+                out.setdefault(self.parents[self.parents[node]], []).append(node.arg)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                out.setdefault(self._scope(node), []).append(node.id)
+        return out
+
+    def _constant(self, node: ast.Name) -> str | None:
+        """The module constant node names, unless a function around it or a second assignment rebinds the name."""
+        scope = self._scope(node)
+        while not isinstance(scope, ast.Module):
+            if node.id in self.stored.get(scope, ()):
+                return None
+            scope = self._scope(self.parents[scope])
+        return None if self.stored.get(scope, []).count(node.id) > 1 else self.local.get(node.id)
 
     def _scope(self, node: ast.AST) -> ast.AST:
         while not isinstance(node, (_Function, ast.Lambda, ast.Module)):
@@ -193,7 +213,7 @@ class _Reader:
         if isinstance(node, ast.Constant):
             return node.value if isinstance(node.value, str) else None
         if isinstance(node, ast.Name):
-            return self.local.get(node.id)
+            return self._constant(node)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             return self.sources.constants(self.modules.get(node.value.id, "")).get(node.attr)
         return None
@@ -228,7 +248,7 @@ class _Reader:
         if isinstance(up, ast.Attribute):
             return self._method(up, self.parents[up], real)
         if isinstance(up, ast.Subscript) and up.value is node:
-            if isinstance(up.ctx, ast.Load):
+            if isinstance(up.ctx, ast.Load) or isinstance(self.parents[up], ast.AugAssign):
                 self._record(real, up.slice, up)
             return True
         if isinstance(up, ast.Compare):
@@ -243,7 +263,9 @@ class _Reader:
         if value is node:
             return all(isinstance(t, ast.Name) or _named(t) for t in targets)
         returned = isinstance(up, ast.Return) or (isinstance(up, ast.Tuple) and isinstance(self.parents[up], ast.Return))
-        return returned or isinstance(up, (ast.BoolOp, ast.IfExp, ast.Dict, ast.arguments))
+        if isinstance(up, ast.Dict):
+            return self._whole(up) and node in up.values and up.keys[up.values.index(node)] is None
+        return returned or isinstance(up, (ast.BoolOp, ast.IfExp, ast.arguments))
 
     def _handed_over(self, function: ast.expr, index: int) -> bool:
         if isinstance(function, ast.Name):
@@ -256,7 +278,8 @@ class _Reader:
 
     def _method(self, access: ast.Attribute, up: ast.AST, real: bool) -> bool:
         if not isinstance(up, ast.Call) or up.func is not access:
-            return isinstance(up, (ast.Assign, ast.AnnAssign)) and access.attr == "get"
+            targets, value = _targets(up)
+            return access.attr == "get" and value is access and all(isinstance(t, ast.Name) for t in targets)
         if access.attr in _LOOKUPS:
             if access.attr != "pop" or not isinstance(self.parents[up], ast.Expr):
                 self._record(real, up.args[0] if up.args else None, up)

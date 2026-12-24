@@ -117,7 +117,8 @@ def _check_rows(contract: Contract, exports: dict[str, list[str]], root: Path) -
     findings = []
     for name, rel in [*contract.deploy_output.items(), *contract.process_handoff.items()]:
         path = root / rel
-        if not path.is_file() or name not in path.read_text(encoding="utf-8", errors="replace"):
+        whole = rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
+        if not path.is_file() or not re.search(whole, path.read_text(encoding="utf-8", errors="replace")):
             findings.append(f"{name}: {rel} is absent or never names it")
     owners, decisions = _open_owners(root), _dec_numbers(root)
     for name, row in contract.vendor_inputs.items():

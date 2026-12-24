@@ -136,6 +136,11 @@ def test_rejects_a_setter_that_never_names_the_variable(run: Callable[..., str],
     assert "HANDED: src/b.yml is absent or never names it" in run(edit=edit)
 
 
+def test_a_setter_naming_only_a_longer_variable_is_rejected(run: Callable[..., str]) -> None:
+    out = run("E = os.environ.get('HAND')\n", lambda c: c["process_handoff"].update(HAND="ci.yml"))
+    assert "HAND: ci.yml is absent or never names it" in out
+
+
 def test_pending_only_shrinks_and_names_an_owner(run: Callable[..., str]) -> None:
     assert "PASS" in run(base={"pending": {"PENDING": "rec-1", "OLD": "rec-2"}})
     assert "pending PENDING is new" in run(base={"pending": {}})
