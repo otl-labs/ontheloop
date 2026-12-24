@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-telemetry-alarms-ci-rca.yaml
 phase: >-
   rec-6855: the alarm route of the telemetry functions T2.36 (complete) put in production; closes no criterion.
 closes_criteria: []
-cites: [dec:39, dec:55, dec:101, dec:142, dec:205, dec:226, dec:250, dec:267, dec:270, dec:297]
+cites: [dec:101, dec:142, dec:205, dec:226, dec:250, dec:267, dec:270, dec:290, dec:297, dec:298, dec:308, dec:39, dec:55, dec:72]
 amends: []
 introduces: []
 scope:
@@ -28,12 +28,15 @@ scope:
     action: Create
     purpose: >-
       The deterministic check. It reads the routed alarms and their state history since the saved cursor (26 h when there is none),
-      and reports each alarm with at least one new change into ALARM once, however many episodes it had. For each it prints the
+      and reports each alarm with at least one new change into ALARM once, however many episodes it had. An alarm that merely stays
+      in ALARM is reported again each time its time in ALARM passes another 7 days, so its open rec's last_seen stays fresh and the
+      30-day inactivity sweep never closes it while the alarm fires (Decisions 142 cl.4, 308). For each it prints the
       alarm's metric, threshold, state reason and datapoints, its episodes of the last seven days, and counts from its log group
       around the episode, grouped by an allow-list of fields (action or verb, component, status, error class, repository frame,
       runtime error type; for the API log, route, status, integration status). No other field, raw line, ARN or id is ever printed
-      (Decision 101). It writes one junit case per alarm whose type and message hold the alarm name only, so the fingerprint is
-      stable per alarm. It reads one line from every listed log group on every run, so a lost permission is red the same day. It
+      (Decision 290 cl.2). It writes one junit case per alarm whose type and message hold the alarm name only, so the fingerprint is
+      stable per alarm, and whose file is the alarm's first evidence source path, so red_overlap resolves the red to a file even
+      when the diagnosis fails (Decision 226 cl.3). It reads one line from every listed log group on every run, so a lost permission is red the same day. It
       waits until 90 s after the run was created before reading, which covers an alarm the dispatcher's 60 s skip window dropped.
       Exit 0 with no new alarm, 1 with one, 2 when a source could not be read (cursor not moved).
   - file: .github/workflows/telemetry-alarm.yml
@@ -46,13 +49,14 @@ scope:
     action: Modify
     purpose: >-
       Adds telemetry-alarm to the watched list; for that workflow leaves ANCHOR_SHA empty (the per-commit status layer would
-      skip a second alarm on the same main head) and sets CI_RCA_LIVE_STATE; adds queue max to the concurrency group, since GitHub
+      skip a second alarm on the same main head); adds queue max to the concurrency group, since GitHub
       otherwise cancels an older pending run of the same head and workflow.
   - file: scripts/ops_portal/ci_rca_lifecycle.py
     action: Modify
     purpose: >-
-      classify_closed_head reads CI_RCA_LIVE_STATE and then never answers drop. An alarm reports live state, not a commit, so
-      "the failing commit is older than the fix" does not apply to it; both callers go through this function.
+      classify_closed_head answers regression when the failing commit is the fix commit itself. git counts a commit as its own
+      ancestor, so today an alarm (or a test) that still fails on the merged fix is dropped as a stale-code rerun until main moves.
+      A commit older than the fix still drops, which is Decision 142 cl.3 as written; both callers go through this function.
   - file: ontheloop/ci_rca/taxonomy.yaml
     action: Modify
     purpose: telemetry-alarm row, not_a_gate and watched, red once per new alarm and never while one merely stays in ALARM.
@@ -63,7 +67,9 @@ scope:
       it names, name the failing code in --file, and say what is unproven instead of naming the alarm as the cause.
   - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
     action: Modify
-    purpose: Row telemetry-alarm, daily, skip window 60 s; a header line says one event rule may also start this row.
+    purpose: >-
+      Row telemetry-alarm, daily, skip window 60 s, with an eventbridge-adapter field naming the one event rule that also starts it
+      (Decision 297 cl.1); a header line defines the field and the stack test holds the rule to it.
   - file: .github/workflows/deploy-prod-lambdas.yml
     action: Modify
     purpose: The smoke's expected row list gains telemetry-alarm.
@@ -72,6 +78,7 @@ scope:
     purpose: >-
       The daily rule, target, permission and not-fired alarm of the row, plus one event rule on CloudWatch alarm state changes
       into ALARM for the routed names, with the same constant input to the same dispatcher and its own invoke permission.
+      Both rules are DISABLED in SIT (Decision 267 cl.4). The daily row and its not-fired alarm back the event path.
   - file: terraform/personal/oidc_ci_roles.tf
     action: Modify
     purpose: >-
@@ -83,14 +90,16 @@ scope:
   - file: docs/contracts/ci-rca-lifecycle.yaml
     action: Modify
     purpose: >-
-      One amendment_log entry and one terse row on live-state signals (the file is 13 lines under its cap): one rec per alarm, always a regression on a closed head, and closure only on a merged fix or an
-      operator disposition, never because the alarm went back to OK.
+      One amendment_log entry and one terse row on live-state signals (the file is 13 lines under its cap): one rec per alarm (more than
+      5 in one run collapse into one mass-failure rec, as for any run), a failure on the fix commit itself is a regression, and an
+      alarm that stays in ALARM is re-reported every 7 days. The sweep is unchanged.
   - file: tests/test_ci_rca_telemetry_alarm.py
     action: Create
     purpose: >-
       rec-6855's acceptance node plus the check's behaviour: every telemetry alarm in Terraform is routed and has evidence, the
       Terraform literals equal the list, episodes, cursor, allow-list with planted identifiers, junit to one
-      bundle per alarm, a closed head read as a regression under CI_RCA_LIVE_STATE and as a drop without it, and the workflow's shape.
+      bundle per alarm, a closed head read as a regression on the fix commit and later and as a drop before it, the 7-day
+      re-report, and the workflow's shape.
   - file: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py
     action: Modify
     purpose: >-
@@ -106,7 +115,7 @@ infrastructure_dependencies:
 acceptance_criteria:
   - Every telemetry alarm in terraform/personal reaches a CI-RCA watched red run when it goes into ALARM, including one that clears again before the run reads it.
   - Two different alarms on one main commit give two recs; the same alarm again bumps its open rec and starts no second diagnosis.
-  - The same alarm after its rec closed files a new rec marked as a regression, whatever commit main is on.
+  - The same alarm after its rec closed files a new rec marked as a regression, also while main is still on the fix commit.
   - The diagnosis run is given log evidence from around the alarm, and nothing it prints or uploads holds an id, ARN, caller or transcript text.
   - A forced reader failure ends in one CI-RCA rec for ducklake-telemetry-reader-errors.
 verification_plan:
@@ -124,8 +133,12 @@ test_obligations: []
 constraints:
   - No step before the merge relies on the CI branch role from an agent branch (rec-4480 removes that trust).
 context:
+  - "Decision-scout round 1 FLAGS_FOUND. CITE: 39, 55, 72, 142, 205, 226, 250, 267, 270, 290, 297, 298, 308. Decisions triaged: 264 of 264. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.6 3/5."
+  - "Flags folded: 142 (no live-state exception, the drop is only narrowed to commits older than the fix; 7-day re-report keeps the sweep off a firing alarm); 267 (the event rule is a field of the row, DISABLED in SIT); 298 (the ledger replaces the placeholder when the plan is completed)."
+  - "143 NOTE accepted: until rec-4480 lands an agent branch could use the CI branch role's new log reads; agent sessions already hold the same reads (Decision 256), so nothing new is exposed. 205 NOTE: the agent starts on a deterministic run's failure (cl.1), as telemetry-arrival does; the AWS event only starts that deterministic run."
   - "Draft for the decision scout and the alignment sign-off; the verification plan and test obligations are completed after it."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:dd7bc7bda9e96a76713f1c96209fd9d4e81fbd6faf865dfd386e367ac795f283"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
 execution_steps:
