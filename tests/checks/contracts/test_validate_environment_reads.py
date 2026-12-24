@@ -1,4 +1,4 @@
-"""validate_environment_reads (rec-6725): each rule on a small tree, and this repository's own list."""
+"""validate_environment_reads (rec-6725, rec-6727): each rule on a small tree, and this repository's own list."""
 
 from __future__ import annotations
 
@@ -21,11 +21,12 @@ B = os.environ['HANDED']
 C = os.getenv('PENDING')
 D = os.environ.get('OTL_ROW')
 """
-MODULES = ("validate_environment_reads", "_environment_read_scan")
+MODULES = ("validate_environment_reads", "_environment_read_scan", "_workflow_name_scan")
 SETTINGS = {
     "settings": [
-        {"id": "project.row", "variable": "OTL_ROW", "exports": []},
-        {"id": "clouds.aws.profile", "variable": None, "exports": ["VENDOR", "EXPORTED"]},
+        {"id": "project.row", "kind": "project", "variable": "OTL_ROW", "exports": []},
+        {"id": "a.token", "kind": "secret", "variable": "TOKEN"},
+        {"id": "clouds.aws.profile", "kind": "machine", "variable": None, "exports": ["VENDOR", "EXPORTED"]},
     ]
 }
 
@@ -43,6 +44,11 @@ def _contract() -> dict[str, Any]:
         "vendor_inputs": {},
         "pending": {"PENDING": "rec-1"},
         "computed": {},
+        "one_run_override": {},
+        "workflow_trees": [".github/"],
+        "setter_trees": [".github/", "terraform/"],
+        "github_gating": {},
+        "workflow_pending": {},
     }
 
 
@@ -57,6 +63,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
         base: dict[str, Any] | None = None,
         text: str = "",
         reachable: bool = True,
+        workflow: str = "",
     ) -> str:
         raw = _contract()
         if edit:
@@ -64,6 +71,8 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
         files = {
             "src/a.py": READS + source,
             "ci.yml": "env:\n  HANDED: 1\n",
+            "record.yaml": "FLAG, GATE and KEY are set by hand\n",
+            ".github/w.yml": "env:\n  T: ${{ secrets.TOKEN }}\n" + workflow,
             module.CONTRACT_REL: yaml.safe_dump(raw) + text,
             module._SETTINGS_REL: yaml.safe_dump(SETTINGS),
         }
@@ -88,7 +97,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
 
 
 def test_accepts_a_tree_whose_every_read_has_one_home(run: Callable[..., str]) -> None:
-    assert "PASS: all 4 environment names have one home" in run()
+    assert "PASS: all 5 environment names have one home" in run()
 
 
 def test_rejects_undeclared_environment_read(run: Callable[..., str]) -> None:
@@ -211,6 +220,64 @@ def test_a_malformed_contract_fails_closed(run: Callable[..., str], change: dict
 def test_a_missing_key_or_bad_yaml_fails_closed(run: Callable[..., str]) -> None:
     assert "is not readable" in run(edit=lambda c: c.pop("pending"))
     assert "cannot parse" in run(text="pending: [\n")
+
+
+@pytest.mark.parametrize("read", ["secrets.NEW", "vars.NEW", "secrets['NEW']"])
+def test_rejects_undeclared_workflow_secret_or_variable(run: Callable[..., str], read: str) -> None:
+    out = run(workflow=f"  N: ${{{{ {read} }}}}\n")
+    assert f".github/w.yml:3 reads {'vars' if 'vars' in read else 'secrets'}.NEW, which has no home" in out
+    assert out.count("FAIL") == 1
+
+
+@pytest.mark.parametrize("read", ["secrets.OTL_ROW", "secrets.GITHUB_NEW", "secrets.HANDED", "secrets.SUPPLIED", "vars.TOKEN"])
+def test_a_home_of_another_kind_covers_no_workflow_name(run: Callable[..., str], read: str) -> None:
+    assert f"reads {read}, which has no home" in run(workflow=f"  N: ${{{{ {read} }}}}\n")
+
+
+def test_a_workflow_class_names_who_sets_it_outside_github(run: Callable[..., str]) -> None:
+    read = "  F: ${{ vars.FLAG }}\n  G: ${{ vars.GATE }}\n  K: ${{ secrets.KEY }}\n"
+
+    def edit(by: str) -> Callable[[dict[str, Any]], None]:
+        return lambda c: c.update(
+            deploy_output={"FLAG": by, "KEY": {"file": "ci.yml", "written_as": "HANDED"}}, github_gating={"GATE": by}
+        )
+
+    assert "PASS" in run(edit=edit("record.yaml"), workflow=read)
+    out = run(edit=edit(".github/w.yml"), workflow=read)
+    assert "FLAG: .github/w.yml reads it, so it cannot be what sets it" in out and "GATE: .github/w.yml reads it" in out
+    assert "KEY: ci.yml is absent or never names HANDE" in run(
+        edit=lambda c: c.update(deploy_output={"KEY": {"file": "ci.yml", "written_as": "HANDE"}}),
+        workflow="  K: ${{ secrets.KEY }}\n",
+    )
+    assert "GATE: src/a.py is absent or never names it" in run(edit=edit("src/a.py"), workflow=read)
+
+
+def test_a_workflow_row_is_read_and_has_one_home(run: Callable[..., str]) -> None:
+    out = run(edit=lambda c: c.update(github_gating={"GATE": "record.yaml"}, workflow_pending={"TOKEN": "rec-1"}))
+    assert "GATE is listed and no workflow reads it" in out and "TOKEN has more than one home" in out
+    assert "tree none/ holds no workflow file" in run(edit=lambda c: c["workflow_trees"].append("none/"))
+
+
+def test_workflow_pending_only_shrinks_and_names_an_owner(run: Callable[..., str]) -> None:
+    read, pending = "  L: ${{ vars.LATER }}\n", {"PENDING": "rec-1"}
+
+    def edit(owner: str) -> Callable[[dict[str, Any]], None]:
+        return lambda c: c.update(workflow_pending={"LATER": owner})
+
+    assert "PASS" in run(edit=edit("rec-1"), workflow=read, base={"pending": pending})
+    base = {"pending": pending, "workflow_pending": {}}
+    assert "workflow_pending LATER is new" in run(edit=edit("rec-1"), workflow=read, base=base)
+    assert "owner T9.9 is no rec" in run(edit=edit("T9.9"), workflow=read)
+
+
+def test_a_one_run_override_only_shrinks_and_is_set_nowhere(run: Callable[..., str]) -> None:
+    def edit(raw: dict[str, Any]) -> None:
+        raw["one_run_override"] = {"PENDING": raw["pending"].pop("PENDING") and "the default"}
+
+    assert "PASS" in run(edit=edit, base={"pending": {"PENDING": "rec-1"}})
+    assert "PASS" in run(edit=edit, base={"one_run_override": {"PENDING": "the default"}})
+    assert "one_run_override PENDING is new" in run(edit=edit, base={"pending": {}})
+    assert "one_run_override PENDING: .github/w.yml names it" in run(edit=edit, workflow="  PENDING: 1\n")
 
 
 @pytest.mark.parametrize("rel", [module.CONTRACT_REL, *(f"scripts/checks/contracts/{n}.py" for n in MODULES)])
