@@ -61,8 +61,12 @@ class _Con:
         self.closed = True
 
 
-def _run(con, tables=(("main", "a"),)):
-    with patch.object(fc.rt, "open_connection", return_value=con) as opener:
+def _run(con, tables=(("main", "a"),), engine="1.5.4"):
+    # the copy asks for the live engine, which the fast tier (no duckdb installed) cannot answer
+    with (
+        patch.object(fc.rt, "open_connection", return_value=con) as opener,
+        patch.object(fc.rt, "assert_duckdb_version", return_value=engine),
+    ):
         out = fc.run_duckdb_copy(DSN, meta_schema="ducklake_ops", data_path=DATA, tables=list(tables), snapshot_id=9)
     return out, opener
 
@@ -130,9 +134,8 @@ def test_open_failure_is_also_all_false():
 
 
 @pytest.mark.parametrize(("engine", "held"), [("1.5.4", False), ("2.0.1", True)])
-def test_init_attach_holds_the_declared_format_on_a_2x_engine(monkeypatch, engine, held):
-    monkeypatch.setattr(fc.rt, "assert_duckdb_version", lambda: engine)
+def test_init_attach_holds_the_declared_format_on_a_2x_engine(engine, held):
     con = _Con({})
-    _run(con)
+    _run(con, engine=engine)
     init = next(s for s in con.sql if " AS init " in s)
     assert init.endswith(", DUCKLAKE_VERSION '1.0')") is held
