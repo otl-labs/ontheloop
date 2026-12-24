@@ -528,6 +528,12 @@ class TestMemberKeysResolve:
 
         assert any("source_registry.yaml could not be read or parsed" in f for f in self._run(contracts))
 
+    def test_undecodable_registry_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._registry_path(contracts).write_bytes(b"\xff\xfe")
+
+        assert any("source_registry.yaml could not be read or parsed" in f for f in self._run(contracts))
+
     def test_registry_without_an_entries_list_fails(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
         self._registry_path(contracts).write_text("entries: nope\n", encoding="utf-8")

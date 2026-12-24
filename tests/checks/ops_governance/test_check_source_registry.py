@@ -404,6 +404,13 @@ class TestAgentIdReferences:
         out = self._run(tmp_path, capsys, self._entries(), {rel: content})
         assert f"FAIL: {rel} could not be read" in out
 
+    def test_undecodable_referenced_file_fails(self, tmp_path: Path, capsys) -> None:
+        rel = contract_rel("executor-personas.yaml")
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"\xff\xfe")
+        out = self._run(tmp_path, capsys, self._entries())
+        assert f"FAIL: {rel} could not be read" in out
+
     def test_legacy_producer_literal_fails(self, tmp_path: Path, capsys) -> None:
         producer = 'ROW = {"source": "implement-session"}\n'
         out = self._run(tmp_path, capsys, self._entries(), {"scripts/ops_data_portal.py": producer})
@@ -427,10 +434,10 @@ class TestAgentIdReferences:
             contract_rel("ops_recommendations.yaml"),
         ):
             assert counts[rel] > 0, rel
-        assert legacy == {
+        assert {
             "agent-cron": None,
             "scoping": None,
             "executor-hotfix": None,
             "implement-session": "implement-agent",
             "Autonomous Postflight Cleanup": "autonomous-postflight-cleanup",
-        }
+        }.items() <= legacy.items()

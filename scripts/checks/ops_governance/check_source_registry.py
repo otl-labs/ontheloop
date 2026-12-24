@@ -136,7 +136,7 @@ def _reference_findings(root: Path, live: set[str], legacy: dict[str, str | None
             names = list(read(yaml.safe_load(path.read_text(encoding="utf-8"))))
             if not all(isinstance(name, str) for name in names):
                 raise TypeError(f"a {what} is not a string")
-        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
             findings.append(f"{rel} could not be read for its {what} references: {type(exc).__name__}: {exc}")
             continue
         counts[rel] = len(names)

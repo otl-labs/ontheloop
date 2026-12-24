@@ -159,7 +159,7 @@ def _check_member_keys(failed: list[str], target_dir: Path, project_configuratio
     path = target_dir.parent.parent / role_rel("source_registry")
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         failed.append(f"{prefix} {path} could not be read or parsed: {exc}")
         return
     entries = data.get("entries") if isinstance(data, dict) else None
