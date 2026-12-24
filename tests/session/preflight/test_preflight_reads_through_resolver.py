@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 from scripts import paths
@@ -94,3 +96,11 @@ def test_awaiting_proof_reads_fixture_project(tmp_path: Path, monkeypatch) -> No
     bucket = awaiting_proof.preflight_bucket()
     assert [p["slug"] for p in bucket["plans"]] == ["fixture-only"]
     assert bucket["plans"][0]["error"].startswith("plan unreadable")
+
+
+def test_report_path_outside_any_project_fails_loudly(tmp_path: Path) -> None:
+    env = {k: v for k, v in os.environ.items() if k != "OTL_PROJECT_ROOT"} | {"PYTHONPATH": str(_CHECKOUT)}
+    code = "from scripts.session.preflight import report_path; report_path()"
+    run = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert run.returncode != 0
+    assert "ProjectRootNotFound" in run.stderr
