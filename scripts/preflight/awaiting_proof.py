@@ -10,9 +10,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from scripts import paths
 from scripts.checks.verification import proof_file
 from scripts.contract_rules import parse_yaml
-from scripts.preflight import _common
 
 _DECLARED = "implementation_declared: true"
 _NEEDLES = ("after_merge_due_days", _DECLARED)
@@ -97,10 +97,10 @@ def _entry(root: Path, slug: str, plan: dict[str, Any], today: date) -> dict[str
 
 def preflight_bucket(root: Path | None = None, today: date | None = None) -> dict[str, Any]:
     try:
-        root = root or _common.ROOT
+        root = root or paths.current().project_root
         today = today or datetime.now(timezone.utc).date()
         plans: list[dict[str, Any]] = []
-        for path in sorted((root / "docs" / "plans").glob("PLAN-*.yaml")):
+        for path in sorted((root / paths.role_rel("plans")).glob("PLAN-*.yaml")):
             try:
                 text = path.read_text(encoding="utf-8")
             except OSError:

@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import yaml
 
-from scripts.preflight import _common, ci_rca_signals
+from scripts import paths
+from scripts.preflight import ci_rca_signals
 
 try:
     import boto3  # noqa: F401
@@ -21,6 +23,9 @@ try:
     _HAS_BOTO3 = True
 except ImportError:
     _HAS_BOTO3 = False
+
+
+_CHECKOUT = Path(__file__).resolve().parents[3]
 
 
 def _write_plan(tmp_path, slug: str, context_entries: list[str]) -> None:
@@ -165,25 +170,16 @@ class TestAnnotatePriorDeferrals:
         assert "prior_deferrals" not in resolved_rec
 
     def test_default_plans_dir_resolves_to_the_repo_corpus(self, monkeypatch, tmp_path) -> None:
-        # Chdir FIRST -- a cwd-relative default would return count 0 from here; the correct
-        # `_common.ROOT`-anchored default does not (round-3 critique finding F1).
-        monkeypatch.chdir(tmp_path)
-        known_present = {
-            "ambient-prose-contract-relocation",
-            "cfg-migration-closeout",
-            "drain-glue-orphan-mcp-transport",
-            "glue-delete-database-grant",
-            "inline-defer-boundary-contract",
-            "reader-projection-substrate",
-            "roadmap-blocking-edge-semantics",
-            "sync-deps-test-hermeticity",
-        }
-        plans = _common.ROOT / "docs" / "plans"
-        present = known_present & {p.stem[len("PLAN-") :] for p in plans.glob("PLAN-*.yaml")}
+        plans = paths.role("plans")
+        plans.mkdir(parents=True)
+        _write_plan(plans, "fixture-only-deferral", ["rec-3292 deferred by operator-directed action."])
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
 
         correlation = {"unresolved": [{"id": "rec-3292"}], "likely_resolved": []}
         result = ci_rca_signals.annotate_prior_deferrals(correlation)
-        assert result["unresolved"][0]["prior_deferrals"]["count"] >= len(present)
+        assert "fixture-only-deferral" in result["unresolved"][0]["prior_deferrals"]["plan_slugs"]
 
 
 class TestPrintPriorDeferralsRender:
@@ -229,7 +225,7 @@ class TestOrientDeferralSurfacingContract:
     it in three places."""
 
     def _read(self, relpath: str) -> str:
-        return (_common.ROOT / relpath).read_text(encoding="utf-8")
+        return (_CHECKOUT / relpath).read_text(encoding="utf-8")
 
     def test_command_carries_the_single_home_rendering(self) -> None:
         text = self._read(".claude/commands/orient.md")
@@ -283,7 +279,7 @@ class TestPytestProbeGuardClauseIsRunnable:
     def _run(self, extra_args: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-m", "pytest", self._TARGET, "-q", *extra_args],
-            cwd=_common.ROOT,
+            cwd=_CHECKOUT,
             capture_output=True,
             text=True,
             timeout=60,
@@ -314,12 +310,11 @@ class TestPreflightReportWiring:
     def test_unresolved_entries_carry_prior_deferrals(self, tmp_path) -> None:
         from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: PLC0415
 
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         rec = {"id": "rec-3292", "title": "t", "priority": "Critical", "created_timestamp": "2026-01-01T00:00:00Z"}
         canned = {"count": 4, "plan_slugs": ["a", "b"], "owner_named": "another agent"}
 
         with (
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_recs", return_value=[rec]),
             patch("scripts.preflight.ci_rca_signals._scan_prior_deferrals", return_value={"rec-3292": canned}),
             patch("scripts.preflight.env_git.check_venv", return_value=True),
@@ -340,3 +335,32 @@ class TestPreflightReportWiring:
         report = json.loads(preflight_report.read_text(encoding="utf-8"))
         assert report["ci_rca_unresolved_recs"], "expected a non-empty unresolved list"
         assert report["ci_rca_unresolved_recs"][0]["prior_deferrals"] == canned
+
+
+class TestPriorDeferralsCensusFidelity:
+    KNOWN = {
+        "ambient-prose-contract-relocation": "operator-directed",
+        "cfg-migration-closeout": "another agent",
+        "drain-glue-orphan-mcp-transport": None,
+        "glue-delete-database-grant": None,
+        "inline-defer-boundary-contract": "another agent",
+        "reader-projection-substrate": "another agent",
+        "roadmap-blocking-edge-semantics": "human deferred",
+        "sync-deps-test-hermeticity": None,
+    }
+
+    def test_live_corpus_census_fidelity(self) -> None:
+        plans = _CHECKOUT / "docs" / "plans"
+        present = set(self.KNOWN) & {p.stem[5:] for p in plans.glob("PLAN-*.yaml")}
+        found = ci_rca_signals._scan_prior_deferrals({"rec-3292", "rec-3293"}, plans)
+        for rec_id in ("rec-3292", "rec-3293"):
+            entry = found[rec_id]
+            slugs = entry["plan_slugs"]
+            assert present <= set(slugs)
+            assert entry["count"] == len(slugs)
+            lead = [s for s in slugs if self.KNOWN.get(s)]
+            if lead:
+                if [s for s in slugs if s not in self.KNOWN and s < lead[0]]:
+                    assert entry["owner_named"] is not None
+                else:
+                    assert entry["owner_named"] == self.KNOWN[lead[0]]

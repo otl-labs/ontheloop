@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scripts.preflight import _common
+from scripts import paths
 
 
 def _print_activate_hint() -> None:
@@ -31,13 +31,13 @@ def check_venv() -> bool:
     # Walk parents to find the enclosing .venv directory
     for parent in exe.parents:
         if parent.name == ".venv":
-            if parent == (_common.ROOT / ".venv").resolve():
+            if parent == (paths.current().project_root / ".venv").resolve():
                 return True
             break
     # Fallback: accept if ROOT has its own venv. This is name-independent -- the on-disk
     # directory name may stay "agent-platform" (or anything) after a GitHub rename, so a
     # match against the repo/directory name is unreliable.
-    return (_common.ROOT / ".venv" / "pyvenv.cfg").exists()
+    return (paths.current().project_root / ".venv" / "pyvenv.cfg").exists()
 
 
 def is_worktree() -> bool:
@@ -65,7 +65,7 @@ def get_git_status() -> tuple[str, bool, list[str]]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     branch = branch_result.stdout.strip() if branch_result.returncode == 0 else "unknown"
 
@@ -75,7 +75,7 @@ def get_git_status() -> tuple[str, bool, list[str]]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     uncommitted = bool(status_result.stdout.strip()) if status_result.returncode == 0 else False
 
@@ -85,7 +85,7 @@ def get_git_status() -> tuple[str, bool, list[str]]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     stash_lines = [line.strip() for line in stash_result.stdout.splitlines() if line.strip()]
 
@@ -115,7 +115,7 @@ def check_main_freshness() -> dict:
             encoding="utf-8",
             errors="replace",
             timeout=30,
-            cwd=_common.ROOT,
+            cwd=paths.current().project_root,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
         return {
@@ -143,7 +143,7 @@ def check_main_freshness() -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     if counts_result.returncode != 0:
         return {
@@ -165,7 +165,7 @@ def check_main_freshness() -> dict:
             text=True,
             encoding="utf-8",
             errors="replace",
-            cwd=_common.ROOT,
+            cwd=paths.current().project_root,
         )
         if merge_base_result.returncode == 0:
             merge_base = merge_base_result.stdout.strip()
@@ -175,7 +175,7 @@ def check_main_freshness() -> dict:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                cwd=_common.ROOT,
+                cwd=paths.current().project_root,
             )
             if diff_result.returncode == 0:
                 files_changed = [line for line in diff_result.stdout.splitlines() if line.strip()]
@@ -222,7 +222,7 @@ def _get_recent_main_commits(n: int = MAIN_COMMIT_CORRELATION_WINDOW) -> list[di
             encoding="utf-8",
             errors="replace",
             timeout=15,
-            cwd=_common.ROOT,
+            cwd=paths.current().project_root,
         )
     except (subprocess.TimeoutExpired, OSError):
         return []
@@ -267,7 +267,7 @@ def run_log_sync() -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     branch = branch_result.stdout.strip() if branch_result.returncode == 0 else ""
     if branch != "main":
@@ -279,7 +279,7 @@ def run_log_sync() -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     if status_result.returncode != 0:
         return {"status": "skipped", "files": []}
@@ -315,7 +315,7 @@ def run_log_sync() -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     if add_result.returncode != 0:
         return {"status": "conflict", "files": log_files, "error": add_result.stderr.strip()}
@@ -326,7 +326,7 @@ def run_log_sync() -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     if commit_result.returncode != 0:
         return {"status": "conflict", "files": log_files, "error": commit_result.stderr.strip()}
@@ -337,7 +337,7 @@ def run_log_sync() -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=paths.current().project_root,
     )
     if push_result.returncode != 0 or "conflict" in push_result.stderr.lower():
         return {
