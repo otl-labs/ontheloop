@@ -14,6 +14,11 @@ from tests.persona_backends import fakes
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _persona_host(monkeypatch):
+    monkeypatch.setenv(run_persona.HOST_MARKER, "1")
+
+
 def _args(tmp_path, input_data=None):
     inp = tmp_path / "in.json"
     inp.write_text(json.dumps(fakes.good_input() if input_data is None else input_data), encoding="utf-8")
@@ -34,6 +39,20 @@ def test_result_alone_on_stdout_and_events_per_turn(tmp_path, monkeypatch, capsy
     document = json.loads((tmp_path / "events.json").read_text())
     assert len(document["turns"]) == 2 and document["end"]["turns_used"] == 2
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_a_library_print_during_the_run_never_reaches_stdout(tmp_path, monkeypatch, capsys):
+    script = _patch(monkeypatch, [fakes.final()])
+
+    async def noisy(*args, **kwargs):
+        print("\nGive Feedback / Get Help")
+        return await script(*args, **kwargs)
+
+    monkeypatch.setattr("scripts.llm.litellm_transport.acomplete", noisy)
+    assert run_persona.main(_args(tmp_path)) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["outcome"] == "success" and captured.out.count("\n") == 1
+    assert "Give Feedback" in captured.err
 
 
 def test_failure_value_is_still_exit_zero(tmp_path, monkeypatch, capsys):
@@ -299,3 +318,10 @@ def test_content_log_is_closed_and_absent_when_nothing_is_sent(tmp_path, monkeyp
     _patch(monkeypatch, [])
     assert run_persona.main(_args(tmp_path, {"change_id": "c"})) == 0
     assert not (tmp_path / "content.jsonl").exists()
+
+
+def test_main_returns_2_before_it_reads_any_argument(monkeypatch, capsys):
+    monkeypatch.delenv(run_persona.HOST_MARKER)
+    assert run_persona.main(["--no-such-argument"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.startswith("refused: no persona host")

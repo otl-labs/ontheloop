@@ -10,8 +10,8 @@ Current state qualification (materialised by the reader, not the client):
 - ops_recommendations, ops_decisions: latest row per id (Decision 56)
 - ops_priority_queue: all entries from the latest curator run (Decision 70)
 
-Credential resolution: resolve_aws_profile() returns the named agent_platform
-profile when present (local / Claude-Code-on-the-web) and None when running
+Credential resolution: resolve_aws_profile() returns the configured profile
+(clouds.aws.profile; local / Claude-Code-on-the-web) and None when running
 under CI OIDC (AWS_ACCESS_KEY_ID in environment), letting boto3 fall through
 to ambient credentials.
 """
@@ -134,7 +134,7 @@ def api_route_url(route: str, profile: str | None, region: str) -> str:
     from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
     name = API_URL_PARAMETER_PREFIX + route
-    url = _resolve_function_url_via_ssm(name, profile=resolve_aws_profile(profile, default="agent_platform"), region=region)
+    url = _resolve_function_url_via_ssm(name, profile=resolve_aws_profile(profile), region=region)
     if not url:
         raise RuntimeError(f"SSM parameter {name!r} unavailable -- cannot reach the DuckLake API route {route!r}")
     return url
@@ -201,6 +201,8 @@ _STATE_FIELDS = (
     *_STAMP_FIELDS,
 )
 
+_OPEN_REC_FIELDS = ("id", "status", "source", "file", "title")
+
 VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "open_recs": ("id", "title", "context", "created_timestamp", "automatable"),
     "rec_by_id": ALL_TABLE_COLUMNS,
@@ -235,6 +237,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
         "last_updated_timestamp",
         "total",
     ),
+    "open_recs_page": (*_OPEN_REC_FIELDS, "acceptance", "dependencies", "created_timestamp", "context_v2_json", "total"),
     "open_recs_tally": ("open_count", "aging_count", "non_automatable_count"),
     "preflight_signal_rows": (
         "id",
@@ -488,7 +491,7 @@ class DuckLakeReader:
 
         url = self._reader_url()
         body = json.dumps(payload)
-        session = boto3.Session(profile_name=resolve_aws_profile(self._profile, default="agent_platform"))
+        session = boto3.Session(profile_name=resolve_aws_profile(self._profile))
         creds = session.get_credentials().get_frozen_credentials()
 
         action, verb = payload.get("action"), payload.get("verb")

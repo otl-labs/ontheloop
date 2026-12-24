@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from scripts.ops_portal._common import _AWS_REGION
+from scripts.ops_portal.closure_gate import parse_context_json
 from scripts.paths import current
 
 _CI_RCA_VALID_MODES = frozenset({"warn", "strict"})
@@ -163,6 +164,7 @@ class CiRcaContext(BaseModel):
     repair_track: Optional[str] = Field(default=None, pattern=r"^(test_defect|product_regression)$")
     repair_track_confirmed: Optional[str] = Field(default=None, pattern=r"^(test_defect|product_regression)$")
     workflow_tier: Optional[str] = None
+    class_key: Optional[str] = None
     # Written only by scripts/ci_rca/fallback.py: the agent terminal subtype when the fallback filed the rec.
     agent_failure: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_]{1,40}$")
 
@@ -209,39 +211,76 @@ def is_track_a(context: dict) -> bool:
     )
 
 
-def preventive_deficiency(context: dict) -> list[str]:
-    if context.get("preventive_action") or is_track_a(context):
-        return []
-    return ["preventive_action is required unless the red is Track A (is_track_a)"]
-
-
 def derive_ci_rca_priority(context: dict) -> str:
     return "High" if is_track_a(context) else "Critical"
 
 
-_PORTAL_OWNED_KEYS = ("workflow_tier", "repair_track_confirmed", "regression_of")
+def assert_derived_priority(updates: dict, existing: dict, merged: dict) -> None:
+    """Refuse an update that passes a ci_rca rec a priority its context does not derive (Decision 226 cl.1).
+
+    Binds on the passed key, so an update that carries a stored mismatched priority forward still writes. A merged
+    context that parses empty falls back to the stored one, so blanking the context does not avoid the rule.
+    """
+    if "priority" not in updates or merged.get("source") != "ci_rca":
+        return
+    context = parse_context_json(merged.get("context_v2_json")) or parse_context_json(existing.get("context_v2_json"))
+    if not context:
+        return
+    derived = derive_ci_rca_priority(context)
+    if updates["priority"] != derived:
+        raise ValueError(
+            f"update_rec: a ci_rca rec takes the priority its repair track derives (Decision 226): its context "
+            f"derives {derived}, not {updates['priority']}. Change the track with correct_rec_context."
+        )
+
+
+_PORTAL_OWNED_KEYS = ("workflow_tier", "repair_track_confirmed", "regression_of", "class_key")
+
+# Labels that say how a run failed, not which check did: log patterns, the mass-failure collapse and the two
+# job steps that run many checks. A new taxonomy label or step name goes here or in the test's real-check list.
+_UNSPECIFIC_CHECKS = frozenset(
+    {
+        "",
+        "unknown",
+        "pytest",
+        "pytest_collection_error",
+        "pytest_vacuous",
+        "import_error",
+        "yaml_parse_error",
+        "terraform_error",
+        "assertion_error",
+        "mass_failure",
+        "Validate fast tier (ruff lint, ruff format, mypy, prompt checks)",
+        "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)",
+    }
+)
+
+
+def class_key(bundle: dict) -> Optional[str]:
+    """The failing check that names a red's failure class (red-main-recovery.yaml preventive.class_key)."""
+    check = str(bundle.get("failed_check") or "")
+    if check in _UNSPECIFIC_CHECKS or check.startswith("evidence_insufficient"):
+        if bundle.get("workflow_to_tier_resolution") == "CI":
+            return None
+        return str(bundle.get("workflow_name") or "") or None
+    return _test_file(check) if check.startswith("tests/") else check
+
+
+def _test_file(check: str) -> str:
+    """The file of a node id. A junit report with no file attribute spells a class as a path segment
+    (tests/test_a/TestB.py::test_c), so trailing capitalised segments are class names, not files."""
+    path, sep, _ = check.partition("::")
+    if not sep or not path.endswith(".py"):
+        return path
+    parts = path[: -len(".py")].split("/")
+    while len(parts) > 1 and parts[-1][:1].isupper():
+        parts.pop()
+    return "/".join(parts) + ".py"
 
 
 def apply_track_rules(fields: dict, context_v2_json: dict, *, portal_regression: bool, mode: str) -> None:
-    """Derive priority and enforce the conditional preventive_action (Decision 226).
-
-    When the portal itself made the red Track B (it set regression_of, or no verified bundle stamped
-    workflow_tier) the missing preventive is stamped, never raised, so a red is never left unfiled.
-    """
+    """Derive priority from the repair track (Decision 226 cl.1)."""
     fields["priority"] = derive_ci_rca_priority(context_v2_json)
-    deficiency = preventive_deficiency(context_v2_json)
-    if not deficiency:
-        return
-    portal_made_b = context_v2_json.get("repair_track") == "test_defect" and (
-        portal_regression or not context_v2_json.get("workflow_tier")
-    )
-    if portal_made_b:
-        _stamp_warn_mode_reject(context_v2_json, ["preventive_required"])
-        context_v2_json["warn_mode_reject"]["mode_at_write"] = mode
-        return
-    if mode == "strict":
-        raise ValueError("[CI_RCA_SCHEMA] " + "; ".join(deficiency))
-    _stamp_warn_mode_reject(context_v2_json, ["preventive_required"])
 
 
 def _validate_ci_rca_context_v2(context_v2_json: dict) -> list[str]:

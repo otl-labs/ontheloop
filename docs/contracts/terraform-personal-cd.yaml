@@ -31,6 +31,8 @@ contract:
     check: validate_terraform_personal_cd
 
 amendment_log:
+  - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-dispatch-plan-private-handoff (rec-4230): a routed dispatch stores its plan under tfplan/dispatch/ in the private bucket."}
+  - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-artifact-job-role-switch (rec-6599): the ducklake-artifacts job runs under github_ci_pr, not the planner role."}
   - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-pr-role-artifact-grants (rec-6598): capability_split gives github_ci_pr the DuckLake artifact build's reads and its upload."}
   - {date: "2026-11-24", semantic_break: false, change_class: correction, summary: "PLAN-secrets-to-ssm-retire (Decision 237): the planner's drift-only value read is the SSM parameter statement."}
   - {date: "2026-11-19", semantic_break: false, change_class: field_add, summary: "PLAN-consolidate-decision-92-chain (rec-5373, Decision 277): convergence_write_mechanism receives the mechanism of Decisions 94, 154 and 190 that no other key held, so they compact (Decision 149); dispatch_ack_unlatch names every path that clears red; referenced_repo_paths gains the files it names."}
@@ -106,7 +108,7 @@ speculative_plan_and_apply_the_saved_plan:
       - "No re-plan: if no PR is found or no saved object exists, the step fails closed (exit 1). Recovery is the existing workflow_dispatch acknowledge-and-retry (which re-plans fresh -- the only human-reviewed re-plan path)."
       - "Runs the guard against the saved plan's plan.json at merge time (authoritative verdict; no continue-on-error -- Decision 77 no-TOCTOU preserved)."
       - "Applies plan.bin -- the exact artefact reviewed on the PR."
-      - "Convergence record plan_sha is set to sha256(plan.bin) on the push path; null on workflow_dispatch (dispatch uses a fresh plan not persisted to S3)."
+      - "Convergence record plan_sha is set to sha256(plan.bin) on the push path; null on workflow_dispatch (dispatch uses a fresh plan; a routed one is handed over under tfplan/dispatch/, never as a saved plan)."
   workflow_dispatch_path:
     name: "workflow_dispatch (unchanged except gating)"
     steps:
@@ -123,9 +125,9 @@ speculative_plan_and_apply_the_saved_plan:
     `s3://agent-platform-data-lake/tfplan/personal/<pr>/<pr-head-sha>.bin` -- written by the trusted plan job under agent-platform-github-ci-trusted-plan (Decision 238). Read is `github_ci_apply` via its existing `DataLakeObjectIO` bucket-wide grant.
   capability_split: >-
     (github_ci_pr vs the planner role's PR-sub statement) `github_ci_pr`: convergence record
-    read, provider-mirror read, DuckLake build inputs read, PutObject on that build's own object names under lambda-packages/ (rec-6598; the job moves to it with rec-6599), DuckLake invoke. No tfstate read (fork-safe;
+    read, provider-mirror read, DuckLake build inputs read, PutObject on that build's own object names under lambda-packages/ (rec-6598; the ducklake-artifacts job runs under it since rec-6599), DuckLake invoke. No tfstate read (fork-safe;
     simulate-principal-policy returns implicitDeny on s3:GetObject tfstate/...). Planner PR-sub
-    (T2.49 merged plan+drift): since the Decision 238 cutover it only builds the PR's DuckLake artifacts (the ducklake-artifacts job) until rec-4640 deletes it; it keeps tfstate READ and the refresh-read metadata surface meanwhile (accepted interim risk, Decision 238 cl.6), and no secret value read except the tfvars parameter. No convergence write (see convergence_anchor below), no tfstate
+    (T2.49 merged plan+drift): no workflow uses it since rec-6599, and rec-6600 deletes it; it keeps tfstate READ and the refresh-read metadata surface meanwhile (accepted interim risk, Decision 238 cl.6), and no secret value read except the tfvars parameter. No convergence write (see convergence_anchor below), no tfstate
     write/delete, no DeleteObject anywhere. Fork gating: enforced at the WORKFLOW JOB level (if:
     head.repo.full_name == github.repository) -- NOT the OIDC trust condition. Trust mirrors
     github_ci_pr (pull_request sub) plus a sts:RoleSessionName partition (see convergence_anchor
@@ -136,7 +138,7 @@ speculative_plan_and_apply_the_saved_plan:
     `tf-gated-apply` Environment (Decision 92; approve in GitHub Actions). Slice E's T2.48
     inversion made gated `iam:CreateRole` executable for a new boundary-carrying
     `agent-platform-*` role -- planner + deploy both declare the mandatory boundary in HCL, so
-    the gated create succeeds with no admin-apply detour. The drift workflow's and the ducklake-artifacts job's
+    the gated create succeeds with no admin-apply detour. The drift workflow's
     `continue-on-error` on the assume-role step covers any residual bootstrap window; the trusted plan job has none.
 
 alarm_only_scheduled_drift_detection:

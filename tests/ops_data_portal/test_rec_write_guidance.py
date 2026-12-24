@@ -218,7 +218,7 @@ def test_ci_rca_guidance_names_repair_track() -> None:
 
     fields = get_rec_write_guidance(source="ci_rca")["context_v2_json"]["schema_fields"]
     assert "test_defect" in fields["repair_track"] and "product_regression" in fields["repair_track"]
-    assert "omit only for a Track A red" in fields["preventive_action"]
+    assert fields["preventive_action"].startswith("optional") and "class rec" in fields["preventive_action"]
 
 
 class TestGlossaryGuidance:
@@ -252,3 +252,32 @@ class TestGlossaryGuidance:
         from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
         assert "glossary" not in get_rec_write_guidance(glossary_path=tmp_path / "absent.yaml")
+
+
+class TestLegacySources:
+    """Legacy registry ids are labelled for the agent composing a rec (rec-6111)."""
+
+    ENTRIES = [
+        {"canonical_id": "live-agent"},
+        {"canonical_id": "old-name", "status": "legacy", "joins_to": "live-agent"},
+        {"canonical_id": "Retired Source", "status": "legacy"},
+    ]
+
+    def test_registry_ids_splits_live_from_legacy(self) -> None:
+        from scripts.ops_portal.rec_write_guidance import registry_ids
+
+        live, legacy = registry_ids(self.ENTRIES)
+
+        assert live == {"live-agent"}
+        assert legacy == {"old-name": "live-agent", "Retired Source": None}
+
+    def test_guidance_labels_legacy_values_and_keeps_every_id(self, tmp_path: Path) -> None:
+        from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
+
+        path = tmp_path / "registry.yaml"
+        path.write_text(yaml.safe_dump({"entries": self.ENTRIES}), encoding="utf-8")
+
+        source = get_rec_write_guidance(registry_path=path)["source"]
+
+        assert source["legacy_values"] == {"old-name": "live-agent", "Retired Source": None}
+        assert source["registered_values"] == ["live-agent", "old-name", "Retired Source"]

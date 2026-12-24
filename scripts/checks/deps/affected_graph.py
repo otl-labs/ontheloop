@@ -176,16 +176,38 @@ def _tests_tree_import_closure_channel(
     return hits
 
 
+def _registry_dispatching(changed: Path, repo_root: Path) -> Path | None:
+    """The registry.py that runs `changed`, or None when `changed` is not a registered check.
+
+    A check is registered by the quoted dotted module name in its domain package's _manifest.py (docs/contracts/
+    check-manifest.yaml), and the registry one level up runs every manifest's entries."""
+    manifest = changed.parent / "_manifest.py"
+    registry = changed.parent.parent / "registry.py"
+    dotted = _file_to_module(changed, repo_root)
+    if dotted is None or not manifest.is_file() or not registry.is_file():
+        return None
+    try:
+        quoted = f'"{dotted}"' in manifest.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return registry if quoted else None
+
+
 def _mirror_map_channel(changed_source_files: list[str], repo_root: Path) -> set[str]:
     """Read-only use of scripts.test_coverage_checker.map_source_to_test() (channel 3).
 
     Concern-split mappings resolve to test package directories. Expand those packages to
     individual test modules here so the affected-set cap and downstream reactive pytest probes
     operate on their documented one-module-per-entry grain.
+
+    A changed registered check also selects the mirror tests of the registry that runs it. Those tests are otherwise
+    transitive residue, which a wide diff or one more nearer test elsewhere defers.
     """
+    sources = {repo_root / f for f in changed_source_files}
+    sources |= {registry for source in sources if (registry := _registry_dispatching(source, repo_root))}
     hits: set[str] = set()
-    for f in changed_source_files:
-        result = map_source_to_test(repo_root / f)
+    for source in sources:
+        result = map_source_to_test(source)
         if result is None:
             continue
         if result.suffix == ".py":

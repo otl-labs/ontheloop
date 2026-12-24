@@ -2,6 +2,243 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 316: update_rec's close gate accepts two more recomputed bases and an attested operator approval, and refuses a close with no record once every closer carries one (amends Decision 201 clauses 2 and 3 and Decision 308 clauses 1, 3 and 4) (Decided)
+
+```yaml
+number: 316
+status: Decided
+decided_date: "2026-12-24"
+kind:
+  value: direction
+  justification: >-
+    Clause 3 adds a gate: a hand close through update_rec needs a citation of the operator's approval unless a machine
+    record grounds it; undone, any caller closes a rec again with nothing to show for it.
+amends: [201, 308]
+plan: closure-record-kinds
+significance:
+  value: numbered_decision
+  justification: >-
+    It reverses Decision 201 cl.2 (an absent verdict is not refused) and widens Decision 308 cl.1 (the one basis),
+    ratified clauses that change only by an entry; git-ops.yaml trailer_acceptance_gate (considered) carries the field
+    semantics, never the rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-24
+**Warehouse ID:** dec-316 (per Decision 84 backfill)
+
+**Problem:** update_rec checks a closing record only when one is supplied, and only on a rec's first close. Of the
+fourteen closers Decision 308 cl.3 pinned as residual, only the CLI's --verdict-run route supplies one. So a rec can be
+closed with nothing on record to say why, and a later move (closed to superseded) is never checked. No record kind
+exists for the closers' real grounds: a monitor whose signal cleared, a probe closing its own test rec, or an operator
+who said yes.
+
+**Intent:** no rec is closed through update_rec without a record that says on what ground, and the record never claims
+more than the gate checked.
+
+**Decision:**
+1. **Three bases (amends Decision 308 cl.1).** Each is recomputed from the stored row and the source registry, never
+   from the write, and is refused beside a closing sha. stale_no_recurrence is unchanged. synthetic_probe: a
+   source=ci_rca row whose stored fingerprint is the dedup probe's fixed one. monitor_cleared, accepted from
+   rec-6403's build on, which also makes the monitors supply it: the stored acceptance starts with a probe registered
+   for the stored source, and a source=ci_rca row also names scripts/ci_rca/dedup.py as its file, because that monitor
+   shares its source with real CI failures. A basis shows that a closer is acting
+   on its own kind of rec. It does not show that the monitor's reading was right, and never that an acceptance holds
+   (Decision 189).
+2. **An attested approval is named for what it is.** {rec_id, attested: operator_approval, approval_ref,
+   closure_verdict} records the calling agent's claim that the operator approved. The gate checks the rec id and the
+   shape of the reference, nothing more, so this is not an approval the engine reads and Decision 310's
+   human_approval adapter is not involved. Only the CLI's --closure-approval-ref route builds one, and a test fails
+   on any other builder. Replacing the claim with an approval read through that adapter (Decision 310 cl.5) is
+   rec-6402's; recording who wrote a close is rec-6347's.
+3. **A close with no record is refused, from rec-6403's build on (amends Decision 201 cl.2 and cl.3, Decision 308
+   cl.3).** That build gives every remaining closer its record and turns the refusal on in the same change. From then,
+   update_rec refuses a write that moves a rec's status to closed, declined or superseded from any other status, one of
+   those three included, unless its acceptance_verdict argument carries a holds verdict (Decision 201), a basis (clause
+   1) or an attested approval (clause 2). A write that leaves the status as it was needs no record. A refused close
+   writes nothing and raises. Until that build, an absent record still passes and the census's residual list stands.
+4. **A supplied record is always checked (amends Decision 201 cl.2 and Decision 308 cl.1).** From this entry on, a
+   record, a basis included, is checked on every write whose resulting status is one of the three, not only on the
+   first close.
+5. **What is still open, and who owns it (amends Decision 308 cl.3 and cl.4).** The refusal, monitor_cleared and the
+   emptied census are rec-6403's. A close of a rec whose plan still awaits its post-merge proof is rec-6732's. The gate runs in the portal
+   client: moving it into the writer's own transaction (Decision 210 cl.2 and cl.5) is rec-6733's, and until then a
+   session writing around the portal stays Decision 186's declared gap.
+6. **Coverage (Decision 181 cl.2).** Clauses 1, 2 and 4: tests/ops_portal/test_closure_basis.py and
+   tests/ops_data_portal/test_closure_gate.py. Clause 3 and clause 1's monitor_cleared: not enforced until rec-6403's
+   build, whose acceptance is tests/test_machine_closer_census.py::test_every_closer_is_verdict_bound. Clause 5 names
+   its owners.
+
+**Options considered:** Re-run each monitor's probe inside the gate -- rejected: the gate runs in jobs that hold writer
+credentials (Decision 201 cl.4), and it could never move into the writer. Treat an operator approval as a basis --
+rejected: the gate cannot recompute it, so the name would claim a check that did not happen. Leave a move between two
+closed statuses unchecked, as Decision 186 does for its obligation -- rejected: relabelling a declined rec as superseded
+or closed is a new claim about why it ended. Refuse at once -- rejected: every closer that has no record yet would fail.
+
+```yaml reversal-conditions
+decision: 316
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: refusal-not-landed
+    kind: manual
+    description: "rec-6403's build has not merged by review_by: a close with no record still passes, so escalate, never re-defer (clause 3)."
+  - id: monitor-close-false-clear
+    kind: manual
+    description: "More than two recs closed on monitor_cleared in a quarter are filed again by the same monitor within 7 days: the monitor's reading needs a check of its own (clause 1)."
+  - id: refused-legitimate-close
+    kind: manual
+    description: "A close the operator wanted has no record kind that fits it: add a kind through a new entry, never widen an existing one (clause 3)."
+```
+
+**Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 308 (amended), 310; rec-6736,
+rec-6403, rec-6732, rec-6733, rec-6347, rec-6402.
+
+---
+
+
+## Decision 315: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
+
+```yaml
+number: 315
+status: Decided
+decided_date: "2026-12-23"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 224, an entry with no kind (Decision 279 cl.2), and moves where a setting lives and which source
+    wins; undone, the shared profile name goes back to each clone and AWS_PROFILE is no longer read as input.
+amends: [224]
+plan: aws-profile-project-setting
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 224 cl.1 and cl.3, ratified clauses older than Decision 276 that change only by an entry
+    (cl.7): a dated note on 224 (amendment_forms, considered) cannot change a clause, and project-configuration.yaml
+    (considered) carries the rows, never the rule (Decision 224 cl.6).
+```
+
+**Status:** Decided
+**Date:** 2026-12-23
+**Warehouse ID:** dec-315 (per Decision 84 backfill)
+
+**Problem:** Decision 224 cl.1 gives "a profile name" as a machine setting, one clone's own choice. This repository's
+AWS profile name is not one: every clone and agent session signs in through the same name, which today is a constant
+in scripts/aws_profile.py copied in about twenty places (rec-6317). Cl.3 says a vendor variable is never read as input,
+yet the protected-action gate reads the session's own profile from AWS_PROFILE.
+
+**Intent:** A name every clone of a repository uses lives once, in the tracked settings file, and a session can still
+name its profile in AWS_PROFILE, where the gate sees it.
+
+**Decision:**
+1. **A shared profile name is a project setting (amends Decision 224 cl.1).** Cl.1's machine example "a profile name"
+   means one clone's own choice. A profile name every clone of a repository uses is a project setting: on the AWS cloud,
+   clouds.aws.profile in ontheloop/project.yaml, with OTL_AWS_PROFILE as its override variable, so a clone that needs
+   another name sets the variable or its clone file (cl.3's precedence).
+2. **AWS_PROFILE stays an input (amends Decision 224 cl.3).** A set AWS_PROFILE is read as input and wins over
+   clouds.aws.profile and its override variable, because the protected-action gate reads the session's own profile
+   from it (docs/contracts/protected-actions.yaml). No other vendor variable is read as input to the setting. Turn
+   capture is the one exception: it signs under the setting and never reads AWS_PROFILE, so a session that names an
+   admin profile is still captured under the shared name; capture is no protected action and the gate does not see
+   its SDK calls.
+3. **Coverage (Decision 181 cl.2).** validate_project_configuration holds the row's kind, homes and variable;
+   tests/settings/test_aws_profile_setting.py holds clause 1's precedence (the clone file and OTL_AWS_PROFILE over the
+   project file). Clause 2's order, AWS_PROFILE over the setting, is a residual owned by rec-6327, which makes
+   scripts/aws_profile.py read the setting and tests that order, and whose tests/telemetry_capture/test_capture_profile.py
+   holds clause 2's capture exception. The other readers move under rec-6328 (Python copies)
+   and rec-6329 (shell readers); until rec-6327 lands, the same test holds the constant in scripts/aws_profile.py equal
+   to the setting (Decision 301 cl.4).
+
+**Options considered:** An OTL_AWS_PROFILE value in each environment's variable field, the name never tracked --
+rejected: one manual step per environment, capture lost without warning while it is unset, and the gate cannot see it.
+A dated note on Decision 224 -- rejected: a note cannot change a ratified clause (Decision 276 cl.7).
+
+```yaml reversal-conditions
+decision: 315
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: profile-name-diverges
+    kind: manual
+    description: "Clones of one repository need different AWS profile names for routine work: re-decide whether the name is a project or a machine setting."
+```
+
+**Related:** Decisions 181, 224 (amended), 256, 276, 279, 295, 301; rec-6317, rec-6326, rec-4707.
+
+---
+
+
+## Decision 314: A prevention is owed when a failing check comes back, not on every red (amends Decision 226 clause 5) (Decided)
+
+```yaml
+number: 314
+status: Decided
+decided_date: "2026-12-23"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 226, an entry with no kind (Decision 279 cl.2), and changes when a red owes prevention work;
+    undone, every Track B red must name a prevention again and nothing counts which checks keep failing.
+amends: [226]
+delegates:
+  - key: docs/contracts/red-main-recovery.yaml#recovery_policy.preventive
+    change_rule: contract_amendment
+    bounds: {text: "window_days 30 to 180; threshold 2 or 3 separate failures; class_key stays clause 1's rule. Anything wider is a new Decision."}
+plan: ci-rca-failure-class-tally
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 226 cl.5, a ratified clause that changes only by an entry (Decision 276 cl.7); a dated note on
+    226 (amendment_forms, considered) cannot change a clause's meaning, and red-main-recovery.yaml (considered) holds
+    the key's definition, not when a prevention is owed.
+```
+
+**Status:** Decided
+**Date:** 2026-12-23
+**Warehouse ID:** dec-314 (per Decision 84 backfill)
+
+**Problem:** Decision 226 cl.5 keyed a failure class on the failing check and its escape attribution, and kept a
+mandatory preventive_action on every Track B red until a tally landed after rec-4428. Of 106 reds from 2026-09-01 to
+2026-12-22, escape attribution read the same on nearly all, so it separates nothing. Keyed on the failing check, 12
+checks came back after a fix and held 69 of the reds, while 29 Critical reds that never came back each had to name a
+prevention.
+
+**Intent:** Prevention work goes to the failures that keep coming back, and gets built.
+
+**Decision:**
+1. The class key is the failing check alone, computed in code from the verified bundle: the test file for a pytest
+   failure, else the check. Outside the CI tier, a red whose bundle names no check is keyed on its workflow.
+   red-main-recovery.yaml holds the window (90 days) and the threshold (2).
+2. The threshold counts separate failures: a red filed when no earlier red of its key was still open. Repeat filings
+   of one failure count once.
+3. When a class comes back, code files its one class-level rec, High, and raises it to Critical if the class comes back
+   again while that rec is open. It is not a source=ci_rca rec, so it halts no work.
+4. No single red owes a preventive_action, on either track. The tally does not wait for rec-4428.
+5. Accepted loss: a red with no key (a CI-tier red whose bundle names no check, a red with no bundle, or one filed
+   before the key existed) is never counted.
+
+**Coverage (Decision 181 cl.2):** clauses 1-4 -- the tally tests red-main-recovery.yaml names under cl5_class_tally.
+Residual, unenforced: one cause that fails several checks, such as a tool update, is not joined; whoever plans the
+class recs joins them.
+
+**Options considered:** Escape attribution in the key: rejected, it splits three classes and joins none. Counting
+filings: rejected, it makes six classes out of single failures. A block on other work until the class rec is built:
+rejected, it lengthens reds. A dated note on Decision 226: rejected (Decision 276 cl.7).
+
+```yaml reversal-conditions
+decision: 314
+review_by: 2027-06-22
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: class-rec-ignored
+    kind: manual
+    description: "A class rec is open 30 days and its check fails again: re-decide clause 3's priority-only pressure."
+```
+
+**Related:** Decisions 226 (amended), 142, 186, 217, 276; rec-4441, rec-4428.
+
+---
+
 ## Decision 313: A plan_critic PROCEED carries to a later plan-PR head whose critic inputs are unchanged, with no new run; any change or doubt runs the critic (amends Decision 229) (Decided)
 
 ```yaml
@@ -403,6 +640,8 @@ conditions:
 ```
 
 **Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 298; rec-3999, rec-6403, rec-3096.
+
+> **Amended by Decision 316 (2026-12-24):** Clause 1's one basis becomes three (synthetic_probe joins stale_no_recurrence, and monitor_cleared from rec-6403's build on), each checked on every write into closed, declined or superseded and not only on the first close; clause 3's residual is emptied by rec-6403's build, except the pre-proof close, now rec-6732's; clause 4's move into the writer is rec-6733's (Decision 316 cl.1 and cl.3-5).
 
 ---
 
@@ -6888,6 +7127,8 @@ conditions:
 
 > **Amended by Decision 254 (2026-11-12):** Clause 3's overlap test, fail-closed reads and Track A clear stay, and a named culprit's diff supplies the red's file; clause 3's L6 pause sentence lapses, since a red never blocks a merge. Clause 4: past the SLO an alarm to the operator replaces the block on all new plans and dispatch; a deterministic job opens, never merges, the revert PR of a Track B culprit the per-commit pair named, outside terraform/** and governed deploy paths, so "manual" and "when the fix is not obvious" no longer bind it (Decision 254 cl.3, cl.6).
 
+> **Amended by Decision 314 (2026-12-23):** Clause 5's class key is the failing check alone and its threshold counts separate failures; code files the class-level rec when a class comes back, no single red owes a preventive_action, a red with no key is never counted, and the tally does not wait for rec-4428 (Decision 314 cl.1-5).
+
 ---
 
 ## Decision 225: CI identities hold no IAM grant on PlatformDev or PlatformAdmin (elects Decision 180 reversal condition (a)'s re-narrow ahead of its trigger; amends Decision 180 clauses 1-2) (Decided)
@@ -7043,6 +7284,8 @@ conditions:
 > **Amended by Decision 300 (2026-12-06):** Clause 4 does not reach session_capture: its adapter follows each session's evidence, so `otl init` writes none for it (Decision 300 cl.4).
 
 > **Update (2026-12-17):** Clause 7's first move is made: the region is clouds.aws.region in ontheloop/project.yaml and config/aws-region is gone (rec-5587, T4.40 c30). T4.40 c22 created `ontheloop/`, so read "once T4.24 creates `ontheloop/`" as done; T4.40 c33 moves the remaining rows.
+
+> **Amended by Decision 315 (2026-12-23):** Clause 1's "a profile name" means one clone's own choice; a profile name every clone shares is a project setting, and AWS_PROFILE stays an input above it, an exception to clause 3 (Decision 315 cl.1-2).
 
 ---
 
@@ -8556,6 +8799,8 @@ rec-3867, rec-3999, rec-4000, rec-4001.
 > **Amended by Decision 254 (2026-11-12):** Clause 4's per-push census and closure become range-aware: the covering main-validate run censuses the still-open junit-routed recs (git-ops.yaml trailer_acceptance_gate) of the merge commits in its range; a junit verdict binds to the first completed run whose range holds the merge commit, and clause 2's closing sha is that merge commit (Decision 254 cl.4).
 
 > **Amended by Decision 308 (2026-12-20):** Clause 2's gate also accepts a closure-basis record (stale_no_recurrence), recomputed from the stored row and never an acceptance verdict; the inactivity sweep supplies it, and clause 3's remaining fail-open is pinned by tests/test_machine_closer_census.py and owned by rec-6403 (Decision 308 cl.1-3).
+
+> **Amended by Decision 316 (2026-12-24):** Clause 2's gate checks a supplied record on every write into closed, declined or superseded, and also accepts an attested operator approval; from rec-6403's build on, a move into one of those statuses with no record is refused, which ends clause 3's fail-open for non-trailer callers (Decision 316 cl.1-4).
 
 ---
 
@@ -11501,6 +11746,12 @@ after 3 rounds with all blocking items applied. Roadmap/queue refs (not DECISION
 > moves no record to red or green, because no review or apply ran. The same gate stands before the
 > acknowledge-and-retry review, so Decision 183 point 1's guard-PASS cell also holds for admitted
 > dispatchers only.
+
+> **Update (2026-12-23, PLAN-dispatch-plan-private-handoff, rec-4230):** Point 2 route (ii)'s hand-off of the
+> fresh plan.bin is one object in the private bucket that holds the saved plans, not a run-scoped artifact. It
+> is written once, and a lifecycle rule on its own prefix expires it (Decision 192's rule covers lakehouse
+> prefixes, which this is not). No Actions artifact carries a plan file. The sha256 pair, the approval and
+> every route are unchanged. Read the reversal conditions' "upload-artifact step" as `store_fresh_plan`.
 
 ## Decision 159: push-context diff-base class fix restores the post-merge diff-aware validation layer; a bounded, tamper-guarded coverage baseline unblocks the 100%-coverage gate going live (Decided)
 

@@ -1,16 +1,37 @@
 """Tests for check_source_registry() (widened scan set, PLAN-convergence-health-prod-drift-red)."""
 
+import re
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
-from scripts.checks.ops_governance.check_source_registry import SCANNED_PATHS, check_source_registry
+from scripts.checks import _common
+from scripts.checks.ops_governance.check_source_registry import SCANNED_PATHS, _reference_findings, check_source_registry
+from scripts.ops_portal.rec_write_guidance import load_source_registry, registry_ids
+from scripts.paths import contract_rel, role_rel
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 def _mk_entry(cid: str) -> dict:
     return {"canonical_id": cid, "description": "d", "signal_interpretation": "s", "added_date": "2026-01-01"}
+
+
+def _raw_probe_count(text: str) -> int:
+    """Quoted entries under every acceptance_probes key, counted from the raw text (flow or block style)."""
+    lines, total = text.split("\n"), 0
+    for n, line in enumerate(lines):
+        key = re.match(r"\s+acceptance_probes:(.*)$", line)
+        if not key:
+            continue
+        chunks = [key.group(1)]
+        for follow in lines[n + 1 :]:
+            if not re.match(r"\s+- [\"']", follow):
+                break
+            chunks.append(follow)
+        total += sum(len(re.findall(r"\"[^\"]*\"|'[^']*'", c)) for c in chunks)
+    return total
 
 
 class TestScannedPaths:
@@ -109,12 +130,15 @@ class TestCheckSourceRegistry:
         assert "brainstorm acceptance_probes[-]" in out
 
     def test_real_registry_acceptance_probes_are_well_formed(self, capsys) -> None:
-        """The repository registry passes the probe shape check and carries the twenty-four registered probes."""
+        """The repository registry passes the probe shape check and counts every registered probe."""
 
         failed: list[str] = []
         check_source_registry(failed)
         assert failed == []
-        assert "24 acceptance probe(s) checked" in capsys.readouterr().out
+        checked = int(re.search(r"(\d+) acceptance probe\(s\) checked", capsys.readouterr().out).group(1))  # type: ignore[union-attr]
+        raw = Path(__file__).resolve().parents[3] / "config" / "agent" / "data_quality" / "source_registry.yaml"
+        assert checked == _raw_probe_count(raw.read_text(encoding="utf-8"))
+        assert checked >= 28
 
     def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
         """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""
@@ -297,3 +321,122 @@ class TestCheckSourceRegistry:
         assert failed == [], f"Expected no failures but got: {failed}"
         # Only the "manual" literal counts -- the "{dynamic_source}" placeholder is skipped.
         assert mock_examined.call_args.args[0] == 1
+
+
+class TestAgentIdReferences:
+    """The registry's entries are well formed and the lists naming agents name live ids (rec-6111)."""
+
+    LIVE = "implement-agent"
+    LEGACY = (
+        {**_mk_entry("implement-session"), "status": "legacy", "joins_to": "implement-agent"},
+        {**_mk_entry("Old Cron"), "status": "legacy"},
+    )
+
+    @staticmethod
+    def _run(root: Path, capsys, entries: object, files: dict[str, object] | None = None) -> str:
+        written = {role_rel("source_registry"): {"entries": entries}, **(files or {})}
+        for rel, content in written.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content if isinstance(content, str) else yaml.safe_dump(content), encoding="utf-8")
+        failed: list[str] = []
+        check_source_registry(failed)
+        out = capsys.readouterr().out
+        assert bool(failed) == ("FAIL:" in out)
+        return out
+
+    def _entries(self, *extra: object) -> list:
+        return [_mk_entry(self.LIVE), *self.LEGACY, *extra]
+
+    @pytest.mark.parametrize(
+        ("extra", "expected"),
+        [
+            (_mk_entry("implement-agent"), "'implement-agent' is registered more than once"),
+            ({**_mk_entry("x"), "status": "retired"}, "'x' status is 'retired'"),
+            ({**_mk_entry("x"), "joins_to": "implement-agent"}, "'x' has joins_to without status legacy"),
+            ({**_mk_entry("x"), "status": "legacy", "joins_to": None}, "'x' joins_to None is not a live id"),
+            ({**_mk_entry("x"), "status": "legacy", "joins_to": "implement-session"}, "'x' joins_to 'implement-session'"),
+            (_mk_entry("Bad Id"), "live id 'Bad Id' is not lower case"),
+            ("not-a-mapping", "entries[3] is not a mapping"),
+            ({"description": "d"}, "entries[3] has no non-empty string canonical_id"),
+            ({"canonical_id": 7}, "entries[3] has no non-empty string canonical_id"),
+        ],
+    )
+    def test_malformed_entry_fails(self, fixture_project: Path, capsys, extra: object, expected: str) -> None:
+        out = self._run(fixture_project, capsys, self._entries(extra))
+        assert expected in out and "source_registry.yaml" in out
+
+    def test_entries_not_a_list_fails(self, fixture_project: Path, capsys) -> None:
+        assert "source_registry.yaml entries is not a list" in self._run(fixture_project, capsys, "nope")
+
+    @pytest.mark.parametrize(
+        ("rel", "content", "expected"),
+        [
+            (
+                contract_rel("executor-personas.yaml"),
+                {"personas": [{"registry_key": "implement-session"}]},
+                "registry_key 'implement-session' is a legacy id; use 'implement-agent'",
+            ),
+            (role_rel("agents"), {"surfaces": [{"agent": "Old Cron"}]}, "agent 'Old Cron' is a legacy id"),
+            (
+                contract_rel("ops_recommendations.yaml"),
+                {"fields": {"priority": {"derivation": {"source_priority_map": {"ghost": 1}}}}},
+                "source_priority_map key 'ghost' is not a registered id",
+            ),
+        ],
+    )
+    def test_bad_reference_fails(self, fixture_project: Path, capsys, rel: str, content: dict, expected: str) -> None:
+        out = self._run(fixture_project, capsys, self._entries(), {rel: content})
+        assert f"{rel} {expected}" in out
+
+    @pytest.mark.parametrize(
+        ("rel", "content"),
+        [
+            (contract_rel("executor-personas.yaml"), "personas: [unclosed"),
+            (contract_rel("executor-personas.yaml"), {"personas": {"a": 1}}),
+            (role_rel("agents"), {"surfaces": "none"}),
+            (role_rel("agents"), {"surfaces": [{"agent": 3}]}),
+            (contract_rel("ops_recommendations.yaml"), {"fields": {}}),
+        ],
+    )
+    def test_malformed_referenced_file_fails(self, fixture_project: Path, capsys, rel: str, content: object) -> None:
+        out = self._run(fixture_project, capsys, self._entries(), {rel: content})
+        assert f"FAIL: {rel} could not be read" in out
+
+    def test_undecodable_referenced_file_fails(self, fixture_project: Path, capsys) -> None:
+        rel = contract_rel("executor-personas.yaml")
+        (fixture_project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (fixture_project / rel).write_bytes(b"\xff\xfe")
+        out = self._run(fixture_project, capsys, self._entries())
+        assert f"FAIL: {rel} could not be read" in out
+
+    def test_legacy_producer_literal_fails(self, fixture_project: Path, capsys) -> None:
+        producer = 'ROW = {"source": "implement-session"}\n'
+        out = self._run(fixture_project, capsys, self._entries(), {"scripts/ops_data_portal.py": producer})
+        assert "ops_data_portal.py hardcoded source 'implement-session' is a legacy id; use 'implement-agent'" in out
+
+    def test_well_formed_tree_passes_and_absent_files_add_nothing(self, fixture_project: Path, capsys) -> None:
+        stored = {"fields": {"priority": {"derivation": {"source_priority_map": {"Old Cron": 3}}}}}
+        out = self._run(fixture_project, capsys, self._entries(), {contract_rel("ops_recommendations.yaml"): stored})
+        assert "PASS:" in out and "1 agent reference(s) read" in out
+
+    def test_this_repository_passes_and_marks_its_legacy_rows(self, capsys) -> None:
+        failed: list[str] = []
+        check_source_registry(failed)
+        assert failed == [], capsys.readouterr().out
+
+        live, legacy = registry_ids(load_source_registry())
+        _, counts = _reference_findings(_common.ROOT, live, legacy)
+        for rel in (
+            contract_rel("executor-personas.yaml"),
+            role_rel("agents"),
+            contract_rel("ops_recommendations.yaml"),
+        ):
+            assert counts[rel] > 0, rel
+        assert {
+            "agent-cron": None,
+            "scoping": None,
+            "executor-hotfix": None,
+            "implement-session": "implement-agent",
+            "Autonomous Postflight Cleanup": "autonomous-postflight-cleanup",
+        }.items() <= legacy.items()

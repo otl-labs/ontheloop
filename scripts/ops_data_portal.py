@@ -27,7 +27,7 @@ get_ci_rca_strict_mode) so the majority of existing test patch sites need zero
 change; it imports every test-patched private dependency into this namespace so
 patch("scripts.ops_data_portal.<sym>") keeps intercepting for facade-resident
 callers; and it re-exports every public symbol plus the imported-name traps
-(subprocess, ET, DECISIONS_JSONL, RECS_JSONL, Recommendation, validate_source)
+(subprocess, ET, decisions_jsonl, RECS_JSONL, Recommendation, validate_source)
 a functions-only facade would otherwise miss.
 """
 
@@ -50,8 +50,8 @@ from scripts.ops_portal import decisions as _decisions
 from scripts.ops_portal._common import (  # noqa: F401
     _AWS_REGION,
     _SSO_PROFILE,
-    DECISIONS_JSONL,  # imported-name trap; read by decisions.py, re-exported here
     RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
+    decisions_jsonl,  # imported-name trap; read by decisions.py, re-exported here
 )
 from scripts.ops_portal.cache import (  # noqa: F401
     _append_to_local_jsonl,
@@ -85,6 +85,7 @@ from scripts.ops_portal.ci_rca_schema import (  # noqa: F401
     _validate_ci_rca_context_v2,
     _validate_ci_rca_dispute,
     apply_track_rules,
+    assert_derived_priority,
 )
 from scripts.ops_portal.cli import main
 from scripts.ops_portal.closure_gate import (  # noqa: F401
@@ -527,6 +528,7 @@ def update_rec(
         ctx_for_stamp.update(closure_stamps)
         merged["context_v2_json"] = json.dumps(ctx_for_stamp)
 
+    assert_derived_priority(updates, existing, merged)
     gate_write("ops_recommendations", merged, insert=False, existing=existing)
 
     Recommendation.model_validate(merged)  # raises on failure
