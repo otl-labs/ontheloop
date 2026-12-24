@@ -14,7 +14,7 @@ plan_path: docs/plans/PLAN-planner-drift-session-only.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6600,
   the third of rec-4640's four ordered children. Closes no roadmap criterion.
-cites: [dec:143, dec:223, dec:235, dec:237, dec:238, dec:244, dec:247, dec:256, dec:277, dec:283]
+cites: [dec:143, dec:223, dec:235, dec:237, dec:238, dec:244, dec:247, dec:256, dec:265, dec:277, dec:283]
 amends: []
 introduces: []
 closes_criteria: []
@@ -65,7 +65,7 @@ scope:
   - file: tests/test_terraform_github_pr_plan.py
     action: Modify
     purpose: >-
-      TestPlannerStateGrant becomes TestGithubStateGrant, from "the planner holds exactly this grant" to "only the trusted
+      TestPlannerStateGrant keeps its name and goes from "the planner holds exactly this grant" to "only the trusted
       github plan role does, and only by its exact one-object read". The planner document joins the documents that may name
       nothing there.
   - file: tests/checks/ci_guards/test_terraform_github_plan_trusted.py
@@ -92,8 +92,10 @@ infrastructure_dependencies:
   - >-
     The two trust edits are an admin split-apply (Decision 223 cl.4, Decision 283 cl.3), because the CI apply role may update trust on
     the branch and PR roles only. The operator runs step 7's block in CloudShell, on their own words naming it, before the merge.
-    It is a targeted terraform apply at the PR's head, not an aws iam call, so state and AWS change together and the
-    drift check reads the interval as pending_codification (at most bounded_age_hours, 2.0), never as drift.
+    It is a targeted terraform apply at the PR's head, not an aws iam call, so state and AWS change together. The window
+    between the block and the merge's apply holds a change main's code does not have. Until rec-4255's build is live, a drift run
+    in the window crashes before it writes the record; once live (it carries rec-4631 too), the run reads the change as pending
+    for at most bounded_age_hours (2.0). Step 8 checks which happened, so the window's target is the next drift run, not 2 hours.
   - >-
     The policy edit goes through the PR -> CI pipeline (Decision 283): one in-budget inline policy update, guard PASS, applied by the
     merge's own push run from the plan step 8 reads.
@@ -113,7 +115,7 @@ verification_plan:
       bin/venv-python -m pytest tests/checks/iam_tf/test_planner_has_no_pr_trust.py
       tests/checks/iam_tf/test_trusted_plan_identity.py::test_trusted_plan_role_trust_pins_exactly_one_workflow_ref
       tests/checks/iam_tf/test_trusted_plan_identity.py::test_red_second_workflow_ref
-      tests/test_terraform_github_pr_plan.py::TestGithubStateGrant -q
+      tests/test_terraform_github_pr_plan.py::TestPlannerStateGrant -q
     expected: All selected tests pass.
     expected_literals: [passed]
     fix_if: A failure - fix the HCL, never the assertion; a mutated copy that stays green means the predicate is too loose.
@@ -251,15 +253,22 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Re-run the trusted plan on the same head (POST repos/otl-labs/ontheloop/actions/runs/{id}/rerun on that head's
-      terraform-plan-trusted.yml run) and, when its comment arrives, check that no trust change is left. Then merge at once, before
-      the next drift run at minute 17 if possible and never later than 2 hours after APPLY_DONE.
+      terraform-plan-trusted.yml run) and, when its comment arrives, check that no trust change is left, and that no
+      drift run since the block turned the record red. Then merge at once, before the next drift run at minute 17 if possible
+      and never later than 2 hours after APPLY_DONE.
     command: |-
       N=<build PR number>; T1=<APPLY_DONE as YYYY-MM-DDTHH:MM:00Z>; A=repos/otl-labs/ontheloop; H=$(gh api "$A/pulls/$N" --jq .head.sha); F=$(mktemp)
       gh api "$A/issues/$N/comments?per_page=100" --jq ".[] | select(.created_at > \"$T1\") | select(.body | startswith(\"### terraform/personal speculative plan (trusted, Decision 238)\")) | .body | @json" | grep -F "$H" | tail -n 1 | jq -r . > "$F"
       grep -qF "0 to import, 0 to add, 1 to change, 0 to destroy (0 replaced)." "$F" && grep -qF "Predicted guard verdict: PASS" "$F" &&
       [ "$(grep '^| aws_' "$F")" = '| aws_iam_role_policy.github_ci_planner | update | policy |' ] && echo ONLY_THE_POLICY
-    expected: ONLY_THE_POLICY.
-    fix_if: Any other row, or a guard verdict other than PASS - do not merge; the operator pastes the undo form and the plan owner is told. No comment yet - wait for the run, never merge without it.
+      for R in $(gh api "$A/actions/workflows/terraform-drift.yml/runs?per_page=10" --jq ".workflow_runs[] | select(.created_at > \"$T1\" and .conclusion != \"success\") | .id"); do
+      J=$(gh api "$A/actions/runs/$R/jobs" --jq '.jobs[0].id'); gh api "$A/actions/jobs/$J/logs" | grep -q 'Argument list too long' && echo "DRIFT_RUN $R CRASHED_UNRECORDED" || echo "DRIFT_RUN $R CHECK_IT"; done; echo DRIFT_READ
+    expected: ONLY_THE_POLICY, then DRIFT_READ with no CHECK_IT line before it.
+    fix_if: >-
+      Any other row, or a guard verdict other than PASS - do not merge; the operator pastes the undo form and the
+      plan owner is told. No comment yet - wait for the run, never merge without it. CHECK_IT - wait for the run to end and read it;
+      if it turned the record red the merge's apply would refuse, so do not merge: the operator pastes the undo form, and the record heals by review of
+      the drift rec and deploy-paths.yaml's acknowledge-and-retry dispatch.
     hermetic: false
     graduation: not-applicable
   - step: 9
@@ -273,8 +282,9 @@ verification_plan:
       "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
     expected: APPLIED with the run id.
     fix_if: >-
-      The run failed or waits - read its job and report it to the plan owner. Never apply by hand; a red record heals by
-      deploy-paths.yaml's reconcile row.
+      The run waits - the plan reviewer returned REVISE and Decision 265 sends it to the operator's tf-gated-apply approval; put the
+      review and the run link in front of them within the 2 hours. The run failed - read its job and
+      report it to the plan owner. Never apply by hand; a red record heals by deploy-paths.yaml's reconcile row.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -359,25 +369,31 @@ constraints:
   - >-
     Three things need Benjamin on the build PR, on one card once checks and code review are green: their words naming step 7's block (the plan's
     approval does not cover it), their words naming the two retired graduated records (Decision 235 cl.1, Decision 244 cl.5), and the
-    GitHub code-owner approval terraform-github-plan.yml needs. The card says in one line that every restated check is stricter and
-    still an exact match, that the block also corrects the planner role's description, and that IAM-change alarm emails are expected.
+    GitHub code-owner approval terraform-github-plan.yml needs. The card also shows step 5's
+    planned rows as the plan the block applies (deploy-paths.yaml SPLIT-APPLY), and says in one line each: every restated check is
+    stricter and still an exact match; the block also corrects the planner role's description; IAM-change alarm emails are expected; and
+    the merge's apply waits for their approval if the plan reviewer returns REVISE (Decision 265).
   - Between APPLY_DONE and the merge no other terraform/personal pull request merges; the build tells the coordinator when the window opens and closes.
   - Agents never run terraform apply (Decision 283 cl.3). The block is the operator's; the merge's own push run does the rest.
-  - The session conditions on ConvergenceRecordWrite and DriftSessionSecretParameterRead stay (Decision 237 cl.2), and so do validate_planner_secret_value_reads and validate_convergence_writer_isolation. No check is loosened (Decision 235).
+  - The session conditions on ConvergenceRecordWrite and DriftSessionSecretParameterRead stay (Decision 237 cl.2), and so do validate_planner_secret_value_reads and validate_convergence_writer_isolation. No check is loosened (Decision 235). The build records each line validate_weakening_candidates prints in weakening_dispositions as planned-change, citing the matching test_obligations row; a line that fits none is a plan defect.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Operator approval: Benjamin, 2026-12-22 23:40Z, \"Write all four plans\" (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyG5UuhfEH8Adfmg1yUu4Bey): this plan, its merge on green after the first critique PROCEED, and closing rec-4619, rec-4627 and rec-4629 once step 11 passes."
-  - "Decision-scout verdict: pending."
+  - "Decision-scout r1: FLAGS_FOUND. Decisions triaged: 265 of 265. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5. CITE: 143, 223, 235, 237, 238, 244, 247, 256, 265, 277, 283. Flag 277 WARN (the window's drift reading was overstated) -> infrastructure_dependencies and step 8 corrected; 265 -> step 9 and the card; 283 -> the card shows the planned rows."
   - "Dependencies met: rec-6598 live, rec-6599 merged 7c736225 and proven, rec-4230 live 454a045b."
   - "Decided with notice: the role description is corrected in the same two-role apply (it names a job the role lost)."
   - "Decided with notice: terraform-drift.yml keeps its \"site 4/5\" comment, so the coupled-site numbers stay and only the count changes; PR 3352 (rec-4255) edits that workflow."
-  - "Where the retired claims are held: planner-role-dual-sub-session-partition's planner, main-subject and session-name legs by step 1's exact trust comparison; its pull request leg is re-decided by Decision 238 cl.6. terraform-github-plan-planner-state-grant's exact grant now sits on the trusted github plan role, held by TestGithubStateGrant and test_trusted_github_plan_identity.py."
+  - "Step 1's record pins the five statements as an exact set on purpose (Decision 244 cl.4): the set is the role's intended limit, and a sixth statement is a decision, not growth."
+  - "Where the retired claims are held: planner-role-dual-sub-session-partition's planner, main-subject and session-name legs by step 1's exact trust comparison; its pull request leg is re-decided by Decision 238 cl.6. terraform-github-plan-planner-state-grant's exact grant now sits on the trusted github plan role, held by TestPlannerStateGrant and test_trusted_github_plan_identity.py."
   - "Graduated records whose test files are edited, kept unchanged and still passing: github-org-transfer-evaluator-tests, github-org-transfer-terraform-github-root-row, secret-parameters-expand, terraform-github-plan-report-classifier, terraform-github-plan-trusted, trusted-plan-identity, trusted-plan-sids-no-github-state."
   - "Overlaps: rec-6662 (being planned) may remove DucklakeLambdaPackagesWrite first, and either order works. PLAN-ci-branch-role-main-only (rec-4480, unbuilt) edits other hunks of oidc.tf, oidc_ci_roles.tf and terraform-personal-cd.yaml, and its gated apply must not be waiting when step 7 runs. The second to land takes main in by update-branch."
-  - "Until rec-4255's build lands, a drift run at minute 17 between the block and the merge fails without writing the record; harmless, and the reason to merge before it."
   - "Measured breadth, declared: selection_budget predicts breadth_waived (253 test files, test half 214-813 s of an 813 s allowance), because validate_github_org_transfer.py is imported by the check registry; the other files alone are within budget."
   - "Prototype: 6186 tests of the touched suites pass on main 4d057fda; on 376201d2 it applies, its own six test files pass and the screen prints PASS, and step 7's block passed 13 stand-in runs (apply, undo and each refusal)."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:59dadabbdbde05a3a534bb0f176805e4f4df8929311d7f31733e6c0ae3f7acb9
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
