@@ -68,20 +68,24 @@ scope:
       the trusted plan refuses every pull request that changes that file, the switch (rec-4810) included.
   - file: scripts/checks/iam_tf/validate_ducklake_layer_rows.py
     action: Create
+    new_imports: [scripts.build_lambda_config, scripts.paths]
     purpose: >-
-      Fails when a layer row lacks prevent_destroy or the source_code_hash marker, takes its description or key from elsewhere
-      or shares a key; when the current pins have no row; when the engine is not in verified_engine_versions or a chosen layer
+      Fails when a layer row lacks prevent_destroy or the source_code_hash marker, takes its description or key from elsewhere,
+      describes another engine than its key or shares a key; when a row that is protected at the merge base was edited (added and
+      removed rows pass), since s3_key is ignored on the first rows and the trusted plan is no required check; when the current pins have no row; when the engine is not in verified_engine_versions or a chosen layer
       is another engine's, or an old row of the pinned engine; when a function carries an engine layer without the locals or
       without stating the engine.
   - file: scripts/checks/iam_tf/_manifest.py
     action: Modify
-    purpose: The new check's Entry, in the fast and full tiers, with globs for the HCL, version.yaml, build_lambda_config.py and build-lambda.yaml.
+    purpose: The new check's Entry, in the fast and full tiers, with globs for the HCL, version.yaml, build-lambda.yaml and the three modules its key derives from (build_lambda_config, lambda_manifest, ducklake_version).
   - file: ontheloop/ci_rca/taxonomy.yaml
     action: Modify
     purpose: The new check's function_to_category row (schema_drift, as validate_ducklake_version_lockstep).
-  - file: docs/contracts/release-classification.yaml
+  - file: src/lambdas/ducklake_telemetry_content_reader/deploy_config.json
     action: Modify
-    purpose: The new check's repository_only row (operator_deployment), beside validate_ducklake_version_lockstep's; one new amendment_log entry if the file keeps one.
+    purpose: >-
+      environment gains DUCKLAKE_ENGINE_VERSION "1.5.4", the engine its two pinned layers carry, so the ninth function states its
+      engine too; its suite requires every setting the telemetry reader has. Its layer pins stay (Decision 272 cl.2).
   - file: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py
     action: Create
     purpose: The rules on synthetic HCL, the switch and its rollback, the eight functions of the real tree, and an unreadable tree.
@@ -126,39 +130,306 @@ infrastructure_dependencies:
     (one environment value on each function), 0 to destroy; guard PASS. The merge then applies it by itself on a reviewer PROCEED; a REVISE waits for tf-gated-apply (Decision 277 cl.1).
   - rec-6670's build must be on main first. It adds verified_engine_versions to version.yaml and the code that reads DUCKLAKE_ENGINE_VERSION.
 acceptance_criteria:
-  - No edit to an existing layer row can replace it; the plan refuses instead.
+  - An edit to a published layer row fails the fast tier, and Terraform refuses to replace the row.
   - A changed dependency or engine pin fails the fast tier until a new layer row exists for it.
   - All eight DuckLake functions in terraform/personal state the engine their layers carry, and it is a rehearsed one.
   - The build PR's trusted plan adds and destroys nothing and changes eight functions in place.
+  - The telemetry content reader states the engine its own pinned layers carry.
   - After the merge the functions answer as before.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: draft
-    command: bin/venv-python -m pytest "tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_layer_republish_never_destroys_a_live_version" -q
-    expected: exit 0
-    fix_if: red
+    action: The new check's rules on planted trees (an edited, unprotected or missing row, an engine nobody rehearsed, a function that states none), the switch and its rollback, and the real tree's eight functions.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_layer_republish_never_destroys_a_live_version
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_a_published_row_is_never_edited_only_added_or_removed
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_check_compares_the_tree_with_its_merge_base
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_an_engine_switch_and_its_rollback_change_only_the_selection
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_a_function_with_an_engine_layer_states_its_engine
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+      tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_an_unreadable_tree_fails && echo LAYER-ROWS-OK
+    expected: The seven nodes pass and the marker prints last.
+    expected_literals: [LAYER-ROWS-OK]
+    fix_if: A rule node fails - fix the check. The real-tree node fails - fix the Terraform, never the rule.
     hermetic: true
     graduation: graduate
     graduation_check_id: ducklake-layer-rows
+  - step: 2
+    phase: pre-deploy
+    action: A layer's key moves with its engine and pins only, and the reviewed zip goes to the key its own build recorded (used, absent, unreadable).
+    command: >-
+      bin/venv-python -m pytest -q tests/test_build_lambda_config.py::test_a_layer_key_names_its_engine_and_pins
+      tests/test_ducklake_artifacts.py::test_fetch_reviewed_copies_a_layer_onto_the_key_its_own_build_recorded && echo LAYER-KEYS-OK
+    expected: Both nodes pass and the marker prints last.
+    expected_literals: [LAYER-KEYS-OK]
+    fix_if: The key node fails - something other than engine or pins reached the digest. The fetch node fails - an unreadable record must stop the copy, never fall back to the plain key.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The standing record ducklake-artifacts-suite runs the fetch node's whole file, and the fast tier runs both files whenever these modules change.
+  - step: 3
+    phase: pre-deploy
+    action: Retirement sweep. Terraform reads no version file, the old interpolation and its comments are gone, and the count-of-three record is only in entries/deprecated/.
+    command: >-
+      ! grep -nE 'ducklake/version\.yaml|local\.ducklake_version\b|SILENT-FREEZE' terraform/personal/*.tf
+      scripts/ci/terraform_hcl_screen_policy.py && test ! -e ontheloop/verification_registry/entries/ducklake-layers-ignore-source-code-hash-eq-3.yaml &&
+      test -f ontheloop/verification_registry/entries/deprecated/ducklake-layers-ignore-source-code-hash-eq-3.yaml && echo SWEEP-OK
+    expected: No hit, and the marker prints.
+    expected_literals: [SWEEP-OK]
+    fix_if: A hit - remove that reader or comment. A record in both places or neither - redo the git mv.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: A one-time removal; the trusted-plan screen refuses any file() read outside its list, and step 1's check holds what the retired record held.
+  - step: 4
+    phase: pre-deploy
+    action: The suites of every file touched, the Terraform format and the trusted plan's own screen.
+    command: >-
+      bin/venv-python -m pytest -q -n auto tests/checks/iam_tf tests/test_build_lambda_config.py tests/test_build_lambda_packaging.py
+      tests/test_ducklake_artifacts.py tests/test_terraform_hcl_screen.py tests/test_trusted_plan_overlay.py
+      tests/build_lambda_deploy tests/lambdas/ducklake_telemetry_content_reader &&
+      terraform fmt -check terraform/personal && bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
+    expected: All pass, the format check exits 0 and the screen prints PASS.
+    fix_if: A failure in a neighbouring test - fix inside scope; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-suite run of the touched area; the fast tier and terraform-validate run these on every PR touching these files.
+  - step: 5
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: Read the build PR's trusted plan comment for its final head, before the merge.
+    command: >-
+      N=<build PR number>; H=$(gh api "repos/otl-labs/ontheloop/pulls/$N" --jq .head.sha); gh api
+      "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal
+      speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/dlsbs-plan.txt &&
+      grep -qF "0 to import, 0 to add, 8 to change, 0 to destroy (0 replaced)." /tmp/dlsbs-plan.txt &&
+      grep -qF "Predicted guard verdict: PASS" /tmp/dlsbs-plan.txt &&
+      test "$(grep -oE 'aws_lambda_function\.ducklake_[a-z_]+' /tmp/dlsbs-plan.txt | sort -u | grep -c .)" = 8 &&
+      test "$(grep -cE 'aws_lambda_layer_version\.' /tmp/dlsbs-plan.txt)" = 0 && echo EIGHT-SETTINGS-ONLY
+    expected: EIGHT-SETTINGS-ONLY. No layer appears and each changed address is a DuckLake function.
+    fix_if: >-
+      A layer in the plan - its literal differs from the live text; correct the literal, never the live row. Any other change is
+      not this PR's; stop and report it to the plan owner before merging. An empty file means no comment for this head yet.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: Confirm the merge's own push run applied the saved plan.
+    command: >-
+      M=<merge sha>; A=repos/otl-labs/ontheloop/actions;
+      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq '.workflow_runs[0] |
+      select(.conclusion == "success") | .id') && test -n "$R" && gh api "$A/runs/$R/jobs" --jq '.jobs[] | select(.name ==
+      "apply-sandbox") | [.steps[] | select((.name | startswith("Terraform apply (same plan file")) and .conclusion ==
+      "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
+    expected: APPLIED with the run id. A reviewer REVISE leaves the apply waiting on tf-gated-apply, which is a wait for the operator, not a failure.
+    fix_if: No successful run and nothing waiting - read the run's failing job and use the recovery deploy-paths.yaml names. Never apply by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs only on the push to main that the merge makes.
+    after_merge_due_days: 3
+  - step: 8
+    phase: post-deploy
+    action: >-
+      At least an hour after step 7's apply, the functions still work with the setting: a rec written and read back, a telemetry
+      read, and no Lambda error in the last hour on the five functions that run all day.
+    command: |
+      export AWS_PROFILE=agent_platform; bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip || exit 1
+      bin/venv-python -c 'import datetime as d; from scripts.telemetry_capture.read_route import make_routed_reader as r; n = d.datetime.now(d.timezone.utc); rows = r().named("sessions_window", day_from=n.date().isoformat(), day_to=n.date().isoformat(), as_of=n.isoformat()); print("TELEMETRY-READ", len(rows))' || exit 1
+      sum() { aws cloudwatch get-metric-statistics --region eu-west-2 --namespace AWS/Lambda --metric-name "$2" --dimensions "Name=FunctionName,Value=agent-platform-ducklake-$1" --start-time "$(date -u -d '-1 hour' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 3600 --statistics Sum --query 'sum(Datapoints[].Sum)' --output text; }
+      for f in writer reader maintenance telemetry-writer telemetry-reader; do echo "$f calls=$(sum $f Invocations) errors=$(sum $f Errors)"; done | tee /tmp/dlsbs-live.txt
+      test "$(grep -cE 'calls=[1-9][0-9.]* errors=0(\.0)?$' /tmp/dlsbs-live.txt)" = 5 && echo FUNCTIONS-ANSWER
+    expected: The round trip's success line, TELEMETRY-READ with a count, five lines with calls above 0 and errors 0, then FUNCTIONS-ANSWER.
+    fix_if: A version error - revert the merge, which only removes the setting; never edit a function by hand. A function with no calls in the hour - read again later.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The setting reaches the live functions only through the merge's apply.
+    after_merge_due_days: 3
+  - step: 9
+    phase: post-deploy
+    action: >-
+      The content reader's own approved deploy carries its setting. Merging changes its deploy_config.json, so its workflow asks the
+      operator for one approval by itself (Decision 272 cl.1); no one dispatches it. The deploy reads the live settings back.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -S'DUCKLAKE_ENGINE_VERSION' origin/main -- src/lambdas/ducklake_telemetry_content_reader/deploy_config.json) && test -n "$build" || { echo "WAIT: no build on main"; exit 1; }
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        git merge-base --is-ancestor "$build" "$deployed" && ok=contains
+        echo "run $id deployed $deployed ${ok:-lacks the build}"
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha> contains", exit 0. "lacks the build" means the operator has not approved it yet: a wait, not a failure.'
+    fix_if: The deploy failed - use the content channel's own recovery; never dispatch one from here.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the merge and the operator's approval of the deploy it triggers (Decision 272).
+    after_merge_due_days: 14
+test_obligations:
+  - source: terraform/personal/ducklake_lambdas.tf
+    behavior: no edit replaces a live layer version, and one place selects the engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_layer_republish_never_destroys_a_live_version
+    red_green_expectation: red before (node absent), green after
+  - source: terraform/personal/ducklake_catalog_dr.tf
+    behavior: the function follows the shared selection and states its engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+    red_green_expectation: red before (node absent), green after
+  - source: terraform/personal/ducklake_maintenance.tf
+    behavior: the function follows the shared selection and states its engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+    red_green_expectation: red before (node absent), green after
+  - source: terraform/personal/ducklake_maintenance_smoke.tf
+    behavior: the function follows the shared selection and states its engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+    red_green_expectation: red before (node absent), green after
+  - source: terraform/personal/ducklake_telemetry_writer.tf
+    behavior: the function follows the shared selection and states its engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+    red_green_expectation: red before (node absent), green after
+  - source: terraform/personal/ducklake_telemetry_writer_smoke.tf
+    behavior: the function follows the shared selection and states its engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+    red_green_expectation: red before (node absent), green after
+  - source: terraform/personal/ducklake_telemetry_reader.tf
+    behavior: the function follows the shared selection and states its engine
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_the_real_tree_has_eight_functions_on_the_shared_selection
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/build_lambda_config.py
+    behavior: a layer's publish key moves with its engine and its pins and with nothing else
+    verification_step: 2
+    test_selector: tests/test_build_lambda_config.py::test_a_layer_key_names_its_engine_and_pins
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/build_lambda_deploy.py
+    behavior: an upload writes the layer to its publish key and to its per-commit key
+    verification_step: 4
+    test_selector: tests/test_build_lambda_packaging.py::TestContentAddressedKey::test_upload_to_s3_dual_writes_fixed_and_per_sha_key
+    red_green_expectation: red before (the changed assertion expects the engine key), green after
+  - source: scripts/ci/ducklake_inputs.py
+    behavior: a layer's record names the key it publishes from
+    verification_step: 2
+    test_selector: tests/test_ducklake_artifacts.py::test_fetch_reviewed_copies_a_layer_onto_the_key_its_own_build_recorded
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/ci/ducklake_artifacts.py
+    behavior: the uploads write each layer to its publish key; a reviewed layer is copied to the key its own build recorded, and an unreadable record stops the copy
+    verification_step: 2
+    test_selector: tests/test_ducklake_artifacts.py::test_fetch_reviewed_copies_a_layer_onto_the_key_its_own_build_recorded
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/ci/terraform_hcl_screen_policy.py
+    behavior: the trusted plan accepts a pull request that changes version.yaml, and refuses a file() read of it
+    verification_step: 4
+    test_selector: tests/test_terraform_hcl_screen.py
+    red_green_expectation: red before (a file() of version.yaml is allowed), green after
+  - source: scripts/checks/iam_tf/validate_ducklake_layer_rows.py
+    behavior: a published row that was edited is refused, against the merge base
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_a_published_row_is_never_edited_only_added_or_removed
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/checks/iam_tf/_manifest.py
+    behavior: the check runs in both tiers and on a change to any file it reads
+    verification_step: 4
+    test_selector: tests/checks/iam_tf
+    waiver_reason: Registration only; the manifest closure checks fail in the fast tier when an Entry or a glob is missing.
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: the new check has a failure category
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: One data row; validate_ci_rca_taxonomy fails in the fast tier while it is missing.
+  - source: src/lambdas/ducklake_telemetry_content_reader/deploy_config.json
+    behavior: the content reader's settings hold every setting the telemetry reader has, the engine included
+    verification_step: 4
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_deploy_config.py::test_environment_matches_the_telemetry_reader_plus_the_blob_root
+    red_green_expectation: green on main; red once the Terraform function states the engine and this file does not (seen on the prototype), green after
+  - source: docs/contracts/environment-taxonomy.yaml
+    behavior: conformance text and one amendment_log row
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Prose with no reader; the fast tier's contract checks hold the file's shape and the amendment row.
+  - source: docs/DECISIONS.md
+    behavior: the note equals the approved wording
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Approved wording; the merge-step check compares the file with the approved sidecar.
+  - source: ontheloop/verification_registry/entries/ducklake-layers-ignore-source-code-hash-eq-3.yaml
+    behavior: the retired record is out of the live registry
+    verification_step: 3
+    command: test ! -e ontheloop/verification_registry/entries/ducklake-layers-ignore-source-code-hash-eq-3.yaml
+    red_green_expectation: red before (the record is live), green after
+  - source: ontheloop/verification_registry/entries/deprecated/ducklake-layers-ignore-source-code-hash-eq-3.yaml
+    behavior: the retired record is kept in the folder the loader skips
+    verification_step: 3
+    command: test -f ontheloop/verification_registry/entries/deprecated/ducklake-layers-ignore-source-code-hash-eq-3.yaml
+    red_green_expectation: red before (absent), green after
 constraints:
   - No engine, layer version, zip name, requirements or catalog format change, and no edit to config/lambda/ducklake/version.yaml.
+  - The build PR needs the operator's code-owner approval (the screen policy and the content reader's package; Decision 246 cl.4). Ask once, on the final head.
   - No IAM change. The new keys match the pull request role's existing lambda-packages/ducklake-*.zip grant.
-  - The telemetry content reader's own layer pins stay (Decision 272 cl.2); rec-4810 moves them.
+  - The telemetry content reader's own layer pins stay (Decision 272 cl.2); rec-4810 moves them and its engine together. Never dispatch its deploy.
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/test_build_lambda_packaging.py::TestContentAddressedKey::test_upload_to_s3_dual_writes_fixed_and_per_sha_key", disposition: planned-change, cite: "test_obligations[8]"}
+  - {candidate: "[assertion-changed] tests/test_ducklake_artifacts.py::test_dual_write_targets_both_fixed_and_per_sha_keys_for_all_artifacts", disposition: planned-change, cite: "test_obligations[10]"}
 context:
   - >-
-    Decision-scout round 1 FLAGS_FOUND. CITE: 99, 235, 238, 244, 246, 272, 277, 283, 301. Decisions triaged: 265 of 265.
+    Decision-scout round 1 FLAGS_FOUND, round 2 NO_FLAGS, same CITE set. CITE: 99, 235, 238, 244, 246, 272, 277, 283, 301. Decisions triaged: 265 of 265.
     Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.1 2/5 -- moving or rolling back the engine becomes a
     configuration repoint with no table data copied, but the change is internal to one adapter and swaps no port.
     CONTRADICT 99 (WARN), fixed: the note says every function in terraform/personal and that a bump no longer touches one file.
     CONTRADICT 244 (WARN), fixed: the record is retired by git mv into entries/deprecated/.
   - version.yaml's header ("edit ONLY duckdb_version here") is not edited here, because the trusted plan on main refuses a pull request that touches the file until this build lands; the runbook carries the layer-row step and rec-6892 corrects the header.
+  - >-
+    Graduated records kept: build-lambda-content-addressed-key-test, build-lambda-deploy-function-subset, ducklake-artifacts-suite, ducklake-deps-all-exact-pinned, ducklake-deps-layer-reproducible, ducklake-fetch-fails-closed-missing, ducklake-fetch-set-equals-assert-set, ducklake-zip-inputs-moved, syspath-injection-test-under-polluted-path, telemetry-writer-smoke-gate, trusted-plan-overlay, trusted-plan-screen-closed-grammar, trusted-plan-screen. tests/build_lambda_deploy kept unchanged; the upload's changed node is in tests/test_build_lambda_packaging.py.
+  - >-
+    Human-gated removals (Decision 235 cl.1): the count-of-three record above, replaced by ducklake-layer-rows, and version.yaml
+    leaving the files tests/test_trusted_plan_overlay.py and tests/test_terraform_hcl_screen.py hold, since Terraform stops reading it.
+  - >-
+    Selection breadth, declared on measurement: selection_budget predicts a breach at its high end (test half 372 to 1,421 s against
+    1,110 s; the check manifest and docs/DECISIONS.md each add about 100 test files). The prototype's own fast tier ran 496 files in
+    397 s (non-test half 231 s of 270 s) and reported the budget waived, so one PR stays.
+  - >-
+    Unbuilt plans on the same files: ducklake-dual-engine (rec-6670, first), aws-profile-literals-use-resolver, build-contract-fails-closed
+    (rec-6163), config-role-reads-remaining, lambda-runtime-prod-names-one-home, telemetry-failure-alarms (rec-6630), and rec-6662's
+    (its keys stay literals directly under lambda-packages/, as here). Whoever lands second brings main in and re-runs both test files.
+  - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
+  - "red_overlap 2026-12-24: verdict clear, reds []. Step 9's deploy also carries rec-6670's code, so it can prove that plan's step 7 too."
+  - "Read from the workflows and main, not run: Reconcile runs ducklake_artifacts.py from main's tree, hence the recorded key. First exercised by later recs: publishing a new layer row (rec-6892 rehearses it, rec-4810 switches)."
+  - "Accepted: a build-script change that alters a layer's bytes with no pin change still publishes nothing, as today; the pgclient layer's key has no digest."
+  - "Prototype and tests: /mnt/project-files/ducklake-layers-side-by-side-rec-4253/prototype.patch. Plan owner: this planning thread."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b4fef43b9105c4e557d07282109c82d499e15046e32f1bd80e525fc5a55b9fba"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:5d953d89c33335cefa7116689c04b41afa21fe92e24541a66b6ebf88827b44ff"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
+  - rec-6670's build is on main (verified_engine_versions is in version.yaml and expected_engine_version in src/common/ducklake_version.py); otherwise stop
   - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
 execution_steps:
-  - Draft; completed after the approach is approved.
+  - Confirm rec-6670's build is on main and its deploy ran (that plan's step 6). Stop if not.
+  - Try `git apply --check` on the prototype; where it fails, make the same edits by hand. Recompute the two layer keys with ducklake_layer_key and compare them with the Terraform literals.
+  - Terraform rows, locals and the eight functions; then the key, the uploads, the record and the fetch; then the screen policy.
+  - The content reader's setting. The check with its manifest Entry and taxonomy row; the tests; the record's git mv (100% rename).
+  - Decision 99's note exactly as approved in the sidecar; the environment-taxonomy sentence and row; the runbook's section 2.
+  - Execute the Verification Plan step by step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55).
+  - 'Merge with the trailer "Resolves: rec-4253" once CI is green and step 6 passes on the final head; then steps 7 to 9.'
+  - 'Report: what was implemented, verification results.'
+rollback: >-
+  Revert the build PR. Its plan removes one environment value from eight functions and touches no layer, because the layer rows'
+  literals equal the live text and prevent_destroy stores nothing in AWS.
