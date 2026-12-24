@@ -30,6 +30,7 @@ from scripts.decisions_index import (
     serialize_index,
 )
 from scripts.decisions_md import decision_header_numbers, extract_entry_envelope, parse_decisions_md, status_is_superseded
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
 def _live_rows(idx: dict) -> list[dict]:
@@ -233,6 +234,12 @@ class TestLiveField:
         indexed_archive = {x["number"] for x in idx["decisions"] if not x["live"]}
         assert indexed_live == live_numbers
         assert indexed_archive == {x["number"] for x in idx["decisions"]} - live_numbers
+
+    def test_index_reads_its_own_checkout_whatever_the_active_project(self, fixture_project) -> None:  # noqa: F811
+        """The index is generated beside its generator (rec-6816): the reader's project-following default never reaches it."""
+        idx = build_index()
+        assert {x["number"] for x in idx["decisions"] if x["live"]} == decision_header_numbers(paths=[_LIVE_PATH])
+        assert len(build_excerpts(None)) == sum(x["live"] for x in idx["decisions"]) > 0
 
     def test_live_is_bool_not_truthy_value(self) -> None:
         idx = build_index()

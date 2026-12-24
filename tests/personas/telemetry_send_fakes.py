@@ -106,7 +106,7 @@ class FakeGitHub:
         }
         self.runs.append(run | record)
 
-    def add_artifact(self, rid: int, data: bytes, name: str = "persona-verdict-results", **fields: Any) -> int:
+    def add_artifact(self, rid: int, data: bytes, name: str = "persona-verdict-results-1", **fields: Any) -> int:
         aid = rid * 10 + len(self.artifacts.get(rid, []))
         row = {"id": aid, "name": name, "size_in_bytes": len(data), "expired": False} | fields
         self.artifacts.setdefault(rid, []).append(row)

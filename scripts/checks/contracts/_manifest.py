@@ -17,6 +17,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_release_import_boundary",
+        module="scripts.checks.contracts.release_import_boundary",
+        attr="validate_release_import_boundary",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_prompt_compliance",
         module="scripts.checks.contracts.validate_prompt_compliance",
         attr="validate_prompt_compliance",
@@ -368,6 +375,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/DECISIONS_ARCHIVE.md",
             "scripts/platform_roadmap*.py",
             "scripts/roadmap/roadmap_archive.py",
+            "scripts/decisions/*.py",
             "scripts/decisions_md.py",
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
