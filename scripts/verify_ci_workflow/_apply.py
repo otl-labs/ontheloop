@@ -87,14 +87,14 @@ def _check_terraform_apply_concurrency() -> None:
 
 
 # rec-2847 part (c), narrowed to reconcile.yml's red-recovery topology. The six DEP-10
-# fresh-replan fallthrough steps; the seventh (the upload-artifact step) carries no `id` and is
-# located by its `uses:` below.
+# fresh-replan fallthrough steps.
 _RECOVERY_FALLTHROUGH_STEP_IDS = (
     "replan",
     "guard_fresh",
     "review_fresh",
     "apply_fresh",
     "upload_fresh_plan_sha256",
+    "store_fresh_plan",
 )
 _RECOVERY_FRESH_PLAN_SIGNAL = "steps.route.outputs.needs_fresh_plan == 'true'"
 # The pre-fix, single-cause signal. A saved-plan guard-BLOCK SKIPS the `apply` step, so this
@@ -126,8 +126,8 @@ def _check_recovery_workflow_topology() -> None:
             one of them is gated on the aggregate `needs_fresh_plan` signal;
       (iii) the saved-plan apply step still carries its stale-signature detection -- the union
             ADDS to the DEP-10 stale route, it must never replace it;
-      (iv)  the cross-job hand-off is intact: the `fresh_plan_pending` / `fresh_plan_sha256` job
-            outputs are declared, gated-apply-reconcile's download + sha256 VERIFY steps are gated
+      (iv)  the cross-job hand-off is intact: the `fresh_plan_pending` / `fresh_plan_sha256` /
+            `fresh_plan_key` job outputs are declared, gated-apply-reconcile's fetch + sha256 VERIFY steps are gated
             on pending, and fetch-saved-plan is gated on its negation (mutually exclusive sources).
     """
     data = _load(".github/workflows/reconcile.yml")
@@ -158,18 +158,11 @@ def _check_recovery_workflow_topology() -> None:
     assert "needs_fresh_plan" in route_body, "`route` step does not emit a needs_fresh_plan output"
 
     # (ii) every fallthrough step rides the aggregate signal, none the pre-fix stale-only one.
-    upload_artifact = next(
-        (step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact")),
-        None,
-    )
-    assert upload_artifact is not None, "reconcile.yml apply-reconcile has no upload-artifact fallthrough step"
-
     gated_steps: list[tuple[str, dict[str, Any]]] = [
         (step_id, by_id[step_id]) for step_id in _RECOVERY_FALLTHROUGH_STEP_IDS if step_id in by_id
     ]
     missing = [step_id for step_id in _RECOVERY_FALLTHROUGH_STEP_IDS if step_id not in by_id]
     assert not missing, f"reconcile.yml apply-reconcile is missing fresh-replan fallthrough step(s): {missing}"
-    gated_steps.append(("upload-artifact", upload_artifact))
 
     for label, step in gated_steps:
         condition = str(step.get("if", ""))
@@ -200,15 +193,18 @@ def _check_recovery_workflow_topology() -> None:
     assert "steps.upload_fresh_plan_sha256.outputs.sha256" in str(outputs.get("fresh_plan_sha256", "")), (
         "apply-reconcile does not declare a fresh_plan_sha256 job output"
     )
+    assert "steps.store_fresh_plan.outputs.key" in str(outputs.get("fresh_plan_key", "")), (
+        "apply-reconcile does not declare a fresh_plan_key job output"
+    )
 
     gated_job_steps = gated_job.get("steps", []) or []
-    download = next(
-        (step for step in gated_job_steps if str(step.get("uses", "")).startswith("actions/download-artifact")),
-        None,
+    fetch_fresh = next((step for step in gated_job_steps if step.get("id") == "fetch_fresh_plan"), None)
+    assert fetch_fresh is not None, "gated-apply-reconcile has no fetch_fresh_plan step"
+    assert _RECOVERY_FRESH_PLAN_PENDING in str(fetch_fresh.get("if", "")), (
+        f"gated-apply-reconcile's fetch step is not gated on {_RECOVERY_FRESH_PLAN_PENDING!r}: {fetch_fresh.get('if')!r}"
     )
-    assert download is not None, "gated-apply-reconcile has no download-artifact step"
-    assert _RECOVERY_FRESH_PLAN_PENDING in str(download.get("if", "")), (
-        f"gated-apply-reconcile's download step is not gated on {_RECOVERY_FRESH_PLAN_PENDING!r}: {download.get('if')!r}"
+    assert "needs.apply-reconcile.outputs.fresh_plan_key" in _recovery_step_body(fetch_fresh), (
+        "gated-apply-reconcile's fetch step does not read the key apply-reconcile emitted"
     )
 
     verify = next((step for step in gated_job_steps if "FRESH_PLAN_SHA256" in _recovery_step_body(step)), None)

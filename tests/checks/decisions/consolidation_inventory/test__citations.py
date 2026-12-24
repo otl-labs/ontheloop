@@ -52,6 +52,24 @@ def test_each_searched_file_kind_is_read(tmp_path: Path) -> None:
     }  # fmt: skip
 
 
+def test_citations_in_the_instance_folder_are_found(tmp_path: Path) -> None:
+    text = "note: Decision 9001 cl.2 and Decision 9001\n"
+    for rel in (
+        "project.yaml",
+        "ci_rca/taxonomy.yaml",
+        "verification_registry/entries/e.yaml",
+        ".local/config.yaml",
+        "ci_rca/notes.md",
+    ):
+        _write(tmp_path, f"ontheloop/{rel}", text)
+    hits = _hits(tmp_path, include=True)
+    assert {(h.kind, h.locator) for h in hits} == {
+        (kind, f"ontheloop/{rel}:1")
+        for kind in ("anchored_citation", "citation")
+        for rel in ("project.yaml", "ci_rca/taxonomy.yaml")
+    }
+
+
 def test_comments_are_ignored_and_string_constants_scanned(tmp_path: Path) -> None:
     _write(tmp_path, "scripts/m.py", '# Decision 9001 pt 2 in a comment\nNAME = "Decision 9001 cl.3"\n')
     anchored = [h for h in _hits(tmp_path) if h.kind == "anchored_citation"]

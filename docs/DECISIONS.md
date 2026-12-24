@@ -11747,6 +11747,12 @@ after 3 rounds with all blocking items applied. Roadmap/queue refs (not DECISION
 > acknowledge-and-retry review, so Decision 183 point 1's guard-PASS cell also holds for admitted
 > dispatchers only.
 
+> **Update (2026-12-23, PLAN-dispatch-plan-private-handoff, rec-4230):** Point 2 route (ii)'s hand-off of the
+> fresh plan.bin is one object in the private bucket that holds the saved plans, not a run-scoped artifact. It
+> is written once, and a lifecycle rule on its own prefix expires it (Decision 192's rule covers lakehouse
+> prefixes, which this is not). No Actions artifact carries a plan file. The sha256 pair, the approval and
+> every route are unchanged. Read the reversal conditions' "upload-artifact step" as `store_fresh_plan`.
+
 ## Decision 159: push-context diff-base class fix restores the post-merge diff-aware validation layer; a bounded, tamper-guarded coverage baseline unblocks the 100%-coverage gate going live (Decided)
 
 **Status:** Decided
