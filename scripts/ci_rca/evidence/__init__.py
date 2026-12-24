@@ -404,6 +404,8 @@ def generate_bundles(
         escape_class = _escape_class_for(nodeids, check, manifest)
         if escape_class is not None:
             core["escape_class"] = escape_class
+        if check in check_details:
+            core["failed_check_detail"] = check_details[check]
         core["sha256"] = _sha256_of(core)
         bundles.append(core)
     return bundles

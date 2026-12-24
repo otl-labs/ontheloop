@@ -86,6 +86,14 @@ class TestContractPolicy:
         surface = contract["evaluator"]["agent_surface"]
         assert (ROOT / surface).is_file()
 
+    def test_update_priority_rule_is_declared(self) -> None:
+        text = (ROOT / "docs/contracts/ops_recommendations.yaml").read_text(encoding="utf-8")
+        line = next(ln for ln in text.splitlines() if ln.startswith('        ci_rca: "Decision 226'))
+        assert "update_rec" in line and "rec-6722" in line
+        coverage = _yaml("docs/contracts/red-main-recovery.yaml")["recovery_policy"]["coverage"]
+        selector = "tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule"
+        assert selector in coverage["cl1_track_and_priority"]
+
     def test_policy_values_match_the_code_constants(self) -> None:
         from scripts.ops_portal import closure_gate
 

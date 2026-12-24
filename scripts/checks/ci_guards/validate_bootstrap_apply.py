@@ -68,6 +68,7 @@ PUSH_PATHS = frozenset(
         "scripts/ci/terraform_hcl_screen.py",
         "scripts/ci/terraform_hcl_screen_policy.py",
         "scripts/ci/terraform_hcl_lexer.py",
+        "scripts/ci/terraform_hcl_expressions.py",
         "config/terraform-version",
         ".github/actions/aws-region/**",
         ".github/actions/materialise-tfvars/**",

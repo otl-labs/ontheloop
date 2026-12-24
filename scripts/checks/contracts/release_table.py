@@ -9,7 +9,7 @@ CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ import yaml
 from scripts.checks import _common
 
 CONTRACT_REL = "docs/contracts/release-classification.yaml"
+REASONED = "repository_only"
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,8 @@ class Row:
     bucket: str | None = None
     parts: tuple[str, ...] = ()
     rec: str | None = None
+    # compare=False: a reason never makes a row differ from the default it repeats
+    reason: dict[str, Any] | None = field(default=None, compare=False)
 
 
 def _loader() -> type[yaml.SafeLoader]:
@@ -51,6 +54,8 @@ _LOADER = _loader()
 def _row(key: str, value: Any) -> Row:
     if isinstance(value, str):
         return Row("bucket", bucket=value)
+    if isinstance(value, dict) and REASONED in value:
+        return Row("bucket", bucket=REASONED, reason=value)
     if isinstance(value, dict) and set(value) == {"split", "rec"}:
         parts = value["split"]
         if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts) or not isinstance(value["rec"], str):
@@ -60,7 +65,7 @@ def _row(key: str, value: Any) -> Row:
         if not isinstance(value["candidate"], str) or not isinstance(value["rec"], str):
             raise ValueError(f"row {key!r}: candidate and rec must be strings")
         return Row("candidate", bucket=value["candidate"], rec=value["rec"])
-    raise ValueError(f"row {key!r}: must be a bucket name, {{split, rec}} or {{candidate, rec}}")
+    raise ValueError(f"row {key!r}: must be a bucket name, {{split, rec}}, {{candidate, rec}} or {{repository_only, why}}")
 
 
 def _rows(name: str, section: Any) -> dict[str, Row]:

@@ -46,7 +46,7 @@ def test_cli_screen_pass_and_refusal(tmp_path: Path) -> None:
 
 STRING_LEGAL = [
     'locals {\n  a = "arn:aws:s3:::b/*"\n  b = "x << y"\n  c = "100%"\n  d = "cron(0 3 ? * SUN *)"\n  e = "a == b && !c"\n}\n',
-    'locals {\n  a = "$${escaped}"\n  b = "${var.x}-y"\n}\n',
+    'locals {\n  a = "$${escaped}"\n  b = "${var.environment}-y"\n}\n',
     "locals {\n  # comment with /* and << and %{\n  a = 1 // trailing\n}\n",
 ]
 
@@ -164,23 +164,33 @@ def test_shape_rules(rule: str, text: str) -> None:
 
 def test_shape_constructs_allowed_where_main_uses_them() -> None:
     text = (
-        'variable "v" {\n  type = string\n\n  validation {\n    condition     = can(regex("^[0-9]+$", var.v))\n'
+        'variable "v" {\n  type = string\n\n  validation {\n    condition     = can(regex("^[0-9]+$", var.environment))\n'
         '    error_message = "digits"\n  }\n}\n'
         'resource "aws_iam_role" "r" {\n  name = "r"\n  assume_role_policy = "{}"\n\n  lifecycle {\n'
         '    precondition {\n      condition     = length(jsonencode(jsondecode("{}"))) <= 10240\n'
         '      error_message = "too big"\n    }\n  }\n}\n'
         'locals {\n  a = [for r in ["x"] : upper_name(r)]\n'
         '  b = try(yamldecode(file("${path.module}/../../config/lambda/ducklake/version.yaml")).duckdb_version, "")\n'
-        '  c = ceil(2 * 3 / 1000) * 1000\n  d = format("%s-%s", "a", "b")\n}\n'
+        "  c = ceil(2 * 3 / 1000) * 1000\n}\n"
     )
     assert "function_not_allowlisted" in one(text)
     assert one(text.replace("upper_name(r)", "r")) == set()
 
 
+def test_the_closed_grammar_runs_in_the_screen(tmp_path: Path) -> None:
+    text = "locals {\n  a = var.not_listed\n}\n"
+    assert one(text) == {"value_not_listed"}
+    (tmp_path / "a.tf").write_text(text, encoding="utf-8")
+    bad = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "screen", "--root", str(tmp_path)], capture_output=True, text=True
+    )
+    assert (bad.returncode, bad.stdout.strip()) == (1, "REFUSED value_not_listed a.tf:2")
+
+
 def test_condition_operators_only_in_condition_blocks() -> None:
     text = (
         'resource "aws_sns_topic" "t" {\n  name = "x"\n\n  lifecycle {\n    postcondition {\n'
-        '      condition     = self.name == "x"\n      error_message = "m"\n    }\n  }\n}\n'
+        '      condition     = var.environment == "x"\n      error_message = "m"\n    }\n  }\n}\n'
     )
     assert one(text) == set()
     assert "comparison_or_logical_operator" in one(text.replace("lifecycle", "other").replace("postcondition", "inner"))
