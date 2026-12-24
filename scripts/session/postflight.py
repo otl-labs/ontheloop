@@ -18,14 +18,14 @@ Modes:
                           committed, rebased, clean tree, so its evidence attests HEAD)
 
 Usage:
-    python scripts/session/postflight.py --validate
-    python scripts/session/postflight.py --pre-commit-sanity
-    python scripts/session/postflight.py --commit "feat: implement something"
-    python scripts/session/postflight.py --push
-    python scripts/session/postflight.py --metrics
-    python scripts/session/postflight.py --close
-    python scripts/session/postflight.py --log-housekeeping
-    python scripts/session/postflight.py --auto "feat: implement something" --steps-total 10 --steps-friction 2
+    bin/venv-python -m scripts.session.postflight --validate
+    bin/venv-python -m scripts.session.postflight --pre-commit-sanity
+    bin/venv-python -m scripts.session.postflight --commit "feat: implement something"
+    bin/venv-python -m scripts.session.postflight --push
+    bin/venv-python -m scripts.session.postflight --metrics
+    bin/venv-python -m scripts.session.postflight --close
+    bin/venv-python -m scripts.session.postflight --log-housekeeping
+    bin/venv-python -m scripts.session.postflight --auto "feat: implement something" --steps-total 10 --steps-friction 2
 """
 
 from __future__ import annotations
@@ -38,23 +38,14 @@ import sys
 import time  # noqa: F401  (kept so session.postflight.time.{sleep,time} navigation patches still resolve)
 from pathlib import Path
 
-# Bootstrap the repo root onto sys.path BEFORE importing the scripts.postflight package: run_close
-# self-reinvokes this file by FILE PATH (`scripts/session/postflight.py --pre-commit-sanity`, not
-# `-m scripts.session.postflight`), and a direct file-path invocation puts sys.path[0] at this
-# file's own directory (scripts/), not the repo root -- without this, `from scripts.postflight
-# import ...` would fail with ModuleNotFoundError under that invocation mode.
-_ROOT = str(Path(__file__).resolve().parent.parent.parent)
-if _ROOT not in sys.path:
-    sys.path.insert(0, _ROOT)
-
-from scripts.postflight import _common, housekeeping, remote  # noqa: E402
+from scripts.postflight import _common, housekeeping, remote
 
 # Facade re-exports (Decision 80/104 pattern): every public function and every test-referenced
 # private symbol from the pre-decomposition module, so `from scripts.session.postflight import X`
 # and getattr(session_postflight, X) keep resolving. Consolidated in ONE block per source module
 # (tests/CLAUDE.md -- ruff format silently drops symbols from a second block of the same module's
 # imports).
-from scripts.postflight._common import (  # noqa: E402, F401
+from scripts.postflight._common import (  # noqa: F401
     _PRUNE_SKIP_NAMES,
     _SSO_PROFILE,
     CI_POLL_INTERVAL_SECONDS,
@@ -68,16 +59,16 @@ from scripts.postflight._common import (  # noqa: E402, F401
     find_plan_file,
     logger,
 )
-from scripts.postflight.housekeeping import (  # noqa: E402, F401
+from scripts.postflight.housekeeping import (  # noqa: F401
     _load_max_age_days,
     _stage_document_derived_tables,
     prune_telemetry_logs,
     run_log_housekeeping,
     run_metrics,
 )
-from scripts.postflight.remote import run_push  # noqa: E402, F401
-from scripts.session import postflight_evidence  # noqa: E402
-from scripts.telemetry_capture.status_line import emit_status  # noqa: E402
+from scripts.postflight.remote import run_push  # noqa: F401
+from scripts.session import postflight_evidence
+from scripts.telemetry_capture.status_line import emit_status
 
 
 def _parse_scope_table(plan_content: str) -> dict[str, str]:
@@ -226,7 +217,7 @@ def run_close() -> int:
     diff_summary = diff_stat.stdout.strip() if diff_stat.returncode == 0 else "(git diff unavailable)"
 
     # Pre-commit sanity
-    sanity_result = _common._run([_common.PYTHON, "scripts/session/postflight.py", "--pre-commit-sanity"])
+    sanity_result = _common._run([_common.PYTHON, "-m", "scripts.session.postflight", "--pre-commit-sanity"])
     sanity_status = "FAIL"
     if sanity_result.returncode == 0:
         try:

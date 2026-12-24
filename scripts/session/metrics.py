@@ -12,13 +12,19 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scripts.paths import current
 from scripts.s3_log_store import append_jsonl as s3_append_jsonl
 from scripts.s3_log_store import get_backend
 
-ROOT = Path(__file__).parent.parent.parent
 PYTHON = sys.executable
-METRICS_LOG = ROOT / "logs" / ".session-metrics-log.jsonl"
-PREFLIGHT_REPORT = ROOT / "logs" / ".preflight-report.json"
+
+
+def metrics_log_path() -> Path:
+    return current().project_root / "logs" / ".session-metrics-log.jsonl"
+
+
+def preflight_report_path() -> Path:
+    return current().project_root / "logs" / ".preflight-report.json"
 
 
 def get_git_stats() -> tuple[int, int, int]:
@@ -29,7 +35,7 @@ def get_git_stats() -> tuple[int, int, int]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     if result.returncode != 0:
         result = subprocess.run(
@@ -38,7 +44,7 @@ def get_git_stats() -> tuple[int, int, int]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            cwd=ROOT,
+            cwd=current().project_root,
         )
 
     files_changed = lines_added = lines_removed = 0
@@ -63,7 +69,7 @@ def count_test_functions_added() -> int:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     # Get test functions on main (using git show to list test files)
     main_result = subprocess.run(
@@ -72,7 +78,7 @@ def count_test_functions_added() -> int:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
 
     branch_count = 0
@@ -98,7 +104,7 @@ def count_test_functions_added() -> int:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                cwd=ROOT,
+                cwd=current().project_root,
             )
             if file_result.returncode == 0:
                 for line in file_result.stdout.splitlines():
@@ -115,7 +121,7 @@ def get_pytest_results() -> tuple[int, int]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     passed = failed = 0
     for line in result.stdout.splitlines():
@@ -129,7 +135,7 @@ def get_pytest_results() -> tuple[int, int]:
 
 def get_coverage() -> str:
     """Run coverage report and extract total percentage."""
-    coverage_file = ROOT / ".coverage"
+    coverage_file = current().project_root / ".coverage"
     if not coverage_file.exists():
         return "N/A"
     result = subprocess.run(
@@ -137,7 +143,7 @@ def get_coverage() -> str:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     for line in result.stdout.splitlines():
         if line.startswith("TOTAL"):
@@ -152,25 +158,26 @@ def get_current_branch() -> str:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
-def append_jsonl(entry: dict) -> None:
+def append_jsonl(entry: dict, path: Path) -> None:
     if get_backend() == "s3":
         s3_append_jsonl(".session-metrics-log.jsonl", entry)
     else:
-        with METRICS_LOG.open("a", encoding="utf-8") as f:
+        with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
 
 def get_session_start() -> str | None:
     """Read session_start from preflight report if available."""
-    if not PREFLIGHT_REPORT.exists():
+    report = preflight_report_path()
+    if not report.exists():
         return None
     try:
-        data = json.loads(PREFLIGHT_REPORT.read_text(encoding="utf-8"))
+        data = json.loads(report.read_text(encoding="utf-8"))
         return data.get("session_start")
     except (json.JSONDecodeError, OSError):
         return None
@@ -259,8 +266,9 @@ def main() -> None:
         "steps_friction": steps_friction,
         "friction_rate": friction_rate,
     }
-    append_jsonl(entry)
-    print(f"Metrics appended to {METRICS_LOG.name}")
+    log = metrics_log_path()
+    append_jsonl(entry, log)
+    print(f"Metrics appended to {log.name}")
 
     print()
     sys.exit(0)
