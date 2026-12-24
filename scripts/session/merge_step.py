@@ -21,7 +21,8 @@ from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from scripts import paths
+
 _FATAL_PREVIEW = frozenset({"fails", "out_of_grammar"})
 _REMEDY_AMEND_PLAN = "remove it from bundled_recommendations by a plan amendment PR"
 
@@ -31,7 +32,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _plan_rel(slug: str) -> str:
-    return f"docs/plans/PLAN-{slug}.yaml"
+    return f"{paths.role_rel('plans')}PLAN-{slug}.yaml"
 
 
 def plan_at(ref: str, slug: str, root: Path) -> dict[str, Any] | None:
@@ -384,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, handler in (("premerge", cmd_premerge), ("readback", cmd_readback), ("recover", cmd_recover)):
         p = sub.add_parser(name)
         p.add_argument("--slug", required=True)
-        p.add_argument("--root", type=Path, default=ROOT)
+        p.add_argument("--root", type=Path)
         p.set_defaults(handler=handler)
         if name == "premerge":
             p.add_argument("--message-file", required=True)
@@ -392,6 +393,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--sha", required=True)
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    try:
+        args.root = args.root or paths.current().project_root
+    except paths.ProjectRootNotFound as exc:
+        parser.error(str(exc))
     return args.handler(args)
 
 
