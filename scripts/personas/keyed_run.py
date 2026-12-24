@@ -33,7 +33,6 @@ ROOT = Path(__file__).resolve().parents[2]
 ENV_SUFFIX = ":environment:persona-verdict"
 WORKFLOW_REF = "/.github/workflows/persona-verdict.yml@refs/heads/main"
 INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
-PROJECT_CONFIGURATION = "docs/contracts/project-configuration.yaml"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 JOB_ROLES = {"run": "primary", "run-fallback": "warm_fetched_escape_hatch"}
 TREE_CHUNK = 1 << 20
@@ -82,14 +81,14 @@ def role_provider(root: Path, role: str) -> str:
 
 
 def key_parameter(root: Path, role: str) -> str:
-    doc = _load_yaml(root / PROJECT_CONFIGURATION)
-    rows = doc.get("settings") if isinstance(doc, dict) else None
-    for row in rows or []:
-        if isinstance(row, dict) and row.get("id") == KEY_ROW_PREFIX + role:
-            home = (row.get("this_repository") or {}).get("current_home")
-            if isinstance(home, str) and home:
-                return home
-    raise Refusal("key_parameter")
+    from scripts.paths import ProjectRootNotFound, resolve  # noqa: PLC0415 - loaded only here and in project_ref
+    from scripts.settings import SettingsError  # noqa: PLC0415
+    from scripts.settings.current_homes import current_home  # noqa: PLC0415
+
+    try:
+        return current_home(KEY_ROW_PREFIX + role, resolve(root))
+    except (SettingsError, ProjectRootNotFound, OSError, ValueError):
+        raise Refusal("key_parameter") from None
 
 
 def route_selector(env: Mapping[str, str], routes: list[Any]) -> str | None:
