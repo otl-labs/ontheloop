@@ -97,10 +97,9 @@ def _live_decision_ids() -> set[int]:
     The fidelity tripwire scopes to live-h2 entries -- the archive is historical-band prose
     that predates the bold-marker authoring convention and is not held to the same bar.
     """
-    from scripts.decisions_md import _DECISION_HEADING_RE, _DECISIONS_MD_PATHS  # noqa: PLC0415
+    from scripts.decisions_md import _DECISION_HEADING_RE  # noqa: PLC0415
 
-    live_path = next(p for p in _DECISIONS_MD_PATHS if p.name == "DECISIONS.md")
-    assert live_path.name == "DECISIONS.md"
+    live_path = role("decisions")
     if not live_path.exists():
         return set()
     content = live_path.read_text(encoding="utf-8", errors="replace")

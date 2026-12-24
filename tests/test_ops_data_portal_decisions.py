@@ -258,23 +258,21 @@ class TestFidelityHelpers:
 
         assert _load_fidelity_baseline() == set()
 
-    def test_live_decision_ids_returns_empty_set_when_live_file_missing(self, tmp_path: Path) -> None:
+    def test_live_decision_ids_returns_empty_set_when_live_file_missing(self, fixture_project: Path) -> None:  # noqa: F811
         from scripts.ops_portal.decisions import _live_decision_ids
 
-        missing_paths = [tmp_path / "DECISIONS.md"]
-        with patch("scripts.decisions_md._DECISIONS_MD_PATHS", missing_paths):
-            assert _live_decision_ids() == set()
+        assert _live_decision_ids() == set()
 
-    def test_live_decision_ids_resolves_live_path_by_name_not_position(self, tmp_path: Path) -> None:
-        """_live_decision_ids selects DECISIONS.md by basename, not _DECISIONS_MD_PATHS[0]."""
+    def test_live_decision_ids_resolves_live_path_by_name_not_position(self, fixture_project: Path) -> None:  # noqa: F811
+        """_live_decision_ids reads the file the decisions role names; an archived heading never counts as live."""
+        from scripts.decisions_md import decision_paths
         from scripts.ops_portal.decisions import _live_decision_ids
 
-        live = tmp_path / "DECISIONS.md"
+        live, archive = decision_paths()
+        live.parent.mkdir(parents=True)
         live.write_text("## Decision 7: Something\n\nBody.\n", encoding="utf-8")
-        # Live path is second in the list -- proves positional indexing is not being used.
-        reordered_paths = [tmp_path / "DECISIONS_ARCHIVE.md", live]
-        with patch("scripts.decisions_md._DECISIONS_MD_PATHS", reordered_paths):
-            assert _live_decision_ids() == {7}
+        archive.write_text("## Decision 8: Archived\n\nBody.\n", encoding="utf-8")
+        assert _live_decision_ids() == {7}
 
     def test_fidelity_issue_flags_non_iso_decided_date(self) -> None:
         from scripts.ops_portal.decisions import _fidelity_issue
