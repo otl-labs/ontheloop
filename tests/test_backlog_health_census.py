@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -165,12 +165,32 @@ class TestReadOpenRecs:
         rows = [{"id": "rec-1", "status": "open"}]
         assert census.read_open_recs(rows=rows) == rows
 
-    def test_uses_injected_reader_when_rows_absent(self) -> None:
+    def test_reads_through_the_projected_verb(self) -> None:
+        rows = [{"id": f"rec-{i}", "status": "open"} for i in (1, 2, 3)]
         reader = MagicMock()
-        reader.current_state.return_value = [{"id": "rec-1", "status": "open"}]
+        reader.named.side_effect = [
+            [{**rows[0], "total": 3}, {**rows[1], "total": 3}],
+            [{**rows[2], "total": 1}],
+        ]
         result = census.read_open_recs(reader=reader)
-        reader.current_state.assert_called_once_with("ops_recommendations", row_filter="status = 'open'")
-        assert result == [{"id": "rec-1", "status": "open"}]
+        assert [r["id"] for r in result] == ["rec-1", "rec-2", "rec-3"]
+        assert reader.named.call_args_list == [
+            call("open_recs_page", after_id=""),
+            call("open_recs_page", after_id="rec-2"),
+        ]
+        reader.current_state.assert_not_called()
+
+    def test_a_page_missing_rows_its_total_promised_raises(self) -> None:
+        reader = MagicMock()
+        reader.named.side_effect = [[{"id": "rec-1", "status": "open", "total": 2}], []]
+        with pytest.raises(RuntimeError, match="short of its total"):
+            census.read_open_recs(reader=reader)
+
+    def test_no_open_recs_is_one_call(self) -> None:
+        reader = MagicMock()
+        reader.named.return_value = []
+        assert census.read_open_recs(reader=reader) == []
+        reader.named.assert_called_once_with("open_recs_page", after_id="")
 
 
 class TestCollectRecentCommits:

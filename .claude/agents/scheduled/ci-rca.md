@@ -103,7 +103,7 @@ compose in the next step.
 ### Step 4: Compose a context_v2_json object
 
 Using the evidence bundle fields and the schema guidance, compose a JSON object conforming
-to CiRcaContext. All of the following fields are required, except preventive_action for a Track A red (Decision 226):
+to CiRcaContext. All of the following fields are required, except preventive_action, which is optional (Decision 226):
 
 ```json
 {
@@ -123,7 +123,7 @@ to CiRcaContext. All of the following fields are required, except preventive_act
   "recurrence_class": "<novel|instance_of_known_pattern|regression>",
   "repair_track": "<test_defect|product_regression>",
   "corrective_action": "<100-600 chars: tactical fix that restores service>",
-  "preventive_action": "<100-800 chars: systemic change that prevents recurrence; omit only for a Track A red>",
+  "preventive_action": "<100-800 chars: systemic change that prevents recurrence; optional, only when the evidence shows one>",
   "unobserved_steps": [
     {"job_id": "<int, from retrieval_evidence.scope>", "step_index": "<int, from retrieval_evidence.scope>"}
   ]
@@ -140,7 +140,7 @@ write `unobserved_steps`. The portal cross-checks your echo against its own comp
 tags a mismatch; deriving it correctly the first time avoids that tag. A listed step was NOT
 observed -- do not narrate what happened inside it as if you had read its log.
 
-`repair_track` is your diagnosis of the repair: `test_defect` only when the evidence shows the merged non-test code is right and the corrective changes nothing outside `tests/**` (a stale expected value, a missing test under a coverage floor); otherwise `product_regression`. When unsure, write `product_regression`. The portal treats the red as Track A only when `repair_track` is `test_defect`, the bundle's `workflow_to_tier_resolution` is `CI` and the red is not a regression (Decision 226). Omit `preventive_action` only when `repair_track` is `test_defect`, `workflow_to_tier_resolution` is `CI` and your `recurrence_class` is not `regression`; otherwise it stays required. If the portal then finds a regression you could not see, it files the red Critical and tags the missing preventive rather than refusing it.
+`repair_track` is your diagnosis of the repair: `test_defect` only when the evidence shows the merged non-test code is right and the corrective changes nothing outside `tests/**` (a stale expected value, a missing test under a coverage floor); otherwise `product_regression`. When unsure, write `product_regression`. The portal treats the red as Track A only when `repair_track` is `test_defect`, the bundle's `workflow_to_tier_resolution` is `CI` and the red is not a regression (Decision 226). `preventive_action` is optional on either track: write one only when the evidence shows a systemic change, and omit it otherwise. Prevention for a check that keeps failing is filed by code as one class rec, not owed by each red.
 
 Each `why_chain` entry must be **40-400 characters** (schema_version=2 ceiling). The final
 entry MUST contain, verbatim, at least one of these 11 systemic keywords: `gate`, `tier`,

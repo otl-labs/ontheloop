@@ -22,14 +22,12 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.decisions import _baseline
 from scripts.checks.decisions._baseline import BaselineBodyReaderFn
 from scripts.decisions_md import iter_decision_sections, status_is_superseded
+from scripts.paths import current
 from scripts.preflight.decision_conditions import _FENCE_CLOSE_RE, _FENCE_OPEN_RE
-
-_LIVE_REL_PATH = "docs/DECISIONS.md"
-_ARCHIVE_REL_PATH = "docs/DECISIONS_ARCHIVE.md"
 
 _STATUS_MARKER_RE = re.compile(r"^\*\*Status:\*\*")
 _HEADING_RE = re.compile(r"^#{2,3}\s+Decision\s+\d+:")
@@ -159,20 +157,21 @@ def validate_decision_append_only(
     A branch behind main can WARN on a line main changed since; a rebase clears it.
     """
     print("\n=== Decision append-only WARN (Decision 177 cl.1-4, advisory) ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     reader = baseline_body_reader or _baseline.baseline_decision_bodies
     baseline = reader(root)
     if baseline is None:
         print("  SKIP: origin/main unreachable (advisory).")
         registry.skipped("origin/main unreachable")
         return
-    baseline_live = baseline.get(_LIVE_REL_PATH, {})
-    baseline_archive = baseline.get(_ARCHIVE_REL_PATH, {})
+    live, archive = _baseline.decision_rels()
+    baseline_live = baseline.get(live, {})
+    baseline_archive = baseline.get(archive, {})
     findings = compare(
         baseline_live,
         baseline_archive,
-        _current_entries(root, _LIVE_REL_PATH),
-        _current_entries(root, _ARCHIVE_REL_PATH),
+        _current_entries(root, live),
+        _current_entries(root, archive),
     )
     for number, kind, line in findings:
         detail = f" first unmatched baseline line: {line!r}" if line is not None else ""

@@ -19,6 +19,7 @@ COPY src/turn_capture/litellm_usage.py /app/src/turn_capture/litellm_usage.py
 COPY docs/contracts/personas/ /app/docs/contracts/personas/
 COPY docs/contracts/inference-provider.yaml /app/docs/contracts/inference-provider.yaml
 COPY docs/contracts/project-configuration.yaml /app/docs/contracts/project-configuration.yaml
+ENV PERSONA_HOST=1
 USER 10001:10001
 WORKDIR /app
 ENTRYPOINT ["python", "-I", "/app/scripts/run_persona.py"]
