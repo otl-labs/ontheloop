@@ -31,6 +31,7 @@ from pathlib import Path
 
 import networkx as nx
 
+from scripts.checks._source_roots import SourceRoot, prefixes
 from scripts.dependency_graph import _file_to_module, build_graph
 from scripts.test_coverage_checker import map_source_to_test
 
@@ -56,10 +57,10 @@ def _dotted_name(path: str) -> str | None:
     return ".".join(parts)
 
 
-def _is_changed_source_py(path: str, roots: tuple[str, ...]) -> bool:
+def _is_changed_source_py(path: str, roots: tuple[str, ...], source: tuple[SourceRoot, ...]) -> bool:
     """A non-test .py file under src/ or scripts/ -- the import-closure/mirror-map channels'
     candidate set."""
-    return path.endswith(".py") and (path.startswith(("src/", "scripts/"))) and not edited_test_re(roots).match(path)
+    return path.endswith(".py") and path.startswith(prefixes(source)) and not edited_test_re(roots).match(path)
 
 
 def _is_changed_tests_helper_py(path: str, roots: tuple[str, ...]) -> bool:

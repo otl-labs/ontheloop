@@ -18,7 +18,12 @@ import pytest
 from scripts.checks._testpaths import TestRootsError
 from scripts.checks.deps import affected_tests as at
 from tests.fixtures.affected_tests_helpers import write_file as _write
-from tests.fixtures.declared_testpaths import declare_testpaths
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 @pytest.fixture(autouse=True)
@@ -552,6 +557,7 @@ def test_resolve_roots_unions_head_and_base_roots_on_a_pyproject_diff(work: Path
 
 def test_all_test_modules_lists_every_module_under_every_root(work: Path) -> None:
     declare_testpaths(work, "a", "b")
+    declare_source_roots(work)
     (work / "a" / "test_x.py").write_text("", encoding="utf-8")
     (work / "b" / "sub").mkdir()
     (work / "b" / "sub" / "test_y.py").write_text("", encoding="utf-8")
@@ -573,6 +579,7 @@ def test_undeclared_roots_take_the_loud_fallback_with_the_default_edited_set(wor
 
 def test_a_declared_root_conftest_forces_every_root(work: Path) -> None:
     declare_testpaths(work, "a", "b")
+    declare_source_roots(work)
     (work / "a" / "conftest.py").write_text("", encoding="utf-8")
     (work / "b" / "test_b.py").write_text("def test_b():\n    assert True\n", encoding="utf-8")
     result = at.derive_affected_tests([("M", "a/conftest.py")], repo_root=work)
