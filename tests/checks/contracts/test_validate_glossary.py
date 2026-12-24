@@ -390,7 +390,9 @@ def test_an_absent_or_malformed_rows_file_fails(repo: Path, capsys: pytest.Captu
     assert failed == ["Glossary"] and "read_as" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("change", [{"rows": []}, {"home": "elsewhere"}, {"rule": ""}])
+@pytest.mark.parametrize(
+    "change", [{"rows": []}, {"home": "elsewhere"}, {"home": "not the path role glossary_read_as"}, {"rule": ""}]
+)
 def test_the_contract_holds_a_pointer_and_no_rows(repo: Path, capsys, change: dict[str, Any]) -> None:
     data = _load(repo, "docs/contracts/glossary.yaml")
     data["read_as"].update(change)

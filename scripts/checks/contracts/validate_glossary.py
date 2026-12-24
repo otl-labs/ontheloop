@@ -83,7 +83,7 @@ def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
     out += _terms(data.get("terms") or {})
     out += _relative(data)
     pointed = data.get("read_as") or {}
-    if set(pointed) != _POINTER_KEYS or not _text(pointed.get("rule")) or "glossary_read_as" not in str(pointed.get("home")):
+    if set(pointed) != _POINTER_KEYS or not _text(pointed.get("rule")) or pointed.get("home") != "path role glossary_read_as":
         out.append("read_as holds only rule and home, and home names path role glossary_read_as")
     if set(rows) != _ROWS_KEYS:
         out.append(f"{role_rel('glossary_read_as')} keys {sorted(rows)} differ from {sorted(_ROWS_KEYS)}")
