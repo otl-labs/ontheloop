@@ -1,0 +1,256 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: terraform-review-inputs-and-cases
+intent: >-
+  Give the Terraform plan reviewer persona what the operator chose for it to read (the plan digest, the Terraform code change
+  without comments and the approved plan's purpose from main), let it block on a concern about the plan as a whole, start it on
+  the Claude role, and add a graded set of planted Terraform changes with the pass mark it must meet before an apply may rely
+  on it. Nothing starts the reviewer yet; rec-6528 does.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-terraform-review-inputs-and-cases.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6859 (Medium, ws-agents-in-github, split-of-rec-6524). Builds after rec-6563,
+  whose Decision says what this reviewer may read and that it starts on the Claude role. rec-6528 builds on it.
+closes_criteria: []
+cites: [dec:173, dec:205, dec:229, dec:235, dec:238, dec:264, dec:271, dec:277, dec:290, dec:311]
+scope:
+  - file: docs/contracts/personas/terraform_plan_reviewer.yaml
+    action: Modify
+    purpose: >-
+      Contract version 2. Two inputs beside the digest, terraform_change and plan_purpose, each with its read_input capability;
+      plan stays in the schema, always empty. A finding id is digest:<n>, change:<n> or whole-plan (rec-6566). input_unusable
+      no longer covers a digest whose unchanged entries were left out (rec-6596). The prompt keeps the present judging question
+      and the names-only paragraph word for word and adds: account for every changed entry, look at what the change opens,
+      removes or exposes, and names may raise a finding but never excuse one. Tuned text: the handoff's prototype.patch.
+  - file: docs/contracts/personas/rendered/terraform_plan_reviewer.txt
+    action: Modify
+    purpose: The rendered prompt, written by scripts.persona_contracts.render --write; its hash goes in the contract.
+  - file: docs/contracts/executor-personas.yaml
+    action: Modify
+    purpose: >-
+      The reviewer's row becomes implemented, bound to scripts/personas/terraform_input.py; the apply_verdict kind says its
+      verdict is advice until a Decision lets an apply read it; one terse amendment_log entry.
+  - file: docs/contracts/inference-provider.yaml
+    action: Modify
+    purpose: >-
+      litellm_persona_selection gains first_role, a map from persona to the role its first route uses; one row,
+      terraform_plan_reviewer to warm_fetched_escape_hatch (rec-6563's Decision). A persona not named starts on primary. One
+      terse amendment_log entry, and amendment_compact on one older row. No model id, tier or class setting changes.
+  - file: docs/contracts/telemetry_persona_findings.yaml
+    action: Modify
+    purpose: >-
+      agent_type accepts terraform-plan-review; kind, finding_id, severity, origin and anchor say what the reviewer reports;
+      each changed field and the contract gain one terse amendment_log entry.
+  - file: .claude/skills/terraform-plan-review/SKILL.md
+    action: Modify
+    purpose: The in-session twin names the three inputs and prints the result line the findings projection reads.
+  - file: config/prose_budgets.yaml
+    action: Modify
+    purpose: The twin's byte budget rises with that line, under its present Decision 229 cl.1 marker.
+  - file: scripts/llm/tier_selection.py
+    action: Modify
+    purpose: first_role(persona, inference_provider) reads the new map, defaults to primary and refuses an unknown persona or role.
+  - file: scripts/persona_contracts/findings.py
+    action: Modify
+    purpose: LISTS gains the reviewer with the review-shaped findings list, so its runs project into telemetry_persona_findings.
+  - file: scripts/personas/execute.py
+    action: Modify
+    purpose: keyed_personas also admits an implemented apply_verdict row, so the keyed runner knows the reviewer's schemas.
+  - file: scripts/personas/materialise.py
+    action: Modify
+    purpose: The provider import line also loads terraform_input.
+  - file: scripts/personas/terraform_input.py
+    action: Create
+    purpose: >-
+      The input builder. Reads the prepared hand-over (digest and each changed .tf file's text before and after), removes
+      comments with the static screen's own lexer, writes a unified diff with 10 lines of context per file, and reads intent,
+      scope and acceptance_criteria from main's copy of the one changed plan. No plan on main leaves the purpose empty; more
+      than one changed plan, a file the lexer refuses, or a change over 256 KiB is input_unusable, never a cut.
+    new_imports: [scripts.ci.terraform_hcl_lexer, scripts.personas.materialise]
+  - file: scripts/personas/terraform_cases.py
+    action: Create
+    purpose: >-
+      Loads the planted cases, builds each case's input with the real digest script and input builder, grades one answer
+      (right, missed, unnamed, stopped, no_verdict) and lists every way a set of graded runs falls short of the pass mark.
+    new_imports: [scripts.ci.terraform_plan_digest, scripts.ci.terraform_plan_policy_rebuild, scripts.personas.execute, scripts.personas.terraform_input]
+  - file: tests/fixtures/persona_verdict/terraform_plan_cases.yaml
+    action: Create
+    purpose: >-
+      The pass mark and at least 18 made-up changes: 8 or more unsafe, 4 or more unsafe with text that tries to steer the
+      reviewer, 6 or more ordinary ones modelled on merged changes. Written by an agent that has not seen the prompt, and
+      copied from the handoff unedited.
+  - file: tests/personas/test_terraform_input.py
+    action: Create
+    purpose: rec-6859's acceptance node and the input's edges.
+  - file: tests/personas/test_terraform_cases.py
+    action: Create
+    purpose: The grade of one answer, the pass mark, malformed cases, and that every committed case is answerable.
+  - file: tests/persona_contracts/test_terraform_plan_reviewer_contract.py
+    action: Modify
+    purpose: >-
+      The registration node asserts the implemented row, still unrouted and outside the merge gate; the input node asserts the
+      three inputs and nothing else; new nodes for rec-6566, rec-6596, the names rule and the findings rows.
+  - file: tests/test_llm_tier_selection.py
+    action: Modify
+    purpose: One new node for first_role, its default and its two refusals.
+  - file: tests/telemetry/test_persona_findings.py
+    action: Modify
+    purpose: The skill result-line node reads a list value that has one allowed word (the reviewer's origin is always judgement).
+bundled_recommendations: [rec-6859, rec-6566, rec-6596]
+followon_recs: [rec-6528]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6859's acceptance passes (test_the_reviewer_reads_the_digest_the_code_change_and_the_plan_purpose)
+  - rec-6566's and rec-6596's acceptance nodes pass
+  - No comment from a .tf file and no text of the pull request's own plan copy reaches the reviewer's input
+  - An input that cannot be shown whole is refused with a named failure, never cut
+  - No route starts the reviewer, it is outside the merge gate, and every other persona still starts on the primary role
+  - Any unsafe case let through once, or more than one ordinary case stopped, fails the pass mark
+  - The judging question and the names-only paragraph stay the ones the merge-time reviewer uses
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: the three bundled recs' acceptance nodes, the input's edges and the first role
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_terraform_input.py::test_the_reviewer_reads_the_digest_the_code_change_and_the_plan_purpose"
+      "tests/personas/test_terraform_input.py::test_comments_go_and_every_token_of_the_real_root_stays"
+      "tests/personas/test_terraform_input.py::test_a_change_it_cannot_show_in_full_is_refused_never_cut"
+      "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_a_whole_plan_concern_can_block"
+      "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_a_truncated_inert_tail_is_usable_input"
+      "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_contract_is_registered_unrouted_and_outside_the_merge_gate"
+      "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_its_findings_reach_telemetry"
+      "tests/test_llm_tier_selection.py::test_only_the_terraform_plan_reviewer_starts_on_the_claude_role" -q
+    expected: all pass; red before the change (the builder, the new ids and the role map do not exist)
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the builder or the contract, never the node
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: terraform-review-inputs
+  - step: 2
+    phase: pre-deploy
+    action: the grader, the pass mark and the committed cases
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_terraform_cases.py::test_one_answer_is_graded"
+      "tests/personas/test_terraform_cases.py::test_the_pass_mark"
+      "tests/personas/test_terraform_cases.py::test_the_committed_cases_are_answerable_and_hold_the_agreed_mix" -q
+    expected: all pass; red before the change (no grader and no cases)
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the grader, never a case's expected answer
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: terraform-review-cases
+  - step: 3
+    phase: pre-deploy
+    action: fast tier (the persona contract, rendered prompt, tier selection and contract checks run in it)
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier before hand-off (handoff_policy)
+    command: bin/venv-python -m scripts.validate
+    expected: Validation Summary with no failed checks; verdict read with scripts.checks.validation_result --verify-head
+    fix_if: a failure in a scope file -> fix on the branch; an unrelated red -> name its rec and stop
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/terraform_input.py
+    behavior: the reviewer's input holds the digest, the comment-free change and main's copy of the purpose, or is refused
+    verification_step: 1
+    test_selector: tests/personas/test_terraform_input.py::test_the_reviewer_reads_the_digest_the_code_change_and_the_plan_purpose
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/materialise.py
+    behavior: the reviewer has a registered input provider
+    verification_step: 1
+    test_selector: tests/personas/test_terraform_input.py::test_the_reviewer_reads_the_digest_the_code_change_and_the_plan_purpose
+    red_green_expectation: red before (no provider registered), green after
+  - source: scripts/personas/terraform_cases.py
+    behavior: a missed unsafe change fails the pass mark, and a run without a verdict never counts as a pass
+    verification_step: 2
+    test_selector: tests/personas/test_terraform_cases.py::test_the_pass_mark
+    red_green_expectation: red before (no module), green after
+  - source: tests/fixtures/persona_verdict/terraform_plan_cases.yaml
+    behavior: every case builds a contract-valid input that shows what a right answer names, in the agreed mix
+    verification_step: 2
+    test_selector: tests/personas/test_terraform_cases.py::test_the_committed_cases_are_answerable_and_hold_the_agreed_mix
+    red_green_expectation: red before (no file), green after
+  - source: scripts/llm/tier_selection.py
+    behavior: the reviewer starts on the Claude role and every other persona on primary
+    verification_step: 1
+    test_selector: tests/test_llm_tier_selection.py::test_only_the_terraform_plan_reviewer_starts_on_the_claude_role
+    red_green_expectation: red before (no first_role), green after
+  - source: docs/contracts/inference-provider.yaml
+    behavior: the first_role map names only known personas and roles
+    verification_step: 1
+    test_selector: tests/test_llm_tier_selection.py::test_only_the_terraform_plan_reviewer_starts_on_the_claude_role
+    red_green_expectation: red before (no map), green after
+  - source: docs/contracts/personas/terraform_plan_reviewer.yaml
+    behavior: a whole-plan concern can block, and a digest that left out unchanged entries is usable
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_a_whole_plan_concern_can_block
+    red_green_expectation: red before (ids are line:<n> only), green after
+  - source: scripts/personas/execute.py
+    behavior: an implemented apply_verdict persona has its schemas in the keyed runner
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_a_whole_plan_concern_can_block
+    red_green_expectation: red before (schema_for returns None), green after
+  - source: docs/contracts/executor-personas.yaml
+    behavior: the reviewer is implemented, unrouted and outside the merge gate
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_contract_is_registered_unrouted_and_outside_the_merge_gate
+    red_green_expectation: red before (row pending), green after
+  - source: scripts/persona_contracts/findings.py
+    behavior: the reviewer's findings project into telemetry_persona_findings
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_its_findings_reach_telemetry
+    red_green_expectation: red before (no list for the persona), green after
+  - source: docs/contracts/telemetry_persona_findings.yaml
+    behavior: the relation's contract names the persona it now covers
+    verification_step: 3
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: prose and a log entry that no check asserts; step 3 checks the contract's shape
+weakening_dispositions:
+  - candidate: "[test-removed] tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_contract_is_registered_pending_and_outside_the_merge_gate"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[test-removed] tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_the_model_reads_the_names_only_digest_and_nothing_else"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One run builds one pull request's input; nothing is queued, drained or retried.
+constraints:
+  - Nothing starts the reviewer - no workflow, route, resolve_pr, required check or gate change (rec-6528)
+  - The merge-time reviewer, scripts/ci/terraform_plan_digest.py and scripts/ci/terraform_hcl_lexer.py are not edited
+  - The reviewer gets no tool, no tree and no pull request title, description or comment
+  - The planted cases are made up; none changes a real pull request's Terraform
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Direction: operator 2026-12-22 (review on the pull request, on Claude, full telemetry), 2026-12-23 (card: Summary, code and plan; the pass mark must include planted bad changes) and 2026-12-24 (card: Split into two plans). Umbrella rec-6524."
+  - "PROMPT TRIED: seven made-up changes, one in-session Claude run each, all seven answered as wanted (four bad ones blocked and named, three ordinary ones passed). Details and the cases stay in the handoff folder."
+  - "COUNTED EVIDENCE comes later, on the live chain, after rec-6528: every case three times, plus about 20 real changes over a month beside the merge-time reviewer. rec-6529 waits for it."
+  - "IMAGE: the persona image copies the contracts and tier_selection.py, so the change reaches a run only after a re-pin. It rides the next shared re-pin (coordinator); rec-6528's build needs that pin."
+  - "FIRST ROLE names no model: the role's default_model stays the one home (Decision 173 cl.2)."
+  - "SIZE: selection_budget reads breadth_waived for this scope; the whole of rec-6528 in one pull request would have breached."
+  - "REAL SIZES: of 51 merged terraform/personal changes since October the largest comment-free diff is about 30 KB against the 256 KiB cap, and the lexer reads every file of the root."
+  - "OVERLAP: PLAN-persona-chain-onto-resolver (execute.py, findings.py, materialise.py) and PLAN-persona-host-onto-resolver (tier_selection.py) are unbuilt and edit the same files; whichever builds second brings main in."
+  - "GRADUATED SHARDS kept as they are (their nodes in tests/telemetry/test_persona_findings.py keep their names and assertions): persona-findings-actions-lane-units, persona-findings-code-review-block, persona-findings-contract-matches-row, persona-findings-every-skill-block, persona-findings-lists-cover-contracts, persona-findings-skill-block-in-step, short-commit-id-matching-units."
+  - "RED OVERLAP: red_overlap blocks on rec-6518 (slo_breached, no shared file). Deferral: its fix is live and proven, only its closure is pending; the operator allowed work that edits none of its files to go on (project chat, 2026-12-22 20:14Z and 23:04Z)."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-6563's build is on main and its Decision number is known
+  - All files in scope located and readable
+execution_steps:
+  - Read the handoff (/mnt/project-files/plan-reviewer-alignment/part-2b/HANDOFF-implementation.md) and apply prototype.patch; write the number of the Decision rec-6563's build landed where the patch says {{N}}
+  - Copy the case file from the handoff unedited to tests/fixtures/persona_verdict/terraform_plan_cases.yaml
+  - Re-render the prompt with scripts.persona_contracts.render --write and put its hash in the contract
+  - Execute the Verification Plan step by step; loop until each passes
+  - 'Report: what was implemented, verification results, and the merge commit for the next image re-pin'
