@@ -260,6 +260,7 @@ class TestProjectConfigurationRuleLInputs:
             "ontheloop/settings.yaml",
             "scripts/settings/schema.py",
             "docs/contracts/decision-entry.yaml",
+            "scripts/AGENTS.md",
         ],
     )
     def test_rule_l_input_matches_a_pre_glob(self, path: str) -> None:

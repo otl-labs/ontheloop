@@ -40,10 +40,10 @@ class TestClaudeMdPointerInvariant:
 class TestPointerInvariantFailureEmission:
     """The REGISTERED wrapper's own emission site, which the predicate tests above never reach.
 
-    The tests above import only the pure helper, so validate_claude_md_pointer_invariant.py:28
+    The tests above import only the pure helper, so validate_claude_md_pointer_invariant.py
     (`failed.append("CLAUDE.md pointer invariant")`) is executed by none of them and neutering it
     to `pass` survives them. These drive the wrapper itself with the check's root knob patched --
-    _common is imported as a MODULE (validate_claude_md_pointer_invariant.py:7), so the target is
+    _common is imported as a MODULE (see the check's imports), so the target is
     that module attribute and the helper's default relative path="CLAUDE.md" resolves against it.
     Every assertion is EXACT list equality on failed, never truthiness on the predicate.
     """
