@@ -3,6 +3,7 @@ NULL counts for a producer that did not record tool calls."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -11,39 +12,62 @@ duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in t
 
 from src.common import ducklake_event_read_verbs as verbs  # noqa: E402
 from src.common import ducklake_event_reads as ev  # noqa: E402
+from src.telemetry.identity import derive_entity_key  # noqa: E402
 from src.turn_capture import litellm_producer  # noqa: E402
 from tests.fixtures import telemetry_read_db as db  # noqa: E402
-from tests.telemetry import test_transcripts_by_persona as base  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
+_TENANT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+_PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
+_START = datetime.fromisoformat("2026-09-25T10:00:00+00:00")
+_PARAMS = {"day_from": "2026-09-25", "day_to": "2026-09-25"}
 
-def _call(sid: str, producer: str, name: str, obs: str, kind: str, second: int, **extra: Any) -> dict[str, Any]:
+
+def _row(sid: str, name: str, second: int, producer: str, **extra: Any) -> dict[str, Any]:
     return db.base_row(
         producer=producer,
-        project_id=base._REAL,
+        project_id=_PROJECT,
         session_id=sid,
-        session_started_at=base._START,
-        event_id=f"ev-{sid[-6:]}-{obs}-{kind}-{second}",
-        event_timestamp=base._at(second),
+        session_started_at=_START,
+        event_id=f"ev-{sid[-6:]}-{name}",
+        event_timestamp=_START + timedelta(seconds=second),
         source_ordinal=second,
-        event_kind=kind,
-        observation_id=obs,
-        observation_type="tool_call",
-        name=name,
         **extra,
+    )
+
+
+def _session(con: Any, name: str, producer: str) -> str:
+    """One session holding one code-review agent run."""
+    sid = derive_entity_key("telemetry_sessions:session_id", _TENANT, _PROJECT, name, _START)
+    db.insert_rows(con, "telemetry_sessions", [_row(sid, "open", 1, producer, event_kind="open", harness_session_key=name)])
+    agent = {"agent_run_id": f"run-{name}", "agent_type": "code-review"}
+    runs = [_row(sid, "a-open", 2, producer, event_kind="open", **agent)]
+    db.insert_rows(con, "telemetry_agents", [*runs, _row(sid, "a-close", 9, producer, event_kind="close", **agent)])
+    return sid
+
+
+def _call(sid: str, producer: str, name: str, obs: str, kind: str, second: int, **extra: Any) -> dict[str, Any]:
+    fields = {"event_kind": kind, "observation_id": obs, "observation_type": "tool_call", "name": name, **extra}
+    return db.base_row(
+        producer=producer,
+        project_id=_PROJECT,
+        session_id=sid,
+        session_started_at=_START,
+        event_id=f"ev-{sid[-6:]}-{obs}-{kind}-{second}",
+        event_timestamp=_START + timedelta(seconds=second),
+        source_ordinal=second,
+        **fields,
     )
 
 
 def _catalog() -> Any:
     con = db.open_memory_catalog()
-    db.insert_projects(
-        con, [{"project_id": base._REAL, "tenant_id": base._TENANT, "project_ref": "example/real", "purpose": "real"}]
-    )
-    cc = base._session(con, "cc", "claude_code", "code-review")
-    old = base._session(con, "old", "litellm", "code-review")
-    new = base._session(con, "new", "litellm", "code-review")
-    other = base._session(con, "other", "otherproducer", "code-review")
+    db.insert_projects(con, [{"project_id": _PROJECT, "tenant_id": _TENANT, "project_ref": "example/real", "purpose": "real"}])
+    cc = _session(con, "cc", "claude_code")
+    old = _session(con, "old", "litellm")
+    new = _session(con, "new", "litellm")
+    other = _session(con, "other", "otherproducer")
     rows = [
         _call(cc, "claude_code", "Bash", "b1", "open", 10),
         _call(cc, "claude_code", "Bash", "b1", "open", 11),
@@ -62,7 +86,7 @@ def _catalog() -> Any:
 
 
 def _tools(con: Any, verb: str = "persona_tool_calls_window") -> dict[str, dict[str, Any]]:
-    rows = ev.execute(con, verb=verb, params={"persona": "all", **base._PARAMS})
+    rows = ev.execute(con, verb=verb, params={"persona": "all", **_PARAMS})
     return {r["agent_run_id"]: r for r in rows}
 
 

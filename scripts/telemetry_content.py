@@ -374,9 +374,7 @@ def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content:
 
 def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO, get: Any) -> int:
     rows = persona_runs(args, lister, get, out)
-    listing = print_list
-    if args.tool is not None:
-        rows, listing = filter_by_tool(args, lister, rows, out)
+    rows, listing = filter_by_tool(args, lister, rows, out) if args.tool is not None else (rows, print_list)
     if args.search is not None:
         print_totals(rows, out)
         _persona_search(args, rows, reader, out)

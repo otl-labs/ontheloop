@@ -3,16 +3,47 @@
 from __future__ import annotations
 
 import io
+import json
 from typing import Any
 
 import pytest
 
 from scripts import telemetry_content as cli
-from tests.telemetry_reads.test_persona_listing import GITHUB
 
 pytestmark = pytest.mark.unit
 
 _DAY = ["--from", "2026-10-01", "--to", "2026-10-01"]
+_HEADS = {"2026-10-01": (11, "a" * 40), "2026-10-02": (22, "b" * 40)}
+
+
+def _github(path: str) -> tuple[int, bytes]:
+    """One pull request with a pushed head and an Actions run on each of two days."""
+    if "/pulls/" in path:
+        body: Any = {
+            "head": {"ref": "f", "repo": {"full_name": "otl-labs/ontheloop"}},
+            "created_at": "2026-10-01T10:00:00Z",
+            "closed_at": "2026-10-02T10:00:00Z",
+        }
+    elif "/activity" in path:
+        body = [{"timestamp": f"{day}T09:00:00Z", "after": sha} for day, (_, sha) in _HEADS.items()]
+    else:
+        day = path.split("created=")[1].split("&")[0]
+        runs = [
+            {
+                "id": run_id,
+                "run_attempt": 1,
+                "conclusion": "failure",
+                "event": "workflow_run",
+                "head_branch": "main",
+                "display_title": f"persona-verdict pull_request {sha}",
+                "created_at": f"{created}T13:00:00Z",
+                "updated_at": f"{created}T13:10:00Z",
+            }
+            for created, (run_id, sha) in _HEADS.items()
+            if created == day
+        ]
+        body = {"workflow_runs": runs, "total_count": len(runs)}
+    return 200, json.dumps(body).encode()
 
 
 def _run_row(run_id: str, producer: str = "claude_code") -> dict[str, Any]:
@@ -161,7 +192,7 @@ def test_persona_tool_filter_reads_one_day_per_listed_run_day_with_pr() -> None:
     lister = DayLister(runs, [_tool_row(name, {"read_tree": (2, 0)}) for name in days])
     out = io.StringIO()
     argv = ["persona", "code-review", "--pr", "7", "--tool", "read_tree"]
-    code = cli.main(argv, reader=Content(), out=out, lister=lister, get=GITHUB)
+    code = cli.main(argv, reader=Content(), out=out, lister=lister, get=_github)
     reads = [(first, last) for verb, first, last in lister.spans if verb == "persona_tool_calls_window"]
     assert code == 0 and reads == [("2026-10-01", "2026-10-01"), ("2026-10-02", "2026-10-02")]
     assert "tool read_tree: matched=2 recorded_without=0 not_recorded=0 unread=0" in out.getvalue()
