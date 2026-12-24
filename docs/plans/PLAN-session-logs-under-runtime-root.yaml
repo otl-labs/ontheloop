@@ -22,21 +22,21 @@ scope:
     action: Create
     purpose: >-
       The append logs' one home. METRICS_LOG_NAME and PLAN_AUDIT_LOG_NAME hold the two file names and APPEND_LOGS is the pair;
-      log_path(name) returns role("logs") / name. append_entry(path, entry) calls s3_log_store.append_jsonl(path.name, entry)
-      when get_backend() is s3 (the keys stay as today), else creates the folder and appends one JSON line; an OSError is
-      logged, not raised, because both callers are informational and exit 0.
-    new_imports: [scripts.paths, scripts.s3_log_store]
+      log_path(name) returns role("logs") / name. append_line(path, entry) creates the folder and appends one JSON line; an
+      OSError is logged, not raised, because both callers are informational and exit 0. It never imports s3_log_store: this
+      module ships and that one is repository_only, so a new import would fail the release import boundary (rec-5814).
+    new_imports: [scripts.paths]
   - file: scripts/session/metrics.py
     action: Modify
     purpose: >-
-      metrics_log_path() keeps its name and returns log_path(METRICS_LOG_NAME). Its own append_jsonl and the two s3_log_store
-      imports are deleted; main() calls append_entry(log, entry).
+      metrics_log_path() keeps its name and returns log_path(METRICS_LOG_NAME). append_jsonl keeps its S3 branch, with the same
+      key taken from METRICS_LOG_NAME, and its local branch calls append_line(path, entry).
     new_imports: [scripts.session.session_logs]
   - file: scripts/roadmap/plan_audit.py
     action: Modify
     purpose: >-
-      The scope-drift record goes through append_entry(log_path(PLAN_AUDIT_LOG_NAME), record). The project-root logs/ mkdir and the
-      s3_log_store import are deleted. audit_pr_urls is untouched (the retired recs cache, rec-4236).
+      The scope-drift record goes to s3_log_store.append_jsonl under the same key when get_backend() is s3, else to
+      append_line(log_path(PLAN_AUDIT_LOG_NAME), record). The project-root logs/ mkdir is deleted. audit_pr_urls is untouched (the retired recs cache, rec-4236).
     new_imports: [scripts.session.session_logs]
   - file: scripts/sync/ops.py
     action: Modify
@@ -63,8 +63,8 @@ scope:
   - file: tests/test_session_session_logs.py
     action: Create
     purpose: >-
-      The new module's mirror test on fixture_project: the two paths, a local append that creates the folder and adds one line,
-      an S3 append keyed by file name that writes nothing locally, a failed append that is logged and not raised.
+      The new module's mirror test on fixture_project: the two exact paths, an append that creates the folder and adds one line,
+      a failed append that is logged and not raised.
   - file: tests/session/postflight/test_metrics_housekeeping.py
     action: Modify
     purpose: >-
@@ -79,7 +79,9 @@ scope:
     purpose: test_common_logs_dir_intercepts_moved_prune plants the metrics log at the runtime place.
   - file: tests/test_session_metrics.py
     action: Modify
-    purpose: test_log_paths_sit_under_the_project_root expects the metrics log under ontheloop/.local/logs, as an exact path.
+    purpose: >-
+      test_log_paths_sit_under_the_project_root expects the metrics log under ontheloop/.local/logs, as an exact path. New
+      test_a_configured_bucket_takes_the_record_under_the_same_key holds the S3 branch.
   - file: tests/roadmap/test_roadmap_reads_through_resolver.py
     action: Modify
     purpose: >-
@@ -87,7 +89,9 @@ scope:
       place, and expects no project-root logs/ folder.
   - file: tests/test_plan_audit.py
     action: Modify
-    purpose: One patch target follows the renamed import (append_entry).
+    purpose: >-
+      test_scope_drift_clean_run runs once per backend and expects one record in that store and none in the other, under
+      .plan-audit-log.jsonl.
   - file: tests/ops_portal/test_cache_paths_under_runtime_root.py
     action: Modify
     purpose: >-
@@ -116,10 +120,11 @@ verification_plan:
       tests/session/postflight/test_metrics_housekeeping.py::TestPruneTelemetryLogs
       tests/session/postflight/test_postflight_reads_through_resolver.py::test_logs_and_max_age_follow_the_project
       tests/test_session_session_logs.py::test_each_log_sits_in_the_clones_own_state
-      tests/test_session_session_logs.py::test_a_local_append_creates_the_folder_and_adds_one_line
-      tests/test_session_session_logs.py::test_an_s3_append_uses_the_file_name_as_key_and_writes_nothing_here
-      tests/test_session_session_logs.py::test_a_failed_local_append_is_logged_not_raised
+      tests/test_session_session_logs.py::test_an_append_creates_the_folder_and_adds_one_line
+      tests/test_session_session_logs.py::test_a_failed_append_is_logged_not_raised
       tests/test_session_metrics.py::test_log_paths_sit_under_the_project_root
+      tests/test_session_metrics.py::test_a_configured_bucket_takes_the_record_under_the_same_key
+      tests/test_plan_audit.py::TestRunScopeDriftAudit::test_scope_drift_clean_run
       tests/roadmap/test_roadmap_reads_through_resolver.py::test_plan_audit_logs_follow_project_root
       tests/ops_portal/test_cache_paths_under_runtime_root.py::test_the_queue_moves_and_the_retired_recs_cache_is_deleted
       tests/ops_portal/test_cache_paths_under_runtime_root.py::test_sync_writes_the_new_home_then_deletes_the_old_copy
@@ -170,9 +175,9 @@ verification_plan:
     graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse into the tier that runs it
 test_obligations:
   - source: scripts/session/session_logs.py
-    behavior: the append logs have one home and one writer, S3 keys unchanged
+    behavior: the append logs have one home and one local write
     verification_step: 1
-    test_selector: tests/test_session_session_logs.py::test_a_local_append_creates_the_folder_and_adds_one_line
+    test_selector: tests/test_session_session_logs.py::test_an_append_creates_the_folder_and_adds_one_line
     red_green_expectation: red before (no such module), green after
   - source: scripts/session/metrics.py
     behavior: the metrics record goes to the runtime place
@@ -208,7 +213,7 @@ constraints:
 context:
   - "Decision scout: pending."
   - "Design: blind consult 2026-12-24, /mnt/project-files/resolver-migrations/rec-5958/advisor-brief/ADVICE.md items 2, 5 and 7 (the operator delegated mechanical forks to a consult, 2026-12-23). Prototype beside it in ../rec-6938/prototype.patch."
-  - "Fork notices, decided with notice: one small module holds both logs' names and writer, so the prune list and the writers share one source; the old lines of the two logs stay where they are and nothing reads them (the consult called moving them contested, and no code reads either log); the skip under PYTEST_CURRENT_TEST is not carried over, because the one test that reaches the writer runs in a fixture project."
+  - "Fork notices, decided with notice: one small module holds both logs' names and local write, so the prune list and the writers share one source, and each caller keeps its own S3 branch (the release import boundary); the old lines of the two logs stay where they are and nothing reads them (the consult called moving them contested, and no code reads either log); the skip under PYTEST_CURRENT_TEST is not carried over, because the one test that reaches the local write of plan_audit runs in a fixture project."
   - "selection_budget: breadth_waived, declared: 16 paths, 106 selected, predicted CI test half 239-930 s."
   - "Builds on rec-5958 (78e33507). Shared files, whoever builds second updates from main: scripts/sync/ops.py and tests/test_session_postflight_decomposition.py with PLAN-aws-profile-literals-use-resolver (PR 3548, other lines)."
   - "Open recs in the same files, not bundled, each its own outcome: rec-6929 (_delete_superseded_copy), rec-6717 (prune age setting), rec-6716 (postflight starts metrics by file path and fails, so its record is not written there today), rec-6995 (a graduated node's name)."
