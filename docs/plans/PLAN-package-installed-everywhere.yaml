@@ -77,7 +77,8 @@ scope:
 - file: .github/workflows/deploy-telemetry-content.yml
   action: Modify
   purpose: >-
-    The package argument on 1 pip install line.
+    The package argument on 1 pip install line. The step that proves the recorded baseline builds an older commit from its own
+    worktree, so that command gets the worktree's packages/ontheloop-py/src as its PYTHONPATH.
 - file: .github/workflows/derived-list-scan.yml
   action: Modify
   purpose: >-
@@ -156,13 +157,15 @@ scope:
     scripts.decisions_md, scripts.paths. For each job it finds every Python start: `-m scripts.X` (a package runs its
     __main__), a scripts/ file path, a heredoc import, pytest, `bash scripts/ci/x.sh`. A start whose first-party import
     closure (parent packages, function-level imports and import_module literals included) reaches ontheloop or a MOVING module
-    needs the install at or before it, for the same interpreter, under conditions the step also has; code of a second
-    checkout needs that checkout's source on its own PYTHONPATH. An install inside a local composite action counts for the
+    needs the install at or before it, for the same interpreter, under conditions the step also has. The check knows which
+    checkout a start and an install belong to, from the script's path, `cd`, `working-directory:` and a local action's
+    working-directory input. Code of a second checkout needs that checkout's package: on its own PYTHONPATH, or by an install
+    run in that checkout, which then replaces the first one for later steps. An install inside a local composite action counts for the
     caller job's later steps, under the action step's own `if:` and the inner one. What it cannot read it refuses by name: a
     workflow that does not parse, and any other start that names scripts code (`python -c`, an interpreter in a variable), in a
     workflow or in a scripts/ci shell file it starts. A script path assigned to a shell variable counts as a start. A `run:`
-    that is not text is read as its text. Only `-e packages/ontheloop-py` of the job's own checkout counts as the install: not
-    a name from an index, a copy without -e, or another checkout's path. A start that names a module the tree does not hold
+    that is not text is read as its text. Only `-e packages/ontheloop-py` counts as the install: not a name
+    from an index or a copy without -e. A start that names a module the tree does not hold
     needs nothing: it fails by itself.
     Two forms of loading by name count as imports: import_module on an f-string that begins "scripts.pkg." (every module it
     could name) and a list or tuple literal holding "-m", "scripts.X". scripts/personas/run.py finds the package itself and
@@ -294,7 +297,7 @@ verification_plan:
     from scripts.checks.ci_guards import _package_install as package, validate_workflow_dependency_install as guard
     look = lambda: package.check_package_installs(guard._blank_shell_comments)[0]
     print("control", len(look()))
-    added = re.compile(r' -e (?:packages/ontheloop-py|"packages/ontheloop-py\[aws,github\]")|:[^\s"]*packages/ontheloop-py/src')
+    added = re.compile(r' -e (?:packages/ontheloop-py|"packages/ontheloop-py\[aws,github\]")|:[^\s"]*packages/ontheloop-py/src|PYTHONPATH=packages/ontheloop-py/src ')
     total = missed = 0
     for path in sorted(Path(".github").rglob("*.yml")):
         text = path.read_text(encoding="utf-8")
@@ -309,7 +312,7 @@ verification_plan:
     PY
     git diff --quiet -- .github && echo restored
   expected: >-
-    No skip beyond the module's own environment skips, 100% for both new modules, then "control 0", "removed 55 unnoticed 0" and "restored". Under four minutes.
+    No skip beyond the module's own environment skips, 100% for both new modules, then "control 0", "removed 56 unnoticed 0" and "restored". Under four minutes.
   fix_if: unnoticed above 0 (that argument is redundant, so drop it from the workflow, or the check misses that job's shape); a different total only if main gained or lost a job since the plan
   hermetic: false
   graduation: waive
@@ -340,7 +343,7 @@ verification_plan:
   action: The workflow diff is only added arguments, and no persona image input or Lambda source is touched.
   command: |-
     set -e; git fetch origin main --quiet; B=$(git merge-base HEAD origin/main)
-    git diff -U0 "$B" HEAD -- .github | grep -E '^\+[^+]' | sed -E 's/ -e "?packages\/ontheloop-py(\[aws,github\]")?//; s/:[^" ]*packages\/ontheloop-py\/src//; s/^\+//' | sort > /tmp/added.txt
+    git diff -U0 "$B" HEAD -- .github | grep -E '^\+[^+]' | sed -E 's/ -e "?packages\/ontheloop-py(\[aws,github\]")?//; s/:[^" ]*packages\/ontheloop-py\/src//; s/PYTHONPATH=packages\/ontheloop-py\/src //; s/^\+//' | sort > /tmp/added.txt
     git diff -U0 "$B" HEAD -- .github | grep -E '^-[^-]' | sed 's/^-//' | sort > /tmp/removed.txt
     diff /tmp/added.txt /tmp/removed.txt && echo only_arguments
     bin/venv-python - "$B" <<'PY'
@@ -614,7 +617,7 @@ weakening_dispositions: []
 constraints:
 - "No new job, step, trigger, permission, secret or schedule. The argument goes on an install the job already runs: one pip start fewer than a separate step, and pip then checks the package's own dependencies against the pins beside it."
 - "Editable install, never a line in requirements.txt, whose use as a -c file refuses editable lines, and not strict editable mode, where the root ontheloop/ folder would shadow the package (Decision 292 cl.3)."
-- "Two exceptions to Decision 292 cl.3's editable install, both for code that runs from a second checkout. First, reconcile.yml's two persona dispatch gate steps run their scripts from a second checkout through PYTHONPATH, and get that checkout's package source on the same PYTHONPATH. The job runs both checkouts on one interpreter, and an install would change the package for every later step; the path entry serves that one command, and the check asks for it whenever a second checkout's code runs. scripts/checks/_range_legs.py already does the same for its two trees. Second, scripts/personas/run.py puts its own checkout's package source on sys.path: the verdict jobs start it from main's checkout under python -I, most of them behind a sealed network, so an install step there would need new egress."
+- "Three exceptions to Decision 292 cl.3's editable install, all for code that runs from a second checkout. First, reconcile.yml's two persona dispatch gate steps run their scripts from a second checkout through PYTHONPATH, and get that checkout's package source on the same PYTHONPATH. The job runs both checkouts on one interpreter, and an install would change the package for every later step; the path entry serves that one command, and the check asks for it whenever a second checkout's code runs. scripts/checks/_range_legs.py already does the same for its two trees. Second, scripts/personas/run.py puts its own checkout's package source on sys.path: the verdict jobs start it from main's checkout under python -I, most of them behind a sealed network, so an install step there would need new egress. Third, deploy-telemetry-content.yml's proof of the recorded baseline builds an older commit in its own worktree: that commit's package source goes on that one command's PYTHONPATH, because the proof must run that commit's code alone (Decision 272 cl.1). An older commit that has no use for the package is not affected."
 - "Both extras (Decision 292 cl.4) are named in every environment that installs a requirements file: sessions, the CI-shaped environment and 34 workflow lines, as packages/ontheloop-py[aws,github]. The requirements files pin boto3 already, so this adds no download. A job that installs only named packages takes the bare core."
 - "The check is about the editable install of this checkout. When rec-5594 brings the pinned build for shipped checks (Decision 296 cl.3, Decision 301 cl.7), it adds that form to the accepted installs."
 - "pip builds the editable wheel with the one setuptools version packages/ontheloop-py/pyproject.toml names, fetched per install; setuptools has no dependencies of its own. The pin is exact because persona-image-publish.yml installs only exact versions, and it lives in that file so that every job gets it from one place. No bot raises it: change it by hand, with the test. In 18 jobs the fetch follows the AWS login, as those jobs' own pip installs already do. Move no step."
@@ -630,7 +633,7 @@ constraints:
 context:
 - "red_overlap 2026-12-24 (main ef8780d7): blocked, slo_breached, by rec-6518 alone. Deferral rationale: a telemetry defect owned by another workspace with no file here in its scope, and this plan-only change touches no code. The build starts only after red_overlap reads clear or the operator defers it."
 - "Amendment 1 (2026-12-24, before any build), from the workspace that owns the verdict personas, checked on ef8780d7: the build backend was a version range, and scripts/personas/run.py loads its verbs through an f-string, so the check missed 15 verdict jobs and the plan wrongly said they run no moving code. A search for the same shape found one more: the conformance suite of persona-image-publish.yml's publish job. Nothing was loosened. Prototype: prototype.patch, now on main 1feca770."
-- "Amendment 1, second finding, checked on main 1feca770: PR 3466 (ed7e4a3c, the AWS profile setting) made scripts.build_lambda load scripts.paths, so three more jobs of deploy-ducklake-lambdas.yml and the deploy job of deploy-prod-lambdas.yml need the argument. The check found them; no other change on main since the plan adds a job. Without the change 70 jobs break: 55 arguments and run.py (15 jobs) fix them. The deploy channels still watch no changed file (VP 4)."
+- "Amendment 1, second finding, checked on main 1feca770: PR 3466 (ed7e4a3c, the AWS profile setting) made scripts.build_lambda load scripts.paths, so three more jobs of deploy-ducklake-lambdas.yml and the deploy job of deploy-prod-lambdas.yml need the argument. The check found them; no other change on main since the plan adds a job. Without the change 70 jobs break: 56 added arguments (53 installs, 3 PYTHONPATH entries) and run.py (15 jobs) fix them. The deploy channels still watch no changed file (VP 4)."
 - "Approach: the consult settled one editable install per environment and a clear stop (/mnt/project-files/installable-package/advisor-brief/ADVICE.md, point 4); a prototype on ab7cb6ad plus part 1 gave the job list and the numbers (/mnt/project-files/installable-package/rec-6815/prototype.patch). The eight parts: /mnt/project-files/installable-package/SPLIT.md."
 - "Code-owner review, read from .github/CODEOWNERS on ef8780d7: deploy-telemetry-content.yml, persona-image-publish.yml, reconcile.yml and terraform-drift.yml. Ask once, on the final green head."
 - "Open work on the same files: PR 3370 (reconcile.yml), which merges first, PR 2897 (ci.yml), the rec-6823 build (dedup-probe.yml, reconcile.yml, terraform-drift.yml) the rec-6827 build (the dependency-install check) and the rec-6813 build (that check and fast_tier_env.py). The coordinator sets the order; whichever goes second updates from main before asking for review."
@@ -643,6 +646,7 @@ context:
 - "Decision-scout round 2 (863f453e): FLAGS_FOUND, one WARN and one NOTE, both taken. Decision 292 cl.3 WARN: subagent-review-smoke.yml now installs the package in the pip line it already has, and reconcile.yml's second checkout is named as the one exception. Decision 208 NOTE: the breadth line says it departs from the split reading, and why. Counts, cites and north star as in round 1."
 - "Decision-scout round 3 (2c755781, after feedback-loop.yml joined the scope): FLAGS_FOUND, two NOTE. Decision 292 cl.3 NOTE: the reason for reconcile.yml's exception was wrong and is corrected. Decision 208 NOTE: the departure is already recorded; nothing further. Decisions triaged: 264 of 264. Roadmap items intersected: 23; CONFLICT: 0; RELATED: 23. Cites and north star as in round 1."
 - "Decision-scout round 4 (d15410be, Amendment 1): FLAGS_FOUND, one WARN and two NOTE. Decision 292 cl.3 WARN, taken: the check exempts scripts/personas/run.py by name instead of any file that holds the path. Decision 235 NOTE, taken: the edited gate test expects exact values. Decision 208 NOTE: already recorded; nothing further. Decisions triaged: 264 of 264. Roadmap items intersected: 25; CONFLICT: 0; RELATED: 25. Cites and north star as in round 1. For rec-5594: distribution.py builds with whatever setuptools its environment has, so the one exact version holds for installs, not yet for the pinned wheel."
+- "Decision-scout round 5 (2a2e182c, after deploy-prod-lambdas.yml joined the scope): FLAGS_FOUND, one WARN and one NOTE. Decision 292 cl.3 WARN, taken: the check saw a second checkout only in a script's path, so it missed deploy-telemetry-content.yml's build of the recorded commit after a cd; it now follows cd and working-directory, that step gets its own checkout's package, and no other live step is named. Decision 208 NOTE: already recorded; nothing further. Decisions triaged: 264 of 264. Roadmap items intersected: 25; CONFLICT: 0; RELATED: 25. Cites and north star as in round 1."
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -733,3 +737,7 @@ gate_rounds:
   - {id: "12c-1:test_obligations[scripts/checks/ci_guards/_manifest.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/ci_guards/_manifest.py]", disposition: fixed, subject: "the waiver is replaced by a node that pins the globs"}
   - {id: "12n:scope[39].purpose", severity: nit, origin: judgement, anchor: "scope[39].purpose", disposition: fixed, subject: "the constraint gives the line budget, 494 to 497 of 500, and says to stop if a file crosses its cap"}
   - {id: "12l:phase", severity: nit, origin: mechanical, anchor: phase, disposition: build-note, subject: "BUILD NOTE: closes_criteria stays empty; T4.40 c36 flips with rec-5593's last child; say so in the PR"}
+- gate: decision-scout
+  round: 5
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:e4cf6a15eb8a023302c79dbc24e28032c3187ef93ba5453b474afe82fac8151c  # pragma: allowlist secret
