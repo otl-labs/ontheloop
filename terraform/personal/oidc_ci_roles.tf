@@ -2,12 +2,12 @@
 # (Decision 166 terraform-class grandfather drain, PLAN-terraform-decompose-oidc-rename).
 #
 # ---------------------------------------------------------------------------
-# Branch role (write): main + agent/* push/workflow_run context
+# Branch role (write): main only (rec-4480)
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role" "github_ci_branch" {
   name                 = "agent-platform-github-ci-branch"
-  description          = "GitHub Actions CI (write): main + agent/* branches via OIDC"
+  description          = "GitHub Actions CI (write): main branch via OIDC"
   permissions_boundary = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
 
   assume_role_policy = jsonencode({
@@ -28,8 +28,7 @@ resource "aws_iam_role" "github_ci_branch" {
             # pre- and post-rename slugs are trusted for each ref pattern during the window.
             "token.actions.githubusercontent.com:sub" = flatten([
               for repo in local.github_repos : [
-                "repo:${repo}:ref:refs/heads/main",
-                "repo:${repo}:ref:refs/heads/agent/*"
+                "repo:${repo}:ref:refs/heads/main"
               ]
             ])
           }
@@ -65,7 +64,7 @@ data "aws_iam_policy_document" "github_ci_branch" {
   statement {
     # CD.35 / T2.20 single-writer enforcement: among CI roles the convergence record is written
     # ONLY by the sanctioned writer set {github_ci_apply (Wave 1), github_ci_planner main-sub
-    # (T2.49 / DEP-12, reserved session only)}. This branch role (ci-rca, agent/* CI) MUST be
+    # (T2.49 / DEP-12, reserved session only)}. This branch role (ci-rca and main's CI) MUST be
     # able to READ the record (ci-rca
     # anchors its refusal dedup on the red record's commit) but must NOT write or delete it --
     # an explicit Deny makes the two-member writer-set integrity claim true at the IAM layer
@@ -82,7 +81,7 @@ data "aws_iam_policy_document" "github_ci_branch" {
   }
 
   statement {
-    # The agent/* trust runs unreviewed code under this role, so it must not read, overwrite or delete Terraform
+    # No job under this role needs these objects, so it must not read, overwrite or delete Terraform
     # state, saved plans or review transcripts (rec-4632); this overrides S3Read, and S3WriteOwnReports' evidence pattern.
     sid    = "DenyStatePlanAndReviewTranscriptIO"
     effect = "Deny"
@@ -212,8 +211,7 @@ data "aws_iam_policy_document" "github_ci_branch" {
   }
 
   statement {
-    # Decision 236 cl.2: the telemetry reader is invoked by github_ci_branch alone, URL-only, like the writer. The
-    # branch role's agent/* trust is rec-4480's review, not changed here.
+    # Decision 236 cl.2: the telemetry reader is invoked by github_ci_branch alone, URL-only, like the writer.
     sid     = "TelemetryReaderInvokeCI"
     effect  = "Allow"
     actions = ["lambda:InvokeFunctionUrl", "lambda:GetFunctionUrlConfig"]
@@ -298,7 +296,7 @@ resource "aws_iam_role_policy" "github_ci_branch" {
 
 resource "aws_iam_role" "github_ci_pr" {
   name                 = "agent-platform-github-ci-pr"
-  description          = "GitHub Actions CI (read-only): PR context via OIDC"
+  description          = "GitHub Actions CI (reads, DuckLake artifact upload): PR context via OIDC"
   permissions_boundary = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
 
   assume_role_policy = jsonencode({
