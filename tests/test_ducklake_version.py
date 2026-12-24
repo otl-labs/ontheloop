@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -32,7 +34,8 @@ def _clear_cache():
 def test_pinned_duckdb_version_reads_real_config():
     _clear_cache()
     pin = dv.pinned_duckdb_version()
-    assert pin == "1.5.4", f"Expected 1.5.4, got {pin!r}"
+    raw = yaml.safe_load(dv._version_config_path().read_text(encoding="utf-8"))
+    assert pin == raw["duckdb_version"] and pin in raw["verified_engine_versions"] and re.fullmatch(r"\d+\.\d+\.\d+", pin)
 
 
 def test_ducklake_format_reads_real_config():
@@ -169,3 +172,63 @@ def test_module_imports_without_error():
     import importlib  # noqa: PLC0415
 
     importlib.reload(dv)
+
+
+# ---------------------------------------------------------------------------
+# attach_format_option -- holds a catalog at the declared format on a 2.x engine only
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("engine", "option"), [("1.5.4", ""), ("2.0.1", ", DUCKLAKE_VERSION '1.0'"), ("2.1.0", ", DUCKLAKE_VERSION '1.0'")]
+)
+def test_attach_format_option_follows_the_engine_line(engine, option):
+    _clear_cache()
+    assert dv.attach_format_option(engine) == option
+
+
+# ---------------------------------------------------------------------------
+# expected_engine_version -- the function's own setting, limited to rehearsed engines
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def _two_engines(tmp_path, monkeypatch):
+    p = _write_version_yaml(tmp_path, 'duckdb_version: "1.5.4"\nverified_engine_versions: ["1.5.4", "2.0.1"]\n')
+    _clear_cache()
+    monkeypatch.setenv("DUCKLAKE_VERSION_CONFIG", str(p))
+    monkeypatch.delenv("DUCKLAKE_ENGINE_VERSION", raising=False)
+    yield
+    _clear_cache()
+
+
+def test_expected_engine_is_the_pin_when_the_function_states_none(_two_engines):
+    assert dv.expected_engine_version() == "1.5.4"
+
+
+def test_expected_engine_is_the_functions_own_setting(_two_engines, monkeypatch):
+    monkeypatch.setenv("DUCKLAKE_ENGINE_VERSION", "2.0.1")
+    assert dv.expected_engine_version() == "2.0.1"
+
+
+@pytest.mark.parametrize("stated", ["", "2.0.0", "2"])
+def test_expected_engine_refuses_an_unrehearsed_or_empty_setting(_two_engines, monkeypatch, stated):
+    monkeypatch.setenv("DUCKLAKE_ENGINE_VERSION", stated)
+    with pytest.raises(ValueError, match="verified_engine_versions"):
+        dv.expected_engine_version()
+
+
+@pytest.mark.parametrize("declared", ["", 'verified_engine_versions: "1.5.4"\n'])
+def test_expected_engine_refuses_every_setting_without_a_declared_list(tmp_path, monkeypatch, declared):
+    p = _write_version_yaml(tmp_path, f'duckdb_version: "1.5.4"\n{declared}')
+    _clear_cache()
+    monkeypatch.setenv("DUCKLAKE_ENGINE_VERSION", "1.5.4")
+    with pytest.raises(ValueError, match="verified_engine_versions"):
+        dv.expected_engine_version(p)
+
+
+def test_ssot_header_names_only_importable_modules_and_every_step():
+    header = dv._DEFAULT_VERSION_CONFIG_PATH.read_text(encoding="utf-8").split("duckdb_version:", 1)[0]
+    modules = re.findall(r"-m (scripts[\w.]+)", header)
+    assert modules and all(importlib.util.find_spec(m) is not None for m in modules)
+    assert "requirements.in" in header and "pip-compile" in header

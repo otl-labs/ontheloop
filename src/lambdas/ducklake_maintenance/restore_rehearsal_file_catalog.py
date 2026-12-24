@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from src.common import ducklake_runtime as rt
+from src.common.ducklake_version import attach_format_option
 from src.lambdas.ducklake_maintenance._shared import EXTENSION_DIRECTORY
 
 COPY_ALIAS = "src"
@@ -46,7 +47,8 @@ def _match(con: Any, schema: str, table: str, snapshot_id: int) -> bool:
 
 
 def _copy_catalog(con: Any, file_path: str, conninfo: str, meta_schema: str, data_path: str) -> int:
-    con.execute(f"ATTACH 'ducklake:{file_path}' AS init (DATA_PATH '{data_path}')")
+    format_option = attach_format_option(rt.assert_duckdb_version())
+    con.execute(f"ATTACH 'ducklake:{file_path}' AS init (DATA_PATH '{data_path}'{format_option})")
     con.execute("DETACH init")
     con.execute(f"ATTACH '{file_path}' AS dst")
     con.execute(f"ATTACH 'postgres:{conninfo}' AS pg (READ_ONLY)")

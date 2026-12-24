@@ -178,6 +178,17 @@ class TestCompiledPinSatisfiesFloor:
         assert failed == [], failed
 
 
+class TestCompiledPinMatchesSsot:
+    """rec-3840: a pin raised alone satisfies the floor but is not the version production runs."""
+
+    def test_pin_above_ssot_is_rejected(self, tmp_path: Path) -> None:
+        import scripts.sync.ducklake_version as _sdv_inner  # noqa: PLC0415
+
+        floor = _sdv_inner._expected_floor_line("1.5.4") + "\n"
+        failed = TestCompiledPinSatisfiesFloor._run(tmp_path, floor, "duckdb==1.9.9\n")
+        assert any("pins duckdb==1.9.9" in f and "above" in f for f in failed), failed
+
+
 class TestAccountingDeclaration:
     """Decision 170 touch-it-fix-it: exactly one terminal declaration survives."""
 

@@ -25,7 +25,7 @@ import pytest
 
 from src.common import ducklake_runtime as rt
 from src.common import ducklake_scd2_schema as schema
-from src.common.ducklake_version import pinned_duckdb_version
+from src.common.ducklake_version import attach_format_option, pinned_duckdb_version
 from tests.fixtures.ducklake_fakes import _SEMANTICS, FakeCon
 
 pytestmark = pytest.mark.unit
@@ -122,8 +122,8 @@ def test_libpq_conninfo_honours_connect_timeout_env(monkeypatch):
     assert "connect_timeout=30" in out
 
 
-def _patch_duckdb(monkeypatch, con):
-    fake_duckdb = types.SimpleNamespace(connect=lambda: con, __version__=pinned_duckdb_version())
+def _patch_duckdb(monkeypatch, con, version=None):
+    fake_duckdb = types.SimpleNamespace(connect=lambda: con, __version__=version or pinned_duckdb_version())
     monkeypatch.setattr(rt.ducklake_spike, "_require_duckdb", lambda: fake_duckdb)
     monkeypatch.setattr(rt.ducklake_spike, "_set_s3_credentials", lambda c, profile=None: None)
 
@@ -524,12 +524,29 @@ def test_open_connection_read_only_adds_the_attach_option(monkeypatch):
     _patch_duckdb(monkeypatch, plain)
     rt.open_connection(dsn=_DSN, data_path="s3://x/y/", meta_schema="ducklake_telemetry")
     plain_attach = next(s for s, _ in plain.executed if s.startswith("ATTACH 'ducklake:postgres:"))
-    assert plain_attach.endswith("(DATA_PATH 's3://x/y/', META_SCHEMA 'ducklake_telemetry')")
+    held = attach_format_option(pinned_duckdb_version())
+    assert plain_attach.endswith(f"(DATA_PATH 's3://x/y/', META_SCHEMA 'ducklake_telemetry'{held})")
     read_only = FakeCon()
     _patch_duckdb(monkeypatch, read_only)
     rt.open_connection(dsn=_DSN, data_path="s3://x/y/", meta_schema="ducklake_telemetry", read_only=True)
     attach = next(s for s, _ in read_only.executed if s.startswith("ATTACH 'ducklake:postgres:"))
-    assert attach.endswith("(DATA_PATH 's3://x/y/', META_SCHEMA 'ducklake_telemetry', READ_ONLY)")
+    assert attach.endswith(f"(DATA_PATH 's3://x/y/', META_SCHEMA 'ducklake_telemetry', READ_ONLY{held})")
     assert rt.TELEMETRY_PROD_META_SCHEMA == "ducklake_telemetry"
     assert rt.TELEMETRY_PROD_DATA_PATH == "s3://agent-platform-data-lake/ducklake-telemetry/"
     assert not rt.TELEMETRY_PROD_DATA_PATH.startswith("s3://agent-platform-data-lake/ducklake/")
+
+
+def test_open_connection_holds_the_catalog_format_on_a_2x_engine(monkeypatch):
+    con = FakeCon()
+    _patch_duckdb(monkeypatch, con, version="2.0.1")
+    monkeypatch.setattr(rt, "expected_engine_version", lambda: "2.0.1")
+    rt.open_connection(dsn=_DSN, data_path="s3://x/y/")
+    attach = next(s for s, _ in con.executed if s.startswith("ATTACH 'ducklake:postgres:"))
+    assert attach.endswith(", DUCKLAKE_VERSION '1.0')")
+
+
+def test_a_stated_engine_unequal_to_the_live_one_is_refused(monkeypatch):
+    monkeypatch.setattr(rt, "expected_engine_version", lambda: "2.0.1")
+    with pytest.raises(rt.VersionMismatchError, match="runtime has '1.5.4', expected '2.0.1'"):
+        rt.assert_duckdb_version(types.SimpleNamespace(__version__="1.5.4"))
+    assert rt.assert_duckdb_version(types.SimpleNamespace(__version__="2.0.1")) == "2.0.1"
