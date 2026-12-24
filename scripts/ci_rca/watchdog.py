@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -32,10 +33,13 @@ SLACK_HOURS = 6
 MAX_PAGES = 10
 PER_PAGE = 100
 LIMIT = 65536
+GET_ATTEMPTS = 3
+RETRY_SECONDS = 5
 SWEEP_STATUSES = ("failure", "cancelled", "timed_out", "startup_failure", "action_required")
 BAD_STEP = ("failure", "cancelled", "timed_out")
 _TITLE = re.compile(r"^CI RCA for run (\d+)$")
 _UNTITLED = "CI RCA"
+_REFUSED = re.compile(r"\bHTTP 4\d\d\b")
 HEADER = (
     "Reds on main (or CI RCA runs) that ended without an outcome. For each listed red, first check for an existing "
     "ci_rca rec (the fallback may have filed one); if none, have a maintainer re-run CI RCA for the watched run through "
@@ -57,17 +61,25 @@ def gh_api(method: str, path: str, params: dict[str, str] | None = None, body: d
         cmd += ["-f", f"{key}={value}"]
     if body is not None:
         cmd += ["--input", "-"]
-    done = subprocess.run(
-        cmd,
-        input=json.dumps(body) if body is not None else None,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if done.returncode != 0:
-        raise GhError(f"gh api {method} {path} failed: {done.stderr.strip()[:300]}")
-    return json.loads(done.stdout) if done.stdout.strip() else None
+    # A GET is repeatable, so only a 4xx answer is final. gh names no status when an error body does not parse (rec-6404).
+    attempts = GET_ATTEMPTS if method == "GET" else 1
+    for attempt in range(1, attempts + 1):
+        done = subprocess.run(
+            cmd,
+            input=json.dumps(body) if body is not None else None,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if done.returncode == 0:
+            return json.loads(done.stdout) if done.stdout.strip() else None
+        error = f"gh api {method} {path} failed: {done.stderr.strip()[:300]}"
+        if attempt == attempts or _REFUSED.search(done.stderr):
+            break
+        print(f"watchdog: attempt {attempt} of {attempts}, {error}", file=sys.stderr)
+        time.sleep(RETRY_SECONDS * attempt)
+    raise GhError(error)
 
 
 def paged(gh: Gh, path: str, params: dict[str, str], key: str | None = None) -> list[dict]:

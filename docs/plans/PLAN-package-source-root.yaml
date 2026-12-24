@@ -1,0 +1,936 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: package-source-root
+intent: >-
+  The repository keeps one list of its Python source roots, and type checking, coverage, test selection and the import
+  rules read it. A module that moves into the ontheloop package keeps every one of those checks, so the move toward an
+  installable core (NS.7) cannot quietly lose them.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-package-source-root.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6814 (High, ws-release-prep), part 2 of the installable package
+  (rec-5593, under T4.40). It closes no exit criterion; the last part, rec-6819, does.
+closes_criteria: []
+cites: [dec:128, dec:131, dec:159, dec:161, dec:235, dec:281, dec:292, dec:293, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_source_roots.py
+    action: Create
+    purpose: >-
+      The one reader of pyproject.toml [tool.mypy] files, a sibling of _testpaths.py with the same three states
+      (declared, undeclared, invalid). SourceRoot(directory) gives .name (the import name, its last part) and .base
+      (the folder that goes on the import path, its parent). declared_source_roots reports a state;
+      require_source_roots raises SourceRootsError and never falls back to a fixed pair. Beside _testpaths.py's
+      refused shapes, invalid covers an entry whose last part is not an import name and two entries with one import
+      name. source_roots_from_pyproject_text is the pure parse. Helpers every caller shares: prefixes, path_to_module,
+      module_stem, resolve_module, import_bases, import_env. Standard library and _testpaths only; nothing runs at
+      import. It does not check that a folder exists; validate_first_party_packages does.
+  - file: scripts/checks/_testpaths.py
+    action: Modify
+    purpose: >-
+      _entry_problem becomes entry_problem(entry, project_root, key), so both readers refuse the same shapes
+      (absolute, glob, backslash, whole project, symlink) with their own key in the message; project_root may be None
+      for a pure parse.
+  - file: pyproject.toml
+    action: Modify
+    purpose: >-
+      [tool.mypy] files = ["scripts", "src", "packages/ontheloop-py/src/ontheloop"]: one entry per package folder.
+      mypy reads the same key when it is run bare.
+  - file: .importlinter
+    action: Modify
+    purpose: >-
+      ontheloop joins root_packages and the source_modules of the four vendor-freeze contracts, and one forbidden
+      contract is added: ontheloop never imports scripts or src (Decision 292 cl.5). No existing contract's rules and
+      no ignore row change; the four freeze contracts only gain a source module.
+  - file: scripts/import_governance.py
+    action: Modify
+    purpose: >-
+      run_import_contracts puts every root's base on PYTHONPATH and refuses a root without an __init__.py, which
+      import-linter would read as empty and pass. Here and not in validate_import_contracts.py, which is baselined and
+      unchanged.
+  - file: scripts/checks/typing/mypy_baseline.py
+    action: Modify
+    purpose: >-
+      mypy runs over the declared roots with their bases on MYPYPATH, and errors are counted under the same prefixes;
+      an undeclared list fails the check by name. config/mypy_baseline.yaml does not change (12 errors in 11 files, as
+      today).
+  - file: scripts/validate.py
+    action: Modify
+    purpose: >-
+      The fast tier's mypy call over changed files gets the same MYPYPATH. NEAR_CAP: 497 of 500 SLOC after the edit.
+  - file: scripts/checks/_pytest_diff.py
+    action: Modify
+    purpose: >-
+      Changed source files, and so what coverage traces, come from the declared roots. NEAR_CAP: 498 of 500 SLOC after
+      the edit.
+  - file: scripts/checks/misc/validate_diff_coverage.py
+    action: Modify
+    purpose: >-
+      Its three git reads name the declared folders instead of src and scripts.
+  - file: scripts/test_coverage_checker.py
+    action: Modify
+    purpose: >-
+      get_changed_source_files covers the declared roots, and a module in a nested root maps to the home it had before
+      the move: ontheloop/a/b.py to tests/a/test_b.py, or to the folder tests/a/b/ when only that holds tests.
+  - file: scripts/extract_imports.py
+    action: Modify
+    purpose: >-
+      Module names and submodule lookups follow the declared roots; the roots default to the reader, never to a fixed
+      pair.
+  - file: scripts/dependency_graph.py
+    action: Modify
+    purpose: >-
+      Nodes, file-to-module names and the two path patterns derive from the declared roots, so the package's modules
+      are graph nodes under their import names. The list is read once per build, inside it.
+  - file: scripts/checks/deps/affected_graph.py
+    action: Modify
+    purpose: >-
+      _is_changed_source_py takes the roots as a parameter.
+  - file: scripts/checks/deps/affected_channels.py
+    action: Modify
+    purpose: >-
+      is_extra_tree_py takes the roots. distribution_dirs names the folder that builds a nested root (its nearest
+      parent with a pyproject.toml), and any change under it selects the tests that name that folder as one string.
+  - file: scripts/checks/deps/affected_tests.py
+    action: Modify
+    purpose: >-
+      Reads the roots once and passes them to _is_changed_source_py, the data-edge channel and is_extra_tree_py.
+      _import_closure_channel keeps its three arguments, because test_manifest_contracts.py replaces it with a
+      three-argument function; the graph it builds reads the declaration under its own root argument. NEAR_CAP: 485 of
+      500 SLOC. An undeclared list takes the existing loud edited-set fallback (Decision 281 cl.2), and
+      validate_first_party_packages fails it on the same run.
+  - file: scripts/checks/deps/validate_pre_glob_closure.py
+    action: Modify
+    purpose: >-
+      A module name resolves to its file through resolve_module.
+  - file: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    action: Modify
+    purpose: >-
+      The import-graph subprocess gets every root's base on its path. A diff base without a declaration still reads
+      scripts and src at the top of the tree. The committed edge list does not change.
+  - file: scripts/checks/contracts/release_import_boundary.py
+    action: Modify
+    purpose: >-
+      Created by rec-5814's build, which merges first. Each import-linter root is looked up in its own tree's
+      declaration, else at the top of that tree, so the check reads ontheloop at head and still reads a base that
+      declares nothing. _module_file, _node and the graph subprocess use module_stem, path_to_module and import_bases;
+      the base side also writes the base's pyproject.toml.
+  - file: scripts/checks/hygiene/validate_first_party_packages.py
+    action: Modify
+    purpose: >-
+      Three findings more. The declared names equal the import-linter root names. Every declared root is a regular
+      package. No Python file outside tests/ keeps its own list of roots that leaves the package out
+      (partial_root_lists). Flagged: a tuple, list or set display with two or more top-level roots among its string
+      constants, and a string constant with two of them side by side in an alternation (scripts|src), when no element
+      covers the package. Not flagged: a list put together from parts, separate comparisons, a dict.
+      PARTIAL_LIST_EXEMPT holds today's exceptions, each with the rec that removes it. rec-6827: _scaffolding,
+      validate_persona_github_agnosticism, validate_trusted_plan_environment, validate_workflow_dependency_install,
+      validate_status_line_emitters, validate_vacuity_justified, validate_capture_coverage,
+      validate_recs_read_topology, validate_weakening_candidates, dead_code_detector. rec-6825: ci_rca/coverage and
+      fingerprint, consolidation_inventory/_citations and _structured, derived_list_scan, recs_related/mentions and
+      neighbourhood, plan_lint/companions, plan_scope_entry. rec-6820: personas/reference_hits and review_context.
+      fast_tier_harness stays, for its pinned historical corpus. On main ab7cb6ad the rule finds exactly these files.
+      Build the table from a run over the live tree: one node fails on a spare row, step 4 on a missing one.
+  - file: docs/contracts/fast-tier.yaml
+    action: Modify
+    purpose: >-
+      selection.channels gains two sentences: where the source roots are read and what an undeclared list does, and
+      the distribution-folder rule. One new amendment_log entry (field_add, Decision 281, rec-6814).
+  - file: tests/test_import_governance.py
+    action: Modify
+    purpose: >-
+      One node: a declared root without an __init__.py is refused. The file is the coverage home of
+      import_governance.py. NEAR_CAP: 483 of 500 SLOC, 7 lines more.
+  - file: scripts/checks/_schema.py
+    action: Modify
+    purpose: >-
+      COMMON_GLOBS gains _source_roots.py and _testpaths.py: validate_pre_glob_closure refuses a check whose globs
+      miss a file it reaches. Of the 13 glob-gated checks that reach the readers, ten need these two globs and all ten
+      hold COMMON_GLOBS; the other three have wider globs of their own. rec-5814's check has no pre_globs. So no
+      _manifest.py changes.
+  - file: tests/checks/deps/test_package_source_root.py
+    action: Create
+    purpose: >-
+      rec-6814's acceptance node: in a temporary repository with a nested root, a package module with a type error, an
+      import of scripts and a test is typed, coverage-governed, selected and import-checked through the real
+      functions. Further nodes: a root the import graph would read as empty is refused; an added, changed or deleted
+      distribution file selects the test that names its folder; every declared root is seen live; a package module and
+      its imports are graph edges; the glob-closure check and the vendor graph name it; a changed one is traced, and
+      its new lines reach diff coverage; ontheloop has one import name in a fresh interpreter.
+  - file: tests/checks/test__source_roots.py
+    action: Create
+    purpose: >-
+      The three states, each refused shape, the names, paths and import bases, and the files on disk.
+  - file: tests/fixtures/declared_testpaths.py
+    action: Modify
+    purpose: >-
+      declare_source_roots(root, *roots) beside declare_testpaths, both through one writer that never overwrites a
+      table.
+  - file: tests/fixtures/plan_lint_fixtures.py
+    action: Modify
+    purpose: >-
+      write_contract declares the source roots when the temporary repository has no pyproject.toml.
+  - file: tests/checks/hygiene/test_validate_first_party_packages.py
+    action: Modify
+    purpose: >-
+      Nodes for the three new findings, for lists that are complete, and for an exemption that is no longer needed.
+      The existing node that reads root names from files declares its source roots; the one whose testpaths name no
+      folder stays as it is, since the check stops there before the new findings.
+  - file: tests/test_coverage_checker/test_coverage_checker_map.py
+    action: Modify
+    purpose: >-
+      The test home of a module in a nested root, file and folder form. NEAR_CAP: 493 of 500 SLOC.
+  - file: tests/checks/contracts/test_release_import_boundary.py
+    action: Modify
+    purpose: >-
+      Created by rec-5814's build. One node: a declared root in a nested folder is read at head and at the base.
+  - file: tests/checks/test__schema.py
+    action: Modify
+    purpose: >-
+      The COMMON_GLOBS pin gains the two files.
+  - file: tests/checks/hygiene/test_validate_raises_reporting.py
+    action: Modify
+    purpose: >-
+      The pinned globs of one Entry are written through COMMON_GLOBS.
+  - file: tests/verification_graduation/conftest.py
+    action: Modify
+    purpose: >-
+      The copied check tree gains the two reader files.
+  - file: tests/checks/deps/affected_tests/test_channels.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/affected_tests/test_conftest_subtree.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/affected_tests/test_derivation.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/affected_tests/test_recall_channels.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/affected_tests/test_residue_budget.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/affected_tests/test_scan_resilience.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/test_affected_channels.py
+    action: Modify
+    purpose: >-
+      Calls pass the roots the changed functions take; distribution_dirs gets its own node.
+  - file: tests/checks/deps/test_affected_graph.py
+    action: Modify
+    purpose: >-
+      Calls pass the roots the changed function takes, and its temporary repositories declare them.
+  - file: tests/checks/deps/test_deps_verification_domains_read_through_resolver.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/test_validate_range_legs.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/validate_pre_glob_closure/test_blocking_contract.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/deps/validate_pre_glob_closure/test_uncovered_after_edges.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/checks/misc/test_validate_diff_coverage.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes. NEAR_CAP: 490 of 500 SLOC.
+  - file: tests/checks/typing/test_mypy_baseline.py
+    action: Modify
+    purpose: >-
+      The pinned mypy command and environment follow the declared roots; an undeclared list fails by name.
+  - file: tests/recs_related/test_neighbourhood.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/recs_related/test_related_recs.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_ci_rca_coverage.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_coverage_checker/test_coverage_checker_checks.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_coverage_checker/test_planned_mirror.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_coverage_checker/test_test_coverage_checker.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_dead_code_detector.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes. It loads the detector by path, so
+      test selection does not see that it builds a graph; the detector itself is rec-6827's.
+  - file: tests/test_dependency_graph.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes. NEAR_CAP: 498 of 500 SLOC.
+  - file: tests/test_dependency_graph_memo.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_dependency_graph_reachable_view.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/test_extract_imports.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots; no assertion changes.
+  - file: tests/validate/test_pytest_diff_coverage.py
+    action: Modify
+    purpose: >-
+      Its temporary repositories declare their source roots, and the pinned git arguments include the package folder.
+      NEAR_CAP: 489 of 500 SLOC.
+  - file: tests/validate/test_tiers.py
+    action: Modify
+    purpose: >-
+      One node: the fast tier's mypy call gets the import base of every source root. Its temporary repositories, the
+      roadmap-guard ones included, declare their source roots. NEAR_CAP: 485 of 500 SLOC.
+bundled_recommendations: [rec-6814]
+followon_recs: [rec-6825, rec-6827]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "rec-6814's acceptance node passes: a module in packages/ontheloop-py/src/ontheloop is type-checked, held to the coverage rule, selects its tests and is refused an import of scripts or src."
+  - "The list of source roots is declared once, in pyproject.toml. When it is missing a gate fails by name and test selection takes its loud edited-set fallback; nothing falls back to a fixed pair."
+  - "import-linter's root packages, which its own file has to repeat, are held equal to that list by validate_first_party_packages."
+  - "A new Python file that keeps its own partial list of source roots fails; the files that still do are named with the rec that removes each."
+  - "For code in scripts and src nothing is judged less: config/mypy_baseline.yaml, config/coverage_baseline.yaml, the vendor edge list and every existing contract's rules and ignore rows are unchanged; the four vendor-sdk-freeze contracts only gain ontheloop in source_modules."
+  - "No CI job, workflow or step is added."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      A module in a nested source root is typed, coverage-governed, selected and import-checked; a distribution file
+      selects its test; an empty-looking root is refused.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+      tests/checks/deps/test_package_source_root.py::test_import_contracts_refuse_a_root_the_graph_would_read_as_empty
+      tests/checks/deps/test_package_source_root.py::test_a_distribution_file_selects_the_tests_that_name_its_folder
+      tests/checks/deps/test_package_source_root.py::test_a_package_module_and_its_imports_are_in_the_graph
+      tests/checks/deps/test_package_source_root.py::test_glob_closure_names_the_package_file
+      tests/checks/deps/test_package_source_root.py::test_vendor_graph_sees_a_package_module
+      tests/checks/deps/test_package_source_root.py::test_a_changed_package_module_is_traced_for_coverage
+      tests/checks/deps/test_package_source_root.py::test_changed_and_new_package_lines_reach_diff_coverage
+      tests/checks/deps/test_package_source_root.py::test_every_declared_root_is_seen_live -q
+    expected: >-
+      exit 0, every named node passed (red before - the test file does not exist)
+    fix_if: >-
+      a node fails; fix the consumer it names, never the assertion (Decision 235)
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      the nodes run in the full tier on every commit to main, and in the fast tier whenever a consumer, the list or
+      the package changes; a shard would run mypy and import-linter a second time
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The list, import-linter and the folders on disk agree, an own partial list is named, and an exemption that is no
+      longer needed fails.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/hygiene/test_validate_first_party_packages.py::test_declared_roots_match_the_linter_and_are_regular_packages
+      tests/checks/hygiene/test_validate_first_party_packages.py::test_undeclared_source_roots_fail
+      tests/checks/hygiene/test_validate_first_party_packages.py::test_an_own_list_that_leaves_the_package_out_is_named
+      tests/checks/hygiene/test_validate_first_party_packages.py::test_every_exempt_row_still_needs_its_exemption
+      tests/checks/test__source_roots.py::test_states -q
+    expected: >-
+      exit 0, every named node passed (red before - none of the nodes exists)
+    fix_if: >-
+      the exempt-row node names a file whose list is gone: delete its row; a new file with its own list reads
+      _source_roots instead
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      validate_first_party_packages runs on the real tree in every fast and full tier, so a shard would repeat it
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The same four answers on this repository itself: a faulty module planted in the real package, in a scratch
+      checkout of the build commit.
+    command: |-
+      set -e; R=$(pwd); W=$(mktemp -d)/wt; git fetch --quiet origin main
+      git worktree add --quiet --detach "$W" HEAD; trap 'cd "$R"; git worktree remove --force "$W"' EXIT; cd "$W"
+      P=packages/ontheloop-py/src/ontheloop/probe_area; mkdir -p $P tests/probe_area; touch $P/__init__.py
+      printf 'from scripts import dependency_graph\n\n\ndef n() -> int:\n    return str(dependency_graph)\n' > $P/probe.py
+      printf 'from ontheloop.probe_area.probe import n\n\n\ndef test_n():\n    n()\n' > tests/probe_area/test_probe.py
+      git add -N $P tests/probe_area
+      "$R/bin/venv-python" - <<'EOF'
+      from pathlib import Path
+      from scripts import import_governance, test_coverage_checker
+      from scripts.checks import _pytest_diff
+      from scripts.checks.deps import affected_tests
+      from scripts.checks.typing import mypy_baseline
+      root, rel, failed = Path.cwd(), "packages/ontheloop-py/src/ontheloop/probe_area/probe.py", []
+      print("typed", mypy_baseline._run_mypy(failed).get(rel), failed)
+      passed, said = import_governance.run_import_contracts()
+      print("imports", passed, "ontheloop.probe_area.probe -> scripts.dependency_graph" in said)
+      home = test_coverage_checker.map_source_to_test(root / rel).relative_to(root)
+      print("covered", home, rel in _pytest_diff.changed_source_files(root=root))
+      print("selected", str(home) in affected_tests.derive_affected_tests([("A", rel)], repo_root=root)["selected"])
+      EOF
+    expected: >-
+      four lines: typed 1 []; imports False True; covered tests/probe_area/test_probe.py True; selected True. Under a
+      minute with a cold mypy cache. The prototype printed exactly these, so import-linter does render the import as
+      an arrow. Commit the scope files first, because the worktree reads HEAD.
+    fix_if: >-
+      any other value; the real tree is read differently from the fixture, so fix the consumer that line names
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      writes a worktree outside the checkout; step 1's fixture holds the same rule for good
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The checks this change alters pass on the real tree, and the type and coverage baselines are untouched.
+    command: >-
+      bin/venv-python -c "from scripts.checks import registry; names = ['validate_first_party_packages',
+      'validate_import_contracts', 'validate_vendor_sdk_boundary', 'validate_pre_glob_closure',
+      'validate_release_import_boundary', 'validate_sloc_limits']; out = {}; [registry.resolve(n)(out.setdefault(n,
+      [])) for n in names]; print('RED', sorted(n for n in names if out[n]))" && git fetch origin main --quiet && git
+      diff --quiet $(git merge-base HEAD origin/main) HEAD -- config/mypy_baseline.yaml config/coverage_baseline.yaml
+      .github && echo baselines_untouched
+    expected: >-
+      RED [] and then baselines_untouched
+    fix_if: >-
+      a named check; read its own message and fix the scope file it points at. A baseline in the diff is restored,
+      never re-seeded
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      PR-relative against origin/main, and the checks themselves run in every tier
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Every test file in scope, whole, and the suites that run the edited fixtures and the vendor boundary.
+    command: >-
+      bin/venv-python -m pytest tests/checks/deps/affected_tests/test_channels.py
+      tests/checks/deps/affected_tests/test_conftest_subtree.py tests/checks/deps/affected_tests/test_derivation.py
+      tests/checks/deps/affected_tests/test_recall_channels.py tests/checks/deps/affected_tests/test_residue_budget.py
+      tests/checks/deps/affected_tests/test_scan_resilience.py tests/checks/deps/test_affected_channels.py
+      tests/checks/deps/test_affected_graph.py
+      tests/checks/deps/test_deps_verification_domains_read_through_resolver.py
+      tests/checks/deps/test_package_source_root.py tests/checks/deps/test_validate_range_legs.py
+      tests/checks/deps/validate_pre_glob_closure/test_blocking_contract.py
+      tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py
+      tests/checks/deps/validate_pre_glob_closure/test_uncovered_after_edges.py
+      tests/checks/hygiene/test_validate_first_party_packages.py
+      tests/checks/hygiene/test_validate_raises_reporting.py tests/checks/misc/test_validate_diff_coverage.py
+      tests/checks/test__schema.py tests/checks/test__source_roots.py tests/checks/typing/test_mypy_baseline.py
+      tests/recs_related/test_neighbourhood.py tests/recs_related/test_related_recs.py tests/test_ci_rca_coverage.py
+      tests/test_coverage_checker/test_coverage_checker_checks.py
+      tests/test_coverage_checker/test_coverage_checker_map.py tests/test_coverage_checker/test_planned_mirror.py
+      tests/test_coverage_checker/test_test_coverage_checker.py tests/test_dead_code_detector.py
+      tests/test_dependency_graph.py tests/test_dependency_graph_memo.py tests/test_dependency_graph_reachable_view.py
+      tests/test_extract_imports.py tests/test_import_governance.py tests/validate/test_pytest_diff_coverage.py
+      tests/validate/test_tiers.py tests/checks/contracts/test_release_import_boundary.py
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py tests/checks/registry/test_manifest_contracts.py
+      tests/test_plan_obligations.py tests/verification_graduation -q -n 4
+    expected: >-
+      exit 0, no failures; about three minutes on four workers
+    fix_if: >-
+      a temporary repository that builds a graph without declaring its roots: call declare_source_roots in its setup,
+      never add a default to the reader
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      a sweep over existing suites that CI's own selection already runs
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      Full presubmit tier on the committed clean tree, per handoff_policy, as a background task with a 7200000 ms
+      timeout.
+    command: >-
+      bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      exit 0 and a verified head
+    fix_if: >-
+      fix the named finding in the scope files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/checks/_source_roots.py
+    behavior: >-
+      declared, undeclared and invalid lists are told apart, and no caller gets an empty list instead of an error
+    verification_step: 2
+    test_selector: tests/checks/test__source_roots.py::test_states
+    red_green_expectation: "red before (no such module), green after"
+  - source: scripts/checks/_testpaths.py
+    behavior: >-
+      both readers refuse the same entry shapes, each naming its own key
+    verification_step: 2
+    test_selector: tests/checks/test__source_roots.py::test_states
+    red_green_expectation: "red before (no such module), green after"
+  - source: pyproject.toml
+    behavior: >-
+      the package folder is a declared source root and is a graph node under its import name
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_every_declared_root_is_seen_live
+    red_green_expectation: "red before (no declaration), green after"
+  - source: .importlinter
+    behavior: >-
+      the live rule that ontheloop never imports scripts or src breaks on a planted import
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+    red_green_expectation: "red before (no such contract), green after"
+  - source: scripts/import_governance.py
+    behavior: >-
+      a root the import graph would read as empty is refused, not passed
+    verification_step: 5
+    test_selector: tests/test_import_governance.py::TestRunImportContracts::test_a_declared_root_without_an_init_file_is_refused
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/typing/mypy_baseline.py
+    behavior: >-
+      a type error in a package module is counted
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+    red_green_expectation: "red before, green after"
+  - source: scripts/validate.py
+    behavior: >-
+      the fast tier's mypy call carries the import bases of every root
+    verification_step: 5
+    test_selector: tests/validate/test_tiers.py::TestPreModeDiffAware::test_mypy_gets_the_import_base_of_every_source_root
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/_pytest_diff.py
+    behavior: >-
+      a changed module of any declared root is traced for coverage
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_changed_package_module_is_traced_for_coverage
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/misc/validate_diff_coverage.py
+    behavior: >-
+      the diff it judges covers every declared folder
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_changed_and_new_package_lines_reach_diff_coverage
+    red_green_expectation: "red before, green after"
+  - source: scripts/test_coverage_checker.py
+    behavior: >-
+      a package module is governed and keeps the test home it had before it moved
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+    red_green_expectation: "red before, green after"
+  - source: scripts/extract_imports.py
+    behavior: >-
+      an import of a package module, and one made by it, is an edge
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_and_its_imports_are_in_the_graph
+    red_green_expectation: "red before, green after"
+  - source: scripts/dependency_graph.py
+    behavior: >-
+      a package module is a node under its import name
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_and_its_imports_are_in_the_graph
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/deps/affected_graph.py
+    behavior: >-
+      a changed package module seeds the selection
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/deps/affected_channels.py
+    behavior: >-
+      an added, changed or deleted distribution file selects the test that names its folder
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_distribution_file_selects_the_tests_that_name_its_folder
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/deps/affected_tests.py
+    behavior: >-
+      the test of a changed package module is selected without the fallback
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/deps/validate_pre_glob_closure.py
+    behavior: >-
+      a package module in a check's closure resolves to its file, so a missing glob is named
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_glob_closure_names_the_package_file
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: >-
+      a third-party import made by a package module is in the vendor graph
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_vendor_graph_sees_a_package_module
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: >-
+      a declared root in a nested folder is read at head and at the base
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_declared_root_in_a_nested_folder_is_read_on_both_sides
+    red_green_expectation: "red before (the root is not at the top of the tree), green after"
+  - source: scripts/checks/hygiene/validate_first_party_packages.py
+    behavior: >-
+      an own list that leaves the package out is named by file and line
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test_validate_first_party_packages.py::test_an_own_list_that_leaves_the_package_out_is_named
+    red_green_expectation: "red before, green after"
+  - source: scripts/checks/_schema.py
+    behavior: >-
+      every check's shared globs hold the two reader files
+    verification_step: 5
+    test_selector: tests/checks/test__schema.py::test_shared_globs_carry_resolver
+    red_green_expectation: "red before (two globs), green after"
+  - source: docs/contracts/fast-tier.yaml
+    behavior: the two sentences say what test selection does with the root list and with a distribution file
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_distribution_file_selects_the_tests_that_name_its_folder
+    waiver_reason: descriptive text and a log entry that no code reads; the behaviour they state is asserted by this node and by the affected_tests.py row
+  - source: tests/test_import_governance.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_import_governance.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/test_package_source_root.py
+    behavior: test support for the source rows above
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_root.py::test_a_package_module_is_typed_covered_selected_and_import_checked
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/test__source_roots.py
+    behavior: test support for the source rows above
+    verification_step: 2
+    test_selector: tests/checks/test__source_roots.py::test_states
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/fixtures/declared_testpaths.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/test__source_roots.py::test_files_on_disk
+    waiver_reason: a fixture helper; every scope test that builds a temporary repository runs it
+  - source: tests/fixtures/plan_lint_fixtures.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_plan_obligations.py
+    waiver_reason: a fixture builder; the plan-lint suites run it
+  - source: tests/checks/hygiene/test_validate_first_party_packages.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/hygiene/test_validate_first_party_packages.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_coverage_checker/test_coverage_checker_map.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_coverage_checker/test_coverage_checker_map.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/contracts/test_release_import_boundary.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_release_import_boundary.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/test__schema.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/test__schema.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/hygiene/test_validate_raises_reporting.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/hygiene/test_validate_raises_reporting.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/verification_graduation/conftest.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/verification_graduation
+    waiver_reason: a fixture copy list; the folder's own suite runs it
+  - source: tests/checks/deps/affected_tests/test_channels.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/affected_tests/test_channels.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/affected_tests/test_conftest_subtree.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/affected_tests/test_conftest_subtree.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/affected_tests/test_derivation.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/affected_tests/test_derivation.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/affected_tests/test_recall_channels.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/affected_tests/test_recall_channels.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/affected_tests/test_residue_budget.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/affected_tests/test_residue_budget.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/affected_tests/test_scan_resilience.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/affected_tests/test_scan_resilience.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/test_affected_channels.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/test_affected_channels.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/test_affected_graph.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/test_affected_graph.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/test_deps_verification_domains_read_through_resolver.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/test_deps_verification_domains_read_through_resolver.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/test_validate_range_legs.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/test_validate_range_legs.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/validate_pre_glob_closure/test_blocking_contract.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/validate_pre_glob_closure/test_blocking_contract.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/deps/validate_pre_glob_closure/test_uncovered_after_edges.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/deps/validate_pre_glob_closure/test_uncovered_after_edges.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/misc/test_validate_diff_coverage.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/misc/test_validate_diff_coverage.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/checks/typing/test_mypy_baseline.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/checks/typing/test_mypy_baseline.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/recs_related/test_neighbourhood.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/recs_related/test_neighbourhood.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/recs_related/test_related_recs.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/recs_related/test_related_recs.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_ci_rca_coverage.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_ci_rca_coverage.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_coverage_checker/test_coverage_checker_checks.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_coverage_checker/test_coverage_checker_checks.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_coverage_checker/test_planned_mirror.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_coverage_checker/test_planned_mirror.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_coverage_checker/test_test_coverage_checker.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_coverage_checker/test_test_coverage_checker.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_dead_code_detector.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_dead_code_detector.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_dependency_graph.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_dependency_graph.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_dependency_graph_memo.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_dependency_graph_memo.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_dependency_graph_reachable_view.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_dependency_graph_reachable_view.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/test_extract_imports.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/test_extract_imports.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/validate/test_pytest_diff_coverage.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/validate/test_pytest_diff_coverage.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+  - source: tests/validate/test_tiers.py
+    behavior: test support for the source rows above
+    verification_step: 5
+    test_selector: tests/validate/test_tiers.py
+    waiver_reason: the test file is itself the evidence for the source rows above
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    No workflow, trigger or item flow changes; the edited modules read the repository and report.
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/checks/deps/test_affected_channels.py::TestIsExtraTreePy::test_first_party_trees_are_not_extra_tree", disposition: refactor, cite: "tests/checks/deps/test_affected_channels.py::TestIsExtraTreePy::test_first_party_trees_are_not_extra_tree"}
+  - {candidate: "[assertion-changed] tests/checks/deps/test_affected_channels.py::TestIsExtraTreePy::test_non_python_is_not_extra_tree", disposition: refactor, cite: "tests/checks/deps/test_affected_channels.py::TestIsExtraTreePy::test_non_python_is_not_extra_tree"}
+  - {candidate: "[assertion-changed] tests/checks/deps/test_affected_channels.py::TestIsExtraTreePy::test_repo_edge_python_files_are_extra_tree", disposition: refactor, cite: "tests/checks/deps/test_affected_channels.py::TestIsExtraTreePy::test_repo_edge_python_files_are_extra_tree"}
+  - {candidate: "[assertion-changed] tests/checks/deps/test_affected_graph.py::TestChangedPathPredicates::test_source_py_predicate_admits_only_non_test_src_and_scripts", disposition: refactor, cite: "tests/checks/deps/test_affected_graph.py::TestChangedPathPredicates::test_source_py_predicate_admits_only_non_test_src_and_scripts"}
+  - {candidate: "[assertion-changed] tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_selection_follows_declared_testpaths", disposition: refactor, cite: "tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_selection_follows_declared_testpaths"}
+  - {candidate: "[assertion-changed] tests/checks/hygiene/test_validate_raises_reporting.py::TestRegistrationSurfaces::test_manifest_entry_declares_both_tiers", disposition: refactor, cite: "tests/checks/hygiene/test_validate_raises_reporting.py::TestRegistrationSurfaces::test_manifest_entry_declares_both_tiers"}
+  - {candidate: "[assertion-changed] tests/checks/test__schema.py::test_shared_globs_carry_resolver", disposition: refactor, cite: "tests/checks/test__schema.py::test_shared_globs_carry_resolver"}
+  - {candidate: "[assertion-changed] tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_backslash_normalised", disposition: refactor, cite: "tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_backslash_normalised"}
+  - {candidate: "[assertion-changed] tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_counts_only_error_lines_and_sums_per_file", disposition: refactor, cite: "tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_counts_only_error_lines_and_sums_per_file"}
+  - {candidate: "[assertion-changed] tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_found_errors_summary_line_alone_not_miscounted", disposition: refactor, cite: "tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_found_errors_summary_line_alone_not_miscounted"}
+  - {candidate: "[assertion-changed] tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_paths_outside_scripts_and_src_excluded", disposition: refactor, cite: "tests/checks/typing/test_mypy_baseline.py::TestParseErrorCounts::test_paths_outside_scripts_and_src_excluded"}
+  - {candidate: "[assertion-changed] tests/checks/typing/test_mypy_baseline.py::TestRunMypy::test_found_errors_terminator_parses_and_invokes_correctly", disposition: refactor, cite: "tests/checks/typing/test_mypy_baseline.py::TestRunMypy::test_found_errors_terminator_parses_and_invokes_correctly"}
+  - {candidate: "[assertion-changed] tests/validate/test_pytest_diff_coverage.py::TestTracedScopeUnionsBothDiffDerivations::test_tip_probe_uses_the_same_base_validate_diff_coverage_classifies_against", disposition: refactor, cite: "tests/validate/test_pytest_diff_coverage.py::TestTracedScopeUnionsBothDiffDerivations::test_tip_probe_uses_the_same_base_validate_diff_coverage_classifies_against"}
+constraints:
+  - "Build after rec-5814 (a rec dependency; this plan edits the two files it creates) and after rec-6812 (agreed with its planner; its files are then judged from the first day)."
+  - "The reader never falls back to scripts and src. A gate fails on an undeclared list, test selection takes the loud edited-set fallback, and a library function either takes the roots as a parameter or, when it keeps its signature (build_graph, map_source_to_test, get_changed_source_files, changed_source_files, extract_first_party_imports), reads them under its root and lets SourceRootsError through, so run_pytest_diff stops and names the declaration (test_an_undeclared_list_stops_the_diff_run_by_name). None returns an empty result."
+  - "No assertion in an existing test is loosened or removed (Decision 235); a changed pin gains the package folder or an argument, never loses one. The thirteen such pins are the weakening_dispositions rows; the build keeps those rows equal to the candidates it really has."
+  - "Coverage homes: each changed source reaches 100% in its own mirror test (validate_test_coverage, checked on the prototype). tests/checks/test__testpaths.py kept: its existing nodes reach every changed line of _testpaths.py. tests/checks/deps/test_validate_vendor_sdk_boundary.py kept: its existing nodes reach every changed line of validate_vendor_sdk_boundary.py."
+  - "Graduated shards kept, not edited; the nodes they name keep their names and claims: backlog-health-package-suite, ci-rca-coverage-derive, ci-rca-smoke-direct-inputs, conformance-suite-selection-derive, conformance-suite-selection-scan, coverage-checker-map-covers-vp-replay-split, coverage-checker-move-no-stale-refs, coverage-checker-untracked-new-source, coverage-home-planned-mirror, deps-verification-checks-onto-resolver, diff-coverage-reports-uncovered-added-line, first-party-packages-guard, lockfile-sync-commented-absurd-bump-fails, lockfile-sync-hash-without-whitespace-not-comment, lockfile-sync-live-declarations-all-parsed, lockfile-sync-unparseable-declaration-fails, mapped-coverage-diagnostic-contract, mapping-repo-wide-non-regression, mcp-declaration-caps-next-major, mcp-declaration-test-has-no-pinned-1x-literal, mcp-lock-major-compatibility, mcp-server-lock-data-edge, mypy-moved-from-same-diff-proof, plan-document-concern-split-mapping, plan-phase-cost-acceptance, pre-driver-pin-only-diff-lints-whole-tree, pre-glob-closure-blocking-on-uncovered-import, pre-glob-closure-inert-floor-discriminates, pre-tier-registry-isolation-guard, recs-related-neighbourhood, recs-related-one-call-why-envelope, roadmap-models-mirror-package-mapping, setup-cloud-affected-data-edge, telemetry-writer-test-homes."
+  - "No budget raise (Decision 128). Measure every NEAR_CAP row against main first (scripts.roadmap.plan_obligations --plan prints main's counts; a figure in a row is the prototype's). If main has grown, move the new lines into _source_roots.py; if a test file would cross 500, put its new node in test__source_roots.py or test_package_source_root.py. If neither is enough, stop and report a plan defect."
+  - "Leave these alone: recs_related, ci_rca, consolidation_inventory, plan_lint, derived_list_scan and plan_scope_entry (rec-6825); lint and the other source-reading checks (rec-6827); the two code-reviewer input files (rec-6820). A contested exempt row goes to its owning rec, not into this build."
+  - "No CI job, workflow or step; nothing is published, named or released."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Everything below is in /mnt/project-files/installable-package/rec-6814/. Design: a blind Fable consult (advisor-brief/ADVICE.md). Prototype of every scope row on main ab7cb6ad: PROTOTYPE.diff, then PROTOTYPE-release-import-boundary.diff once rec-5814's build is on main. The whole unit suite passes on it (about 33,000 tests; one more fails only on the scratch copy's .venv link), steps 1 to 4 were run on it, and each red-before node was seen red with its source put back to main. The build owns every line."
+  - "Fork, decided with notice: the list is mypy's own files key, not a new table. mypy reads that key anyway, and a second list could drift (Decision 301). import-linter has no way to read it, so its copy is pinned by a check."
+  - "Fork, decided with notice: tests of package code stay at tests/<area>/, not tests/ontheloop/, so a moved module keeps its test (Decision 131's mirror). Two sources with one home cannot arise until rec-6817 leaves an alias behind; its plan settles that."
+  - "Cut out for size: with rec-6827's files in, selection_budget predicts a breach (1420 s against 1110 s). rec-6817 and rec-6818, the first parts that move code, depend on rec-6825 and rec-6827, so no module moves while a check still skips the package. Only rec-6812's small new modules sit there meanwhile; they pass types, import rules and lint today."
+  - "selection_budget on this scope: breadth_waived, 332 test files (test half 287 to 1092 s against 1092 s); the graph, the reader and validate_first_party_packages.py select them and no edit can be dropped. The same files took ten minutes on four workers here."
+  - "red_overlap 2026-12-23 (main ab7cb6ad): blocked, slo_breached, by rec-6518 and rec-6784, shared paths none for either. Deferral rationale: both are telemetry defects owned by another workspace, no file here is in their scope, and this pull request adds a plan only. The build starts once red_overlap reads clear or the operator defers them."
+  - "Other work on these files: PR 3153 edits test_coverage_checker.py and mypy_baseline.py (it merges first or the later one rebases). Unbuilt plans, no shared lines: small-check-domains-onto-resolver (one line more in _pytest_diff.py makes 499 of 500), persona-host-onto-resolver (.importlinter, another contract), aws-profile-literals-use-resolver (affected_tests.py), ci-rca-taxonomy-split."
+  - "Decision-scout round 1: FLAGS_FOUND, one WARN, adopted: Decision 281 cl.2 says a failed derivation takes the edited set, so the wording is corrected and fast-tier.yaml, its delegate, is in scope. It replaces Decision 135 here, and Decision 235 is now cited. CITE 128, 131, 159, 161, 235, 281, 292, 293, 301. Decisions triaged: 264 of 264. Roadmap items intersected: 21; CONFLICT: 0; RELATED: 21. Serves: NS.7 2/5 -- The one list lets code move into the installable, adopter-owned core without losing its checks. It is enabling work; nothing reaches an adopter here."
+  - "Decision 161 cl.2 calls the type roster scripts/ and src/; this change widens it by the package folder, where a file with no baseline row starts at zero errors. It only tightens, so no dated note here; rec-6817, the first plan that moves code, carries the note."
+  - "new_imports is left off the scope rows on purpose: the companion lint reads main's globs and would ask for four _manifest.py files that do not change (see the _schema.py row; step 4 proves it)."
+  - "Decision-scout round 2: FLAGS_FOUND, no contradiction, same CITE list and counts; one NOTE (Decision 301), adopted: the full tier's 37% floor (pyproject.toml [tool.coverage.run] source, _scaffolding.py --cov=src) stays src-only here. rec-6827 owns it, before any src module moves. Round 3: the same, one NOTE (Decision 211), deferred to rec-6827 with the tested edit: SA-22 in structural-assumptions.yaml also names the new list. In this scope that one line turns the selection budget into a breach (1122 s against 1110 s)."
+  - "fast_tier_harness.py is unchanged. Its worker imports the selection code from the prepared historical worktree, not from this checkout (lines 240-247, 340-350); that tree holds the historical files plus only what differs between the two engine refs (206-224, 314-320). A comparison with equal refs runs the historical tree's own fixed pair and never reads the declaration: compare --case pr-1126 on the prototype exits 0 with 103 test files and 2,495 nodes on each side, no fallback. A comparison whose candidate edits affected_tests.py fails to import with or without this plan, because the overlay leaves out unchanged modules the historical trees lack (on main ab7cb6ad: scripts.checks._testpaths, 16 of 16 cases). This plan neither causes nor repairs that; rec-6831 owns it. Evidence and ruling: advisor-brief/HARNESS-FINDING.md."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - scripts/checks/contracts/release_import_boundary.py is on main (rec-5814's build)
+  - "scripts/release/distribution.py is on main (rec-6812's build) and tests/release/test_distribution.py holds the string packages/ontheloop-py; without that string a change to the package does not select it: report it to the coordinator, never edit the file here"
+  - red_overlap re-run on this plan reads clear, or the operator has deferred the reds it names
+execution_steps:
+  - "Write tests/checks/deps/test_package_source_root.py and tests/checks/test__source_roots.py. Post: both are red (no reader, no declaration)."
+  - "Pre: the two builds are on main. Write _source_roots.py, the entry_problem change, the pyproject.toml line and declare_source_roots. Post: test__source_roots.py is green."
+  - "Move the consumers over, graph first (extract_imports, dependency_graph, affected_*), then typing and coverage, then the import rules with .importlinter. Declare the roots in each temporary repository that goes red. Post: step 1 is green."
+  - "Adapt release_import_boundary.py, extend validate_first_party_packages.py and COMMON_GLOBS. Post: steps 2 to 5 pass."
+  - Execute the rest of the Verification Plan step by step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - "Open the build PR with Resolves: rec-6814 in the squash-merge body; merge on green through scripts.session.merge_pr."
+  - "Report: what was implemented, verification results"
+rollback: Revert the squash commit. The list, its reader and its callers go together; no data or state changes.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:dc62ace065190facb8e70f5d40a78410cd207eed6a6773ba5db9587e502bf14a"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:106f55b8fd76c91c755db3b87f5abf06580f19a6945a34221b8cef5bff177f85"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158982331375
+    findings:
+      - {id: "5d:affected-tests-channel-signature", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/affected_tests.py]", subject: "_import_closure_channel keeps three arguments; the test that replaces it runs in step 5", disposition: fixed}
+      - {id: "5d:undeclared-outcome-for-library-consumers", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "functions that keep their signature raise SourceRootsError", disposition: fixed}
+      - {id: "5d:first-party-packages-existing-nodes", severity: nit, origin: judgement, anchor: "scope[tests/checks/hygiene/test_validate_first_party_packages.py]", subject: "one existing node declares its roots, the other is not reached", disposition: fixed}
+      - {id: "12n:two-near-cap-rows-without-figures", severity: nit, origin: mechanical, anchor: "scope[tests/test_import_governance.py]", subject: "485 and 483 of 500 measured; relief named for test files", disposition: fixed}
+      - {id: "12c-1:pytest-diff-obligation-selector", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/_pytest_diff.py]", subject: "a nested-root tracing node, run in step 1", disposition: fixed}
+      - {id: "5d:common-globs-ten-claim", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/_schema.py]", subject: "13 checks reach the readers, ten need the globs and hold them", disposition: fixed}
+      - {id: "5d:fast-tier-harness-overlay", severity: nit, origin: judgement, anchor: "context[fast_tier_harness]", subject: "the overlay carries pyproject.toml across this change", disposition: fixed}
+      - {id: "12l:phase-names-in-progress-item", severity: nit, origin: mechanical, anchor: "phase", subject: "the phase already says it closes no criterion; the item id is the scout's input and stays", disposition: disputed}
+      - {id: "6:decision-161-scope-widening", severity: nit, origin: judgement, anchor: "context[Decision 161]", subject: "rec-6817 carries the dated note", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158996382374
+    findings:
+      - {id: "5d:constraints[2]", severity: blocking, origin: judgement, anchor: "constraints[2]", subject: "test_dead_code_detector.py is in scope; the whole suite, run on the prototype, names no other file", disposition: fixed}
+      - {id: "5d:tests-validate-test-tiers-temp-repos", severity: nit, origin: judgement, anchor: "scope[tests/validate/test_tiers.py]", subject: "the row names the roadmap-guard repositories", disposition: fixed}
+      - {id: "5d:verification_plan[step=3]-origin-main", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "step 3 fetches origin/main and removes its worktree on failure", disposition: fixed}
+      - {id: "5d:verification_plan[step=3]-import-linter-output", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "the arrow form was read from the prototype's own run; the expected line says so", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/_schema.py]-glob-count", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_schema.py]", subject: "counted by walking every gated entry's closure on the prototype; step 4 proves it", disposition: fixed}
+      - {id: "10:scope[scripts/checks/hygiene/validate_first_party_packages.py]-partial-list-rule", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_first_party_packages.py]", subject: "flagged and unflagged shapes and every exempt file named", disposition: fixed}
+      - {id: "10:scope[scripts/checks/_source_roots.py]-present-key-forms", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_source_roots.py]", subject: "both forms are refused and named in the row", disposition: fixed}
+      - {id: "6:context[Decision 161]", severity: nit, origin: judgement, anchor: "context[Decision 161]", subject: "rec-6817 carries the dated note, read back from its record", disposition: fixed}
+      - {id: "12l:phase", severity: nit, origin: mechanical, anchor: "phase", subject: "the criterion id is gone from the phase", disposition: fixed}
+      - {id: "8:scope-breadth", severity: nit, origin: judgement, anchor: "scope", subject: "a contested exempt row goes to its owning rec, as a constraint", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4dfbc40886d65f5cf9fefe539da4a94e7f3a6aa5e6b082336d45b862b880bab3"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159025810201
+    findings:
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the criterion and the .importlinter row say the four vendor-sdk-freeze contracts only gain ontheloop in source_modules", disposition: applied-wording}
+      - {id: "6:context[round-3-SA-22]", severity: nit, origin: judgement, anchor: "context[Round 3]", subject: "leave SA-22 in structural-assumptions.yaml alone here; rec-6827 owns that edit and its context carries it (read back)", disposition: build-note}
+      - {id: "5d:scope[tests/checks/misc/test_validate_diff_coverage.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/misc/test_validate_diff_coverage.py]", subject: "TestAddedLineNumbersByFile passes Path('/repo') twice; pass tmp_path with declared source roots instead, and keep both asserted results as they are", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/hygiene/validate_first_party_packages.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_first_party_packages.py]", subject: "run partial_root_lists over the live tree first; an offender missing from the exempt table cites its owning rec, or is reported as a plan defect when no rec owns it", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159032922205
+    findings:
+      - {id: "5d:context[fast_tier_harness]", severity: blocking, origin: judgement, anchor: "context[fast_tier_harness]", subject: "the baseline runs the historical tree's own code and reads no declaration; the evidence replaces the wrong sentence, and rec-6831 owns the failure main already has", disposition: disputed}
+      - {id: "5d:scope[scripts/checks/hygiene/validate_first_party_packages.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_first_party_packages.py]", subject: "the row says the table equals the rule's finds on main and is built from a live run", disposition: fixed}
+      - {id: "5d:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "a new node pins that run_pytest_diff stops and names the undeclared list", disposition: fixed}
+      - {id: "12n:constraints[5]", severity: nit, origin: judgement, anchor: "constraints[5]", subject: "the constraint names the command that prints main's counts", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/159047974984
+    findings:
+      - {id: "9:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "before starting, confirm that registry.resolve finds validate_release_import_boundary; report another name instead of editing step 4", disposition: build-note}
+      - {id: "10:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "let the error through validate_test_coverage and validate_diff_coverage; it names the declaration, and a stack trace there is accepted", disposition: build-note}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "read the criterion as the shapes the validate_first_party_packages row lists; the shapes it leaves out do not have to fail", disposition: build-note}
+      - {id: "12l:phase", severity: nit, origin: mechanical, anchor: "phase", subject: "close no T4.40 criterion; c36 belongs to rec-5593", disposition: build-note}
+      - {id: "12n:scope[tests/test_dependency_graph.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_dependency_graph.py]", subject: "measure this file first; if it needs over 7 more lines, declare the roots in tests/fixtures/declared_testpaths.py and call that from the base helper", disposition: build-note}
+      - {id: "5d:context[fast_tier_harness]", severity: nit, origin: judgement, anchor: "context[fast_tier_harness]", subject: "leave the harness alone; its figures are the prototype's own runs, recorded in advisor-brief/HARNESS-FINDING.md", disposition: build-note}

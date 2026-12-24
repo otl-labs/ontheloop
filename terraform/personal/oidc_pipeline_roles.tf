@@ -19,8 +19,8 @@
 #     drift workflow (which sets this exact role-session-name) can satisfy this statement.
 #   - PR-sub statement: sub in {pull_request, ref:refs/pull/*} AND sts:RoleSessionName
 #     StringNotEquals the reserved name -- a PR-context assumption can NEVER present the
-#     reserved session-name (the ducklake-artifacts job sets a distinct, non-reserved
-#     value), so it structurally cannot satisfy the main-sub statement either.
+#     reserved session-name, so it structurally cannot satisfy the main-sub statement either.
+#     No workflow uses this statement since the ducklake-artifacts job moved to github_ci_pr (rec-6599).
 # A PR-context assumption therefore cannot obtain the reserved session-name under ANY
 # statement -- the trust half of the fail-closed guarantee. The permission half (below) adds
 # the aws:userid condition on ConvergenceRecordWrite so even a hypothetical main-sub session

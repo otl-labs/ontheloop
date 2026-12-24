@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import sys
 
+from scripts.paths import current
 from scripts.postflight import _common
 from scripts.telemetry_capture.status_line import emit_status
 
@@ -21,7 +22,7 @@ def _load_max_age_days() -> int:
     Falls back to DEFAULT_MAX_AGE_DAYS when the key is missing or
     the file cannot be parsed.
     """
-    config_path = _common.ROOT / "config" / "config.yaml"
+    config_path = current().project_root / "config" / "config.yaml"
     if not config_path.exists():
         return _common.DEFAULT_MAX_AGE_DAYS
     try:
@@ -63,12 +64,14 @@ def prune_telemetry_logs(
         "skipped": [],
     }
 
-    if not _common.LOGS_DIR.is_dir():
+    logs_dir = current().project_root / "logs"
+    if not logs_dir.is_dir():
         return result
 
-    _common.ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    archive_dir = logs_dir / "archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
 
-    for jsonl_file in sorted(_common.LOGS_DIR.glob("*.jsonl")):
+    for jsonl_file in sorted(logs_dir.glob("*.jsonl")):
         if jsonl_file.name in _common._PRUNE_SKIP_NAMES:
             result["skipped"].append(jsonl_file.name)
             continue
@@ -102,7 +105,7 @@ def prune_telemetry_logs(
             continue
 
         archive_name = f"{jsonl_file.stem}-{today.isoformat()}.jsonl"
-        archive_path = _common.ARCHIVE_DIR / archive_name
+        archive_path = archive_dir / archive_name
         with open(archive_path, "a", encoding="utf-8") as fh:
             fh.write("\n".join(archive) + "\n")
 
@@ -159,7 +162,7 @@ def _stage_document_derived_tables() -> None:
 
 def run_log_housekeeping() -> int:
     """Commit and push uncommitted JSONL log files."""
-    logs_dir = _common.ROOT / "logs"
+    logs_dir = current().project_root / "logs"
     if not logs_dir.exists():
         print("No logs/ directory found.")
         return 0

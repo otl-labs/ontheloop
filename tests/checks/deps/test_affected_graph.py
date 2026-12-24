@@ -221,3 +221,41 @@ class TestDottedName:
         assert ag._dotted_name("notes.txt") is None
         assert ag._dotted_name("tests/bad-name/helper.py") is None
         assert ag._dotted_name("__init__.py") is None
+
+
+class TestRegisteredCheckSelectsRegistryTests:
+    """A changed registered check selects the mirror tests of the registry that runs it (rec-6492)."""
+
+    @staticmethod
+    def _tree(tmp_path: Path) -> None:
+        _write(tmp_path, "scripts/checks/registry.py", "from scripts.checks.dom import _manifest\n")
+        _write(tmp_path, "scripts/checks/dom/_manifest.py", 'ENTRIES = ("scripts.checks.dom.validate_a",)\n')
+        _write(tmp_path, "scripts/checks/dom/validate_a.py", "x = 1\n")
+        _write(tmp_path, "scripts/checks/dom/validate_ab.py", "x = 1\n")
+        _write(tmp_path, "tests/checks/registry/test_seq.py", "def test_x():\n    pass\n")
+
+    def test_registered_check_selects_the_registry_mirror(self, tmp_path: Path) -> None:
+        self._tree(tmp_path)
+        with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+            hits = ag._mirror_map_channel(["scripts/checks/dom/validate_a.py"], tmp_path)
+        assert hits == {"tests/checks/registry/test_seq.py"}
+
+    def test_unregistered_module_and_manifestless_package_select_nothing(self, tmp_path: Path) -> None:
+        self._tree(tmp_path)
+        _write(tmp_path, "scripts/other/tool.py", "x = 1\n")
+        with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+            hits = ag._mirror_map_channel(["scripts/checks/dom/validate_ab.py", "scripts/other/tool.py"], tmp_path)
+        assert hits == set()
+
+    def test_no_registry_above_the_package_selects_nothing(self, tmp_path: Path) -> None:
+        self._tree(tmp_path)
+        (tmp_path / "scripts/checks/registry.py").unlink()
+        with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+            assert ag._mirror_map_channel(["scripts/checks/dom/validate_a.py"], tmp_path) == set()
+
+
+def test_unreadable_manifest_drops_only_the_registry_edge(tmp_path: Path) -> None:
+    _write(tmp_path, "scripts/checks/registry.py", "x = 1\n")
+    _write(tmp_path, "scripts/checks/dom/validate_a.py", "x = 1\n")
+    (tmp_path / "scripts/checks/dom/_manifest.py").write_bytes(b"\xff")
+    assert ag._registry_dispatching(tmp_path / "scripts/checks/dom/validate_a.py", tmp_path) is None

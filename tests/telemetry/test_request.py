@@ -16,6 +16,7 @@ from src.telemetry.request import (
     AppendRequest,
     RequestError,
     TableShape,
+    has_lone_surrogate,
     parse_append_request,
 )
 from tests.fixtures.turn_capture_ducklake import load_specs
@@ -147,6 +148,26 @@ def test_lone_surrogate_strings_are_refused() -> None:
     assert (located.table, located.row, located.column) == ("telemetry_sessions", 1, None)
     paired = body(("telemetry_sessions", [session_row(workflow=json.loads('"\\ud83d\\ude00"'))]))
     assert parse_append_request(paired, shapes()).batches[0][1][0]["workflow"] == "\U0001f600"
+
+
+def test_the_surrogate_scan_costs_the_same_calls_for_any_length() -> None:
+    """A per-character Python loop here took most of a 48 MiB ingest under coverage (rec-6574)."""
+
+    def calls(text: str) -> int:
+        seen: list[str] = []
+        previous = sys.getprofile()
+        sys.setprofile(lambda _frame, event, _arg: seen.append(event))
+        try:
+            has_lone_surrogate(text)
+        finally:
+            sys.setprofile(previous)
+        return len(seen)
+
+    assert calls("w" * 10_000) == calls("w")
+    for bad in ("\ud800", "\udbff", "\udc00", "\udfff"):
+        assert has_lone_surrogate("w" * 10_000 + bad)
+    for good in ("", "\ud7ff", "\ue000", "\U0001f600", "\x00"):
+        assert not has_lone_surrogate(good)
 
 
 def test_nul_in_catalog_bound_strings_is_refused() -> None:

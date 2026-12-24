@@ -88,8 +88,7 @@ def test_failure_appends(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_manifest_entry() -> None:
-    """Read by AST, not import: importing _manifest here would pull this test into the nearest
-    affected-set layer and tip test_driver_tests_survive_the_cap's pinned residue budget."""
+    """The manifest registers the check; read by AST, so no manifest is imported."""
     source = Path(coverage.__file__).parents[1].joinpath("checks/misc/_manifest.py").read_text(encoding="utf-8")
     calls = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Entry"]
     entry = next(c for c in calls if {k.arg: k.value for k in c.keywords}["name"].value == "validate_ci_rca_coverage")

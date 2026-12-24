@@ -28,7 +28,10 @@ def _v(body: str) -> str:
     ("body", "needle"),
     [
         ("bogus: 1\n", "bogus: unknown key"),
-        ("clouds: {aws: {profile: dev}}\n", "clouds.aws.profile: is a machine setting homed in clone_file"),
+        (
+            "ports: {catalog: {local_file: {path: x}}}\n",
+            "ports.catalog.local_file.path: is a machine setting homed in clone_file",
+        ),
         ("clouds: {aws: {region: 5}}\n", "clouds.aws.region: must be a string"),
         ("gates: {plan_critic: {advisory_runs: on}}\n", "gates.plan_critic.advisory_runs: must be one of"),
         ("on: 1\n", "a non-string key"),
