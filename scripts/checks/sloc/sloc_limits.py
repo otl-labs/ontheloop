@@ -10,7 +10,7 @@ _BUDGETS_HEADER = (
     "# SLOC budget registry (Decision 102, amends Decision 43; whole-repo per Decision 130).\n"
     "# Each entry pins a whole-repo Python file (any hand-authored directory) to its SLOC budget.\n"
     "# `validate --update-sloc-budgets` only lowers; it never seeds a newly-oversized file (decompose it, or register it\n"
-    "# deliberately with a marker).\n"
+    "# deliberately with a raise-approved marker).\n"
     "# Ratchet rule: docs/contracts/marker-grammar.yaml#ratchets row sloc_budgets\n"
 )
 

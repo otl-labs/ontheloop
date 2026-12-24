@@ -195,7 +195,7 @@ def test_ratchet_files_do_not_restate_the_rule() -> None:
     assert "inline" not in mechanism["raise_mechanism"]
 
 
-def test_header_writers_emit_the_pointer() -> None:
+def test_header_writers_emit_the_pointer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts.checks.sloc import sloc_limits  # noqa: PLC0415
     from scripts.checks.typing import mypy_baseline  # noqa: PLC0415
 
@@ -205,6 +205,14 @@ def test_header_writers_emit_the_pointer() -> None:
     mypy_text = (ROOT / "config/mypy_baseline.yaml").read_text(encoding="utf-8")
     assert mypy_text.split("entries:\n")[0] + "entries:\n" == mypy_baseline._BASELINE_HEADER
     assert "ratchets row mypy_baseline" in mypy_baseline._BASELINE_HEADER
+    (tmp_path / "config").mkdir()
+    monkeypatch.setattr(sloc_limits._common, "ROOT", tmp_path)
+    monkeypatch.setattr(sloc_limits, "iter_gated_py_files", lambda: iter(()))
+    sloc_limits._update_sloc_budgets()
+    written = (tmp_path / "config" / "sloc_budgets.yaml").read_text(encoding="utf-8")
+    assert written == sloc_limits._BUDGETS_HEADER + "budgets: {}\n"
+    mypy_baseline._write_baseline(tmp_path / "mypy.yaml", {"a.py": 1})
+    assert (tmp_path / "mypy.yaml").read_text(encoding="utf-8") == mypy_baseline._BASELINE_HEADER + "  a.py: 1\n"
 
 
 def _docstring_nodes(tree: ast.AST) -> set[int]:

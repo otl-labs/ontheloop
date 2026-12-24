@@ -6,9 +6,9 @@ Collocates the baseline's semantics (load/parse/seed/update) with its enforcemen
 (`validate_mypy_ratchet`, `validate_mypy_baseline_edits`) in one file (AGENTS.md collocation
 rule), following the shape of the closest in-repo sibling scripts/checks/misc/coverage_baseline.py.
 
-A file with NO config/mypy_baseline.yaml entry carries an implicit baseline of 0 -- any mypy
-error on an unregistered file fails the ratchet (mirrors the implicit 500 in
-config/sloc_budgets.yaml and the implicit 100.0 in config/coverage_baseline.yaml). A file WITH
+A file with NO config/mypy_baseline.yaml entry carries DEFAULT_ERROR_COUNT -- any mypy
+error above it on an unregistered file fails the ratchet (mirrors SLOC_LIMIT for
+config/sloc_budgets.yaml and DEFAULT_COVERAGE_PCT for config/coverage_baseline.yaml). A file WITH
 an entry passes iff its measured error count is at or below that entry.
 
 Marker token is `raise-approved`, the one spelling every raised-ceiling guard uses; authorization
@@ -127,7 +127,7 @@ _SPEC = _marker_guard.RegistrySpec(
 @registry.register("validate_mypy_ratchet", owner="platform")
 def validate_mypy_ratchet(failed: list[str], measured: Optional[dict[str, int]] = None) -> None:
     """FULL TIER ONLY. Fails any file whose measured mypy error count exceeds its baseline
-    entry (or exceeds 0 when the file is unregistered -- the implicit-zero rule). A measured
+    entry (or DEFAULT_ERROR_COUNT when the file is unregistered). A measured
     count BELOW its baseline entry always passes, with a non-blocking ratchet-down advisory.
 
     `measured` is injectable for tests -- an explicit {path: count} skips invoking mypy

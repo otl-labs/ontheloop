@@ -15,7 +15,7 @@ correctly after the relocation (the patch mutates the attribute on that module o
 attribute lookup on the same object sees the patched value; a `from ... import name` binding
 would not).
 
-A changed file WITHOUT a config/coverage_baseline.yaml entry keeps the 100% standard
+A changed file WITHOUT a config/coverage_baseline.yaml entry keeps DEFAULT_COVERAGE_PCT
 (Decision 48 V2 row, narrowed by forward reference in the carrying Decision); a file WITH an
 entry passes iff measured >= that entry's threshold. Lowering an entry, or registering a new
 sub-100 entry, requires an inline `# baseline-lowered: dec-NNN <reason>` marker naming a real
