@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import typing
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from scripts.ops_portal._common import DECISIONS_JSONL
+from scripts.ops_portal._common import decisions_jsonl
 from src.schemas.annotations import DqAcceptedValues, DqNotNull
 from src.schemas.decision import DecisionPayload, DecisionRecord
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 _KNOWN_GOOD_DECISION = {
     "id": "dec-027",
@@ -174,6 +176,6 @@ class TestDecisionRecord:
         with pytest.raises(ValidationError):
             DecisionRecord.model_validate({**_VALID_DECISION_RECORD, "id": "rec-072"})
 
-    def test_decisions_jsonl_constant(self) -> None:
-        """DECISIONS_JSONL constant points at the correct path."""
-        assert DECISIONS_JSONL.as_posix() == "logs/.decisions-index.jsonl"
+    def test_decisions_jsonl_constant(self, fixture_project: Path) -> None:  # noqa: F811
+        """decisions_jsonl() names the runtime root's copy of the cache."""
+        assert decisions_jsonl() == fixture_project / "ontheloop" / ".local" / "logs" / ".decisions-index.jsonl"
