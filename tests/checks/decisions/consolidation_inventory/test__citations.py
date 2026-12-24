@@ -40,15 +40,22 @@ def test_every_anchored_form_is_found(tmp_path: Path, form: str) -> None:
 
 def test_each_searched_file_kind_is_read(tmp_path: Path) -> None:
     text = "Decision 9001 pt 2\n"
-    for rel in ("docs/contracts/c.yaml", "AGENTS.md", "docs/CLAUDE.md", ".claude/skills/s/SKILL.md", "docs/DECISIONS.md"):
+    for rel in (
+        "docs/contracts/c.yaml",
+        "AGENTS.md",
+        "docs/CLAUDE.md",
+        "docs/AGENTS.md",
+        ".claude/skills/s/SKILL.md",
+        "docs/DECISIONS.md",
+    ):
         _write(tmp_path, rel, text)
     _write(tmp_path, "scripts/m.py", 'X = "Decision 9001 pt 2"\n')
     _write(tmp_path, "src/m.py", 'X = """\nDecision 9001 pt 2\n"""\n')
     _write(tmp_path, "notes/other.md", text)
     found = {h.locator.split(":")[0] for h in _hits(tmp_path) if h.kind == "anchored_citation"}
     assert found == {
-        "docs/contracts/c.yaml", "AGENTS.md", "docs/CLAUDE.md", ".claude/skills/s/SKILL.md", "docs/DECISIONS.md",
-        "scripts/m.py", "src/m.py",
+        "docs/contracts/c.yaml", "AGENTS.md", "docs/CLAUDE.md", "docs/AGENTS.md", ".claude/skills/s/SKILL.md",
+        "docs/DECISIONS.md", "scripts/m.py", "src/m.py",
     }  # fmt: skip
 
 

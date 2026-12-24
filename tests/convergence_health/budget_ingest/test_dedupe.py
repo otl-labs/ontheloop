@@ -13,7 +13,18 @@ import pytest
 
 from scripts.convergence_health import budget_ingest as bi
 
-from .conftest import MARKERS, _artifact, _budget_block, _caller_for, _fetcher_for, _full_rec, _ingest_one, _rec, _ToyWarehouse
+from .conftest import (
+    MARKERS,
+    _artifact,
+    _artifacts_of,
+    _budget_block,
+    _caller_for,
+    _fetcher_for,
+    _full_rec,
+    _ingest_one,
+    _rec,
+    _ToyWarehouse,
+)
 
 _DROPPED = {
     "action": "drop",
@@ -111,11 +122,10 @@ def _tick(created: list[str], resolved: list[dict[str, Any]], open_recs: Optiona
         calls.append((action, fields))
         return "rec-4002"
 
+    blocks = [_budget_block(elapsed_s=400.0 + i, run_id=f"70{i}") for i in range(len(created))]
     result = bi.ingest_budget_breaches(
-        gh_caller=_caller_for([{**_artifact(i + 1), "created_at": stamp} for i, stamp in enumerate(created)]),
-        artifact_fetcher=_fetcher_for(
-            {i + 1: {"budget": _budget_block(elapsed_s=400.0 + i, run_id=f"70{i}")} for i in range(len(created))}
-        ),
+        gh_caller=_caller_for([{**art, "created_at": stamp} for art, stamp in zip(_artifacts_of(blocks), created)]),
+        artifact_fetcher=_fetcher_for({i + 1: {"budget": block} for i, block in enumerate(blocks)}),
         portal_caller=_portal,
         open_recs=open_recs or [],
         resolved_recs=resolved,
