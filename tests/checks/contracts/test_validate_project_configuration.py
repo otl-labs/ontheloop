@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 import shlex
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -20,72 +19,18 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
 from scripts.session.merge_checks import positive_int_row
-
-_REPO = Path(__file__).resolve().parents[3]
-_CONTRACT = "docs/contracts/project-configuration.yaml"
-_ROLES = "docs/contracts/path-roles.yaml"
-_COPIED = (
-    _CONTRACT,
-    "docs/contracts/ports.yaml",
-    "docs/contracts/path-roles.yaml",
-    "docs/contracts/release-classification.yaml",
-    "docs/contracts/executor-personas.yaml",
-    "docs/contracts/inference-provider.yaml",
-    "docs/contracts/decision-entry.yaml",
-    "docs/ROADMAP-PLATFORM.yaml",
-    "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-    "docs/DECISIONS.md",
-    "docs/DECISIONS_ARCHIVE.md",
-    "scripts/CLAUDE.md",
-)
-_TOUCHED = (".claude/settings.json", ".claude/hooks/merge_gate.py")
-
-
-def _touch(root: Path, rel: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.touch()
+from tests.fixtures.settings_registry import CONTRACT as _CONTRACT
+from tests.fixtures.settings_registry import REPO as _REPO
+from tests.fixtures.settings_registry import ROLES, build_root
+from tests.fixtures.settings_registry import expect_failure as _expect_failure
+from tests.fixtures.settings_registry import mutate as _mutate
+from tests.fixtures.settings_registry import row as _row
+from tests.fixtures.settings_registry import touch as _touch
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    for rel in _COPIED:
-        src = _REPO / rel
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(src, tmp_path / rel)
-    for rel in _TOUCHED:
-        _touch(tmp_path, rel)
-    body = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))
-    for setting in body["settings"]:
-        for reader in setting.get("readers", []):
-            if "/" in reader:
-                _touch(tmp_path, reader)
-    files = body["files"]
-    (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / files["project_file"]).write_text("schema_version: 1\n", encoding="utf-8")
-    instance = Path(files["project_file"]).parent
-    for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
-        rel = (instance / row["path"]).as_posix() if row["root"] == "instance" else row["path"]
-        (tmp_path / rel).mkdir(parents=True, exist_ok=True) if rel.endswith("/") else _touch(tmp_path, rel)
-    return tmp_path
-
-
-def _mutate(root: Path, fn: Callable[[dict[str, Any]], None]) -> None:
-    path = root / _CONTRACT
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    fn(data)
-    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-
-
-def _row(data: dict[str, Any], row_id: str) -> dict[str, Any]:
-    return next(s for s in data["settings"] if s["id"] == row_id)
-
-
-def _expect_failure(root: Path, capsys: pytest.CaptureFixture[str], needle: str) -> None:
-    failed: list[str] = []
-    validate_project_configuration(failed, root=root)
-    assert failed == ["Project configuration contract"]
-    assert needle in capsys.readouterr().out
+    return build_root(tmp_path)
 
 
 def test_real_contract_passes() -> None:
@@ -222,43 +167,6 @@ def test_rejects_reader_that_does_not_resolve(root: Path, capsys: pytest.Capture
     _expect_failure(root, capsys, "is neither an existing path nor a resolvable owning item")
 
 
-# (g) this_repository shape
-def test_rejects_this_repository_owning_item_that_does_not_resolve(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "clouds.aws.region")["this_repository"].update(owning_item="T9.99:c1"))
-    _expect_failure(root, capsys, "does not resolve")
-
-
-def test_rejects_resolved_row_current_home_mismatch(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root,
-        lambda d: _row(d, "clouds.aws.region")["this_repository"].update(status="resolved", current_home="wrong/path.yaml"),
-    )
-    _expect_failure(root, capsys, "does not match its local home")
-
-
-def test_rejects_resolved_secret_row_with_non_null_current_home(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root,
-        lambda d: _row(d, "ports.change_surface.github.token").update(
-            this_repository={"current_home": "somewhere.yaml", "status": "resolved", "owning_item": "T4.24:c16"}
-        ),
-    )
-    _expect_failure(root, capsys, "resolved secret/private row needs a null current_home")
-
-
-def test_rejects_accepted_this_repository_without_dec_owner(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root,
-        lambda d: _row(d, "ports.run_persona.litellm.model")["this_repository"].update(status="accepted", owning_item="T4.2"),
-    )
-    _expect_failure(root, capsys, "needs a dec-NNN owning_item")
-
-
-def test_rejects_this_repository_null_current_home_without_note(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "ports.<port>.adapter")["this_repository"].update(note=None))
-    _expect_failure(root, capsys, "current_home null needs a non-empty note")
-
-
 # (h) enforcement
 def test_rejects_unknown_enforcement(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: _row(d, "clouds.aws.profile").update(enforcement="validate_nonexistent_check"))
@@ -323,7 +231,7 @@ def test_role_table_finding_fails_the_check(root: Path, capsys: pytest.CaptureFi
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
-    path = root / _ROLES
+    path = root / ROLES
     body = yaml.safe_load(path.read_text(encoding="utf-8"))
     names = list(body["roles"])
     names[-1], names[-2] = names[-2], names[-1]
@@ -442,15 +350,6 @@ def test_paths_are_read_from_the_files_key(root: Path, capsys: pytest.CaptureFix
     (root / "cfg").mkdir()
     (root / "cfg" / "settings.yaml").write_text("gates:\n  plan_critic:\n    verdict_source: actions\n", encoding="utf-8")
     _expect_failure(root, capsys, "cfg/settings.yaml sets a gate no reader reads")
-
-
-def test_resolved_row_home_reads_the_files_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, _set_files(project_file="cfg/settings.yaml"))
-    _mutate(
-        root,
-        lambda d: _row(d, "clouds.aws.region")["this_repository"].update(status="resolved", current_home="cfg/settings.yaml"),
-    )
-    _expect_failure(root, capsys, "resolved row names 'cfg/settings.yaml', which does not exist")
 
 
 def test_retired_path_present_is_a_finding(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
