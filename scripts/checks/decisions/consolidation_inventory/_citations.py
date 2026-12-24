@@ -10,7 +10,7 @@ from scripts import decisions_md
 from scripts.checks.decisions.consolidation_inventory._model import Evidence, Gate, Hit, make_hit, read_text
 from scripts.paths import current
 
-PROSE_GLOBS = ("docs/contracts/*.yaml", "AGENTS.md", "**/CLAUDE.md", ".claude/skills/**/*.md")
+PROSE_GLOBS = ("docs/contracts/*.yaml", "AGENTS.md", "**/CLAUDE.md", "**/AGENTS.md", ".claude/skills/**/*.md")
 CODE_DIRS = ("scripts", "src")
 DECISIONS_REL = "docs/DECISIONS.md"
 _SKIP = frozenset({"__pycache__", ".venv", "node_modules", ".git"})

@@ -1,7 +1,7 @@
 """Glossary check (Decision 240): shape of docs/contracts/glossary.yaml, its guidance projection, and three text legs.
 
 SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as rows, records, note and roster, and the
-ambient pointer in docs/CLAUDE.md. GUIDANCE: get_rec_write_guidance() carries the contract's terms and say_instead
+ambient pointer in docs/AGENTS.md. GUIDANCE: get_rec_write_guidance() carries the contract's terms and say_instead
 values. When both are clean, three legs run and none gates another. NOTE: each Decision in read_as.noted_decisions
 carries the reads-through note. WHOLE-FILE: no live governed file (the lint pathspecs minus read_as.records) uses
 "platform" or "product" unqualified. LINT: a governed line added on this branch (never text already on the base) fails
@@ -81,9 +81,9 @@ def _shape(data: dict[str, Any], root: Path) -> list[str]:
     out += _terms(data.get("terms") or {})
     out += _relative(data)
     out += _read_as(data.get("read_as") or {})
-    pointer = root / role_rel("docs_claude_md")
+    pointer = root / role_rel("docs_agents_md")
     if not pointer.is_file() or contract_rel("glossary.yaml") not in pointer.read_text(encoding="utf-8"):
-        out.append("docs/CLAUDE.md does not name docs/contracts/glossary.yaml (the ambient pointer)")
+        out.append("docs/AGENTS.md does not name docs/contracts/glossary.yaml (the ambient pointer)")
     return out
 
 
