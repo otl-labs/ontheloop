@@ -22,12 +22,10 @@ def _effective_lines(name: str) -> int:
 
 def test_envelope_declares_parser_version_11_after_10_and_before_dq_intents() -> None:
     text = (CONTRACTS / "telemetry-event-envelope.yaml").read_text(encoding="utf-8")
-    v10, v11, dq = (text.index(token) for token in ("  PARSER_VERSION 10 (", "  PARSER_VERSION 11 (", "DQ intents"))
+    v10, v11, dq = (text.index(token) for token in ("  PARSER_VERSION 10:", "  PARSER_VERSION 11:", "DQ intents"))
     assert v10 < v11 < dq
     between = text[v11:dq]
     for token in (
-        PLAN,
-        "rec-4433",
         "PI-1",
         "PI-2",
         "PI-3",
@@ -38,7 +36,7 @@ def test_envelope_declares_parser_version_11_after_10_and_before_dq_intents() ->
     ):
         assert token in between, token
     log = _load("telemetry-event-envelope.yaml")["amendment_log"]
-    entry = next(e for e in log if PLAN in e["summary"] and "parser_version 11" in e["summary"])
+    entry = next(e for e in log if f"{PLAN} (parser_version 11, rec-4433)" in e["summary"])
     assert entry["semantic_break"] is True
 
 

@@ -327,6 +327,11 @@ def test_a_verb_contract_ships(name: str) -> None:
     assert "provisional_v0" not in shipped["contract"] and "principal_classes" not in shipped["contract"]["governance"]
 
 
+@pytest.mark.parametrize("name", ["parent-observation-id", "project-id", "telemetry-event-envelope", "tenant-id"])
+def test_an_identity_contract_ships(name: str) -> None:
+    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["fields"]
+
+
 @pytest.mark.parametrize(
     ("row", "ships"),
     [

@@ -46,7 +46,7 @@ def test_telemetry_agents_requires_host_run_ref_on_top_level_triggers_and_realiz
 def test_the_envelope_carries_the_parser_version_8_note_after_the_7_note() -> None:
     doc = load("telemetry-event-envelope.yaml")
     notes = doc["governance_notes"]
-    seven, eight, r8 = (notes.index(m) for m in ("PARSER_VERSION 7 (", "PARSER_VERSION 8 (", "R8: non-replayable producers"))
+    seven, eight, r8 = (notes.index(m) for m in ("PARSER_VERSION 7:", "PARSER_VERSION 8:", "R8: non-replayable producers"))
     assert seven < eight < r8
     note = notes[eight:r8]
     for needle in ("host-run sidecar", "P-5", "pin_conflict", "withheld", "top-level telemetry_agents run rows", "rule SW-1"):
