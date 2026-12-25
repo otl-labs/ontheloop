@@ -181,6 +181,7 @@ resource "aws_iam_role" "r" {
     "subject",
     [
         '"repo:${repo}:ref:refs/heads/agent/*"',
+        '"repo:${repo}:ref:refs/heads/*"',
         '"repo:${repo}:ref:refs/heads/main*"',
         '"repo:${repo}:ref:refs/*"',
         '"repo:${repo}:*"',

@@ -21,7 +21,14 @@ def test_producer_identity_model_is_recorded() -> None:
         assert needle in note, needle
     registry_text = (_CONTRACTS / "telemetry-writer-principals.yaml").read_text(encoding="utf-8")
     ours = comment_above(registry_text, "tenant_scope")
-    for needle in ("rec-4207", "house tenant", "never a direct invoke", "Decision 255", "rec-4480 owns", "github_ci_branch"):
+    for needle in (
+        "rec-4207",
+        "house tenant",
+        "never a direct invoke",
+        "Decision 255",
+        "main alone (rec-4480)",
+        "github_ci_branch",
+    ):
         assert needle in ours, needle
     assert any(entry["date"] == "2026-10-19" and entry["semantic_break"] is False for entry in tenant["amendment_log"])
 
