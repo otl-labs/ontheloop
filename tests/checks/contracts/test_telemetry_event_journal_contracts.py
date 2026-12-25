@@ -307,7 +307,8 @@ class TestStorageSubstrateDisposition:
 
 class TestDataModelingStandardNotes:
     def test_data_modeling_standard_notes(self) -> None:
-        standard = yaml.safe_load(open(_CONTRACTS_DIR / "data-modeling-standard.yaml", encoding="utf-8"))
+        text = (_CONTRACTS_DIR / "data-modeling-standard.yaml").read_text(encoding="utf-8")
+        standard = yaml.safe_load(text)
         rules_by_id = {r["id"]: r for r in standard["rules"]}
 
         identity_rule = rules_by_id["identity-ulid-at-boundary"]
@@ -318,7 +319,7 @@ class TestDataModelingStandardNotes:
 
         derived_rule = rules_by_id["derived-state"]
         assert "derivation.timing: read" in derived_rule["statement"]
-        assert "T2.52" in derived_rule["statement"]
+        assert "T2.52" in text.split("  - id: derived-state\n", 1)[0].splitlines()[-1]
 
 
 _CALENDAR_DAY_TRIPLE = "history=year(session_started_at), month(session_started_at), day(session_started_at)"

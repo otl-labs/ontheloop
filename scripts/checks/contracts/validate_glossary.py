@@ -1,12 +1,12 @@
 """Glossary check (Decision 240): shape of docs/contracts/glossary.yaml, its guidance projection, and three text legs.
 
-SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as rows, records, note and roster, and the
-ambient pointer in docs/CLAUDE.md. GUIDANCE: get_rec_write_guidance() carries the contract's terms and say_instead
-values. When both are clean, three legs run and none gates another. NOTE: each Decision in read_as.noted_decisions
-carries the reads-through note. WHOLE-FILE: no live governed file (the lint pathspecs minus read_as.records) uses
-"platform" or "product" unqualified. LINT: a governed line added on this branch (never text already on the base) fails
-the same rule. The token rule and span exemptions live in _glossary_words, shared with the rec portal; the first two
-legs' helpers live in _glossary_stock.
+SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as pointer and the ambient pointer in
+docs/AGENTS.md; and in the file of role glossary_read_as, the read_as rows, records, note and roster. GUIDANCE:
+get_rec_write_guidance() carries the contract's terms and say_instead values. When both are clean, three legs run and
+none gates another. NOTE: each Decision in read_as.noted_decisions carries the reads-through note. WHOLE-FILE: no live
+governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified. LINT: a governed
+line added on this branch (never text already on the base) fails the same rule. The token rule and span exemptions
+live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 _CONTRACT = "glossary.yaml"
 _LABEL = "Glossary"
 _TOP_KEYS = frozenset({"contract", "amendment_log", "terms", "relative_words", "read_as", "anti_patterns"})
+_ROWS_KEYS = frozenset({"amendment_log", "read_as"})
+_POINTER_KEYS = frozenset({"home", "rule"})
 _TERM_KEYS = (
     "on_the_loop",
     "on_the_loop_labs",
@@ -68,7 +70,7 @@ def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _shape(data: dict[str, Any], root: Path) -> list[str]:
+def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
     out: list[str] = []
     if set(data) != _TOP_KEYS:
         out.append(f"top-level keys {sorted(data)} differ from {sorted(_TOP_KEYS)}")
@@ -80,10 +82,15 @@ def _shape(data: dict[str, Any], root: Path) -> list[str]:
     out += _ratified(str(contract.get("ratified_via", "")), root)
     out += _terms(data.get("terms") or {})
     out += _relative(data)
-    out += _read_as(data.get("read_as") or {})
-    pointer = root / role_rel("docs_claude_md")
+    pointed = data.get("read_as") or {}
+    if set(pointed) != _POINTER_KEYS or not _text(pointed.get("rule")) or pointed.get("home") != "path role glossary_read_as":
+        out.append("read_as holds only rule and home, and home names path role glossary_read_as")
+    if set(rows) != _ROWS_KEYS:
+        out.append(f"{role_rel('glossary_read_as')} keys {sorted(rows)} differ from {sorted(_ROWS_KEYS)}")
+    out += _read_as(rows.get("read_as") or {})
+    pointer = root / role_rel("docs_agents_md")
     if not pointer.is_file() or contract_rel("glossary.yaml") not in pointer.read_text(encoding="utf-8"):
-        out.append("docs/CLAUDE.md does not name docs/contracts/glossary.yaml (the ambient pointer)")
+        out.append("docs/AGENTS.md does not name docs/contracts/glossary.yaml (the ambient pointer)")
     return out
 
 
@@ -283,15 +290,19 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
     print("\n=== Glossary (glossary.yaml) ===")
     base_dir = root if root is not None else current().project_root
     path = base_dir / contract_rel(_CONTRACT)
+    reading = path
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        findings = _shape(data, base_dir)
+        reading = base_dir / role_rel("glossary_read_as")
+        rows = yaml.safe_load(reading.read_text(encoding="utf-8"))
+        findings = _shape(data, rows, base_dir)
+        data = {**data, "read_as": {**rows["read_as"]}}
         if not findings:
             findings += _guidance(data, path)
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
         failed.append(_LABEL)
-        print(f"  FAIL: {path}: {exc}")
-        registry.skipped(f"{_CONTRACT} not loadable")
+        print(f"  FAIL: {reading}: {exc}")
+        registry.skipped(f"{reading.name} not loadable")
         return
     scanned = files = 0
     noted = len(data["read_as"].get("noted_decisions") or [])

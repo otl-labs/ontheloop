@@ -9,7 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import paths
 from scripts.ci_rca import red_overlap as ro
+from scripts.session.preflight_report import write_report
+from tests.fixtures.project_root import make_fixture_project
 
 NOW = datetime(2026, 10, 18, 12, 0, tzinfo=timezone.utc)
 SLO = 4
@@ -248,6 +251,29 @@ class TestInputs:
         verdict, _ = _run(tmp_path, [_red("rec-1")])
         assert len(verdict["reds"]) == 1
 
+    def test_defaults_read_the_resolved_project(self, tmp_path: Path) -> None:
+        with paths.use_project(make_fixture_project(tmp_path)):
+            contract = paths.contract("red-main-recovery.yaml")
+            contract.parent.mkdir(parents=True)
+            contract.write_text(_contract(tmp_path, 9).read_text(encoding="utf-8"), encoding="utf-8")
+            write_report({"recs_read_status": "ok", "ci_rca_likely_resolved_recs": ["rec-1"]})
+            verdict, code = ro.run(None, [], reader=_Reader([_red("rec-1", age_h=SLO + 3)]), now=NOW)
+        assert (verdict["reds"], verdict["slo_hours"], code) == ([], 9, 0)
+
+    def test_an_old_place_report_excludes_nothing(self, tmp_path: Path) -> None:
+        with paths.use_project(make_fixture_project(tmp_path)) as project:
+            old = project.project_root / "logs" / ".preflight-report.json"
+            old.parent.mkdir()
+            old.write_text(json.dumps({"recs_read_status": "ok", "ci_rca_likely_resolved_recs": ["rec-1"]}))
+            verdict, _ = ro.run(None, [], contract=_contract(tmp_path), reader=_Reader([_red("rec-1")]), now=NOW)
+        assert [r["id"] for r in verdict["reds"]] == ["rec-1"]
+
+    def test_no_project_is_unavailable_not_blocked(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path)
+        verdict, code = ro.run(None, [], contract=_contract(tmp_path), reader=_Reader([_red("rec-1")]), now=NOW)
+        assert code == 2 and "ProjectRootNotFound" in verdict["reason"]
+
     def test_lazy_reader_construction(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import src.common.ducklake_reader_client as client
 
@@ -291,8 +317,8 @@ class TestCli:
     def test_main_prints_one_json_line_and_exit_codes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        monkeypatch.setattr(ro, "CONTRACT_PATH", _contract(tmp_path))
-        monkeypatch.setattr(ro, "REPORT_PATH", tmp_path / "none.json")
+        monkeypatch.setattr(ro.paths, "contract", lambda name: _contract(tmp_path))
+        monkeypatch.setattr(ro.preflight_report, "report_path", lambda: tmp_path / "none.json")
         import src.common.ducklake_reader_client as client
 
         monkeypatch.setattr(client, "make_reader", lambda: _Reader([_red(file="")]))
@@ -352,4 +378,4 @@ class TestPolicySource:
         assert code == 2 and verdict["verdict"] == "unavailable"
 
     def test_shipped_contract_value_is_a_positive_int(self) -> None:
-        assert ro._load_slo_hours(ro.CONTRACT_PATH) == 4
+        assert ro._load_slo_hours(paths.contract("red-main-recovery.yaml")) == 4

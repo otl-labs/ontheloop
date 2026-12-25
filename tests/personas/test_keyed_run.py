@@ -56,6 +56,24 @@ def _record(tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
     return work, calls
 
 
+def test_key_parameter_reads_the_checkout_it_is_given_from_any_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    homes = yaml.safe_load((ROOT / "ontheloop/settings/current_homes.yaml").read_text(encoding="utf-8"))["current_homes"]
+    for role in keyed_run.JOB_ROLES.values():
+        home = homes[keyed_run.KEY_ROW_PREFIX + role]["current_home"]
+        assert home.startswith("/secret/") and keyed_run.key_parameter(ROOT, role) == home
+    settings = tmp_path / "ontheloop/project.yaml"
+    for role in ("primary", "no_such_role"):
+        with pytest.raises(keyed_run.Refusal, match="key_parameter"):
+            keyed_run.key_parameter(tmp_path if role == "primary" else ROOT, role)
+        settings.parent.mkdir(exist_ok=True)
+        settings.write_text("schema_version: 1\n", encoding="utf-8")
+    with pytest.raises(keyed_run.Refusal, match="key_parameter"):
+        keyed_run.key_parameter(tmp_path, "primary")
+
+
 def test_record_tags_the_routed_personas_registry_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _tmp_root(tmp_path, lambda row: row.update(registry_key="canary-persona-alt"))
     work, calls = _record(tmp_path, root, monkeypatch)

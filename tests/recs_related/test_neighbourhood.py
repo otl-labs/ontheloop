@@ -6,8 +6,16 @@ from pathlib import Path
 
 import pytest
 
+from scripts.checks._source_roots import SourceRoot, path_to_module, require_source_roots
 from scripts.recs_related import neighbourhood as nb
 from scripts.recs_related.envelope import CHANNEL_OK
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 pytestmark = pytest.mark.unit
 
@@ -38,18 +46,41 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class TestNeighbourhood:
-    def test_module_of(self):
-        assert nb.module_of("src/pkg/a.py") == "src.pkg.a"
-        assert nb.module_of("src/pkg/__init__.py") == "src.pkg"
-        assert nb.module_of("docs/x.yaml") is None
-        assert nb.module_of("other/x.py") is None
-        assert nb.module_of("scripts/x.py") == "scripts.x"
+    def test_module_of(self, repo: Path):
+        roots = nb.module_roots(repo)
+        assert path_to_module("src/pkg/a.py", roots) == "src.pkg.a"
+        assert path_to_module("src/pkg/__init__.py", roots) == "src.pkg"
+        assert path_to_module("docs/x.yaml", roots) is None
+        assert path_to_module("other/x.py", roots) is None
+        assert path_to_module("scripts/x.py", roots) == "scripts.x"
+        assert path_to_module("tests/test_a.py", roots) == "tests.test_a"
 
     def test_path_of_prefers_module_file_then_package_init(self):
-        tracked = frozenset({"src/pkg/a.py", "src/pkg/__init__.py"})
-        assert nb.path_of("src.pkg.a", tracked) == "src/pkg/a.py"
-        assert nb.path_of("src.pkg", tracked) == "src/pkg/__init__.py"
-        assert nb.path_of("src.missing", tracked) is None
+        tracked = frozenset({"src/pkg/a.py", "src/pkg/__init__.py", "packages/x/src/lib/b.py"})
+        roots = (SourceRoot("src"), SourceRoot("packages/x/src/lib"))
+        assert nb.path_of("src.pkg.a", tracked, roots) == "src/pkg/a.py"
+        assert nb.path_of("src.pkg", tracked, roots) == "src/pkg/__init__.py"
+        assert nb.path_of("lib.b", tracked, roots) == "packages/x/src/lib/b.py"
+        assert nb.path_of("src.missing", tracked, roots) is None
+
+    def test_a_declared_package_below_the_top_level_has_import_neighbours(self, repo: Path):
+        (repo / "pyproject.toml").unlink()
+        declare_source_roots(repo, "src", "packages/x/src/lib")
+        _write(repo, "packages/x/src/lib/__init__.py")
+        _write(repo, "packages/x/src/lib/core.py", "CORE = 1\n")
+        _write(repo, "src/pkg/user.py", "from lib.core import CORE\n")
+        got = nb.neighbours_of("packages/x/src/lib/core.py", repo, _tracked(repo))
+        assert got.imports == CHANNEL_OK
+        assert nb.RELATION_DOWNSTREAM in got.relations["src/pkg/user.py"]
+        back = nb.neighbours_of("src/pkg/user.py", repo, _tracked(repo))
+        assert nb.RELATION_UPSTREAM in back.relations["packages/x/src/lib/core.py"]
+
+    def test_undeclared_source_roots_are_unavailable_not_raised(self, repo: Path, monkeypatch: pytest.MonkeyPatch):
+        (repo / "pyproject.toml").unlink()
+        monkeypatch.setattr(nb, "map_source_to_test", lambda _path: require_source_roots(repo))
+        got = nb.neighbours_of("src/pkg/a.py", repo, _tracked(repo))
+        assert got.imports.startswith("unavailable: ") and "[tool.mypy] files" in got.imports
+        assert nb.RELATION_SIBLING in got.relations["src/pkg/b.py"]
 
     def test_upstream_and_downstream_one_hop(self, repo: Path):
         got = nb.neighbours_of("src/pkg/a.py", repo, _tracked(repo))
