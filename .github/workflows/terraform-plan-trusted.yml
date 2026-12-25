@@ -192,3 +192,33 @@ jobs:
             --plan-json "$RUNNER_TEMP/plan.json" --verdict "$VERDICT" --fit-file "$RUNNER_TEMP/fit.txt" --plan-sha256 "$PLAN_SHA" --saved-plan "$saved")
           printf '%s' "$BODY" | bash "$GITHUB_WORKSPACE/scripts/ci/trusted_plan_env.sh" --scrub-only -- python3 -I "$GITHUB_WORKSPACE/scripts/ci/redaction_check.py" assert-clean
           gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$BODY"
+
+      # The one thing this run hands on (Decision 238 cl.4): the digest the merge-time reviewer reads, and the hashes that bind
+      # it to this head's saved plan. Never plan.json or plan.bin. The steps come last, so a failure here changes nothing above.
+      - name: Write the reviewer digest hand-over
+        id: handover
+        if: ${{ !cancelled() && steps.guard.outputs.verdict == 'PASS' && steps.digest.outcome == 'success' }}
+        env:
+          PLAN_SHA: ${{ steps.digest.outputs.sha256 }}
+        run: |
+          OUT="$RUNNER_TEMP/reviewer-digest"
+          mkdir "$OUT"
+          rc=0
+          python3 -I scripts/ci/terraform_plan_digest.py --literals-from terraform/personal "$RUNNER_TEMP/plan.json" > "$OUT/digest.txt" || rc=$?
+          if [ "$rc" -eq 3 ]; then echo "::warning::The reviewer digest is over its size cap; nothing is handed over."; exit 0; fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          bash scripts/ci/trusted_plan_env.sh --scrub-only -- python3 -I scripts/ci/redaction_check.py assert-clean < "$OUT/digest.txt"
+          DIGEST_SHA=$(sha256sum "$OUT/digest.txt" | cut -d ' ' -f 1)
+          jq -n --argjson pr "$PR_NUMBER" --arg commit "$HEAD_SHA" --arg plan "$PLAN_SHA" --arg digest "$DIGEST_SHA" \
+            '{pr: $pr, head_sha: $commit, plan_sha256: $plan, digest_sha256: $digest}' > "$OUT/binding.json"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the reviewer digest hand-over
+        id: handover_upload
+        if: ${{ !cancelled() && steps.handover.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terraform-plan-reviewer-digest
+          path: ${{ runner.temp }}/reviewer-digest
+          retention-days: 14
+          if-no-files-found: error
