@@ -1,0 +1,216 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: aws-profile-url-discovery
+intent: >-
+  When a caller names no AWS profile, the DuckLake reader client and the portal's writer transport look up the Function URL
+  with the same resolved name they already sign with (scripts.aws_profile: explicit, then AWS_PROFILE, then
+  clouds.aws.profile), instead of with no profile (rec-7157).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-aws-profile-url-discovery.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7157 (Medium, ws-release-prep), a gap found in rec-6328's build. No tier_item
+  is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:79, dec:84, dec:235, dec:315]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: >-
+      DuckLakeReader._reader_url: after the DUCKLAKE_READER_URL branch and the execute_api branch, take
+      profile = resolve_aws_profile(self._profile) once (the function-local import _invoke already uses) and pass it to both
+      the SSM lookup and the GetFunctionUrlConfig fallback. The two lookup helpers, the order of sources and the final
+      RuntimeError are unchanged. The resolve sits outside the helpers because they turn every exception into None, which
+      would hide a refused admin name.
+    new_imports: []
+  - file: scripts/ops_portal/writer_transport.py
+    action: Modify
+    purpose: >-
+      _resolve_writer_url: the same one line, profile = resolve_aws_profile(profile), after the DUCKLAKE_WRITER_URL and
+      execute_api branches, used by both lookups. The module already imports the resolver.
+    new_imports: []
+  - file: tests/settings/test_aws_profile_callers.py
+    action: Modify
+    purpose: >-
+      Two parametrised nodes, one per lookup, on the file's fixture project (clouds.aws.profile from_setting), with a recording
+      boto3.Session and no terraform: no name gives from_setting, AWS_PROFILE beats the setting, an explicit name beats both,
+      and in each case the ssm and the lambda session both carry that name. Existing nodes unchanged. rec-6328's build creates
+      this file.
+bundled_recommendations:
+  - rec-7157
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    Lambda (Decision 79): compute_affected_artifacts maps src/common/ducklake_reader_client.py to data-pipeline.zip (status
+    active), only through its includes src/ wildcard, and maps the other two files to nothing. LAMBDA-DEPLOY DEFERRED for
+    data-pipeline, per-artifact reason: its handler (src/data/handlers/workflow_dispatcher_handler.py) imports no reader
+    client and PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py) names no src/common path, so
+    deploy-prod-lambdas.yml does not fire and the zip takes the file at its next governed deploy. The DuckLake channel watches
+    src/common/ducklake_*.py, so deploy-ducklake-lambdas.yml redeploys the DuckLake functions by itself after the merge with
+    unchanged code (no ducklake_* manifest bundles the file; precedent PLAN-reader-busy-retry). No Terraform, IAM, table or
+    schema change.
+acceptance_criteria:
+  - >-
+    With no profile argument and no AWS_PROFILE, the reader's and the writer's URL lookups open their ssm and lambda sessions
+    with the clouds.aws.profile name (rec-7157's two acceptance nodes pass).
+  - AWS_PROFILE beats the setting and an explicit profile beats both, in both lookups.
+  - >-
+    DUCKLAKE_READER_URL, DUCKLAKE_WRITER_URL and the execute_api branch are taken before the new resolve, as today.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two acceptance nodes pass (red before the change).
+    command: >-
+      bin/venv-python -m pytest
+      tests/settings/test_aws_profile_callers.py::test_reader_discovery_uses_the_setting_when_no_profile_is_given
+      tests/settings/test_aws_profile_callers.py::test_writer_discovery_uses_the_setting_when_no_profile_is_given
+      -q && echo DISCOVERY-OK
+    expected: 6 passed and DISCOVERY-OK prints last. Before the change four of the six fail.
+    fix_if: A node fails; fix the lookup, never the assertion (Decision 235).
+    hermetic: true
+    expected_literals: [DISCOVERY-OK]
+    graduation: graduate
+    graduation_check_id: aws-profile-url-discovery-units
+  - step: 2
+    phase: pre-deploy
+    action: The suites that reach either lookup are unchanged in behaviour.
+    command: >-
+      bin/venv-python -m pytest tests/settings tests/common/ducklake_reader_client tests/ops_data_portal
+      tests/session/preflight/test_aws_infra.py tests/telemetry_capture/test_read_route.py tests/test_ops_portal_facade.py -q
+      && echo SUITES-OK
+    expected: exit 0 and SUITES-OK prints last.
+    fix_if: A node fails; an existing node is never edited to pass.
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live, in an agent session: with AWS_PROFILE and DUCKLAKE_READER_URL unset and the Function URL transport selected, the
+      reader finds its URL and every session it opens carries a profile name. The URL is confidential and is never printed.
+    command: |-
+      env -u AWS_PROFILE -u DUCKLAKE_READER_URL OTL_OPS_VERBS_TRANSPORT=function_url bin/venv-python - <<'PY'
+      import boto3
+      from src.common.ducklake_reader_client import make_reader
+      names, real = [], boto3.Session
+      boto3.Session = lambda *a, **k: (names.append(k.get("profile_name")), real(*a, **k))[1]
+      found = make_reader()._reader_url().startswith("https://")
+      print("LOOKUP-OK" if found and names and all(names) else "LOOKUP-NO-PROFILE")
+      PY
+    expected: LOOKUP-OK. Main prints LOOKUP-NO-PROFILE.
+    fix_if: >-
+      LOOKUP-NO-PROFILE; a lookup still takes the raw argument. A RuntimeError; check session_start_aws, never set AWS_PROFILE
+      to make it pass, and mask any https value before posting output.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Deploy disposition (Decision 79), as PLAN-reader-busy-retry VP 7: no Lambda source imports the client or the writer
+      transport, the prod channel watches no touched path, and the DuckLake channel does.
+    command: >-
+      grep -rln "ducklake_reader_client\|writer_transport" src/data src/lambdas; echo "importers_exit=$?";
+      sed -n "/^PROD_SOURCE_PATHSPECS/,/^)/p" scripts/convergence_health/code_drift.py | grep -c "src/common\|scripts/ops_portal";
+      bin/venv-python -m scripts.ci.deploy_gate pathspecs --channel ducklake | grep -c "src/common/ducklake_\*.py"
+    expected: No file is listed; importers_exit=1; then 0; then 1.
+    fix_if: >-
+      A Lambda source imports either module, or a touched path enters PROD_SOURCE_PATHSPECS; stop and report a plan defect,
+      because a per-Lambda deploy and smoke step is then owed.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time deploy disposition for this diff; the deploy gates' own pathspec tests guard the channels.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, in the background from the top-level session with a 2 h limit (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0
+    fix_if: Any failing check; diagnose and fix on the branch.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: src/common/ducklake_reader_client.py
+    behavior: the reader's two URL lookups use the resolved profile, in the order explicit, AWS_PROFILE, setting
+    verification_step: 1
+    test_selector: tests/settings/test_aws_profile_callers.py::test_reader_discovery_uses_the_setting_when_no_profile_is_given
+    red_green_expectation: red before (both sessions open with profile None), green after
+  - source: scripts/ops_portal/writer_transport.py
+    behavior: the writer's two URL lookups use the resolved profile, in the order explicit, AWS_PROFILE, setting
+    verification_step: 1
+    test_selector: tests/settings/test_aws_profile_callers.py::test_writer_discovery_uses_the_setting_when_no_profile_is_given
+    red_green_expectation: red before (both sessions open with profile None), green after
+constraints:
+  - No rescue agents or workaround loops (Decision 55).
+  - Builds only after rec-6328's build (PR 3548) has merged; its branch creates the test file.
+  - Touch no caller, no other profile reader and nothing in scripts/aws_profile.py.
+  - >-
+    Turn capture (scripts/telemetry_capture/transport.py) keeps pinned_profile() and its own session, so it still never reads
+    AWS_PROFILE (Decision 315 cl.2).
+  - Never print, log or post a resolved Function URL.
+  - Never weaken an assertion to pass (Decision 235).
+context:
+  - >-
+    Decision scout r1 FLAGS_FOUND, one NOTE (fp v1:1c04ff1a). CITE 79, 84, 315. Decisions triaged: 265 of 265. Roadmap items
+    intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.3 2/5. NOTE on Decision 79, accepted: its clause "Per-Lambda
+    build/deploy/smoke-test steps are required for plans that modify active artifacts" is knowingly not applied to
+    data-pipeline, for the reasons in infrastructure_dependencies and VP 4 (precedent PLAN-reader-busy-retry and
+    PLAN-api-failure-cause-from-access-log).
+  - >-
+    Origin: the second plan-defect report on rec-6328 (three callers in PR 3548 now pass no profile). Checked at 34171d5c with a
+    recording boto3.Session: two of the three are affected (plan_lint/acceptance.py, standards_census.py);
+    telemetry_send_reconcile.py reads an event verb, whose route resolves already (scripts/telemetry_capture/read_route.py
+    _client). Main had the same gap for every caller without a name, so the fix goes in the two lookups and PR 3548 ships as is.
+  - >-
+    Reach: the failure is a RuntimeError, never wrong data. It needs the Function URL transport with AWS_PROFILE, the URL
+    variable and a terraform output all absent. Cloud sessions use execute_api (api_route_url already resolves); on a CI runner
+    the resolver returns None, so the default chain is used as today.
+  - >-
+    Decided with notice: resolve in the two lookup functions, not in the callers (about forty) and not in the helpers (they
+    swallow exceptions). An unreadable settings file without environment credentials now raises before the terraform fallback;
+    _invoke and _ducklake_write raise the same error one step later today.
+  - >-
+    Prototyped on 34171d5c: 940 related tests pass; without the change 4 of the 6 new cases fail; VP 3 reads LOOKUP-OK with it
+    and LOOKUP-NO-PROFILE on main.
+  - >-
+    Coverage homes (scripts.test_coverage_checker, prototype): tests/common/ducklake_reader_client kept, tests/ops_data_portal
+    kept; both sources read 100% from existing nodes.
+  - >-
+    Other work on these files (whichever builds second rebases): PR 3567 (reader client, other lines); rec-5183 (memoise the
+    resolved URL, same functions, unplanned); unbuilt plans PLAN-agent-proxy-signed-access, PLAN-reader-projection-substrate,
+    PLAN-telemetry-claude-p-capture-adapter, PLAN-telemetry-planning-cost-reads, PLAN-sloc-ops-data-portal and
+    PLAN-aws-profile-literals-use-resolver (rec-6328, builds first).
+  - >-
+    selection_budget: breadth_waived, declared on measurement (rec-6328 and rec-6327 precedent): 230 modules, predicted CI test
+    half 373.8-1449.5 s against 1110 s. PR 3567, which edits the same reader client and eleven more files, ran its whole
+    pr-validate job in 347 s (78643331), and PR 3548 in 396 s (34171d5c).
+  - >-
+    NEAR_CAP: src/common/ducklake_reader_client.py is at 494 of 500 SLOC. This change adds two lines (measured) and PR 3567 two, so 498
+    with both; no decomposition, relief or raise step. Re-measure after the rebase; over 500 is a plan defect to report, never
+    a raise.
+  - "red_overlap (main f6402111): clear."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - rec-6328's build merged
+execution_steps:
+  - >-
+    Precondition: PR 3548 (rec-6328) has merged and tests/settings/test_aws_profile_callers.py is on main. If not, stop and tell
+    the coordinator.
+  - Add the two test nodes and see four of their six cases fail.
+  - Change the two lookup functions.
+  - Execute the Verification Plan pre-deploy steps; loop until pass (Decision 55).
+  - >-
+    Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); merge under
+    the coordinator's standing authorisation. Resolves rec-7157 on the build merge.
+  - "Report: what was implemented, verification results"
+rollback: Revert the build commit; the two lookups go back to the raw argument.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:1c04ff1aa2a3052d0e95dd64ec5b73a18ad53922df94c377deb2404ad723a288
