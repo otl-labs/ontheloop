@@ -225,6 +225,13 @@ def test_an_unreadable_identity_list_is_a_reason_not_a_crash(tmp_path: Path, ide
     assert "public-identity.yaml" in reason
 
 
+def test_a_contract_that_is_not_utf8_is_a_reason_not_a_crash(tmp_path: Path) -> None:
+    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    (project.project_root / CONTRACTS / "a.yaml").write_bytes(b"note: \xff\n")
+    (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
+    assert reason.startswith("a.yaml: ")
+
+
 def test_every_family_of_deployed_names_is_found() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     families = yaml.safe_load(_source("public-identity.yaml"))["frozen_identifiers"]["families"]

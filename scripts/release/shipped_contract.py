@@ -201,6 +201,8 @@ def unshippable(table: release_table.Table, listed: Iterable[str], paths: Projec
         if folder == CONTRACTS_REL and name.endswith(".yaml") and _ships(table.resolve(path)):
             try:
                 _shipped(name, active, table)
-            except (NotShippable, OSError) as exc:
+            except NotShippable as exc:
                 out.append(str(exc))
+            except (OSError, UnicodeDecodeError) as exc:
+                out.append(f"{name}: {exc}")
     return out
