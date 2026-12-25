@@ -95,14 +95,14 @@ def github_trust_problems(files: dict[str, str]) -> list[str]:
     documents = {
         m.group(1): _block_body(text, m.end() - 1)
         for text in files.values()
-        for m in re.finditer(r'^data\s+"aws_iam_policy_document"\s+"(\w+)"\s*\{', text, re.M)
+        for m in re.finditer(r'^data\s+"aws_iam_policy_document"\s+"([\w-]+)"\s*\{', text, re.M)
     }
     problems = []
     for text in files.values():
-        for role in re.finditer(r'^resource\s+"aws_iam_role"\s+"(\w+)"\s*\{', text, re.M):
+        for role in re.finditer(r'^resource\s+"aws_iam_role"\s+"([\w-]+)"\s*\{', text, re.M):
             body = _strip_comments(_block_body(text, role.end() - 1))
             source = re.search(
-                r"^\s*assume_role_policy\s*=\s*(jsonencode\(|data\.aws_iam_policy_document\.(\w+)\.json\s*$)", body, re.M
+                r"^\s*assume_role_policy\s*=\s*(jsonencode\(|data\.aws_iam_policy_document\.([\w-]+)\.json\s*$)", body, re.M
             )
             if source is None:
                 problems.append(f"{role.group(1)}: the trust is neither jsonencode nor a policy document of this root")
@@ -239,3 +239,8 @@ def test_a_wrapped_condition_is_reported(wrapper: str) -> None:
     )
     assert github_trust_problems({"x.tf": role % literal}) == []
     assert github_trust_problems({"x.tf": role % (wrapper % literal)})
+
+
+def test_a_role_with_a_hyphenated_label_is_read() -> None:
+    files = {"x.tf": _BARE_TRUST.replace('"aws_iam_role" "r"', '"aws_iam_role" "r-x"')}
+    assert any(problem.startswith("r-x:") for problem in github_trust_problems(files))
