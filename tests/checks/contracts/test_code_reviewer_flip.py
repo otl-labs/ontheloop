@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.personas.dual_run import registration
@@ -58,6 +59,14 @@ def test_dual_run_row_is_closed_and_the_audit_is_registered() -> None:
     assert sample["records"]["path"].startswith(_RECORDS + "/") and "never claim text" in sample["records"]["content"]
 
 
+def _assert_no_prose(record: dict) -> None:
+    severities = {None, "Critical", "High", "Medium", "Low"}
+    for finding in record["findings"]:
+        assert re.fullmatch(r"\S{1,200}", str(finding["id"])), "finding id is a token, never claim text"
+        assert finding["rec"] is None or re.fullmatch(r"rec-\d+", finding["rec"]), "rec is a rec id"
+        assert {finding["severity"], finding["ruled_severity"]} <= severities, "severity is a level"
+
+
 def test_audit_records_hold_ids_and_rulings_only() -> None:
     spec = _sample()["records"]
     for path in sorted((_REPO / _RECORDS).glob("*.yaml")):
@@ -67,6 +76,15 @@ def test_audit_records_hold_ids_and_rulings_only() -> None:
         for finding in record["findings"]:
             assert set(finding) == set(spec["finding_fields"]), path.name
             assert finding["source"] in spec["source"] and finding["ruling"] in spec["ruling"], path.name
+        _assert_no_prose(record)
+
+
+@pytest.mark.parametrize("field,value", [("id", "the gate skips a check"), ("rec", "see notes"), ("severity", "bad")])
+def test_audit_record_text_fields_refuse_prose(field: str, value: str) -> None:
+    finding = {"id": "a.py:1:testing", "rec": "rec-1", "severity": "High", "ruled_severity": None}
+    _assert_no_prose({"findings": [finding]})
+    with pytest.raises(AssertionError):
+        _assert_no_prose({"findings": [{**finding, field: value}]})
 
 
 def test_implement_step_5_follows_the_row() -> None:
