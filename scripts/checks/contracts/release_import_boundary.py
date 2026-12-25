@@ -38,6 +38,8 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import SourceRoot, declared_source_roots, import_bases, module_stem, path_to_module
+from scripts.checks._testpaths import PYPROJECT_REL
 from scripts.checks.contracts import release_table
 from scripts.checks.deps.validate_vendor_sdk_boundary import _modname, _moves
 
@@ -49,8 +51,8 @@ FIX = (
 )
 _GRAPH_SCRIPT = """
 import json, sys
-tree, roots = sys.argv[1], json.loads(sys.argv[2])
-sys.path.insert(0, tree)
+bases, roots = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+sys.path[:0] = bases
 import grimp
 g = grimp.build_graph(*roots, cache_dir=None)
 json.dump({m: sorted(g.find_modules_directly_imported_by(m)) for m in sorted(g.modules)}, sys.stdout)
@@ -67,7 +69,7 @@ class Side:
     imports: dict[str, list[str]]
     edges: frozenset[Edge]
     packages: frozenset[str]
-    roots: tuple[str, ...]
+    roots: tuple[SourceRoot, ...]
 
 
 def _ships(row: release_table.Row | None) -> bool:
@@ -76,22 +78,25 @@ def _ships(row: release_table.Row | None) -> bool:
     return any(b != REPOSITORY_ONLY for b in (row.parts or (row.bucket,)))
 
 
-def _root_packages(text: str) -> list[str]:
+def _root_packages(tree: Path) -> tuple[SourceRoot, ...]:
+    """The import-linter roots of one tree, each at its declared source root, else at the top of the tree."""
     cfg = configparser.ConfigParser()
-    cfg.read_string(text)
-    return cfg.get("importlinter", "root_packages").split()
+    cfg.read_string((tree / LINTER_REL).read_text(encoding="utf-8"))
+    declared = {r.name: r for r in declared_source_roots(tree).roots}
+    return tuple(declared.get(n, SourceRoot(n)) for n in cfg.get("importlinter", "root_packages").split())
 
 
-def _module_file(tree: Path, module: str) -> str:
-    rel = module.replace(".", "/")
+def _module_file(tree: Path, module: str, roots: tuple[SourceRoot, ...]) -> str:
+    rel = module_stem(module, roots)
     return f"{rel}/__init__.py" if (tree / rel / "__init__.py").is_file() else f"{rel}.py"
 
 
-def _graph(tree: Path, roots: list[str]) -> dict[str, list[str]]:
-    missing = [r for r in roots if not (tree / r / "__init__.py").is_file()]
+def _graph(tree: Path, roots: tuple[SourceRoot, ...]) -> dict[str, list[str]]:
+    missing = [r.directory for r in roots if not (tree / r.directory / "__init__.py").is_file()]
     if missing:
-        raise BoundaryError(f"root package(s) {missing} of {LINTER_REL} are not at the top of the tree")
-    argv = [sys.executable, "-I", "-c", _GRAPH_SCRIPT, str(tree), json.dumps(roots)]
+        raise BoundaryError(f"root package(s) {missing} of {LINTER_REL} are undeclared and not at the top of the tree")
+    bases, names = json.dumps(import_bases(tree, roots)), json.dumps([r.name for r in roots])
+    argv = [sys.executable, "-I", "-c", _GRAPH_SCRIPT, bases, names]
     run = subprocess.run(argv, cwd=tree, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if run.returncode != 0:
         raise BoundaryError(f"the import graph could not be built: {(run.stderr.strip().splitlines() or ['no output'])[-1]}")
@@ -130,12 +135,12 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
     """The imports and the shipped -> repository_only edges of one tree, under that tree's own table."""
     try:
         table = release_table.load(tree / release_table.CONTRACT_REL)
-        roots = _root_packages((tree / LINTER_REL).read_text(encoding="utf-8"))
+        roots = _root_packages(tree)
         graph = _graph(tree, roots)
         nodes = {_node(f, roots): f for f in (_python_files(tree) if files is None else files)}
         names = {_modname(f): n for n, f in nodes.items()} | {m: m for m in graph}
         rows = {n: table.resolve(f) for n, f in nodes.items()}
-        rows |= {m: table.resolve(_module_file(tree, m)) for m in graph}
+        rows |= {m: table.resolve(_module_file(tree, m, roots)) for m in graph}
         linted = frozenset(graph)
         for node, rel in nodes.items():
             if _ships(rows[node]):
@@ -145,8 +150,8 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
         raise BoundaryError(f"{type(exc).__name__}: {exc}") from exc
     closed = {m for m, row in rows.items() if row is not None and row.kind == "bucket" and row.bucket == REPOSITORY_ONLY}
     edges = frozenset((m, t) for m, targets in graph.items() if _ships(rows[m]) for t in targets if t in closed)
-    packages = frozenset(m for m in graph if (tree / m.replace(".", "/") / "__init__.py").is_file())
-    return Side(graph, edges, packages, tuple(roots))
+    packages = frozenset(m for m in graph if (tree / module_stem(m, roots) / "__init__.py").is_file())
+    return Side(graph, edges, packages, roots)
 
 
 def _base_side(root: Path, base: str) -> Side:
@@ -157,10 +162,12 @@ def _base_side(root: Path, base: str) -> Side:
     packed = _common.run(["git", "archive", "--format=tar", base, "--", *wanted], capture_output=True, cwd=root)
     if packed.returncode != 0:
         raise BoundaryError("the tree cannot be exported")
+    declared = _common.run(["git", "show", f"{base}:{PYPROJECT_REL}"], capture_output=True, cwd=root)
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
             tar.extractall(tmp, filter="data")
         tree = Path(tmp).resolve()
+        (tree / PYPROJECT_REL).write_bytes(declared.stdout)
         return read_side(tree, sorted(f.relative_to(tree).as_posix() for f in tree.rglob("*.py")))
 
 
@@ -186,8 +193,8 @@ def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[E
     return out
 
 
-def _node(path: str, roots: Iterable[str]) -> str:
-    return _modname(path) if path.split("/")[0] in roots else path
+def _node(path: str, roots: Iterable[SourceRoot]) -> str:
+    return path_to_module(path, roots) or path
 
 
 @registry.register("validate_release_import_boundary", owner="platform")

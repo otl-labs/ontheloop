@@ -15,6 +15,7 @@ from scripts.checks.contracts import release_table
 from scripts.checks.deps import validate_pre_glob_closure as closure
 from scripts.checks.deps import validate_range_legs as v
 from scripts.checks.hygiene import _repo_paths
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 _ROOT = Path(__file__).resolve().parents[3]
 _MIN_BLOCK = {
@@ -51,6 +52,7 @@ def _synth(
         {n: Entry(name=n, module=m, attr=n, full_segment="full_after_lint") for n, m in checks.items()},
     )
     monkeypatch.setattr(v, "_base_per_commit", lambda root: base)
+    declare_source_roots(tmp_path)
     return tmp_path
 
 

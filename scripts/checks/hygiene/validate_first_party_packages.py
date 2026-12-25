@@ -9,18 +9,45 @@ git repository that is untracked is listed as name/ and treated as a link; it is
 
 from __future__ import annotations
 
+import ast
 import configparser
 import os
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import DECLARATION, SourceRoot, declared_source_roots
 from scripts.checks._testpaths import declared_test_roots
 
 IMPORTABLE = (".py", ".pyi", ".pyw", ".pyc", ".so", ".pyd")
 INSTANCE_BANNED = IMPORTABLE + (".pyx", ".pxd", ".pth")
 BUILD_ROOT = "packages/ontheloop-py/src"
 PACKAGE = "ontheloop"
+PARTIAL_LIST_EXEMPT = {
+    "scripts/checks/deps/fast_tier_harness.py": "the pinned historical corpus names the trees its cases were chosen from",
+    "scripts/ci_rca/coverage.py": "rec-6825",
+    "scripts/ci_rca/fingerprint.py": "rec-6825",
+    "scripts/checks/decisions/consolidation_inventory/_citations.py": "rec-6825",
+    "scripts/checks/decisions/consolidation_inventory/_structured.py": "rec-6825",
+    "scripts/checks/hygiene/derived_list_scan.py": "rec-6825",
+    "scripts/recs_related/mentions.py": "rec-6825",
+    "scripts/recs_related/neighbourhood.py": "rec-6825",
+    "scripts/roadmap/plan_lint/companions.py": "rec-6825",
+    "scripts/checks/_scaffolding.py": "rec-6827",
+    "scripts/checks/ci_guards/validate_persona_github_agnosticism.py": "rec-6827",
+    "scripts/checks/ci_guards/validate_trusted_plan_environment.py": "rec-6827",
+    "scripts/checks/ci_guards/validate_workflow_dependency_install.py": "rec-6827",
+    "scripts/checks/hygiene/validate_status_line_emitters.py": "rec-6827",
+    "scripts/checks/hygiene/validate_vacuity_justified.py": "rec-6827",
+    "scripts/checks/misc/validate_capture_coverage.py": "rec-6827",
+    "scripts/checks/ops_governance/validate_recs_read_topology.py": "rec-6827",
+    "scripts/checks/verification/validate_weakening_candidates.py": "rec-6827",
+    "scripts/dead_code_detector.py": "rec-6827",
+    "scripts/roadmap/plan_scope_entry.py": "rec-6825",
+    "scripts/personas/reference_hits.py": "rec-6820",
+    "scripts/personas/review_context.py": "rec-6820",
+}
 
 
 def _tail(path: str, base: str) -> list[str] | None:
@@ -64,12 +91,42 @@ def _git_paths() -> tuple[list[str], list[str], str | None]:
     return paths, links, None
 
 
+def _linter_root_names(root: Path) -> set[str]:
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read_string((root / ".importlinter").read_text(encoding="utf-8"))
+    return set(cfg.get("importlinter", "root_packages").split())
+
+
+def _source_root_findings(base: Path, paths: list[str]) -> list[tuple[str, list[str], str]]:
+    sources = declared_source_roots(base)
+    if sources.state != "declared":
+        return [("source roots", [sources.reason], "declare them")]
+    return [
+        (
+            "source roots and import-linter root packages differ",
+            sorted({r.name for r in sources.roots} ^ _linter_root_names(base)),
+            f"declare each root in both {DECLARATION} and .importlinter root_packages",
+        ),
+        (
+            "source root is not a regular package",
+            [
+                f"{r.directory}/__init__.py (missing)"
+                for r in sources.roots
+                if not (base / r.directory / "__init__.py").is_file()
+            ],
+            "every check would scan it as empty",
+        ),
+        (
+            "own list of source roots that leaves one out",
+            partial_root_lists(base, paths, sources.roots),
+            "read scripts.checks._source_roots instead",
+        ),
+    ]
+
+
 def _default_root_names(root: Path, failed: list[str]) -> set[str] | None:
-    names: set[str] = set()
     try:
-        cfg = configparser.ConfigParser(interpolation=None)
-        cfg.read_string((root / ".importlinter").read_text(encoding="utf-8"))
-        names |= {n.strip() for n in cfg.get("importlinter", "root_packages").split() if n.strip()}
+        names = _linter_root_names(root)
     except (OSError, ValueError, KeyError, TypeError, configparser.Error) as exc:
         failed.append(f"first-party packages: cannot read .importlinter or pyproject.toml root names: {exc!r}")
         return None
@@ -108,6 +165,37 @@ def _second_package(paths: Iterable[str]) -> list[str]:
     return hits
 
 
+def partial_root_lists(root: Path, paths: Iterable[str], roots: Sequence[SourceRoot]) -> list[str]:
+    """Python files whose own collection or regex names two source roots and leaves another one out."""
+    top = [r.directory for r in roots if "/" not in r.directory]
+    nested = [r.directory for r in roots if "/" in r.directory]
+    pair = re.compile("|".join(rf"\b{a}\|{b}\b" for a in top for b in top if a != b))
+    hits = []
+    for path in paths:
+        if not path.endswith(".py") or path in PARTIAL_LIST_EXEMPT or path.startswith("tests/"):
+            continue
+        try:
+            text = (root / path).read_text(encoding="utf-8")
+            if sum(name in text for name in top) < 2:
+                continue
+            tree = ast.parse(text)
+        except (OSError, ValueError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+                held = [e.value.rstrip("/") for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                partial = sum(name in held for name in top) > 1 and not all(
+                    any(f"{directory}/".startswith(f"{h}/") for h in held) for directory in nested
+                )
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and pair.search(node.value):
+                partial = not all(f"|{directory.split('/')[0]}" in node.value for directory in nested)
+            else:
+                continue
+            if partial:
+                hits.append(f"{path}:{node.lineno}")
+    return hits
+
+
 @registry.register("validate_first_party_packages")
 def validate_first_party_packages(
     failed: list[str],
@@ -124,6 +212,7 @@ def validate_first_party_packages(
             return
         links = git_links if links is None else links
     links = links or []
+    live = root_names is None
     if root_names is None:
         root_names = _default_root_names(base, failed)
         if root_names is None:
@@ -137,6 +226,8 @@ def validate_first_party_packages(
             bad.extend(listed)
             failed.append(f"first-party packages: {label}: {', '.join(listed)} -- {fix}")
 
+    for finding in _source_root_findings(base, paths) if live else ():
+        _leg(*finding)
     root_hits = top_level_names(paths, "", links)
     _leg(
         "unlisted top-level import name",
