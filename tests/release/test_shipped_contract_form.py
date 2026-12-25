@@ -19,6 +19,7 @@ from scripts.checks.contracts import release_table
 from scripts.paths import ProjectPaths, resolve
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
+from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.project_root import make_fixture_project
 
 REPO = Path(__file__).resolve().parents[2]
@@ -225,6 +226,12 @@ def test_an_unreadable_identity_list_is_a_reason_not_a_crash(tmp_path: Path, ide
     assert "public-identity.yaml" in reason
 
 
+def test_undeclared_source_roots_are_a_reason_not_a_crash(tmp_path: Path) -> None:
+    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
+    assert reason.startswith("code names cannot be judged: ") and "is not declared" in reason
+
+
 def test_a_contract_that_is_not_utf8_is_a_reason_not_a_crash(tmp_path: Path) -> None:
     project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
     (project.project_root / CONTRACTS / "a.yaml").write_bytes(b"note: \xff\n")
@@ -263,6 +270,15 @@ def test_the_nearest_row_says_whether_code_ships(name: str, ships: bool) -> None
     assert found == ([] if ships else [f"a names code that does not ship ({name})"])
 
 
+def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
+    project, _ = _project(tmp_path, {"a.yaml": SHIPS}, {})
+    declare_source_roots(project.project_root, "lib", "packages/kit/src/kit")
+    table = release_table.loads("directories: {lib/: repository_only, packages/: repository_only}\nfiles: {}\n")
+    text = "a: lib/x.py, lib.x, packages/kit/src/kit/y.py, kit.y and scripts/z.py\n"
+    said = "a names code that does not ship ({})"
+    assert sc.own_names(text, table, project) == [said.format(n) for n in ("lib/x.py", "lib.x", "packages/kit/src/kit/y.py")]
+
+
 def _project(tmp_path: Path, rows: dict[str, str], texts: dict[str, str]) -> tuple[ProjectPaths, release_table.Table]:
     project = resolve(make_fixture_project(tmp_path))
     contracts = project.project_root / CONTRACTS
@@ -279,6 +295,7 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     rows["split.yaml"] = "{split: [release_schema_defaults, repository_only], rec: rec-1}"
     named, noted = HEAD + "note: owned by rec-12\n", HEAD + "# owned by rec-12\nnote: open\n"
     project, table = _project(tmp_path, rows, {"a.yaml": named, "b.yaml": noted, "split.yaml": named})
+    declare_source_roots(project.project_root)
     with pytest.raises(sc.NotShippable, match=re.escape("a.yaml: note names a recommendation (rec-12)")):
         sc.shipped_contract("a.yaml", project)
     assert "rec-12" not in sc.shipped_contract("b.yaml", project)
@@ -305,6 +322,7 @@ def test_the_first_contracts_ship() -> None:
 )
 def test_the_build_ships_only_a_contract_classified_as_shipping(row: str, ships: bool, tmp_path: Path) -> None:
     project = resolve(make_fixture_project(tmp_path))
+    declare_source_roots(project.project_root)
     contracts = project.project_root / CONTRACTS
     contracts.mkdir(parents=True, exist_ok=True)
     (contracts / "a.yaml").write_text(HEAD + "amendment_log: [x]\nb: 1\n", encoding="utf-8")
