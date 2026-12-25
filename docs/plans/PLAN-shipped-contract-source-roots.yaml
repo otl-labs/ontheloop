@@ -1,0 +1,137 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: shipped-contract-source-roots
+intent: >-
+  Main goes green again: the release check on shipping contracts reads the declared source roots instead of keeping its own list of
+  folders, so it also finds code named under the package folder (rec-7095).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-shipped-contract-source-roots.yaml
+phase: >-
+  ci_rca (soft-warn exception category): rec-7095 (Critical, ws-release-prep) repairs a red on main. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:226, dec:235, dec:292, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/release/shipped_contract.py
+    action: Modify
+    purpose: >-
+      The module constant _CODE goes. _code_pattern(project_root) builds the same pattern from require_source_roots: paths under bin,
+      each declared root and tests; dotted names that start with a one-part root or tests. own_names builds it once per call, from the
+      active project's root. The dotted form leaves out a root with a slash in it, because its import name, ontheloop, is also the
+      first word of paths and settings that are not code. An undeclared or
+      invalid list is a NotShippable reason, as an unreadable identity list is. The module docstring says "the declared source roots" in place of the folders.
+    new_imports: [scripts.checks._source_roots]
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      New test_code_is_looked_for_in_every_declared_source_root: a project that declares other roots has code found under those,
+      a nested one included, and not under scripts/. New test_undeclared_source_roots_are_a_reason_not_a_crash. The two tests that call the build step on a temporary project declare its source
+      roots with declare_source_roots; no assertion in them changes.
+bundled_recommendations: [rec-7095]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check reads its folder list from the declared one; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - validate_first_party_packages passes on the live tree, with no row added to PARTIAL_LIST_EXEMPT.
+  - own_names finds a path under any source root the project declares, so a new root needs no edit in shipped_contract.py.
+  - Every existing assertion in the two test files holds unchanged, and no contract that ships today is refused.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The failing node on main passes, so no code file keeps its own list of source roots.
+    command: bin/venv-python -m pytest tests/checks/hygiene/test_validate_first_party_packages.py::test_live_tree_passes -q
+    expected: exit 0; red before, naming scripts/release/shipped_contract.py:56.
+    fix_if: the check names a file; make that file read the declared roots, and never add an exemption
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The registry entry first-party-packages-guard already runs this node.
+  - step: 2
+    phase: pre-deploy
+    action: Code is looked for under every declared root, not under a fixed list, and a project that declares none gets a reason.
+    command: >-
+      bin/venv-python -m pytest
+      tests/release/test_shipped_contract_form.py::test_code_is_looked_for_in_every_declared_source_root
+      tests/release/test_shipped_contract_form.py::test_undeclared_source_roots_are_a_reason_not_a_crash -q
+    expected: exit 0; red before (neither test exists; with only the module unchanged, both fail).
+    fix_if: a declared root is missing from the pattern, scripts/ is still judged in a project that does not declare it, or SourceRootsError escapes unshippable
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: shipped-contract-reads-declared-source-roots
+  - step: 3
+    phase: pre-deploy
+    action: The two suites and the release-classification check's suite pass, the changed module is fully covered, and no assertion line is removed.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q --cov=scripts.release.shipped_contract --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python -m pytest tests/checks/hygiene/test_validate_first_party_packages.py tests/checks/contracts/test_validate_release_classification.py -q
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')" && echo no_test_line_removed
+    expected: both runs pass, shipped_contract.py reads 100%, and no_test_line_removed prints
+    fix_if: a test fails (the pattern judges something it did not before) or an existing test line was changed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites that every full tier already runs, plus a claim about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
+test_obligations:
+  - source: scripts/release/shipped_contract.py
+    behavior: the module keeps no list of source roots of its own
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_first_party_packages.py::test_live_tree_passes
+    red_green_expectation: red before (line 56 is named), green after
+  - source: scripts/release/shipped_contract.py
+    behavior: code named under any declared source root is found, and only under those
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_form.py::test_code_is_looked_for_in_every_declared_source_root
+    red_green_expectation: red before (only scripts/z.py is found), green after
+  - source: scripts/release/shipped_contract.py
+    behavior: a project that declares no source roots gets a reason for each contract, not a crash and not a pass
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_form.py::test_undeclared_source_roots_are_a_reason_not_a_crash
+    red_green_expectation: red before (the contract passes unjudged against the declared roots), green after
+constraints:
+  - No row is added to PARTIAL_LIST_EXEMPT and the guard is not edited (Decision 235).
+  - A project with no declared source roots is never read as "no code"; each of its contracts is refused with the reason.
+  - One fix only; nothing else in shipped_contract.py changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The red: main at a01d4a80, CI run 51710006606. PR 3569 (rec-6777, 941dc279) added the _CODE literal; PR 3549 (rec-6814, a01d4a80) added the guard that refuses it. Each was green alone."
+  - "Route: Decision 226 Track B (red-main-recovery.yaml tracks.product_regression), because a non-test file changes. The fix is obvious, so it is a plan and not a revert."
+  - "Landing: validate_first_party_packages runs on every PR and reads the whole tree, so main's red fails pr-validate on this plan's own PR 3570 too (run 51711698188). The plan therefore cannot merge first; it lands with its fix in the build's PR, with its text unchanged after the critique's PROCEED apart from the fields a build may edit, and that PR passes the critique and every required check itself."
+  - "If CI files a ci_rca rec for this red, it is the same red: the build's Resolves trailer needs it in bundled_recommendations, so tell the plan's owner before merging the build."
+  - "Prototype, two files, tested on a01d4a80: /mnt/project-files/installable-package/red-main-source-roots/PROTOTYPE.diff (outside the repo; the steps above prove its claims). 127 tests pass across the three suites with the two new ones, shipped_contract.py 100%; validate_first_party_packages, validate_release_import_boundary, validate_environment_reads and validate_import_contracts are clean. The full tier was not run on it."
+  - "Decision-scout round 1 FLAGS_FOUND, one NOTE. Decision 301 cl.4: the pattern still writes tests as a literal although the declared test roots can be read. It is there today and this plan does not widen it; deferred to rec-7096. The scout's side note (SourceRootsError would escape unshippable) is folded in. CITE 226, 235, 292, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.7 2/5, the check follows the layout a project declares."
+  - "Overlap: nine unbuilt contract plans (rec-6771 and rec-6772 among them) also edit shipped_contract.py's OWN_VALUES or its test file, on other lines; whichever lands second rebases. This one goes first."
+  - "Selection budget: breadth_waived (236 of 1,640 test modules; the test file and the module are both widely reached). Inherent to the change."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d1a830dceb54b1ebb72d0e2646bc8248e7cadc26ca2c6cbc5c9a87d26b67cce3"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159864872576", findings: [{id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "In own_names, build the code pattern after _deployed(active), so an unreadable identity list still gives its own reason; the existing test holds this order.", disposition: build-note}, {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "The two test files are tests/release/test_shipped_contract_form.py and tests/checks/hygiene/test_validate_first_party_packages.py; the second is not edited.", disposition: build-note}, {id: "5c:verification_plan step 3", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "If the fetch in step 3 fails, restore the network and rerun the step; do not drop the diff check.", disposition: build-note}, {id: "6:context[5]", severity: nit, origin: judgement, anchor: "context", subject: "rec-7096 owns the tests literal; it is a separate rec, not a half this build defers.", disposition: build-note}, {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context", subject: "Set implementation_declared true on this plan in the build's commit, or the plan file and the graduation shard read as undeclared paths.", disposition: build-note}, {id: "10:context[0]", severity: nit, origin: judgement, anchor: "context", subject: "Decision 226 cl.5's preventive_action no longer applies (red-main-recovery.yaml, 2026-12-23); none is owed.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Start from this plan's branch, so the build's PR carries this file (context, Landing).
+  - tests/release/test_shipped_contract_form.py first; see the new test fail on the unchanged module.
+  - scripts/release/shipped_contract.py, then the graduation shard ontheloop/verification_registry/entries/shipped-contract-reads-declared-source-roots.yaml.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for the bundled rec; read the rec back as closed and main's next full tier as green.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
