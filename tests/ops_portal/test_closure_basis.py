@@ -191,7 +191,7 @@ def test_builder_scan_covers_every_code_folder() -> None:
     tops = {rel.split("/", 1)[0] for rel in scanned}
     assert {".claude", ".github", "bin", "packages", "scripts", "src"} <= tops
     assert not {"docs", "tests", "audits"} & tops
-    assert not [rel for rel in scanned if rel.startswith(f"{role_rel('verification_registry')}/")]
+    assert not [rel for rel in scanned if rel.startswith(role_rel("verification_registry"))]
 
 
 @pytest.mark.parametrize(
