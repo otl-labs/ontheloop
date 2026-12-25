@@ -92,6 +92,20 @@ def test_unclassified_contract_fails(tmp_path: Path) -> None:
     assert len(failed) == 1 and "docs/contracts/new.yaml" in failed[0] and "exact_only" in failed[0]
 
 
+def test_a_shipping_contract_that_names_a_rec_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = tmp_path / "docs" / "contracts" / "a.yaml"
+    contract.parent.mkdir(parents=True)
+    names = "frozen_identifiers: {families: [{family: acme-*}]}\n"
+    (contract.parent / "public-identity.yaml").write_text(names, encoding="utf-8")
+    monkeypatch.setattr(mod.shipped_contract, "contract", lambda name, paths=None: contract.parent / name)
+    text = mk({"docs/": RO}, {"docs/contracts/a.yaml": RSD})
+    contract.write_text("contract: {id: a}\nnote: owned by rec-12\n", encoding="utf-8")
+    failed = run(tmp_path, text, ["docs/contracts/a.yaml"])
+    assert len(failed) == 1 and "ships: a.yaml: note names a recommendation (rec-12)" in failed[0]
+    contract.write_text("contract: {id: a}\n# owned by rec-12\nnote: open\n", encoding="utf-8")
+    assert run(tmp_path, text, ["docs/contracts/a.yaml"]) == []
+
+
 def test_directory_default_covers_new_file(tmp_path: Path) -> None:
     assert run(tmp_path, mk({"docs/": RO}, {}), ["docs/a.md"]) == []
     declaration = registry.pop_declaration()
