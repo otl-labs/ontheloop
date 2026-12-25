@@ -49,9 +49,11 @@ def test_parent_observation_existence_is_dq_not_write_time() -> None:
     assert "never checks" in validation and "parent" in validation
     assert "quiescent" in validation
     assert "dangling parent" in validation and "transient" in validation and "permanent" in validation
-    assert "rec-4101" in validation
+    text = (_CONTRACTS_DIR / "parent-observation-id.yaml").read_text(encoding="utf-8")
+    at = ("fields", "parent_observation_id")
+    assert "rec-4101 built the monitor" in comment_above(text, *at, "write_time_validation")
+    assert "rec-4101 built the monitor" in comment_above(text, *at, "governance_notes")
 
-    assert "rec-4101" in governance
     assert "quiescent" in governance
 
     raw_text = (_CONTRACTS_DIR / "_joins.yaml").read_text(encoding="utf-8")

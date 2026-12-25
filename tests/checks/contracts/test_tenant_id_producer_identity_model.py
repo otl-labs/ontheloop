@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 pytestmark = pytest.mark.unit
 
 _CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
@@ -15,21 +17,12 @@ _CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 def test_producer_identity_model_is_recorded() -> None:
     tenant = yaml.safe_load((_CONTRACTS / "tenant-id.yaml").read_text(encoding="utf-8"))
     note = " ".join(tenant["governance_notes"].split())
-    for needle in (
-        "rec-4207",
-        "signed caller's account",
-        "house tenant",
-        "github_ci_branch",
-        "PlatformDev",
-        "never a direct invoke",
-        "Decision 255",
-        "agent-platform-session",
-        "rec-4480",
-        "rec-4420",
-        "telemetry-writer-principals.yaml",
-        "github_ci_persona_verdict",
-    ):
+    for needle in ("Producer identity model", "signed caller's account", "house tenant", "registers each identity"):
         assert needle in note, needle
+    registry_text = (_CONTRACTS / "telemetry-writer-principals.yaml").read_text(encoding="utf-8")
+    ours = comment_above(registry_text, "tenant_scope")
+    for needle in ("rec-4207", "house tenant", "never a direct invoke", "Decision 255", "rec-4480 owns", "github_ci_branch"):
+        assert needle in ours, needle
     assert any(entry["date"] == "2026-10-19" and entry["semantic_break"] is False for entry in tenant["amendment_log"])
 
     writer = yaml.safe_load((_CONTRACTS / "ducklake_telemetry_writer.yaml").read_text(encoding="utf-8"))
@@ -39,5 +32,6 @@ def test_producer_identity_model_is_recorded() -> None:
         "agent-platform-session",
         "github_ci_persona_verdict",
     ]
-    registry = yaml.safe_load((_CONTRACTS / "telemetry-writer-principals.yaml").read_text(encoding="utf-8"))
+    registry = yaml.safe_load(registry_text)
+    assert "rec-4420" in registry_text and registry["tenant_scope"] == "caller_account"
     assert list(registry["classes"]) == writer["contract"]["governance"]["principal_classes"]

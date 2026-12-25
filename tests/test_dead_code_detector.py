@@ -282,8 +282,8 @@ class TestCoverageGaps:
         graph.add_node("scripts.a.fn", kind="symbol")
         graph.add_node("scripts.pkg_marker", kind="package")
         monkeypatch.setattr(_dc, "roots", lambda g: set())
-        assert _candidates(graph, "module") == [("scripts.a", "module")]
-        assert ("scripts.a.fn", "symbol") in _candidates(graph, "symbol")
+        assert _candidates(graph, "module", {"scripts"}) == [("scripts.a", "module")]
+        assert ("scripts.a.fn", "symbol") in _candidates(graph, "symbol", {"scripts"})
 
     def test_main_prints_detect_json_for_the_granularity(self, monkeypatch, capsys) -> None:
         seen: dict[str, str] = {}

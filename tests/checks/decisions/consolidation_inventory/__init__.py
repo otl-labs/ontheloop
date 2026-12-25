@@ -162,6 +162,7 @@ FILES = {
         "      import sys\n      t = open('docs/DECISIONS.md').read()\n"
         "      sys.exit(0 if 'ZZZ-BODY-PIN' in t.split('## Decision 9002:')[1] else 1)\n"
     ),
+    "pyproject.toml": '[tool.mypy]\nfiles = ["scripts", "src", "packages/x/src/lib"]\n',
     "AGENTS.md": "Rule per Decision 9001 point 2.\nAlso Decision 9002, then Decision 9002 again, and dec-009001.\n",
     "scripts/mod.py": '# Decision 9002 in a comment\nNAME = "Decision 9002 cl.4"\n',
 }

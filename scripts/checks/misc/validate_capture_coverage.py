@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 from scripts.checks.ci_guards import _persona_llm_signatures as sig
 from scripts.decisions_md import bold_status, iter_decision_sections
 from scripts.paths import role_rel
@@ -38,7 +39,6 @@ def _sources_path() -> Path:
 
 DECISIONS = Path("docs/DECISIONS.md")
 WORKFLOWS = Path(".github/workflows")
-SCAN_ROOTS = ("scripts", "src", ".claude")
 REVIEW_HORIZON_DAYS = 120
 TOP_KEYS = ("hosts", "transports", "withheld_vocabulary", "surfaces")
 DECISION_CLAUSE = re.compile(r"\d+ cl\.\d+(-\d+)?")
@@ -139,7 +139,7 @@ def _py_files(root: Path) -> list[str]:
     """Tracked non-test .py files under the scan roots; a tree with no .git (a test fixture) is walked."""
     if (root / ".git").exists():
         proc = subprocess.run(
-            ["git", "ls-files", "-z", "--", *SCAN_ROOTS],
+            ["git", "ls-files", "-z", "--", *source_dirs(root), ".claude"],
             cwd=root,
             capture_output=True,
             text=True,
@@ -149,7 +149,9 @@ def _py_files(root: Path) -> list[str]:
         )
         rels = [p for p in proc.stdout.split("\0") if p] if proc.returncode == 0 else []
     else:
-        rels = [p.relative_to(root).as_posix() for r in SCAN_ROOTS for p in sorted((root / r).rglob("*.py"))]
+        rels = [
+            p.relative_to(root).as_posix() for r in (*source_dirs(root), ".claude") for p in sorted((root / r).rglob("*.py"))
+        ]
     return sorted(r for r in rels if r.endswith(".py") and not _is_test(r) and (root / r).is_file())
 
 

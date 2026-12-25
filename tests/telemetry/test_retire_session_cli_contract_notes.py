@@ -113,7 +113,10 @@ def test_joins_names_no_live_legacy_minter() -> None:
     join = contract["joins"]["planning_session_id_join_execution_plans_to_sessions"]
     text = flat(join["description"])
     assert "legacy" not in text and "live UUID4" not in text
-    assert "executor's Claude CLI session id" in text and "rec-4030 owns" in text
+    assert "opaque session id" in text and "tolerates dangling references" in text
+    raw = (CONTRACTS / "_joins.yaml").read_text(encoding="utf-8")
+    note = comment_above(raw, "joins", "planning_session_id_join_execution_plans_to_sessions")
+    assert "rec-4030 owns" in note and "executor's Claude CLI session ids" in note
     entries = logged(contract["amendment_log"])
     assert len(entries) == 1 and entries[0]["semantic_break"] is False
 
