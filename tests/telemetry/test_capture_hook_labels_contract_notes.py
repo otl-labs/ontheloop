@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+from scripts.settings.current_homes import load_current_homes
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-capture-hook-labels"
@@ -40,7 +41,7 @@ def test_ports_sa02_names_the_label_and_stderr_assumption() -> None:
 def test_project_ref_row_names_the_stderr_echo() -> None:
     doc = load("project-configuration.yaml")
     row = next(r for r in _rows(doc) if r.get("id") == "project.ref")
-    assert "capture pin project_ref=" in row["this_repository"]["note"]
+    assert "capture pin project_ref=" in load_current_homes()["project.ref"]["note"]
     assert ".claude/hooks/session_start_log_turn.sh" in row["readers"]
     assert any(PLAN in str(e.get("summary")) for e in doc["amendment_log"])
 

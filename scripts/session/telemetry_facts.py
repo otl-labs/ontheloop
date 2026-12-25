@@ -12,9 +12,9 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import contract_rel, current
 from scripts.telemetry_fact_index import FactRow, project, tokens
 
-ROOT = Path(__file__).resolve().parents[2]
 MAX_ROWS = 10
 _KIND_RANK = {
     "stored": 0,
@@ -129,8 +129,8 @@ def render(row: FactRow) -> str:
 
 def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    root = root or ROOT
-    lexicon = yaml.safe_load((root / "docs" / "contracts" / "telemetry-lexicon.yaml").read_text(encoding="utf-8"))
+    root = root or current().project_root
+    lexicon = yaml.safe_load((root / contract_rel("telemetry-lexicon.yaml")).read_text(encoding="utf-8"))
     rows = project(root, lexicon=lexicon)
     found, groups = search(rows, args, lexicon)
     if not found:

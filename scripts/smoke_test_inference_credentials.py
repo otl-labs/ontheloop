@@ -1,7 +1,7 @@
 """Credentialed smoke test for each inference tier role (T4.32 c1, rec-3222).
 
 Takes the role's SSM parameter name and key variable from the project-configuration rows
-(ports.run_persona.litellm.api_key.<role>, this_repository.current_home), fetches the value with the session it is
+(ports.run_persona.litellm.api_key.<role>) and this repository's current homes, fetches the value with the session it is
 given (the persona-verdict CI job's assumed role, via the run.py inference-smoke verb) or, from CloudShell as the
 fallback, the agent_platform profile, puts it in this process's environment under the row's variable, and runs the
 role's cold-start assertion through the transport. The model comes from the contracts alone.
@@ -26,7 +26,9 @@ from botocore.exceptions import ClientError
 
 from scripts.aws_profile import resolve_aws_profile
 from scripts.llm import litellm_transport, tier_selection
+from scripts.paths import release_root, resolve
 from scripts.settings import load
+from scripts.settings.current_homes import current_home
 
 _ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 _ROLES = ("primary", "warm_fetched_escape_hatch")
@@ -64,7 +66,7 @@ def run(role: str, region: str | None = None, session: Any = None) -> int:
     """
     try:
         row = _row(role)
-        envelope_id = str(row["this_repository"]["current_home"])
+        envelope_id = current_home(_ROW_PREFIX + role, resolve(release_root()))
         env_envelope = str(row["variable"])
     except Exception as exc:  # intentionally broad so a contract load failure prints a diagnostic and returns 1
         print(f"FAIL [{role}] contract load raised {type(exc).__name__}: {exc}", file=sys.stderr)

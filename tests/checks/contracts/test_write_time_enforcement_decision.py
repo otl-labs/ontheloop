@@ -15,6 +15,7 @@ from tests.fixtures.decision_entry import live_block
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _STANDARD = _REPO_ROOT / "docs" / "contracts" / "data-modeling-standard.yaml"
 _DECISIONS = _REPO_ROOT / "docs" / "DECISIONS.md"
+_COVERAGE = _REPO_ROOT / "ontheloop" / "warehouse" / "write_rule_coverage.yaml"
 
 
 def _norm(text: str) -> str:
@@ -80,6 +81,8 @@ def test_decision_entry_and_victim_annotation() -> None:
 def test_coverage_sentence_and_decision_annotation_name_the_conformance_check() -> None:
     _, rule, decisions_text = _load()
     statement = _norm(rule["statement"])
+    surfaces = yaml.safe_load(_COVERAGE.read_text(encoding="utf-8"))["surfaces"]
+    coverage = _norm("; ".join(f"{surface} -> {held}" for surface, held in surfaces.items()))
     for phrase in (
         "validate_write_time_enforcement_conformance",
         "declared equals enforced",
@@ -87,16 +90,20 @@ def test_coverage_sentence_and_decision_annotation_name_the_conformance_check() 
         "--lambda-row-rules smoke gate",
         "contract-less tables -> dormant, refused by the writer until their class a contract lands",
         "(owners t4.3 c6 and t4.5 c2)",
-        "no enforced key exists",
-        "the class is bound to the exempted kind",
-        "ratchet (validate_ops_rule_source",
-        "census: 0 violators",
-        "a date never moves later or is removed",
         "rec-4121",
         "rec-4166",
         "rec-4167",
         "the portal -> write_validators.py gate_write, the writer's own gate run as a derived pre-check",
         "ops.yaml -> dq backstops only",
+    ):
+        assert phrase in coverage, phrase
+    for phrase in (
+        "no enforced key exists",
+        "the class is bound to the exempted kind",
+        "ratchet (validate_ops_rule_source",
+        "census: 0 violators",
+        "a date never moves later or is removed",
+        "the owner of each gap that nothing enforces",
     ):
         assert phrase in statement, phrase
     section = _norm(_section(decisions_text, _decision_number(rule["statement"])))

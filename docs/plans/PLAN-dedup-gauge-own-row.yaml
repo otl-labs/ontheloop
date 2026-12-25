@@ -1,0 +1,130 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dedup-gauge-own-row
+intent: >-
+  The dedup-effectiveness gauge files, updates and closes one rec of its own, but it takes any open source=ci_rca rec that
+  names scripts/ci_rca/dedup.py for that rec. A foreign rec there makes every session preflight abort while the gauge is
+  healthy, or be closed or overwritten. This build makes the gauge take only a rec that carries the acceptance it files
+  with (rec-7144).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-dedup-gauge-own-row.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7144 (High, ws-release-prep), a defect on main exposed by rec-6403's
+  build. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:55, dec:88, dec:201, dec:215, dec:316]
+amends: []
+introduces: []
+scope:
+  - file: scripts/preflight/ci_rca_gauges.py
+    action: Modify
+    purpose: >-
+      find_open_dedup_effectiveness_rec also requires rec["acceptance"] to equal registered_probe("ci_rca",
+      "--assert-dedup-clear"). A small helper, _dedup_effectiveness_acceptance(), returns that text for the finder and for
+      _build_dedup_effectiveness_fields, so the row filed and the row found cannot differ. The acceptance is compared last,
+      so the registry is read only for a row that already matches on source, status and file. The docstring says why the
+      file alone is not enough. Nothing else in the module changes.
+  - file: tests/test_ci_rca_gauges.py
+    action: Modify
+    purpose: >-
+      New in TestEscalateDedupEffectivenessWiring: test_foreign_ci_rca_row_is_not_closed, one case per foreign acceptance
+      (the dedup probe's N/A text, a pytest command, the source's other registered probe --assert-workflow-green, none),
+      runs the healthy leg through the real update_rec and its close gate with only the reader fetch and _ducklake_write
+      stubbed, and expects action none and no write; test_degraded_gauge_files_its_own_rec_beside_a_foreign_row expects a
+      file and no update, then that the row just filed is the one found and that the gate's basis_refusal accepts it. The
+      seven existing fixtures that stand for the gauge's own rec gain the acceptance real rows carry; no assertion changes.
+bundled_recommendations: [rec-7144]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "While the gauge is healthy, an open ci_rca rec on scripts/ci_rca/dedup.py that the gauge did not file is neither closed nor raises: the leg returns action none and writes nothing, for each of the four foreign acceptances."
+  - "While the gauge is degraded, such a rec is not updated: the gauge files its own rec, and that rec is the one it later finds and may close."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7144's acceptance, with the degraded-gauge node.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/test_ci_rca_gauges.py::TestEscalateDedupEffectivenessWiring::test_foreign_ci_rca_row_is_not_closed"
+      "tests/test_ci_rca_gauges.py::TestEscalateDedupEffectivenessWiring::test_degraded_gauge_files_its_own_rec_beside_a_foreign_row" -q
+    expected: exit 0; red before (the nodes are absent on main, and fail against main's module once written)
+    fix_if: a foreign row is still taken, or the gauge's own row is not found; compare the acceptance with the registered text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: dedup-gauge-own-row
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The rest of the gauge's tests still pass. hermetic: false under rule (v): the step needs the whole file, because it
+      guards every existing node in it.
+    command: bin/venv-python -m pytest tests/test_ci_rca_gauges.py -q
+    expected: exit 0
+    fix_if: a fixture for the gauge's own rec has no acceptance; give it the registered text, never relax the finder
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: VP 1 graduates the new nodes and the existing records already run the older ones
+  - step: 3
+    phase: pre-deploy
+    action: Full tier.
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0
+    fix_if: a check fails; fix the cause in scope or stop
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a whole full-tier run; graduate steps may not invoke scripts.validate
+test_obligations:
+  - source: scripts/preflight/ci_rca_gauges.py
+    behavior: a healthy gauge leaves a rec it did not file alone, through the real close gate
+    verification_step: 1
+    test_selector: tests/test_ci_rca_gauges.py::TestEscalateDedupEffectivenessWiring::test_foreign_ci_rca_row_is_not_closed
+    red_green_expectation: red before, green after
+  - source: scripts/preflight/ci_rca_gauges.py
+    behavior: a degraded gauge files its own rec beside a foreign one, and finds and may close the rec it filed
+    verification_step: 1
+    test_selector: tests/test_ci_rca_gauges.py::TestEscalateDedupEffectivenessWiring::test_degraded_gauge_files_its_own_rec_beside_a_foreign_row
+    red_green_expectation: red before, green after
+constraints:
+  - "The close gate (scripts/ops_portal/closure_basis.py, closure_gate.py) and the wrapper's re-raise of non-transient errors stay as they are (Decisions 55, 201, 316; graduated record gauge-escalation-reraises-non-transient). The refusal was right; the caller chose the wrong rec."
+  - "The match is on the one probe --assert-dedup-clear, not on any probe registered for ci_rca: starts_with_registered_probe also accepts --assert-workflow-green, and a real CI failure with that acceptance would still be closed."
+  - "The finder reads rows preflight already holds; preflight_signal_rows returns acceptance for every open signal row, so no read is added (Decision 88; Decision 215 cl.4)."
+  - "Declared residual: if the registered text changes, or someone rewrites the acceptance of the gauge's open rec, that rec is no longer found. It stays open, and holds new plans as any overdue ci_rca rec does, until a hand close or the inactivity sweep; a degraded gauge files one new rec. The finder is stricter than the close gate, which accepts any acceptance that starts with a probe registered for ci_rca."
+  - "Graduated records gauge-escalation-reraises-non-transient, ci-rca-dedup-effectiveness-gauge-duplicate-detection, gauge-assert-clear-exit-codes and sensor-acceptance-lint-clean run nodes of the same test file; all four are kept, not edited, and the nodes they name stay."
+context:
+  - "Reproduced on main 59c7cb51, 2026-12-25, with a stubbed reader and writer and the real gate. Healthy gauge: the dedup probe's synthetic rec and a rec with a pytest acceptance raise AcceptanceVerdictRefused out of the leg; a rec whose acceptance is the --assert-workflow-green probe is closed. Degraded gauge: the context of each is overwritten."
+  - "scripts/session/preflight.py calls the leg without a guard (_escalate_dedup_effectiveness re-raises), so /orient, /plan and /implement stop for as long as the rec is open."
+  - "No such rec was open at 2026-12-25 08:44Z. .github/workflows/dedup-probe.yml files its synthetic rec each Monday at 09:00Z and closes it in a finally block, so a preflight during a run, or after a run that dies, is hit; next run 2026-12-28."
+  - "Of the open ci_rca rows read on 2026-12-25 none names the file. The gauge's one earlier rec, rec-5518, is closed."
+  - "Scratch build on main 59c7cb51: 40 nodes pass in 0.7 s; against main's module the five new cases fail. The module comes to 483 of 500 counted lines and the test file to 317. Its diff is kept outside the repository: /mnt/project-files/ci-red-closure/rec-7144/PROTOTYPE.diff, a reference to read, not to copy unread."
+  - "scripts.ci_rca.probe_health has the same shape but a source of its own with one filer, so its finder needs no change."
+  - "Decision-scout round 1 NO_FLAGS; its cite of Decision 215 and its wording of the residual are folded. Decisions triaged: 265 of 265. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 2/5. CITE: cites above."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d8dd91f2916401c710776ba8349358b01d1a52745664e07aaeaad03ed61fb410"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160012350264
+    findings:
+      - {id: "12n:scope[scripts/preflight/ci_rca_gauges.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/preflight/ci_rca_gauges.py].purpose", subject: "re-measure the module before editing; if the edit would pass 500 lines, stop and report, never raise", disposition: build-note}
+      - {id: "5d:scope[scripts/preflight/ci_rca_gauges.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/preflight/ci_rca_gauges.py].purpose", subject: "compare rec.get('acceptance'), so a row without the key is a non-match and cannot raise", disposition: build-note}
+      - {id: "5d:scope[tests/test_ci_rca_gauges.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/test_ci_rca_gauges.py].purpose", subject: "give the stubbed stored row the fields Recommendation needs, so the red run fails at the close gate, not at validation", disposition: build-note}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "read 'did not file' as: whose acceptance is not the registered --assert-dedup-clear text", disposition: build-note}
+      - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "measure the line and node counts again at build time, never copy them", disposition: build-note}
+pre_implementation_checklist:
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.ci_rca.red_overlap."
+  - "Write the two new nodes and see them fail against main's module, then change the finder and the fixtures. Run VP 1 and VP 2."
+  - "Graduate VP 1 as a command_exit_zero shard carrying its full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and code review on the final head, then scripts.session.merge_pr with Resolves: rec-7144 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the finder matches on the file alone again.

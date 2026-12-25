@@ -13,11 +13,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+from scripts.checks._source_roots import require_source_roots, resolve_module, source_dirs
 from scripts.dependency_graph import KNOWN_UNSOUND, build_graph, roots
 
 _REPO_ROOT = Path(__file__).parent.parent
 
-_GREP_PY_DIRS: tuple[str, ...] = ("src", "scripts", "tests")
 _GREP_GLOB_SURFACES: tuple[str, ...] = (
     "src/lambdas/*/manifest.yaml",
     "**/*.tf",
@@ -35,20 +35,13 @@ def _module_short_name(dotted: str) -> str:
 
 def _module_to_file(module: str, repo_root: Path) -> Path | None:
     """Best-effort reverse of dependency_graph._file_to_module for a module node."""
-    rel = Path(*module.split("."))
-    as_file = repo_root / rel.parent / f"{rel.name}.py"
-    if as_file.is_file():
-        return as_file
-    as_package_init = repo_root / rel / "__init__.py"
-    if as_package_init.is_file():
-        return as_package_init
-    return None
+    return resolve_module(module, repo_root, require_source_roots(repo_root))
 
 
 def _gather_grep_surfaces(repo_root: Path) -> list[Path]:
     """Enumerate every text surface searched for cross-check references."""
     surfaces: list[Path] = []
-    for dir_name in _GREP_PY_DIRS:
+    for dir_name in (*source_dirs(repo_root), "tests"):
         d = repo_root / dir_name
         if d.is_dir():
             surfaces.extend(sorted(d.rglob("*.py")))
@@ -109,7 +102,7 @@ def _compute_reachable_set(graph: Any) -> set[str]:
     return reachable
 
 
-def _candidates(graph: Any, granularity: str) -> list[tuple[str, str]]:
+def _candidates(graph: Any, granularity: str, names: set[str]) -> list[tuple[str, str]]:
     """Return sorted (name, kind) candidates: src/scripts non-test nodes unreachable from roots."""
     reachable = _compute_reachable_set(graph)
     out: list[tuple[str, str]] = []
@@ -120,7 +113,7 @@ def _candidates(graph: Any, granularity: str) -> list[tuple[str, str]]:
         if kind == "symbol" and granularity != "symbol":
             continue
         top = node.split(".", 1)[0]
-        if top not in ("src", "scripts"):
+        if top not in names:
             continue
         if node in reachable:
             continue
@@ -137,7 +130,7 @@ def detect(repo_root: Path | None = None, granularity: str = "module") -> dict[s
     high_confidence: list[dict[str, str]] = []
     low_confidence: list[dict[str, Any]] = []
 
-    for name, kind in _candidates(graph, granularity):
+    for name, kind in _candidates(graph, granularity, {r.name for r in require_source_roots(root)}):
         defining_file = _candidate_defining_file(name, kind, root)
         references = _grep_references(name, kind, surfaces, defining_file, root)
         if references:

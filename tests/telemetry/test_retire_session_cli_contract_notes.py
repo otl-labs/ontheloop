@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from scripts.checks.structural._classify import effective_lines
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.retired_session_cli import RETIRED_SYMBOLS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,13 +96,14 @@ def test_session_id_names_no_live_legacy_producer() -> None:
         text = flat(field[key])
         assert not any(symbol in text for symbol in RETIRED_SYMBOLS), key
         assert "live producer" not in text and "LIVE legacy" not in text, key
-    assert "rec-4589" in flat(field["semantics"])
+    raw = (CONTRACTS / "session-id.yaml").read_text(encoding="utf-8")
+    assert "rec-4589" in comment_above(raw, "fields", "session_id", "semantics")
     notes = flat(field["governance_notes"])
-    assert "live-producer" not in notes and "legacy UUID4" not in notes and "rec-4030" in notes
+    assert "live-producer" not in notes and "legacy UUID4" not in notes
+    assert "rec-4030 owns" in comment_above(raw, "fields", "session_id", "governance_notes")
     assert "planning_session_ref" not in notes
     entries = logged(field["amendment_log"])
     assert len(entries) == 1 and entries[0]["semantic_break"] is True
-    raw = (CONTRACTS / "session-id.yaml").read_text(encoding="utf-8")
     assert "legacy-producer migration" not in raw
 
 

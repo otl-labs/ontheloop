@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -389,6 +389,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_environment_reads",
+        module="scripts.checks.contracts.validate_environment_reads",
+        attr="validate_environment_reads",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_actions_capacity",
         module="scripts.checks.contracts.validate_actions_capacity",
         attr="validate_actions_capacity",
@@ -414,7 +421,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_composite_action_shape_rosters",
         attr="validate_composite_action_shape_rosters",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -422,7 +428,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_iam_simulate_fixture_shape",
         attr="validate_iam_simulate_fixture_shape",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -430,7 +435,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_git_ops_contract",
         attr="validate_git_ops_contract",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -438,7 +442,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_mechanical_conflicts",
         attr="validate_mechanical_conflicts",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -446,7 +449,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_terraform_cc_web_operations",
         attr="validate_terraform_cc_web_operations",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -454,7 +456,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_terraform_personal_cd",
         attr="validate_terraform_personal_cd",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -462,7 +463,6 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_skill_prose_relocation",
         attr="validate_skill_prose_relocation",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
@@ -470,12 +470,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_table_registration",
         attr="validate_table_registration",
         pre=True,
-        pre_globs=(
-            "src/**",
-            "scripts/checks/contracts/**",
-            *COMMON_GLOBS,
-            "scripts/checks/registry.py",
-        ),
+        pre_globs=("src/**", *PACKAGE_GLOBS, "scripts/checks/contracts/**", *COMMON_GLOBS, "scripts/checks/registry.py"),
         full_segment="full_after_lint",
     ),
     Entry(

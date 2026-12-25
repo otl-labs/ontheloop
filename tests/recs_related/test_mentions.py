@@ -8,6 +8,7 @@ import pytest
 
 from scripts.recs_related.envelope import CHANNEL_OK
 from scripts.recs_related.mentions import mentions_of
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 pytestmark = pytest.mark.unit
 
@@ -34,8 +35,10 @@ def tree(tmp_path: Path) -> Path:
         "docs/contracts/other.yaml",
         "infra/main.tf",
         "infra/unique_name.sh",
+        "packages/x/src/lib/core.py",
     ):
         _write(tmp_path, rel, "x = 1\n")
+    declare_source_roots(tmp_path, "scripts", "src", "packages/x/src/lib")
     return tmp_path
 
 
@@ -63,6 +66,17 @@ class TestMentions:
     def test_dotted_package_resolves_to_its_init(self, tree: Path):
         _write(tree, "docs/c.md", "uses src.common.pkg.helper today\n")
         assert mentions_of("docs/c.md", tree, _tracked(tree)).paths == {"src/common/pkg/__init__.py"}
+
+    def test_a_module_of_a_declared_package_below_the_top_level_resolves(self, tree: Path):
+        _write(tree, "docs/e.md", "calls lib.core.run, never mylib.core\n")
+        assert mentions_of("docs/e.md", tree, _tracked(tree)).paths == {"packages/x/src/lib/core.py"}
+
+    def test_undeclared_source_roots_keep_the_paths_and_report_unavailable(self, tree: Path):
+        (tree / "pyproject.toml").unlink()
+        _write(tree, "docs/f.md", "scripts/tool.py and src.common.reader\n")
+        got = mentions_of("docs/f.md", tree, _tracked(tree))
+        assert got.paths == {"scripts/tool.py"}
+        assert got.status.startswith("unavailable: ") and "[tool.mypy] files" in got.status
 
     def test_quoted_unique_basename_resolves_but_an_ambiguous_one_does_not(self, tree: Path):
         _write(tree, "scripts/loader.py", 'A = "unique_name.sh"\nB = "ports.yaml"\nC = \'main.tf\'\n')

@@ -6,9 +6,9 @@ Collocates the baseline's semantics (load/parse/seed/update) with its enforcemen
 (`validate_mypy_ratchet`, `validate_mypy_baseline_edits`) in one file (AGENTS.md collocation
 rule), following the shape of the closest in-repo sibling scripts/checks/misc/coverage_baseline.py.
 
-A file with NO config/mypy_baseline.yaml entry carries an implicit baseline of 0 -- any mypy
-error on an unregistered file fails the ratchet (mirrors the implicit 500 in
-config/sloc_budgets.yaml and the implicit 100.0 in config/coverage_baseline.yaml). A file WITH
+A file with NO config/mypy_baseline.yaml entry carries DEFAULT_ERROR_COUNT -- any mypy
+error above it on an unregistered file fails the ratchet (mirrors SLOC_LIMIT for
+config/sloc_budgets.yaml and DEFAULT_COVERAGE_PCT for config/coverage_baseline.yaml). A file WITH
 an entry passes iff its measured error count is at or below that entry.
 
 Marker token is `raise-approved`, the one spelling every raised-ceiling guard uses; authorization
@@ -32,9 +32,10 @@ from typing import Callable, Optional
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.checks._source_roots import declared_source_roots, import_env, prefixes
 
 _BASELINE_REL_PATH = "config/mypy_baseline.yaml"
-_GOVERNED_PREFIXES = ("scripts/", "src/")
+DEFAULT_ERROR_COUNT = 0
 
 _ERROR_LINE_RE = re.compile(r"^([^:]+):\d+: error: ")
 _FOUND_ERRORS_RE = re.compile(r"Found \d+ errors? in \d+ files?")
@@ -51,7 +52,7 @@ def load_baseline(path: Optional[Path] = None) -> dict[str, int]:
     return {str(k): int(v) for k, v in entries.items()}
 
 
-def _parse_error_counts(stdout: str) -> dict[str, int]:
+def _parse_error_counts(stdout: str, governed: tuple[str, ...]) -> dict[str, int]:
     """Parse mypy stdout into {repo-relative path: error count}.
 
     Counts only ': error:' lines, never ': note:' lines, and never the trailing
@@ -67,7 +68,7 @@ def _parse_error_counts(stdout: str) -> dict[str, int]:
         if not match:
             continue
         path = match.group(1).replace("\\", "/")
-        if not path.startswith(_GOVERNED_PREFIXES):
+        if not path.startswith(governed):
             continue
         counts[path] = counts.get(path, 0) + 1
     return counts
@@ -92,8 +93,13 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     result and returns {} (every file measures zero errors) -- that is NOT the same outcome as
     None, and callers must not conflate the two.
     """
+    declared = declared_source_roots(_common.ROOT)
+    if declared.state != "declared":
+        failed.append(f"mypy: {declared.reason}")
+        return None
     result = _common.run(
-        [_common.PYTHON, "-m", "mypy", "scripts/", "src/"],
+        [_common.PYTHON, "-m", "mypy", *(r.directory for r in declared.roots)],
+        env=import_env(_common.ROOT, declared.roots, "MYPYPATH"),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -102,7 +108,7 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     )
     stdout = result.stdout or ""
     if _FOUND_ERRORS_RE.search(stdout) or _SUCCESS_RE.search(stdout):
-        return _parse_error_counts(stdout)
+        return _parse_error_counts(stdout, prefixes(declared.roots))
 
     failed.append(
         "mypy proof-of-execution guard: stdout carried neither 'Found N errors in M files' nor "
@@ -117,7 +123,7 @@ _SPEC = _marker_guard.RegistrySpec(
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
-    gates_new_entry=lambda value: value > 0,
+    gates_new_entry=lambda value: value > DEFAULT_ERROR_COUNT,
     label="mypy baseline tamper guard (Decision 161)",
     moved_from_relief=True,
 )
@@ -126,7 +132,7 @@ _SPEC = _marker_guard.RegistrySpec(
 @registry.register("validate_mypy_ratchet", owner="platform")
 def validate_mypy_ratchet(failed: list[str], measured: Optional[dict[str, int]] = None) -> None:
     """FULL TIER ONLY. Fails any file whose measured mypy error count exceeds its baseline
-    entry (or exceeds 0 when the file is unregistered -- the implicit-zero rule). A measured
+    entry (or DEFAULT_ERROR_COUNT when the file is unregistered). A measured
     count BELOW its baseline entry always passes, with a non-blocking ratchet-down advisory.
 
     `measured` is injectable for tests -- an explicit {path: count} skips invoking mypy
@@ -147,7 +153,7 @@ def validate_mypy_ratchet(failed: list[str], measured: Optional[dict[str, int]] 
 
     for path in sorted(set(baseline) | set(measured)):
         count = measured.get(path, 0)
-        threshold = baseline.get(path, 0)
+        threshold = baseline.get(path, DEFAULT_ERROR_COUNT)
         if count > threshold:
             violations.append(f"{path}: {count} errors exceeds baseline {threshold}.")
         elif count < threshold:
@@ -198,19 +204,13 @@ def validate_mypy_baseline_edits(
 
 _BASELINE_HEADER = """# Mypy error-count baseline registry (VTS-15, Decision 161).
 # Each entry pins a repo-relative Python file (under scripts/ or src/) to the maximum mypy
-# error count it may measure at or below. A file with NO entry carries an implicit baseline of
-# 0 -- any error on an unregistered file fails the ratchet (mirrors config/sloc_budgets.yaml's
-# implicit 500 and config/coverage_baseline.yaml's implicit 100.0).
-#
-# Ratchet DOWN only: lowering an entry, or removing it once the file is clean, is always
-# unrestricted -- run `bin/venv-python -m scripts.checks.typing.mypy_baseline --update`.
-# RAISING an entry, or registering a NEW file, requires a manual, reviewable edit carrying an
-# inline `# raise-approved: dec-NNN <reason>` marker naming a real `## Decision NNN:` header --
-# enforced by validate_mypy_baseline_edits in both presubmit tiers.
-#
-# Seeded via `bin/venv-python -m scripts.checks.typing.mypy_baseline --seed`. This is a
-# ONE-TIME grandfather of pre-existing type-logic debt at seeding time -- not a precedent for
+# error count it may measure at or below. A file with NO entry carries the default count
+# (DEFAULT_ERROR_COUNT in scripts/checks/typing/mypy_baseline.py).
+# `bin/venv-python -m scripts.checks.typing.mypy_baseline --update` only lowers; `--seed` wrote the first roster.
+# The roster is a ONE-TIME grandfather of pre-existing type-logic debt at seeding time -- not a precedent for
 # future debt.
+# Marker spelling on an entry line: `# raise-approved: dec-NNN <reason>`.
+# Ratchet rule: docs/contracts/marker-grammar.yaml#ratchets row mypy_baseline
 entries:
 """
 

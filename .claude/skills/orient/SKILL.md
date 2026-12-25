@@ -22,20 +22,22 @@ Status flips remain the verification-earned closing step owned by `/implement` t
 
 ## Inputs
 
+The preflight cache is `ontheloop/.local/logs/.preflight-report.json`.
+
 | Input | Source | Load method |
 |---|---|---|
-| CI-RCA recs | `logs/.preflight-report.json` (`ci_rca_unresolved_recs`, `ci_rca_likely_resolved_recs`, alerts) | Read preflight cache; null list = UNAVAILABLE hard block |
-| Eligible / in_progress items | `logs/.preflight-report.json` (`platform_roadmap.next_eligible`, `in_progress`, `strategic_pending`) | Read preflight cache |
-| Blocked-on-CD annotations | `logs/.preflight-report.json` (`platform_roadmap.blocked_on_cd`) | Read preflight cache |
-| Ratifiable CDs | `logs/.preflight-report.json` (`platform_roadmap.ratifiable_cds`) | Read preflight cache |
-| Realized-but-pending CDs | `logs/.preflight-report.json` (`platform_roadmap.realized_but_pending_cds`) | Read preflight cache |
-| Realization candidates | `logs/.preflight-report.json` (`platform_roadmap.realization_candidates`) | Read preflight cache |
-| Gate evaluations | `logs/.preflight-report.json` (`platform_roadmap.gate_evaluations`) | Read preflight cache |
-| Best-Practices signals | `logs/.preflight-report.json` (`convergence_health`, `data_quality`, `non_automatable_softcap_breached`, `terraform_pending`) | Read preflight cache |
+| CI-RCA recs | preflight cache (`ci_rca_unresolved_recs`, `ci_rca_likely_resolved_recs`, alerts) | Read preflight cache; null list = UNAVAILABLE hard block |
+| Eligible / in_progress items | preflight cache (`platform_roadmap.next_eligible`, `in_progress`, `strategic_pending`) | Read preflight cache |
+| Blocked-on-CD annotations | preflight cache (`platform_roadmap.blocked_on_cd`) | Read preflight cache |
+| Ratifiable CDs | preflight cache (`platform_roadmap.ratifiable_cds`) | Read preflight cache |
+| Realized-but-pending CDs | preflight cache (`platform_roadmap.realized_but_pending_cds`) | Read preflight cache |
+| Realization candidates | preflight cache (`platform_roadmap.realization_candidates`) | Read preflight cache |
+| Gate evaluations | preflight cache (`platform_roadmap.gate_evaluations`) | Read preflight cache |
+| Best-Practices signals | preflight cache (`convergence_health`, `data_quality`, `non_automatable_softcap_breached`, `terraform_pending`) | Read preflight cache |
 | Roadmap detail (`files_in_scope`, `depends_on`) | `docs/ROADMAP-PLATFORM.yaml` | Typed-loader projection: `scripts.roadmap.platform_roadmap.load()` (pure-local, no warehouse I/O -- distinct from the banned `-m scripts.roadmap.platform_roadmap` module entrypoint), returning both a candidate-scoped projection (filtered to the ids already surfaced by the preflight cache) and a roadmap-wide `depends_index` (`{id: depends_on}`, cheap) for reverse-dependency lookups; orient command Step 2 has the runnable form. Full-file Read only as an error fallback. |
-| Recent main activity | `logs/.preflight-report.json` (`recent_main_commits`) | Read preflight cache |
-| Decision reversal-conditions monitor | `logs/.preflight-report.json` (`decision_conditions`: `monitored[]`, `surfaced[]`, `malformed[]`) | Read preflight cache (`scripts.preflight.decision_conditions.preflight_bucket()`, SEQ-02) |
-| Awaiting post-merge proof | `logs/.preflight-report.json` (`awaiting_proof`) | Read preflight cache |
+| Recent main activity | preflight cache (`recent_main_commits`) | Read preflight cache |
+| Decision reversal-conditions monitor | preflight cache (`decision_conditions`: `monitored[]`, `surfaced[]`, `malformed[]`) | Read preflight cache (`scripts.preflight.decision_conditions.preflight_bucket()`, SEQ-02) |
+| Awaiting post-merge proof | preflight cache (`awaiting_proof`) | Read preflight cache |
 | Rec `acceptance` string (Step 3 probe) | `ci_rca_unresolved_recs[].acceptance` | Read preflight cache |
 | Pauses and blockers | warehouse reader | `.claude/commands/orient.md` Step 2 |
 
@@ -146,7 +148,7 @@ Classification rows, the `prior_deferrals` render and the close-then-stamp route
 
 **Inferred neutral dispatch context -- not a status verdict (Status-Trusted-Never-Inferred Rule; see above).**
 
-Source: `recent_main_commits` from the preflight cache (`logs/.preflight-report.json`). Do not issue a `git log` Bash call -- cache only (Decision 88 egress budget; Decision 84 closed boundary).
+Source: `recent_main_commits` from the preflight cache. Do not issue a `git log` Bash call -- cache only (Decision 88 egress budget; Decision 84 closed boundary).
 
 Group the recent commits by conventional-prefix slug (`feat`/`plan`/`roadmap`/`scope`) and map each slug to the tier_item it advanced using the Step-2 roadmap projection (Inputs > Roadmap detail). Emit a one-line trajectory read describing which area of the codebase saw recent activity.
 

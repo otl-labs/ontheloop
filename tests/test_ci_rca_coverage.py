@@ -11,6 +11,12 @@ import yaml
 
 from scripts import dependency_graph
 from scripts.ci_rca import coverage
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 def _w(root: Path, rel: str, text: str = "") -> None:
@@ -86,6 +92,21 @@ def test_token_shapes(tmp_path: Path) -> None:
     }
     assert "scripts/dep.py" in cov.closure("j::a")
     assert not any(re.search(r"-m\s+src\.", t) for t in cov.steps["j::a"].texts)
+
+
+def test_a_path_in_a_package_below_the_top_level_is_a_direct_input(tmp_path: Path) -> None:
+    root = _tree(tmp_path, [{"id": "a", "run": "cat packages/x/src/lib/a.py src/b.py\n"}])
+    (root / "pyproject.toml").unlink()
+    declare_source_roots(root, "scripts", "src", "packages/x/src/lib")
+    _w(root, "packages/x/src/lib/a.py")
+    _w(root, "src/b.py")
+    assert _load(root).direct("j::a") == {"packages/x/src/lib/a.py", "src/b.py"}
+
+
+def test_undeclared_source_roots_are_a_problem_not_a_shorter_scan(tmp_path: Path) -> None:
+    root = _tree(tmp_path, [{"id": "a", "run": "cat scripts/__init__.py\n"}])
+    (root / "pyproject.toml").unlink()
+    assert any("source roots: " in p and "[tool.mypy] files is not declared" in p for p in _load(root).check())
 
 
 def test_unresolved_path_and_module_fail_closed(tmp_path: Path) -> None:
@@ -279,6 +300,8 @@ def _smoke_tree(tmp_path: Path, mutate=None, rows: dict | None = None) -> Path:
     }
     if mutate is not None:
         mutate(ci_wf, smoke_wf, table)
+    if not (tmp_path / "pyproject.toml").exists():
+        declare_source_roots(tmp_path)
     _w(tmp_path, coverage.WORKFLOW_REL, yaml.safe_dump(ci_wf))
     if table.get("smoke_workflow") == SMOKE_REL:
         _w(tmp_path, SMOKE_REL, yaml.safe_dump(smoke_wf))

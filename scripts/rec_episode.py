@@ -30,9 +30,7 @@ or Lambda-manifest change is needed, and a narrowed verb can never reintroduce t
 `named()` verbs that DO narrow).
 
 No destructive verb lives here -- main() below exposes ONLY read-only --probe/--count
-diagnostics. The one-time duplicate-rec cleanup this migration also needs lives in the sibling
-module scripts/rec_episode_dedupe.py, deliberately kept out of this primitive (see that module's
-docstring for why).
+diagnostics.
 """
 
 from __future__ import annotations
@@ -230,18 +228,19 @@ def run_episode(
             portal_caller("close", {"id": existing["id"], **updates})
         else:
             from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+            from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
 
-            update_rec(existing["id"], updates, profile=profile)
+            record = basis_record_for(existing["id"], MONITOR_CLEARED)
+            update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}  # pragma: no cover -- decide() is exhaustive
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    """Read-only CLI diagnostics: --probe <source> and --count. No destructive verb lives here --
-    see scripts/rec_episode_dedupe.py for the one-time duplicate-rec cleanup.
+    """Read-only CLI diagnostics: --probe <source> and --count. No destructive verb lives here.
 
-        python -m scripts.rec_episode --probe <source> [--count] [--profile PROFILE]
+    python -m scripts.rec_episode --probe <source> [--count] [--profile PROFILE]
     """
     args = list(argv if argv is not None else sys.argv[1:])
     if "--probe" not in args:
