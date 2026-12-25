@@ -216,49 +216,38 @@ SHARES = 6
 # These judge what a diff adds or changes, and the shipped tree has no diff.
 NOT_ENFORCED = frozenset({"validate_data_model_standard", "validate_plan_item_outcomes", "validate_vp_replay"})
 
-# tests/conftest.py strips these for each test, but only after a module fixture has run; the shipped tree lacks their commits.
-PUSH_CONTEXT = ("GITHUB_EVENT_NAME", "GITHUB_EVENT_BEFORE", "FULL_TIER_PREV", "FULL_TIER_LAST_GREEN", "CI_RCA_RANGE_PREV")
 
-
-def _check_environment(tree: Path) -> dict[str, str]:
-    return {**{k: v for k, v in os.environ.items() if k not in PUSH_CONTEXT}, ENV_VAR: str(tree)}
-
-
-@pytest.fixture(scope="module", params=range(SHARES))
-def outcomes(request: pytest.FixtureRequest, shipped_tree: Path) -> dict[str, list[Any]]:
-    """The status and failures of one share of the evaluators, run by the tree's own code, since some checks compare a
-    module's path with the project root; in shares, so that no test comes near the per-test time limit."""
+@functools.cache
+def _run_share(share: int, tree: Path) -> dict[str, list[Any]]:
     evaluators = _evaluators()
     assert {*STRICT, *NOT_ENFORCED} <= set(evaluators)
     assert len(evaluators) >= SHARES
-    share: int = request.param
     names = evaluators[share::SHARES]
     done = subprocess.run(
         [sys.executable, "-c", _RUN_CHECKS, *names],
-        cwd=shipped_tree,
-        env=_check_environment(shipped_tree),
+        cwd=tree,
+        env={**os.environ, ENV_VAR: str(tree)},
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
     assert done.returncode == 0, done.stderr[-2000:]
     judged, found = json.loads(done.stdout)
-    assert Path(judged) == shipped_tree.resolve()
+    assert Path(judged) == tree.resolve()
     assert found.keys() == set(names)
     return found
 
 
+@pytest.fixture(params=range(SHARES))
+def outcomes(request: pytest.FixtureRequest, shipped_tree: Path) -> dict[str, list[Any]]:
+    """The status and failures of one share of the evaluators, run by the tree's own code, since some checks compare a
+    module's path with the project root; in shares, so that no test comes near the per-test time limit. Not module-scoped:
+    the run would then start before tests/conftest.py strips the AWS and push variables from the environment."""
+    return _run_share(request.param, shipped_tree)
+
+
 def test_every_shipped_contract_passes_its_own_evaluator(outcomes: dict[str, list[Any]]) -> None:
     assert {name: failed for name, (_status, failed) in outcomes.items() if failed} == {}
-
-
-def test_the_checks_run_without_the_push_context(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    stripped = {"GITHUB_EVENT_NAME", "GITHUB_EVENT_BEFORE", "FULL_TIER_PREV", "FULL_TIER_LAST_GREEN", "CI_RCA_RANGE_PREV"}
-    for name in stripped:
-        monkeypatch.setenv(name, "push")
-    env = _check_environment(tmp_path)
-    assert env.keys().isdisjoint(stripped)
-    assert env[ENV_VAR] == str(tmp_path)
 
 
 def test_only_the_expected_evaluators_skip(outcomes: dict[str, list[Any]]) -> None:
