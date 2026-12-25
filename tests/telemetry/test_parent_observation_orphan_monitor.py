@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
@@ -123,24 +124,48 @@ def test_a_rootless_tree_is_reported_never_alarmed() -> None:
     assert not [c for c in report.findings() if c.startswith(("orphan_undercount", "rederivation"))]
 
 
+def _signed_by_two(others: Callable[[str, bool], bool], *, twice: bool = False) -> monitor.MonitorReport:
+    """The monitor over one tree appended through append_events, with the rows *others* picks signed by a second tenant.
+
+    *others* reads the table and whether the row belongs to a child session. With *twice* the first tenant signs those too.
+    """
+    con = g.open_catalog()
+    signers = [(g.TENANT, "01BX5ZZKBKACTAV9WEVGE00001"), ("01BX5ZZKBKACTAV9WEVGE00009", "01BX5ZZKBKACTAV9WEVGE00002")]
+    g.db.insert_projects(
+        con, [{"tenant_id": t, "project_id": p, "project_ref": "example/project", "purpose": "real"} for t, p in signers]
+    )
+    result = g.hold_back(g.emit(TREES[0]))
+    children = {r["entity_ref"] for r in result.sessions if r.get("parent_session_ref")}
+    last = g.latest_event(result)
+    for table, rows in result.batches:
+        own = "entity_ref" if table == "telemetry_sessions" else "session_ref"
+        picked = [r for r in rows if others(table, r[own] in children)]
+        rest = rows if twice else [r for r in rows if r not in picked]
+        for (tenant, project), batch in zip(signers, (rest, picked), strict=True):
+            if batch:
+                spec, now = g.specs()[table], last + timedelta(seconds=1)
+                g.append_events(
+                    con, spec, copy.deepcopy(batch), tenant_id=tenant, project_id=project, catalog=g.db.ALIAS, now=now
+                )
+    return _run(con, last + timedelta(days=2))
+
+
+def _orphans(report: monitor.MonitorReport) -> dict[str, int]:
+    return {c.split(":")[1]: n for c, n in report.findings().items() if c.startswith("orphan_quiescent:")}
+
+
 def test_a_tree_signed_from_two_tenants_shows_as_orphans_and_a_rootless_tree() -> None:
-    """What tenant-id.yaml says a broken tenant pin leaves behind, here with a child session signed by another tenant."""
-    con, projects, last = _world()
-    sessions = f"{g.db.ALIAS}.telemetry_sessions"
-    where = "project_id = ? AND parent_session_id IS NOT NULL"
-    ((child,),) = con.execute(f"SELECT DISTINCT session_id FROM {sessions} WHERE {where}", [projects[TREES[0]][0]]).fetchall()
-    as_of = last + timedelta(days=2)
-    whole = _run(con, as_of)
-    assert whole.rootless_trees == 0 and not [c for c in whole.findings() if c.startswith("orphan_")]
-    for table in g.TABLES:
-        con.execute(f"UPDATE {g.db.ALIAS}.{table} SET tenant_id = 'other-tenant' WHERE session_id = ?", [child])
-    split = _run(con, as_of)
-    assert split.rootless_trees == 1 and split.findings()[f"orphan_quiescent:{SESSION_JOIN}"] == 1
+    """What tenant-id.yaml says of a part that lacks the root session: a child session's, or the root's observations."""
+    whole = _signed_by_two(lambda table, child: False)
+    assert (whole.roots, whole.rootless_trees, _orphans(whole)) == (1, 0, {})
+    child = _signed_by_two(lambda table, child: child)
+    assert (child.roots, child.rootless_trees) == (1, 1) and _orphans(child)[SESSION_JOIN] == 1
+    observations = _signed_by_two(lambda table, child: table == "telemetry_observations" and not child)
+    assert (observations.roots, observations.rootless_trees) == (1, 1) and _orphans(observations)[FK_JOIN] >= 1
 
 
-def test_a_root_signed_by_two_tenants_is_one_root_of_two_trees() -> None:
-    con, projects, last = _world()
-    root = {"event_id": "root-again", "tenant_id": "other-tenant"}
-    g.clone_row(con, "telemetry_sessions", projects[TREES[0]][0], root, where="parent_session_id IS NULL")
-    report = _run(con, last + timedelta(days=2))
-    assert report.rootless_trees == 1 and not [c for c in report.findings() if c.startswith("orphan_")]
+def test_a_root_signed_by_two_tenants_gives_two_roots_and_no_excess() -> None:
+    """What tenant-id.yaml says neither count shows: each part is whole, with a root of its own (rec-7212)."""
+    for others in (lambda table, child: True, lambda table, child: not child):
+        report = _signed_by_two(others, twice=True)
+        assert (report.roots, report.rootless_trees, _orphans(report)) == (2, 0, {})
