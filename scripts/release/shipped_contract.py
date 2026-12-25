@@ -32,6 +32,13 @@ HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
 # Blocks that hold this repository's own values, per contract. A path stays after its block has moved out, so that the
 # block cannot come back unseen.
 OWN_BLOCKS: dict[str, tuple[str, ...]] = {
+    "contract-population.yaml": (
+        "ratchet.grandfathered_max",
+        "ratchet.status_active_max",
+        "ratchet.raisability_asymmetry",
+        "amendment_log_retention.exempt_files",
+        "amendment_log_retention.exempt_files_reason",
+    ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }

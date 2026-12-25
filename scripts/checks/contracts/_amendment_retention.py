@@ -17,24 +17,33 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common
-from scripts.paths import contract_rel
+from scripts.paths import contract_rel, role_rel
 
 _POPULATION_REL = contract_rel("contract-population.yaml")
+_ROWS_ROLE = "contract_population_rows"
 _KEY = "amendment_log_retention"
 _DEFAULT_TERSE_KEYS = ("date", "semantic_break", "change_class", "summary")
 
 
-def load_retention(root: Path | None = None) -> dict[str, Any] | None:
-    """The retention mapping, or None when the file or key is absent or malformed."""
-    path = (root or _common.ROOT) / _POPULATION_REL
+def _block(path: Path) -> dict[str, Any] | None:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
-    cfg = data.get(_KEY) if isinstance(data, dict) else None
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("keep_full"), int) or isinstance(cfg.get("keep_full"), bool):
+    block = data.get(_KEY) if isinstance(data, dict) else None
+    return block if isinstance(block, dict) else None
+
+
+def load_retention(root: Path | None = None) -> dict[str, Any] | None:
+    """The retention mapping, or None when the file or key is absent or malformed. exempt_files is the project's own list;
+    where it cannot be read, no file is exempt."""
+    base = root or _common.ROOT
+    cfg = _block(base / _POPULATION_REL)
+    if cfg is None or not isinstance(cfg.get("keep_full"), int) or isinstance(cfg.get("keep_full"), bool):
         return None
-    return cfg
+    listed = (_block(base / role_rel(_ROWS_ROLE)) or {}).get("exempt_files")
+    names = [n for n in listed if isinstance(n, str)] if isinstance(listed, list) else []
+    return {**{k: v for k, v in cfg.items() if k != "exempt_files"}, **({"exempt_files": names} if names else {})}
 
 
 def _log(data: object) -> list[Any]:

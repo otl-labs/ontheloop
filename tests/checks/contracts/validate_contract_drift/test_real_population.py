@@ -10,6 +10,7 @@ from .conftest import validate_contract_drift
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _REAL_CONTRACTS_DIR = _REPO_ROOT / "docs" / "contracts"
+_REAL_ROWS = _REAL_CONTRACTS_DIR.parents[1] / "ontheloop" / "contracts" / "population.yaml"
 
 # The 20 seedable free-form files migration-step-3-grandfathering (PLAN-migration-step-3-
 # grandfathering) converted to Class D -- see that plan's scope. exit-criteria-ledger.yaml was
@@ -43,12 +44,12 @@ _SEEDED_CONTRACT_FILES = [
 class TestRealPopulationRegression:
     def test_real_population_passes_with_baseline_legs_enabled(self) -> None:
         failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR)
+        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
         assert failed == [], failed
 
     def test_real_population_census_counts_are_derived_and_nonzero(self, capsys) -> None:
         failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR)
+        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
         out = capsys.readouterr().out
         census_line = next(line for line in out.splitlines() if line.strip().startswith("Census:"))
         counts = dict(pair.split("=") for pair in census_line.strip().removeprefix("Census:").split())
@@ -106,7 +107,7 @@ class TestExitCriteriaLedgerIsClassA:
 class TestContractPopulationSelfHosting:
     def test_contract_population_yaml_passes_the_gate_it_defines(self) -> None:
         failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR)
+        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
         assert not any("contract-population.yaml" in f for f in failed), failed
 
     def test_contract_population_yaml_is_ratified_with_a_resolving_evaluator(self) -> None:
