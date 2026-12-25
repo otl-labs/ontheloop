@@ -406,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.read_owners:
         from src.common import ducklake_reader_client as client
 
-        defects += read_owner_defects(census, root, client.make_reader(profile="agent_platform"), client.fetch_recs_by_ids)
+        defects += read_owner_defects(census, root, client.make_reader(), client.fetch_recs_by_ids)
     for line in [*notes, *(f"defect: {d}" for d in defects)]:
         print(line)
     return 1 if defects else 0

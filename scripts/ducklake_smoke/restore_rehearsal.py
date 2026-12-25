@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from scripts.aws_profile import admin_profile_names, resolve_aws_profile
 from scripts.ducklake_smoke import restore_rehearsal_aws as aws
 from scripts.ducklake_smoke import restore_rehearsal_evidence as ev
 from src.common import neon_api
@@ -265,7 +266,7 @@ class _Sitting:
             if not self.state.restore_fn:
                 raise aws.RehearsalError("no function to delete scratch")
             self.step(aws.RESTORE_FN, "teardown_scratch", scratch_prefix=self.data_path)
-        except Exception:  # noqa: BLE001 -- fall back to agent_platform through the key builder
+        except Exception:  # noqa: BLE001 -- fall back to the dev profile through the key builder
             aws.delete_scratch(self.dev, self.run_id)
         return not aws.scratch_objects(self.dev, self.run_id)
 
@@ -336,7 +337,7 @@ def _write_and_verify(evidence: dict[str, Any], path: str | None) -> int:
 
 
 def version_recovery(args: argparse.Namespace) -> int:
-    """Versioning rehearsal as agent_platform, S3 calls only (contract sitting.version_recovery)."""
+    """Versioning rehearsal as the dev profile, S3 calls only (contract sitting.version_recovery)."""
     if args.profile:
         say("version-recovery runs as the dev profile only; --profile is refused")
         return 1
@@ -382,7 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("run", "version-recovery"):
         p = sub.add_parser(name)
         p.add_argument("--profile", default=None, help="admin AWS profile (run only)")
-        p.add_argument("--dev-profile", default="agent_platform")
+        p.add_argument("--dev-profile", default=None)
         p.add_argument("--region", default=aws.REGION)
         p.add_argument("--run-id", default=None)
         p.add_argument("--evidence-out", default=None)
@@ -396,6 +397,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command != "verify-evidence":
+        # A given name is kept: the resolver drops it under environment credentials, and boto3 would then use those.
+        args.dev_profile = args.dev_profile or resolve_aws_profile()
+        if not args.dev_profile:
+            say("no dev profile resolves; pass --dev-profile; nothing was created")
+            return 1
+        if args.dev_profile in admin_profile_names():
+            say("--dev-profile (or AWS_PROFILE) names an admin profile; nothing was created")
+            return 1
     handler = {"run": run, "version-recovery": version_recovery, "verify-evidence": verify_evidence}[args.command]
     return handler(args)
 

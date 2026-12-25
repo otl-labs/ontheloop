@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
+
 _MODULE_PATH = Path(__file__).resolve().parent.parent.parent.parent / "scripts" / "sync" / "recommendations.py"
 _spec = importlib.util.spec_from_file_location("sync_recommendations", _MODULE_PATH)
 assert _spec and _spec.loader
@@ -143,9 +145,17 @@ class TestNextId:
         captured = capsys.readouterr()
         assert "rec-523" in captured.out
 
-    def test_uses_sso_profile_fallback_when_no_env_var(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """next_id() uses _SSO_PROFILE when no profile arg and AWS_PROFILE is unset."""
-        monkeypatch.delenv("AWS_PROFILE", raising=False)
+    def test_uses_the_setting_when_no_profile_and_no_env_var(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        fixture_project: Path,  # noqa: F811
+    ) -> None:
+        """next_id() opens its session under clouds.aws.profile when no profile arg and AWS_PROFILE is unset."""
+        for name in ("AWS_PROFILE", "OTL_AWS_PROFILE", "OTL_PROJECT_ROOT", "AWS_ACCESS_KEY_ID"):
+            monkeypatch.delenv(name, raising=False)
+        (fixture_project / "ontheloop" / "project.yaml").write_text(
+            "schema_version: 1\nclouds: {aws: {profile: from_setting}}\n", encoding="utf-8"
+        )
         with (
             patch("sync_recommendations._BOTO3_AVAILABLE", True),
             patch("sync_recommendations.boto3") as mock_boto3,
@@ -154,7 +164,7 @@ class TestNextId:
             mock_ddb.update_item.return_value = self._mock_ddb_response(1)
             next_id("recommendations")
 
-        mock_boto3.Session.assert_called_once_with(profile_name=_sync._SSO_PROFILE, region_name="eu-west-2")
+        mock_boto3.Session.assert_called_once_with(profile_name="from_setting", region_name="eu-west-2")
 
     def test_cli_next_id_error_returns_nonzero(self, capsys: pytest.CaptureFixture) -> None:
         """CLI --next-id returns exit code 1 when DynamoDB unreachable."""

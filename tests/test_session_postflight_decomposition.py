@@ -61,7 +61,6 @@ FROZEN_EXPORTS = frozenset(
     {
         # _common
         "PYTHON",
-        "_SSO_PROFILE",
         "MAX_COMMIT_RETRIES",
         "CI_POLL_INTERVAL_SECONDS",
         "CI_POLL_TIMEOUT_SECONDS",

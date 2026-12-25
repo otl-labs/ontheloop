@@ -206,7 +206,7 @@ def _file_budget_breach_rec(elapsed_s: float, diff_manifest: list[str], dominant
         try:
             from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
-            profile = resolve_aws_profile(default="agent_platform")
+            profile = resolve_aws_profile()
             existing = _find_open_budget_breach_rec(find_recs("budget_breach", profile=profile), branch, dedup_phase)
         except Exception as reader_exc:  # noqa: BLE001
             print(

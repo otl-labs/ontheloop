@@ -255,6 +255,17 @@ def test_ambient_admin_profile_rules(repo: Path) -> None:
         assert run(repo, command, **admin).returncode == 2, command
 
 
+def test_the_self_serve_hint_comes_from_the_contract(repo: Path) -> None:
+    path = repo / "docs/contracts/protected-actions.yaml"
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    contract["gate"]["self_serve_profile"] = "from_contract"
+    path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+    git(repo, "commit", "-am", "hint")
+    git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    denied = run(repo, "aws s3 ls", profile="agent_platform_admin", transcript=transcript_of(repo))
+    assert denied.returncode == 2 and "AWS_PROFILE=from_contract" in denied.stderr
+
+
 def test_transcript_writes_are_denied_and_reads_pass(repo: Path) -> None:
     t = transcript_of(repo)
     for tool in ("Write", "Edit"):

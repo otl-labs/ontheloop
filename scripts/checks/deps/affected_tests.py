@@ -529,7 +529,7 @@ def _upload_manifest_best_effort(manifest: dict[str, Any]) -> None:
     try:
         from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
-        profile = resolve_aws_profile(default="agent_platform")
+        profile = resolve_aws_profile()
         session = boto3.Session(profile_name=profile) if profile else boto3.Session()
         client = session.client("s3", region_name="eu-west-2")
         sha = manifest.get("sha", "unknown")
