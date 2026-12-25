@@ -1,0 +1,99 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: closure-guards-see-package-changes
+intent: >-
+  Two guards that follow imports into the installable package also run on a pull request that changes only the package, so a change
+  there is judged before it merges and not first by main's full tier (rec-7156).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-closure-guards-see-package-changes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-7156, a prerequisite of rec-5593 parts 6 and 7 under T4.40 c36; closes no criterion)
+closes_criteria: []
+cites: [dec:135, dec:169, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: The pre_globs of validate_persona_github_agnosticism and validate_trusted_plan_environment gain *PACKAGE_GLOBS, after CHECKS_TOP_GLOBS; the import line names it.
+  - file: tests/checks/deps/test_package_source_checks.py
+    action: Modify
+    purpose: >-
+      New test_a_package_change_runs_the_closure_guards_on_a_pull_request, over both guards and both globs, asks the fast tier's own
+      selector (validate._should_run_in_pre), and holds that an unrelated document still does not select them.
+bundled_recommendations: [rec-7156]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two check entries gain two trigger globs; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The fast tier selects both guards when the only changed file is under packages/ontheloop-py/src/, or is pyproject.toml.
+  - No glob is removed and no other entry changes.
+  - scripts/checks/ci_guards/_manifest.py stays within 500 SLOC with no budget entry.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A change to the package alone selects both guards on a pull request.
+    command: bin/venv-python -m pytest tests/checks/deps/test_package_source_checks.py::test_a_package_change_runs_the_closure_guards_on_a_pull_request -q
+    expected: exit 0; red before (the node does not exist; with only the manifest unchanged, all four cases fail).
+    fix_if: a guard is not selected for a package file, or is selected for every document
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closure-guards-see-package-changes
+  - step: 2
+    phase: pre-deploy
+    action: Both guards pass on the live tree, and the size and manifest rules hold.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a guard fails on the live tree (fix the tree or stop, never the guard), or the manifest is over 500 SLOC (build after rec-6815, which frees eleven lines there)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole fast-tier run; step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: both guards run on a pull request that changes only the package or the declared list
+    verification_step: 1
+    test_selector: tests/checks/deps/test_package_source_checks.py::test_a_package_change_runs_the_closure_guards_on_a_pull_request
+    red_green_expectation: red before (neither guard is selected), green after
+constraints:
+  - Globs are only added (Decision 135; a narrowed glob is a gated tier demotion).
+  - No CI job, workflow file or check body changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Found by the head review of rec-6827's build (PR 3583, f6402111), which taught both guards to follow imports into the package and left their triggers as they were."
+  - "The third guard that follows imports, validate_workflow_dependency_install, is not in scope: rec-6815's build (PR 3540, open) makes it run on every pull request."
+  - "Order: the same manifest is edited by PR 3540 on other lines. It holds 498 SLOC on main and 500 with this change, so build after PR 3540 merges, which frees eleven; whichever lands second rebases. rec-6817 and rec-6818 depend on this rec."
+  - "Of the other checks that read the source roots, only validate_red_case_floor also has triggers without the package; it judges check modules, which are all under scripts/checks until rec-6817 moves the engine, so that plan decides it."
+  - "Selection budget: breadth_waived (231 of 1,643 test modules; every check test reaches the manifest). Inherent to the change."
+  - "Cost: the two guards take 0.3 s and 0.5 s on the live tree."
+  - "Prototype on f6402111: /mnt/project-files/installable-package/rec-7156/PROTOTYPE.diff (outside the repo; the steps above prove its claims). tests/checks passes on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Check that PR 3540 has merged, since it frees the lines this needs, and measure _manifest.py on that main; if it has not merged, tell the coordinator before starting.
+  - The test first; see its four cases fail. Then the manifest and the graduation shard.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
