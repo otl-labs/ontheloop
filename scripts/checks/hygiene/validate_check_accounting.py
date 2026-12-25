@@ -4,9 +4,9 @@ docs/contracts/check-accounting.yaml).
 AST-scans every registered check's defining module for an examined()/skipped() declaration
 (scripts.checks.registry's accounting API -- see that module's docstring). A check absent from
 config/check_accounting_baseline.yaml that declares nothing FAILS. The baseline is a ONE-TIME,
-shrink-only grandfather roster with NO marker escape grammar (Decision 165) -- membership can
-only shrink, is bounded by this module's own frozen `_BASELINE_SEED` constant so a config-file
-edit alone can never admit a new member, and carries a touch-it-fix-it obligation: editing a
+shrink-only grandfather roster with NO marker escape grammar (Decision 165). It is paid down: this
+module's own frozen `_BASELINE_SEED`, the ceiling on what a roster may name, is empty, so any entry
+FAILS and an absent roster reads as an empty one. The touch-it-fix-it obligation stays: editing a
 baselined check's module without adopting the declaration in the same PR FAILS.
 
 Filesystem-only and IN-PROCESS (Decision 153 fast-tier budget) except for two bounded git reads
@@ -29,104 +29,10 @@ from scripts.checks import _common, _marker_guard, registry
 _BASELINE_REL_PATH = "config/check_accounting_baseline.yaml"
 _CONTRACT_REL_PATH = "docs/contracts/check-accounting.yaml"
 
-# The ratchet's frozen seed -- the registered checks not yet adopting the declaration obligation
-# when this file landed, less the seven whose checks have since been retired.
-# Growing this set requires editing this constant in a reviewed code change; a
-# config/check_accounting_baseline.yaml edit alone can never admit a name absent from here
-# (Decision 162 r3 / _R1_KNOWN_VIOLATORS precedent: scripts/checks/ci_guards/
-# validate_composite_action_shell_bodies.py's frozen no-marker-escape ceiling).
-_BASELINE_SEED: frozenset[str] = frozenset(
-    {
-        "check_source_registry",
-        "validate_acceptance_literals",
-        "validate_actions_evidence",
-        "validate_authority_budget",
-        "validate_boundary_attached",
-        "validate_candidate_decision_ratification",
-        "validate_candidate_decision_supersession",
-        "validate_cc_limits",
-        "validate_check_manifests",
-        "validate_ci_rca_adjudication",
-        "validate_ci_rca_taxonomy",
-        "validate_ci_rca_trigger",
-        "validate_ci_refresh_read_coverage",
-        "validate_ci_workflow_guards",
-        "validate_claude_md_pointer_invariant",
-        "validate_claude_p_retry_wrapper",
-        "validate_complexity",
-        "validate_composite_action_manifests",
-        "validate_composite_action_shell_bodies",
-        "validate_contract_drift",
-        "validate_convergence_writer_isolation",
-        "validate_coverage_baseline_edits",
-        "validate_data_model_standard",
-        "validate_decision_currency",
-        "validate_decision_entry_conformance",
-        "validate_decisions_index_freshness",
-        "validate_decisions_local_writes",
-        "validate_decisions_size",
-        "validate_dependency_graph_freshness",
-        "validate_deploy_channel_conformance",
-        "validate_differential_gate_baseline",
-        "validate_dq_manifest_gate",
-        "validate_ducklake_version_lockstep",
-        "validate_executor_boundary",
-        "validate_fallback_reevaluation",
-        "validate_field_semantics_drift",
-        "validate_ghas_probe",
-        "validate_graduation_completeness",
-        "validate_handoff_full_tier",
-        "validate_hermeticity_flags",
-        "validate_iam_policy_size",
-        "validate_import_contracts",
-        "validate_instruction_architecture_layers",
-        "validate_invariants",
-        "validate_invoke_implies_resolve",
-        "validate_lambda_bundle_completeness",
-        "validate_lambda_manifest_coverage",
-        "validate_lambda_manifests",
-        "validate_lockfile_sync",
-        "validate_masked_errexit_steps",
-        "validate_mypy_baseline_edits",
-        "validate_mypy_ratchet",
-        "validate_no_cross_test_imports",
-        "validate_no_underscore_instructions",
-        "validate_ops_portal_patch_targets",
-        "validate_placement",
-        "validate_plan_documents",
-        "validate_plan_scope_closure",
-        "validate_platform_roadmap",
-        "validate_portal_drift",
-        "validate_pr_conflict_signal",
-        "validate_prompt_compliance",
-        "validate_prose_allowlist",
-        "validate_prose_budget_raises",
-        "validate_prose_limits",
-        "validate_pydantic_yaml_drift",
-        "validate_rec_relevance_contract",
-        "validate_rec_write_paths",
-        "validate_recommendations_schema",
-        "validate_reconcile_pending_gate",
-        "validate_requirements",
-        "validate_reversal_stanzas",
-        "validate_sloc_budget_raises",
-        "validate_sloc_limits",
-        "validate_structural_size_budget_raises",
-        "validate_structural_size_limits",
-        "validate_subprocess_encoding",
-        "validate_supersession_annotations",
-        "validate_sys_executable",
-        "validate_test_count_coupling",
-        "validate_tier_floor",
-        "validate_verification_harness",
-        "validate_verification_registry",
-        "validate_verifier_hermeticity",
-        "validate_verifier_same_pr_guard",
-        "validate_vp_replay",
-        "validate_warehouse_write_sources",
-        "validate_workflow_agent_safety",
-    }
-)
+# The ratchet's frozen seed: the only names a roster may hold. It is empty, because every registered check declares, so
+# neither this repository nor an adopter can exempt one by a config edit. Growing it takes a reviewed code change here
+# (Decision 162 r3 / _R1_KNOWN_VIOLATORS precedent).
+_BASELINE_SEED: frozenset[str] = frozenset()
 
 _DECLARING_ATTRS = frozenset({"examined", "skipped"})
 
