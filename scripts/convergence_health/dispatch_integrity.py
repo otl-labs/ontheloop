@@ -38,7 +38,7 @@ _TITLES = {
     "oidc_subject": "Dispatcher integrity breach: the repository OIDC subject template is not GitHub's default",
     "off_register_run": (
         "Dispatcher integrity breach: a bot (the dispatcher App or github-actions[bot]) "
-        "started or re-ran a run outside its register"
+        "started or re-ran a run the register does not allow"
     ),
     "disabled_workflow": "Dispatcher integrity breach: a workflow is disabled (check with the operator first)",
     BLIND: "Dispatcher integrity reads are blind: a read failed or a run listing was truncated",
@@ -50,9 +50,10 @@ _ADVICE = {
         "operator first, then find who changed it; Decision 267 says what follows a breach."
     ),
     "off_register_run": (
-        "Each finding is run:<id>:<workflow>, a run that the dispatcher App started or re-ran outside its register, or "
-        "github-actions[bot] when the finding ends in that name. Tell the operator first, then find what started it; "
-        "Decision 267 says what follows a breach by each bot."
+        "Each finding is run:<id>:<workflow>. The dispatcher App either started or re-ran a workflow outside its register, "
+        "or ran a registered one on a branch other than main. A finding that ends in :github-actions[bot] was started or "
+        "re-run by that bot instead. Tell the operator first, then find what started it; Decision 267 says what follows "
+        "a breach by each bot."
     ),
     "disabled_workflow": (
         "Each finding is workflow:<file>:<state>, a workflow that is switched off and no longer runs. Ask the operator "

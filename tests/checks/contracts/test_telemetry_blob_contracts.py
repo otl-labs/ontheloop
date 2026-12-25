@@ -10,6 +10,7 @@ import yaml
 
 from scripts.platform_roadmap_state import load as load_roadmap
 from src.common.ducklake_telemetry_blobstore import BLOB_COMMIT_MAX_AGE_DAYS
+from tests.fixtures.contract_comments import comment_above
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -35,9 +36,13 @@ def test_transcripts_carry_no_exemption_and_name_the_route() -> None:
         fields["content_uri"]["populated_by"]
     )
     write_path = norm(contract["governance"]["write_path"])
-    assert "begin_blobs" in write_path and "claim-check" in write_path and "rec-4033" in write_path
+    assert "begin_blobs" in write_path and "claim-check" in write_path and "orphan sweep" in write_path
     notes = norm(contract["governance_notes"])
-    assert "rec-4033" in notes and "rec-4291" in notes and "rec-4024 (writer" not in notes
+    text = (ROOT / "docs/contracts/telemetry_transcripts.yaml").read_text(encoding="utf-8")
+    assert "rec-4033" in comment_above(text, "governance", "write_path")
+    owners = comment_above(text, "governance_notes")
+    assert "rec-4033" in owners and "rec-4291" in owners and "rec-4024 (writer" not in owners
+    assert "blob orphan sweep" in notes
     assert "begin_blobs re-grants a missing object" in notes and "tombstone" in notes
     dated = {e["date"] for e in contract["amendment_log"]}
     assert "2026-10-15" in dated and any(e["date"] == "2026-10-15" for e in fields["content"]["amendment_log"])
@@ -66,8 +71,10 @@ def test_writer_contract_carries_begin_blobs_and_the_claim_check() -> None:
     invariants = norm(" ".join(contract["audit_invariants"]))
     for needle in ("Claim-check rule", "single object, content-addressed", "SHA-256- and length-bound", "at most 15 minutes"):
         assert needle in invariants, needle
+    text = (ROOT / "docs/contracts/ducklake_telemetry_writer.yaml").read_text(encoding="utf-8")
+    assert "rec-4033 owns the orphan sweep" in comment_above(text, "audit_invariants")
     for needle in (
-        "rec-4033",
+        "deleted by the maintenance sweep",
         "only the telemetry writer roles put to the blob root",
         "Decision 81 cl.7",
         "Decision 213 cl.2",

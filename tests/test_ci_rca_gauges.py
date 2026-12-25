@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_refusal
+from scripts.ops_portal.registered_probes import registered_probe
 from scripts.preflight.ci_rca_gauges import (
     DEDUP_EFFECTIVENESS_MIN_SAMPLE,
     DEDUP_EFFECTIVENESS_THRESHOLD,
@@ -138,18 +140,30 @@ class TestComputeDedupEffectiveness:
 # find_open_dedup_effectiveness_rec
 # ---------------------------------------------------------------------------
 
+_OWN_ACCEPTANCE = registered_probe("ci_rca", "--assert-dedup-clear")
+_FOREIGN_ACCEPTANCES = {
+    "dedup-probe-synthetic": "N/A -- synthetic probe rec, closed automatically by dedup-probe.yml.",
+    "real-ci-failure": "bin/venv-python -m pytest tests/ci_rca/test_dedup.py -q",
+    "other-registered-probe": registered_probe("ci_rca", "--assert-workflow-green"),
+    "no-acceptance": None,
+}
+
+
+def _monitor_rec(rec_id: str, acceptance: str | None = _OWN_ACCEPTANCE, status: str = "open") -> dict:
+    return {**_rec(rec_id, "fp-a", status=status, file="scripts/ci_rca/dedup.py"), "acceptance": acceptance}
+
 
 class TestFindOpenDedupEffectivenessRec:
     def test_finds_matching_open_rec(self) -> None:
         rows = [
-            _rec("rec-1", "fp-a", file="scripts/ci_rca/dedup.py"),
+            _monitor_rec("rec-1"),
             _rec("rec-2", "fp-b", file="scripts/other.py"),
         ]
         found = find_open_dedup_effectiveness_rec(rows)
         assert found["id"] == "rec-1"
 
     def test_ignores_closed_marker_rec(self) -> None:
-        rows = [_rec("rec-1", "fp-a", file="scripts/ci_rca/dedup.py", status="closed")]
+        rows = [_monitor_rec("rec-1", status="closed")]
         assert find_open_dedup_effectiveness_rec(rows) is None
 
     def test_ignores_non_marker_file(self) -> None:
@@ -195,7 +209,7 @@ class TestEscalateDedupEffectiveness:
 
     def test_updates_when_degraded_and_open_rec_exists(self) -> None:
         gauge = _gauge(total=DEDUP_EFFECTIVENESS_MIN_SAMPLE, duplicates=2)
-        existing = _rec("rec-900", "fp-a", file="scripts/ci_rca/dedup.py")
+        existing = _monitor_rec("rec-900")
         caller = MagicMock()
 
         result = escalate_dedup_effectiveness(gauge, open_recs=[existing], portal_caller=caller)
@@ -208,7 +222,7 @@ class TestEscalateDedupEffectiveness:
 
     def test_closes_when_recovered_and_open_rec_exists(self) -> None:
         gauge = _gauge(total=10, duplicates=0)
-        existing = _rec("rec-900", "fp-a", file="scripts/ci_rca/dedup.py")
+        existing = _monitor_rec("rec-900")
         caller = MagicMock()
 
         result = escalate_dedup_effectiveness(gauge, open_recs=[existing], portal_caller=caller)
@@ -241,7 +255,7 @@ class TestEscalateDedupEffectiveness:
         caller = MagicMock(return_value="rec-900")
 
         first = escalate_dedup_effectiveness(gauge, open_recs=[], portal_caller=caller)
-        existing = _rec("rec-900", "fp-a", file="scripts/ci_rca/dedup.py")
+        existing = _monitor_rec("rec-900")
         second = escalate_dedup_effectiveness(gauge, open_recs=[existing], portal_caller=caller)
 
         assert first["action"] == "file"
@@ -261,7 +275,7 @@ class TestEscalateDedupEffectiveness:
 
     def test_no_portal_caller_uses_real_update_rec_on_update(self) -> None:
         gauge = _gauge(total=DEDUP_EFFECTIVENESS_MIN_SAMPLE, duplicates=2)
-        existing = _rec("rec-900", "fp-a", file="scripts/ci_rca/dedup.py")
+        existing = _monitor_rec("rec-900")
         with pytest.MonkeyPatch.context() as mp:
             import scripts.ops_data_portal as p
 
@@ -273,7 +287,7 @@ class TestEscalateDedupEffectiveness:
 
     def test_no_portal_caller_uses_real_update_rec_on_close(self) -> None:
         gauge = _gauge(total=10, duplicates=0)
-        existing = _rec("rec-900", "fp-a", file="scripts/ci_rca/dedup.py")
+        existing = _monitor_rec("rec-900")
         with pytest.MonkeyPatch.context() as mp:
             import scripts.ops_data_portal as p
 
@@ -282,6 +296,7 @@ class TestEscalateDedupEffectiveness:
             result = escalate_dedup_effectiveness(gauge, open_recs=[existing])
         assert result == {"action": "close", "rec_id": "rec-900"}
         mock_update_rec.assert_called_once()
+        assert mock_update_rec.call_args.kwargs["acceptance_verdict"] == {"rec_id": "rec-900", "basis": "monitor_cleared"}
 
 
 # ---------------------------------------------------------------------------
@@ -303,6 +318,41 @@ class TestEscalateDedupEffectivenessWiring:
         gauge = _gauge(total=10, duplicates=0)
         result = _escalate_dedup_effectiveness("ok", [], gauge)
         assert result == {"action": "none", "rec_id": None}
+
+    @pytest.mark.parametrize("acceptance", _FOREIGN_ACCEPTANCES.values(), ids=_FOREIGN_ACCEPTANCES.keys())
+    def test_foreign_ci_rca_row_is_not_closed(self, acceptance: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+        import scripts.ops_data_portal as p
+
+        row = {
+            **_monitor_rec("rec-900", acceptance),
+            "title": "A CI failure on the dedup module",
+            "context": "Filed by someone other than the gauge.",
+            "priority": "High",
+            "effort": "S",
+            "risk": "low",
+        }
+        write = MagicMock()
+        monkeypatch.setattr(p, "_fetch_rec_from_reader", lambda *a, **k: dict(row))
+        monkeypatch.setattr(p, "_ducklake_write", write)
+
+        assert _escalate_dedup_effectiveness("ok", [row], _gauge(total=10, duplicates=0)) == {"action": "none", "rec_id": None}
+        write.assert_not_called()
+
+    def test_degraded_gauge_files_its_own_rec_beside_a_foreign_row(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import scripts.ops_data_portal as p
+
+        file_rec, update_rec = MagicMock(return_value="rec-901"), MagicMock()
+        monkeypatch.setattr(p, "file_rec", file_rec)
+        monkeypatch.setattr(p, "update_rec", update_rec)
+        degraded = _gauge(total=DEDUP_EFFECTIVENESS_MIN_SAMPLE, duplicates=2)
+        foreign = _monitor_rec("rec-900", _FOREIGN_ACCEPTANCES["dedup-probe-synthetic"])
+
+        assert _escalate_dedup_effectiveness("ok", [foreign], degraded) == {"action": "file", "rec_id": "rec-901"}
+        update_rec.assert_not_called()
+
+        own = {**_monitor_rec("rec-901"), **file_rec.call_args.args[0]}
+        assert find_open_dedup_effectiveness_rec([foreign, own]) == own
+        assert basis_refusal(MONITOR_CLEARED, own, {}) is None
 
 
 # ---------------------------------------------------------------------------

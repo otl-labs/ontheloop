@@ -51,7 +51,7 @@ fields:
   external_ref:
     $ref: telemetry-event-envelope.yaml#/contract/fields/external_ref
     dq_intent_local: {not_null: true}
-    governance_notes_local: Grammar '<source_record_id>#<block_index>', or '<source_record_id>#<block_index>/full' for the tool_output row of a persisted tool result; the hash input for both event_id and this row's own transcript_id. A tool_input row's ref is the target of _joins.yaml ref_links.tool_call_open_to_tool_input. litellm rows (rec-6082) name an assistant block '<model_call entity_ref>#<n>' (n consecutive from 0 per call) and a content.jsonl line '<session ref>/content/<seq>'.
+    governance_notes_local: Grammar '<source_record_id>#<block_index>', or '<source_record_id>#<block_index>/full' for the tool_output row of a persisted tool result; the hash input for both event_id and this row's own transcript_id. A tool_input row's ref is the target of _joins.yaml ref_links.tool_call_open_to_tool_input. litellm rows name an assistant block '<model_call entity_ref>#<n>' (n consecutive from 0 per call) and a content.jsonl line '<session ref>/content/<seq>'.
   entity_ref:
     $ref: telemetry-event-envelope.yaml#/contract/fields/entity_ref
     dq_intent_local: {not_null: true}
@@ -109,7 +109,7 @@ fields:
       telemetry-event-envelope.yaml's identity spec. DERIVED at the write boundary, not
       minted-once. Table-local entity key (not a cross-system Class C key -- no other table
       references it as an FK by this name; children reach it via observation_id/session_id).
-    populated_by: the write boundary (rec-4024's append_events verb), derived from external_ref.
+    populated_by: the write boundary (the telemetry writer), derived from external_ref.
     write_time_validation: PK-required; ULID format and value are generator-guaranteed at the boundary.
     dq_intent: {not_null: true}
     amendment_log:
@@ -134,7 +134,7 @@ fields:
       own row (external_ref '<source_record_id>#<block_index>/full', same observation_ref as the tool_result
       row, origin tool), emitted only when the harness persisted the output and the sidecar is readable; a
       tool_result row holds only what the model saw.
-    populated_by: the claude_code and litellm producers; claude_code (purpose=...); the litellm transcript mapper (src/turn_capture/litellm_transcripts.py, rec-6082) fills it from the run's events and content.jsonl (assistant blocks thinking, response, tool_input; content lines system, prompt, tool_result).
+    populated_by: the claude_code and litellm producers; claude_code (purpose=...); the litellm transcript mapper (src/turn_capture/litellm_transcripts.py) fills it from the run's events and content.jsonl (assistant blocks thinking, response, tool_input; content lines system, prompt, tool_result).
     dq_intent:
       not_null: true
       accepted_values: {values: [prompt, response, thinking, tool_input, tool_result, tool_output, system]}
@@ -165,7 +165,8 @@ fields:
       itself is origin tool; the harness's own injected wrapper text around a tool_result is
       harness) -- this distinction is what lets a reader separate genuine tool output from
       harness-injected framing without parsing content.
-    populated_by: the claude_code and litellm producers; claude_code (origin=...); the litellm transcript mapper (src/turn_capture/litellm_transcripts.py, rec-6082) fills it from the run's events and content.jsonl (a prompt is origin harness there, since an unattended persona run's opening message is host-built; harness-authored tool texts such as an unknown-tool error keep origin tool until rec-6439 settles them, Decision 210 cl.3).
+    # rec-6439 settles the harness-authored tool texts.
+    populated_by: the claude_code and litellm producers; claude_code (origin=...); the litellm transcript mapper (src/turn_capture/litellm_transcripts.py) fills it from the run's events and content.jsonl (a prompt is origin harness there, since an unattended persona run's opening message is host-built; harness-authored tool texts such as an unknown-tool error keep origin tool, a declared residual, Decision 210 cl.3).
     dq_intent:
       not_null: true
       accepted_values: {values: [human, harness, agent, tool]}
@@ -174,9 +175,7 @@ fields:
     iceberg_type: string
     nullable: true
     description: >-
-      The payload as the model received/produced it, AFTER credential scrub (CD.40), stored INLINE
-      when its size is <= the content_inline_threshold_bytes below. NULL when the payload was
-      spilled to the blob port (content_uri set) or omitted as oversize (content_omitted_reason set).
+      The payload as the model received/produced it, AFTER credential scrub, stored INLINE when its size is <= the content_inline_threshold_bytes below. NULL when the payload was spilled to the blob port (content_uri set) or omitted as oversize (content_omitted_reason set).
     semantics: >-
       Exactly one of content / content_uri / content_omitted_reason is ever set. content is the payload AS THE
       MODEL SAW IT: for a tool_result, the in-context text (including a harness preview and note when the harness
@@ -188,7 +187,7 @@ fields:
       PUTs it under a writer-issued, checksum- and length-bound grant (begin_blobs) and sends a row with no content; the
       writer HEAD-verifies the object and sets content_uri before the row commits. content and content_uri are
       representation-only columns: the identity they carry is compared (content_sha256, content_bytes), not them.
-    populated_by: the claude_code and litellm producers; claude_code, after credential scrub, when size <= threshold; the litellm transcript mapper (src/turn_capture/litellm_transcripts.py, rec-6082) fills it from the run's events and content.jsonl; a row a public-runner job staged reaches it through the writer's staged ingest (ingest_staged_transcripts), inline when size <= threshold.
+    populated_by: the claude_code and litellm producers; claude_code, after credential scrub, when size <= threshold; the litellm transcript mapper (src/turn_capture/litellm_transcripts.py) fills it from the run's events and content.jsonl; a row a public-runner job staged reaches it through the writer's staged ingest (ingest_staged_transcripts), inline when size <= threshold.
     dq_intent:
       content_inline_threshold_bytes: 65536
       full_output_cap_bytes: 8388608
@@ -196,6 +195,7 @@ fields:
       exactly_one_of: {fields: [content, content_uri, content_omitted_reason]}
       representation_of: [content_sha256, content_bytes]
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - date: "2026-09-24"
         semantic_break: true
         change_class: governance_note_add
@@ -251,15 +251,13 @@ fields:
     iceberg_type: string
     nullable: true
     description: Why a payload is stored nowhere. oversize = the storable payload would exceed full_output_cap_bytes; withheld_by_policy = the run's surface withholds the text under an exempt row of config/agents.yaml, which cites a Decided Decision clause (Decision 305 cl.4), or, until its owning rec lands, on a pending row.
+    # rec-6096 owns the refusal.
     semantics: >-
-      Set, with content and content_uri both NULL, on a typed omission row. On an oversize omission row content_sha256/content_bytes are then
-      the RAW source bytes' identity, streamed, never decoded or scrubbed (nothing is stored), and are not cap-bound; the
-      reason can hold even when the raw size is within the cap, because decoding and scrubbing a non-UTF-8 source grows it.
-      On a withheld_by_policy row nothing about the payload is stored: content_sha256 is the SHA-256 of the empty byte string and
-      content_bytes is 0, because a raw digest of a short output confirms an exact guess. On the staged ingest path an oversize row's identity is the staged (scrubbed) payload's, since the raw bytes never leave the run job. Unenforced residual, owner rec-6096: the writer does not yet check which row a withheld run sits on; rec-6096 makes it refuse withheld_by_policy from a surface on neither an exempt nor a pending row.
+      Set, with content and content_uri both NULL, on a typed omission row. On an oversize omission row content_sha256/content_bytes are then the RAW source bytes' identity, streamed, never decoded or scrubbed (nothing is stored), and are not cap-bound; the reason can hold even when the raw size is within the cap, because decoding and scrubbing a non-UTF-8 source grows it. On a withheld_by_policy row nothing about the payload is stored: content_sha256 is the SHA-256 of the empty byte string and content_bytes is 0, because a raw digest of a short output confirms an exact guess. On the staged ingest path an oversize row's identity is the staged (scrubbed) payload's, since the raw bytes never leave the run job. Unenforced residual: the writer does not yet check which row a withheld run sits on, so withheld_by_policy from a surface on neither an exempt nor a pending row is not refused.
     populated_by: the claude_code producer, when a persisted tool output is above the cap (oversize), and from parser_version 8 on every row that would carry content when the tree's host-run sidecar content_policy is withheld (withheld_by_policy); the litellm transcript mapper writes withheld_by_policy for every row when the host-run content_policy is withheld; the staged ingest (ingest_staged_transcripts, Decision 304) writes oversize for a staged payload above the cap.
     dq_intent: {accepted_values: {values: [oversize, withheld_by_policy]}}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-12-10", semantic_break: false, change_class: prose_improvement, summary: "PLAN-agent-capture-decision (rec-6101): withheld_by_policy sits on an exempt or pending config/agents.yaml row (Decision 305 cl.4); writer check owned by rec-6096."}
       - {date: "2026-10-29", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): description and semantics qualify the raw-source-bytes identity to an oversize omission row and add the withheld clause."}
       - {date: "2026-10-29", semantic_break: false, change_class: accepted_values_extend, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): withheld_by_policy joins the omission reasons; its rows store the empty digest and zero bytes.", migration_story: "Additive value; no stored row changes."}
@@ -321,7 +319,7 @@ fields:
     nullable: true
     description: Token count of the blob, when computed. NULL if not tokenised.
     semantics: Optional; the blob's token size (distinct from a model_call's usage on telemetry_observations). bigint.
-    populated_by: "retired: rec-4601 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded populated_by wording to the write-boundary model; field meaning unchanged."}
@@ -339,45 +337,47 @@ fields:
     type: str
     iceberg_type: string
     nullable: true
-    description: Recommendation id the blob relates to (e.g. rec-2335). NULL when not applicable.
+    description: Recommendation id the blob relates to. NULL when not applicable.
     semantics: Optional cross-reference to ops_recommendations.id, joined tenant-locally.
-    populated_by: "retired: rec-4601 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to name tenant-local joining; field meaning unchanged."}
 realization:
   produced: {write_boundary: [event_id, created_timestamp, tenant_id, project_id, observation_id, session_id, transcript_id, content_uri], claude_code: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, purpose, origin, content, content_omitted_reason, content_sha256, content_bytes, content_truncated, model], litellm: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, purpose, origin, content, content_sha256, content_bytes, content_truncated, model]}
-  retired: {rec-4601: [token_count, rec_id]}
+  retired: [token_count, rec_id]
 governance:
   table_class: event
   partition_by: "history=year(session_started_at), month(session_started_at), day(session_started_at)"
+  # rec-4033 owns the orphan sweep.
   write_path: >-
-    Provisioned in the production telemetry catalog (Decision 230); production writes begin at PLAN-telemetry-production-flip; the telemetry writer's claim-check route (slice 2a-2): the producer PUTs a
+    Provisioned in the production telemetry catalog (Decision 230); the telemetry writer's claim-check route: the producer PUTs a
     payload above the threshold under a writer-issued grant (begin_blobs) BEFORE the row write; append_telemetry
-    HEAD-verifies the object, sets content_uri and commits the row (orphan sweep for a PUT whose row never commits:
-    rec-4033). A payload a public-runner job staged under transcript-staging/ enters through the writer's ingest_staged_transcripts verb (Decision 304),
+    HEAD-verifies the object, sets content_uri and commits the row (orphan sweep for a PUT whose row never commits: not built). A payload a public-runner job staged under transcript-staging/ enters through the writer's ingest_staged_transcripts verb (Decision 304),
     which reads that one object, masks and checks it, and appends through the same row rules.
   staged_path_rules:
     ingest_staged_transcripts: {mask_profile: write_time, on_hit: refuse_object}
+# rec-4029 owns scrubbing and erasure, rec-4033 the orphan sweep. rec-4291 built get_blob, rec-4026 built the turn
+# capture, rec-6082 the litellm mapper. CD.34 and OQ.11 cover data inlining, CD.40 the scrub. The projection is
+# scripts/field_semantics_event_projection.py (_is_not_null).
 governance_notes: >-
   HYBRID CONTENT MODEL (Decision 199): the "inline content" tier here is a COLUMN-LEVEL choice
-  (content vs content_uri), distinct from DuckLake data inlining, which stays DISABLED for
-  telemetry (CD.34, OQ.11) regardless of which tier a given transcript row uses. Re-rooting
+  (content vs content_uri), distinct from DuckLake data inlining, which stays DISABLED for telemetry regardless of which tier a given transcript row uses. Re-rooting
   (Decision 95 cl.3): a transcript hangs off exactly one observation_id (+ session_id), never the
   draft's ad-hoc phase_id/step_id/invocation_id mix. RETIRED: local_path, s3_key, size_bytes,
   created_at, ingested_at -- content_uri/content_bytes/event_timestamp/created_timestamp (the
   shared envelope) supersede them. Identity (transcript_id, observation_id, session_id) is derived
   at the write boundary per telemetry-event-envelope.yaml's normative hash spec. NULLABILITY AXES: a column is NOT NULL at write when `nullable` is false or dq_intent declares not_null, unless the field
-  carries `required_when`, which then governs (scripts/field_semantics_event_projection.py _is_not_null); every declared rule is write-enforced (Decision 210); a staged rule is spelled with exclude_before or an owned exemption. Provisioned in the production telemetry catalog (Decision 230). KNOWN GAPS: rec-4026 (turn-capture producer), rec-4029 (PII
-  scrubbing/erasure -- begin_blobs re-grants a missing object, so erasing a large payload by object delete is undone by
-  the producer's next re-send: erasure must tombstone the key at the writer or erase at the source), rec-4033 (blob
-  orphan sweep), rec-4291 (get_blob, slice 2b). claude_code parser_version 3
+  carries `required_when`, which then governs; every declared rule is write-enforced (Decision 210); a staged rule is spelled with exclude_before or an owned exemption. Provisioned in the production telemetry catalog (Decision 230). KNOWN GAPS: PII scrubbing and erasure (begin_blobs re-grants a missing object, so erasing a large payload by object delete is undone by
+  the producer's next re-send: erasure must tombstone the key at the writer or erase at the source) and the blob orphan sweep. claude_code parser_version 3
   emits prompt (human), response, thinking and tool_input (agent), tool_result (tool, or harness for denials and
   sentinels), tool_output (tool), system (harness: meta and companion records, interrupt sentinels, API-error text) and
   omission rows; attachment-derived system rows are not emitted; a fork's inherited records emit none. From parser_version 8, when a tree's host-run sidecar
   (telemetry-event-envelope.yaml PARSER_VERSION 8) carries content_policy withheld, claude_code writes a withheld_by_policy omission row (empty-string digest, zero bytes,
   no content or content_uri, so no blob is delivered) in place of every row that would carry content; the full policy is unchanged.
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the values; field_owners.yaml says who owns each unwritten column."}
   - {date: "2026-12-23", semantic_break: false, change_class: governance_note_add, summary: "PLAN-litellm-tool-call-observations: tool_result rows reference their tool_call."}
   - {date: "2026-12-09", semantic_break: false, change_class: governance_note_add, summary: "PLAN-staged-transcript-ingest (rec-6084, Decision 304): populated_by on content, content_uri and content_omitted_reason names the staged ingest path; write_path names the verb; governance.staged_path_rules declares its mask rule."}
   - {date: "2026-12-07", semantic_break: false, change_class: governance_note_add, summary: "PLAN-litellm-transcript-rows (rec-6082)"}

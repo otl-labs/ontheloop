@@ -73,6 +73,7 @@ def test_catalog_metrics_is_the_closed_alarm_input_set():
             "GcReferencedMissing",
             "GcDeletedSnapshots",
             "GcDeferredFiles",
+            "GcDrainCutoffDays",
             "MergeOpsPassFailed",
             "MergeOpsTablesCount",
             "MergeOpsFilesAfterTotal",

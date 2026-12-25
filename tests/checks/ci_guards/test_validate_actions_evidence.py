@@ -17,7 +17,7 @@ ROOT = Path(__file__).parents[3]
 
 
 def _fixture(tmp_path: Path) -> Path:
-    for relative in [subject.CONTRACT_PATH, Path(".github/workflows"), Path("scripts/ci_rca")]:
+    for relative in [subject.CONTRACT_PATH, Path(".github/workflows"), Path(".github/actions"), Path("scripts/ci_rca")]:
         source = ROOT / relative
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -328,3 +328,113 @@ class TestActionsEvidenceAccountingDeclaration:
             validation_result._OUTCOMES.clear()
         assert (outcome.status, outcome.examined_unit) == ("enforced", self._UNIT)
         assert outcome.examined_count is not None and outcome.examined_count > 0
+
+
+class TestTerraformJobUploads:
+    """A job that runs Terraform holds plan and state files: it saves no cache and uploads only what the contract names."""
+
+    UPLOAD = {"uses": "actions/upload-artifact@v7", "with": {"name": "x", "path": "y", "retention-days": 1}}
+
+    @staticmethod
+    def _verdict(root: Path) -> str:
+        try:
+            subject._validate_terraform_jobs(root, _yaml(root / subject.CONTRACT_PATH))
+        except ValueError as exc:
+            return str(exc)
+        return "ok"
+
+    def test_main_shares_nothing_unnamed(self) -> None:
+        assert self._verdict(ROOT) == "ok"
+
+    @pytest.mark.parametrize(
+        ("uses", "settings", "refused"),
+        [
+            ("actions/upload-artifact@v7", {"path": "x"}, True),
+            ("actions/upload-pages-artifact@v3", {"path": "x"}, True),
+            ("actions/cache@v4", {"path": "x"}, True),
+            ("actions/cache/save@v4", {"path": "x"}, True),
+            ("actions/setup-python@v7", {"cache": "pip"}, True),
+            ("actions/setup-python@v7", {"cache": ""}, False),
+            ("actions/setup-python@v7", None, False),
+            ("actions/cache/restore@v4", {"path": "x"}, False),
+            ("actions/download-artifact@v8", {"path": "x"}, False),
+        ],
+    )
+    def test_each_way_of_sharing_is_judged(
+        self, tmp_path: Path, uses: str, settings: dict[str, str] | None, refused: bool
+    ) -> None:
+        root = _fixture(tmp_path)
+        path = root / ".github/workflows/terraform-drift.yml"
+        workflow = _yaml(path)
+        workflow["jobs"]["drift-detect"]["steps"].append({"uses": uses, "with": settings})
+        _write(path, workflow)
+        assert ("terraform-drift.yml:drift-detect" in self._verdict(root)) is refused
+
+    @pytest.mark.parametrize(
+        "terraform_step",
+        [
+            {"uses": "hashicorp/setup-terraform@v4"},
+            {"uses": "./.github/actions/fetch-saved-plan"},
+            {"uses": "./.dispatch-tooling/.github/actions/materialise-tfvars"},
+            {"run": "terraform -chdir=terraform/personal plan -out=plan.bin"},
+        ],
+    )
+    def test_each_sign_of_terraform_counts(self, tmp_path: Path, terraform_step: dict[str, Any]) -> None:
+        root = _fixture(tmp_path)
+        workflow = {"name": "zz", "jobs": {"only": {"steps": [terraform_step, self.UPLOAD]}}}
+        _write(root / ".github/workflows/zz.yml", workflow)
+        assert "zz.yml:only" in self._verdict(root)
+
+    @pytest.mark.parametrize(
+        ("names", "path", "verdict"),
+        [
+            (["counts"], "${{ runner.temp }}/counts", "ok"),
+            ([], "${{ runner.temp }}/counts", "zz.yml:only"),
+            (["counts"], "${{ runner.temp }}", "zz.yml:only"),
+            (["counts"], "${{ runner.temp }}/plan.json", "zz.yml:only"),
+            (["counts"], "${{ runner.temp }}/counts\nplan.bin", "zz.yml:only"),
+            (["counts"], "terraform/personal", "zz.yml:only"),
+            (["counts", "gone"], "${{ runner.temp }}/counts", "terraform_job_uploads names no such upload: ['gone']"),
+        ],
+    )
+    def test_only_a_named_upload_from_its_own_folder_passes(
+        self, tmp_path: Path, names: list[str], path: str, verdict: str
+    ) -> None:
+        root = _fixture(tmp_path)
+        upload = {**self.UPLOAD, "with": {"name": "counts", "path": path}}
+        workflow = {"name": "zz", "jobs": {"only": {"steps": [{"uses": "hashicorp/setup-terraform@v4"}, upload]}}}
+        _write(root / ".github/workflows/zz.yml", workflow)
+        contract_path, contract = _contract(root)
+        _write(contract_path, {**contract, "terraform_job_uploads": [*contract["terraform_job_uploads"], *names]})
+        assert verdict in self._verdict(root)
+
+    def test_an_upload_inside_a_local_action_is_found(self, tmp_path: Path) -> None:
+        root = _fixture(tmp_path)
+        path = root / ".github/actions/terraform-init-retry/action.yml"
+        action = _yaml(path)
+        action["runs"]["steps"].append(self.UPLOAD)
+        _write(path, action)
+        assert "shares files" in self._verdict(root)
+
+    def test_a_missing_local_action_and_a_dropped_rule_fail(self, tmp_path: Path) -> None:
+        root = _fixture(tmp_path)
+        contract_path, contract = _contract(root)
+        _write(contract_path, {key: value for key, value in contract.items() if key != "terraform_job_uploads"})
+        assert self._verdict(root) == "terraform_job_uploads must be a list of artifact names"
+        _write(contract_path, contract)
+        shutil.rmtree(root / ".github/actions/terraform-init-retry")
+        assert "has no manifest" in self._verdict(root)
+
+    def test_a_tree_without_terraform_jobs_fails(self, tmp_path: Path) -> None:
+        root = _fixture(tmp_path)
+        shutil.rmtree(root / ".github/workflows")
+        (root / ".github/workflows").mkdir()
+        assert self._verdict(root) == "no job that runs Terraform was found"
+
+    def test_an_action_that_uses_itself_ends(self, tmp_path: Path) -> None:
+        root = _fixture(tmp_path)
+        loop = root / ".github/actions/loop"
+        loop.mkdir()
+        _write(loop / "action.yml", {"runs": {"steps": [{"uses": "./.github/actions/loop"}, self.UPLOAD]}})
+        steps = subject._expanded_steps(root, [{"uses": "./.github/actions/loop"}])
+        assert [step["uses"] for step in steps] == ["./.github/actions/loop", "./.github/actions/loop", self.UPLOAD["uses"]]

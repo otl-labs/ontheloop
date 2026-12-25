@@ -56,7 +56,20 @@ def test_closes_rec_lacking_context_v2_json(tmp_path) -> None:
         patch("scripts.ops_data_portal._sync_table"),
         patch("scripts.ops_data_portal.RECS_JSONL", recs_file),
     ):
-        rc = close_recs_from_trailer(["rec-1"], _FIX_SHA, "https://x/runs/1", {"rec-1": {"status": "open"}})
+        verdict = {
+            "rec_id": "rec-1",
+            "sha": _FIX_SHA,
+            "acceptance_sha256": hashlib.sha256(existing["acceptance"].encode("utf-8")).hexdigest(),
+            "verdict": "holds",
+        }
+        rc = close_recs_from_trailer(
+            ["rec-1"],
+            _FIX_SHA,
+            "https://x/runs/1",
+            {"rec-1": {"status": "open"}},
+            acceptance_verdicts={"rec-1": verdict},
+            require_acceptance_verdict=True,
+        )
 
     assert rc == 0
     mock_write.assert_called_once()

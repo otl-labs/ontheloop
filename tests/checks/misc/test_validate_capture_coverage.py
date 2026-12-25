@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from scripts.checks.misc import validate_capture_coverage as subject
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 TODAY = dt.date(2026, 12, 7)
 REPO = Path(__file__).resolve().parents[3]
@@ -44,6 +45,7 @@ def _write(root: Path, rel: str, text: str) -> None:
 def _tree(root: Path, agents: dict[str, Any] | None = None, files: dict[str, str] | None = None) -> Path:
     doc = copy.deepcopy(BASE) if agents is None else agents
     _write(root, "config/agents.yaml", yaml.safe_dump(doc))
+    declare_source_roots(root)
     _write(root, ".github/workflows/a.yml", yaml.safe_dump(LLM_JOB))
     _write(
         root,

@@ -449,6 +449,9 @@ def test_load_tree_at_equals_load_tree_over_the_same_files() -> None:
 
 
 def test_tree_files_equal_the_merge_gate_literal() -> None:
+    """The gate holds role names, not paths: a tree file on a role it does not compare across refs goes red here."""
+    from scripts.paths import contract_rel, role_rel
     from scripts.session import merge_scout_inputs
 
-    assert pf.tree_files() == merge_scout_inputs.TREE_FILES
+    compared = {role_rel(name) for name in merge_scout_inputs.TREE_ROLES}
+    assert set(pf.tree_files()) == compared | {contract_rel("north-star.yaml")}

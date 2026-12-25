@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.ops_portal.closure_basis import attested_record_for
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS
 
 
@@ -30,7 +31,9 @@ class TestPipelineConsolidation:
         ):
             from scripts.ops_data_portal import update_rec
 
-            update_rec("rec-042", {"status": "closed"})
+            update_rec(
+                "rec-042", {"status": "closed"}, acceptance_verdict=attested_record_for("rec-042", "chat-ok-1", "superseded")
+            )
 
         mock_fetch.assert_called_once_with("rec-042", profile=None)
 
@@ -165,7 +168,9 @@ class TestRecsCacheNotWritten:
         ):
             from scripts.ops_data_portal import update_rec
 
-            update_rec("rec-042", {"status": "closed"})
+            update_rec(
+                "rec-042", {"status": "closed"}, acceptance_verdict=attested_record_for("rec-042", "chat-ok-1", "superseded")
+            )
 
         assert mock_write.call_args.args[1]["status"] == "closed"
         mock_pull.assert_not_called()

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -74,17 +75,22 @@ def test_standard_records_the_ops_source() -> None:
         "never a moved anchor",
         "a date never moves later",
         "validate_ops_rule_source",
+        "decision 181 cl.2",
+    ):
+        assert phrase in statement, phrase
+    held = yaml.safe_load((_CONTRACTS.parents[1] / "ontheloop/warehouse/write_rule_coverage.yaml").read_text(encoding="utf-8"))
+    coverage = _norm("; ".join(f"{surface} -> {text}" for surface, text in held["surfaces"].items()))
+    for phrase in (
         "ops writer (src/common/ducklake_write_rules.py over src/row_rules/rules.py",
         "--lambda-row-rules smoke gate",
         "validate_write_time_enforcement_conformance",
         "rec-4167",
         "rec-4166",
-        "decision 181 cl.2",
         "the portal -> write_validators.py gate_write, the writer's own gate run as a derived pre-check",
         "inserts every rule, updates and upserts undated rules only",
         "ops.yaml -> dq backstops only, held never stricter than the contract by validate_ops_rule_source",
     ):
-        assert phrase in statement, phrase
+        assert phrase in coverage, phrase
     assert "(its portal row-rule gate plan)" not in statement
 
 
@@ -224,11 +230,13 @@ def test_dormant_refusal_is_recorded_with_its_owners() -> None:
     )
     assert "row rules live in a class a table contract docs/contracts/ops_execution_plans.yaml" in flat
     assert "dormant refusal on ops_execution_plans lifts only once those rules project into field_semantics.yaml" in flat
-    writer = yaml.safe_load((_CONTRACTS / "ducklake_writer.yaml").read_text(encoding="utf-8"))
+    text = (_CONTRACTS / "ducklake_writer.yaml").read_text(encoding="utf-8")
+    writer = yaml.safe_load(text)
     invariant = next(line for line in writer["audit_invariants"] if line.startswith("Dormant refusal"))
     for anchor in ("write_ops, update_ops and file_ops REFUSE", "ops_priority_queue", "ops_execution_plans", "naming dormant"):
         assert anchor in invariant, anchor
-    assert "create_ops_tables still provisions them" in invariant and "T4.3 c6" in invariant and "T4.5 c2" in invariant
+    assert "create_ops_tables still provisions them" in invariant
+    assert "T4.3 c6 and T4.5 c2 the two dormant tables" in comment_above(text, "audit_invariants")
     assert any(e["semantic_break"] is True and "dormant refusal" in e["summary"] for e in writer["amendment_log"])
     substrate = _norm((_CONTRACTS / "storage-substrate.yaml").read_text(encoding="utf-8"))
     assert "dormant: write_ops, file_ops and update_ops refuse this table" in substrate

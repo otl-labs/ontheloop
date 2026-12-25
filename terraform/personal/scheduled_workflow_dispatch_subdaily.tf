@@ -204,7 +204,7 @@ resource "aws_cloudwatch_metric_alarm" "workflow_dispatch_not_fired_telemetry_ca
 resource "aws_cloudwatch_event_rule" "workflow_dispatch_telemetry_arrival" {
   name                = "agent-platform-workflow-dispatch-telemetry-arrival"
   description         = "Start telemetry-arrival.yml on main through the workflow dispatcher (Decision 267)"
-  schedule_expression = "cron(17 0/12 * * ? *)"
+  schedule_expression = "cron(29 0/3 * * ? *)"
   state               = { sandbox = "ENABLED", sit = "DISABLED" }[var.environment]
 
   tags = {
@@ -234,7 +234,7 @@ resource "aws_cloudwatch_metric_alarm" "workflow_dispatch_not_fired_telemetry_ar
   evaluation_periods  = 2
   metric_name         = "TriggeredRules"
   namespace           = "AWS/Events"
-  period              = 43200
+  period              = 10800
   statistic           = "Sum"
   threshold           = 1
   treat_missing_data  = "breaching"

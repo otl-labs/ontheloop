@@ -22,7 +22,6 @@ from pathlib import Path
 import pytest
 
 from scripts.decisions_md import (
-    _DECISIONS_MD_PATHS,
     _extract_decided_date,
     _extract_multiline_section,
     _extract_related_decisions,
@@ -30,6 +29,7 @@ from scripts.decisions_md import (
     _extract_superseded_by,
     _iter_decision_sections,
     decision_header_numbers,
+    decision_paths,
     extract_amends_edges,
     extract_superseded_by,
     extract_title_borne_supersedes,
@@ -100,7 +100,7 @@ class TestArchiveCoverage:
         assert len(parsed_rows[36]["content_hash"]) == 64
 
     def test_archive_and_live_paths_both_configured(self) -> None:
-        names = {p.name for p in _DECISIONS_MD_PATHS}
+        names = {p.name for p in decision_paths()}
         assert names == {"DECISIONS.md", "DECISIONS_ARCHIVE.md"}
 
 
@@ -122,7 +122,7 @@ class TestHeaderHelperParity:
         '#{2,3}' grammar) must enumerate an identical population now that the archive promote
         landed (both regexes now see Decisions 52/53/54, previously h3-only and R1-invisible)."""
         r1_numbers: set[int] = set()
-        for path in _DECISIONS_MD_PATHS:
+        for path in decision_paths():
             if path.exists():
                 r1_numbers.update(int(n) for n in self._R1_PRE_CONSOLIDATION_RE.findall(path.read_text(encoding="utf-8")))
         assert decision_header_numbers() == r1_numbers
@@ -130,7 +130,7 @@ class TestHeaderHelperParity:
     def test_iter_decision_headings_matches_pre_consolidation_preflight_regex_on_live_file(self) -> None:
         """The preflight counter used to hand-roll '^## Decision \\d+[^\\n]*' over the live file
         only -- iter_decision_headings() must yield an identical count (derived, not hardcoded)."""
-        live_path = _DECISIONS_MD_PATHS[0]
+        live_path = decision_paths()[0]
         assert live_path.name == "DECISIONS.md"
         live_content = live_path.read_text(encoding="utf-8")
         old_count = len(self._PREFLIGHT_PRE_CONSOLIDATION_RE.findall(live_content))
@@ -142,7 +142,7 @@ class TestHeaderHelperParity:
 
     def test_archive_no_longer_carries_h3_numbered_decision_headers(self) -> None:
         """DPI-07: no '### Decision N:' header remains in the archive after the promote."""
-        archive_path = _DECISIONS_MD_PATHS[1]
+        archive_path = decision_paths()[1]
         assert archive_path.name == "DECISIONS_ARCHIVE.md"
         content = archive_path.read_text(encoding="utf-8")
         assert not re.search(r"^### Decision \d+:", content, re.MULTILINE)
@@ -168,8 +168,9 @@ class TestHeaderHelperParity:
 class TestByteReconstruction:
     """Per-file coverage: preamble + concatenated heading-inclusive raw_blocks == source file."""
 
-    @pytest.mark.parametrize("md_path", _DECISIONS_MD_PATHS, ids=lambda p: p.name)
-    def test_byte_reconstruction_reconstructs_source_file_exactly(self, md_path: Path) -> None:
+    @pytest.mark.parametrize("index", [0, 1], ids=["DECISIONS.md", "DECISIONS_ARCHIVE.md"])
+    def test_byte_reconstruction_reconstructs_source_file_exactly(self, index: int) -> None:
+        md_path = decision_paths()[index]
         content = md_path.read_text(encoding="utf-8", errors="replace")
         sections = _iter_decision_sections(content)
         assert sections, f"{md_path} produced no decision sections"

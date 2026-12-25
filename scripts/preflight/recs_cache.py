@@ -8,6 +8,7 @@ from typing import cast
 
 import yaml
 
+from scripts import paths
 from scripts.contract_rules import parse_yaml
 from scripts.preflight import _common
 from src.common.ducklake_reader_client import DuckLakeReader
@@ -38,7 +39,7 @@ def _landed_followon_rec_ids(plans_dir: Path | None = None) -> dict[str, str]:
     Exception-contained (a per-file OSError or yaml.YAMLError is skipped, never raised). The first
     plan a sorted walk finds naming a given rec id wins that id's entry.
     """
-    resolved_dir = plans_dir if plans_dir is not None else _common.ROOT / "docs" / "plans"
+    resolved_dir = plans_dir if plans_dir is not None else paths.role("plans")
     result: dict[str, str] = {}
     if not resolved_dir.is_dir():
         return result

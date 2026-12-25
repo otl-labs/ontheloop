@@ -403,11 +403,11 @@ class TestValidateClassShapeRaisesForD:
 class TestRealizationBlock:
     def test_well_formed_block_loads(self) -> None:
         doc = _class_a_doc()
-        doc["realization"] = {"produced": {"write_boundary": ["source"]}, "unproduced": {"rec-1": ["x"]}}
+        doc["realization"] = {"produced": {"write_boundary": ["source"]}, "unproduced": ["x"]}
         loaded = ContractDocument.model_validate(doc)
         assert loaded.realization is not None
         assert loaded.realization.produced == {"write_boundary": ["source"]}
-        assert loaded.realization.unproduced == {"rec-1": ["x"]}
+        assert loaded.realization.unproduced == ["x"]
 
     def test_absent_block_is_none(self) -> None:
         assert ContractDocument.model_validate(_class_a_doc()).realization is None
@@ -421,6 +421,13 @@ class TestRealizationBlock:
     def test_non_list_value_refused(self) -> None:
         doc = _class_a_doc()
         doc["realization"] = {"produced": {"write_boundary": "source"}}
+        with pytest.raises(ValidationError):
+            ContractDocument.model_validate(doc)
+
+    @pytest.mark.parametrize("placement", ["unproduced", "retired"])
+    def test_an_owner_in_the_block_is_refused(self, placement: str) -> None:
+        doc = _class_a_doc()
+        doc["realization"] = {placement: {"rec-1": ["x"]}}
         with pytest.raises(ValidationError):
             ContractDocument.model_validate(doc)
 
@@ -506,10 +513,10 @@ def test_field_per_write_requires_nullable() -> None:
 
 def test_realization_retired_shape() -> None:
     doc = _class_a_doc()
-    doc["realization"] = {"produced": {}, "retired": {"rec-1": ["x"]}}
+    doc["realization"] = {"produced": {}, "retired": ["x"]}
     loaded = ContractDocument.model_validate(doc)
-    assert loaded.realization is not None and loaded.realization.retired == {"rec-1": ["x"]}
-    doc["realization"] = {"produced": {}, "retired": {"rec-1": "x"}}
+    assert loaded.realization is not None and loaded.realization.retired == ["x"]
+    doc["realization"] = {"produced": {}, "retired": "x"}
     with pytest.raises(ValidationError):
         ContractDocument.model_validate(doc)
 

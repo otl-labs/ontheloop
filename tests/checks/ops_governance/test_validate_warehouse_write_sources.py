@@ -1,10 +1,28 @@
 """Tests for validate_warehouse_write_sources() -- warehouse-as-source invariant."""
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 from scripts.checks import registry
 from scripts.checks.ops_governance.validate_warehouse_write_sources import validate_warehouse_write_sources
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
+
+_READ_TEXT = Path.read_text
+
+
+def _unreadable_py(path: Path, *args: Any, **kwargs: Any) -> str:
+    if path.suffix == ".py":
+        raise OSError("simulated read failure")
+    return _READ_TEXT(path, *args, **kwargs)
 
 
 class TestValidateWarehouseWriteSources:
@@ -104,7 +122,7 @@ class TestValidateWarehouseWriteSources:
         bad_file.write_text('writer.write("ops_recommendations", entry)\n', encoding="utf-8")
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
-            patch("pathlib.Path.read_text", side_effect=OSError("simulated read failure")),
+            patch("pathlib.Path.read_text", autospec=True, side_effect=_unreadable_py),
         ):
             failed: list[str] = []
             validate_warehouse_write_sources(failed)

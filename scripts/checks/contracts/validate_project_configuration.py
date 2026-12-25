@@ -3,8 +3,7 @@ docs/contracts/project-configuration.yaml, and (rec-5908) the role-table rules f
 through scripts/checks/contracts/_path_roles.py.
 
 The contract is the sole registry of user-set configuration: one row per setting with its kind,
-home per substrate, readers, setter, override and exported variables, local and cloud defaults,
-and this repository's current home and migration status. Rules enforced here:
+home per substrate, readers, setter, override and exported variables, and local and cloud defaults. Rules enforced here:
 
 (a) row ids are unique; (b) kind is a key of kinds; (c) every home named in a row is a key of
 homes and allowed for the row's kind on that substrate by kind_homes, and a secret or private row
@@ -15,13 +14,14 @@ in docs/contracts/ports.yaml, or {cloud} in clouds, and an id segment <port> is 
 applies_when: always row; (e) secret/private rows carry a non-null variable and null defaults;
 project/machine rows carry a null variable or one matching ^OTL_[A-Z0-9_]+$; exports match
 ^[A-Z][A-Z0-9_]*$; (f) every reader is an existing repository path or an owning item that
-resolves; (g) this_repository shape, status and current_home/home consistency; (h) enforcement is
+resolves; (g) this repository's current homes (role
+current_homes, joined by setting id in _current_homes.py): equal id sets, shape, status and home; (h) enforcement is
 "advisory" or a registered check name; (i) every semantics key names a row field or a top-level
 key; (j) ambient_trigger exists and names this contract; (k) a row id fits its applies_when; (l) the
 gates.<persona>.verdict_source row ids name exactly the kind-verdict personas of
 docs/contracts/executor-personas.yaml, one row each, each kind project with a null variable and equal local and
 cloud defaults in {in_session, actions}; and a project_file home carrying a gates key while a gates row's
-this_repository.current_home is null is a finding (no reader reads it yet), as is one that does not parse;
+current_home is null is a finding (no reader reads it yet), as is one that does not parse;
 (m) exactly one gates.verdict_app.app_id row and exactly one gates.agent_user.id row, each kind project with a null
 variable, defaults.local equal to defaults.cloud, each null or a positive integer (never a bool); (n) the files key,
 as tests/checks/contracts/
@@ -32,7 +32,7 @@ scripts.settings.schema.value_matches; (q) layers, when present, is {use, by}: u
 precedence.project_and_machine in order, including every file layer the row's homes name, only on a project or machine
 row, and by a non-empty list of otl clause ids matching decision-entry.yaml id_grammar.pattern (read from the check
 root, fail closed) whose Decision exists and is not 224, since only another Decision narrows cl.3's precedence
-(Decision 276 cl.7; the match moves onto the shared id parser with rec-5823, Decision 294 cl.7; the check proves the
+(Decision 276 cl.7; ids are read through scripts.decisions.ids, otl-294#c7; the check proves the
 Decision exists, not that it authorises the narrowing, which scout and critique judge); (r) the settings file at
 files.project_file validates with scripts.settings.schema (a parse error or non-mapping top level is one finding),
 each ports.<id> names a port of ports.yaml and each ports.<id>.adapter one of its adapters; a missing file is no
@@ -42,6 +42,7 @@ finding here (the path resolver's marker guards it) and files.local_root is neve
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -49,8 +50,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import registry
+from scripts.checks.contracts._current_homes import CurrentHome, check_homes, read_homes
 from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
+from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarError, load_id_grammar, parse_decision_id
 from scripts.paths import contract_rel, current
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
@@ -58,6 +61,7 @@ _CONTRACT_BASENAME = "project-configuration.yaml"
 _CHECK_LABEL = "Project configuration contract"
 _TRACKED_OR_IN_TREE_HOMES = frozenset({"project_file", "clone_file"})
 _D206_HOMES = frozenset({"vendor_store", "container_env_file", "fargate_injection"})
+_D206_CITES = ("Decision 206 clause 2", "otl-206#c2")
 _OTL_VARIABLE = r"^OTL_[A-Z0-9_]+$"
 _EXPORT_VARIABLE = r"^[A-Z][A-Z0-9_]*$"
 _PORT_ADAPTER_ID = re.compile(r"^ports\.([a-z0-9_]+)\.([a-z0-9_]+)\.")
@@ -66,21 +70,6 @@ _CLOUD_ID = re.compile(r"^clouds\.([a-z0-9_]+)\.")
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class ThisRepository(_Strict):
-    current_home: str | None
-    note: str | None = None
-    status: Literal["open", "resolved", "accepted"]
-    owning_item: str
-
-    @model_validator(mode="after")
-    def _shape(self) -> "ThisRepository":
-        if self.current_home is None and not (self.note and self.note.strip()):
-            raise ValueError("current_home null needs a non-empty note")
-        if self.status == "accepted" and not re.match(r"^dec-\d+$", self.owning_item):
-            raise ValueError("accepted status needs a dec-NNN owning_item")
-        return self
 
 
 class Files(_Strict):
@@ -137,7 +126,6 @@ class Setting(_Strict):
     readers: list[str]
     set_by: Literal["init", "user"]
     defaults: Defaults
-    this_repository: ThisRepository | None
     enforcement: str
 
     @model_validator(mode="after")
@@ -202,7 +190,7 @@ def _check_homes(body: ProjectConfigurationBody) -> list[str]:
                     findings.append(f"setting {row.id}: home {name!r} is not allowed for kind {row.kind!r} on {substrate}")
                 if row.kind in ("secret", "private") and name in _TRACKED_OR_IN_TREE_HOMES:
                     findings.append(f"setting {row.id}: secret/private row names tracked/in-tree home {name!r}")
-                if name in _D206_HOMES and "Decision 206 clause 2" not in row.basis:
+                if name in _D206_HOMES and not any(cite in row.basis for cite in _D206_CITES):
                     findings.append(f"setting {row.id}: home {name!r} needs 'Decision 206 clause 2' cited in basis")
     return findings
 
@@ -261,29 +249,11 @@ def _check_readers(body: ProjectConfigurationBody, root: Path, items: dict[str, 
     return findings
 
 
-def _check_this_repository(
-    body: ProjectConfigurationBody, root: Path, items: dict[str, set[str]], decs: set[int]
-) -> list[str]:
-    findings: list[str] = []
+def _local_home_paths(body: ProjectConfigurationBody) -> dict[str, str | None]:
     files = body.files
-    local_home_path = {"project_file": files.project_file, "clone_file": files.local_root + "config.yaml"}
-    for row in body.settings:
-        tr = row.this_repository
-        if tr is None:
-            continue
-        if not _resolves(tr.owning_item, items, decs):
-            findings.append(f"setting {row.id}: this_repository.owning_item {tr.owning_item!r} does not resolve")
-        if tr.status == "resolved":
-            local_homes = _homes_for(body, row, "local")
-            expected = local_home_path.get(local_homes[0]) if local_homes else None
-            if row.kind in ("secret", "private"):
-                if tr.current_home is not None:
-                    findings.append(f"setting {row.id}: resolved secret/private row needs a null current_home")
-            elif expected is not None and tr.current_home != expected:
-                findings.append(f"setting {row.id}: resolved row's current_home does not match its local home {expected!r}")
-            if expected == files.project_file and not (root / expected).exists():
-                findings.append(f"setting {row.id}: resolved row names {expected!r}, which does not exist")
-    return findings
+    by_home = {"project_file": files.project_file, "clone_file": files.local_root + "config.yaml"}
+    homes = {row.id: _homes_for(body, row, "local") for row in body.settings}
+    return {row_id: by_home.get(names[0]) if names else None for row_id, names in homes.items()}
 
 
 def _path_finding(field: str, path: str, *, folder: bool) -> str | None:
@@ -354,7 +324,7 @@ def _verdict_personas(root: Path) -> set[str]:
     return {p["persona"] for p in data["personas"] if p.get("kind") == "verdict"}
 
 
-def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
+def _check_gate_rows(body: ProjectConfigurationBody, root: Path, homes: Mapping[str, CurrentHome | None]) -> list[str]:
     rows: dict[str, list[Setting]] = {}
     for row in body.settings:
         match = _GATE_ID.match(row.id)
@@ -375,7 +345,8 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
                 out.append(f"setting {row.id}: defaults must each be in_session or actions")
             elif local != cloud:
                 out.append(f"setting {row.id}: defaults.local and defaults.cloud must be equal")
-    unread = [r for g in rows.values() for r in g if r.this_repository and r.this_repository.current_home is None]
+    ids = [r.id for group in rows.values() for r in group]
+    unread = any(i not in homes or (entry := homes[i]) is not None and entry.current_home is None for i in ids)
     rel = body.files.project_file
     if (root / rel).is_file():
         try:
@@ -439,33 +410,29 @@ def _check_defaults(body: ProjectConfigurationBody) -> list[str]:
     ]
 
 
-def _id_pattern(contracts: Path) -> tuple[re.Pattern[str] | None, str | None]:
-    try:
-        data = yaml.safe_load((contracts / "decision-entry.yaml").read_text(encoding="utf-8"))
-        return re.compile(data["id_grammar"]["pattern"]), None
-    except (OSError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
-        return None, f"decision-entry.yaml id_grammar.pattern cannot be used for rule (q): {type(exc).__name__}"
-
-
-def _by_finding(row_id: str, ref: str, pattern: re.Pattern[str], decs: set[int]) -> str | None:
-    match = pattern.match(ref)
+def _by_finding(row_id: str, ref: str, grammar: re.Pattern[str], decs: set[int]) -> str | None:
     prefix = f"setting {row_id}: layers.by entry {ref!r}"
-    if match is None:
+    try:
+        found = parse_decision_id(ref, grammar=grammar)
+    except BadDecisionId:
         return f"{prefix} does not match id_grammar.pattern"
-    if match.group("issuer") != "otl" or match.group("clause") is None:
+    if found.issuer != "otl" or found.clause is None:
         return f"{prefix} must be an otl clause id (otl-NNN#cN)"
-    number = int(match.group("number"))
-    if number == 224:
+    if found.number == 224:
         return f"{prefix} cites Decision 224, which sets the precedence; another Decision must narrow it"
-    return None if number in decs else f"{prefix} names no existing Decision"
+    return None if found.number in decs else f"{prefix} names no existing Decision"
 
 
 def _check_layers(body: ProjectConfigurationBody, contracts: Path, decs: set[int]) -> list[str]:
     rows = [r for r in body.settings if r.layers is not None]
     if not rows:
         return []
-    pattern, problem = _id_pattern(contracts)
-    out = [problem] if problem else []
+    out: list[str] = []
+    grammar: re.Pattern[str] | None = None
+    try:
+        grammar = load_id_grammar(contracts / GRAMMAR_CONTRACT)
+    except IdGrammarError as exc:
+        out.append(f"{GRAMMAR_CONTRACT} id_grammar.pattern cannot be used for rule (q): {type(exc).__name__}")
     prec = body.precedence["project_and_machine"]
     for row in rows:
         layers = row.layers
@@ -480,7 +447,7 @@ def _check_layers(body: ProjectConfigurationBody, contracts: Path, decs: set[int
             out.append(f"{head}.use omits {omitted}, a file home the row names")
         if not layers.by:
             out.append(f"{head}.by must be a non-empty list of otl clause ids")
-        out += [f for ref in layers.by if pattern and (f := _by_finding(row.id, ref, pattern, decs))]
+        out += [f for ref in layers.by if grammar and (f := _by_finding(row.id, ref, grammar, decs))]
     return out
 
 
@@ -510,16 +477,18 @@ def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str
 
 def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) -> list[str]:
     items, decs = _roadmap_criteria(root), _dec_numbers(root)
+    homes, home_findings = read_homes(root, {row.id for row in body.settings})
     return [
         *_check_homes(body),
         *_check_applies_when(body, _ports_map(root)),
         *_check_variables(body),
         *_check_readers(body, root, items, decs),
-        *_check_this_repository(body, root, items, decs),
+        *home_findings,
+        *check_homes(body.settings, homes, _local_home_paths(body), items, decs),
         *_check_enforcement(body),
         *_check_semantics(body),
         *_check_trigger(body, root),
-        *_check_gate_rows(body, root),
+        *_check_gate_rows(body, root, homes),
         *_check_id_rows(body),
         *_check_files(body, root),
         *_check_types(body),

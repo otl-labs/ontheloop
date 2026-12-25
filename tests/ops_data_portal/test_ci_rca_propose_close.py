@@ -22,7 +22,6 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
-from tests.fixtures.ops_rec_rows import reader_rec_row  # noqa: E402
 from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 _CI_RCA_FIELDS = {
@@ -69,36 +68,18 @@ _VALID_CONTEXT_V2 = {
 class TestProposeOrCloseRec:
     """Tests for propose_or_close_rec (T3.8 / CD.36 close_proposed lifecycle support)."""
 
-    def test_deterministic_satisfied_auto_closes(self, monkeypatch) -> None:
-        """Deterministic satisfied => update_rec called with status=closed and proof in resolution."""
+    def test_satisfied_never_closes(self, monkeypatch) -> None:
+        """Satisfied => the printed command is returned and update_rec is NOT called."""
         import scripts.ops_data_portal as p
 
-        calls: list[dict] = []
-        monkeypatch.setattr(
-            p, "update_rec", lambda rec_id, updates, profile=None: calls.append({"rec_id": rec_id, "updates": updates})
-        )
-
-        result = p.propose_or_close_rec("rec-001", "satisfied", "acceptance probe passed: echo ok", deterministic=True)
-        assert result is None
-        assert len(calls) == 1
-        assert calls[0]["rec_id"] == "rec-001"
-        assert calls[0]["updates"]["status"] == "closed"
-        assert "acceptance probe passed" in calls[0]["updates"]["resolution"]
-
-    def test_semantic_satisfied_yields_proposal_not_auto_close(self, monkeypatch) -> None:
-        """Semantic satisfied => proposal string returned, update_rec NOT called."""
-        import scripts.ops_data_portal as p
-
-        calls: list[dict] = []
+        calls: list[str] = []
         monkeypatch.setattr(p, "update_rec", lambda rec_id, updates, profile=None: calls.append(rec_id))
 
-        result = p.propose_or_close_rec(
-            "rec-001", "satisfied", "semantic: file foo.py modified in abc12345", deterministic=False
-        )
+        result = p.propose_or_close_rec("rec-001", "satisfied", "acceptance probe passed: echo ok")
         assert result is not None
         assert "rec-001" in result
         assert "--status closed" in result
-        assert len(calls) == 0
+        assert calls == []
 
     def test_superseded_yields_proposal(self, monkeypatch) -> None:
         """Semantic superseded => proposal string, update_rec NOT called."""
@@ -181,21 +162,6 @@ class TestProposeOrCloseRec:
         result = p.propose_or_close_rec("rec-009", "superseded", 'evidence with "quotes" inside')
         assert result is not None
         assert '\\"quotes\\"' in result
-
-    def test_deterministic_close_on_escape_rec_raises(self) -> None:
-        """The fourth path: the deterministic-satisfied auto-close (which calls update_rec
-        directly) RAISES ClosureArtifactRequired on an escape-classified rec rather than closing
-        it silently, and performs no write."""
-        import scripts.ops_data_portal as p
-
-        existing = reader_rec_row(id="rec-010", context_v2_json=json.dumps({"escape_class": "no-edge"}))
-        with (
-            patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=existing),
-            patch("scripts.ops_data_portal._ducklake_write") as mock_write,
-        ):
-            with pytest.raises(p.ClosureArtifactRequired):
-                p.propose_or_close_rec("rec-010", "satisfied", "acceptance probe passed: echo ok", deterministic=True)
-        mock_write.assert_not_called()
 
 
 class TestBundleAbsentFailLoud:
@@ -503,6 +469,6 @@ class TestWarnModeRejectMarker:
 def test_close_proposed_command_names_verdict_and_approval_ref() -> None:
     import scripts.ops_data_portal as p
 
-    cmd = p.propose_or_close_rec("rec-001", "superseded", "replaced by rec-9", deterministic=False)
+    cmd = p.propose_or_close_rec("rec-001", "superseded", "replaced by rec-9")
     assert cmd is not None
     assert "--closure-verdict superseded" in cmd and "--closure-approval-ref" in cmd

@@ -213,6 +213,30 @@ def test_every_class_files_and_updates_a_context_the_write_rules_accept(cls: str
     assert actions[cls] == "unchanged" and same.calls == []
 
 
+def test_off_register_advice_names_the_off_main_case() -> None:
+    _, portal = _tick(Fake(actor_runs=[[_run(7, "terraform-drift.yml", actor=BOT, branch="dev")]]))
+    ((_, filed),) = portal.calls
+    assert "findings=run:7:terraform-drift.yml " in filed["context"]
+    assert "either started or re-ran a workflow outside its register" in filed["context"]
+    assert "or ran a registered one on a branch other than main" in filed["context"]
+    assert "ends in :github-actions[bot] was started or re-run by that bot instead" in filed["context"]
+    assert filed["title"].endswith("a run the register does not allow")
+
+
+@pytest.mark.parametrize(
+    ("fake", "then"),
+    [
+        (Fake(oidc={"use_default": False}), "then find who changed it; Decision 267 "),
+        (Fake(actor_runs=[[_run(5, "reconcile.yml", actor=BOT)]]), "then find what started it; Decision 267 "),
+    ],
+    ids=["oidc_subject", "off_register_run"],
+)
+def test_breach_advice_tells_the_operator_first_and_cites_decision_267(fake: Fake, then: str) -> None:
+    _, portal = _tick(fake)
+    ((_, filed),) = portal.calls
+    assert f"Tell the operator first, {then}" in filed["context"]
+
+
 def test_breach_episode_is_never_closed_by_the_sensor() -> None:
     actions, portal = _tick(Fake(), rows=[_open("oidc_subject", "oidc_subject:custom")])
     assert "oidc_subject" not in actions and portal.calls == []

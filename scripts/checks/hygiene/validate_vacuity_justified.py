@@ -34,10 +34,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import prefixes, require_source_roots
 
 _COVERED_CHECKS: frozenset[str] = frozenset({"validate_test_coverage"})
 _EXCLUDED_BASENAMES: frozenset[str] = frozenset({"__init__.py", "conftest.py"})
-_ELIGIBLE_TOP_LEVEL: frozenset[str] = frozenset({"src", "scripts"})
 
 
 def _base_free_oracle(root: Path) -> tuple[list[str] | None, str | None]:
@@ -58,6 +58,7 @@ def _base_free_oracle(root: Path) -> tuple[list[str] | None, str | None]:
     if result.returncode != 0:
         return None, "HEAD~1 unavailable (git diff --name-only HEAD~1 HEAD failed -- shallow or single-commit tree)"
 
+    governed = prefixes(require_source_roots(root))
     changed: list[str] = []
     for line in result.stdout.strip().splitlines():
         rel = line.strip()
@@ -66,7 +67,7 @@ def _base_free_oracle(root: Path) -> tuple[list[str] | None, str | None]:
         p = Path(rel)
         if p.name in _EXCLUDED_BASENAMES:
             continue
-        if not p.parts or p.parts[0] not in _ELIGIBLE_TOP_LEVEL:
+        if not rel.startswith(governed):
             continue
         if not (root / rel).exists():
             continue

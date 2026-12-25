@@ -28,11 +28,11 @@ _FACADE_MODULE = "scripts.ops_data_portal"
 _MOVED_CALLERS: dict[str, tuple[str, frozenset[str]]] = {
     "file_decision": (
         "scripts.ops_portal.decisions",
-        frozenset({"_ducklake_write", "DECISIONS_JSONL", "gate_write", "_refresh_cache_after_write"}),
+        frozenset({"_ducklake_write", "DECISIONS_JSONL", "decisions_jsonl", "gate_write", "_refresh_cache_after_write"}),
     ),
     "update_decision": (
         "scripts.ops_portal.decisions",
-        frozenset({"_ducklake_write", "DECISIONS_JSONL", "gate_write", "_refresh_cache_after_write"}),
+        frozenset({"_ducklake_write", "DECISIONS_JSONL", "decisions_jsonl", "gate_write", "_refresh_cache_after_write"}),
     ),
     "backfill_decisions_from_md": (
         "scripts.ops_portal.decisions",
@@ -78,6 +78,8 @@ def _facade_patch_symbols(fn: ast.AST) -> set[str]:
 
 def _scan_file(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
+    if text.isascii() and not any(caller in text for caller in _MOVED_CALLERS):
+        return []
     try:
         tree = ast.parse(text, filename=str(path))
     except SyntaxError:
