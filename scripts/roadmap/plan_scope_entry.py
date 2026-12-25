@@ -22,7 +22,7 @@ def _first_party_module(name: str) -> str:
 
     known = {r.name for r in require_source_roots(current().project_root)} | {"tests"}
     head, *rest = name.split(".")
-    if head not in known or not rest or not all(p.isidentifier() for p in rest):
+    if head not in known or not rest or not all(p.isascii() and p.isidentifier() for p in rest):
         raise ValueError(f"{name!r} is not a first-party module of {sorted(known)}")
     return name
 

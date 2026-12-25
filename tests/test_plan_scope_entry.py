@@ -83,7 +83,9 @@ def test_new_imports_accept_every_first_party_package(name: str) -> None:
     assert doc.scope[0].new_imports == [name]
 
 
-@pytest.mark.parametrize("name", ["scripts", "yaml.safe_load", "ontheloop.a-b", "scripts..a", "packages.ontheloop"])
+@pytest.mark.parametrize(
+    "name", ["scripts", "yaml.safe_load", "ontheloop.a-b", "scripts..a", "packages.ontheloop", "scripts.caf\u00e9"]
+)
 def test_new_imports_refuse_other_names(name: str) -> None:
     row = {"file": "scripts/a.py", "action": "Modify", "purpose": "p", "new_imports": [name]}
     assert "is not a first-party module" in _refused(row)
