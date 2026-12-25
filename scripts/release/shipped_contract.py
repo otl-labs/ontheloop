@@ -32,6 +32,7 @@ HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
 # Blocks that hold this repository's own values, per contract. A path stays after its block has moved out, so that the
 # block cannot come back unseen.
 OWN_BLOCKS: dict[str, tuple[str, ...]] = {
+    "check-accounting.yaml": ("decision_181_residuals",),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
