@@ -328,5 +328,10 @@ def test_refusals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         rules_of(repo, **batch)
         for argv in (pick, ["tally", "--start", base]):
             assert refused(repo, *argv) == "registration_invalid"
+    doc = yaml.safe_load(REG_TEXT)
+    del doc["samples"]["plan_critic"]["batch"]["pause_at_misses"]
+    (repo / registration.PATH).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    for argv in (pick, ["tally", "--start", base]):
+        assert refused(repo, *argv) == "registration_invalid"
     (repo / registration.PATH).write_text("samples: {}", encoding="utf-8")
     assert refused(repo, *pick) == "registration_invalid"
