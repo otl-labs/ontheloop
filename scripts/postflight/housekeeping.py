@@ -13,6 +13,7 @@ import sys
 
 from scripts.paths import current
 from scripts.postflight import _common
+from scripts.session.session_logs import APPEND_LOGS, log_path
 from scripts.telemetry_capture.status_line import emit_status
 
 
@@ -43,12 +44,11 @@ def _load_max_age_days() -> int:
 def prune_telemetry_logs(
     max_age_days: int | None = None,
 ) -> dict[str, list[str]]:
-    """Rotate old JSONL entries from logs/ into logs/archive/.
+    """Rotate old entries of the session append logs into the archive/ folder beside them.
 
-    Each JSONL file in ``logs/`` that is not in ``_PRUNE_SKIP_NAMES``
-    is scanned line-by-line. Lines whose ``"date"`` or ``"timestamp"``
-    field is older than *max_age_days* are moved to
-    ``logs/archive/{stem}-{today}.jsonl``.
+    Each file in ``session_logs.APPEND_LOGS`` that exists is scanned line-by-line. Lines whose
+    ``"date"`` or ``"timestamp"`` field is older than *max_age_days* are moved to
+    ``archive/{stem}-{today}.jsonl``. No other file in the folder is opened.
 
     Returns a dict ``{"pruned": [...], "skipped": [...]}``.
     """
@@ -64,16 +64,8 @@ def prune_telemetry_logs(
         "skipped": [],
     }
 
-    logs_dir = current().project_root / "logs"
-    if not logs_dir.is_dir():
-        return result
-
-    archive_dir = logs_dir / "archive"
-    archive_dir.mkdir(parents=True, exist_ok=True)
-
-    for jsonl_file in sorted(logs_dir.glob("*.jsonl")):
-        if jsonl_file.name in _common._PRUNE_SKIP_NAMES:
-            result["skipped"].append(jsonl_file.name)
+    for jsonl_file in (log_path(name) for name in APPEND_LOGS):
+        if not jsonl_file.is_file():
             continue
 
         try:
@@ -105,7 +97,8 @@ def prune_telemetry_logs(
             continue
 
         archive_name = f"{jsonl_file.stem}-{today.isoformat()}.jsonl"
-        archive_path = archive_dir / archive_name
+        archive_path = jsonl_file.parent / "archive" / archive_name
+        archive_path.parent.mkdir(exist_ok=True)
         with open(archive_path, "a", encoding="utf-8") as fh:
             fh.write("\n".join(archive) + "\n")
 

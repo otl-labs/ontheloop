@@ -13,7 +13,7 @@ from scripts.paths import ProjectRootNotFound, current
 from scripts.sync import ops as sync_ops
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
-_PULLED = ("ops_decisions", "ops_execution_plans")
+_PULLED = ("ops_decisions", "ops_priority_queue", "ops_execution_plans")
 
 
 def _old_copy(root: Path, table: str) -> Path:
@@ -38,9 +38,9 @@ def test_decisions_cache_resolves_under_runtime_root(
     assert logs == fixture_project / "ontheloop" / ".local" / "logs"
 
 
-def test_priority_queue_and_retired_recs_keep_the_old_home(fixture_project: Path) -> None:  # noqa: F811
-    queue = fixture_project / "logs" / "priority-queue" / ".priority-queue.jsonl"
-    assert sync_ops.cache_path("ops_priority_queue") == queue
+def test_the_queue_moves_and_the_retired_recs_cache_is_deleted(fixture_project: Path) -> None:  # noqa: F811
+    logs = fixture_project / "ontheloop" / ".local" / "logs"
+    assert sync_ops.cache_path("ops_priority_queue") == logs / "priority-queue" / ".priority-queue.jsonl"
     stale = fixture_project / "logs" / ".recommendations-log.jsonl"
     stale.parent.mkdir(parents=True)
     stale.write_text("{}\n", encoding="utf-8")
@@ -50,20 +50,18 @@ def test_priority_queue_and_retired_recs_keep_the_old_home(fixture_project: Path
 
 def test_sync_writes_the_new_home_then_deletes_the_old_copy(fixture_project: Path) -> None:  # noqa: F811
     old = [_old_copy(fixture_project, table) for table in _PULLED]
-    queue = _old_copy(fixture_project, "ops_priority_queue")
     with patch("scripts.sync.ops._pull_via_reader", return_value=[]):
         assert sync_ops.sync()["failed"] == []
     for table in _PULLED:
         assert sync_ops.cache_path(table).is_file()
-    assert [p.exists() for p in old] == [False, False]
-    assert queue.is_file()
+    assert [p.exists() for p in old] == [False, False, False]
 
 
 def test_a_failed_pull_keeps_the_old_copy(fixture_project: Path) -> None:  # noqa: F811
     old = [_old_copy(fixture_project, table) for table in _PULLED]
     with patch("scripts.sync.ops._pull_via_reader", return_value=None):
         sync_ops.sync()
-    assert [p.exists() for p in old] == [True, True]
+    assert [p.exists() for p in old] == [True, True, True]
     assert not sync_ops.cache_path("ops_decisions").exists()
 
 
