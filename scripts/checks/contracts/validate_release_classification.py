@@ -5,7 +5,8 @@ Legs: (1) shape, (2) sorted, (3) completeness (every tracked or new untracked pa
 new or changed split or candidate row names a rec that already owns a same-kind row there, and (7) reasons: every
 repository_only row that overrides a shipping directory default carries one checked reason on the row (rec-6020), and (8)
 destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
-from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108).
+from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108), and (9)
+ships: every contract whose row is release_schema_defaults has a shipped form that names nothing of this repository's own.
 The import leg is release_import_boundary.py; the wheel-contents leg is a later rec (rec-5593); the path-read leg is
 validate_file_location_roots' repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Against
 the diff base, the count of destinations entries outside `stays` never rises (rec-6331). Never raises.
@@ -23,6 +24,7 @@ from scripts.checks import _common, registry
 from scripts.checks.contracts import release_table
 from scripts.checks.contracts.release_table import REASONED, Row, Table
 from scripts.paths import PathRoleError, role
+from scripts.release import shipped_contract
 from scripts.settings import SettingsError
 from scripts.settings.current_homes import ROLE as CURRENT_HOMES_ROLE
 from scripts.settings.current_homes import read_current_homes
@@ -457,6 +459,9 @@ def validate_release_classification(
     for finding in _destinations_leg(table, listed, current_homes_path):
         failed.append(f"{name}: destinations: {finding}")
         detail.append("destinations")
+    for finding in shipped_contract.unshippable(table, listed):
+        failed.append(f"{name}: ships: {finding} (say it for any deployment, or move it to a comment beside the key)")
+        detail.append("ships")
     base, why = _base_table(base_text)
     if base is None:
         print(f"  NOTE: pin-raise half and destinations count leg skipped ({why})")

@@ -187,6 +187,7 @@ def test_folder_role_join_to_own_role_counts(tmp_path: Path, spelling: str) -> N
 REPLACED = {
     "agents": "config/agents.yaml",
     "arrival": "config/telemetry/arrival.yaml",
+    "arrival_declarations": "ontheloop/warehouse/arrival_declarations.yaml",
     "capture": "config/telemetry/capture.yaml",
     "ci_rca_coverage": "ontheloop/ci_rca/coverage.yaml",
     "ci_rca_taxonomy_instance": "ontheloop/ci_rca/taxonomy.yaml",
@@ -203,6 +204,7 @@ REPLACED = {
     "ducklake_version": "config/lambda/ducklake/version.yaml",
     "feature_flags": "config/feature_flags.yaml",
     "fidelity_baseline": "config/agent/data_quality/decisions/fidelity_baseline.yaml",
+    "glossary_read_as": "ontheloop/glossary/read_as.yaml",
     "mypy_baseline": "config/mypy_baseline.yaml",
     "ops_decisions": "config/agent/data_quality/decisions/ops_decisions.yaml",
     "ops_execution_plans": "config/agent/data_quality/decisions/ops_execution_plans.yaml",

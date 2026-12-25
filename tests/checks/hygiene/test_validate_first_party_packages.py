@@ -5,9 +5,17 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import SourceRoot, require_source_roots
 from scripts.checks.hygiene import validate_first_party_packages as mod
-from scripts.checks.hygiene.validate_first_party_packages import validate_first_party_packages
+from scripts.checks.hygiene.validate_first_party_packages import (
+    PARTIAL_LIST_EXEMPT,
+    partial_root_lists,
+    validate_first_party_packages,
+)
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 
 BUILD_INIT = "packages/ontheloop-py/src/ontheloop/__init__.py"
 NAMES = {"scripts", "src", "tests"}
@@ -94,9 +102,11 @@ def test_second_ontheloop_fails(tmp_path: Path) -> None:
 
 def test_root_names_follow_importlinter_and_testpaths(tmp_path: Path) -> None:
     (tmp_path / ".importlinter").write_text("[importlinter]\nroot_packages =\n    scripts\n    newpkg\n", encoding="utf-8")
-    (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["suite/unit"]\n', encoding="utf-8")
-
-    (tmp_path / "suite" / "unit").mkdir(parents=True)
+    declare_testpaths(tmp_path, "suite/unit")
+    declare_source_roots(tmp_path, "scripts", "newpkg")
+    for name in ("scripts", "newpkg"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text("", encoding="utf-8")
 
     def go(paths: list[str]) -> list[str]:
         failed: list[str] = []
@@ -195,3 +205,75 @@ def test_manifest_entry_runs_on_every_pr() -> None:
     assert entry.pre is True
     assert entry.pre_globs is None
     assert entry.full_segment == "full_after_lint"
+
+
+def _lists(tmp_path: Path, text: str, rel: str = "scripts/own.py") -> list[str]:
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / rel).write_text(text, encoding="utf-8")
+    roots = tuple(SourceRoot(d) for d in ("scripts", "src", "packages/ontheloop-py/src/ontheloop"))
+    return partial_root_lists(tmp_path, [rel], roots)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'ROOTS = ("src", "scripts")\n',
+        'ROOTS = ["src/", "tests/", "scripts/"]\n',
+        'PATTERN = r"^(scripts|src|tests)/"\n',
+        'x = "a".startswith(("scripts/", "src/"))\n',
+    ],
+)
+def test_an_own_list_that_leaves_the_package_out_is_named(tmp_path: Path, text: str) -> None:
+    assert _lists(tmp_path, text) == ["scripts/own.py:1"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'ROOTS = ("src", "scripts", "packages/ontheloop-py/src")\n',
+        'ROOTS = ("src", "tests", "scripts", "packages/")\n',
+        'PATTERN = r"^(scripts|src|packages|tests)/"\n',
+        'ONE = ("scripts", "tests")\n',
+        '"""scripts and src."""\n',
+        "def broken(:\n",
+    ],
+)
+def test_a_complete_list_or_no_list_passes(tmp_path: Path, text: str) -> None:
+    assert _lists(tmp_path, text) == []
+
+
+def test_exempt_files_and_tests_are_not_judged(tmp_path: Path) -> None:
+    text = 'ROOTS = ("src", "scripts")\n'
+    assert _lists(tmp_path, text, "tests/test_own.py") == []
+    assert all(_lists(tmp_path, text, rel) == [] for rel in PARTIAL_LIST_EXEMPT)
+
+
+def test_every_exempt_row_still_needs_its_exemption(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = list(PARTIAL_LIST_EXEMPT)
+    monkeypatch.setattr(mod, "PARTIAL_LIST_EXEMPT", {})
+    hits = partial_root_lists(_common.ROOT, rows, require_source_roots(_common.ROOT))
+    assert {h.rsplit(":", 1)[0] for h in hits} == set(rows)
+
+
+@pytest.mark.parametrize(
+    ("linter", "init", "said"),
+    [("scripts", True, "root packages differ: lib"), ("scripts\n    lib", False, "lib/__init__.py (missing)")],
+)
+def test_declared_roots_match_the_linter_and_are_regular_packages(tmp_path: Path, linter: str, init: bool, said: str) -> None:
+    (tmp_path / ".importlinter").write_text(f"[importlinter]\nroot_packages =\n    {linter}\n", encoding="utf-8")
+    declare_testpaths(tmp_path, "tests")
+    declare_source_roots(tmp_path, "scripts", "lib")
+    for name in ("scripts", *(["lib"] if init else [])):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text("", encoding="utf-8")
+    failed: list[str] = []
+    validate_first_party_packages(failed, paths=[BUILD_INIT], links=[], root=tmp_path)
+    assert len(failed) == 1 and said in failed[0]
+
+
+def test_undeclared_source_roots_fail(tmp_path: Path) -> None:
+    (tmp_path / ".importlinter").write_text("[importlinter]\nroot_packages =\n    scripts\n", encoding="utf-8")
+    declare_testpaths(tmp_path, "tests")
+    failed: list[str] = []
+    validate_first_party_packages(failed, paths=[BUILD_INIT], links=[], root=tmp_path)
+    assert len(failed) == 1 and "is not declared" in failed[0]

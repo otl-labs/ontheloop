@@ -8,6 +8,13 @@ import pytest
 
 from scripts.recs_related import neighbourhood as nb
 from scripts.recs_related.envelope import CHANNEL_OK
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 pytestmark = pytest.mark.unit
 

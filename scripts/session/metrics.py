@@ -15,16 +15,14 @@ from pathlib import Path
 from scripts.paths import current
 from scripts.s3_log_store import append_jsonl as s3_append_jsonl
 from scripts.s3_log_store import get_backend
+from scripts.session.preflight_report import report_path as preflight_report_path
+from scripts.session.session_logs import METRICS_LOG_NAME, append_line, log_path
 
 PYTHON = sys.executable
 
 
 def metrics_log_path() -> Path:
-    return current().project_root / "logs" / ".session-metrics-log.jsonl"
-
-
-def preflight_report_path() -> Path:
-    return current().project_root / "logs" / ".preflight-report.json"
+    return log_path(METRICS_LOG_NAME)
 
 
 def get_git_stats() -> tuple[int, int, int]:
@@ -165,10 +163,9 @@ def get_current_branch() -> str:
 
 def append_jsonl(entry: dict, path: Path) -> None:
     if get_backend() == "s3":
-        s3_append_jsonl(".session-metrics-log.jsonl", entry)
+        s3_append_jsonl(METRICS_LOG_NAME, entry)
     else:
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        append_line(path, entry)
 
 
 def get_session_start() -> str | None:

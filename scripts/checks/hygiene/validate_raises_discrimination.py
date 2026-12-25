@@ -59,6 +59,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 
 from scripts.checks import _common, registry
+from scripts.checks.hygiene._statement_walk import walk_statements
 
 BROAD_EXCEPTION_TYPES: frozenset[str] = frozenset(
     {
@@ -154,7 +155,7 @@ def resolve_raises_names(tree: ast.Module) -> RaisesNames:
     """
     aliases: set[str] = set()
     direct: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk_statements(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == _PYTEST_MODULE:
@@ -240,7 +241,7 @@ def with_bindings(tree: ast.Module) -> dict[int, tuple[str, int]]:
     Only a plain Name target is recorded; any other target binds no excinfo this scan follows.
     """
     bindings: dict[int, tuple[str, int]] = {}
-    for node in ast.walk(tree):
+    for node in walk_statements(tree):
         if not isinstance(node, (ast.With, ast.AsyncWith)):
             continue
         for item in node.items:
@@ -275,7 +276,7 @@ def has_waiver(lines: list[str], call: ast.Call) -> bool:
 def _scopes(tree: ast.Module) -> list[_Scope]:
     """The module plus every def/class node in it -- one entry per lexical scope."""
     scopes: list[_Scope] = [tree]
-    for node in ast.walk(tree):
+    for node in walk_statements(tree):
         if isinstance(node, _SCOPE_NODES):
             scopes.append(node)
     return scopes
@@ -283,7 +284,7 @@ def _scopes(tree: ast.Module) -> list[_Scope]:
 
 def _scope_nodes(scope: _Scope) -> Iterator[ast.AST]:
     """Every node reachable from `scope`'s own statements WITHOUT descending into a nested
-    def/class body -- those are separate scopes, walked independently (the _iter_scope_nodes
+    def/class body -- those are separate scopes, walked independently (the _iter_scope_statements
     precedent in validate_test_count_coupling.py). Pairs each call with the smallest scope that
     encloses it, exactly once."""
     stack: list[ast.AST] = list(scope.body)
@@ -343,6 +344,8 @@ def scan_file(path: Path, root: Path | None = None, skipped: list[str] | None = 
     except _PARSE_FAILURES:
         if skipped is not None:
             skipped.append(rel)
+        return []
+    if text.isascii() and _RAISES_ATTR not in text:
         return []
     names = resolve_raises_names(tree)
     if not names.module_aliases and not names.direct_names:

@@ -11,6 +11,7 @@ from scripts.checks import _common
 from scripts.checks.contracts import _manifest as contracts_manifest
 from scripts.checks.contracts import release_import_boundary as rib
 from scripts.checks.contracts import release_table
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 _BODY = "\n".join(f"x{i} = {i}" for i in range(30)) + "\n"
 _TABLE = """\
@@ -114,6 +115,17 @@ def test_planted_core_import_of_repository_only_module_fails(repo: Repo) -> None
 def test_split_rows_and_shipped_files_outside_the_roots_are_importers(repo: Repo, rel: str, importer: str, text: str) -> None:
     repo.write(rel, text)
     _one(repo.check(), importer, "scripts.own.other")
+
+
+def test_a_declared_root_in_a_nested_folder_is_read_on_both_sides(repo: Repo) -> None:
+    repo.write(".importlinter", "[importlinter]\nroot_packages =\n    src\n    scripts\n    lib\n")
+    declare_source_roots(repo.path, "scripts", "src", "packages/dist/src/lib")
+    assert repo.check() == []
+    repo.write("packages/dist/src/lib/fresh.py", "import scripts.own.other\n")
+    _one(repo.check(), "lib.fresh", "scripts.own.other")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert repo.check() == []
 
 
 def test_edge_already_at_the_base_passes_and_cannot_return(repo: Repo) -> None:
