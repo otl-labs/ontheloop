@@ -7,8 +7,7 @@ import copy
 import pytest
 from pydantic import ValidationError
 
-from scripts.checks._source_roots import SourceRootsError
-from scripts.roadmap import plan_scope_entry
+from scripts.checks import _source_roots
 from scripts.roadmap.plan_document import PlanDocument
 from tests.fixtures.plan_document_helpers import _base
 
@@ -92,8 +91,8 @@ def test_new_imports_refuse_other_names(name: str) -> None:
 
 def test_new_imports_are_refused_with_the_reason_when_no_source_roots_are_declared(monkeypatch: pytest.MonkeyPatch) -> None:
     def undeclared(_root: object) -> None:
-        raise SourceRootsError("[tool.mypy] files is not declared")
+        raise _source_roots.SourceRootsError("[tool.mypy] files is not declared")
 
-    monkeypatch.setattr(plan_scope_entry, "require_source_roots", undeclared)
+    monkeypatch.setattr(_source_roots, "require_source_roots", undeclared)
     row = {"file": "scripts/a.py", "action": "Modify", "purpose": "p", "new_imports": ["scripts.a"]}
     assert "[tool.mypy] files is not declared" in _refused(row)

@@ -10,7 +10,6 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_serializer
 
-from scripts.checks._source_roots import require_source_roots
 from scripts.paths import current
 
 ScopeAction = Literal["Create", "Modify", "Delete"]
@@ -18,6 +17,9 @@ _GLOB_CHARS = ("*", "?", "[")
 
 
 def _first_party_module(name: str) -> str:
+    # Lazy: the merge gate loads this schema in a tree that holds scripts/roadmap but not scripts/checks.
+    from scripts.checks._source_roots import require_source_roots  # noqa: PLC0415
+
     known = {r.name for r in require_source_roots(current().project_root)} | {"tests"}
     head, *rest = name.split(".")
     if head not in known or not rest or not all(p.isidentifier() for p in rest):
