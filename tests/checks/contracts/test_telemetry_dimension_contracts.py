@@ -75,9 +75,11 @@ def test_identity_contracts_name_counter_lock() -> None:
         assert "race test" in validation and "reversal condition" in validation
         assert "FUTURE (rec-4024)" not in validation
     assert "committed in-repo" not in _text("project-id")
-    assert "code committed in this repository" in project["description"]
-    assert "rec-4026" in project["description"]  # ids are catalog-local; residual owner named
-    assert "deployment obligation" in tenant["write_time_validation"] and "rec-4063" in tenant["write_time_validation"]
+    assert "the engine's own committed code" in project["description"]
+    project_text, tenant_text = _text("project-id"), _text("tenant-id")
+    assert "rec-4026 owns" in comment_above(project_text, "fields", "project_id", "description")  # the catalog-local residual
+    assert "deployment obligation" in tenant["write_time_validation"]
+    assert "rec-4063 owns" in comment_above(tenant_text, "fields", "tenant_id", "write_time_validation")
     for name in ("project-id", "tenant-id"):
         assert "_joins.yaml" in _load(name)["governance_notes"]
         assert any(e["date"] == "2026-10-05" for e in _load(name)["amendment_log"])

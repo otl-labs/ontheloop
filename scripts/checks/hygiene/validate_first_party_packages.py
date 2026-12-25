@@ -26,8 +26,6 @@ BUILD_ROOT = "packages/ontheloop-py/src"
 PACKAGE = "ontheloop"
 PARTIAL_LIST_EXEMPT = {
     "scripts/checks/deps/fast_tier_harness.py": "the pinned historical corpus names the trees its cases were chosen from",
-    "scripts/personas/reference_hits.py": "rec-6820",
-    "scripts/personas/review_context.py": "rec-6820",
 }
 
 
