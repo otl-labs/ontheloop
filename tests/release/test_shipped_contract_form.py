@@ -16,7 +16,7 @@ import yaml
 
 from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
-from scripts.decisions.ids import parse_decision_id
+from scripts.decisions.ids import load_id_grammar, parse_decision_id
 from scripts.paths import ProjectPaths, resolve
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
@@ -129,15 +129,13 @@ _OURS = re.compile(r"\bDecisions?[\s-]+#?\d+|\bdec[-:]\d+")
 def test_decisions_are_cited_by_otl_id(shipped: dict[str, str]) -> None:
     ids = {name: re.findall(r"\botl-\d+(?:#c\d+)?", text) for name, text in shipped.items()}
     assert sum(len(found) for found in ids.values()) >= 500
+    grammar = load_id_grammar()
     for found in ids.values():
-        assert [i for i in found if parse_decision_id(i).issuer != "otl"] == []
+        assert [i for i in found if parse_decision_id(i, grammar=grammar).issuer != "otl"] == []
     for name, text in shipped.items():
-        kept = dict(_samples(name, yaml.safe_load(text)))
-        left = {
-            path: value
-            for path, value in sc._strings(yaml.safe_load(text))
-            if _OURS.search(value.replace(kept.get(path) or "\0", ""))
-        }
+        data = yaml.safe_load(text)
+        kept = dict(_samples(name, data))
+        left = {path: value for path, value in sc._strings(data) if _OURS.search(value.replace(kept.get(path) or "\0", ""))}
         assert left.keys() <= {path for path, sample in kept.items() if sample is None}, name
 
 
