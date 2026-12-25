@@ -87,3 +87,14 @@ def test_declares_what_it_could_judge(fixture_project: Path) -> None:
         assert declared(validate_prompt_compliance)[0] == "skipped"
     with patch(loader, return_value=None):
         assert declared(validate_prompt_compliance)[0] == "skipped"
+
+
+def test_judges_prompts_without_the_log_store(fixture_project: Path) -> None:
+    compliance = MagicMock()
+    compliance.get_behavioural_invariant_sources.return_value = []
+    compliance.parse_execution_state.return_value = None
+    loader = "scripts.checks.contracts.validate_prompt_compliance._load_prompt_compliance"
+    with patch(loader, return_value=compliance), patch.dict("sys.modules", {"scripts.s3_log_store": None}):
+        failed: list[str] = []
+        validate_prompt_compliance(failed)
+    assert failed == []

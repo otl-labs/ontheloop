@@ -3,6 +3,7 @@
 import sys
 from unittest.mock import MagicMock, patch
 
+from scripts.checks import _common
 from scripts.checks.lambda_pkg.validate_lambda_bundle_completeness import validate_lambda_bundle_completeness
 from tests.fixtures.declared_outcome import declared
 
@@ -47,3 +48,18 @@ def test_declares_the_bundles_that_are_not_stubs() -> None:
     mock_lm.load_all.return_value = {"a": MagicMock(status="active"), "b": MagicMock(status="stub")}
     with patch.dict(sys.modules, {"scripts.lambda_manifest": mock_lm}):
         assert declared(validate_lambda_bundle_completeness) == ("examined", 1)
+
+
+def test_puts_the_root_on_the_path_only_while_it_runs() -> None:
+    root = str(_common.ROOT)
+    seen: list[bool] = []
+    mock_lm = MagicMock()
+    mock_lm.cmd_check_bundles.side_effect = lambda _: seen.append(root in sys.path) or 0
+    mock_lm.load_all.return_value = {}
+    with (
+        patch.object(sys, "path", [p for p in sys.path if p != root]),
+        patch.dict(sys.modules, {"scripts.lambda_manifest": mock_lm}),
+    ):
+        validate_lambda_bundle_completeness([])
+        assert root not in sys.path
+    assert seen == [True]

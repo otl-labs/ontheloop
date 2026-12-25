@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from scripts.checks import _common
 from scripts.checks.deps.validate_dependency_graph_freshness import validate_dependency_graph_freshness
 from tests.fixtures.declared_outcome import declared
 
@@ -73,3 +74,19 @@ def test_declares_a_skip_without_an_export_and_one_export_with_it(tmp_path: Path
         export.write_text("{}", encoding="utf-8")
         with _patch("scripts.dependency_graph.check_export_freshness"):
             assert declared(validate_dependency_graph_freshness) == ("examined", 1)
+
+
+def test_puts_the_root_on_the_path_only_while_it_runs(tmp_path: Path) -> None:
+    import sys
+    from unittest.mock import patch as _patch
+
+    root = str(_common.ROOT)
+    seen: list[bool] = []
+    with (
+        _patch.object(sys, "path", [p for p in sys.path if p != root]),
+        _patch("scripts.dependency_graph._EXPORT_PATH", tmp_path / "absent.json"),
+        _patch("scripts.dependency_graph.check_export_freshness", lambda failed: seen.append(root in sys.path)),
+    ):
+        validate_dependency_graph_freshness([])
+        assert root not in sys.path
+    assert seen == [True]
