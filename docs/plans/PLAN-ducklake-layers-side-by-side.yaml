@@ -71,11 +71,14 @@ scope:
     new_imports: [scripts.build_lambda_config, scripts.paths]
     purpose: >-
       Fails when a layer row lacks prevent_destroy or the source_code_hash marker, takes its description or key from
-      elsewhere, describes another engine than its key or shares a key; when a row that is protected at the diff base
-      (_common.status_diff_base) was edited (added and removed rows pass), since s3_key is ignored on the first rows and the
-      trusted plan is no required check; when the current pins have no row; when the engine is not in
-      verified_engine_versions or a chosen layer is another engine's, or an old row of the pinned engine; when a function
-      carries an engine layer without the locals or without stating the engine.
+      elsewhere, describes another engine than its key, shares a key, or has a key that is neither an engine layer's (kind,
+      engine, digest) nor the pgclient layer's; when a row that is protected at the diff base (_common.status_diff_base) was
+      edited (added and removed rows pass), since s3_key is ignored on the first rows and the trusted plan is no required
+      check; when the current pins have no row; when the engine is not in verified_engine_versions or a chosen layer is
+      another engine's, or an old row of the pinned engine; when a function carries an engine layer without the locals, or
+      sets DUCKLAKE_ENGINE_VERSION to anything but local.ducklake_engine_version (a literal, an empty value or none). Fails
+      closed when a layer or function block does not parse, version.yaml is missing, malformed or without its list, or no
+      diff base resolves.
   - file: scripts/checks/iam_tf/_manifest.py
     action: Modify
     purpose: The new check's Entry, in the fast and full tiers, with globs for the HCL, version.yaml, build-lambda.yaml and the three modules its key derives from (build_lambda_config, lambda_manifest, ducklake_version).
@@ -89,7 +92,7 @@ scope:
       engine too; its suite requires every setting the telemetry reader has. Its layer pins stay (Decision 272 cl.2).
   - file: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py
     action: Create
-    purpose: The rules on synthetic HCL, the switch and its rollback, the eight functions of the real tree, and an unreadable tree.
+    purpose: The rules on synthetic HCL, the switch and its rollback, the deployed functions of the real tree, a function's wrong or empty engine value, an unknown row, and every unreadable input.
   - file: tests/test_build_lambda_config.py
     action: Modify
     purpose: A layer's key moves with its engine and its pins and with nothing else.
@@ -101,10 +104,10 @@ scope:
     purpose: A node for the recorded key (used, absent, unreadable); the dispatch nodes build real zips and expect inputs.json; the roster node expects the publish keys.
   - file: tests/test_terraform_hcl_screen.py
     action: Modify
-    purpose: The grammar node's file() example names feature_flags.yaml, the one file still allowed.
+    purpose: test_file_path_rule gains version.yaml's path as refused; the grammar node's file() example names feature_flags.yaml, the one file still allowed.
   - file: tests/test_trusted_plan_overlay.py
     action: Modify
-    purpose: version.yaml leaves the refused files.
+    purpose: version.yaml leaves the refused files; a new node proves a pull request that changes it is accepted.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
@@ -178,7 +181,7 @@ verification_plan:
     fix_if: The key node fails - something other than engine or pins reached the digest. The fetch node fails - an unreadable record must stop the copy, never fall back to the plain key.
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: The standing record ducklake-artifacts-suite runs the fetch node's whole file, and the fast tier runs both files whenever these modules change.
+    graduation_waiver_reason: Both files run in every full tier, and in the fast tier whenever these modules change.
   - step: 3
     phase: pre-deploy
     action: Retirement sweep. Terraform reads no version file, the old interpolation and its comments are gone, and the count-of-three record is only in entries/deprecated/.
@@ -250,15 +253,20 @@ verification_plan:
     phase: post-deploy
     action: >-
       At least an hour after step 7's apply, the functions still work with the setting: a rec written and read back, a telemetry
-      read, and no Lambda error in the last hour on the five functions that run all day.
+      read, and, on the five functions that run all day, calls and no refused engine in the last hour's logs. The Lambda Errors metric is not
+      read: a refused engine answers 500 and is logged, never counted there, and maintenance has unrelated errors.
     command: |
-      export AWS_PROFILE=agent_platform; bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip || exit 1
+      export AWS_PROFILE=agent_platform AWS_DEFAULT_REGION=eu-west-2; bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip || exit 1
       bin/venv-python -c 'import datetime as d; from scripts.telemetry_capture.read_route import make_routed_reader as r; n = d.datetime.now(d.timezone.utc); rows = r().named("sessions_window", day_from=n.date().isoformat(), day_to=n.date().isoformat(), as_of=n.isoformat()); print("TELEMETRY-READ", len(rows))' || exit 1
-      sum() { aws cloudwatch get-metric-statistics --region eu-west-2 --namespace AWS/Lambda --metric-name "$2" --dimensions "Name=FunctionName,Value=agent-platform-ducklake-$1" --start-time "$(date -u -d '-1 hour' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 3600 --statistics Sum --query 'sum(Datapoints[].Sum)' --output text; }
-      for f in writer reader maintenance telemetry-writer telemetry-reader; do echo "$f calls=$(sum $f Invocations) errors=$(sum $f Errors)"; done | tee /tmp/dlsbs-live.txt
-      test "$(grep -cE 'calls=[1-9][0-9.]* errors=0(\.0)?$' /tmp/dlsbs-live.txt)" = 5 && echo FUNCTIONS-ANSWER
-    expected: The round trip's success line, TELEMETRY-READ with a count, five lines with calls above 0 and errors 0, then FUNCTIONS-ANSWER.
-    fix_if: A version error - revert the merge, which only removes the setting; never edit a function by hand. A function with no calls in the hour - read again later.
+      since=$(date -u -d '-1 hour' +%FT%TZ)
+      for f in writer reader maintenance telemetry-writer telemetry-reader; do
+        calls=$(aws cloudwatch get-metric-statistics --namespace AWS/Lambda --metric-name Invocations --dimensions "Name=FunctionName,Value=agent-platform-ducklake-$f" --start-time "$since" --end-time "$(date -u +%FT%TZ)" --period 60 --statistics Sum --query 'sum(Datapoints[].Sum)' --output text) || exit 1
+        ids=$(aws logs filter-log-events --log-group-name "/aws/lambda/agent-platform-ducklake-$f" --start-time "$(date -d "$since" +%s)000" --filter-pattern '?version_mismatch ?VersionMismatchError ?"DuckDB version mismatch"' --query 'events[].eventId' --output text) || exit 1
+        echo "$f calls=$calls refused=$(echo $ids | wc -w)"
+      done | tee /tmp/dlsbs-live.txt
+      test "$(grep -cE 'calls=[1-9][0-9.]* refused=0$' /tmp/dlsbs-live.txt)" = 5 && echo FUNCTIONS-ANSWER
+    expected: The round trip reports read_back true, TELEMETRY-READ with a count, five lines with calls above 0 and refused=0, then FUNCTIONS-ANSWER.
+    fix_if: A refused engine - revert the merge, which only removes the setting; never edit a function by hand. A function with no calls in the hour - read again a few minutes later.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -282,7 +290,7 @@ verification_plan:
       done
       test -n "$ok"
     expected: '"run <id> deployed <sha> contains", exit 0. "lacks the build" means the operator has not approved it yet: a wait, not a failure.'
-    fix_if: The deploy failed - use the content channel's own recovery; never dispatch one from here.
+    fix_if: The deploy failed - use the content channel's own recovery; never dispatch one from here. A blank sha means the job log changed shape - read the deploy record the run wrote instead.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -340,15 +348,25 @@ test_obligations:
     test_selector: tests/test_ducklake_artifacts.py::test_fetch_reviewed_copies_a_layer_onto_the_key_its_own_build_recorded
     red_green_expectation: red before (node absent), green after
   - source: scripts/ci/ducklake_artifacts.py
-    behavior: the uploads write each layer to its publish key; a reviewed layer is copied to the key its own build recorded, and an unreadable record stops the copy
+    behavior: a reviewed layer is copied to the key its own build recorded, and an unreadable record stops the copy
     verification_step: 2
     test_selector: tests/test_ducklake_artifacts.py::test_fetch_reviewed_copies_a_layer_onto_the_key_its_own_build_recorded
     red_green_expectation: red before (node absent), green after
-  - source: scripts/ci/terraform_hcl_screen_policy.py
-    behavior: the trusted plan accepts a pull request that changes version.yaml, and refuses a file() read of it
+  - source: tests/test_ducklake_artifacts.py
+    behavior: the uploads write each layer to its publish key
     verification_step: 4
-    test_selector: tests/test_terraform_hcl_screen.py
-    red_green_expectation: red before (a file() of version.yaml is allowed), green after
+    test_selector: tests/test_ducklake_artifacts.py::test_dual_write_targets_both_fixed_and_per_sha_keys_for_all_artifacts
+    red_green_expectation: red once its expected keys are the publish keys, green after
+  - source: scripts/ci/terraform_hcl_screen_policy.py
+    behavior: the trusted plan accepts a pull request that changes version.yaml
+    verification_step: 4
+    test_selector: tests/test_trusted_plan_overlay.py::test_a_pr_that_changes_the_engine_pin_is_accepted
+    red_green_expectation: red before (the overlay refuses the change), green after; both halves seen red with main's policy on the prototype
+  - source: tests/test_terraform_hcl_screen.py
+    behavior: a file() read of version.yaml is refused by the screen
+    verification_step: 4
+    test_selector: tests/test_terraform_hcl_screen.py::test_file_path_rule
+    red_green_expectation: red before with version.yaml's path added to its cases (the policy allows it), green after
   - source: scripts/checks/iam_tf/validate_ducklake_layer_rows.py
     behavior: a published row that was edited is refused, against status_diff_base (Decision 159), which also bites in the post-merge run
     verification_step: 1
@@ -373,7 +391,7 @@ test_obligations:
     behavior: the engine setting is recorded as set by the deploy, not by a test
     verification_step: 1
     test_selector: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py::test_every_deployed_function_uses_the_shared_selection
-    red_green_expectation: red before (node absent), green after; validate_environment_reads alone would let the old row stand
+    red_green_expectation: red before (node absent), green after; the node also asserts the row's class and file, because validate_environment_reads alone would let the old row stand
   - source: docs/contracts/full-tier-range.yaml
     behavior: every diff-aware check, the new one included, is classified for a batched run
     verification_step: 4
@@ -429,8 +447,9 @@ context:
     Unbuilt plans on the same files: ducklake-dual-engine (rec-6670, first), aws-profile-literals-use-resolver, build-contract-fails-closed
     (rec-6163), config-role-reads-remaining, lambda-runtime-prod-names-one-home, telemetry-failure-alarms (rec-6630), batched-main-validate-vehicle (full-tier-range.yaml), and rec-6662's
     (its keys stay literals directly under lambda-packages/, as here). Whoever lands second brings main in and re-runs both test files.
-  - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
+  - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. Its test file (437) likewise: over the limit, move the recorded-key node out by a scope amendment. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
   - "red_overlap 2026-12-25: verdict clear, reds []. Step 9's deploy also carries rec-6670's code, so it can prove that plan's step 7 too."
+  - "Step 8 measured 2026-12-25: over 14 days maintenance had at least 20 calls every hour and telemetry-writer at least 1; the step itself calls writer and telemetry-reader. Run before the build it prints FUNCTIONS-ANSWER, and its filter syntax was checked by swapping one term for a line the log holds."
   - "Read from the workflows and main, not run: Reconcile runs ducklake_artifacts.py from main's tree, hence the recorded key. First exercised by later recs: publishing a new layer row (rec-6892 rehearses it, rec-4810 switches)."
   - "Accepted: a build-script change that alters a layer's bytes with no pin change still publishes nothing, as today; the pgclient layer's key has no digest."
   - "Prototype and tests: /mnt/project-files/ducklake-layers-side-by-side-rec-4253/prototype.patch (merges cleanly onto rec-6670's build, PR 3539). Plan owner: this planning thread."
@@ -444,6 +463,24 @@ gate_rounds:
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:520424c46abf3a62de1450f9e22e0cc2ce604706bde57acdf739b4c7ef379b80"}
   - {gate: wording-check, round: 3, verdict: PASS, digest: 3fc6dda132bfebf2f231ccd3075e69fac33aac3090916cafa5d2e8398a3affee, base: c145a2c454839afcada35988c1694b5b9691cba8, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 6, verdict: NO_FLAGS, scout_input_fingerprint: "v1:09b1be4be413872d31a6808f745ade29a8d9004361844aeee007014d7f211603"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 7
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160031342084"
+    findings:
+    - {id: "5c:scope[scripts/checks/iam_tf/validate_ducklake_layer_rows.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_ducklake_layer_rows.py].purpose", subject: "the scope row states the outcome of a wrong, empty or missing engine value, an unknown row, and every unreadable input: all fail; step 1's nodes plant each", disposition: fixed}
+    - {id: "5d:verification_plan[8].expected", severity: blocking, origin: judgement, anchor: "verification_plan[8].expected", subject: "the Errors metric is no longer read; step 8 reads calls above 0 and refused engines in the logs. Measured over 14 days, maintenance is called 20 or more times every hour, so the hour stays", disposition: fixed}
+    - {id: "12c-1:test_obligations[11]", severity: blocking, origin: judgement, anchor: "test_obligations[11]", subject: "two rows, one per half: a new overlay node (the pin change is accepted) and test_file_path_rule with version.yaml's path; both seen red with main's policy", disposition: fixed}
+    - {id: "5d:verification_plan[9].command", severity: nit, origin: judgement, anchor: "verification_plan[9].command", subject: "fix_if names the fallback for a job log that changed shape", disposition: fixed}
+    - {id: "5b:plan_obligations.decision_drafts", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", subject: "confirmation only, nothing to change", disposition: build-note}
+    - {id: "9:infrastructure_dependencies[1]", severity: nit, origin: mechanical, anchor: "infrastructure_dependencies[1]", subject: "confirmation only, execution step 1 already waits for rec-6670's build", disposition: build-note}
+    - {id: "12n:scope[tests/test_ducklake_artifacts.py]", severity: nit, origin: mechanical, anchor: "scope[tests/test_ducklake_artifacts.py]", subject: "relief step added to context", disposition: fixed}
+    - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "the waiver reason no longer names a standing record", disposition: fixed}
+    - {id: "12c-1:test_obligations[16]", severity: nit, origin: judgement, anchor: "test_obligations[16]", subject: "the row says its node also asserts the environment-reads row", disposition: fixed}
+    - {id: "12c-1:test_obligations[10]", severity: nit, origin: judgement, anchor: "test_obligations[10]", subject: "a row for each of the two nodes", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -460,7 +497,7 @@ execution_steps:
     Record two planned assertion changes in weakening_dispositions (disposition planned-change; a plan may name only what its
     sidecar causes, so they are added at build): "[assertion-changed] tests/test_build_lambda_packaging.py::TestContentAddressedKey::test_upload_to_s3_dual_writes_fixed_and_per_sha_key"
     citing test_obligations[8], and "[assertion-changed] tests/test_ducklake_artifacts.py::test_dual_write_targets_both_fixed_and_per_sha_keys_for_all_artifacts"
-    citing test_obligations[10]. Both now expect the layer's publish key instead of its plain key.
+    citing test_obligations[11]. Both now expect the layer's publish key instead of its plain key.
   - The new Decision and the line on Decision 99 exactly as approved in the sidecar, then `bin/venv-python -m scripts.decisions_index --write` and commit docs/decisions-index.json with them. Where the prototype names Decision 99 for the publishing rule (the taxonomy text, the runbook, the check), name the new Decision's number; the environment-taxonomy sentence and row; the runbook's section 2.
   - Execute the Verification Plan step by step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55).
   - 'Merge with the trailer "Resolves: rec-4253" once CI is green and step 6 passes on the final head; then steps 7 to 9.'
