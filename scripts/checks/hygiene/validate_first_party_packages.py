@@ -26,16 +26,6 @@ BUILD_ROOT = "packages/ontheloop-py/src"
 PACKAGE = "ontheloop"
 PARTIAL_LIST_EXEMPT = {
     "scripts/checks/deps/fast_tier_harness.py": "the pinned historical corpus names the trees its cases were chosen from",
-    "scripts/checks/_scaffolding.py": "rec-6827",
-    "scripts/checks/ci_guards/validate_persona_github_agnosticism.py": "rec-6827",
-    "scripts/checks/ci_guards/validate_trusted_plan_environment.py": "rec-6827",
-    "scripts/checks/ci_guards/validate_workflow_dependency_install.py": "rec-6827",
-    "scripts/checks/hygiene/validate_status_line_emitters.py": "rec-6827",
-    "scripts/checks/hygiene/validate_vacuity_justified.py": "rec-6827",
-    "scripts/checks/misc/validate_capture_coverage.py": "rec-6827",
-    "scripts/checks/ops_governance/validate_recs_read_topology.py": "rec-6827",
-    "scripts/checks/verification/validate_weakening_candidates.py": "rec-6827",
-    "scripts/dead_code_detector.py": "rec-6827",
     "scripts/personas/reference_hits.py": "rec-6820",
     "scripts/personas/review_context.py": "rec-6820",
 }

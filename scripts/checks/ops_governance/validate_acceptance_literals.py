@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _PLACEHOLDER = "<EXPR>"
@@ -83,7 +84,7 @@ def _scan_file(path: Path) -> tuple[list[str], int]:
 
 
 def _find_violations() -> tuple[list[str], int]:
-    search_dirs = [_common.ROOT / "scripts"]
+    search_dirs = [_common.ROOT / d for d in source_dirs(_common.ROOT, skip=("src",))]
     personal_dir = _common.ROOT / "personal_scripts"
     if personal_dir.exists():
         search_dirs.append(personal_dir)
