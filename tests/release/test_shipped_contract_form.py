@@ -64,10 +64,9 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
     if "ratified_via" in header and name != "glossary.yaml":
         header["ratified_via"] = "the upstream repository"
-    if "provisional_v0" in header:
-        header["provisional_v0"] = {
-            k: v for k, v in header["provisional_v0"].items() if k not in ("authored_at", "authored_via")
-        }
+    header.pop("provisional_v0", None)
+    if "principal_classes" in (header.get("governance") or {}):
+        header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
     return {**out, "contract": header}
 
 
@@ -317,6 +316,20 @@ def test_the_data_modelling_standard_ships_without_our_arrival_rows() -> None:
     text = _source("data-modeling-standard.yaml").replace("  kinds:\n", "  tables: {t: {kind: waived}}\n  kinds:\n", 1)
     with pytest.raises(sc.NotShippable, match="own block at arrival_expectations.tables"):
         sc.shipped_form("data-modeling-standard.yaml", text)
+
+
+@pytest.mark.parametrize("name", ["reader", "telemetry_reader", "telemetry_writer", "writer"])
+def test_a_verb_contract_ships(name: str) -> None:
+    name = f"ducklake_{name}"
+    shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    source = yaml.safe_load(_source(f"{name}.yaml"))
+    assert shipped["verbs"] == source["verbs"] and shipped["audit_invariants"] == source["audit_invariants"]
+    assert "provisional_v0" not in shipped["contract"] and "principal_classes" not in shipped["contract"]["governance"]
+
+
+@pytest.mark.parametrize("name", ["parent-observation-id", "project-id", "telemetry-event-envelope", "tenant-id"])
+def test_an_identity_contract_ships(name: str) -> None:
+    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["fields"]
 
 
 @pytest.mark.parametrize(

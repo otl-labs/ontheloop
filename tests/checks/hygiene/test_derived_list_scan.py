@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.checks._source_roots import SourceRoot
 from scripts.checks.hygiene import derived_list_rank as rank_mod
 from scripts.checks.hygiene import derived_list_scan as scan_mod
 
@@ -20,6 +21,8 @@ _ROOT = Path(__file__).resolve().parents[3]
 _FIRST_PARTY = {
     "scripts",
     "scripts.checks",
+    "scripts.checks._source_roots",
+    "scripts.checks._testpaths",
     "scripts.checks.hygiene",
     "scripts.checks.hygiene.derived_list_scan",
     "scripts.checks.hygiene.derived_list_rank",
@@ -30,6 +33,9 @@ _FIRST_PARTY = {
     "scripts.paths.roles",
     "scripts.paths.roots",
 }
+
+
+_DECLARED = '[tool.mypy]\nfiles = ["scripts", "src", "packages/x/src/lib"]\n'
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -44,7 +50,7 @@ def _repo(root: Path, files: dict[str, str]) -> Path:
     _git(root, "config", "user.email", "t@example.com")
     _git(root, "config", "user.name", "T")
     _git(root, "config", "commit.gpgsign", "false")
-    for rel, text in files.items():
+    for rel, text in {"pyproject.toml": _DECLARED, **files}.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -102,6 +108,21 @@ def test_mixed_file_takes_the_strongest_class(tmp_path: Path) -> None:
     got = _classes(_repo(tmp_path / "r", files))
     assert got["config/mixed.yaml"]["class"] == "derived_candidate"
     assert got["config/ratchet_and_prose.yaml"]["class"] == "baseline"
+
+
+def test_modules_of_every_declared_package_resolve(tmp_path: Path) -> None:
+    files = {f"packages/x/src/lib/part/m{i}.py": "" for i in range(10)}
+    files["config/modules.yaml"] = "rows:\n" + "".join(f"  - lib.part.m{i}\n" for i in range(10))
+    files["config/foreign.yaml"] = "rows:\n" + "".join(f"  - other.part.m{i}\n" for i in range(10))
+    got = _classes(_repo(tmp_path / "r", files))
+    assert got["config/modules.yaml"]["kind"] == "module" and got["config/modules.yaml"]["class"] == "derived_candidate"
+    assert got["config/foreign.yaml"]["class"] == "none"
+
+
+def test_undeclared_source_roots_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _repo(tmp_path / "r", {"pyproject.toml": "", **_shapes()})
+    assert scan_mod.main(["--root", str(root), "--no-history"]) == 2
+    assert "scan error: pyproject.toml [tool.mypy] files is not declared" in capsys.readouterr().out
 
 
 def test_generic_stems_do_not_resolve(tmp_path: Path) -> None:
@@ -325,6 +346,7 @@ class TestResolver:
             stems=frozenset({"a", "mod"}),
             checks=frozenset({"validate_z"}),
             workflows=frozenset({"deploy", "Deploy Things"}),
+            roots=(SourceRoot("scripts"), SourceRoot("src")),
         )
 
     def test_each_entity_kind(self, tmp_path: Path) -> None:

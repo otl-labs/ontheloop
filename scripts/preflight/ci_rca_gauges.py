@@ -400,12 +400,14 @@ def print_dedup_effectiveness_gauge(gauge: dict | None) -> None:
 
 
 def find_open_dedup_effectiveness_rec(rows: list[dict]) -> Optional[dict]:
-    """Return the first open dedup-effectiveness escalation rec from a list of recs, or None."""
+    """Return the first open rec this gauge filed, or None. Other ci_rca recs can name the same file, so the
+    registered acceptance tells them apart."""
     for rec in rows:
         if (
             rec.get("source") == "ci_rca"
             and rec.get("status") == "open"
             and rec.get("file") == _DEDUP_EFFECTIVENESS_MARKER_FILE
+            and rec.get("acceptance") == _dedup_effectiveness_acceptance()
         ):
             return rec
     return None
@@ -424,9 +426,13 @@ def _build_dedup_effectiveness_context(gauge: dict) -> str:
     )
 
 
-def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
+def _dedup_effectiveness_acceptance() -> str:
     from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
 
+    return registered_probe("ci_rca", "--assert-dedup-clear")
+
+
+def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
     return {
         "title": "CI-RCA fingerprint dedup effectiveness degraded -- duplicate recs recurring per fingerprint",
         "file": _DEDUP_EFFECTIVENESS_MARKER_FILE,
@@ -437,7 +443,7 @@ def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_dedup_effectiveness_context(gauge),
-        "acceptance": registered_probe("ci_rca", "--assert-dedup-clear"),
+        "acceptance": _dedup_effectiveness_acceptance(),
     }
 
 

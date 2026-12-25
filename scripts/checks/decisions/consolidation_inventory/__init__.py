@@ -32,7 +32,7 @@ def inventory(root: Path, victims: list[int] | tuple[int, ...], *, include_citat
     for surface in _structured.SURFACES:
         inv.hits.extend(surface(root, ordered, gate, inv.notes))
     inv.hits.extend(_structured.size_budgets(root, inv.hits, gate))
-    inv.hits.extend(_citations.scan(root, ordered, gate, include_citations))
+    inv.hits.extend(_citations.scan(root, ordered, gate, inv.notes, include_citations))
     return inv
 
 

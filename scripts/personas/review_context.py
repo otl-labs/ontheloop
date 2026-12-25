@@ -2,9 +2,10 @@
 
 Run in the prepare job with GH_TOKEN only when routes.json routes a code-class persona, else a no-op line. It writes
 prepared/review-context.json in the shape review_input reads (compare from the merge base to head, merge-base texts of the
-changed or removed Python files, the head's check runs with app id and slug, the issue comments, the author's association
-and the head ref). Any API error writes failure-<route>.json input_incomplete instead and never a partial file. The one
-stdlib GitHub client is resolve_pr.request; nothing here reads a secret but GH_TOKEN, and persona code never calls it.
+changed or removed Python files under tests/ or a source root main declares, the head's check runs with app id and slug,
+the issue comments, the author's association and the head ref). Any API error writes failure-<route>.json
+input_incomplete instead and never a partial file. The one stdlib GitHub client is resolve_pr.request; nothing here reads
+a secret but GH_TOKEN, and persona code never calls it.
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from scripts.checks._source_roots import prefixes, require_source_roots
 from scripts.personas import resolve_pr
 from scripts.personas import route as route_mod
 
 CONTEXT = Path("prepared") / "review-context.json"
-BASE_PREFIXES = ("tests/", "scripts/", "src/")
 PAGE = 100
 MAX_PAGES = 10
 KEEP_BASE = ("modified", "changed", "removed", "renamed")
@@ -66,12 +67,13 @@ def _compare_diff(files: list[dict[str, Any]]) -> str:
 
 
 def _base_paths(files: list[dict[str, Any]]) -> list[str]:
+    folders = ("tests/", *prefixes(require_source_roots(route_mod.ROOT)))
     paths: list[str] = []
     for item in files:
         if item.get("status") not in KEEP_BASE:
             continue
         name = str(item.get("previous_filename") or item.get("filename"))
-        if name.endswith(".py") and name.startswith(BASE_PREFIXES) and name not in paths:
+        if name.endswith(".py") and name.startswith(folders) and name not in paths:
             paths.append(name)
     return paths
 

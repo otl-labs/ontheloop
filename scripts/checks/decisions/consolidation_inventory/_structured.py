@@ -15,6 +15,7 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     Evidence,
     Gate,
     Hit,
+    code_dirs,
     load_yaml,
     make_hit,
     note,
@@ -51,7 +52,7 @@ def _budget_rels() -> tuple[str, ...]:
     return (role_rel("prose_budgets"), role_rel("structural_size_budgets"))
 
 
-MARKER_DIRS = ("config", "scripts", ".github", "src", "terraform", "docs/contracts")
+OTHER_MARKER_DIRS = ("config", ".github", "terraform", "docs/contracts")
 MARKER_SUFFIXES = frozenset({".yaml", ".yml", ".py", ".sh", ".tf", ".toml", ".json"})
 _ROADMAP_DONE = frozenset({"complete", "retired"})
 _MARKER = re.compile(r"#\s*([A-Za-z0-9_-]+):\s*dec-0*(\d+)")
@@ -297,7 +298,7 @@ def delegated_keys(root: Path, victims: tuple[int, ...], gate: Gate, notes: list
 
 def markers(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
     hits: list[Hit] = []
-    for directory in MARKER_DIRS:
+    for directory in (*OTHER_MARKER_DIRS, *code_dirs(root, notes)):
         base = root / directory
         if not base.is_dir():
             continue

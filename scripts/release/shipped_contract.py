@@ -40,8 +40,8 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
 OWN_VALUES: dict[str, str | None] = {
     "contract.ratified_at": None,
     "contract.ratified_via": "the upstream repository",
-    "contract.provisional_v0.authored_at": None,
-    "contract.provisional_v0.authored_via": None,
+    "contract.provisional_v0": None,
+    "contract.governance.principal_classes": None,
     "ratified_at": None,
     "ratified_via": None,
     "landed_by": None,
