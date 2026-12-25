@@ -177,11 +177,9 @@ def _check_names(contract: Contract, read: dict[str, str], variables: set[str], 
         for name, n in declared.items()
         if n > 1 or name in variables or name.startswith(prefixes)
     ]
-    findings += [
-        f"{name} is listed and nothing reads it: remove the row"
-        for name in declared
-        if name not in read and name not in elsewhere
-    ]
+    # only a deploy_output row may be there for a workflow alone
+    seen = read.keys() | (elsewhere & contract.deploy_output.keys())
+    findings += [f"{name} is listed and nothing reads it: remove the row" for name in declared if name not in seen]
     return findings
 
 

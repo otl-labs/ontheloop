@@ -280,6 +280,16 @@ def test_a_setter_tree_with_no_file_fails(run: Callable[..., str]) -> None:
     assert "tree nosuch/ holds no file" in run(edit=lambda c: c["setter_trees"].append("nosuch/"))
 
 
+def test_only_a_deploy_output_row_is_kept_by_a_workflow_read(run: Callable[..., str]) -> None:
+    read = "  L: ${{ secrets.GONE }}\n"
+    assert "GONE is listed and nothing reads it" not in run(
+        edit=lambda c: c["deploy_output"].update(GONE="record.yaml"), workflow=read
+    )
+    for section in ("supplied_fact", "pending", "process_handoff"):
+        out = run(edit=lambda c: c[section].update(GONE="rec-1"), workflow=read)
+        assert "GONE is listed and nothing reads it" in out
+
+
 def test_workflow_pending_only_shrinks_and_names_an_owner(run: Callable[..., str]) -> None:
     read, pending = "  L: ${{ vars.LATER }}\n", {"PENDING": "rec-1"}
 
