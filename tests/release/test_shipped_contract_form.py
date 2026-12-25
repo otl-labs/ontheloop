@@ -332,6 +332,18 @@ def test_an_identity_contract_ships(name: str) -> None:
     assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["fields"]
 
 
+RULE_CONTRACTS = (
+    "_joins", "check-manifest", "item-outcomes", "recommendation-relevance", "telemetry-lexicon", "telemetry-metadata-keys",
+    "vp-red-before",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("name", RULE_CONTRACTS)
+def test_a_rule_contract_with_no_rows_of_our_own_ships(name: str) -> None:
+    form = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    assert form["amendment_log"] == [] and set(form) - {"contract", "amendment_log"}
+
+
 @pytest.mark.parametrize(
     ("row", "ships"),
     [
