@@ -106,7 +106,7 @@ scope:
     purpose: A node for the recorded key (used, absent, unreadable); the dispatch nodes build real zips and expect inputs.json; the roster node expects the publish keys.
   - file: tests/test_terraform_hcl_screen.py
     action: Modify
-    purpose: test_file_path_rule gains version.yaml's path as refused; the grammar node's file() example names feature_flags.yaml, the one file still allowed.
+    purpose: test_file_path_rule gains version.yaml's path as refused; the file() example in test_shape_constructs_allowed_where_main_uses_them names feature_flags.yaml, the one file still allowed.
   - file: tests/test_trusted_plan_overlay.py
     action: Modify
     purpose: version.yaml leaves the refused files; a new node proves a pull request that changes it is accepted.
@@ -223,7 +223,7 @@ verification_plan:
     action: Read the build PR's trusted plan comment for its final head, before the merge.
     command: >-
       N=<build PR number>; H=$(gh api "repos/otl-labs/ontheloop/pulls/$N" --jq .head.sha); gh api
-      "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal
+      "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --paginate --jq '.[] | select(.body | startswith("### terraform/personal
       speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/dlsbs-plan.txt &&
       grep -qF "0 to import, 0 to add, 8 to change, 0 to destroy (0 replaced)." /tmp/dlsbs-plan.txt &&
       grep -qF "Predicted guard verdict: PASS" /tmp/dlsbs-plan.txt &&
@@ -239,14 +239,17 @@ verification_plan:
   - step: 7
     phase: post-deploy
     action: Confirm the merge's own push run applied the saved plan.
-    command: >-
-      M=<merge sha>; A=repos/otl-labs/ontheloop/actions;
-      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq '.workflow_runs[0] |
-      select(.conclusion == "success") | .id') && test -n "$R" && gh api "$A/runs/$R/jobs" --jq '.jobs[] | select(.name ==
-      "apply-sandbox") | [.steps[] | select((.name | startswith("Terraform apply (same plan file")) and .conclusion ==
-      "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
-    expected: APPLIED with the run id. A reviewer REVISE leaves the apply waiting on tf-gated-apply, which is a wait for the operator, not a failure.
-    fix_if: No successful run and nothing waiting - read the run's failing job and use the recovery deploy-paths.yaml names. Never apply by hand.
+    command: |
+      M=<merge sha>; A=repos/otl-labs/ontheloop/actions
+      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq '.workflow_runs[0].id // empty') && test -n "$R" || { echo "WAIT: no push run yet"; exit 1; }
+      state=$(gh api "$A/runs/$R" --jq '"\(.status) \(.conclusion)"'); echo "run=$R $state"
+      gh api "$A/runs/$R/jobs?per_page=100" --jq '.jobs[] | . as $j | .steps[] | select(.name | startswith("Terraform apply (")) | "\($j.name): \(.conclusion)"' | tee /tmp/dlsbs-apply.txt
+      if test "$state" = "completed success" && grep -qxE '(apply-sandbox|gated-apply): success' /tmp/dlsbs-apply.txt; then echo "APPLIED run=$R"; else gh api "$A/runs/$R/jobs?per_page=100" --jq '.jobs[] | select(.status != "completed") | "WAIT: \(.name) \(.status)"'; exit 1; fi
+    expected: >-
+      APPLIED with the run id, from the apply-sandbox job, or from gated-apply when a reviewer REVISE sent the apply to the
+      operator. A WAIT line (exit 1) names the job still running or waiting for the operator's approval - run the step again later.
+    fix_if: >-
+      Neither APPLIED nor WAIT - read the run's failing job and use the recovery deploy-paths.yaml names. Never apply by hand.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -453,7 +456,7 @@ context:
     Unbuilt plans on the same files: ducklake-dual-engine (rec-6670, first), aws-profile-literals-use-resolver, build-contract-fails-closed
     (rec-6163), config-role-reads-remaining, lambda-runtime-prod-names-one-home, telemetry-failure-alarms (rec-6630), batched-main-validate-vehicle (full-tier-range.yaml), and rec-6662's
     (its keys stay literals directly under lambda-packages/, as here). Whoever lands second brings main in and re-runs both test files.
-  - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. Its test file (437) likewise: over the limit, move the recorded-key node out by a scope amendment. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
+  - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. Its test file (425) likewise: over the limit, move the recorded-key node out by a scope amendment. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
   - "red_overlap 2026-12-25: verdict clear, reds []. Step 9's deploy also carries rec-6670's code, so it can prove that plan's step 7 too."
   - "Step 8 measured 2026-12-25: over 14 days maintenance had at least 20 calls every hour (its gated merge rule ticks 20 times an hour) and telemetry-writer at least 1 (live traffic, not traced in the tree). Run before the build it prints FUNCTIONS-ANSWER, and its filter syntax was checked by swapping one term for a line the log holds."
   - "Read from the workflows and main, not run: Reconcile runs ducklake_artifacts.py from main's tree, hence the recorded key. First exercised by later recs: publishing a new layer row (rec-6892 rehearses it, rec-4810 switches)."
@@ -506,6 +509,23 @@ gate_rounds:
     - {id: "12o:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "waive with its reason", disposition: fixed}
     - {id: "6:scope[src/lambdas/ducklake_telemetry_content_reader/deploy_config.json].purpose", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/deploy_config.json].purpose", subject: "the row names assert_duckdb_version as the existing check", disposition: fixed}
     - {id: "5b:plan_obligations.decision_drafts", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", subject: "resolves when this plan is on main; confirm that before writing the Decision", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160053998782"
+    findings:
+    - {id: "5d:verification_plan[7].command", severity: blocking, origin: judgement, anchor: "verification_plan[7].command", subject: "reads the apply step in either job, apply-sandbox or gated-apply, and prints WAIT while one is open; tried on 14 merges, 6 of them gated", disposition: fixed}
+    - {id: "5d:verification_plan[8].command", severity: nit, origin: judgement, anchor: "verification_plan[8].command", subject: "all three terms are on main already and unchanged in PR 3539; execution step 1 re-reads them", disposition: fixed}
+    - {id: "5d:scope[docs/contracts/environment-reads.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/environment-reads.yaml].purpose", subject: "execution step 1 confirms the process_handoff row first; PR 3539 now carries it", disposition: fixed}
+    - {id: "5d:scope[docs/contracts/environment-taxonomy.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/environment-taxonomy.yaml].purpose", subject: "run amendment_compact on the file after adding the row; compact the one row it selects, if any", disposition: build-note}
+    - {id: "5d:scope[tests/test_terraform_hcl_screen.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/test_terraform_hcl_screen.py].purpose", subject: "the right node is named", disposition: fixed}
+    - {id: "5d:context[6]", severity: nit, origin: mechanical, anchor: "context[6]", subject: "425, the figure on main", disposition: fixed}
+    - {id: "12b:affected_artifacts", severity: nit, origin: mechanical, anchor: "affected_artifacts", subject: "confirmation only, nothing to do", disposition: build-note}
+    - {id: "5b:plan_obligations.decision_drafts", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", subject: "read the highest number in DECISIONS.md and DECISIONS_ARCHIVE.md before substituting the draft's number and date", disposition: build-note}
+    - {id: "5d:verification_plan[6].command", severity: nit, origin: judgement, anchor: "verification_plan[6].command", subject: "pages through all comments", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -514,7 +534,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Confirm rec-6670's build is on main and its deploy ran (that plan's step 6). Stop if not.
+  - Confirm rec-6670's build is on main and its deploy ran (that plan's step 6). Stop if not. Confirm environment-reads.yaml then lists DUCKLAKE_ENGINE_VERSION under process_handoff, and that step 8's three filter terms still match what the handlers return and log on a refused engine.
   - Try `git apply --check` on the prototype; where it fails, make the same edits by hand. Recompute the two layer keys with ducklake_layer_key and compare them with the Terraform literals.
   - Terraform rows, locals and the eight functions; then the key, the uploads, the record and the fetch; then the screen policy.
   - The content reader's setting. The check with its manifest Entry, taxonomy row and full-tier-range row; DUCKLAKE_ENGINE_VERSION's row in environment-reads.yaml; the tests; the record's git mv (100% rename).
