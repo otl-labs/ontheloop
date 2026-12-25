@@ -18,7 +18,7 @@ from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
 from scripts.contract_rules import parse_yaml
 from scripts.decisions.ids import load_id_grammar, parse_decision_id
-from scripts.paths import ProjectPaths, resolve
+from scripts.paths import ProjectPaths, resolve, role
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
 from tests.fixtures.declared_testpaths import declare_source_roots
@@ -437,6 +437,26 @@ RULE_CONTRACTS = (
 def test_a_rule_contract_with_no_rows_of_our_own_ships(name: str) -> None:
     form = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
     assert form["amendment_log"] == [] and set(form) - {"contract", "amendment_log"}
+
+
+def test_contract_population_ships_without_our_rows() -> None:
+    name = "contract-population.yaml"
+    shipped, own = (
+        yaml.safe_load(sc.shipped_contract(name)),
+        yaml.safe_load(role("contract_population_rows").read_text("utf-8")),
+    )
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    listed = {row: _ships(table, CONTRACTS + row) for row in {**shipped["evaluator_coverage"], **own["evaluator_coverage"]}}
+    assert {row for row, ships in listed.items() if ships} == set(shipped["evaluator_coverage"])
+    for block, key in (
+        ("ratchet", "grandfathered_max"),
+        ("ratchet", "status_active_max"),
+        ("amendment_log_retention", "exempt_files"),
+    ):
+        back = yaml.safe_load(_source(name))
+        back[block][key] = own[block][key]
+        with pytest.raises(sc.NotShippable, match=f"own block at {block}.{key}"):
+            sc.shipped_form(name, yaml.safe_dump(back))
 
 
 @pytest.mark.parametrize(
