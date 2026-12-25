@@ -22,8 +22,9 @@ scope:
     action: Create
     purpose: >-
       The append logs' one home. METRICS_LOG_NAME and PLAN_AUDIT_LOG_NAME hold the two file names and APPEND_LOGS is the pair;
-      log_path(name) returns role("logs") / name. append_line(path, entry) creates the folder and appends one JSON line; an
-      OSError is logged, not raised, because both callers are informational and exit 0. It never imports s3_log_store: this
+      log_path(name) returns role("logs") / name. append_line(path, entry) creates the folder and appends one JSON line; a
+      failed write raises, as the metrics' own local write does today, so postflight.metrics reads failed and no lost record is
+      reported as appended (Decision 299). It never imports s3_log_store: this
       module ships and that one is repository_only, so a new import would fail the release import boundary (rec-5814).
     new_imports: [scripts.paths]
   - file: scripts/session/metrics.py
@@ -59,12 +60,12 @@ scope:
     action: Modify
     purpose: >-
       priority_queue.local_path names the new place; routing.note says scripts/sync/ops.py _TABLE_TO_LOCAL holds the un-wired copy
-      of the queue key; one correction amendment_log row. The routing keys (S3) do not change.
+      of the queue key; one terse single-line correction amendment_log row (the log already holds its limit of full rows, Decision 282). The routing keys (S3) do not change.
   - file: tests/test_session_session_logs.py
     action: Create
     purpose: >-
       The new module's mirror test on fixture_project: the two exact paths, an append that creates the folder and adds one line,
-      a failed append that is logged and not raised.
+      a failed append that raises.
   - file: tests/session/postflight/test_metrics_housekeeping.py
     action: Modify
     purpose: >-
@@ -121,7 +122,7 @@ verification_plan:
       tests/session/postflight/test_postflight_reads_through_resolver.py::test_logs_and_max_age_follow_the_project
       tests/test_session_session_logs.py::test_each_log_sits_in_the_clones_own_state
       tests/test_session_session_logs.py::test_an_append_creates_the_folder_and_adds_one_line
-      tests/test_session_session_logs.py::test_a_failed_append_is_logged_not_raised
+      tests/test_session_session_logs.py::test_a_failed_append_is_never_silent
       tests/test_session_metrics.py::test_log_paths_sit_under_the_project_root
       tests/test_session_metrics.py::test_a_configured_bucket_takes_the_record_under_the_same_key
       tests/test_plan_audit.py::TestRunScopeDriftAudit::test_scope_drift_clean_run
@@ -143,7 +144,7 @@ verification_plan:
       Stale-reference sweep over both spellings, slash and join; the marker prints only on git grep's exit 1 (no match). The
       .gitignore row (old clones), plans, audits and Decisions are history and stay.
     command: >-
-      git grep -nE '_LEGACY_HOME_TABLES|"logs" / "priority-queue"|"logs/priority-queue/|"logs" / "\.(session-metrics|plan-audit)-log'
+      git grep -nP '_LEGACY_HOME_TABLES|"logs/priority-queue/|(?<!"\.local" / )"logs" / ("priority-queue"|"\.(session-metrics|plan-audit)-log)'
       -- scripts tests docs/contracts .claude config ontheloop; test $? -eq 1 && echo SWEEP-OK
     expected: No line is listed and the marker prints.
     hermetic: true
@@ -204,6 +205,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/session/postflight/test_metrics_housekeeping.py::test_prune_covers_the_runtime_logs_and_spares_the_caches
     red_green_expectation: red before (globs the project root's logs/), green after
+  - source: docs/contracts/log-storage.yaml
+    behavior: none; the local_path and note fields are documentation, and the S3 routing keys do not change
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: validate_log_storage_registry and the graduated examples test already guard the block code reads (routing), and step 2's sweep goes red while local_path names the old place
 constraints:
   - No rescue agents or workaround loops (Decision 55).
   - run_log_sync, run_log_housekeeping, the --log-housekeeping flag and the now unused _PRUNE_SKIP_NAMES (pinned in the facade's export test) are untouched; they go together under rec-6935, which needs the operator's word.
@@ -211,7 +217,8 @@ constraints:
   - dq-latest.json, logs/debug, the CI evidence folder and the retired recs cache do not move here (rec-6934, rec-6932, rec-6730, rec-4236).
   - No existing assertion is loosened; each changed one expects the new place exactly (Decision 235).
 context:
-  - "Decision scout: pending."
+  - "Decision scout r1 FLAGS_FOUND. CITE 226, 235, 295. Decisions triaged: 265 of 265. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 2/5. Its one NOTE (Decision 299: a failed metrics write must not become a logged line with exit 0) is folded: append_line raises. A failed local plan-audit write, logged by s3_log_store today, now fails that script too, which is louder, not quieter."
+  - "red_overlap, 2026-12-24: clear, no open red."
   - "Design: blind consult 2026-12-24, /mnt/project-files/resolver-migrations/rec-5958/advisor-brief/ADVICE.md items 2, 5 and 7 (the operator delegated mechanical forks to a consult, 2026-12-23). Prototype beside it in ../rec-6938/prototype.patch."
   - "Fork notices, decided with notice: one small module holds both logs' names and local write, so the prune list and the writers share one source, and each caller keeps its own S3 branch (the release import boundary); the old lines of the two logs stay where they are and nothing reads them (the consult called moving them contested, and no code reads either log); the skip under PYTEST_CURRENT_TEST is not carried over, because the one test that reaches the local write of plan_audit runs in a fixture project."
   - "selection_budget: breadth_waived, declared: 16 paths, 106 selected, predicted CI test half 239-930 s."
@@ -219,7 +226,11 @@ context:
   - "Open recs in the same files, not bundled, each its own outcome: rec-6929 (_delete_superseded_copy), rec-6717 (prune age setting), rec-6716 (postflight starts metrics by file path and fails, so its record is not written there today), rec-6995 (a graduated node's name)."
   - "Graduated records naming touched nodes, none edited: ops-caches-under-runtime-root, postflight-reads-through-resolver and resolver-roadmap-plan-tooling name whole files; preflight-report-under-runtime-root is kept (its metrics node keeps its name) and session-cli-retired-tombstone is kept (its nodes are not touched); session-reads-through-resolver pins that metrics.py has no METRICS_LOG attribute, hence the _NAME suffix."
   - "Coverage home: scripts/session/session_logs.py is held at 100% from tests/test_session_session_logs.py alone, plan_audit.py at 88.1 and metrics.py at 69.9 from their mirrors; tests/sync/ops kept (its existing tests reach every changed line of sync/ops.py); --pre does not catch a gap."
-gate_rounds: []
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:2929a0ae285eb2a6189991a80ccf10e08bcd4c52a00b976cafcaa9abd65808df
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
