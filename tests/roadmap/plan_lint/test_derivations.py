@@ -56,6 +56,7 @@ class TestPreGlobClosure:
         plan = _import_plan("lib.new", ("packages/x/src/lib/new.py", "Create", "p"))
         result = _derive(tmp_path, plan, homes=False)
         assert any("packages/x/src/lib/new.py" in line and "outside the pre_globs" in line for line in result.gating)
+        assert any(line.startswith("coverage home missing: packages/x/src/lib/new.py ") for line in result.gating)
 
     def test_manifest_in_scope_discharges_it(self, tmp_path: Path) -> None:
         fx.write_closure_repo(tmp_path)
