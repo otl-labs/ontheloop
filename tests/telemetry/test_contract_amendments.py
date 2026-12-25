@@ -20,9 +20,14 @@ import yaml
 
 from scripts.contracts import load_contract, resolve_refs
 from src.telemetry.identity import decode_time_prefix, derive_entity_key
+from tests.fixtures.contract_comments import comment_above
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CONTRACTS_DIR = _REPO_ROOT / "docs" / "contracts"
+
+
+def _above(name: str, *keys: str) -> str:
+    return comment_above((_CONTRACTS_DIR / f"{name}.yaml").read_text(encoding="utf-8"), *keys)
 
 
 def _norm(text: str) -> str:
@@ -460,9 +465,10 @@ def test_claude_code_capture_billing_shape_source_declared() -> None:
     sentence = (
         "claude code session captures (producer claude_code) are fixed_non_rollover_allowance; metered api-key claude code "
         "use is out of scope (ci runs on the subscription oauth token), "
-        "so the producer never emits metered_marginal (rec-4147)"
+        "so the producer never emits metered_marginal."
     )
     assert sentence in text
+    assert "rec-4147" in _above("telemetry-model-usage", "fields", "billing_shape", "populated_by")
     assert _v3_logged(field.amendment_log)
 
 
@@ -538,7 +544,9 @@ def test_parser_v3_observation_and_transcript_surface_is_declared() -> None:
     name = _norm(doc.fields["name"].semantics)
     assert "only from structured markers in a bash tool_call's full output" in name and "role gate_event.<n>" in name
     parent = _norm(doc.fields["parent_observation_id"].governance_notes_local)
-    assert "not hook-gated" in parent and "dq intent belongs to rec-4101" in parent
+    assert "not hook-gated" in parent and "dq intent belongs to a monitor" in parent
+    owner = _above("telemetry_observations", "fields", "parent_observation_id", "governance_notes_local")
+    assert "rec-4101 owns the monitor" in owner
     outcome = _norm(doc.fields["outcome"].semantics)
     assert "stored once" not in outcome and "stored on each close row that observes it" in outcome
     assert "latest close by event_timestamp, then source_ordinal, then event_id" in outcome

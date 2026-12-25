@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-persona-run-identity-producer"
 
@@ -53,7 +55,9 @@ def test_telemetry_agents_notes_say_parser_version_11_and_name_the_monitor() -> 
     contract = _load("telemetry_agents.yaml")
     note = " ".join(contract["fields"]["agent_type"]["governance_notes_local"].split())
     assert "parser_version 11" in note and "parser_version 10" not in note
-    assert "rec-5227" in contract["governance_notes"]
+    text = (CONTRACTS / "telemetry_agents.yaml").read_text(encoding="utf-8")
+    assert "are a data-quality finding" in " ".join(contract["governance_notes"].split())
+    assert "rec-5227 the disagreeing-rows finding" in comment_above(text, "governance_notes")
 
 
 def test_bound_contracts_stay_within_the_size_limit() -> None:

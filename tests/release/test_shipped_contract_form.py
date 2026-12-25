@@ -63,6 +63,9 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
     if "ratified_via" in header and name != "glossary.yaml":
         header["ratified_via"] = "the upstream repository"
+    if "projects_to" in header:
+        for key in ("generator", "note"):
+            header["projects_to"].pop(key, None)
     if "provisional_v0" in header:
         header["provisional_v0"] = {
             k: v for k, v in header["provisional_v0"].items() if k not in ("authored_at", "authored_via")
@@ -285,6 +288,16 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     listed = [CONTRACTS + name for name in rows] + ["docs/plans/a.yaml"]
     first, second = sc.unshippable(table, listed, project)
     assert first == "a.yaml: note names a recommendation (rec-12)" and "gone.yaml" in second
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["telemetry-model-usage", "telemetry_agents", "telemetry_observations", "telemetry_sessions", "telemetry_transcripts"],
+)
+def test_a_table_contract_ships(name: str) -> None:
+    shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    assert shipped["fields"].keys() == yaml.safe_load(_source(f"{name}.yaml"))["fields"].keys()
+    assert not {"generator", "note"} & set(shipped["contract"].get("projects_to") or {})
 
 
 def test_the_first_contracts_ship() -> None:

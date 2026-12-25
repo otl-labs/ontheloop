@@ -55,11 +55,12 @@ def test_observations_declares_the_status_rows() -> None:
         "reason is never stored",
         "192 characters is dropped and counted",
         "echoed or printed whole STATUS line",
-        "rec-4605",
         "reported_skip",
         "reported_failure",
     ):
         assert token in semantics, token
+    text = (CONTRACTS / "telemetry_observations.yaml").read_text(encoding="utf-8")
+    assert "rec-4605" in comment_above(text, "fields", "name", "semantics")
     entries = logged(name["amendment_log"])
     assert len(entries) == 1
     entry = entries[0]

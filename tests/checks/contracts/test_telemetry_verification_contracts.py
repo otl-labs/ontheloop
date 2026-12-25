@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import live_block
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -78,9 +79,11 @@ def test_rec_4101_owner_notes_name_the_verb_based_monitor() -> None:
     assert "That monitor does not exist yet" not in governance and "owned by follow-on rec-4101" not in validation
     assert any(e["date"] == "2026-10-18" and e["semantic_break"] is False for e in field["amendment_log"])
 
-    local = norm(
-        load("docs/contracts/telemetry_observations.yaml")["fields"]["parent_observation_id"]["governance_notes_local"]
-    )
-    assert "its DQ intent belongs to rec-4101 (Decision 210 cl.2)" in local
-    assert "telemetry_orphan_counts" in local and "telemetry-verification workflow" in local
-    assert f"residual owned by {COVERAGE_REC}" in local
+    text = (ROOT / "docs/contracts/telemetry_observations.yaml").read_text(encoding="utf-8")
+    at = ("fields", "parent_observation_id", "governance_notes_local")
+    local = norm(yaml.safe_load(text)[at[0]][at[1]][at[2]])
+    assert "its DQ intent belongs to a monitor (Decision 210 cl.2)" in local
+    assert "telemetry_orphan_counts" in local and "parents to is a declared residual" in local
+    owners = comment_above(text, *at)
+    assert "rec-4101 owns the monitor (telemetry-verification workflow)" in owners
+    assert f"{COVERAGE_REC} the process_event parentage" in owners
