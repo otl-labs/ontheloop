@@ -41,7 +41,10 @@ INDEX_REL = "docs/decisions-index.json"
 DECISIONS_REL = "docs/DECISIONS.md"
 ARCHIVE_REL = "docs/DECISIONS_ARCHIVE.md"
 ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
-GLOSSARY_REL = "docs/contracts/glossary.yaml"
+
+
+def _glossary_rel() -> str:
+    return role_rel("glossary_read_as")
 
 
 def _budget_rels() -> tuple[str, ...]:
@@ -339,10 +342,11 @@ def roadmap(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[s
 
 
 def glossary(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
-    data = _yaml(root, GLOSSARY_REL, notes, must_exist=False)
+    rel = _glossary_rel()
+    data = _yaml(root, rel, notes)
     read_as = data.get("read_as") if isinstance(data, dict) else None
     noted = _ints(read_as.get("noted_decisions")) if isinstance(read_as, dict) else set()
-    return [_hit("glossary_noted", v, GLOSSARY_REL, "read_as.noted_decisions", gate) for v in victims if v in noted]
+    return [_hit("glossary_noted", v, rel, "read_as.noted_decisions", gate) for v in victims if v in noted]
 
 
 def _walk(value: Any, path: str):

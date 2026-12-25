@@ -138,7 +138,7 @@ FILES = {
         }
     ),
     "docs/contracts/north-star.yaml": NORTH_STAR,
-    "docs/contracts/glossary.yaml": "read_as:\n  noted_decisions: [9001, 9002, 5]\n",
+    role_rel("glossary_read_as"): "read_as:\n  noted_decisions: [9001, 9002, 5]\n",
     "docs/contracts/other.yaml": "decisions_cited: [9001, 5]\nnote: Decision 9002 cl.3 is cited here\n",
     "docs/contracts/approval-routing.yaml": (
         "gated:\n  files:\n    - docs/DECISIONS.md\n    - '**/CLAUDE.md'\n  yaml_keys:\n"

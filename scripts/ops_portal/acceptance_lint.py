@@ -11,6 +11,16 @@ import shutil
 import subprocess
 from typing import Optional
 
+from scripts.ops_portal.registered_probes import (  # noqa: F401 -- kept importable here
+    ASSERT_FLAG_RE,
+    CONTROL_OPERATORS,
+    _registered_probes,
+    control_segments,
+    probe_assert_tokens,
+    registered_probe,
+    registered_probe_error,
+    starts_with_registered_probe,
+)
 from scripts.paths import current
 
 logger = logging.getLogger(__name__)
@@ -19,37 +29,7 @@ _GREP_NEGATION_FLAGS = frozenset({"-v", "--invert-match", "-L", "--files-without
 _COMPARISON_FLAGS = frozenset({"-eq", "-ne", "-gt", "-lt", "-ge", "-le"})
 _PYTEST_BARE_PATH_RE = re.compile(r"\bpytest\s+(?:-\S+\s+)*[\"']?(tests/[^\s\"']+?\.py)(::[^\s\"']+)?[\"']?")
 
-# Shell control operators a command chain splits on -- shared by _classify_non_discriminating and
-# require_decidable so neither ever inherits a splitter's quote-cutting hole independently.
-_CONTROL_OPERATORS = frozenset({"&&", "||", "|", ";"})
 _DECIDABLE_HEADS = frozenset({"grep", "rg", "test", "[", "wc"})
-_ASSERT_FLAG_RE = re.compile(r"^--assert-[\w-]+$")
-
-
-def _control_segments(cmd: str) -> list[list[str]]:
-    """Quote-aware split of `cmd` into argv-token segments on shell control operators (&&, ||,
-    |, ;), via shlex(posix=True, punctuation_chars=True) -- quoted content (a grep pattern
-    containing a literal '|', for instance) is never mistaken for a control operator, unlike a
-    naive str.split("|"). Returns [] on an unparseable (e.g. unbalanced-quote) command, never
-    raises."""
-    try:
-        lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:
-        return []
-    segments: list[list[str]] = []
-    current: list[str] = []
-    for token in tokens:
-        if token in _CONTROL_OPERATORS:
-            if current:
-                segments.append(current)
-            current = []
-        else:
-            current.append(token)
-    if current:
-        segments.append(current)
-    return segments
 
 
 def _classify_non_discriminating(cmd: str) -> tuple[bool, str]:
@@ -62,7 +42,7 @@ def _classify_non_discriminating(cmd: str) -> tuple[bool, str]:
     (a) A LONE grep/rg invocation for a plain literal, carrying no negation flag
         (-v/--invert-match/-L/--files-without-match), no comparison-style count assertion
         (-eq/-ne/-gt/-lt/-ge/-le/==/!=), and no chained second assertion (&& or |). Segmented via
-        _control_segments (Decision 201 quote-aware fix) rather than a naive str.split("|"),
+        control_segments (Decision 201 quote-aware fix) rather than a naive str.split("|"),
         which used to cut INSIDE a quoted grep pattern and let a lone grep carrying quoted
         alternation (grep -q 'a\\|b' f) evade this check entirely.
     (b) A bare `pytest <path>.py` invocation with no ::node_id, where <path> already exists on
@@ -79,7 +59,7 @@ def _classify_non_discriminating(cmd: str) -> tuple[bool, str]:
     command carrying -k with no ::node_id and an existing bare path is correctly refused here,
     steering toward the CLAUDE.md-endorsed ::node_id form rather than being special-cased through.
     """
-    segments = _control_segments(cmd)
+    segments = control_segments(cmd)
     if len(segments) == 1:
         tokens = segments[0]
         if tokens and tokens[0] in ("grep", "rg"):
@@ -138,32 +118,12 @@ def _segment_is_decidable(tokens: list[str]) -> bool:
         return True
     if "pytest" in tokens and any("::" in t for t in tokens):
         return True
-    return any(_ASSERT_FLAG_RE.match(t) for t in tokens)
+    return any(ASSERT_FLAG_RE.match(t) for t in tokens)
 
 
 def _strip_backticks(cmd: str) -> str:
     """The command with one wrapping backtick pair removed (a backtick-wrapped command is the same command)."""
     return cmd[1:-1].strip() if len(cmd) >= 2 and cmd.startswith("`") and cmd.endswith("`") else cmd
-
-
-def registered_probe_error(probe: object) -> Optional[str]:
-    """None when `probe` is a registrable closable probe (a non-empty str that is exactly one control segment
-    carrying an --assert-<name> token); else a one-line reason."""
-    if not isinstance(probe, str):
-        return f"probe is not a string ({type(probe).__name__})"
-    if not probe.strip():
-        return "probe is empty"
-    segments = _control_segments(probe)
-    if len(segments) != 1:
-        return "probe must be exactly one command segment"
-    if not any(_ASSERT_FLAG_RE.match(t) for t in segments[0]):
-        return "probe carries no --assert-<name> token"
-    return None
-
-
-def probe_assert_tokens(probe: str) -> frozenset[str]:
-    """The --assert-<name> tokens of a well-formed probe's one control segment."""
-    return frozenset(t for t in _control_segments(probe)[0] if _ASSERT_FLAG_RE.match(t))
 
 
 _PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
@@ -188,40 +148,6 @@ def is_pure_node_id_command(cmd: str) -> bool:
     from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar
 
     return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and _pytest_in_command_position(cmd)
-
-
-def _registered_probes(source: str) -> tuple[str, ...]:
-    from scripts.ops_portal.rec_write_guidance import load_source_registry
-
-    for entry in load_source_registry():
-        if entry.get("canonical_id") == source:
-            probes = entry.get("acceptance_probes")
-            if not isinstance(probes, list):
-                return ()
-            return tuple(p for p in probes if registered_probe_error(p) is None)
-    return ()
-
-
-def registered_probe(source: str, assert_token: str) -> str:
-    """The one registered probe of `source` whose single control segment carries `assert_token` as a whole token.
-    Raises ValueError (naming source, token and match count) unless exactly one matches; never a fallback."""
-    matches = [p for p in _registered_probes(source) if assert_token in _control_segments(p)[0]]
-    if len(matches) != 1:
-        raise ValueError(
-            f"registered_probe: source {source!r} has {len(matches)} registered probe(s) carrying {assert_token!r}, expected 1"
-        )
-    return matches[0]
-
-
-def _starts_with_registered_probe(cmd: str, source: str) -> bool:
-    segments = _control_segments(cmd)
-    if len(segments) != 1:
-        return False
-    for probe in _registered_probes(source):
-        probe_tokens = _control_segments(probe)[0]
-        if segments[0][: len(probe_tokens)] == probe_tokens:
-            return True
-    return False
 
 
 def lint_acceptance_command(
@@ -270,7 +196,7 @@ def lint_acceptance_command(
         return False, error_msg
 
     if require_decidable:
-        segments = _control_segments(_strip_backticks(cmd))
+        segments = control_segments(_strip_backticks(cmd))
         if not segments or not any(_segment_is_decidable(seg) for seg in segments):
             error_msg = (
                 "ERROR: acceptance probe carries no decidable assertion in any segment.\n"
@@ -301,7 +227,7 @@ def lint_acceptance_command(
                 "  FIX: drop the backticks; the closure reads the raw text, where the wrapping changes the verdict.\n"
             )
             return False, error_msg
-        if not is_pure_node_id_command(cmd) and not _starts_with_registered_probe(cmd, closable_for_source):
+        if not is_pure_node_id_command(cmd) and not starts_with_registered_probe(cmd, closable_for_source):
             registered = _registered_probes(closable_for_source)
             error_msg = (
                 f"ERROR: acceptance is not closable for source '{closable_for_source}'.\n"

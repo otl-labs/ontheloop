@@ -11,6 +11,12 @@ import yaml
 
 from scripts import dependency_graph
 from scripts.ci_rca import coverage
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 def _w(root: Path, rel: str, text: str = "") -> None:

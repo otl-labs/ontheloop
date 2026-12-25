@@ -290,6 +290,7 @@ class TestReconcileDedupe:
         for _call in mock_update.call_args_list:
             _, kwargs_or_updates = _call.args[0], _call.args[1]
             assert kwargs_or_updates["status"] == "closed"
+            assert _call.kwargs["acceptance_verdict"] == {"rec_id": "rec-200", "basis": "monitor_cleared"}
         actions = {a["trigger"]: a["action"] for a in result["actions"]}
         assert all(v == "close" for v in actions.values())
 

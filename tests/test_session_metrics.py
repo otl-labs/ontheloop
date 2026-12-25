@@ -215,5 +215,5 @@ class TestStepCounterArgs:
 def test_log_paths_sit_under_the_project_root(tmp_path: Path) -> None:
     root = make_fixture_project(tmp_path)
     with use_project(root):
-        paths = {_metrics.metrics_log_path(), _metrics.preflight_report_path()}
-    assert {path.parent for path in paths} == {root / "logs"} and len(paths) == 2
+        assert _metrics.metrics_log_path() == root / "logs" / ".session-metrics-log.jsonl"
+        assert _metrics.preflight_report_path() == root / "ontheloop" / ".local" / "logs" / ".preflight-report.json"

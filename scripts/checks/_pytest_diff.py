@@ -27,6 +27,7 @@ import tomllib
 from pathlib import Path
 
 from scripts.checks import _common
+from scripts.checks._source_roots import prefixes, require_source_roots
 from scripts.paths import role_rel
 
 # Parallelism + per-test timeout for both --pre pytest-diff invocations (primary and reactive
@@ -85,7 +86,6 @@ _COVERAGE_CORE = "sysmon"
 # forward: `source` (any spelling) would make coverage ignore `include` and restore whole-tree
 # tracing; `include`/`core` are what this module is setting.
 _SUPPRESSED_RUN_KEYS = frozenset({"source", "source_pkgs", "source_dirs", "include", "core"})
-_SOURCE_PREFIXES = ("src/", "scripts/")
 
 # Deferral-map state vocabulary: STATE_OK means the coverage artifact reflects the single primary
 # invocation's real measurement (whether or not that invocation's tests all passed -- coverage.py
@@ -157,7 +157,7 @@ def _tip_diff_source_files(root: Path) -> tuple[set[str], bool]:
     empty diff."""
     base = _common.push_context_base(root) or "origin/main"
     result = _common.run(
-        ["git", "diff", "--name-status", "--no-renames", base, "--", "src", "scripts"],
+        ["git", "diff", "--name-status", "--no-renames", base, "--", *(r.directory for r in require_source_roots(root))],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -182,7 +182,9 @@ def _derive_changed_sources(root: Path | None) -> tuple[list[str], bool]:
     r = root if root is not None else _common.ROOT
     merge_base_leg = {path for status, path in _common.get_status_aware_diff(root) if status != "D"}
     tip_leg, ok = _tip_diff_source_files(r)
-    return sorted(p for p in merge_base_leg | tip_leg if p.endswith(".py") and p.startswith(_SOURCE_PREFIXES)), ok
+    return sorted(
+        p for p in merge_base_leg | tip_leg if p.endswith(".py") and p.startswith(prefixes(require_source_roots(r)))
+    ), ok
 
 
 def changed_source_files(*, root: Path | None = None) -> list[str]:

@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from scripts import test_coverage_checker as tcc
 from tests.fixtures.coverage_checker_module import _ALL_MIRROR_TARGET_HOMES, _RETIRING_GRANDFATHER_HOMES, ROOT
 from tests.fixtures.coverage_checker_module import checker as _checker
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 check_test_file_exists = _checker.check_test_file_exists
 map_source_to_test = _checker.map_source_to_test
@@ -575,3 +577,19 @@ class TestDecisionEntryConformanceConcernSplitRegistration:
         result = map_source_to_test(source)
         assert result == ROOT / "tests" / "checks" / "decisions" / "validate_decision_entry_conformance"
         assert not (ROOT / "tests" / "checks" / "decisions" / "test_validate_decision_entry_conformance.py").exists()
+
+
+def test_a_package_module_keeps_the_home_it_had(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tcc, "ROOT", tmp_path)
+    declare_source_roots(tmp_path, "scripts", "packages/x/src/pkg")
+    source = tmp_path / "packages/x/src/pkg/checks/deps/thing.py"
+    single = tmp_path / "tests/checks/deps/test_thing.py"
+    assert tcc.map_source_to_test(source) == single
+    folder = tmp_path / "tests/checks/deps/thing"
+    folder.mkdir(parents=True)
+    assert tcc.map_source_to_test(source) == single, "a folder that holds no tests is no home"
+    (folder / "test_one.py").write_text("", encoding="utf-8")
+    assert tcc.map_source_to_test(source) == folder
+    single.write_text("", encoding="utf-8")
+    assert tcc.map_source_to_test(source) == single
+    assert tcc.map_source_to_test(tmp_path / "packages/x/src/pkg/top.py") == tmp_path / "tests/test_top.py"
