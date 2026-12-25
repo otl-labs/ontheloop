@@ -36,9 +36,13 @@ def test_transcripts_carry_no_exemption_and_name_the_route() -> None:
         fields["content_uri"]["populated_by"]
     )
     write_path = norm(contract["governance"]["write_path"])
-    assert "begin_blobs" in write_path and "claim-check" in write_path and "rec-4033" in write_path
+    assert "begin_blobs" in write_path and "claim-check" in write_path and "orphan sweep" in write_path
     notes = norm(contract["governance_notes"])
-    assert "rec-4033" in notes and "rec-4291" in notes and "rec-4024 (writer" not in notes
+    text = (ROOT / "docs/contracts/telemetry_transcripts.yaml").read_text(encoding="utf-8")
+    assert "rec-4033" in comment_above(text, "governance", "write_path")
+    owners = comment_above(text, "governance_notes")
+    assert "rec-4033" in owners and "rec-4291" in owners and "rec-4024 (writer" not in owners
+    assert "blob orphan sweep" in notes
     assert "begin_blobs re-grants a missing object" in notes and "tombstone" in notes
     dated = {e["date"] for e in contract["amendment_log"]}
     assert "2026-10-15" in dated and any(e["date"] == "2026-10-15" for e in fields["content"]["amendment_log"])

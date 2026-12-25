@@ -1,12 +1,12 @@
 """Glossary check (Decision 240): shape of docs/contracts/glossary.yaml, its guidance projection, and three text legs.
 
 SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as pointer and the ambient pointer in
-docs/AGENTS.md; and in the file of role glossary_read_as, the read_as rows, records, note and roster. GUIDANCE:
-get_rec_write_guidance() carries the contract's terms and say_instead values. When both are clean, three legs run and
-none gates another. NOTE: each Decision in read_as.noted_decisions carries the reads-through note. WHOLE-FILE: no live
-governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified. LINT: a governed
-line added on this branch (never text already on the base) fails the same rule. The token rule and span exemptions
-live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
+docs/AGENTS.md; and in the file of role glossary_read_as, the identifiers and the read_as rows, records, note and
+roster. GUIDANCE: get_rec_write_guidance() carries the contract's terms and say_instead values. When both are clean,
+three legs run and none gates another. NOTE: each Decision in read_as.noted_decisions carries the reads-through note.
+WHOLE-FILE: no live governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified.
+LINT: a governed line added on this branch (never text already on the base) fails the same rule. The token rule and span
+exemptions live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
 """
 
 from __future__ import annotations
@@ -20,13 +20,14 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _glossary_words
 from scripts.checks.contracts._glossary_stock import live_hits, unnoted
+from scripts.decisions.ids import BadDecisionId, parse_decision_id
 from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 
 _CONTRACT = "glossary.yaml"
 _LABEL = "Glossary"
 _TOP_KEYS = frozenset({"contract", "amendment_log", "terms", "relative_words", "read_as", "anti_patterns"})
-_ROWS_KEYS = frozenset({"amendment_log", "read_as"})
+_ROWS_KEYS = frozenset({"amendment_log", "identifiers", "read_as"})
 _POINTER_KEYS = frozenset({"home", "rule"})
 _TERM_KEYS = (
     "on_the_loop",
@@ -87,6 +88,7 @@ def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
         out.append("read_as holds only rule and home, and home names path role glossary_read_as")
     if set(rows) != _ROWS_KEYS:
         out.append(f"{role_rel('glossary_read_as')} keys {sorted(rows)} differ from {sorted(_ROWS_KEYS)}")
+    out += _identifiers(rows)
     out += _read_as(rows.get("read_as") or {})
     pointer = root / role_rel("docs_agents_md")
     if not pointer.is_file() or contract_rel("glossary.yaml") not in pointer.read_text(encoding="utf-8"):
@@ -94,9 +96,17 @@ def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
     return out
 
 
+def _ratifier(via: str) -> int | None:
+    """The number of the Decision a ratified_via value opens with, spelled either way."""
+    try:
+        return parse_decision_id(via.partition(" / ")[0], legacy=True).number
+    except BadDecisionId:
+        return None
+
+
 def _ratified(via: str, root: Path) -> list[str]:
-    found = re.search(r"Decision (\d+)", via)
-    header = rf"^## Decision {found.group(1)}:" if found else ""
+    number = _ratifier(via)
+    header = rf"^## Decision {number}:" if number else ""
     for rel in (role_rel("decisions"), role_rel("decisions_archive")):
         path = root / rel
         if header and path.is_file() and re.search(header, path.read_text(encoding="utf-8"), re.MULTILINE):
@@ -127,10 +137,14 @@ def _relative(data: dict[str, Any]) -> list[str]:
         for word in ("platform", "product")
         if not _text((block.get(word) or {}).get("say_instead"))
     ]
-    known = _glossary_words.identifiers(data)
-    out += [
-        f"relative_words.identifiers lacks {need}" for need in ("agent-platform-*", "platform-security-*") if need not in known
-    ]
+    return out
+
+
+def _identifiers(rows: dict[str, Any]) -> list[str]:
+    listed, known = rows.get("identifiers"), _glossary_words.identifiers(rows)
+    out = [f"identifiers lacks {need}" for need in ("agent-platform-*", "platform-security-*") if need not in known]
+    if not isinstance(listed, list) or len(set(known)) != len(listed):
+        out.append("identifiers must be a list of distinct names, each with platform or product inside a longer name")
     return out
 
 
@@ -213,12 +227,12 @@ def _added_lines(root: Path, base: str, specs: list[str]) -> tuple[list[tuple[st
 
 
 def _defining_range(root: Path, via: str, added: list[tuple[str, int, str]]) -> range:
-    found = re.search(r"Decision (\d+)", via)
+    ratifier = _ratifier(via)
     path = root / role_rel("decisions")
-    if not found or not path.is_file():
+    if ratifier is None or not path.is_file():
         return range(0)
     lines = path.read_text(encoding="utf-8").splitlines()
-    start = next((i for i, t in enumerate(lines, 1) if t.startswith(f"## Decision {found.group(1)}:")), 0)
+    start = next((i for i, t in enumerate(lines, 1) if t.startswith(f"## Decision {ratifier}:")), 0)
     if not start or (role_rel("decisions"), start) not in {(p, n) for p, n, _ in added}:
         return range(0)
     end = next((i for i in range(start + 1, len(lines) + 1) if lines[i - 1].startswith("## Decision ")), len(lines) + 1)
@@ -296,7 +310,7 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
         reading = base_dir / role_rel("glossary_read_as")
         rows = yaml.safe_load(reading.read_text(encoding="utf-8"))
         findings = _shape(data, rows, base_dir)
-        data = {**data, "read_as": {**rows["read_as"]}}
+        data = {**data, "read_as": {**rows["read_as"]}, "identifiers": rows.get("identifiers")}
         if not findings:
             findings += _guidance(data, path)
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:

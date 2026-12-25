@@ -2,6 +2,83 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 317: The Terraform plan reviewer reviews on the pull request, from the trusted plan run's digest, the code change and the approved plan's purpose, as advice until a later Decision makes an apply read it (amends Decisions 173, 205 and 238) (Decided)
+
+```yaml
+number: 317
+status: Decided
+decided_date: "2026-12-24"
+kind:
+  value: direction
+  justification: >-
+    It decides which run may start an LLM verdict job and what a job holding Terraform access may hand it; undone, a
+    later plan could pass protected values to a model through the same route.
+amends: [173, 205, 238]
+plan: trusted-plan-digest-handover
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 173 cl.1, Decision 205 cl.1, cl.2 and cl.4 and Decision 238 cl.1 and cl.4, ratified clauses that
+    change only by an entry (Decision 276 cl.7); a note in terraform-personal-cd.yaml or a dated note (amendment_forms,
+    both considered) cannot change a clause's meaning.
+```
+
+**Status:** Decided
+**Date:** 2026-12-24
+**Warehouse ID:** dec-317 (per Decision 84 backfill)
+
+**Problem:** The Terraform plan reviewer runs only at merge, inside the apply workflow, on its own prompt and login. Its
+runs are missing from the telemetry the other verdict personas share, and its REVISE arrives after the change has merged.
+
+**Intent:** The plan reviewer works as the other GitHub personas do: one shared setup, a verdict on the pull request, and
+full telemetry.
+
+**Decision:**
+1. **On the pull request, as advice (amends Decision 173 cl.1 and Decision 205 cl.4).** The reviewer becomes a verdict
+   persona on the pull request whose plan it reads. It runs through LiteLLM and does not wait for T4.26. Its first route
+   is Decision 173's fallback role, by the operator's choice for a low-volume review; every other persona keeps the
+   primary role, and inference-provider.yaml still names each role's provider and model. It posts one check through the
+   verdict App. That check gates neither a merge nor an apply: it is not a required check and has no gates row, so
+   Decision 311's wait does not cover it. An agent may therefore merge before this review finishes. That is accepted
+   because, until a Decision amending Decisions 265 and 277 says otherwise, the merge-time review still runs before every
+   apply the guard passes, and every other apply waits for the operator.
+2. **What may start it (amends Decision 205 cl.1 and cl.2).** A completed terraform-plan-trusted.yml run may start the
+   verdict job. It is the only pull_request_target workflow that may: it runs main's definition, reads the pull
+   request as data, and runs no LLM. From it the verdict job reads the fields GitHub sets and one named artifact, and
+   refuses the artifact unless its pull request, head commit and digest hash all match.
+3. **What is handed over (amends Decision 238 cl.4).** Only after the guard passes, and only the digest the merge-time
+   reviewer reads, with the pull request number, the head commit and the hashes of the saved plan and the digest. The
+   digest shows addresses, actions, attribute names and counts, and for an IAM policy, a Lambda permission or a function
+   URL a value only where the pull request's own Terraform source holds the same string. No protected value is among
+   them: the static screen lets one reach only the statements its policy row lists, and the digest shows no value from
+   those. The digest passes the run's scrub first. Never plan JSON or a saved plan. A digest over its size cap is not
+   handed over.
+4. **What the reviewer reads beside it (amends Decision 238 cl.4).** The pull request's change to the planned root's .tf
+   files with every comment removed, and the intent, scope and acceptance criteria of the plan file the pull request
+   changes, taken from main, where they were reviewed. A deterministic step builds both; where main holds no such plan,
+   the purpose is empty. Nothing else from the pull request: not its title, description or comments. The reviewer has no
+   tree access. Names and strings in the code are its author's, so they may raise a finding and never excuse one.
+5. **Capture (amends Decision 238 cl.1).** These runs are captured in full and read through the masked readers like
+   any other persona's, because their input is public source and a digest that holds no protected value. State, saved
+   plans and the merge-time review transcripts stay closed to every identity cl.1 names, and the merge-time reviewer
+   keeps its Decision 305 cl.4 exemption.
+6. **Coverage (Decision 181 cl.2).** Clause 3: test_terraform_plan_trusted, which allows this one upload and no other
+   and shows that no statement carrying a protected value has its value in the digest. Clauses 1, 2, 4 and 5: rec-6528's
+   route, trigger, input and capture tests; until it lands nothing reads the artifact.
+
+**Options considered:** Reading the digest from S3 in the verdict job: rejected, that job would need the plan bucket.
+Names and counts alone, or with a list of changed permissions: rejected by the operator, too little to judge a change by.
+The raw diff: rejected, comments are the easiest place to steer the model and it does not say what was planned. The whole
+tree: rejected, code_reviewer reads it already. Parsing the plan comment: rejected, anyone can post a comment. Reviewing
+inside the plan job: rejected, a model beside Terraform credentials. Capturing the merge-time reviewer in place: rejected
+by the operator, it keeps a separate setup.
+
+**Related:** Decisions 173 (amended), 181, 205 (amended), 238 (amended), 264, 265, 271, 277, 290, 305, 311; T4.26; rec-5443,
+rec-6524, rec-6527, rec-6528, rec-6529, rec-6563.
+
+---
+
+
 ## Decision 316: update_rec's close gate accepts two more recomputed bases and an attested operator approval, and refuses a close with no record once every closer carries one (amends Decision 201 clauses 2 and 3 and Decision 308 clauses 1, 3 and 4) (Decided)
 
 ```yaml
@@ -6199,6 +6276,8 @@ conditions:
 
 > **Amended by Decision 257 (2026-11-14):** Clause 2's tf-trusted-plan also admits terraform-bootstrap-apply.yml's preview job under its own role, bootstrap-preview, which reads terraform/bootstrap's state (its trust documents carry ExternalIds) and shows names only; no LLM runs in it (clause 3).
 
+> **Amended by Decision 317 (2026-12-24):** Clause 1's plan-review transcripts are the merge-time reviewer's; the pull-request plan reviewer's runs, whose input holds no protected value, are captured and read like any persona's. Under clause 4 the trusted plan run hands over one artifact, the merge-time reviewer's digest and its hashes, which may show a value the pull request's own Terraform source already holds and never a protected one, and no plan JSON or saved plan; the pull-request reviewer also reads the Terraform code change without its comments and the plan file's purpose from main (Decision 317 cl.3-5).
+
 ---
 
 ## Decision 237: Secrets live as SSM SecureString parameters under a separate /secret/ root -- value verbs enumerated per parameter, out-of-band values outside Terraform, no secret read by a data source (amends Decision 101 point (b), Decision 213 clause 5 and Decision 230 clause 4) (Decided)
@@ -8457,6 +8536,8 @@ conditions:
 > **Update (2026-11-27):** (PLAN-code-reviewer-add) Clause 2's workflow_run upstream may also be the repository's own CI workflow, which holds secrets of its own. It qualifies because the verdict job reads from it only GitHub-set fields (such as the workflow path, head SHA and conclusion) and the head's check runs as data, never its artifacts or outputs, and the persona role's trust still refuses any pull_request subject (Decision 263 cl.2).
 
 > **Amended by Decision 309 (2026-12-21):** Clause 1's "a maintainer's own identity" also covers the agent account gates.agent_user.id names, by numeric user id with a write or maintain role; a re-run qualifies only when its re-runner does too (Decision 309 cl.1-2).
+
+> **Amended by Decision 317 (2026-12-24):** Clauses 1 and 2: a completed terraform-plan-trusted.yml run, main's definition on pull_request_target, may start the Terraform plan reviewer's verdict job, which also reads that run's one named digest artifact; no other pull_request_target workflow and no other artifact qualifies. Clause 4: that persona uses the API-key lane before T4.26; the merge-time subagent-plan-review keeps claude -p (Decision 317 cl.1-2).
 
 ---
 
@@ -10922,6 +11003,8 @@ T4.2 and T4.17.
 > **Update (2026-09-28):** Decision 205 clause 4 moves unattended scheduled agents to the API-key lane; their draw on a fixed allowance ends only where they resolve to the metered primary role (T4.12), and ci-rca and subagent-plan-review keep a claude -p draw until T4.26, so fixed-allowance-saturation stays armed.
 
 > **Update (2026-09-28):** Decision 206 clause 3 clarifies clause 1's LiteLLM rule as governing every AI API call On The Loop code makes. The role pair binds deployments On The Loop operates; a user-owned deployment may run one BYOK key filling the primary role alone, with no fallback. A claude_cli run fills no role, so clause 4's cold-start assertion binds tier roles only -- claude_cli's allowance is guarded by Decision 206 clause 6's pause.
+
+> **Amended by Decision 317 (2026-12-24):** Clause 1: the Terraform plan reviewer on the pull request takes the fallback role as its first route, by the operator's choice for a low-volume review; every other persona keeps the primary role, and neither role's provider changes. Its draw counts towards fixed-allowance-saturation (Decision 317 cl.1).
 
 ---
 
