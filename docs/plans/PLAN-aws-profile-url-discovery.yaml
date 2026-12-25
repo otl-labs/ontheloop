@@ -37,7 +37,7 @@ scope:
     action: Modify
     purpose: >-
       Two parametrised nodes, one per lookup, on the file's fixture project (clouds.aws.profile from_setting), with a recording
-      boto3.Session and no terraform: no name gives from_setting, AWS_PROFILE beats the setting, an explicit name beats both,
+      boto3.Session and subprocess.run patched so terraform cannot answer. Each node has three cases: no name gives from_setting, AWS_PROFILE beats the setting, an explicit name beats both,
       and in each case the ssm and the lambda session both carry that name. Existing nodes unchanged. rec-6328's build creates
       this file.
 bundled_recommendations:
@@ -102,7 +102,9 @@ verification_plan:
       PY
     expected: LOOKUP-OK. Main prints LOOKUP-NO-PROFILE.
     fix_if: >-
-      LOOKUP-NO-PROFILE; a lookup still takes the raw argument. A RuntimeError; check session_start_aws, never set AWS_PROFILE
+      LOOKUP-NO-PROFILE; a lookup still takes the raw argument, unless this session has AWS_ACCESS_KEY_ID set and the configured
+      profile has no credential_process in the AWS config file, where the resolver returns None by design: record that, it is
+      no defect. A RuntimeError; check session_start_aws, never set AWS_PROFILE
       to make it pass, and mask any https value before posting output.
     hermetic: false
     graduation: not-applicable
@@ -169,7 +171,8 @@ context:
   - >-
     Decided with notice: resolve in the two lookup functions, not in the callers (about forty) and not in the helpers (they
     swallow exceptions). An unreadable settings file without environment credentials now raises before the terraform fallback;
-    _invoke and _ducklake_write raise the same error one step later today.
+    _invoke raises the same error one step later today, and so does _ducklake_write once rec-6328's build has taken
+    default=_SSO_PROFILE off its signing line.
   - >-
     Prototyped on 34171d5c: 940 related tests pass; without the change 4 of the 6 new cases fail; VP 3 reads LOOKUP-OK with it
     and LOOKUP-NO-PROFILE on main.
@@ -214,3 +217,15 @@ gate_rounds:
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:1c04ff1aa2a3052d0e95dd64ec5b73a18ad53922df94c377deb2404ad723a288
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160035341878
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: "12n:context[8]", severity: nit, origin: mechanical, anchor: "context[8]", subject: "Re-measure ducklake_reader_client.py after the rebase; over 500 SLOC, stop and report a plan defect that asks for the two lookup helpers to move to a sibling module, never a raise", disposition: build-note}
+      - {id: "12o:verification_plan[step=5]", severity: nit, origin: mechanical, anchor: "verification_plan[step=5].graduation", subject: "Steps 2, 3 and 5 graduate nothing: 2 repeats existing suites, 3 needs a live agent session, 5 is the full tier itself (recursion)", disposition: build-note}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "The nodes patch subprocess.run, and each has three cases", disposition: applied-wording}
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "Writer raise claim holds once rec-6328 lands; confirm the signing line reads resolve_aws_profile(profile) before adding the lookup resolve, else stop", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3].fix_if", subject: "fix_if names the by-design None case", disposition: applied-wording}
