@@ -16,11 +16,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.checks._source_roots import SourceRoot, SourceRootsError
 from scripts.recs_related.envelope import CHANNEL_OK, unavailable
+from scripts.recs_related.neighbourhood import module_roots, path_of
 
 _QUOTED = re.compile(r"""['"]((?:[\w.\-]+/)*)([\w.\-]+)['"]""")
 _PATH_TOKEN = re.compile(r"(?<![\w./\-])([\w.\-]+(?:/[\w.\-]+)+)")
-_DOTTED = re.compile(r"(?<![\w.])((?:src|scripts|tests)(?:\.\w+)+)(?!\w)")
 _MAX_BYTES = 1_000_000
 
 
@@ -37,18 +38,25 @@ def _basename_index(tracked: frozenset[str]) -> dict[str, list[str]]:
     return index
 
 
-def _module_to_path(dotted: str, tracked: frozenset[str]) -> str | None:
+def _module_to_path(dotted: str, tracked: frozenset[str], roots: tuple[SourceRoot, ...]) -> str | None:
     parts = dotted.split(".")
-    for end in range(len(parts), 0, -1):
-        base = "/".join(parts[:end])
-        for candidate in (f"{base}.py", f"{base}/__init__.py"):
-            if candidate in tracked:
-                return candidate
-    return None
+    candidates = (path_of(".".join(parts[:end]), tracked, roots) for end in range(len(parts), 0, -1))
+    return next((c for c in candidates if c is not None), None)
+
+
+def _dotted_mentions(text: str, repo_root: Path, tracked: frozenset[str]) -> set[str]:
+    roots = module_roots(repo_root)
+    names = "|".join(re.escape(r.name) for r in roots)
+    dotted = re.finditer(rf"(?<![\w.])((?:{names})(?:\.\w+)+)(?!\w)", text)
+    return {p for m in dotted if (p := _module_to_path(m.group(1), tracked, roots)) is not None}
 
 
 def mentions_of(path: str, repo_root: Path, tracked: frozenset[str]) -> Mentions:
-    """Tracked files named in *path*'s text; an untracked or unreadable file reports the channel unavailable."""
+    """Tracked files named in *path*'s text.
+
+    An untracked or unreadable file reports the channel unavailable; so does a project that declares no source roots,
+    which keeps the files named by path and misses the ones named as modules.
+    """
     if path not in tracked:
         return Mentions(frozenset(), unavailable(f"{path} is untracked, so there is no text to scan"))
     try:
@@ -70,9 +78,10 @@ def mentions_of(path: str, repo_root: Path, tracked: frozenset[str]) -> Mentions
                 found.add(f"{prefix}{name}")
         elif len(by_name.get(name, ())) == 1:
             found.add(by_name[name][0])
-    for match in _DOTTED.finditer(text):
-        resolved = _module_to_path(match.group(1), tracked)
-        if resolved is not None:
-            found.add(resolved)
+    status = CHANNEL_OK
+    try:
+        found |= _dotted_mentions(text, repo_root, tracked)
+    except SourceRootsError as exc:
+        status = unavailable(str(exc))
     found.discard(path)
-    return Mentions(frozenset(found), CHANNEL_OK)
+    return Mentions(frozenset(found), status)

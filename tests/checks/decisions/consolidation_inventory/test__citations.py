@@ -8,6 +8,7 @@ import pytest
 
 from scripts.checks.decisions.consolidation_inventory import _citations
 from scripts.checks.decisions.consolidation_inventory._model import Gate
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 FORMS = [
     "Decision 9001 point 2",
@@ -20,6 +21,11 @@ FORMS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path, "scripts", "src", "packages/x/src/lib")
+
+
 def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -27,7 +33,7 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 
 def _hits(root: Path, include: bool = False):
-    return _citations.scan(root, (9001,), Gate(root), include)
+    return _citations.scan(root, (9001,), Gate(root), [], include)
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -75,6 +81,12 @@ def test_citations_in_the_instance_folder_are_found(tmp_path: Path) -> None:
         for kind in ("anchored_citation", "citation")
         for rel in ("project.yaml", "ci_rca/taxonomy.yaml")
     }
+
+
+def test_a_package_below_the_top_level_is_read(tmp_path: Path) -> None:
+    _write(tmp_path, "packages/x/src/lib/m.py", 'X = "Decision 9001 pt 2"\n')
+    _write(tmp_path, "packages/x/setup.py", 'X = "Decision 9001 pt 2"\n')
+    assert [h.locator for h in _hits(tmp_path) if h.kind == "anchored_citation"] == ["packages/x/src/lib/m.py:1"]
 
 
 def test_comments_are_ignored_and_string_constants_scanned(tmp_path: Path) -> None:

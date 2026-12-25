@@ -311,6 +311,14 @@ def test_the_first_contracts_ship() -> None:
     assert sc.unshippable(table, release_table.tracked_paths(REPO)) == []
 
 
+def test_the_data_modelling_standard_ships_without_our_arrival_rows() -> None:
+    form = yaml.safe_load(sc.shipped_contract("data-modeling-standard.yaml"))
+    assert set(form["arrival_expectations"]) == {"home", "kinds", "fields", "mechanical"}
+    text = _source("data-modeling-standard.yaml").replace("  kinds:\n", "  tables: {t: {kind: waived}}\n  kinds:\n", 1)
+    with pytest.raises(sc.NotShippable, match="own block at arrival_expectations.tables"):
+        sc.shipped_form("data-modeling-standard.yaml", text)
+
+
 @pytest.mark.parametrize(
     ("row", "ships"),
     [

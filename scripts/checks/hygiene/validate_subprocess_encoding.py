@@ -3,16 +3,16 @@ from __future__ import annotations
 import re
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import python_files
 
 
 @registry.register("validate_subprocess_encoding", owner="platform")
 def validate_subprocess_encoding(failed: list[str]) -> None:
     """Check that subprocess.run/Popen with text=True also specifies encoding=."""
     print("\n=== Subprocess encoding lint ===")
-    scripts_dir = _common.ROOT / "scripts"
     errors: list[str] = []
 
-    py_files = sorted(scripts_dir.glob("**/*.py"))
+    py_files = python_files(_common.ROOT, skip=("src",))
     registry.examined(len(py_files), unit="python_files")
     for py_file in py_files:
         content = py_file.read_text(encoding="utf-8")
