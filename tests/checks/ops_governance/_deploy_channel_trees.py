@@ -120,11 +120,13 @@ _BUILD_HEAD = """lambda_runtime: python3.12
 deploy_targets:
   prod_functions:
     - agent-platform-workflow-dispatcher
+  ducklake_function_zip_keys:
+    agent-platform-ducklake-writer: lambda-packages/ducklake-writer.zip
+    agent-platform-ducklake-reader: lambda-packages/ducklake-reader.zip
+  ducklake_awaiting_wiring: {}
 """
 
-_BUILD_LAMBDA_CHANNELS_COMPLETE = (
-    _BUILD_HEAD
-    + """
+_CHANNELS_COMPLETE = """
 deploy_channels:
   ducklake_functions:
     root: terraform/personal
@@ -135,12 +137,11 @@ deploy_channels:
     governed_channel: .github/workflows/deploy-prod-lambdas.yml
     break_glass_only: "bin/venv-python -m scripts.build_lambda --deploy"
 """
-)
 
-_BUILD_LAMBDA_DECOUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(
+_BUILD_LAMBDA_DECOUPLED = _BUILD_HEAD + _CHANNELS_COMPLETE.format(
     ducklake_channel_class="terraform_personal_ignore_changes_decoupled"
 )
-_BUILD_LAMBDA_COUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(ducklake_channel_class="terraform_personal_filemd5_coupled")
+_BUILD_LAMBDA_COUPLED = _BUILD_HEAD + _CHANNELS_COMPLETE.format(ducklake_channel_class="terraform_personal_filemd5_coupled")
 
 _BUILD_LAMBDA_PROD_CHANNELS_INCOMPLETE = (
     _BUILD_HEAD

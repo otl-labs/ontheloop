@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.ops_portal.closure_basis import attested_record_for
 from tests.fixtures.ops_rec_rows import reader_rec_row, writer_stand_in
 
 _EXISTING = reader_rec_row()
@@ -162,7 +163,9 @@ def test_legacy_nonconforming_tag_still_updates(tmp_path: Path) -> None:
     ):
         from scripts.ops_data_portal import update_rec
 
-        result = update_rec("rec-4001", {"status": "closed"})
+        result = update_rec(
+            "rec-4001", {"status": "closed"}, acceptance_verdict=attested_record_for("rec-4001", "chat-ok-1", "superseded")
+        )
 
     assert result is True
     mock_write.assert_called_once()
@@ -341,6 +344,7 @@ def test_closure_fix_sha_stamps_fixed_by_sha_in_the_gated_write(tmp_path: Path) 
             {"status": "closed", "resolution": "fixed"},
             closure_artifact="pytest:tests/some_test.py::test_thing",
             closure_fix_sha=fix_sha,
+            acceptance_verdict=attested_record_for("rec-5001", "chat-ok-1", "superseded"),
         )
 
     assert result is True
@@ -420,6 +424,7 @@ def test_resolvable_artifact_closes(tmp_path: Path) -> None:
             {"status": "closed", "resolution": "fixed"},
             closure_artifact="shard:some-shard",
             closure_fix_sha="cafef00dcafef00dcafef00dcafef00cafef00d",
+            acceptance_verdict=attested_record_for("rec-5001", "chat-ok-1", "superseded"),
         )
 
     assert result is True
@@ -443,6 +448,7 @@ def test_waived_closure_closes(tmp_path: Path) -> None:
             {"status": "closed", "resolution": "environment flake, not reproducible"},
             closure_waiver_category="environment_only",
             closure_waiver_reason="sandbox-only failure with no premerge signal; see run 12345",
+            acceptance_verdict=attested_record_for("rec-5001", "chat-ok-1", "superseded"),
         )
 
     assert result is True
@@ -467,6 +473,7 @@ def test_duplicate_citing_master_artifact_closes(tmp_path: Path) -> None:
             {"status": "closed", "resolution": "Duplicate of rec-9999, which carries the full RCA and is closed"},
             closure_artifact="check:validate_workflow_agent_safety",
             closure_fix_sha="cafef00dcafef00dcafef00dcafef00cafef00d",
+            acceptance_verdict=attested_record_for("rec-5001", "chat-ok-1", "superseded"),
         )
 
     assert result is True

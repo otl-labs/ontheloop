@@ -21,6 +21,8 @@ _DISPATCHER_TF = (
 _COUPLED_STRAY_TF = 'resource "aws_lambda_function" "stray" {\n  function_name = "agent-platform-stray"\n}\n'
 _BUILD_LAMBDA = (
     "lambda_runtime: python3.12\ndeploy_targets:\n  prod_functions:\n    - " + _DISP + "\n"
+    "  ducklake_function_zip_keys:\n    agent-platform-ducklake-writer: lambda-packages/ducklake-writer.zip\n"
+    "  ducklake_awaiting_wiring: {}\n"
     "deploy_channels:\n  ducklake_functions:\n    root: terraform/personal\n"
     "    channel_class: terraform_personal_ignore_changes_decoupled\n"
     "  prod_functions:\n    root: terraform/personal\n    channel_class: decoupled_build_pipeline\n"
@@ -79,7 +81,10 @@ _NAMES_TF = 'locals {\n  stray = "agent-platform-stray"\n}\n'
         ({"new.tf": _stray('"agent-platform-stray"')}, [_DIFFER]),
         ({"new.tf": _stray("local.stray"), "names.tf": _NAMES_TF}, [_DIFFER]),
         ({"new.tf": _stray("each.value")}, ["unresolved or ambiguous"]),
-        ({"ducklake_new.tf": _stray('"agent-platform-stray"')}, []),
+        (
+            {"ducklake_new.tf": _stray('"agent-platform-stray"')},
+            ["ducklake function agent-platform-stray (ducklake_new.tf) is"],
+        ),
     ],
     ids=["coupled", "literal", "local-in-another-file", "unresolved", "ducklake-file-is-not-prod"],
 )
