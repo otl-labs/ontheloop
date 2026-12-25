@@ -12,6 +12,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests.fixtures.coverage_checker_module import ROOT, checker
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 extract_definitions = checker.extract_definitions
 check_test_file_exists = checker.check_test_file_exists

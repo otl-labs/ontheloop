@@ -40,25 +40,24 @@ def _invalid(reason: str) -> TestRoots:
     return TestRoots("invalid", (), reason)
 
 
-def _entry_problem(entry: Any, project_root: Path) -> str | None:
+def entry_problem(entry: Any, project_root: Path | None, key: str = "testpaths") -> str | None:
     if not isinstance(entry, str):
-        return f"testpaths entry {entry!r} is not a string"
+        return f"{key} entry {entry!r} is not a string"
     if entry in ("", ".", "./"):
-        return f"testpaths entry {entry!r} names the whole project"
+        return f"{key} entry {entry!r} names the whole project"
     if "\\" in entry:
-        return f"testpaths entry {entry!r} holds a backslash"
+        return f"{key} entry {entry!r} holds a backslash"
     if entry.startswith("/") or (len(entry) > 1 and entry[1] == ":"):
-        return f"testpaths entry {entry!r} is absolute"
+        return f"{key} entry {entry!r} is absolute"
     if _GLOB_CHARS & set(entry):
-        return f"testpaths entry {entry!r} holds a glob character"
+        return f"{key} entry {entry!r} holds a glob character"
     stripped = entry[2:] if entry.startswith("./") else entry
     stripped = stripped.rstrip("/")
     shape = bad_path(stripped)
     if shape is not None:
-        return f"testpaths entry {entry!r} {shape}"
-    root = project_root.resolve()
-    if (project_root / stripped).resolve() != root / stripped:
-        return f"testpaths entry {entry!r} passes through a symlink"
+        return f"{key} entry {entry!r} {shape}"
+    if project_root is not None and (project_root / stripped).resolve() != project_root.resolve() / stripped:
+        return f"{key} entry {entry!r} passes through a symlink"
     return None
 
 
@@ -98,7 +97,7 @@ def roots_from_pyproject_text(text: str, project_root: Path) -> TestRoots:
     if not isinstance(declared, list) or not declared:
         return _invalid(f"{PYPROJECT_REL} testpaths must be a non-empty list")
     for entry in declared:
-        problem = _entry_problem(entry, project_root)
+        problem = entry_problem(entry, project_root)
         if problem:
             return _invalid(problem)
     existing = [r for r in (_normalise(e) for e in declared) if (project_root / r).is_dir()]

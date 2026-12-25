@@ -26,7 +26,7 @@ from scripts.checks.verification import _implementation_merge as im
 from scripts.checks.verification import validate_graduated_rerun as gr
 from scripts.checks.verification import validate_known_red_shrinks as kr
 from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, release_root
-from tests.fixtures.declared_testpaths import declare_testpaths
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[3]
@@ -82,6 +82,7 @@ def test_gated_sites_are_zero_but_the_named_head_residue() -> None:
 
 def test_selection_follows_declared_testpaths(tmp_path: Path) -> None:
     declare_testpaths(tmp_path, "suite")
+    declare_source_roots(tmp_path)
     _write(tmp_path, "suite/conftest.py")
     _write(tmp_path, "suite/helper.py", "VALUE = 1\n")
     _write(tmp_path, "suite/data.json", "{}\n")
@@ -98,10 +99,11 @@ def test_selection_follows_declared_testpaths(tmp_path: Path) -> None:
     assert sb.count_test_modules(tmp_path) == 1
     data = at.derive_affected_tests([("M", "suite/data.json")], repo_root=tmp_path)
     assert data["manifest"]["provenance"]["suite/test_a.py"] == "data_edge"
-    assert ac.is_extra_tree_py("suite/helper.py", ("suite",)) is False
-    assert ac.is_extra_tree_py("tests/x.py", ("suite",)) is True
+    assert ac.is_extra_tree_py("suite/helper.py", ("suite",), ()) is False
+    assert ac.is_extra_tree_py("tests/x.py", ("suite",), ()) is True
     (tmp_path / "pyproject.toml").unlink()
     declare_testpaths(tmp_path, "suite", "more")
+    declare_source_roots(tmp_path)
     _write(tmp_path, "more/conftest.py")
     _write(tmp_path, "more/test_b.py", "def test_b():\n    assert True\n")
     both = at.derive_affected_tests([("M", "more/conftest.py")], repo_root=tmp_path)
@@ -112,12 +114,15 @@ def test_selection_follows_declared_testpaths(tmp_path: Path) -> None:
 def test_a_diff_that_narrows_testpaths_keeps_the_base_roots(tmp_path: Path) -> None:
     _init_git(tmp_path)
     declare_testpaths(tmp_path, "tests", "other")
+    declare_source_roots(tmp_path)
     _write(tmp_path, "tests/test_a.py", "def test_a():\n    assert True\n")
     _write(tmp_path, "other/test_b.py", "def test_b():\n    assert True\n")
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-q", "-m", "base")
     _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
-    (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8")
+    (tmp_path / "pyproject.toml").unlink()
+    declare_testpaths(tmp_path, "tests")
+    declare_source_roots(tmp_path)
     entries = [("M", "pyproject.toml"), ("M", "other/test_b.py")]
     result = at.derive_affected_tests(entries, repo_root=tmp_path)
     assert "other/test_b.py" in result["selected"]

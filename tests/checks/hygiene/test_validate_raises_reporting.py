@@ -23,6 +23,7 @@ import yaml
 
 import scripts.checks.hygiene.validate_raises_discrimination as guard
 from scripts.checks import registry
+from scripts.checks._schema import COMMON_GLOBS
 from scripts.checks.hygiene._declaring_coverage import measure_check
 from scripts.checks.hygiene._manifest import ENTRIES
 from scripts.ci_rca.taxonomy import load_taxonomy
@@ -129,8 +130,7 @@ class TestRegistrationSurfaces:
         assert entry.pre_globs == (
             "tests/**",
             "scripts/checks/hygiene/**",
-            "scripts/checks/_common.py",
-            "scripts/paths/**",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         )
         assert entry.full_segment == "full_after_lint"
