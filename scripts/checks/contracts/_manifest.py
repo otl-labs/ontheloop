@@ -347,7 +347,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/DECISIONS_ARCHIVE.md",
             "scripts/platform_roadmap*.py",
             "scripts/roadmap/roadmap_archive.py",
-            "scripts/decisions_md.py",
+            "scripts/decisions*.py",
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,

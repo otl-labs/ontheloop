@@ -98,11 +98,18 @@ def root(tmp_path: Path) -> Path:
         "docs/contracts/contract-population.yaml",
         yaml.safe_dump(
             {
-                "amendment_log_retention": {"keep_full": 2, "exempt_files": ["docs/contracts/exempt.yaml"]},
-                "evaluator_coverage": {
-                    "covered.yaml": {"asserts": ["alpha"]},
-                    "trig.yaml": {"triggers": ["see trig.yaml#beta"]},
-                },
+                "amendment_log_retention": {"keep_full": 2},
+                "evaluator_coverage": {"covered.yaml": {"asserts": ["alpha"]}},
+            }
+        ),
+    )
+    _write(
+        tmp_path,
+        "ontheloop/contracts/population.yaml",
+        yaml.safe_dump(
+            {
+                "amendment_log_retention": {"exempt_files": ["docs/contracts/exempt.yaml"]},
+                "evaluator_coverage": {"trig.yaml": {"triggers": ["see trig.yaml#beta"]}},
             }
         ),
     )
