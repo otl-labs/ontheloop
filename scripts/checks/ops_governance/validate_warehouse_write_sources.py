@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 
 
 @registry.register("validate_warehouse_write_sources", owner="platform")
@@ -27,7 +28,6 @@ def validate_warehouse_write_sources(failed: list[str]) -> None:
     """
     print("\n=== Warehouse write-source whitelist ===")
     scripts_dir = _common.ROOT / "scripts"
-    src_dir = _common.ROOT / "src"
     _self_path = Path(__file__)
 
     _WHITELIST = {
@@ -53,7 +53,7 @@ def validate_warehouse_write_sources(failed: list[str]) -> None:
 
     errors: list[str] = []
     file_count = 0
-    for search_dir in [scripts_dir, src_dir]:
+    for search_dir in [_common.ROOT / d for d in source_dirs(_common.ROOT)]:
         if not search_dir.exists():
             continue
         for py_file in sorted(search_dir.glob("**/*.py")):

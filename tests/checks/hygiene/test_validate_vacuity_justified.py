@@ -15,6 +15,7 @@ from pathlib import Path
 
 from scripts.checks import registry
 from scripts.checks.hygiene.validate_vacuity_justified import validate_vacuity_justified
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 
 def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess:
@@ -28,6 +29,7 @@ def _init_repo(repo: Path) -> None:
     _git(repo, ["init", "-q"])
     _git(repo, ["config", "user.email", "test@example.com"])
     _git(repo, ["config", "user.name", "Test"])
+    declare_source_roots(repo)
 
 
 def _commit_all(repo: Path, message: str) -> str:

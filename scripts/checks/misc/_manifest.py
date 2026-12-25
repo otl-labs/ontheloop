@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -14,7 +14,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.misc.validate_invariants",
         attr="validate_invariants",
         pre=True,
-        pre_globs=("scripts/**",),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
     ),
     Entry(

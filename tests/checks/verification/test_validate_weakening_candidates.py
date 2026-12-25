@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.checks import registry
 from scripts.checks.verification.validate_weakening_candidates import (
     Candidate,
@@ -18,6 +20,13 @@ from scripts.checks.verification.validate_weakening_candidates import (
     validate_weakening_candidates,
 )
 from scripts.history_scrub import commit_map
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _REPO = Path(__file__).resolve().parents[3]
 

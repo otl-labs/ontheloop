@@ -1,10 +1,11 @@
 """Arrival-expectation declarations for every registered warehouse table (Decision 250, rec-4949).
 
-The grammar and the per-table declarations live in docs/contracts/data-modeling-standard.yaml under
-arrival_expectations. The population is the generated table registry (never a glob of contract files, Decision 191); the
-check fails a registry table with no declaration, a declaration naming no registry table, and any entry that breaks its
-kind's grammar or whose enforcing workflow is not scheduled and wired to its alarm route. It reads no warehouse and no
-network. validate_arrival_residual_review is the full-tier-only calendar leg, so no PR's merge depends on the date.
+The grammar is docs/contracts/data-modeling-standard.yaml arrival_expectations and the per-table declarations are the
+arrival_declarations role's file. The population is the generated table registry (never a glob of contract files,
+Decision 191); the check fails a registry table with no declaration, a declaration naming no registry table, and any
+entry that breaks its kind's grammar or whose enforcing workflow is not scheduled and wired to its alarm route. It
+reads no warehouse and no network. validate_arrival_residual_review is the full-tier-only calendar leg, so no PR's
+merge depends on the date.
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ def taxonomy_rel() -> str:
     return role_rel("ci_rca_taxonomy_instance")
 
 
+def declarations_rel() -> str:
+    return role_rel("arrival_declarations")
+
+
 _CI_RCA = ".github/workflows/ci-rca.yml"
 _WORKFLOWS = ".github/workflows"
 _ORACLE = "scripts/telemetry_verify/session_presence.py"
@@ -43,19 +48,40 @@ def _load(path: Path) -> Any:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _grammar(standard: Any) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+def _grammar(standard: Any) -> tuple[dict[str, Any], str | None]:
     block = standard.get("arrival_expectations") if isinstance(standard, dict) else None
     if not isinstance(block, dict):
-        return {}, {}, "arrival_expectations block is absent or not a mapping"
-    kinds, tables = block.get("kinds"), block.get("tables")
+        return {}, "arrival_expectations block is absent or not a mapping"
+    if "tables" in block:
+        return {}, f"arrival_expectations.tables belongs in {declarations_rel()}"
+    kinds = block.get("kinds")
     if not isinstance(kinds, dict) or not kinds:
-        return {}, {}, "arrival_expectations.kinds is absent or empty"
-    if not isinstance(tables, dict):
-        return {}, {}, "arrival_expectations.tables is absent or not a mapping"
+        return {}, "arrival_expectations.kinds is absent or empty"
     for name, spec in kinds.items():
         if not isinstance(spec, dict) or not isinstance(spec.get("required"), list):
-            return {}, {}, f"arrival_expectations.kinds.{name} lacks a required list"
-    return kinds, tables, None
+            return {}, f"arrival_expectations.kinds.{name} lacks a required list"
+    return kinds, None
+
+
+def _declarations(root: Path) -> tuple[dict[str, Any], str | None]:
+    rel = declarations_rel()
+    try:
+        doc = _load(root / rel)
+    except (OSError, yaml.YAMLError) as exc:
+        return {}, f"{rel} is unreadable: {type(exc).__name__}"
+    tables = doc.get("tables") if isinstance(doc, dict) else None
+    return (tables, None) if isinstance(tables, dict) and tables else ({}, f"{rel} has no tables mapping")
+
+
+def _sources(root: Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """(kinds, tables, reasons): the contract's grammar and the declarations; both checks fail on any reason."""
+    kinds: dict[str, Any] = {}
+    try:
+        kinds, bad = _grammar(_load(root / _STANDARD))
+    except (OSError, yaml.YAMLError) as exc:
+        bad = f"{_STANDARD} is unreadable: {type(exc).__name__}"
+    tables, unread = _declarations(root)
+    return kinds, tables, [reason for reason in (bad, unread) if reason]
 
 
 def _workflow_doc(root: Path, stem: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -184,13 +210,9 @@ def _population(root: Path) -> set[str]:
 def judge(root: Path, today: dt.date | None = None, known_tables: set[str] | None = None) -> tuple[list[str], int]:
     """(failures, examined). today is accepted for the residual leg's pinning; this core never reads the calendar."""
     del today
-    try:
-        standard = _load(root / _STANDARD)
-    except (OSError, yaml.YAMLError) as exc:
-        return [f"{_STANDARD} is unreadable: {type(exc).__name__}"], 0
-    kinds, tables, bad = _grammar(standard)
-    if bad:
-        return [bad], 0
+    kinds, tables, reasons = _sources(root)
+    if reasons:
+        return reasons, 0
     population = known_tables if known_tables is not None else _population(root)
     failures = [f"{t}: registry table has no arrival declaration" for t in sorted(population - set(tables))]
     failures += [f"{t}: declaration names no registry table" for t in sorted(set(tables) - population)]
@@ -206,10 +228,9 @@ def judge(root: Path, today: dt.date | None = None, known_tables: set[str] | Non
 
 
 def residual_failures(root: Path, today: dt.date) -> tuple[list[str], int]:
-    try:
-        tables = _grammar(_load(root / _STANDARD))[1]
-    except (OSError, yaml.YAMLError):
-        return [f"{_STANDARD} is unreadable"], 0
+    _, tables, reasons = _sources(root)
+    if reasons:
+        return reasons, 0
     failures, count = [], 0
     for table, entry in sorted(tables.items()):
         if not isinstance(entry, dict) or entry.get("kind") != "residual":
@@ -222,7 +243,7 @@ def residual_failures(root: Path, today: dt.date) -> tuple[list[str], int]:
         if due < today:
             failures.append(
                 f"{table}: residual arrival expectation review_by {due} has passed (owner {entry.get('owner')}); "
-                "build its check, or renew review_by with a data-modeling-standard amendment"
+                f"build its check, or renew review_by in {declarations_rel()}"
             )
     return failures, count
 
