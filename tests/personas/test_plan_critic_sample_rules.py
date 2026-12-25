@@ -22,7 +22,7 @@ MISS = {"ruling": "real", "nature": "intent", "cause_class": "plan_conformance",
 GIT_ENV = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
 
 
-def rules_of(root: Path, **batch: int) -> None:
+def rules_of(root: Path, **batch: int | float | str | None) -> None:
     doc = yaml.safe_load(REG_TEXT)
     doc["samples"]["plan_critic"]["batch"].update(batch)
     path = root / registration.PATH
@@ -77,7 +77,7 @@ def plan_text(rows: int = 1, tier: str = "V2", **over: Any) -> str:
     return yaml.safe_dump({"scope": [{"file": f"f{i}"} for i in range(rows)], "verification_tier": tier, **over})
 
 
-def new_repo(tmp_path: Path, **batch: int) -> tuple[Path, str]:
+def new_repo(tmp_path: Path, **batch: int | None) -> tuple[Path, str]:
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "--quiet", "-b", "main")
@@ -104,7 +104,9 @@ def test_sample_has_warned_rule_review_and_stop_rules() -> None:
     ):
         assert phrase in row["selection"], phrase
     batch = row["batch"]
-    assert (batch["size"], batch["pause_at_misses"], batch["fallback_start"]) == (30, 3, "2026-12-29")
+    assert (batch["size"], batch["pause_at_misses"], batch["fallback_start"]) == (30, None, "2026-12-29")
+    assert "never when it is null" in batch["outcomes"]["paused"] and "was lifted" in batch["report"]
+    assert "each miss routed" in batch["outcomes"]["owner_choice"]
     assert "6d7262c9" in batch["start"] and "blocking finding the judge rules real" in batch["miss"]
     assert set(batch["outcomes"]) == {"running", "paused", "owner_choice"}
     assert "T4.29 c6" in batch["outcomes"]["owner_choice"] and "none before" in batch["report"]
@@ -120,13 +122,21 @@ def test_sample_has_warned_rule_review_and_stop_rules() -> None:
 
 
 @pytest.mark.parametrize(
-    "audits,misses,expected",
-    [(0, 0, "running"), (29, 2, "running"), (30, 2, "owner_choice"), (3, 3, "paused"), (30, 3, "paused")],
+    "audits,misses,pause,expected",
+    [
+        (0, 0, 3, "running"),
+        (29, 2, 3, "running"),
+        (30, 2, 3, "owner_choice"),
+        (3, 3, 3, "paused"),
+        (30, 3, 3, "paused"),
+        (29, 29, None, "running"),
+        (30, 30, None, "owner_choice"),
+    ],
 )
 def test_tally_outcome_at_each_boundary(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], audits: int, misses: int, expected: str
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], audits: int, misses: int, pause: int | None, expected: str
 ) -> None:
-    repo, base = new_repo(tmp_path)
+    repo, base = new_repo(tmp_path, pause_at_misses=pause)
     lesser = [
         {**MISS, "ruling": "minor"},
         {"ruling": "cannot_tell", "nature": None, "cause_class": None, "self_consistency": True},
@@ -313,7 +323,7 @@ def test_refusals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(sample.SampleError, match="git_log_failed"):
         sample.plan_merges(lambda *args: None, base, head)
 
-    for batch in ({"size": 0}, {"pause_at_misses": "many"}):
+    for batch in ({"size": 0}, {"pause_at_misses": "many"}, {"pause_at_misses": 0}, {"pause_at_misses": True}, {"pause_at_misses": 1.5}):
         rules_of(repo, **batch)
         for argv in (pick, ["tally", "--start", base]):
             assert refused(repo, *argv) == "registration_invalid"

@@ -36,7 +36,7 @@ class SampleError(RuntimeError):
 @dataclass(frozen=True)
 class Rules:
     size: int
-    pause: int
+    pause: int | None
     k: dict[str, int]
     records_dir: str
     rulings: list[str]
@@ -79,9 +79,10 @@ def load_rules(root: Path) -> Rules:
         doc = yaml.safe_load((root / registration.PATH).read_text(encoding="utf-8"))
         sample = doc["samples"]["plan_critic"]
         records = sample["records"]
+        pause = sample["batch"]["pause_at_misses"]
         rules = Rules(
             size=int(sample["batch"]["size"]),
-            pause=int(sample["batch"]["pause_at_misses"]),
+            pause=pause,
             k={s: int(sample["k"][s]) for s in STRATA},
             records_dir=str(Path(records["path"]).parent),
             rulings=list(records["ruling"]),
@@ -90,7 +91,7 @@ def load_rules(root: Path) -> Rules:
         )
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
         raise SampleError("registration_invalid") from None
-    if min(rules.size, rules.pause, *rules.k.values()) < 1:
+    if min(rules.size, *rules.k.values()) < 1 or (rules.pause is not None and (type(rules.pause) is not int or rules.pause < 1)):
         raise SampleError("registration_invalid")
     return rules
 
@@ -139,7 +140,7 @@ def _is_miss(record: AuditRecord) -> bool:
 
 
 def outcome(batch: list[AuditRecord], rules: Rules) -> str:
-    if sum(map(_is_miss, batch)) >= rules.pause:
+    if rules.pause is not None and sum(map(_is_miss, batch)) >= rules.pause:
         return "paused"
     return "owner_choice" if len(batch) >= rules.size else "running"
 
