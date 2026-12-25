@@ -4,7 +4,8 @@ shipped_contract(name) is what a build calls: it refuses a contract whose releas
 release_schema_defaults (a split row still holds this repository's own content), and one whose shipped form still names
 something of this repository's (own_names). unshippable() asks the same of every contract with that row, for the
 release-classification check. shipped_form(name, text) is the change itself, text in and text out: HISTORY lists become
-empty lists, so the strict models that require the key still load the file, and OWN_VALUES are taken out or replaced. A
+empty lists, so the strict models that require the key still load the file, OWN_VALUES are taken out or replaced, and On
+The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as written. A
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
 own_names does not judge paths outside bin/, tests/ and the declared source roots: those are cross-references, not code an
@@ -26,6 +27,8 @@ from scripts import contract_rules
 from scripts.checks import registry
 from scripts.checks._source_roots import SourceRootsError, require_source_roots
 from scripts.checks.contracts import release_table
+from scripts.decisions.citations import by_otl_id, unread_citations
+from scripts.decisions.ids import IdGrammarError, load_id_grammar
 from scripts.paths import CONTRACTS_REL, ProjectPaths, contract, contract_rel, current
 
 HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
@@ -49,9 +52,22 @@ OWN_VALUES: dict[str, str | None] = {
     "last_updated": None,
     "decisions_cited": None,
 }
-# validate_glossary reads the Decision that ratified the glossary out of this value.
+# validate_glossary reads the Decision that ratified the glossary out of this value, so that Decision alone ships.
 KEPT = frozenset({("glossary.yaml", "contract.ratified_via")})
-# What reads as the adopter's own, or as nothing, in an adopter's repository. "Decision N" is not here: it has an otl form.
+# Where a contract shows a citation or an id as data: the text named here, or the whole value for None, ships as written.
+SAMPLES: dict[str, dict[str, str | None]] = {
+    # Words of a skill, which a check looks up there: they change when the skill's own shipped form does (rec-5591).
+    "contract-population.yaml": {"evaluator_coverage.*.triggers.*": None},
+    "decision-entry.yaml": {
+        "field_grammar.*.accepted_forms.*.example": None,
+        "field_grammar.*.rejected_forms.*.example": None,
+    },
+    "ops_decisions.yaml": {
+        "fields.id.description": "(e.g. dec-084)",
+        "fields.related_decisions_v2.description": '["dec-083", "dec-044"]',
+    },
+}
+# What reads as the adopter's own, or as nothing, in an adopter's repository. A Decision is not here: it has an otl form.
 _OWN_NAMES = (
     ("a recommendation", re.compile(r"\brec-\d+\b")),
     ("a plan", re.compile(r"\bPLAN-[a-z0-9][a-z0-9-]*")),
@@ -169,6 +185,28 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     return out
 
 
+def _cited(name: str, text: str, at: str, ids: re.Pattern[str], sample: str | None = None) -> str:
+    """The text with On The Loop's decisions cited by otl id, but for the sample it holds."""
+    parts = [by_otl_id(part, grammar=ids) for part in (text.split(sample) if sample else [text])]
+    if left := [hit for part in parts for hit in unread_citations(part)]:
+        raise NotShippable(f"{name}: {at} cites a decision in a form with no otl id ({left[0]})")
+    return (sample or "").join(parts)
+
+
+def _otl_cited(name: str, node: Any, ids: re.Pattern[str], samples: dict[str, str | None], at: str = "") -> Any:
+    if isinstance(node, str):
+        return node if at in samples and samples[at] is None else _cited(name, node, at, ids, samples.get(at))
+    if isinstance(node, list):
+        return [_otl_cited(name, value, ids, samples, f"{at}.{n}") for n, value in enumerate(node)]
+    if not isinstance(node, dict):
+        return node
+    paths = {key: f"{at}.{key}" if at else str(key) for key in node}
+    return {
+        _cited(name, key, paths[key], ids) if isinstance(key, str) else key: _otl_cited(name, value, ids, samples, paths[key])
+        for key, value in node.items()
+    }
+
+
 def shipped_form(name: str, text: str) -> str:
     data = _parse(name, text)
     own = [path for spec in OWN_BLOCKS.get(name, ()) for _h, _k, path in _sites(data, tuple(spec.split(".")))]
@@ -180,15 +218,19 @@ def shipped_form(name: str, text: str) -> str:
                 raise NotShippable(f"{name}: {path} is not a list")
             holder[key] = []
     for spec, value in OWN_VALUES.items():
-        if (name, spec) in KEPT:
-            continue
         for holder, key, _path in _sites(data, tuple(spec.split("."))):
-            if value is None:
+            if (name, spec) in KEPT:
+                holder[key] = str(holder[key]).partition(" / ")[0]
+            elif value is None:
                 del holder[key]
             else:
                 holder[key] = value
     for path in _stray_history(data):
         raise NotShippable(f"{name}: change history at {path}, which HISTORY does not name")
+    samples = {
+        path: kept for spec, kept in SAMPLES.get(name, {}).items() for _h, _k, path in _sites(data, tuple(spec.split(".")))
+    }
+    data = _otl_cited(name, data, load_id_grammar(), samples)
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120)
 
 
@@ -224,6 +266,6 @@ def unshippable(table: release_table.Table, listed: Iterable[str], paths: Projec
                 _shipped(name, active, table)
             except NotShippable as exc:
                 out.append(str(exc))
-            except (OSError, UnicodeDecodeError) as exc:
+            except (OSError, UnicodeDecodeError, IdGrammarError) as exc:
                 out.append(f"{name}: {exc}")
     return out

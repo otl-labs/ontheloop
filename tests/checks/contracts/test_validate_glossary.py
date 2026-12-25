@@ -210,9 +210,26 @@ def test_untracked_governed_file_is_linted(repo: Path, capsys: pytest.CaptureFix
     assert failed == ["Glossary"] and "docs/contracts/new.yaml:1" in out
 
 
-def test_defining_entry_exempt_when_its_header_is_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_a_ratified_via_that_opens_with_no_decision_id_is_a_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _build(tmp_path, entry_on_base=True)
+    data = _contract(tmp_path)
+    data["contract"]["ratified_via"] = "see Decision 240"
+    _save(tmp_path, data)
+    assert _run(tmp_path) == ["Glossary"]
+    assert "'see Decision 240' names no existing Decision header" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ratified_via", ["Decision 240 / PLAN-glossary", "otl-240"])
+def test_defining_entry_exempt_when_its_header_is_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, ratified_via: str
+) -> None:
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     _build(tmp_path, entry_on_base=False)
+    data = _contract(tmp_path)
+    data["contract"]["ratified_via"] = ratified_via
+    _save(tmp_path, data)
     _append(tmp_path, "docs/DECISIONS.md", _ENTRY + "The platform is named here.\n---")
     failed = _run(tmp_path)
     out = capsys.readouterr().out

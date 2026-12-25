@@ -16,6 +16,7 @@ import yaml
 
 from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
+from scripts.decisions.ids import parse_decision_id
 from scripts.paths import ProjectPaths, resolve
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
@@ -62,8 +63,8 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     own = ("ratified_at", "ratified_via", "landed_by", "last_updated", "decisions_cited")
     out = {k: v for k, v in _emptied(data).items() if k not in own}
     header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
-    if "ratified_via" in header and name != "glossary.yaml":
-        header["ratified_via"] = "the upstream repository"
+    if "ratified_via" in header:
+        header["ratified_via"] = "Decision 240" if name == "glossary.yaml" else "the upstream repository"
     header.pop("provisional_v0", None)
     if "principal_classes" in (header.get("governance") or {}):
         header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
@@ -96,11 +97,80 @@ def shipped_tree(shipped: dict[str, str], tmp_path_factory: pytest.TempPathFacto
     return root
 
 
+_CITATION = re.compile(r"\b(?:Decisions?[\s-]+|dec[-:]|otl-)\d|\d cl\.")
+_CITING = frozenset({"decision", "decisions", "dec", "otl", "clause", "cl", "c", "to"})
+
+
+def _uncited(node: Any) -> Any:
+    """The node with each string that cites a decision as its words and numbers, without the words that spell a citation."""
+    if isinstance(node, dict):
+        return {_uncited(key): _uncited(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_uncited(value) for value in node]
+    if not isinstance(node, str) or not _CITATION.search(node):
+        return node
+    words = re.findall(r"\d+|[^\W\d]+", node)
+    return tuple(int(word) if word.isdecimal() else word for word in words if word.lower() not in _CITING)
+
+
 def test_every_shipped_contract_drops_its_history(shipped: dict[str, str]) -> None:
     assert len(shipped) >= 40
     for name, text in shipped.items():
         source = yaml.safe_load(_source(name))
-        assert yaml.safe_load(text) == _expected(name, source), name
+        assert _uncited(yaml.safe_load(text)) == _uncited(_expected(name, source)), name
+
+
+_OURS = re.compile(r"\bDecisions?[\s-]+#?\d+|\bdec[-:]\d+")
+
+
+def test_decisions_are_cited_by_otl_id(shipped: dict[str, str]) -> None:
+    ids = {name: re.findall(r"\botl-\d+(?:#c\d+)?", text) for name, text in shipped.items()}
+    assert sum(len(found) for found in ids.values()) >= 500
+    for found in ids.values():
+        assert [i for i in found if parse_decision_id(i).issuer != "otl"] == []
+    for name, text in shipped.items():
+        kept = dict(_samples(name, yaml.safe_load(text)))
+        left = {
+            path: value
+            for path, value in sc._strings(yaml.safe_load(text))
+            if _OURS.search(value.replace(kept.get(path) or "\0", ""))
+        }
+        assert left.keys() <= {path for path, sample in kept.items() if sample is None}, name
+
+
+def _samples(name: str, data: dict[str, Any]) -> list[tuple[str, str | None]]:
+    specs = sc.SAMPLES.get(name, {}).items()
+    return [(path, sample) for spec, sample in specs for _h, _k, path in sc._sites(data, tuple(spec.split(".")))]
+
+
+def test_every_sample_is_still_in_its_contract() -> None:
+    for name, specs in sc.SAMPLES.items():
+        data = yaml.safe_load(_source(name))
+        for spec, sample in specs.items():
+            held = [holder[key] for holder, key, _path in sc._sites(data, tuple(spec.split(".")))]
+            assert any((sample or value) in value and _OURS.search(sample or value) for value in held), (name, spec)
+
+
+def test_a_sample_ships_as_written_and_the_text_around_it_does_not() -> None:
+    text = (
+        "contract: {id: x}\nfields: {id: {description: 'an id (e.g. dec-084), Decision 84 cl.2'}, b: {description: dec-084}}\n"
+    )
+    form = yaml.safe_load(sc.shipped_form("ops_decisions.yaml", text))
+    assert form["fields"]["id"]["description"] == "an id (e.g. dec-084), otl-084#c2"
+    assert form["fields"]["b"]["description"] == "otl-084"
+
+
+def test_a_key_is_cited_by_otl_id_too() -> None:
+    assert yaml.safe_load(sc.shipped_form("a.yaml", HEAD + "rules: {Decision 84: [dec-084, 84]}\n"))["rules"] == {
+        "otl-084": ["otl-084", 84]
+    }
+
+
+def test_a_citation_with_no_otl_form_is_refused() -> None:
+    with pytest.raises(
+        sc.NotShippable, match=re.escape("a.yaml: rules.0 cites a decision in a form with no otl id (otl-122, 116)")
+    ):
+        sc.shipped_form("a.yaml", HEAD + "rules: ['see Decision 122, 116']\n")
 
 
 def test_a_second_pass_changes_nothing(shipped: dict[str, str]) -> None:
@@ -323,7 +393,8 @@ def test_a_verb_contract_ships(name: str) -> None:
     name = f"ducklake_{name}"
     shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
     source = yaml.safe_load(_source(f"{name}.yaml"))
-    assert shipped["verbs"] == source["verbs"] and shipped["audit_invariants"] == source["audit_invariants"]
+    assert _uncited(shipped["verbs"]) == _uncited(source["verbs"])
+    assert _uncited(shipped["audit_invariants"]) == _uncited(source["audit_invariants"])
     assert "provisional_v0" not in shipped["contract"] and "principal_classes" not in shipped["contract"]["governance"]
 
 
