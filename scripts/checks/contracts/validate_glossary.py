@@ -20,6 +20,7 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _glossary_words
 from scripts.checks.contracts._glossary_stock import live_hits, unnoted
+from scripts.decisions.ids import BadDecisionId, parse_decision_id
 from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 
@@ -94,9 +95,17 @@ def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
     return out
 
 
+def _ratifier(via: str) -> int | None:
+    """The number of the Decision a ratified_via value opens with, spelled either way."""
+    try:
+        return parse_decision_id(via.partition(" / ")[0], legacy=True).number
+    except BadDecisionId:
+        return None
+
+
 def _ratified(via: str, root: Path) -> list[str]:
-    found = re.search(r"Decision (\d+)", via)
-    header = rf"^## Decision {found.group(1)}:" if found else ""
+    number = _ratifier(via)
+    header = rf"^## Decision {number}:" if number else ""
     for rel in (role_rel("decisions"), role_rel("decisions_archive")):
         path = root / rel
         if header and path.is_file() and re.search(header, path.read_text(encoding="utf-8"), re.MULTILINE):
@@ -213,12 +222,12 @@ def _added_lines(root: Path, base: str, specs: list[str]) -> tuple[list[tuple[st
 
 
 def _defining_range(root: Path, via: str, added: list[tuple[str, int, str]]) -> range:
-    found = re.search(r"Decision (\d+)", via)
+    ratifier = _ratifier(via)
     path = root / role_rel("decisions")
-    if not found or not path.is_file():
+    if ratifier is None or not path.is_file():
         return range(0)
     lines = path.read_text(encoding="utf-8").splitlines()
-    start = next((i for i, t in enumerate(lines, 1) if t.startswith(f"## Decision {found.group(1)}:")), 0)
+    start = next((i for i, t in enumerate(lines, 1) if t.startswith(f"## Decision {ratifier}:")), 0)
     if not start or (role_rel("decisions"), start) not in {(p, n) for p, n, _ in added}:
         return range(0)
     end = next((i for i in range(start + 1, len(lines) + 1) if lines[i - 1].startswith("## Decision ")), len(lines) + 1)
