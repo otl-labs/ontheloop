@@ -7,6 +7,9 @@ release-classification check. shipped_form(name, text) is the change itself, tex
 empty lists, so the strict models that require the key still load the file, and OWN_VALUES are taken out or replaced. A
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
+own_names does not judge paths outside bin/, scripts/, src/ and tests/: those are cross-references, not code an adopter would
+run.
+
 A path is dotted keys from the top of the file; `*` is every value of a mapping or a list.
 """
 
