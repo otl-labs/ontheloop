@@ -28,6 +28,7 @@ from typing import Any, Optional
 
 import yaml
 
+from scripts.checks._source_roots import SourceRoot, SourceRootsError, module_stem, require_source_roots
 from scripts.checks.hygiene import derived_list_rank
 from scripts.paths import current
 
@@ -52,7 +53,7 @@ KIND_WORDS = {
 _HAND_KEPT_RE = re.compile(r"hand-kept:\s*(rec-\d+)\s+\S")
 _VERIFIED_RE = re.compile(r"verified-against:\s*([A-Za-z0-9_.-]+)")
 _BANNER_RE = re.compile(r"GENERATED\s*--\s*DO NOT EDIT")
-_MODULE_RE = re.compile(r"(?:scripts|src)(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+_DOTTED_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _GLOB_CHARS = frozenset("*?[")
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -74,6 +75,7 @@ class Resolver:
     stems: frozenset[str]
     checks: frozenset[str]
     workflows: frozenset[str]
+    roots: tuple[SourceRoot, ...]
     _globs: dict[str, bool] = field(default_factory=dict)
 
     def kind(self, token: Any) -> Optional[str]:
@@ -97,8 +99,8 @@ class Resolver:
             return "glob" if self._globs[token] else None
         if token in self.checks:
             return "check"
-        if _MODULE_RE.fullmatch(token):
-            base = token.replace(".", "/")
+        if _DOTTED_RE.fullmatch(token) and token.split(".", 1)[0] in {r.name for r in self.roots}:
+            base = module_stem(token, self.roots)
             if f"{base}.py" in self.files or f"{base}/__init__.py" in self.files:
                 return "module"
         if token in self.workflows:
@@ -315,6 +317,10 @@ def _record(rel: str, collections: list[Collection], marker: Optional[str], pars
 
 def static_scan(root: Path) -> list[dict[str, Any]]:
     tracked = tracked_files(root)
+    try:
+        roots = require_source_roots(root)
+    except SourceRootsError as exc:
+        raise ScanError(str(exc)) from exc
     generated = _generated(root)
     texts: dict[str, str] = {}
     for rel in tracked:
@@ -338,9 +344,10 @@ def static_scan(root: Path) -> list[dict[str, Any]]:
         stems=frozenset(s for s in (PurePosixPath(r).stem for r in tracked) if s not in derived_list_rank.GENERIC_STEMS),
         checks=frozenset(n for m in manifests.values() for n in m.names),
         workflows=frozenset(workflow_names),
+        roots=roots,
     )
     check_texts = [
-        t for m in manifests.values() for mod in m.modules if mod and (t := _read(root, mod.replace(".", "/") + ".py"))
+        t for m in manifests.values() for mod in m.modules if mod and (t := _read(root, module_stem(mod, roots) + ".py"))
     ]
     records = []
     for rel, text in texts.items():

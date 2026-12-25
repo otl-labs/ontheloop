@@ -454,6 +454,12 @@ def test_github_adapter_reads_created_at_with_a_token(monkeypatch: pytest.Monkey
 def test_load_helpers_refuse_unreadable_inputs(tmp_path: Path) -> None:
     with pytest.raises(sp.Unreadable):
         sp.load_expectation(tmp_path)
+    declared = tmp_path / sp.declarations_rel()
+    declared.parent.mkdir(parents=True)
+    for text in ("a: [unclosed\n", "- a\n", "tables: {}\n"):
+        declared.write_text(text, encoding="utf-8")
+        with pytest.raises(sp.Unreadable):
+            sp.load_expectation(tmp_path)
     with pytest.raises(sp.Unreadable):
         sp.load_config(tmp_path)
     (tmp_path / "config/telemetry").mkdir(parents=True)

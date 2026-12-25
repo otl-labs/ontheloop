@@ -11,6 +11,8 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from scripts.ci_rca.fingerprint import (
     collapse_mass_failure,
     compute_fingerprint_v2,
@@ -22,6 +24,7 @@ from scripts.ci_rca.fingerprint import (
     signature_for_declared_detail,
     signature_for_evidence_insufficient,
 )
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 
 class TestComputeFingerprintV2Deterministic:
@@ -136,6 +139,26 @@ class TestCauseGroupingDeepestInAppFrame:
             "RuntimeError: x\n"
         )
         assert deepest_in_app_frame(tb, repo_root=tmp_path) == "scripts.foo::bar"
+
+    @pytest.mark.parametrize("checkout", ["", "/home/runner/work/x/x"])
+    def test_a_package_below_the_top_level_is_named_by_its_import_name(self, tmp_path: Path, checkout: str):
+        declare_source_roots(tmp_path, "scripts", "src", "packages/x/src/lib")
+        base = checkout or str(tmp_path)
+        named = {
+            "packages/x/src/lib/a/b.py": "lib.a.b::f",
+            "packages/x/src/lib/a/__init__.py": "lib.a.__init__::f",
+            "scripts/a/__init__.py": "scripts.a.__init__::f",
+            "src/lib/b.py": "src.lib.b::f",
+        }
+        for rel, frame in named.items():
+            assert deepest_in_app_frame(f'  File "{base}/{rel}", line 5, in f\n', repo_root=tmp_path) == frame
+
+    @pytest.mark.parametrize("pyproject", [None, "[tool.mypy\n"])
+    def test_an_undeclared_or_broken_root_list_never_raises(self, tmp_path: Path, pyproject: str | None):
+        if pyproject is not None:
+            (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+        frame = f'  File "{tmp_path}/scripts/foo.py", line 5, in bar\n'
+        assert deepest_in_app_frame(frame, repo_root=tmp_path) == "scripts.foo::bar"
 
 
 class TestNormalizeMessageHead:
