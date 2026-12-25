@@ -155,7 +155,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # correlate and remove's verify read only fetched payloads and records, so they need no profile.
     if args.phase == "close" or args.step == "gate" or (args.phase, args.step) == ("converge", "verify"):
-        args.profile = resolve_aws_profile(args.profile)
+        # A given name is kept: the resolver drops it under environment credentials, and boto3 would then use those.
+        args.profile = args.profile or resolve_aws_profile()
         if args.profile in admin_profile_names():
             print("drain_glue_orphan: --profile (or AWS_PROFILE) names an admin profile; nothing was done", file=sys.stderr)
             return 1
