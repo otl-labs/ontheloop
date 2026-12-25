@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import python_files
 
 
 @registry.register("validate_invariants", owner="platform")
@@ -16,7 +17,6 @@ def validate_invariants(failed: list[str]) -> None:
     """
     print("\n=== Invariant checks ===")
     errors: list[str] = []
-    scripts_dir = _common.ROOT / "scripts"
 
     # -----------------------------------------------------------------------
     # Check 1: @file without instruction in agentic-CLI subprocess calls
@@ -24,7 +24,7 @@ def validate_invariants(failed: list[str]) -> None:
     # instruction string), flag it.
     # -----------------------------------------------------------------------
     at_file_pattern = re.compile(r'"-p"\s*,\s*f?"@')
-    scanned = sorted(scripts_dir.glob("**/*.py"))
+    scanned = python_files(_common.ROOT, skip=("src",))
     for py_file in scanned:
         content = py_file.read_text(encoding="utf-8")
         for m in at_file_pattern.finditer(content):

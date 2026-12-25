@@ -11,7 +11,18 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+from scripts.checks._source_roots import SourceRoot
 from scripts.checks.deps import affected_channels as ac
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+SOURCE = (SourceRoot("scripts"), SourceRoot("src"))
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestIsExtraTreePy:
@@ -19,18 +30,18 @@ class TestIsExtraTreePy:
     that quote its basename, but no import-graph node and no dedicated channel)."""
 
     def test_repo_edge_python_files_are_extra_tree(self) -> None:
-        assert ac.is_extra_tree_py("setup.py", ("tests",))
-        assert ac.is_extra_tree_py(".claude/hooks/edit_scope_guard.py", ("tests",))
-        assert ac.is_extra_tree_py(".claude/statusline.py", ("tests",))
+        assert ac.is_extra_tree_py("setup.py", ("tests",), SOURCE)
+        assert ac.is_extra_tree_py(".claude/hooks/edit_scope_guard.py", ("tests",), SOURCE)
+        assert ac.is_extra_tree_py(".claude/statusline.py", ("tests",), SOURCE)
 
     def test_first_party_trees_are_not_extra_tree(self) -> None:
-        assert not ac.is_extra_tree_py("scripts/validate.py", ("tests",))
-        assert not ac.is_extra_tree_py("src/common/config.py", ("tests",))
-        assert not ac.is_extra_tree_py("tests/test_validate.py", ("tests",))
+        assert not ac.is_extra_tree_py("scripts/validate.py", ("tests",), SOURCE)
+        assert not ac.is_extra_tree_py("src/common/config.py", ("tests",), SOURCE)
+        assert not ac.is_extra_tree_py("tests/test_validate.py", ("tests",), SOURCE)
 
     def test_non_python_is_not_extra_tree(self) -> None:
-        assert not ac.is_extra_tree_py("docs/DECISIONS.md", ("tests",))
-        assert not ac.is_extra_tree_py(".github/workflows/ci.yml", ("tests",))
+        assert not ac.is_extra_tree_py("docs/DECISIONS.md", ("tests",), SOURCE)
+        assert not ac.is_extra_tree_py(".github/workflows/ci.yml", ("tests",), SOURCE)
 
 
 class TestMentionPattern:
@@ -363,3 +374,13 @@ class TestScanReferenceChannels:
         )
         assert (precise, mention) == (expected_precise, expected_mention)
         assert expected_precise and expected_mention
+
+
+def test_distribution_dirs_name_the_folder_that_builds_a_nested_root(tmp_path: Path) -> None:
+    source = (*SOURCE, SourceRoot("packages/x/src/pkg"))
+    assert ac.distribution_dirs(tmp_path, source) == ()
+    (tmp_path / "packages/x/src").mkdir(parents=True)
+    (tmp_path / "packages/x/pyproject.toml").write_text("", encoding="utf-8")
+    built = ac.distribution_dirs(tmp_path, source)
+    assert built == ("packages/x",)
+    assert ac.new_file_reference_dirs([("M", "packages/x/LICENSE"), ("M", "packages/xy/LICENSE")], built) == ["packages/x"]

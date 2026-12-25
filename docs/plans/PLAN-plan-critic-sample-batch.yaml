@@ -22,27 +22,30 @@ scope:
   - file: docs/contracts/persona-dual-run.yaml
     action: Modify
     purpose: >-
-      samples.plan_critic gains batch and turn_warning and restates selection, refit, run_protocol, starter, judge and
+      Amendment 1 (build PR 2): batch.pause_at_misses becomes null, and batch.outcomes and batch.report say so, with one terse amendment_log
+      entry; nothing else in the file changes. Built by PR 3284: samples.plan_critic gains batch and turn_warning and restates selection, refit, run_protocol, starter, judge and
       records per execution steps 1 and 2; one new terse amendment_log entry. standing, subject, strata, k, run_surface and
       routing stay byte-identical.
   - file: scripts/personas/plan_critic_sample.py
-    action: Create
+    action: Modify
     purpose: >-
-      Read-only CLI with two commands: pick (merged plan commits after a start commit, their stratum, whether the
+      Amendment 1 (build PR 2): pause_at_misses may be null, meaning no number of misses pauses the batch. Built by PR 3284: read-only CLI with two commands: pick (merged plan commits after a start commit, their stratum, whether the
       registered hash picks them and which to audit next) and tally (validates the audit records and prints the counts
       and the registered outcome that holds).
     new_imports: [scripts.paths, scripts.personas.dual_run.registration]
   - file: tests/personas/test_plan_critic_sample_rules.py
-    action: Create
-    purpose: The rec's acceptance node, the pinned hash vectors, the stratum cases, the pick states, the record rules and each tally outcome.
+    action: Modify
+    purpose: >-
+      Amendment 1 (build PR 2): the registered value, the null boundary cases and the zero refusal. Built by PR 3284: the rec's acceptance node, the pinned hash vectors, the stratum cases, the pick states, the record rules and each tally outcome.
 bundled_recommendations: [rec-6278]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - samples.plan_critic registers the population the hash picks from, the batch size (30), the pause (3 misses), what a miss is, the start and fallback start, the three outcomes, and that a turn warning is recorded and picks no plan; strata and k are unchanged.
+  - samples.plan_critic registers the population the hash picks from, the batch size (30), the pause (null since amendment 1, 3 misses before), what a miss is, the start and fallback start, the three outcomes, and that a turn warning is recorded and picks no plan; strata and k are unchanged.
   - pick reads git and the audit records only, and prints the same picks for the same registration row, start, end, records and exclusions.
   - pick refuses to run on any invalid record, offers no plan once the outcome is paused or owner_choice, never offers more than the audits left in the batch, and never offers a plan file twice in one batch.
   - tally prints exactly one registered outcome for any set of valid records of a batch and exits non-zero, naming the file and a class word only, on an invalid one.
+  - With pause_at_misses null no number of misses pauses the batch, so it reads running below size audits and owner_choice at size; a number still pauses at that count; a missing, zero or non-numeric value is refused.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -117,17 +120,28 @@ verification_plan:
     expected: Exit 0 with the Validation Summary printing "All checks passed.", then validation_result --verify-head exit 0.
     fix_if: Any check fails; fix on the branch, never skip or loosen.
     graduation: not-applicable
+  - step: 7
+    phase: pre-deploy
+    action: Amendment 1 reopens the live batch with its start and records kept (it read paused at 6 audits and 4 misses before).
+    command: >-
+      bin/venv-python -m scripts.personas.plan_critic_sample tally --start c195511f
+      | jq -e '.audits >= 6 and .misses >= 4 and .outcome == (if .audits < 30 then "running" else "owner_choice" end)'
+    expected: jq prints true and the pipeline exits 0.
+    fix_if: The outcome reads paused (the null is not honoured), or audits is below 6 (a record or the batch start changed).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It reads one live batch that ends at 30 audits; step 2's null cases are the standing guard.
 test_obligations:
   - source: docs/contracts/persona-dual-run.yaml
-    behavior: the row holds the population and hash in selection, the restated refit, run_protocol (batch-start exclusion, carried verdicts), starter, judge and records keys, batch size 30, pause at 3, both start dates, the three outcomes and a turn_warning rule that picks nothing, with strata and k unchanged
+    behavior: the row holds the population and hash in selection, the restated refit, run_protocol (batch-start exclusion, carried verdicts), starter, judge and records keys, batch size 30, pause null (3 before amendment 1), both start dates, the three outcomes and a turn_warning rule that picks nothing, with strata and k unchanged
     verification_step: 1
     test_selector: tests/personas/test_plan_critic_sample_rules.py::test_sample_has_warned_rule_review_and_stop_rules
-    red_green_expectation: red before (the file and the batch key do not exist), green after
+    red_green_expectation: red before (pause_at_misses is 3 and no outcome names null; before PR 3284 the file did not exist), green after
   - source: scripts/personas/plan_critic_sample.py
-    behavior: two misses in 30 audits read owner_choice, the third miss reads paused at any count, 29 audits read running, and one plan with two real findings is one miss
+    behavior: with the pause at 3, two misses in 30 audits read owner_choice, the third miss reads paused at any count and 29 audits read running; with the pause null, 29 misses in 29 audits read running and 30 in 30 read owner_choice; one plan with two real findings is one miss
     verification_step: 2
     test_selector: tests/personas/test_plan_critic_sample_rules.py::test_tally_outcome_at_each_boundary
-    red_green_expectation: red before (the module does not exist), green after
+    red_green_expectation: red before (a null pause is refused as registration_invalid), green after
   - source: scripts/personas/plan_critic_sample.py
     behavior: the commit filter over a git history and the five pick states, including repeat_plan and held
     verification_step: 3
@@ -149,13 +163,13 @@ test_obligations:
     test_selector: tests/personas/test_plan_critic_sample_rules.py::test_record_rules
     red_green_expectation: red before (the module does not exist), green after
   - source: scripts/personas/plan_critic_sample.py
-    behavior: a shallow clone, an unresolvable rev, a start that is not an ancestor, an unparseable plan at a merge, an excluded sha that is no pick, an invalid record (under pick and under tally) and more than size records in one batch each exit non-zero with a class word
+    behavior: a shallow clone, an unresolvable rev, a start that is not an ancestor, an unparseable plan at a merge, an excluded sha that is no pick, an invalid record (under pick and under tally), a zero or non-numeric pause_at_misses and more than size records in one batch each exit non-zero with a class word
     verification_step: 3
     test_selector: tests/personas/test_plan_critic_sample_rules.py::test_refusals
     red_green_expectation: red before (the module does not exist), green after
 constraints:
   - The sample gates nothing; the audit session is no planning or build session (Decision 229, 2026-11-02 and 2026-12-15 Updates).
-  - No rule ends the sample. The third miss pauses it, with no further picks until the operator chooses; only T4.29 c6's remove plan ends it (Decision 229, 2026-12-15 Update).
+  - No rule ends the sample. The third miss paused it at 6 audits and the operator chose to finish all 30 (amendment 1), so no miss count pauses this batch; only T4.29 c6's remove plan ends it (Decision 229, 2026-12-15 Update).
   - Only the registered hash picks a plan (Decision 229, 2026-12-15 Update).
   - Records sit at audits/dual-run/plan_critic_sample/, inside Decision 117's boundary_patterns and outside the folder dual_run/records.py parses.
   - Records carry counts and class words only, never finding text (persona-dual-run.yaml header). Finding text goes only to the operator's report and to recs.
@@ -164,6 +178,9 @@ constraints:
   - No rescue agents or workaround loops (Decision 55); no assertion is loosened to get green (Decision 235).
 context:
   - 'Operator "write the plan" 2026-12-22 18:45 UTC, on a card for one batch of 30 (picks unchanged; pause at the third real miss; two or fewer in 30 means the operator chooses between ending and another batch; one report; fallback start 29 December; plans that nearly ran out of turns no longer always audited). It supersedes the 30/60-audit rules, the post on every miss and the always-audit rule in rec-6278''s text, and its 60-day rule falls away with them; this plan''s owner rewrites rec-6278''s context to say so when this plan merges.'
+  - 'Amendment 1 (2026-12-25): the batch paused at 6 audits with 4 misses (PR 3529, d42a5979). Operator card 2026-12-25 08:32 UTC: "Finish all 30 audits", whose note read "Needs a small change to the stop rule first". It amends the third-miss pause of the item above for this batch only; the start (c195511f), the records, the picks, the size and the judge are unchanged, and there is still one report, whose text now names the lifted pause. PR 3284 (7453a312) did execution_steps[0]-[7]; build PR 2 does execution_steps[8] and [9] only.'
+  - 'Amendment 1 facts: a planning-time prototype passes steps 1, 2, 3, 5 and 7 and adds one line to persona-dual-run.yaml (444 of 500 effective lines on main, 494 with PR 3564, which edits the same file and the log''s first row; whichever lands second takes both rows). Records written before build PR 2 keep the registration digest they were audited under. The two graduated registry entries name nodes that keep their names. scripts.ci_rca.red_overlap 2026-12-25: clear.'
+  - 'Decision-scout r3 (amendment 1) FLAGS_FOUND (one NOTE), CITE dec:229, dec:231. Decisions triaged: 265 of 265. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5 -- Finishing the fixed batch of 30 turns "4 misses in 6" into a usable measured miss rate for the DeepSeek critic. NOTE dec:221 (a stopping rule is committed before a run) folded: the row''s report and amendment_log both say the pause fired and was lifted after results were seen.'
   - 'Volume: 100 plan merges between the flip (8c7900a9, 2026-12-16) and 473ede2e (2026-12-22 18:43 UTC) under the registered encoding: 69 higher, 31 small; 22 picked (a planning-time prototype of step 4''s rules, which also gave the four pinned vectors). The rate was chosen on about 11 audits a month. 30 audits take about eight days at that pace.'
   - 'rec-6278 part 3 is already met: the first 30 critic runs after the 2026-12-19 re-pin had 0 budget_exhausted and 0 warned (limits 3% and 10%); 1 of 200 later runs reached the notice. The four later budget_exhausted runs are wall-clock hangs owned by rec-6437. Part 4''s kinds are read off the same listing; no other was seen.'
   - 'Binomial check of the pause (3 or more in 30): fires 19% at a 5% miss rate, 59% at 10%, 85% at 15%, 96% at 20%. A batch that ends at 0 to 2 does not prove a low miss rate, and the report says so.'
@@ -180,6 +197,7 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:069fca6710222bebae5e0f033308daa9620f515f3982b6b338201ae107deecde"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:81fda875f99f8f81e59f978a96a4865ef46f2812a1fc0257e1b4bd05bb4f248c"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:69979f51cabe0f72d2662c450f26ccaf8e1b8c22782ee1c7d51daff5b1251ac4"}
   - gate: plan-critique
     round: 1
     verdict: REVISE
@@ -229,6 +247,21 @@ gate_rounds:
       - {id: "10:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the purpose cites execution steps 1 and 2", disposition: applied-wording}
       - {id: "11:execution_steps[2]", severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "nature and cause_class are set when ruling is real or minor and null when it is not_real or cannot_tell; test_record_rules covers all four rulings", disposition: build-note}
       - {id: "11:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "a registration row without a well-formed batch, k or records key is a typed refusal under pick and tally; test_refusals covers it", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160008941970"
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "step 4 passed in PR 3284's build; if a count differs report the measured figure to this plan's owner, never loosen the jq assertion", disposition: build-note}
+      - {id: "5c:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "refuse a boolean or fractional pause_at_misses as registration_invalid instead of coercing it, with both cases in test_refusals", disposition: build-note}
+      - {id: "6:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "the pause is lifted after results were seen (Decision 221 cl.4, NS.6); the row's report and amendment_log both disclose it, as execution_steps[8] says", disposition: build-note}
+      - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "closes_criteria", subject: "empty closes_criteria is intended; no change owed", disposition: build-note}
+      - {id: "12n:context[2]", severity: nit, origin: mechanical, anchor: "context[2]", subject: "measure persona-dual-run.yaml's effective lines before and after the edit; the edit adds one line at most", disposition: build-note}
+      - {id: "11:execution_steps[9]", severity: nit, origin: judgement, anchor: "execution_steps[9]", subject: "the acceptance node's weakening entry may cite acceptance_criteria[0] (the null value) and the tally node's acceptance_criteria[4]", disposition: build-note}
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "context says the report text names the lifted pause rather than being unchanged", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -303,3 +336,17 @@ execution_steps:
     also edits a plan, a plan commit that also edits another path, a proof-only commit, a two-plan commit, an amendment of an audited plan and an excluded pick.
   - Execute the verification plan step by step; on an unrecoverable failure stop and report (Decision 55).
   - 'Report: what was built and the verification results. Tell the coordinator the merge sha, that the audit worker can start once the batch start exists, and that persona_samples and the fallback start are the reminder to set.'
+  - >-
+    Amendment 1, build PR 2. persona-dual-run.yaml samples.plan_critic.batch: pause_at_misses: null; outcomes.running = "fewer than
+    size audits and, when pause_at_misses is a number, fewer misses than it"; outcomes.paused = "pause_at_misses misses, never when
+    it is null; no further pick until the operator chooses, each miss routed per routing"; outcomes.owner_choice opens "size audits
+    and not paused; each miss routed per routing;" and is otherwise unchanged; report gains "; it says the pause of 3 fired at 6 audits
+    with 4 misses and was lifted"; one amendment_log row (accepted_values_extend, semantic_break true, summary 160 characters or
+    fewer that says the same and that size, picks and judge are unchanged). plan_critic_sample.py: Rules.pause is int or None, load_rules reads the key (a missing one is still
+    registration_invalid), keeps null, refuses a number below 1, and outcome skips the pause test on null. Tests: the acceptance
+    node asserts null, the paused text, the routing in owner_choice and the lifted pause in report; test_tally_outcome_at_each_boundary takes the pause as a parameter, keeps its five
+    cases at 3 and adds (29, 29, null, running) and (30, 30, null, owner_choice); test_refusals adds a zero pause.
+  - >-
+    Run steps 1 to 7. The changed assertions are the operator's choice, so each weakening candidate the diff lists is recorded in this plan's
+    weakening_dispositions in the same PR as planned-change citing acceptance_criteria[4]. Report the merge sha to the coordinator and
+    to the batch's audit worker, which resumes on it.

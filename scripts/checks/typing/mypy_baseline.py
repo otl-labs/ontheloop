@@ -32,10 +32,10 @@ from typing import Callable, Optional
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.checks._source_roots import declared_source_roots, import_env, prefixes
 
 _BASELINE_REL_PATH = "config/mypy_baseline.yaml"
 DEFAULT_ERROR_COUNT = 0
-_GOVERNED_PREFIXES = ("scripts/", "src/")
 
 _ERROR_LINE_RE = re.compile(r"^([^:]+):\d+: error: ")
 _FOUND_ERRORS_RE = re.compile(r"Found \d+ errors? in \d+ files?")
@@ -52,7 +52,7 @@ def load_baseline(path: Optional[Path] = None) -> dict[str, int]:
     return {str(k): int(v) for k, v in entries.items()}
 
 
-def _parse_error_counts(stdout: str) -> dict[str, int]:
+def _parse_error_counts(stdout: str, governed: tuple[str, ...]) -> dict[str, int]:
     """Parse mypy stdout into {repo-relative path: error count}.
 
     Counts only ': error:' lines, never ': note:' lines, and never the trailing
@@ -68,7 +68,7 @@ def _parse_error_counts(stdout: str) -> dict[str, int]:
         if not match:
             continue
         path = match.group(1).replace("\\", "/")
-        if not path.startswith(_GOVERNED_PREFIXES):
+        if not path.startswith(governed):
             continue
         counts[path] = counts.get(path, 0) + 1
     return counts
@@ -93,8 +93,13 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     result and returns {} (every file measures zero errors) -- that is NOT the same outcome as
     None, and callers must not conflate the two.
     """
+    declared = declared_source_roots(_common.ROOT)
+    if declared.state != "declared":
+        failed.append(f"mypy: {declared.reason}")
+        return None
     result = _common.run(
-        [_common.PYTHON, "-m", "mypy", "scripts/", "src/"],
+        [_common.PYTHON, "-m", "mypy", *(r.directory for r in declared.roots)],
+        env=import_env(_common.ROOT, declared.roots, "MYPYPATH"),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -103,7 +108,7 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     )
     stdout = result.stdout or ""
     if _FOUND_ERRORS_RE.search(stdout) or _SUCCESS_RE.search(stdout):
-        return _parse_error_counts(stdout)
+        return _parse_error_counts(stdout, prefixes(declared.roots))
 
     failed.append(
         "mypy proof-of-execution guard: stdout carried neither 'Found N errors in M files' nor "

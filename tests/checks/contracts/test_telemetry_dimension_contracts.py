@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -85,7 +87,8 @@ def test_writer_contract_idempotency_corrected() -> None:
     doc = _load("ducklake_writer")
     invariants = " ".join(doc["audit_invariants"])
     assert "MERGE-idempotent" not in invariants
-    assert "fresh write ULID per call" in invariants and "rec-4121" in invariants
+    assert "fresh write ULID per call" in invariants and "declared residual: history" in invariants
+    assert "rec-4121 a replay whose content differs" in comment_above(_text("ducklake_writer"), "audit_invariants")
     assert "write_boundary" in invariants and "telemetry_append" in invariants and "registration" in invariants
     assert any(e["date"] == "2026-10-05" and "PLAN-telemetry-table-registration" in e["summary"] for e in doc["amendment_log"])
 
@@ -119,12 +122,10 @@ def test_reader_contracts_document_read_version() -> None:
     )
     assert "read_version" in verbs["describe"]["response_codes"][200]
     invariants = " ".join(reader["audit_invariants"])
-    assert (
-        "write_boundary" in invariants
-        and "No reader action accepts caller-supplied SQL" in invariants
-        and "rec-3771" in invariants
-        and "rec-4024" in invariants
-    )
+    assert "write_boundary" in invariants and "No reader action accepts caller-supplied SQL" in invariants
+    assert "not a read-capability model, which is a declared residual" in invariants
+    comment = comment_above(_text("ducklake_reader"), "audit_invariants")
+    assert "rec-3771 owns the read-capability model" in comment and "rec-4024" in comment
     assert any(e["change_class"] == "field_add" and e["date"] == "2026-10-05" for e in reader["amendment_log"])
     engine = _text("read-engine")
     assert "read_version" in engine and "equality only" in engine

@@ -22,6 +22,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import declared_source_roots, import_bases
 
 _BOUNDARY = "docs/contracts/import-boundary.yaml"
 _PORTS = "docs/contracts/ports.yaml"
@@ -39,8 +40,8 @@ _ALLOWED_KEYS = {
 _TOP_KEYS = {"root_packages", "include_external_packages"}
 _GRAPH_SCRIPT = """
 import importlib.util, json, sys
-root, roots = sys.argv[1], json.loads(sys.argv[2])
-sys.path.insert(0, root)
+roots, bases = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+sys.path[:0] = bases
 import grimp
 dirs = {}
 for p in roots:
@@ -200,8 +201,16 @@ def _exempt(mod: str, loc: str | None, parents: list[str], roots: list[str]) -> 
 
 
 def _graph(root: Path, roots: list[str]) -> tuple[dict | None, list[str]]:
+    bases = import_bases(root, declared_source_roots(root).roots)
     run = subprocess.run(
-        [sys.executable, "-I", "-c", _GRAPH_SCRIPT, str(root), json.dumps(roots)],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            _GRAPH_SCRIPT,
+            json.dumps(roots),
+            json.dumps(bases),
+        ],
         cwd=root,
         capture_output=True,
         text=True,

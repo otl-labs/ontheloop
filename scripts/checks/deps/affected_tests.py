@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks import _common
+from scripts.checks._source_roots import SourceRoot, require_source_roots
 from scripts.checks._testpaths import (
     PYPROJECT_REL,
     TestRootsError,
@@ -73,7 +74,12 @@ from scripts.checks._testpaths import (
     declared_test_roots,
     roots_from_pyproject_text,
 )
-from scripts.checks.deps.affected_channels import is_extra_tree_py, new_file_reference_dirs, scan_reference_channels
+from scripts.checks.deps.affected_channels import (
+    distribution_dirs,
+    is_extra_tree_py,
+    new_file_reference_dirs,
+    scan_reference_channels,
+)
 from scripts.checks.deps.affected_graph import (
     _import_closure_channel,
     _is_changed_source_py,
@@ -136,7 +142,9 @@ def __getattr__(name: str) -> Path:
 _ADDED_OR_MODIFIED = ("A", "M", "??")
 
 
-def _data_edge_reference_candidates(entries: list[tuple[str, str]], roots: tuple[str, ...]) -> list[tuple[str, str]]:
+def _data_edge_reference_candidates(
+    entries: list[tuple[str, str]], roots: tuple[str, ...], source: tuple[SourceRoot, ...]
+) -> list[tuple[str, str]]:
     """(basename, relpath) candidates for the data-edge channel: any changed non-.py file
     (added/modified/untracked), any DELETED .py file (Incident B: a deleted test file's bytes are
     referenced, by basename, from a surviving meta-test), and any EXTRA-TREE .py file -- one
@@ -144,7 +152,7 @@ def _data_edge_reference_candidates(entries: list[tuple[str, str]], roots: tuple
     no graph node and no mirror-map entry, so a text edge is its only edge to a test at all."""
     candidates: list[tuple[str, str]] = []
     for status, path in entries:
-        if path.endswith(".py") and status != "D" and not is_extra_tree_py(path, roots):
+        if path.endswith(".py") and status != "D" and not is_extra_tree_py(path, roots, source):
             continue
         candidates.append((Path(path).name, path))
     return candidates
@@ -195,7 +203,7 @@ _SEGMENT_BREAKERS = frozenset("'\"/")
 
 
 def _data_edge_channel(
-    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...]
+    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...], source: tuple[SourceRoot, ...]
 ) -> tuple[set[str], set[str], set[str]]:
     """Single-pass scan of tests/**/test_*.py yielding (precise, mention, directory_reference) hits.
 
@@ -205,10 +213,10 @@ def _data_edge_channel(
     token (see _dotted_token_pattern).
     mention / directory_reference: see scripts/checks/deps/affected_channels.py.
     """
-    candidates = _data_edge_reference_candidates(entries, roots)
+    candidates = _data_edge_reference_candidates(entries, roots, source)
     dotted_patterns = _deleted_py_dotted_patterns(entries, repo_root)
     dotted_needles = _deleted_py_dotted_needles(entries, repo_root)
-    directory_paths = new_file_reference_dirs(entries)
+    directory_paths = new_file_reference_dirs(entries, distribution_dirs(repo_root, source))
     if not candidates and not dotted_patterns and not directory_paths:
         return set(), set(), set()
     segment_candidates = [(b, r) for b, r in candidates if not _SEGMENT_BREAKERS.intersection(b)]
@@ -421,16 +429,17 @@ def derive_affected_tests(
     try:
         if roots is None:
             raise roots_error or TestRootsError("testpaths are not declared")
+        source = require_source_roots(root)
         changed_tests_helper_files = [
             path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_tests_helper_py(path, roots)
         ]
         changed_source_files = [
-            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_source_py(path, roots)
+            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_source_py(path, roots, source)
         ] + changed_tests_helper_files
 
         direct, transitive, residue_distance = _import_closure_channel(changed_source_files, root, roots)
         direct |= _tests_tree_import_closure_channel(changed_tests_helper_files, root, roots)
-        precise_hits, mention_hits, directory_hits = _data_edge_channel(entries, root, roots)
+        precise_hits, mention_hits, directory_hits = _data_edge_channel(entries, root, roots, source)
         mirror_hits = _mirror_map_channel(changed_source_files, root)
         conftest_forced_hits, conftest_structural_hits = _conftest_subtree_channel(entries, root, roots)
         full_suite_forced = any(status in _ADDED_OR_MODIFIED and _is_root_conftest(path, roots) for status, path in entries)
