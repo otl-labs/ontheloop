@@ -16,7 +16,7 @@ import yaml
 
 from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
-from scripts.decisions.ids import parse_decision_id
+from scripts.decisions.ids import load_id_grammar, parse_decision_id
 from scripts.paths import ProjectPaths, resolve
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
@@ -65,6 +65,9 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
     if "ratified_via" in header:
         header["ratified_via"] = "Decision 240" if name == "glossary.yaml" else "the upstream repository"
+    if "projects_to" in header:
+        for key in ("generator", "note"):
+            header["projects_to"].pop(key, None)
     header.pop("provisional_v0", None)
     if "principal_classes" in (header.get("governance") or {}):
         header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
@@ -126,15 +129,13 @@ _OURS = re.compile(r"\bDecisions?[\s-]+#?\d+|\bdec[-:]\d+")
 def test_decisions_are_cited_by_otl_id(shipped: dict[str, str]) -> None:
     ids = {name: re.findall(r"\botl-\d+(?:#c\d+)?", text) for name, text in shipped.items()}
     assert sum(len(found) for found in ids.values()) >= 500
+    grammar = load_id_grammar()
     for found in ids.values():
-        assert [i for i in found if parse_decision_id(i).issuer != "otl"] == []
+        assert [i for i in found if parse_decision_id(i, grammar=grammar).issuer != "otl"] == []
     for name, text in shipped.items():
-        kept = dict(_samples(name, yaml.safe_load(text)))
-        left = {
-            path: value
-            for path, value in sc._strings(yaml.safe_load(text))
-            if _OURS.search(value.replace(kept.get(path) or "\0", ""))
-        }
+        data = yaml.safe_load(text)
+        kept = dict(_samples(name, data))
+        left = {path: value for path, value in sc._strings(data) if _OURS.search(value.replace(kept.get(path) or "\0", ""))}
         assert left.keys() <= {path for path, sample in kept.items() if sample is None}, name
 
 
@@ -371,6 +372,16 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     listed = [CONTRACTS + name for name in rows] + ["docs/plans/a.yaml"]
     first, second = sc.unshippable(table, listed, project)
     assert first == "a.yaml: note names a recommendation (rec-12)" and "gone.yaml" in second
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["telemetry-model-usage", "telemetry_agents", "telemetry_observations", "telemetry_sessions", "telemetry_transcripts"],
+)
+def test_a_table_contract_ships(name: str) -> None:
+    shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    assert shipped["fields"].keys() == yaml.safe_load(_source(f"{name}.yaml"))["fields"].keys()
+    assert not {"generator", "note"} & set(shipped["contract"].get("projects_to") or {})
 
 
 def test_the_first_contracts_ship() -> None:
