@@ -266,7 +266,7 @@ class _Sitting:
             if not self.state.restore_fn:
                 raise aws.RehearsalError("no function to delete scratch")
             self.step(aws.RESTORE_FN, "teardown_scratch", scratch_prefix=self.data_path)
-        except Exception:  # noqa: BLE001 -- fall back to agent_platform through the key builder
+        except Exception:  # noqa: BLE001 -- fall back to the dev profile through the key builder
             aws.delete_scratch(self.dev, self.run_id)
         return not aws.scratch_objects(self.dev, self.run_id)
 
@@ -337,7 +337,7 @@ def _write_and_verify(evidence: dict[str, Any], path: str | None) -> int:
 
 
 def version_recovery(args: argparse.Namespace) -> int:
-    """Versioning rehearsal as agent_platform, S3 calls only (contract sitting.version_recovery)."""
+    """Versioning rehearsal as the dev profile, S3 calls only (contract sitting.version_recovery)."""
     if args.profile:
         say("version-recovery runs as the dev profile only; --profile is refused")
         return 1
@@ -398,7 +398,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command != "verify-evidence":
-        args.dev_profile = resolve_aws_profile(args.dev_profile)
+        # A given name is kept: the resolver drops it under environment credentials, and boto3 would then use those.
+        args.dev_profile = args.dev_profile or resolve_aws_profile()
+        if not args.dev_profile:
+            say("no dev profile resolves; pass --dev-profile; nothing was created")
+            return 1
         if args.dev_profile in admin_profile_names():
             say("--dev-profile (or AWS_PROFILE) names an admin profile; nothing was created")
             return 1

@@ -150,3 +150,12 @@ def test_drain_glue_orphan_resolves_an_omitted_profile_and_refuses_an_admin_one(
     assert _drain(monkeypatch, phase=("converge", "--step", "verify")) == (1, [])
     for offline in (("remove", "--step", "correlate"), ("remove", "--step", "verify"), ("converge", "--step", "correlate")):
         assert _drain(monkeypatch, phase=offline) == (0, [None])
+
+
+def test_drain_glue_orphan_keeps_a_named_profile_under_environment_credentials(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "placeholder")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(project / "absent"))
+    assert _drain(monkeypatch, "--profile", "named") == (0, ["named"])
+    assert _drain(monkeypatch, "--profile", admin_profile_names()[0]) == (1, [])
