@@ -29,29 +29,29 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - test_decisions_are_cited_by_otl_id reads the id pattern once however many ids the shipped contracts hold.
-  - The test still parses every otl id of every shipped contract and refuses the same texts as before.
+  - The test still parses every otl id of every shipped contract and makes the same assertions, and the file's other tests pass unchanged.
   - No timeout is raised, no test is skipped or moved to another tier, and no file outside tests/ changes but the plan.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Take the pattern loader away from the id parser, then run the test on the real shipped forms; it passes only when it hands the parser its own pattern.
+    action: Count how often the test reads the contract that holds the id pattern, on the real shipped forms; it is once for all ids.
     command: |-
-      bin/venv-python -c "import tests.release.test_shipped_contract_form as t; from scripts.decisions import ids; from scripts.release import shipped_contract as sc; forms = {n: sc.shipped_form(n, t._source(n)) for n in t._names()}; ids.load_id_grammar = None; t.test_decisions_are_cited_by_otl_id(forms); print('id_pattern_read_once')"
-    expected: exit 0 and the literal printed; red before (TypeError, the parser loads the pattern itself for the first id).
-    fix_if: a TypeError names load_id_grammar; an id is still parsed without the pattern passed in
+      bin/venv-python -c "import tests.release.test_shipped_contract_form as t; from scripts.decisions import ids; from scripts.release import shipped_contract as sc; forms = {n: sc.shipped_form(n, t._source(n)) for n in t._names()}; real, reads = ids.contract_schema, []; ids.contract_schema = lambda name: (reads.append(name), real(name))[1]; t.test_decisions_are_cited_by_otl_id(forms); assert len(reads) == 1, len(reads); print('id pattern reads: %d' % len(reads))"
+    expected: exit 0 and the literal printed; red before (AssertionError, 838 reads).
+    fix_if: the AssertionError gives more than one read; an id is still parsed without the pattern passed in
     hermetic: true
-    expected_literals: ["id_pattern_read_once"]
+    expected_literals: ["id pattern reads: 1"]
     graduation: waive
     graduation_waiver_reason: The same test runs in every full tier under the 120 s limit that caught this; a registry entry would run it a second time to guard only its own speed.
   - step: 2
     phase: pre-deploy
-    action: The rec's node passes under coverage, as the full tier measures it, with a quarter of the full tier's limit; the whole file passes.
+    action: The rec's node passes under the full tier's coverage options with half its limit, run on its own; the whole file passes.
     command: |-
       set -e
-      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_decisions_are_cited_by_otl_id -q --cov=scripts --cov=src --cov-report= --timeout=30 --timeout-method=thread
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_decisions_are_cited_by_otl_id -q --cov=src --cov=packages/ontheloop-py/src/ontheloop --cov-report= --cov-fail-under=0 --timeout=60 --timeout-method=thread
       bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q
-    expected: both runs pass; red before (the first run is killed at 30 s, since the test took 91 s under coverage).
-    fix_if: the first run is killed; profile the test and find what it still reads per id
+    expected: both runs pass, the first in about 10 s (fixture 7 s, test 3 s); red before (the first run took 73 s here, so the 60 s limit ends it).
+    fix_if: the first run ends with "Timeout"; profile the test and find what it still reads per id
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A wall-clock bound depends on the machine, so it is a check for this build and no lasting oracle.
@@ -66,18 +66,18 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
 test_obligations:
   - source: tests/release/test_shipped_contract_form.py
-    behavior: every otl id in every shipped contract is parsed, with the id pattern read once
+    behavior: every otl id in every shipped contract is parsed inside the time limit (that the pattern is read once is step 1's claim, not the test's own)
     verification_step: 2
     test_selector: tests/release/test_shipped_contract_form.py::test_decisions_are_cited_by_otl_id
-    red_green_expectation: red before (killed at the step's 30 s limit under coverage), green after
+    red_green_expectation: red before (ended by the step's 60 s limit under coverage), green after
 constraints:
   - Raising a timeout, skipping the test or moving it to another tier is the operator's decision and is not done here.
   - Nothing the test asserts is loosened (Decision 235); it is the same test on the same ids.
   - scripts/decisions/ids.py stays as it is; its docstring says the default pattern is read on each call, and it takes a pattern from callers that parse many ids.
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "The red: main at 5e403a89 (PR 3600, rec-6783), CI run 51806429009, job 160161194862. The log shows the test start at 16:24:14.26Z and 'node down' for gw1 at 16:26:14.17Z, 119.9 s later. run_unit_tests passes --timeout 120 --timeout-method=thread (scripts/checks/_scaffolding.py), and that method ends the worker process. rec-7209's text says no timeout is configured; it looked at pyproject.toml only. No stack dump reached the log, so the kill is inferred from the time and the measurement."
-  - "Measured on 37b069d4: 838 ids, each parsed with a fresh read of decision-entry.yaml, are 54.9 s of 58.3 s under the profiler. The test alone takes 22 s, and 91 s under coverage; after the change 1 s and 2.3 s, plus about 7 s to build the module's fixture. The full tier adds three busy workers."
+  - "The red: main at 5e403a89 (PR 3600, rec-6783), CI run 51806429009, job 160161194862. The log shows the test start at 16:24:14.26Z and 'node down' for gw1 at 16:26:14.17Z, 119.9 s later. _build_unit_test_cmd passes --timeout 120 --timeout-method=thread (scripts/checks/_scaffolding.py), and that method ends the worker process. rec-7209's text says no timeout is configured; it looked at pyproject.toml only. No stack dump reached the log, so the kill is inferred from the time and the measurement. The next full run, on b157726d (run 51816003584), passed with the same test at 79.8 s, so the red comes and goes with the runner's load."
+  - "Measured on 37b069d4: 838 ids, each parsed with a fresh read of decision-entry.yaml, are 54.9 s of 58.3 s under the profiler. With its fixture the test takes 25 s alone and 73 s under the full tier's coverage options; after the change 4 s and 10 s. The full tier adds three busy workers."
   - "The next slowest test of the file took 53 s in that CI run (its own evaluator test), under half the limit; not changed here."
   - "Route: Decision 226 Track B. CI filed the red as product_regression, and correct_rec_context refuses to re-track a red to test_defect, so the fast lane is closed to it although only a test changes."
   - "Landing: this plan merges first and the build follows from main, one PR each (Decision 76 cl.3). One PR for both, as in rec-7095's repair (PR 3574), was weighed and dropped: that red failed the plan's own PR, and this one does not."
@@ -89,6 +89,7 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:22dbd4efe724a2bd3503d05ab135035e5711eb13edf543f001a49c600c492e97"}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 1, nits: 7, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160215962198", findings: [{id: "5d:verification_plan[step=2].command", severity: blocking, origin: mechanical, anchor: "verification_plan[step=2].command", subject: "The scoped coverage run needs --cov-fail-under=0; reproduced, 0.88% against 37%.", disposition: fixed}, {id: "10:verification_plan[step=2].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected", subject: "The limit is now 60 s against a measured 10 s with the fixture.", disposition: fixed}, {id: "5d:verification_plan[step=1].command", severity: nit, origin: judgement, anchor: "verification_plan[step=1].command", subject: "Step 1 now counts the reads, however the test names the loader.", disposition: fixed}, {id: "5d:context[0]", severity: nit, origin: mechanical, anchor: "context[0]", subject: "The builder of the full tier's command is _build_unit_test_cmd.", disposition: fixed}, {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "The criterion says what the test asserts.", disposition: fixed}, {id: "12c:verification_plan[step=2].action", severity: nit, origin: judgement, anchor: "verification_plan[step=2].action", subject: "Step 2 uses the full tier's own coverage options; the red was measured again with them (73 s, not 91 s).", disposition: fixed}, {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "The obligation claims the time limit; reading once is step 1's claim.", disposition: fixed}, {id: "12k:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "The closure_artifact stamp is an execution step.", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -99,6 +100,7 @@ execution_steps:
   - Run step 1's command on the unchanged test and see it fail.
   - tests/release/test_shipped_contract_form.py, test_decisions_are_cited_by_otl_id only.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Stamp the closure_artifact named in context on rec-7209 with correct_rec_context and read it back, before the merge.
   - Merge per git-ops.yaml with the Resolves trailer for rec-7209; read it back as closed and main's next full tier as green.
   - 'Report: what was implemented, verification results'
 rollback: Revert the build commit. No stored data changes.
