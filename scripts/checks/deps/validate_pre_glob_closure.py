@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Iterable, Mapping
 
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._schema import Entry
+from scripts.checks._source_roots import require_source_roots, resolve_module
 
 if TYPE_CHECKING:  # networkx is imported only by the deferred scripts.dependency_graph import
     import networkx as nx
@@ -139,11 +140,8 @@ def _glob_match(path: str, glob: str) -> bool:
 def _module_to_repo_path(module: str, root: Path) -> str | None:
     """Inverse of scripts.dependency_graph._file_to_module for the two node shapes build_graph
     produces: a plain module, and a package node whose file is its `__init__.py`."""
-    base = module.replace(".", "/")
-    for candidate in (f"{base}.py", f"{base}/__init__.py"):
-        if (root / candidate).is_file():
-            return candidate
-    return None
+    found = resolve_module(module, root, require_source_roots(root))
+    return found.relative_to(root).as_posix() if found else None
 
 
 def _module_body_is_trivial(repo_path: str, root: Path) -> bool:
