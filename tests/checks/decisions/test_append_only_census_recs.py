@@ -280,13 +280,20 @@ class TestFileOnFinding:
 
         calls: list[tuple] = []
         monkeypatch.setattr(portal_mod, "file_rec", lambda fields, profile=None: calls.append(("file", profile)) or "rec-77")
-        monkeypatch.setattr(
-            portal_mod, "update_rec", lambda rec_id, updates, profile=None: calls.append(("update", rec_id, profile)) or True
-        )
+
+        def update_rec(rec_id, updates, profile=None, acceptance_verdict=None):
+            calls.append(("update", rec_id, profile, "status" in updates, acceptance_verdict))
+            return True
+
+        monkeypatch.setattr(portal_mod, "update_rec", update_rec)
         data = _result([_entry()], replayed=[M1, M2])
         rows = [_stored(_entry(merge=M2), rec_id="rec-5")]
         assert recs.main(["--file", _write(tmp_path, data), "--profile", "p"], rows=rows) == 0
-        assert calls == [("file", "p"), ("update", "rec-5", "p")]
+        record = {"rec_id": "rec-5", "basis": "monitor_cleared"}
+        assert calls == [("file", "p"), ("update", "rec-5", "p", True, record)]
+        writer = recs._Writer(portal_caller=None, profile="p", dry_run=False)
+        writer._call("update", {"id": "rec-5", "context": "x"})
+        assert calls[-1] == ("update", "rec-5", "p", False, None)
 
 
 class TestAcceptanceShape:

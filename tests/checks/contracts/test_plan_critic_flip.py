@@ -69,6 +69,12 @@ def test_plan_md_step_9_has_the_actions_lane() -> None:
     assert "mark-ready starts no new critic run" in text
 
 
+def test_the_actions_lane_names_the_results_artifact_by_attempt() -> None:
+    lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
+    assert "highest-numbered persona-verdict-results-<attempt> artifact" in lane
+    assert "persona-verdict-results-fallback-<attempt> artifact's `plan_critic.json`" in lane
+
+
 def test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun() -> None:
     lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
     assert (

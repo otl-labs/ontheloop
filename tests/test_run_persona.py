@@ -41,6 +41,20 @@ def test_result_alone_on_stdout_and_events_per_turn(tmp_path, monkeypatch, capsy
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def test_a_library_print_during_the_run_never_reaches_stdout(tmp_path, monkeypatch, capsys):
+    script = _patch(monkeypatch, [fakes.final()])
+
+    async def noisy(*args, **kwargs):
+        print("\nGive Feedback / Get Help")
+        return await script(*args, **kwargs)
+
+    monkeypatch.setattr("scripts.llm.litellm_transport.acomplete", noisy)
+    assert run_persona.main(_args(tmp_path)) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["outcome"] == "success" and captured.out.count("\n") == 1
+    assert "Give Feedback" in captured.err
+
+
 def test_failure_value_is_still_exit_zero(tmp_path, monkeypatch, capsys):
     _patch(monkeypatch, [])
     assert run_persona.main(_args(tmp_path, {"change_id": "c"})) == 0

@@ -13,6 +13,7 @@ rather than an rc-2 collection error.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -22,10 +23,13 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.preflight import _common as preflight_common
+from scripts import paths
+from scripts.paths import use_project
 from scripts.preflight import context_docs
 
 boto3 = pytest.importorskip("boto3")
+
+_CHECKOUT = Path(__file__).resolve().parents[3]
 
 
 def _yaml_for(*tables: str) -> str:
@@ -59,19 +63,23 @@ _FAILING_RUN = {
 }
 
 
-def _root(tmp_path: Path, *, checks: dict[str, str] | None = None, dq_payload: str | None = None) -> Path:
+def _project() -> Path:
+    return paths.current().project_root
+
+
+def _root(root: Path, *, checks: dict[str, str] | None = None, dq_payload: str | None = None) -> Path:
     """Build a synthetic repo root: optional config/agent/data_quality check files, optional
     logs/debug/dq-latest.json payload."""
     if checks is not None:
-        dq_dir = tmp_path / "config" / "agent" / "data_quality"
-        dq_dir.mkdir(parents=True)
+        dq_dir = root / "config" / "agent" / "data_quality"
+        dq_dir.mkdir(parents=True, exist_ok=True)
         for name, body in checks.items():
             (dq_dir / name).write_text(body, encoding="utf-8")
     if dq_payload is not None:
-        debug = tmp_path / "logs" / "debug"
-        debug.mkdir(parents=True)
+        debug = root / "logs" / "debug"
+        debug.mkdir(parents=True, exist_ok=True)
         (debug / "dq-latest.json").write_text(dq_payload, encoding="utf-8")
-    return tmp_path
+    return root
 
 
 class TestDataQualityCoverage:
@@ -79,7 +87,8 @@ class TestDataQualityCoverage:
         """Live-tree-coupled: reads the REAL config/agent/data_quality corpus. Its assertion
         messages name the DATA condition first, so a red run is triaged as data versus code without
         opening the source."""
-        live = context_docs.check_data_quality_coverage()
+        with use_project(_CHECKOUT):
+            live = context_docs.check_data_quality_coverage()
         assert live.get("coverage_error") is None, (
             f"{_LIVE_DQ_DATA} -- the live check corpus reported a coverage_error: {live.get('coverage_error')}"
         )
@@ -90,36 +99,30 @@ class TestDataQualityCoverage:
         """The retired config/data_quality path is NOT read -- a check file parked there must not
         contribute, and the agent subtree must. The two corpora are deliberately DIFFERENT sizes,
         so reading the wrong directory yields a different count rather than the same one."""
-        root = _root(tmp_path, checks={"alpha.yaml": _ALPHA_BETA})
+        root = _root(_project(), checks={"alpha.yaml": _ALPHA_BETA})
         legacy = root / "config" / "data_quality"
         legacy.mkdir(parents=True)
         (legacy / "legacy.yaml").write_text(_yaml_for("t_x", "t_y", "t_z"), encoding="utf-8")
-        monkeypatch.setattr(preflight_common, "ROOT", root)
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] == 2, result
         assert result["tables_covered"] == 2, result
 
     def test_tables_covered_counts_distinct_tables_across_files(self, tmp_path: Path, monkeypatch) -> None:
         """t_beta appears in BOTH files: a per-file sum would report 4 tables for 3 real ones."""
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, checks={"a.yaml": _ALPHA_BETA, "b.yaml": _BETA_GAMMA}))
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA, "b.yaml": _BETA_GAMMA})
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] == 4, result
         assert result["tables_covered"] == 3, result
 
     def test_missing_directory_yields_none_counts_and_a_path_naming_error(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(preflight_common, "ROOT", tmp_path)
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] is None, result
         assert result["tables_covered"] is None, result
         assert "dq config dir missing" in result["coverage_error"], result
-        assert str(tmp_path) in result["coverage_error"], result
+        assert str(_project()) in result["coverage_error"], result
 
     def test_unparseable_check_file_is_partial_and_single_line(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(
-            preflight_common,
-            "ROOT",
-            _root(tmp_path, checks={"good.yaml": _ALPHA_BETA, "broken.yaml": "tables: [unclosed\n  : :\n"}),
-        )
+        _root(_project(), checks={"good.yaml": _ALPHA_BETA, "broken.yaml": "tables: [unclosed\n  : :\n"})
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] == 2, result
         assert len(result["load_errors"]) == 1, result
@@ -133,7 +136,7 @@ class TestDataQualityCoverage:
         here too, so only the dq directory is denied and importlib's own scandir calls are not. The
         patch targets the os MODULE rather than context_docs.os, so this case fails on its
         assertion against a tree that has no scandir probe at all, never on an AttributeError."""
-        root = _root(tmp_path, checks={"a.yaml": _ALPHA_BETA})
+        root = _root(_project(), checks={"a.yaml": _ALPHA_BETA})
         dq_dir = root / "config" / "agent" / "data_quality"
         real_scandir = os.scandir
 
@@ -142,7 +145,6 @@ class TestDataQualityCoverage:
                 raise PermissionError(13, "Permission denied")
             return real_scandir(path, *args, **kwargs)
 
-        monkeypatch.setattr(preflight_common, "ROOT", root)
         monkeypatch.setattr(os, "scandir", _deny)
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] is None, result
@@ -154,24 +156,22 @@ class TestDataQualityCoverage:
     def test_config_data_quality_path_that_is_a_file_yields_unknown(self, tmp_path: Path, monkeypatch) -> None:
         """Distinct cell from the directory-shaped dq-latest.json: here the COVERAGE side's
         is_dir guard is what routes to None plus a coverage_error."""
-        (tmp_path / "config" / "agent").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality").write_text("not a directory", encoding="utf-8")
-        monkeypatch.setattr(preflight_common, "ROOT", tmp_path)
+        (_project() / "config" / "agent").mkdir(parents=True)
+        (_project() / "config" / "agent" / "data_quality").write_text("not a directory", encoding="utf-8")
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] is None, result
         assert "dq config dir missing" in result["coverage_error"], result
 
 
 class TestDataQualityHealthRenderer:
-    def _drive(self, monkeypatch, root: Path, capsys: pytest.CaptureFixture) -> tuple[str, str]:
-        monkeypatch.setattr(preflight_common, "ROOT", root)
+    def _drive(self, capsys: pytest.CaptureFixture) -> tuple[str, str]:
         context_docs.print_data_quality_health()
         captured = capsys.readouterr()
         return captured.out, captured.err
 
     def test_failing_verdict_prints_and_warns(self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture) -> None:
-        root = _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}, dq_payload=json.dumps(_FAILING_RUN))
-        out, err = self._drive(monkeypatch, root, capsys)
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA}, dq_payload=json.dumps(_FAILING_RUN))
+        out, err = self._drive(capsys)
         assert "Last run: FAIL" in out, out
         assert "2 checks across 2 tables" in out, out
         assert "verdict=FAIL" in err, err
@@ -181,8 +181,8 @@ class TestDataQualityHealthRenderer:
     ) -> None:
         """The exact production configuration that swallowed a live FAIL: coverage unavailable
         AND a failing run on disk."""
-        root = _root(tmp_path, dq_payload=json.dumps(_FAILING_RUN))
-        out, err = self._drive(monkeypatch, root, capsys)
+        _root(_project(), dq_payload=json.dumps(_FAILING_RUN))
+        out, err = self._drive(capsys)
         assert "Last run: FAIL" in out, out
         assert "coverage UNKNOWN" in out, out
         assert "verdict=FAIL" in err, err
@@ -190,7 +190,8 @@ class TestDataQualityHealthRenderer:
 
     def test_degraded_verdict_earns_its_warn(self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture) -> None:
         payload = dict(_FAILING_RUN, verdict="DEGRADED", unavailable=3)
-        out, err = self._drive(monkeypatch, _root(tmp_path, dq_payload=json.dumps(payload)), capsys)
+        _root(_project(), dq_payload=json.dumps(payload))
+        out, err = self._drive(capsys)
         assert "Last run: DEGRADED" in out, out
         assert "/3U" in out, out
         assert "verdict=DEGRADED" in err, err
@@ -201,7 +202,8 @@ class TestDataQualityHealthRenderer:
         session open quieter than DEGRADED, which exits zero. The orient skill's data-quality row
         already scores HARD_GATE as GAP, so a silent producer and an alarmed consumer disagree."""
         payload = dict(_FAILING_RUN, verdict="HARD_GATE", failed=1)
-        out, err = self._drive(monkeypatch, _root(tmp_path, dq_payload=json.dumps(payload)), capsys)
+        _root(_project(), dq_payload=json.dumps(payload))
+        out, err = self._drive(capsys)
         assert "Last run: HARD_GATE" in out, out
         assert "verdict=HARD_GATE" in err, err
 
@@ -214,8 +216,8 @@ class TestDataQualityHealthRenderer:
         warned: set[str] = set()
         for verdict in _RUN_VERDICTS:
             payload = dict(_FAILING_RUN, verdict=verdict)
-            root = _root(tmp_path / verdict.lower(), dq_payload=json.dumps(payload))
-            out, err = self._drive(monkeypatch, root, capsys)
+            _root(_project(), dq_payload=json.dumps(payload))
+            out, err = self._drive(capsys)
             assert f"Last run: {verdict}" in out, (verdict, out)
             if f"verdict={verdict}" in err:
                 warned.add(verdict)
@@ -224,7 +226,8 @@ class TestDataQualityHealthRenderer:
     def test_never_run_prints_the_never_line_without_a_warn(
         self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture
     ) -> None:
-        out, err = self._drive(monkeypatch, _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}), capsys)
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA})
+        out, err = self._drive(capsys)
         assert "Last run: never" in out, out
         assert "[WARN]" not in err, err
 
@@ -233,8 +236,8 @@ class TestDataQualityHealthRenderer:
     ) -> None:
         """The SILENCE half: a healthy verdict with real coverage earns no stderr line at all."""
         payload = dict(_FAILING_RUN, verdict="PASS", errored=0)
-        root = _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}, dq_payload=json.dumps(payload))
-        out, err = self._drive(monkeypatch, root, capsys)
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA}, dq_payload=json.dumps(payload))
+        out, err = self._drive(capsys)
         assert "Last run: PASS" in out, out
         assert "2 checks across 2 tables" in out, out
         assert err == "", err
@@ -244,7 +247,8 @@ class TestDataQualityHealthRenderer:
     ) -> None:
         """An EMPTY directory that exists reports a truthful zero, but a bare zero reads as clean:
         the count is printed AND named on stderr, so no zero is silent."""
-        out, err = self._drive(monkeypatch, _root(tmp_path, checks={}), capsys)
+        _root(_project(), checks={})
+        out, err = self._drive(capsys)
         assert "0 checks across 0 tables" in out, out
         assert "coverage is ZERO from a directory that EXISTS" in err, err
 
@@ -262,8 +266,8 @@ class TestDataQualityHealthRenderer:
         UNAVAILABLE, which exists only at per-CHECK grain, was unreachable there while HARD_GATE,
         the most severe verdict of the six, was alarming nobody. The assertion is re-shaped to the
         corrected set, never loosened away from exact equality."""
-        root = _root(tmp_path, dq_payload="{not json at all")
-        out, err = self._drive(monkeypatch, root, capsys)
+        root = _root(_project(), dq_payload="{not json at all")
+        out, err = self._drive(capsys)
         assert "Last run: verdict UNKNOWN" in out, out
         assert "could not be read" in out, out
         assert "[WARN] data-quality last run is UNKNOWN, not clean" in err, err
@@ -275,16 +279,16 @@ class TestDataQualityHealthRenderer:
     ) -> None:
         """IsADirectoryError is an OSError and NOT a ValueError -- this is the cell that proves
         _read_last_dq_run's catch was not narrowed to ValueError/JSONDecodeError."""
-        (tmp_path / "logs" / "debug" / "dq-latest.json").mkdir(parents=True)
-        out, err = self._drive(monkeypatch, tmp_path, capsys)
+        (_project() / "logs" / "debug" / "dq-latest.json").mkdir(parents=True)
+        out, err = self._drive(capsys)
         assert "Last run: verdict UNKNOWN" in out, out
         assert "[WARN] data-quality last run is UNKNOWN, not clean" in err, err
 
     def test_load_error_is_surfaced_as_a_partial_coverage_warn(
         self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture
     ) -> None:
-        root = _root(tmp_path, checks={"good.yaml": _ALPHA_BETA, "broken.yaml": "tables: [unclosed\n  : :\n"})
-        out, err = self._drive(monkeypatch, root, capsys)
+        _root(_project(), checks={"good.yaml": _ALPHA_BETA, "broken.yaml": "tables: [unclosed\n  : :\n"})
+        out, err = self._drive(capsys)
         assert "2 checks across 2 tables" in out, out
         assert "coverage is PARTIAL" in err, err
         assert "broken.yaml" in err, err
@@ -296,7 +300,7 @@ class TestDataQualityTotality:
     .result(), so a raise for any of these shapes bricks session open."""
 
     def test_unimportable_loader_yields_unknown(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}))
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA})
         monkeypatch.setitem(sys.modules, "scripts.data_quality_runner", None)
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] is None, result
@@ -310,18 +314,18 @@ class TestDataQualityTotality:
         and print_data_quality_health is the FIRST call in main()."""
         for verdict in (["FAIL", "DEGRADED"], {"nested": "FAIL"}):
             payload = json.dumps(dict(_FAILING_RUN, verdict=verdict))
-            monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path / str(id(verdict)), dq_payload=payload))
+            _root(_project(), dq_payload=payload)
             context_docs.print_data_quality_health()
             assert "Last run:" in capsys.readouterr().out
 
     def test_non_mapping_payload_is_a_null_verdict_with_a_read_error(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, dq_payload='["a", "list"]'))
+        _root(_project(), dq_payload='["a", "list"]')
         result = context_docs.check_data_quality_coverage()
         assert result["last_run"]["verdict"] is None, result
         assert "does not carry a JSON object" in result["last_run"]["read_error"], result
 
     def test_empty_payload_file_is_a_null_verdict_with_a_read_error(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, dq_payload=""))
+        _root(_project(), dq_payload="")
         result = context_docs.check_data_quality_coverage()
         assert result["last_run"]["verdict"] is None, result
         assert "could not be read" in result["last_run"]["read_error"], result
@@ -329,7 +333,7 @@ class TestDataQualityTotality:
     def test_unreadable_dq_directory_returns_a_value(self, tmp_path: Path, monkeypatch) -> None:
         """os.scandir raising for the configured directory routes to the UNKNOWN sentinel rather
         than out of check_data_quality_coverage, which runs at the first call in main()."""
-        root = _root(tmp_path, checks={"a.yaml": _ALPHA_BETA})
+        root = _root(_project(), checks={"a.yaml": _ALPHA_BETA})
         dq_dir = root / "config" / "agent" / "data_quality"
         real_scandir = os.scandir
 
@@ -338,7 +342,6 @@ class TestDataQualityTotality:
                 raise OSError(5, "Input/output error")
             return real_scandir(path, *args, **kwargs)
 
-        monkeypatch.setattr(preflight_common, "ROOT", root)
         monkeypatch.setattr(os, "scandir", _deny)
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] is None, result
@@ -351,7 +354,7 @@ class TestDataQualityTotality:
         that is neither one of the runner's six run verdicts nor null, so the orient gauge had no
         state for it. A readable payload with no verdict key is now the named degraded state: a
         null verdict rendered as UNKNOWN plus a read_error naming the missing key and a stderr WARN."""
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, dq_payload="{}"))
+        _root(_project(), dq_payload="{}")
         context_docs.print_data_quality_health()
         captured = capsys.readouterr()
         assert "Last run: verdict UNKNOWN" in captured.out, captured.out
@@ -365,7 +368,7 @@ class TestDataQualityTotality:
     ) -> None:
         """A JSON null (or empty-string) verdict is the same condition as a missing key -- no run
         verdict -- so it must take the same route, never coerce to the string 'None' that no gauge maps."""
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, dq_payload='{"verdict": null, "passed": 1}'))
+        _root(_project(), dq_payload='{"verdict": null, "passed": 1}')
         context_docs.print_data_quality_health()
         captured = capsys.readouterr()
         assert "Last run: verdict UNKNOWN" in captured.out, captured.out
@@ -377,7 +380,7 @@ class TestDataQualityTotality:
     def test_checks_without_a_table_are_counted_but_cover_no_table(self, tmp_path: Path, monkeypatch) -> None:
         """The check COUNT is gated on the checks list, not on the table set: a loader whose checks
         carry table=None still counts them and covers zero tables, never inflating tables_covered."""
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}))
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA})
         with patch("scripts.data_quality_runner.load_checks", return_value=([SimpleNamespace(table=None)] * 2, None)):
             result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] == 2, result
@@ -394,7 +397,7 @@ class TestDataQualityTotality:
             def __bool__(self) -> bool:
                 return True
 
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}))
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA})
         with patch("scripts.data_quality_runner.load_checks", return_value=(_TruthyIter(), None)):
             result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] == 0, result
@@ -406,7 +409,21 @@ class TestDataQualityTotality:
         OSError outside (ENOENT, ENOTDIR, EBADF, ELOOP), and ENAMETOOLONG and EACCES are both
         outside it -- so a permission-denied config/agent under a non-root runner reaches the same
         branch. Both probes must sit inside a guard, or the FIRST call in main() raises."""
-        monkeypatch.setattr(preflight_common, "ROOT", Path("/" + "n" * 300))
+        denied = {_project() / "config" / "agent" / "data_quality", _project() / "logs" / "debug" / "dq-latest.json"}
+        real_exists, real_is_dir = Path.exists, Path.is_dir
+
+        def _exists(path: Path, *args, **kwargs):
+            if path in denied:
+                raise OSError(errno.ENAMETOOLONG, "File name too long")
+            return real_exists(path, *args, **kwargs)
+
+        def _is_dir(path: Path, *args, **kwargs):
+            if path in denied:
+                raise OSError(errno.ENAMETOOLONG, "File name too long")
+            return real_is_dir(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "exists", _exists)
+        monkeypatch.setattr(Path, "is_dir", _is_dir)
         result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] is None, result
         assert result["tables_covered"] is None, result
@@ -418,7 +435,7 @@ class TestDataQualityTotality:
         """The CONSUMPTION of load_checks' return, not the call: a loader that yields objects with
         no .table raises AttributeError where the generator is drained, so that expression belongs
         inside the same per-file guard as the call. One bad file is PARTIAL, never a raise."""
-        monkeypatch.setattr(preflight_common, "ROOT", _root(tmp_path, checks={"a.yaml": _ALPHA_BETA}))
+        _root(_project(), checks={"a.yaml": _ALPHA_BETA})
         with patch("scripts.data_quality_runner.load_checks", return_value=([object()], None)):
             result = context_docs.check_data_quality_coverage()
         assert result["checks_defined"] == 0, result
@@ -427,7 +444,6 @@ class TestDataQualityTotality:
         assert result["load_errors"][0].startswith("a.yaml: "), result
 
     def test_bare_root_returns_a_value(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(preflight_common, "ROOT", tmp_path)
         result = context_docs.check_data_quality_coverage()
         assert result["last_run"] is None, result
         assert result["checks_defined"] is None, result

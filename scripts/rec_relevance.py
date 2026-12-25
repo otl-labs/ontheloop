@@ -194,7 +194,7 @@ def implement_recheck(rec_ids: list[str], *, reader=None) -> list[tuple[str, str
         verdict, evidence = evaluate_rec_relevance(rec, run_acceptance_probe=True)
         proposal = None
         if verdict not in ("relevant", "unknown", "satisfied"):
-            proposal = portal.propose_or_close_rec(rec_id, verdict, evidence, deterministic=False)
+            proposal = portal.propose_or_close_rec(rec_id, verdict, evidence)
         results.append((rec_id, verdict, evidence, proposal))
     return results
 

@@ -74,17 +74,22 @@ def test_standard_records_the_ops_source() -> None:
         "never a moved anchor",
         "a date never moves later",
         "validate_ops_rule_source",
+        "decision 181 cl.2",
+    ):
+        assert phrase in statement, phrase
+    held = yaml.safe_load((_CONTRACTS.parents[1] / "ontheloop/warehouse/write_rule_coverage.yaml").read_text(encoding="utf-8"))
+    coverage = _norm("; ".join(f"{surface} -> {text}" for surface, text in held["surfaces"].items()))
+    for phrase in (
         "ops writer (src/common/ducklake_write_rules.py over src/row_rules/rules.py",
         "--lambda-row-rules smoke gate",
         "validate_write_time_enforcement_conformance",
         "rec-4167",
         "rec-4166",
-        "decision 181 cl.2",
         "the portal -> write_validators.py gate_write, the writer's own gate run as a derived pre-check",
         "inserts every rule, updates and upserts undated rules only",
         "ops.yaml -> dq backstops only, held never stricter than the contract by validate_ops_rule_source",
     ):
-        assert phrase in statement, phrase
+        assert phrase in coverage, phrase
     assert "(its portal row-rule gate plan)" not in statement
 
 

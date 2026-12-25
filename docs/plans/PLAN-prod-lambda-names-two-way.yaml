@@ -1,0 +1,178 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: prod-lambda-names-two-way
+intent: >-
+  A Lambda function declared in prod Terraform but missing from the one list of prod functions
+  (build-lambda.yaml deploy_targets.prod_functions) fails the deploy-channel check, so no function can be provisioned
+  without a deploy channel and a drift watch; today only the reverse is caught (rec-6213).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-prod-lambda-names-two-way.yaml
+phase: T4.40 (in_progress; follows c51's rec-6156, closes no criterion)
+cites: [dec:125, dec:283, dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+  action: Modify
+  purpose: >-
+    The prod Terraform leg compares equal sets, and the prod class is read from every terraform/personal/*.tf that is not
+    ducklake*.tf instead of one named file. New _class_tf_paths(class_label) returns a class's files; _PROD_TF_GLOBS and
+    _actual_decoupled_state's glob_pattern parameter go, so the name leg and the ignore_changes scan read the same files.
+    The one failure message names both sets. The two docstrings that name the single file or say "subset" are corrected.
+    No other leg changes.
+- file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+  action: Modify
+  purpose: >-
+    New parametrized test_prod_function_names_terraform_two_way (rec-6213's acceptance node), four cases. No assertion
+    changes. _PROD_TF_DECOUPLED loses the retired findings-processor function, which its own contract never listed; the
+    unused _PROD_TF_COUPLED goes; test_prod_partial_rollout_fails, which needs two functions, lists the second one in its
+    contract, manifest and workflow through a new helper, _list_everywhere. The file has 498 of 500 SLOC, so its fixture
+    texts and _write_tree move verbatim, under the same names, to the new module below and are imported back.
+- file: tests/checks/ops_governance/_deploy_channel_trees.py
+  action: Create
+  purpose: The fixture texts and _write_tree moved out of the test file (Decision 128's decomposition); holds no test and no assertion.
+- file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+  action: Modify
+  purpose: >-
+    test_stray_coupled_prod_lambdas_tf_is_not_scanned pins today's one-file scan. It becomes
+    test_stray_function_in_another_file_fails, five cases, the first being the same stray coupled prod_lambdas.tf, which
+    now fails with exactly two messages (partial rollout, then the names). The module docstring follows. The other two tests stay.
+closes_criteria: []
+bundled_recommendations: [rec-6213]
+followon_recs: [rec-6907]
+infrastructure_dependencies: []
+acceptance_criteria:
+- A function in any non-ducklake terraform/personal file that prod_functions does not list fails the check, whichever file it is in and whether its name is a literal or a local (VP 1).
+- A prod_functions name that prod Terraform does not declare still fails, a function in a ducklake*.tf file is not counted as prod, and an unresolvable name still fails closed (VP 1).
+- Exactly one earlier assertion changes, the stray prod_lambdas.tf outcome, from no failure to a named failure; every other one is unchanged and passes (VP 1, 3).
+- The check passes on the real tree (VP 2).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The two-way comparison and every earlier leg, on fixture trees.
+  command: >-
+    bin/venv-python -m pytest -q
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_names_terraform_two_way
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_name_copies_equal_contract
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_lambda_runtime_copies_equal_contract
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_copy_legs_fail_closed_on_unreadable_terraform
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::TestValidateDeployChannelConformance
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::TestDeployChannelBlockExtraction
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_baseline_tree_passes
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_stray_function_in_another_file_fails
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_absent_dispatcher_file_names_only_that_file
+  expected: exit 0, every node passes; with the tests edited and the check not, six cases fail (stray-in-terraform, missing-from-terraform, coupled, literal, local-in-another-file, unresolved) and the other three new cases pass both ways
+  fix_if: a case fails; correct the check, never the assertion
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: the registry entry deploy-channel-conformance-unit-tests already runs the first test file whole, and the full tier runs both
+- step: 2
+  phase: pre-deploy
+  action: The check passes on this repository's own Terraform and contract, and a stray function in a new file is caught there.
+  command: >-
+    T=$(mktemp -d) && mkdir -p "$T/docs" "$T/src/lambdas" "$T/.github" && cp -r terraform "$T/" && cp -r docs/contracts "$T/docs/"
+    && cp -r src/lambdas/data-pipeline "$T/src/lambdas/" && cp -r .github/workflows "$T/.github/"
+    && printf 'resource "aws_lambda_function" "s" {\n  function_name = "agent-platform-stray"\n  lifecycle {\n    ignore_changes = [source_code_hash]\n  }\n}\n' > "$T/terraform/personal/stray.tf"
+    && bin/venv-python -c "import pathlib, sys;
+    from scripts.checks import _common;
+    from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v;
+    clean, stray = [], [];
+    v(clean);
+    _common.ROOT = pathlib.Path(sys.argv[1]);
+    v(stray);
+    print('clean', len(clean), 'stray', len(stray), 'named', sum('agent-platform-stray' in f for f in stray))" "$T"
+  expected: exit 0; no failure on the real tree, and one failure on the copy, naming the added function
+  expected_literals: ["clean 0 stray 1 named 1"]
+  fix_if: the real tree fails (a function or a contract row is missing; report it, never edit Terraform here) or the stray passes
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the full tier runs the check on the real tree on every merge, and the stray case is a unit test the full tier keeps
+- step: 3
+  phase: pre-deploy
+  action: The only assertion removed is the stray-file outcome this plan reverses.
+  command: >-
+    git fetch origin main --quiet
+    && git diff "$(git merge-base HEAD origin/main)" -- tests/checks/ops_governance
+    | grep -E '^-.*assert'
+  expected: one line, "assert _run(root) == []" from test_stray_coupled_prod_lambdas_tf_is_not_scanned
+  fix_if: any other line; restore that assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+  behavior: the prod Terraform function names equal deploy_targets.prod_functions, over every non-ducklake terraform/personal file
+  verification_step: 1
+  test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_names_terraform_two_way
+  red_green_expectation: red before (a stray function passes), green after
+constraints:
+- No Terraform, contract or workflow file changes.
+- No assertion is loosened (Decision 235); the one that changes gets stricter, and fixtures change only as the scope rows say.
+- No size budget is raised (Decision 128).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Evidence, 2026-12-24 at main 62f3c323 - rec-6088 (the retired functions'' destroy) is closed. terraform/personal has 30 flat .tf files, no .tf.json and no module block; its only aws_lambda_function outside ducklake*.tf is the workflow dispatcher, so the wider scan is an equal set today with no unresolved name. The prototype passes all 64 nodes of the two test files and the real tree.'
+- 'Fork settled by a blind consult (/mnt/project-files/config-layout/rec-6213/advisor-brief/ADVICE.md) - which files count as prod. Adopted: every non-ducklake file, for both legs, because a stray function is likeliest in a new file (the retired two had their own, prod_lambdas.tf). Rejected: scheduled_workflow_dispatch.tf alone (misses that) and the whole root against the union of both lists (passes a function filed under the wrong class). A future function of neither class must be listed first; that is the point.'
+- 'The test this reverses came with rec-6088 (PLAN-destroy-scheduled-agent-lambdas, a9db118e) as the red-before proof of its one-file glob; its critique recorded the gap as a nit, 5c:conformance.stray-file-blind-spot. rec-6213 asks for the opposite ("a stray function in Terraform that the contract does not list fails the check"). The check gets stricter, so this is a planned-change, not a weakening; the consult read it the same way but would have asked the operator which files count, so the coordinator is told.'
+- 'Graduated entries on the test file, all kept, their nodes unchanged - deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests; deploy-channel-conformance-guard-passes runs the check on the real tree and stays true (VP 2).'
+- 'red_overlap 2026-12-24 - blocked by rec-6518 (slo_breached, telemetry reader deploy gate), no shared path. Deferred: this plan repairs nothing rec-6518 covers, and the operator ruled on 2026-12-24 that work goes ahead despite rec-6518.'
+- 'Selection breadth on this scope: breadth_waived declared (225 test files, predicted test half 184.6-700.1s of a 700s allowance), driven by scripts/checks importers, not by the edit.'
+- 'PLAN-lambda-runtime-prod-names-one-home reads as unbuilt on the same two files, but it was built in 7aabcdbb and never set implementation_declared (rec-4841).'
+- 'Left out on purpose - ducklake*.tf names against ducklake_function_zip_keys (rec-6907), and a function block with no function_name, which the provider refuses, so it stays skipped as today. terraform/bootstrap''s content reader has its own channel and is not in this root.'
+- 'Prototype to start from: /mnt/project-files/config-layout/rec-6213/build-kit/prototype.patch.'
+- 'c51''s recorded text says prod Terraform must declare every prod_functions name; that stays true.'
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - r1 NO_FLAGS; CITE 125, 283, 301. Its note, kept in mind - the intent speaks of the prod class only; a stray function in a ducklake*.tf file passes until rec-6907. Decisions triaged: 264 of 264. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 2/5 (indirect).'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:132b8fe18159b489d9340f5238cc3b06b5bc91257bf0c78d592ef918b2044af6"}
+- gate: plan-critique
+  round: 1
+  verdict: PROCEED
+  blocking: 0
+  nits: 4
+  category_consistency: []
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159660434277"
+  findings:
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "closes_criteria stays empty; c51 is closed by PLAN-t440-relief-valve-and-copied-lists-met (rec-6724), not by this plan", disposition: build-note}
+  - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "a third docstring goes stale too; _actual_decoupled_state's must stop naming glob_pattern and _PROD_TF_GLOBS", disposition: build-note}
+  - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the every-non-ducklake-file half is asserted by test_stray_function_in_another_file_fails, which VP 1 also runs; both nodes must be red before and green after", disposition: build-note}
+  - {id: "5d:context[8]", severity: nit, origin: judgement, anchor: "context[8]", subject: "re-measure the breadth and node counts if they are restated in the build PR", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- |-
+  1. Tests first. Move the fixture texts and _write_tree to _deploy_channel_trees.py and see both test files still pass.
+  Then make the fixture and test edits the scope rows name. test_prod_function_names_terraform_two_way: equal,
+  stray-in-terraform, both-list-it, missing-from-terraform, each asserting the exact failure list.
+  test_stray_function_in_another_file_fails: coupled, literal, local-in-another-file, unresolved (each.value),
+  ducklake-file-is-not-prod, each asserting the number of failures and their text. Run VP 1 and see six cases fail.
+- |-
+  2. The check: add _class_tf_paths (ducklake is ducklake*.tf; prod is every other *.tf in terraform/personal), use it in
+  _actual_decoupled_state(failed, class_label) and _prod_tf_names, delete _PROD_TF_GLOBS, compare tf_names != want with one
+  message naming both sorted sets ("prod Terraform function_names [...] differ from prod_functions [...]"), and correct
+  the docstrings. Keep the "no aws_lambda_function resources found" text, which the early return and a test read.
+- 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+- 4. Set implementation_declared true in this plan in the build PR. Record the changed assertion's weakening candidate as planned-change, citing acceptance_criteria[2]; candidates from the verbatim move are refactor.
+- '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6213"; read rec-6213 back closed after the next main full tier.'
+rollback: Revert the merge commit; one check and its test, nothing deploys.
+implementation_declared: true
+weakening_dispositions:
+- {candidate: "[test-removed] tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_stray_coupled_prod_lambdas_tf_is_not_scanned", disposition: planned-change, cite: "acceptance_criteria[2]"}

@@ -107,7 +107,7 @@ class TestAssertBreachQuiet:
         rows = [closed, other]
         episode = {"branch": "b", "dominant_phase": "pytest", "outcome": "breach", "elapsed_s": 400.0, "limit_s": 300.0}
         episode |= {"run_id": "7", "repository": "o/r", "head_sha": "a" * 40, "created_at": _stamp(breach_age)}
-        counts = dict.fromkeys(("scanned", "total_count", "expired", "without_budget", "unreadable"), 0)
+        counts = dict.fromkeys(("scanned", "total_count", "expired", "fork", "without_budget", "unreadable"), 0)
         monkeypatch.setattr(budget_ingest, "collect_budget_episodes", lambda **kw: {**counts, "episodes": [episode]})
 
         def _file(action: str, fields: dict) -> str:

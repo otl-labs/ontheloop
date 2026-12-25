@@ -395,6 +395,7 @@ class TestEscalate:
         mock_update_rec.assert_called_once()
         assert mock_update_rec.call_args[0][0] == "rec-777"
         assert mock_update_rec.call_args[0][1]["status"] == "closed"
+        assert mock_update_rec.call_args.kwargs["acceptance_verdict"] == {"rec_id": "rec-777", "basis": "monitor_cleared"}
 
     def test_no_reader_constructed_in_read_path(self) -> None:
         """Critical divergence from convergence_health: escalate() never builds a DuckLake reader.

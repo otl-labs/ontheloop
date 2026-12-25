@@ -2,7 +2,7 @@
 (PLAN-ambient-prose-contract-relocation).
 
 Mirrors validate_git_ops_contract.py's two-leg design against the terraform-side pair: (1)
-terraform/CLAUDE.md still carries a resolvable pointer to
+terraform/AGENTS.md still carries a resolvable pointer to
 docs/contracts/terraform-cc-web-operations.yaml, and (2) every repo-relative path the contract's
 own `referenced_repo_paths` list declares exists in the working tree.
 
@@ -26,7 +26,7 @@ import yaml
 from scripts.checks import _common, registry
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/CLAUDE.md"
+_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
 _NO_DEFAULT_MODULE_REL_DIR = "terraform/personal"
 
 _VARIABLE_BLOCK_RE = re.compile(r'variable\s+"([A-Za-z0-9_-]+)"\s*\{')
@@ -98,7 +98,7 @@ def _declared_no_default_variables(module_dir: Path, *, ephemeral: bool | None =
 
 @registry.register("validate_terraform_cc_web_operations", owner="platform")
 def validate_terraform_cc_web_operations(failed: list[str], *, repo_root: Path | None = None) -> None:
-    """Fail if terraform/CLAUDE.md drops its pointer to terraform-cc-web-operations.yaml, if
+    """Fail if terraform/AGENTS.md drops its pointer to terraform-cc-web-operations.yaml, if
     the contract names a repo path that does not exist, or if the tfvars-recovery table and the
     live terraform/personal module's no-default variables have drifted apart in either direction."""
     print("\n=== terraform-cc-web-operations contract pointer resolution ===")

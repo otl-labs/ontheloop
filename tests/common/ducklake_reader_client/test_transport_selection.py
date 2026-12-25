@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import src.common.ducklake_reader_client as ir
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _API_HOST = "https://abc123.execute-api.eu-west-2.amazonaws.com/v1/ops/reader"
 _FN_HOST = "https://abc123.lambda-url.eu-west-2.on.aws"
@@ -155,7 +156,10 @@ def test_invoke_signs_for_the_url_scope(monkeypatch: pytest.MonkeyPatch, url: st
     assert scope in seen["auth"].split("Credential=")[1].split(",")[0]
 
 
-def test_api_route_url_resolves_a_profile_when_none_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_api_route_url_resolves_a_profile_when_none_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+    fixture_project: Path,  # noqa: F811
+) -> None:
     import boto3
 
     monkeypatch.setenv(ir.TRANSPORT_ENV, "execute_api")
@@ -173,7 +177,10 @@ def test_api_route_url_resolves_a_profile_when_none_is_given(monkeypatch: pytest
             return _Client()
 
     monkeypatch.setattr(boto3, "Session", _Session)
-    for var in ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME"):
+    (fixture_project / "ontheloop" / "project.yaml").write_text(
+        "schema_version: 1\nclouds: {aws: {profile: from_setting}}\n", encoding="utf-8"
+    )
+    for var in ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME", "OTL_AWS_PROFILE", "OTL_PROJECT_ROOT"):
         monkeypatch.delenv(var, raising=False)
     assert ir.api_route_url("ops/reader", None, "eu-west-2") == _API_HOST
     monkeypatch.setenv("AWS_PROFILE", "someone")
@@ -181,4 +188,4 @@ def test_api_route_url_resolves_a_profile_when_none_is_given(monkeypatch: pytest
     monkeypatch.delenv("AWS_PROFILE")
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "fn")
     ir.api_route_url("ops/reader", None, "eu-west-2")
-    assert seen == ["agent_platform", "someone", None]
+    assert seen == ["from_setting", "someone", None]

@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.ops_portal import closure_verdict
+from scripts.ops_portal import closure_gate, closure_verdict
+from scripts.ops_portal.closure_basis import attested_record_for
 from scripts.ops_portal.closure_verdict import cli_close_basis, close_verdicts
 from scripts.ops_portal.trailer_run_verdict import RunVerdict
 
@@ -74,7 +75,9 @@ def test_semantic_verdict_needs_approval_ref() -> None:
         cli_close_basis("rec-1", "closed", None, "superseded", None, "two words")
     with pytest.raises(ValueError, match="applies only to --closure-verdict satisfied"):
         cli_close_basis("rec-1", "closed", None, "superseded", 7, None, read_verdict=_reader(_record()))
-    assert cli_close_basis("rec-1", "closed", "r", "satisfied", None, "ok-1").update_kwargs == {}
+    assert cli_close_basis("rec-1", "closed", "r", "satisfied", None, "ok-1").update_kwargs == {
+        "acceptance_verdict": attested_record_for("rec-1", "ok-1", "satisfied")
+    }
 
 
 def test_operator_declined_requires_declined_status() -> None:
@@ -144,3 +147,35 @@ def test_cli_satisfied_close_lands_through_update_rec() -> None:
     ):
         assert main(argv) == 1
     assert not write.called
+
+
+def test_every_accepted_cli_close_carries_a_record() -> None:
+    accepted = 0
+    for status in sorted(closure_gate.bound_statuses()):
+        for verdict in close_verdicts():
+            if verdict == "operator_declined" and status != "declined":
+                continue
+            by_approval = cli_close_basis("rec-1", status, None, verdict, None, "ok-1")
+            assert by_approval.update_kwargs["acceptance_verdict"] == attested_record_for("rec-1", "ok-1", verdict)
+            accepted += 1
+            if verdict == "satisfied":
+                by_run = cli_close_basis("rec-1", status, None, verdict, 7, None, read_verdict=_reader(_record()))
+                assert by_run.update_kwargs["acceptance_verdict"] == _record()
+    assert accepted
+
+
+def test_cli_approval_close_lands_through_update_rec() -> None:
+    pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
+    from scripts.ops_data_portal import main
+    from tests.fixtures.ops_rec_rows import reader_rec_row
+
+    argv = ["--update-rec", "rec-1", "--status", "closed", "--closure-verdict", "superseded"]
+    argv += ["--closure-approval-ref", "chat-ok-1"]
+    with (
+        patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=reader_rec_row(id="rec-1")),
+        patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as write,
+        patch("scripts.ops_data_portal._sync_table"),
+    ):
+        assert main(argv) == 0
+    write.assert_called_once()
+    assert "approval_ref=chat-ok-1" in json.dumps(write.call_args, default=str)

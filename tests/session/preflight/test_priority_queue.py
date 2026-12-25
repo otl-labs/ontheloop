@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.preflight import _common
+from scripts.sync.ops import cache_path
 
 boto3 = pytest.importorskip("boto3")
 
@@ -31,7 +31,8 @@ class TestReadPriorityQueueDegraded:
 
     def test_cache_fallback_returns_rows_when_creds_unavailable(self, tmp_path: Path) -> None:
         """creds_status != 'ok' -> rows from the local cache, the reader never queried."""
-        cache = tmp_path / ".priority-queue.jsonl"
+        cache = cache_path("ops_priority_queue")
+        cache.parent.mkdir(parents=True)
         cache.write_text(
             '{"rec_id": "rec-9", "rank": "1", "rationale": "cached", "north_star_impact": "high"}\n'
             "\n"  # blank lines tolerated
@@ -39,7 +40,6 @@ class TestReadPriorityQueueDegraded:
             encoding="utf-8",
         )
         with (
-            patch.object(_common, "PRIORITY_QUEUE_FILE", cache),
             patch("scripts.preflight._common._make_reader") as mock_reader,
         ):
             result = _preflight.read_priority_queue(creds_status="unavailable")
@@ -49,9 +49,7 @@ class TestReadPriorityQueueDegraded:
 
     def test_empty_when_cache_absent_and_creds_unavailable(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         """Absent cache + creds down -> [] with a loud warning, never a crash."""
-        missing = tmp_path / "does-not-exist.jsonl"
-        with patch.object(_common, "PRIORITY_QUEUE_FILE", missing):
-            result = _preflight.read_priority_queue(creds_status="unavailable")
+        result = _preflight.read_priority_queue(creds_status="unavailable")
         assert result == []
         assert "priority queue unavailable" in capsys.readouterr().err
 
@@ -149,7 +147,7 @@ class TestPriorityQueueSourceCache:
     """priority_queue_source reports 'cache' when credentials are unavailable."""
 
     def test_report_source_cache_when_creds_down(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
@@ -171,7 +169,6 @@ class TestPriorityQueueSourceCache:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -212,7 +209,6 @@ class TestSyncCollapse:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", tmp_path / ".preflight-report.json"),
             patch("builtins.print"),
         ]
         if extra:
@@ -242,7 +238,7 @@ class TestSyncCollapse:
             _preflight.main()
 
         assert len(sync_call_count) == 1, f"warm_sync called {len(sync_call_count)} times; expected exactly 1"
-        report_path = tmp_path / ".preflight-report.json"
+        report_path = _preflight.report_path()
         data = json.loads(report_path.read_text(encoding="utf-8"))
         assert data["recommendation_sync"] == {"ops_recommendations": 10}
 
@@ -284,7 +280,6 @@ class TestVerbDedup:
 
     def _run_main_with_counting_reader(self, tmp_path: Path, verb_calls: dict[str, int]) -> None:
         counting_reader = self._make_counting_reader(verb_calls)
-        preflight_report = tmp_path / ".preflight-report.json"
         # warm_sync returns NON-empty rows for all three tables so the derivations have real input;
         # the counting reader must STILL see zero verb calls in Phase B (everything served from rows).
         warm_sync_rows = {
@@ -339,7 +334,6 @@ class TestVerbDedup:
                 "scripts.preflight.telemetry_health.check_telemetry_health",
                 return_value={"status": "pass", "catalog": "ducklake_smoke", "tables": {}},
             ),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -370,7 +364,6 @@ class TestErrorPropagation:
 
     def test_worker_sysexit_propagates(self, tmp_path: Path) -> None:
         """sys.exit(1) from read_priority_queue (verb failure, creds ok) re-raises in main thread."""
-        preflight_report = tmp_path / ".preflight-report.json"
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
@@ -391,7 +384,6 @@ class TestErrorPropagation:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             with pytest.raises(SystemExit):

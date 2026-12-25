@@ -27,7 +27,7 @@ get_ci_rca_strict_mode) so the majority of existing test patch sites need zero
 change; it imports every test-patched private dependency into this namespace so
 patch("scripts.ops_data_portal.<sym>") keeps intercepting for facade-resident
 callers; and it re-exports every public symbol plus the imported-name traps
-(subprocess, ET, DECISIONS_JSONL, RECS_JSONL, Recommendation, validate_source)
+(subprocess, ET, decisions_jsonl, RECS_JSONL, Recommendation, validate_source)
 a functions-only facade would otherwise miss.
 """
 
@@ -50,8 +50,8 @@ from scripts.ops_portal import decisions as _decisions
 from scripts.ops_portal._common import (  # noqa: F401
     _AWS_REGION,
     _SSO_PROFILE,
-    DECISIONS_JSONL,  # imported-name trap; read by decisions.py, re-exported here
     RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
+    decisions_jsonl,  # imported-name trap; read by decisions.py, re-exported here
 )
 from scripts.ops_portal.cache import (  # noqa: F401
     _append_to_local_jsonl,
@@ -103,7 +103,6 @@ from scripts.ops_portal.closure_gate import (  # noqa: F401
 from scripts.ops_portal.maintenance_ops import (  # noqa: F401
     enqueue_findings,
     find_open_postmortem_for,
-    purge_postmortems_for,
     repair_dependency_tokens,
     selftest_read,
     selftest_roundtrip,
@@ -490,7 +489,8 @@ def update_rec(
             not-already-bound status) an escape-classified rec with no resolvable
             closure_artifact and no well-formed waiver pair. Writes nothing on this path.
         AcceptanceVerdictRefused: acceptance_verdict (Decision 201) is supplied and does not
-            resolve to a holds verdict keyed to this rec, its acceptance text and closing_sha.
+            resolve to a holds verdict keyed to this rec, its acceptance text and closing_sha, or
+            is absent on a move into a bound status (closed/declined/superseded).
             acceptance_verdict/closing_sha are gate INPUTS, never closure_stamps -- neither is
             stamped into context_v2_json, so closure_stamps_applicable never gates either.
         ValidationError: The merged record fails schema validation.
@@ -555,37 +555,23 @@ def propose_or_close_rec(
     verdict: str,
     evidence: str,
     *,
-    deterministic: bool = False,
     profile: Optional[str] = None,
 ) -> Optional[str]:
-    """Apply a relevance verdict to a rec (T3.8 / CD.36 close_proposed lifecycle support).
+    """Turn a relevance verdict into a close proposal (T3.8 / CD.36); this function never closes.
 
-    Decision 70: verdict and lifecycle status are orthogonal; no new status enum value.
-    CD.36 / Decision 55: only deterministic satisfied auto-closes; every semantically-judged
-    verdict emits a close_proposed proposal string for a human to run.
+    Decision 70: verdict and lifecycle status are orthogonal; no new status enum value. The automatic close is the
+    merge's trailer-closure job; every other verdict, satisfied included, prints a command for a human to run.
 
     Args:
         rec_id:       The rec ID to act on (e.g. 'rec-042').
         verdict:      Relevance verdict from rec_relevance.evaluate_rec_relevance().
         evidence:     Evidence/proof string from the evaluator.
-        deterministic: True when the verdict came from the acceptance probe (on-demand per-rec).
-                       False for semantic signals (commit correlation, Jaccard, etc.).
-        profile:      Optional AWS profile override for update_rec.
+        profile:      Unused by the proposal; kept for callers' signature.
 
     Returns:
-        None when the rec is auto-closed (deterministic satisfied) or no action is warranted
-        (verdict is 'relevant' or 'unknown').
-        A close_proposed command string for all other verdicts -- print this for the operator.
-
-    Raises:
-        ClosureArtifactRequired: Decision 186 point 2 narrows the deterministic-satisfied
-            auto-close for an escape-classified rec: update_rec raises rather than closing
-            silently, and this propagates unchanged to this function's only callers (agents).
+        None when no action is warranted (verdict is 'relevant' or 'unknown'), else a close_proposed command string.
     """
     if verdict in ("relevant", "unknown"):
-        return None
-    if deterministic and verdict == "satisfied":
-        update_rec(rec_id, {"status": "closed", "resolution": evidence}, profile=profile)
         return None
     safe_evidence = evidence.replace('"', '\\"')
     return (

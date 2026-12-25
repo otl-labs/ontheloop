@@ -78,6 +78,7 @@ from typing import Any, Callable, Optional, cast
 from scripts import repo_identity
 from scripts.checks._budget_recs import _find_open_budget_breach_rec, breach_acceptance
 from scripts.convergence_health.approvals import _make_github_caller
+from scripts.convergence_health.budget_episode import episode_from, from_fork
 from scripts.rec_episode import find_recs
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
@@ -202,35 +203,6 @@ def extract_budget_block(archive: bytes) -> Optional[dict[str, Any]]:
     return budget if isinstance(budget, dict) else None
 
 
-def _episode_from(budget: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
-    """Normalise one budget block plus its artifact envelope into an episode record.
-
-    The block's own GITHUB_* identity wins; the artifact's `workflow_run` is the fallback for the
-    "unknown" degradations build_budget_record writes when an env var was absent. `dominant_phase`
-    degrades to "unknown" exactly as _file_budget_breach_rec's `dedup_phase` does, so both filing
-    paths key on the same string.
-    """
-    run = artifact.get("workflow_run") or {}
-    branch = str(budget.get("branch") or "").strip()
-    if not branch or branch == "unknown":
-        branch = str(run.get("head_branch") or "unknown")
-    run_id = str(budget.get("run_id") or "").strip()
-    if not run_id or run_id == "unknown":
-        run_id = str(run.get("id") or "unknown")
-    return {
-        "branch": branch,
-        "dominant_phase": str(budget.get("dominant_phase") or "unknown"),
-        "outcome": str(budget.get("outcome") or "unknown"),
-        "elapsed_s": float(budget.get("elapsed_s") or 0.0),
-        "limit_s": float(budget.get("limit_s") or 0.0),
-        "run_id": run_id,
-        "repository": str(budget.get("repository") or "").strip() or "unknown",
-        "head_sha": str(run.get("head_sha") or "unknown"),
-        "artifact_id": artifact.get("id"),
-        "created_at": str(artifact.get("created_at") or ""),
-    }
-
-
 def collect_budget_episodes(
     gh_caller: Optional[Callable[[str], Any]] = None,
     artifact_fetcher: Optional[Callable[[str], bytes]] = None,
@@ -242,7 +214,8 @@ def collect_budget_episodes(
 
     Returns counters plus the episode list: `scanned` (artifacts of that name seen), `total_count`
     (what the endpoint says exists -- larger than `scanned` means the window is lossy and a loud
-    warning was printed), `expired` (retention lapsed -- never downloaded), `without_budget`
+    warning was printed), `expired` (retention lapsed -- never downloaded), `fork` (the run came from
+    another repository -- printed, never downloaded), `without_budget`
     (pre-#968 manifests), `unreadable` (corrupt archive or malformed JSON, reported loudly and
     skipped) and `episodes`.
     """
@@ -256,7 +229,7 @@ def collect_budget_episodes(
     if not data:
         raise RuntimeError(_DEAD_QUERY_MESSAGE)
 
-    scanned = expired = without_budget = unreadable = 0
+    scanned = expired = fork = without_budget = unreadable = 0
     episodes: list[dict[str, Any]] = []
     for artifact in data.get("artifacts") or []:
         if artifact.get("name") != ARTIFACT_NAME:
@@ -266,8 +239,12 @@ def collect_budget_episodes(
             expired += 1
             continue
         try:
+            if from_fork(artifact):
+                fork += 1
+                print(f"[convergence_health] budget_ingest: left out artifact {artifact.get('id')}, from a fork's run")
+                continue
             budget = extract_budget_block(fetcher(str(artifact.get("archive_download_url") or "")))
-            episode = _episode_from(budget, artifact) if budget is not None else None
+            episode = episode_from(budget, artifact, f"{owner}/{repo}") if budget is not None else None
         except Exception as exc:  # noqa: BLE001
             unreadable += 1
             print(f"[convergence_health] budget_ingest: unreadable {ARTIFACT_NAME} artifact {artifact.get('id')}: {exc}")
@@ -277,7 +254,7 @@ def collect_budget_episodes(
             continue
         episodes.append(episode)
 
-    downloadable = scanned - expired
+    downloadable = scanned - expired - fork
     if downloadable and unreadable == downloadable:
         raise RuntimeError(_ALL_UNREADABLE_MESSAGE.format(count=downloadable))
 
@@ -290,6 +267,7 @@ def collect_budget_episodes(
         "scanned": scanned,
         "total_count": total_count,
         "expired": expired,
+        "fork": fork,
         "without_budget": without_budget,
         "unreadable": unreadable,
         "episodes": episodes,
@@ -409,9 +387,6 @@ def _fetch_resolved_budget_recs(branch: str, profile: Optional[str] = None) -> l
     Two named verbs, because no single verb returns non-open recs WITH their context:
     `recs_by_title_prefix` (id/title/status/source, any status) narrows to this branch's budget
     recs, then `rec_by_id` pulls the full row -- context included -- for each resolved candidate.
-    Precedent: scripts/ops_portal/maintenance_ops.purge_postmortems_for does the same any-status
-    prefix sweep plus exact client-side re-filter.
-
     The LIKE pattern is a bound param, never interpolated SQL, and an over-broad match (a `_` in a
     branch name is a LIKE wildcard) is harmless -- the caller re-filters on the exact markers.
     """
@@ -557,7 +532,7 @@ def ingest_budget_breaches(
                           anything else. What operators and tests use; the workflow does not.
 
     Returns:
-        {"scanned", "total_count", "expired", "without_budget", "unreadable", "episodes", "groups",
+        {"scanned", "total_count", "expired", "fork", "without_budget", "unreadable", "episodes", "groups",
          "dry_run", "actions": [{"action", "rec_id", "branch", "dominant_phase", "runs"}]}
         where action is one of file | update | unchanged | drop (or the matching would_file |
         would_update | would_skip | would_drop under dry_run).
@@ -602,6 +577,7 @@ def ingest_budget_breaches(
         "scanned": scan["scanned"],
         "total_count": scan["total_count"],
         "expired": scan["expired"],
+        "fork": scan["fork"],
         "without_budget": scan["without_budget"],
         "unreadable": scan["unreadable"],
         "episodes": len(scan["episodes"]),

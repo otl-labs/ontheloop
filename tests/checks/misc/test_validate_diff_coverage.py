@@ -13,8 +13,16 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import _pytest_diff, registry
 from scripts.checks.misc import validate_diff_coverage as vdc
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestClassifyFileDiscriminator:
@@ -277,7 +285,7 @@ class TestAddedLineNumbersByFile:
         "+    new_call()\n"
     )
 
-    def test_added_lines_recorded_at_correct_new_line_numbers(self) -> None:
+    def test_added_lines_recorded_at_correct_new_line_numbers(self, tmp_path: Path) -> None:
         def mock_run(cmd, **kwargs):
             class _Result:
                 returncode = 0
@@ -287,10 +295,10 @@ class TestAddedLineNumbersByFile:
             return _Result()
 
         with patch("scripts.checks._common.run", side_effect=mock_run):
-            result = vdc.added_line_numbers_by_file(Path("/repo"), "origin/main")
+            result = vdc.added_line_numbers_by_file(tmp_path, "origin/main")
         assert result == {"src/foo.py": {10, 11, 22}}
 
-    def test_non_python_file_excluded(self) -> None:
+    def test_non_python_file_excluded(self, tmp_path: Path) -> None:
         diff = "diff --git a/docs/README.md b/docs/README.md\n@@ -1 +1 @@\n-old\n+new\n"
 
         def mock_run(cmd, **kwargs):
@@ -302,7 +310,7 @@ class TestAddedLineNumbersByFile:
             return _Result()
 
         with patch("scripts.checks._common.run", side_effect=mock_run):
-            result = vdc.added_line_numbers_by_file(Path("/repo"), "origin/main")
+            result = vdc.added_line_numbers_by_file(tmp_path, "origin/main")
         assert result == {}
 
 
