@@ -23,6 +23,7 @@ from scripts.import_governance import (
     parse_declared_requirements,
     run_import_contracts,
 )
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 ROOT = Path(__file__).parent.parent
 _FOUR_NAMES = ("requirements.in", "requirements-dev.in", "requirements.txt", "requirements-dev.txt")
@@ -82,6 +83,13 @@ class TestRunImportContracts:
         """run_import_contracts shells out to lint-imports; verify the returned output is non-empty."""
         passed, output = run_import_contracts()
         assert len(output) > 0, "Expected non-empty output from lint-imports"
+
+    def test_a_declared_root_without_an_init_file_is_refused(self, tmp_path: Path) -> None:
+        """import-linter reads such a root as empty, so every contract on it would pass."""
+        declare_source_roots(tmp_path, "packages/x/src/pkg")
+        with patch("scripts.import_governance.ROOT", tmp_path):
+            passed, output = run_import_contracts()
+        assert not passed and "packages/x/src/pkg" in output
 
     def test_lint_imports_not_found_returns_false(self) -> None:
         """run_import_contracts returns (False, message) when lint-imports binary is missing."""

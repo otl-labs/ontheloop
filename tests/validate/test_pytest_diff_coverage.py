@@ -9,8 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from coverage.config import read_coverage_config
 
+from scripts.checks import _common
 from scripts.checks._pytest_diff import (
     COVERAGE_ARTIFACT_REL,
     COVERAGE_SCOPE_CONFIG_REL,
@@ -29,6 +31,14 @@ from scripts.checks._pytest_diff import (
     render_coverage_scope_config,
     run_pytest_diff,
 )
+from scripts.checks._source_roots import require_source_roots
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _PYPROJECT_COVERAGE = """
 [tool.coverage.run]
@@ -304,7 +314,8 @@ class TestTracedScopeUnionsBothDiffDerivations:
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             changed_source_files()
-        assert ["git", "diff", "--name-status", "--no-renames", "abc1234", "--", "src", "scripts"] in captured
+        folders = [r.directory for r in require_source_roots(_common.ROOT)]
+        assert ["git", "diff", "--name-status", "--no-renames", "abc1234", "--", *folders] in captured
 
     def test_a_failed_tip_probe_reports_the_derivation_as_degraded(self) -> None:
         """A failed git probe returns no path -- indistinguishable from an empty diff unless the
@@ -363,6 +374,7 @@ class TestCoverageScopeConfigContent:
         assert config.show_missing is True
 
     def test_absent_pyproject_still_renders_a_usable_scope_config(self, tmp_path) -> None:
+        (tmp_path / "pyproject.toml").unlink()  # the autouse fixture declares one
         config, warnings = _parse_rendered(render_coverage_scope_config(["scripts/a.py"], root=tmp_path), tmp_path)
         assert config.run_include == [str(tmp_path / "scripts/a.py")]
         assert config.core == "sysmon"
