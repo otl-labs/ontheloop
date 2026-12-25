@@ -14,6 +14,7 @@ def validate_no_underscore_instructions(failed: list[str]) -> None:
     """
     print("\n=== Underscore instruction file check ===")
     underscore_path = _common.ROOT / ".github" / "copilot_instructions.md"
+    registry.examined(1, unit="instruction_paths")
     if underscore_path.exists():
         print(f"  [FAIL] {underscore_path.relative_to(_common.ROOT)} exists -- delete it (Decision 38).")
         failed.append("Underscore instruction file check")
