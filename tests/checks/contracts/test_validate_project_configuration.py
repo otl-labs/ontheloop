@@ -63,6 +63,16 @@ def test_rejects_unknown_kind(root: Path, capsys: pytest.CaptureFixture[str]) ->
     _expect_failure(root, capsys, "is not a key of kinds")
 
 
+@pytest.mark.parametrize(("basis", "ok"), [("otl-206#c2", True), ("Decision 206 clause 2", True), ("otl-206", False)])
+def test_the_decision_206_citation_may_be_its_otl_id(
+    root: Path, capsys: pytest.CaptureFixture[str], basis: str, ok: bool
+) -> None:
+    _mutate(root, _add_vendor_store_without_citation)
+    _mutate(root, lambda d: _row(d, "ports.run_persona.litellm.api_key.primary").update(basis=basis))
+    validate_project_configuration([], root)
+    assert ("cited in basis" in capsys.readouterr().out) is not ok
+
+
 # (c) the defining rule: a secret or private row may never name a tracked or in-tree home.
 def test_rejects_secret_row_in_tracked_home(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: _row(d, "ports.change_surface.github.token")["homes"].update(local="project_file"))

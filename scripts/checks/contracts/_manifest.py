@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -347,7 +347,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/DECISIONS_ARCHIVE.md",
             "scripts/platform_roadmap*.py",
             "scripts/roadmap/roadmap_archive.py",
-            "scripts/decisions_md.py",
+            "scripts/decisions*.py",
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
@@ -470,12 +470,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_table_registration",
         attr="validate_table_registration",
         pre=True,
-        pre_globs=(
-            "src/**",
-            "scripts/checks/contracts/**",
-            *COMMON_GLOBS,
-            "scripts/checks/registry.py",
-        ),
+        pre_globs=("src/**", *PACKAGE_GLOBS, "scripts/checks/contracts/**", *COMMON_GLOBS, "scripts/checks/registry.py"),
         full_segment="full_after_lint",
     ),
     Entry(

@@ -221,17 +221,17 @@ class Realization(BaseModel):
     """Who writes each stored column of a telemetry table (shape only; cross-file rules live in
     scripts/checks/contracts/validate_telemetry_field_realization.py).
 
-    `produced` keys are a registered producer id or the literal `write_boundary`; `unproduced` keys are
-    owners; `retired` keys are the rec that owns the physical drop of columns no producer ever wrote (a third
-    placement, exclusive with the other two). Unrelated to a read-derived field's `derivation.realized`, which
-    says a write-time derivation is implemented.
+    `produced` keys are a registered producer id or the literal `write_boundary`; `unproduced` lists the columns nothing writes
+    yet and `retired` those no producer ever wrote, which wait for the physical drop (a third placement, exclusive with the
+    other two). Who owns either is this repository's (path role telemetry_field_owners). Unrelated to a read-derived
+    field's `derivation.realized`, which says a write-time derivation is implemented.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     produced: dict[str, list[str]] = Field(default_factory=dict)
-    unproduced: dict[str, list[str]] = Field(default_factory=dict)
-    retired: dict[str, list[str]] = Field(default_factory=dict)
+    unproduced: list[str] = Field(default_factory=list)
+    retired: list[str] = Field(default_factory=list)
 
 
 class RunShape(BaseModel):

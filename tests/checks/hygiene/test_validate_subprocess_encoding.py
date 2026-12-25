@@ -3,8 +3,16 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import registry, validation_result
 from scripts.checks.hygiene.validate_subprocess_encoding import validate_subprocess_encoding
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestValidateSubprocessEncoding:

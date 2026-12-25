@@ -2,7 +2,8 @@
 asserted keys and the per-contract Coverage line.
 
 Stdlib + yaml only; no import of _population (no cycle); nothing here raises at import. Rules live in
-docs/contracts/contract-population.yaml evaluator_kinds and evaluator_coverage.
+docs/contracts/contract-population.yaml evaluator_kinds and evaluator_coverage; a project's rows for its own contracts
+stand in the file of path role contract_population_rows.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from scripts.paths import CONTRACTS_REL, contract_rel
+from scripts.paths import CONTRACTS_REL, contract_rel, role_rel
 
 ENVELOPE_KEYS = frozenset(
     {"contract", "amendment_log", "version", "contract_version", "status", "ratified_at", "ratified_via"}
@@ -21,6 +22,7 @@ ENVELOPE_KEYS = frozenset(
 MAX_CHAIN_DEPTH = 1
 _ARCHITECTURE = "instruction-architecture.yaml"
 _POPULATION = "contract-population.yaml"
+ROWS_ROLE = "contract_population_rows"
 _CONTRACTS = f"{CONTRACTS_REL}/"
 
 
@@ -190,8 +192,22 @@ def load_coverage_from(path: Path) -> dict[str, CoverageRow] | str:
     return rows
 
 
+def combined_coverage(contract_path: Path, rows_path: Path | None) -> dict[str, CoverageRow] | str:
+    """The contract's rows and the project's own, which may be absent; a contract listed in both is an error, never a merge."""
+    shipped = load_coverage_from(contract_path)
+    if isinstance(shipped, str) or rows_path is None or not rows_path.exists():
+        return shipped
+    own = load_coverage_from(rows_path)
+    if isinstance(own, str):
+        return own
+    both = sorted(set(shipped) & set(own))
+    if both:
+        return f"coverage table: {', '.join(both)} listed in both {contract_path.name} and {rows_path.name}"
+    return {**shipped, **own}
+
+
 def load_coverage(root: Path) -> dict[str, CoverageRow] | str:
-    return load_coverage_from(root / contract_rel(_POPULATION))
+    return combined_coverage(root / contract_rel(_POPULATION), root / role_rel(ROWS_ROLE))
 
 
 def coverage_table_errors(rows: dict[str, CoverageRow], kinds: dict[str, str]) -> list[str]:

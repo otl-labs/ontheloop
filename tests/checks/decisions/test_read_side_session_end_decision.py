@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry
 
 pytestmark = pytest.mark.unit
@@ -20,10 +21,10 @@ _REVERSAL_IDS = ("resume-after-threshold", "turn-evidence-lost", "upstream-sessi
 
 
 def _decision_number() -> int:
-    contract = yaml.safe_load((_REPO / "docs/contracts/telemetry_sessions.yaml").read_text(encoding="utf-8"))
-    text = " ".join(contract["fields"]["state"]["semantics"].split())
-    match = re.search(r"Decision (\d+) \(PLAN-telemetry-read-side-session-end\)", text)
-    assert match is not None
+    text = (_REPO / "docs/contracts/telemetry_sessions.yaml").read_text(encoding="utf-8")
+    cited = comment_above(text, "fields", "state", "semantics")
+    match = re.search(r"Decision (\d+) \(PLAN-telemetry-read-side-session-end\)", cited)
+    assert match is not None and f"Decision {match.group(1)}" in yaml.safe_load(text)["fields"]["state"]["semantics"]
     return int(match.group(1))
 
 

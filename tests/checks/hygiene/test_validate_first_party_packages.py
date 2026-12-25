@@ -293,3 +293,7 @@ def test_undeclared_source_roots_fail(tmp_path: Path) -> None:
     failed: list[str] = []
     validate_first_party_packages(failed, paths=[BUILD_INIT], links=[], root=tmp_path)
     assert len(failed) == 1 and "is not declared" in failed[0]
+
+
+def test_no_gating_check_keeps_its_own_root_list() -> None:
+    assert "rec-6827" not in PARTIAL_LIST_EXEMPT.values()

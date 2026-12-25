@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts import dependency_graph, import_governance, test_coverage_checker
-from scripts.checks import _common, _pytest_diff
+from scripts.checks import _common, _pytest_diff, _scaffolding, _schema
 from scripts.checks._source_roots import SourceRoot, SourceRootsError, path_to_module, require_source_roots
 from scripts.checks.deps import affected_tests, validate_pre_glob_closure, validate_vendor_sdk_boundary
 from scripts.checks.misc.validate_diff_coverage import added_line_numbers_by_file
@@ -129,6 +129,8 @@ def test_every_declared_root_is_seen_live(root: SourceRoot) -> None:
     init = f"{root.directory}/__init__.py"
     assert (_common.ROOT / init).is_file()
     assert path_to_module(init, (root,)) == root.name
+    assert "/" not in root.directory or f"{root.base}/**" in _schema.PACKAGE_GLOBS
+    assert init.startswith(_scaffolding._LINT_TARGETS)
     assert root.name in dependency_graph.build_graph(_common.ROOT)
     assert "--" not in _pytest_diff.changed_source_files(root=_common.ROOT)
 
