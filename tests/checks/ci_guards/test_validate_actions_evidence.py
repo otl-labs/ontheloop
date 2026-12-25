@@ -405,7 +405,7 @@ class TestTerraformJobUploads:
         workflow = {"name": "zz", "jobs": {"only": {"steps": [{"uses": "hashicorp/setup-terraform@v4"}, upload]}}}
         _write(root / ".github/workflows/zz.yml", workflow)
         contract_path, contract = _contract(root)
-        _write(contract_path, {**contract, "terraform_job_uploads": names})
+        _write(contract_path, {**contract, "terraform_job_uploads": [*contract["terraform_job_uploads"], *names]})
         assert verdict in self._verdict(root)
 
     def test_an_upload_inside_a_local_action_is_found(self, tmp_path: Path) -> None:

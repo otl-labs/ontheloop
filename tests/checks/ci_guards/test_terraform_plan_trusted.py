@@ -344,6 +344,17 @@ MUTATIONS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("prints plan text", _print_plan, "output:"),
     ("upload artifact", _upload, "output:"),
     ("handover ungated", _drop_key("handover", "if"), "handover: only for a guard PASS"),
+    ("handover upload ungated", _drop_key("handover_upload", "if"), "handover: only for a guard PASS"),
+    (
+        "handover writes elsewhere",
+        _set_run("handover", 'OUT="$RUNNER_TEMP/reviewer-digest"', 'OUT="$RUNNER_TEMP"'),
+        "handover: only digest",
+    ),
+    (
+        "handover reads the plan twice",
+        _set_run("handover", "rc=0", 'rc=0\nwc -c "$RUNNER_TEMP/plan.json"'),
+        "handover: the plan",
+    ),
     ("handover not last", _swap("handover", "guard"), "handover: the two"),
     (
         "handover copies the plan",
