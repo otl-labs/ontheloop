@@ -19,7 +19,13 @@ import pytest
 from scripts.checks import _common, registry
 from scripts.checks._schema import Entry
 from scripts.checks.deps import validate_pre_glob_closure as vpgc
+from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.validate_module import _validate
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 def _entry(name: str, module: str, **kwargs: Any) -> Entry:

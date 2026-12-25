@@ -68,6 +68,15 @@ def test_planted_couplings_found_per_kind(repo: Path) -> None:
     assert all(h.victim in (9001, 9002) for h in inv.hits)
 
 
+def test_undeclared_source_roots_are_one_note_and_never_raise(repo: Path) -> None:
+    (repo / "pyproject.toml").unlink()
+    inv = inventory(repo, [9001, 9002], include_citations=True)
+    noted = [n for n in inv.notes if n["surface"] == "source roots"]
+    assert len(noted) == 1 and "[tool.mypy] files is not declared" in noted[0]["reason"]
+    assert "no source file was scanned" in noted[0]["reason"]
+    assert _by(inv, "authorizing_marker") and not any(h.locator.startswith("scripts/") for h in inv.hits)
+
+
 def test_false_positives_stay_possible(repo: Path) -> None:
     inv = inventory(repo, [9001])
     nodes = {h.locator: h for h in _by(inv, "test_node")}

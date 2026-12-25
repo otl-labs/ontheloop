@@ -75,6 +75,7 @@ from pathlib import Path
 from scripts import test_coverage_checker as tcc
 from scripts.checks import _common, registry
 from scripts.checks._schema import Entry
+from scripts.checks._source_roots import module_stem, require_source_roots
 
 _ANY_ALL_NAMES = ("any", "all")
 
@@ -424,7 +425,7 @@ def _mirror_package_dir(entry_module: str) -> Path | None:
     """The resolved mirror's PACKAGE directory for `entry_module`, or None when the mirror
     resolves to a single file (already covered by `_mirror_test_files`' own existence check) or
     cannot be resolved at all. Reached through the same canonical map as `_mirror_test_files`."""
-    source_path = _common.ROOT / Path(*entry_module.split(".")).with_suffix(".py")
+    source_path = _common.ROOT / f"{module_stem(entry_module, require_source_roots(_common.ROOT))}.py"
     mirror = tcc.map_source_to_test(source_path)
     if mirror is None or mirror.suffix == ".py":
         return None
@@ -463,7 +464,7 @@ def _mirror_test_files(entry_module: str) -> list[Path]:
     (never a `from ... import map_source_to_test` binding -- see module docstring) so a test can
     intercept it with `patch.object(tcc, 'map_source_to_test', ...)`. Returns [] when the mirror
     cannot be resolved, does not exist, or (for a concern-split package) holds no test_*.py."""
-    source_path = _common.ROOT / Path(*entry_module.split(".")).with_suffix(".py")
+    source_path = _common.ROOT / f"{module_stem(entry_module, require_source_roots(_common.ROOT))}.py"
     mirror = tcc.map_source_to_test(source_path)
     if mirror is None:
         return []

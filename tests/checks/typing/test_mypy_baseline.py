@@ -8,9 +8,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.checks import registry
+from scripts.checks._source_roots import require_source_roots
 from scripts.checks.typing import mypy_baseline
 from scripts.checks.typing.mypy_baseline import _SPEC
+from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.project_root import fixture_project  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestLoadBaseline:
@@ -44,19 +51,19 @@ class TestParseErrorCounts:
             "src/y.py:5: error: also bad  [misc]\n"
             "Found 3 errors in 2 files (checked 10 source files)\n"
         )
-        assert mypy_baseline._parse_error_counts(stdout) == {"scripts/x.py": 2, "src/y.py": 1}
+        assert mypy_baseline._parse_error_counts(stdout, ("scripts/", "src/")) == {"scripts/x.py": 2, "src/y.py": 1}
 
     def test_found_errors_summary_line_alone_not_miscounted(self) -> None:
         stdout = "Found 5 errors in 3 files (checked 20 source files)\n"
-        assert mypy_baseline._parse_error_counts(stdout) == {}
+        assert mypy_baseline._parse_error_counts(stdout, ("scripts/", "src/")) == {}
 
     def test_paths_outside_scripts_and_src_excluded(self) -> None:
         stdout = "tests/test_x.py:1: error: bad  [assignment]\n"
-        assert mypy_baseline._parse_error_counts(stdout) == {}
+        assert mypy_baseline._parse_error_counts(stdout, ("scripts/", "src/")) == {}
 
     def test_backslash_normalised(self) -> None:
         stdout = "scripts\\windows\\x.py:1: error: bad  [assignment]\n"
-        assert mypy_baseline._parse_error_counts(stdout) == {"scripts/windows/x.py": 1}
+        assert mypy_baseline._parse_error_counts(stdout, ("scripts/", "src/")) == {"scripts/windows/x.py": 1}
 
 
 class TestRunMypy:
@@ -70,8 +77,17 @@ class TestRunMypy:
         assert result == {"scripts/x.py": 1}
         assert failed == []
         called_args, called_kwargs = mock_run.call_args
-        assert called_args[0] == [mypy_baseline._common.PYTHON, "-m", "mypy", "scripts/", "src/"]
+        declared = [r.directory for r in require_source_roots(mypy_baseline._common.ROOT)]
+        assert called_args[0] == [mypy_baseline._common.PYTHON, "-m", "mypy", *declared]
+        assert "packages/ontheloop-py/src" in called_kwargs["env"]["MYPYPATH"]
         assert called_kwargs["cwd"] == mypy_baseline._common.ROOT
+
+    def test_undeclared_source_roots_fail_by_name_and_never_run_mypy(self, tmp_path: Path) -> None:
+        failed: list[str] = []
+        with patch.object(mypy_baseline._common, "ROOT", tmp_path / "bare"), patch("scripts.checks._common.run") as mock_run:
+            assert mypy_baseline._run_mypy(failed) is None
+        assert len(failed) == 1 and "[tool.mypy] files is not declared" in failed[0]
+        mock_run.assert_not_called()
 
     def test_success_terminator_is_legitimate_clean_run_not_conflated_with_failure(self) -> None:
         """PROOF-OF-EXECUTION (ii): a genuinely clean run must pass, not fail."""

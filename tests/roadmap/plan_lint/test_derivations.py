@@ -12,6 +12,7 @@ from scripts.checks._schema import Entry
 from scripts.paths import current
 from scripts.roadmap import plan_lint
 from tests.fixtures import plan_lint_fixtures as fx
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 _FAKE = Entry(
     name="validate_thing",
@@ -48,6 +49,14 @@ class TestPreGlobClosure:
         result = _derive(tmp_path, _import_plan("scripts.hublib"))
         assert len(result.gating) == 1
         assert "scripts/hublib.py" in result.gating[0] and "scripts/checks/fake/_manifest.py" in result.gating[0]
+
+    def test_a_module_of_a_nested_package_is_reached_by_its_import_name(self, tmp_path: Path) -> None:
+        declare_source_roots(tmp_path, "scripts", "packages/x/src/lib")
+        fx.write_closure_repo(tmp_path)
+        plan = _import_plan("lib.new", ("packages/x/src/lib/new.py", "Create", "p"))
+        result = _derive(tmp_path, plan, homes=False)
+        assert any("packages/x/src/lib/new.py" in line and "outside the pre_globs" in line for line in result.gating)
+        assert any(line.startswith("coverage home missing: packages/x/src/lib/new.py ") for line in result.gating)
 
     def test_manifest_in_scope_discharges_it(self, tmp_path: Path) -> None:
         fx.write_closure_repo(tmp_path)

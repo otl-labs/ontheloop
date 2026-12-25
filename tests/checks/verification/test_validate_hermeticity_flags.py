@@ -49,6 +49,8 @@ class TestBuildUnitTestCmd:
     def test_retains_cov_and_junitxml(self) -> None:
         cmd = _build_unit_test_cmd()
         assert "--cov=src" in cmd
+        assert "--cov=packages/ontheloop-py/src/ontheloop" in cmd
+        assert "--cov=scripts" not in cmd
         assert "--cov-report=term-missing" in cmd
         assert "--junitxml=logs/debug/pytest-junit.xml" in cmd
 

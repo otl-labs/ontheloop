@@ -1,4 +1,4 @@
-"""The shipped form of a contract drops its change history and keeps everything else (rec-6738)."""
+"""The shipped form of a contract drops its change history and this repository's own values, and nothing else (rec-6738)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ import yaml
 
 from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
-from scripts.paths import resolve
+from scripts.paths import ProjectPaths, resolve
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
+from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.project_root import make_fixture_project
 
 REPO = Path(__file__).resolve().parents[2]
@@ -56,6 +57,19 @@ def _emptied(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """The parsed source with its history lists empty and the values that say how this repository settled it gone."""
+    own = ("ratified_at", "ratified_via", "landed_by", "last_updated", "decisions_cited")
+    out = {k: v for k, v in _emptied(data).items() if k not in own}
+    header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
+    if "ratified_via" in header and name != "glossary.yaml":
+        header["ratified_via"] = "the upstream repository"
+    header.pop("provisional_v0", None)
+    if "principal_classes" in (header.get("governance") or {}):
+        header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
+    return {**out, "contract": header}
+
+
 @pytest.fixture(scope="module")
 def shipped() -> dict[str, str]:
     return {name: sc.shipped_form(name, _source(name)) for name in _names()}
@@ -86,7 +100,7 @@ def test_every_shipped_contract_drops_its_history(shipped: dict[str, str]) -> No
     assert len(shipped) >= 40
     for name, text in shipped.items():
         source = yaml.safe_load(_source(name))
-        assert yaml.safe_load(text) == _emptied(source), name
+        assert yaml.safe_load(text) == _expected(name, source), name
 
 
 def test_a_second_pass_changes_nothing(shipped: dict[str, str]) -> None:
@@ -163,6 +177,162 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "found"),
+    [
+        ("owned by rec-4763", "a recommendation (rec-4763)"),
+        ("see PLAN-some-slug", "a plan (PLAN-some-slug)"),
+        ("lands with T4.40", "a roadmap item (T4.40)"),
+        ("retired at T-1.9", "a roadmap item (T-1.9)"),
+        ("per CD.25", "a candidate decision (CD.25)"),
+        ("code in This repository", "this repository (This repository)"),
+        ("retried by scripts/validate.py", "code that does not ship (scripts/validate.py)"),
+        ("tests/release/test_x.py::test_y holds it", "code that does not ship (tests/release/test_x.py)"),
+        ("scripts.rec_relevance.probe decides", "code that does not ship (scripts.rec_relevance.probe)"),
+        ("tests.release", "code that does not ship (tests.release)"),
+        (
+            "enforced by validate_hermetic_fast_tier_collectability, daily",
+            "a check that does not ship (validate_hermetic_fast_tier_collectability)",
+        ),
+        (
+            "its calendar leg (validate_arrival_residual_review)",
+            "a check that does not ship (validate_arrival_residual_review)",
+        ),
+        ("held by validate_check_accounting, coverage_baseline and validate_no_such_check", None),
+        ("rec-NNNN, PLAN-{slug}, Decision 199 and at 11:39", None),
+        ("scripts/paths/contracts.py, scripts.paths.contracts.contract and docs/plans/", None),
+        ("scripts.recs_related, scripts/recs_related and scripts.recs_related.anything", None),
+    ],
+)
+def test_a_name_only_this_repository_has_is_found(value: str, found: str | None) -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    text = yaml.safe_dump({"a": [{"b": value}], value: 1})
+    expected = [f"a.0.b names {found}", f"{value} names {found}"] if found else []
+    assert sc.own_names(text, table) == expected
+
+
+def test_a_name_split_over_two_lines_is_found() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    text = yaml.safe_dump({"a": "code in this\nrepository"})
+    assert sc.own_names(text, table) == ["a names this repository (this repository)"]
+
+
+@pytest.mark.parametrize("identity", ["frozen_identifiers: [", "frozen_identifiers: {families: [{kind: x}]}\n", "[]\n", None])
+def test_an_unreadable_identity_list_is_a_reason_not_a_crash(tmp_path: Path, identity: str | None) -> None:
+    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    listed = project.project_root / CONTRACTS / "public-identity.yaml"
+    listed.unlink() if identity is None else listed.write_text(identity, encoding="utf-8")
+    (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
+    assert "public-identity.yaml" in reason
+
+
+def test_undeclared_source_roots_are_a_reason_not_a_crash(tmp_path: Path) -> None:
+    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
+    assert reason.startswith("code names cannot be judged: ") and "is not declared" in reason
+
+
+def test_a_contract_that_is_not_utf8_is_a_reason_not_a_crash(tmp_path: Path) -> None:
+    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    (project.project_root / CONTRACTS / "a.yaml").write_bytes(b"note: \xff\n")
+    (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
+    assert reason.startswith("a.yaml: ")
+
+
+def test_every_family_of_deployed_names_is_found() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    families = yaml.safe_load(_source("public-identity.yaml"))["frozen_identifiers"]["families"]
+    names = [n for row in families for n in row["family"].split(", ")]
+    assert len(names) >= 15
+    for name in names:
+        used = name.replace("*", "some-thing") if name.endswith("*") else f"{name}some-thing" if name.endswith("/") else name
+        assert sc.own_names(yaml.safe_dump({"a": f"run by {used}."}), table) == [f"a names a deployed resource ({used})"]
+    assert sc.own_names("a: the PlatformDevice, my-agent-platform-x and agent_platforms", table) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "ships"),
+    [
+        ("scripts.pkg", True),
+        ("scripts.pkg.new.attribute", True),
+        ("scripts.pkg.ours", False),
+        ("scripts.pkg.ours.attribute", False),
+        ("scripts/pkg/ours.py", False),
+        ("scripts.one", True),
+        ("scripts.one.attribute", True),
+        ("scripts.two", False),
+    ],
+)
+def test_the_nearest_row_says_whether_code_ships(name: str, ships: bool) -> None:
+    text = "directories: {scripts/: repository_only, scripts/pkg/: core_engine}\n"
+    text += "files: {scripts/pkg/ours.py: repository_only, scripts/one.py: core_engine}\n"
+    found = sc.own_names(f"a: {name}\n", release_table.loads(text))
+    assert found == ([] if ships else [f"a names code that does not ship ({name})"])
+
+
+def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
+    project, _ = _project(tmp_path, {"a.yaml": SHIPS}, {})
+    declare_source_roots(project.project_root, "lib", "packages/kit/src/kit")
+    table = release_table.loads("directories: {lib/: repository_only, packages/: repository_only}\nfiles: {}\n")
+    text = "a: lib/x.py, lib.x, packages/kit/src/kit/y.py, kit.y and scripts/z.py\n"
+    said = "a names code that does not ship ({})"
+    assert sc.own_names(text, table, project) == [said.format(n) for n in ("lib/x.py", "lib.x", "packages/kit/src/kit/y.py")]
+
+
+def _project(tmp_path: Path, rows: dict[str, str], texts: dict[str, str]) -> tuple[ProjectPaths, release_table.Table]:
+    project = resolve(make_fixture_project(tmp_path))
+    contracts = project.project_root / CONTRACTS
+    contracts.mkdir(parents=True, exist_ok=True)
+    for name, text in {"public-identity.yaml": _source("public-identity.yaml"), **texts}.items():
+        (contracts / name).write_text(text, encoding="utf-8")
+    files = "".join(f"  {CONTRACTS}{name}: {row}\n" for name, row in rows.items())
+    (contracts / "release-classification.yaml").write_text(f"directories: {{}}\nfiles:\n{files}", encoding="utf-8")
+    return project, release_table.load(contracts / "release-classification.yaml")
+
+
+def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_path: Path) -> None:
+    rows = {"a.yaml": SHIPS, "b.yaml": SHIPS, "gone.yaml": SHIPS, "personas/p.yaml": SHIPS}
+    rows["split.yaml"] = "{split: [release_schema_defaults, repository_only], rec: rec-1}"
+    named, noted = HEAD + "note: owned by rec-12\n", HEAD + "# owned by rec-12\nnote: open\n"
+    project, table = _project(tmp_path, rows, {"a.yaml": named, "b.yaml": noted, "split.yaml": named})
+    declare_source_roots(project.project_root)
+    with pytest.raises(sc.NotShippable, match=re.escape("a.yaml: note names a recommendation (rec-12)")):
+        sc.shipped_contract("a.yaml", project)
+    assert "rec-12" not in sc.shipped_contract("b.yaml", project)
+    listed = [CONTRACTS + name for name in rows] + ["docs/plans/a.yaml"]
+    first, second = sc.unshippable(table, listed, project)
+    assert first == "a.yaml: note names a recommendation (rec-12)" and "gone.yaml" in second
+
+
+def test_the_first_contracts_ship() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    for name in ("observation-id.yaml", "session-id.yaml"):
+        assert yaml.safe_load(sc.shipped_contract(name))["fields"], name
+    assert sc.unshippable(table, release_table.tracked_paths(REPO)) == []
+
+
+def test_the_data_modelling_standard_ships_without_our_arrival_rows() -> None:
+    form = yaml.safe_load(sc.shipped_contract("data-modeling-standard.yaml"))
+    assert set(form["arrival_expectations"]) == {"home", "kinds", "fields", "mechanical"}
+    text = _source("data-modeling-standard.yaml").replace("  kinds:\n", "  tables: {t: {kind: waived}}\n  kinds:\n", 1)
+    with pytest.raises(sc.NotShippable, match="own block at arrival_expectations.tables"):
+        sc.shipped_form("data-modeling-standard.yaml", text)
+
+
+@pytest.mark.parametrize("name", ["reader", "telemetry_reader", "telemetry_writer", "writer"])
+def test_a_verb_contract_ships(name: str) -> None:
+    name = f"ducklake_{name}"
+    shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    source = yaml.safe_load(_source(f"{name}.yaml"))
+    assert shipped["verbs"] == source["verbs"] and shipped["audit_invariants"] == source["audit_invariants"]
+    assert "provisional_v0" not in shipped["contract"] and "principal_classes" not in shipped["contract"]["governance"]
+
+
+@pytest.mark.parametrize("name", ["parent-observation-id", "project-id", "telemetry-event-envelope", "tenant-id"])
+def test_an_identity_contract_ships(name: str) -> None:
+    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["fields"]
+
+
+@pytest.mark.parametrize(
     ("row", "ships"),
     [
         ("release_schema_defaults", True),
@@ -173,9 +343,11 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
 )
 def test_the_build_ships_only_a_contract_classified_as_shipping(row: str, ships: bool, tmp_path: Path) -> None:
     project = resolve(make_fixture_project(tmp_path))
+    declare_source_roots(project.project_root)
     contracts = project.project_root / CONTRACTS
     contracts.mkdir(parents=True, exist_ok=True)
     (contracts / "a.yaml").write_text(HEAD + "amendment_log: [x]\nb: 1\n", encoding="utf-8")
+    (contracts / "public-identity.yaml").write_text(_source("public-identity.yaml"), encoding="utf-8")
     table = f"directories: {{}}\nfiles:\n  docs/contracts/a.yaml: {row}\n"
     (contracts / "release-classification.yaml").write_text(table, encoding="utf-8")
     if ships:
