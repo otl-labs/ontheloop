@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -203,35 +204,66 @@ print(json.dumps([str(current().project_root), out]))
 """
 
 
+@functools.cache
 def _evaluators() -> list[str]:
+    # parse_yaml is the same safe load through libyaml, about six times as fast.
     checks = {(parse_yaml(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
     return sorted(c for c in checks if c)
 
 
+# Six keeps the two slowest evaluators in different shares; read the setup times again when that changes.
 SHARES = 6
+# These judge what a diff adds or changes, and the shipped tree has no diff.
+NOT_ENFORCED = frozenset({"validate_data_model_standard", "validate_plan_item_outcomes", "validate_vp_replay"})
+
+# tests/conftest.py strips these for each test, but only after a module fixture has run; the shipped tree lacks their commits.
+PUSH_CONTEXT = ("GITHUB_EVENT_NAME", "GITHUB_EVENT_BEFORE", "FULL_TIER_PREV", "FULL_TIER_LAST_GREEN", "CI_RCA_RANGE_PREV")
 
 
-@pytest.mark.parametrize("share", range(SHARES))
-def test_every_shipped_contract_passes_its_own_evaluator(share: int, shipped_tree: Path) -> None:
-    """Run by the tree's own code, since some checks compare a module's path with the project root; in shares, so that no
-    test comes near the per-test time limit."""
+def _check_environment(tree: Path) -> dict[str, str]:
+    return {**{k: v for k, v in os.environ.items() if k not in PUSH_CONTEXT}, ENV_VAR: str(tree)}
+
+
+@pytest.fixture(scope="module", params=range(SHARES))
+def outcomes(request: pytest.FixtureRequest, shipped_tree: Path) -> dict[str, list[Any]]:
+    """The status and failures of one share of the evaluators, run by the tree's own code, since some checks compare a
+    module's path with the project root; in shares, so that no test comes near the per-test time limit."""
     evaluators = _evaluators()
-    assert set(STRICT) <= set(evaluators) and len(evaluators) >= SHARES
+    assert {*STRICT, *NOT_ENFORCED} <= set(evaluators)
+    assert len(evaluators) >= SHARES
+    share: int = request.param
     names = evaluators[share::SHARES]
     done = subprocess.run(
         [sys.executable, "-c", _RUN_CHECKS, *names],
         cwd=shipped_tree,
-        env={**os.environ, ENV_VAR: str(shipped_tree)},
+        env=_check_environment(shipped_tree),
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    judged, outcomes = json.loads(done.stdout)
+    judged, found = json.loads(done.stdout)
     assert Path(judged) == shipped_tree.resolve()
-    assert outcomes.keys() == set(names)
+    assert found.keys() == set(names)
+    return found
+
+
+def test_every_shipped_contract_passes_its_own_evaluator(outcomes: dict[str, list[Any]]) -> None:
     assert {name: failed for name, (_status, failed) in outcomes.items() if failed} == {}
-    assert {name: outcomes[name][0] for name in STRICT if name in names and outcomes[name][0] != "enforced"} == {}
+
+
+def test_the_checks_run_without_the_push_context(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    stripped = {"GITHUB_EVENT_NAME", "GITHUB_EVENT_BEFORE", "FULL_TIER_PREV", "FULL_TIER_LAST_GREEN", "CI_RCA_RANGE_PREV"}
+    for name in stripped:
+        monkeypatch.setenv(name, "push")
+    env = _check_environment(tmp_path)
+    assert env.keys().isdisjoint(stripped)
+    assert env[ENV_VAR] == str(tmp_path)
+
+
+def test_only_the_expected_evaluators_skip(outcomes: dict[str, list[Any]]) -> None:
+    assert NOT_ENFORCED.isdisjoint(STRICT)
+    assert {name for name, (status, _failed) in outcomes.items() if status != "enforced"} == NOT_ENFORCED & outcomes.keys()
 
 
 @pytest.mark.parametrize(
