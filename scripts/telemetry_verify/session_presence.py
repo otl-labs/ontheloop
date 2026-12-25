@@ -3,7 +3,7 @@
 Every distinct Claude-Session trailer on a first-parent squash commit merged to main more than the declared SLA ago must
 resolve to a captured root session (set inclusion on harness_session_key). A merged session that never reached the
 warehouse is red; a source that cannot be read is unreadable (red, never a pass); an empty denominator is skipped, never
-green. The SLA is read from the data-modeling standard's arrival_expectations declaration, never restated here. Output
+green. The SLA is read from the arrival declarations (role arrival_declarations), never restated here. Output
 is counts, commit shas and a failed reader's HTTP status, error_type, error_class and request_id (Decision 101).
 Imports only the standard library and yaml.
 
@@ -33,11 +33,14 @@ import yaml
 from scripts.paths import role_rel
 
 MODULE = "scripts/telemetry_verify/session_presence.py"
-STANDARD = "docs/contracts/data-modeling-standard.yaml"
 
 
 def config_rel() -> str:
     return role_rel("arrival")
+
+
+def declarations_rel() -> str:
+    return role_rel("arrival_declarations")
 
 
 TABLE = "telemetry_sessions"
@@ -416,8 +419,7 @@ def github_pr_key_authored_at(repo: str, number: int, key: str) -> datetime | No
 
 def load_expectation(root: Path) -> Any:
     try:
-        standard = yaml.safe_load((root / STANDARD).read_text(encoding="utf-8"))
-        return standard["arrival_expectations"]["tables"][TABLE]
+        return yaml.safe_load((root / declarations_rel()).read_text(encoding="utf-8"))["tables"][TABLE]
     except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
         raise Unreadable(type(exc).__name__) from exc
 
