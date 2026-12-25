@@ -323,7 +323,8 @@ def test_refusals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(sample.SampleError, match="git_log_failed"):
         sample.plan_merges(lambda *args: None, base, head)
 
-    for batch in ({"size": 0}, {"pause_at_misses": "many"}, {"pause_at_misses": 0}, {"pause_at_misses": True}, {"pause_at_misses": 1.5}):
+    pauses = ("many", 0, True, 1.5)
+    for batch in ({"size": 0}, *({"pause_at_misses": value} for value in pauses)):
         rules_of(repo, **batch)
         for argv in (pick, ["tally", "--start", base]):
             assert refused(repo, *argv) == "registration_invalid"

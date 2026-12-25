@@ -91,7 +91,8 @@ def load_rules(root: Path) -> Rules:
         )
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
         raise SampleError("registration_invalid") from None
-    if min(rules.size, *rules.k.values()) < 1 or (rules.pause is not None and (type(rules.pause) is not int or rules.pause < 1)):
+    bad_pause = rules.pause is not None and (type(rules.pause) is not int or rules.pause < 1)
+    if bad_pause or min(rules.size, *rules.k.values()) < 1:
         raise SampleError("registration_invalid")
     return rules
 
