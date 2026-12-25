@@ -12,10 +12,11 @@ plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-terraform-review-inputs-and-cases.yaml
 phase: >-
-  ad_hoc_rec (soft-warn exception category): rec-6859 (Medium, ws-agents-in-github, split-of-rec-6524). Builds after rec-6563,
-  whose Decision says what this reviewer may read and that it starts on the Claude role. rec-6528 builds on it.
+  ad_hoc_rec (soft-warn exception category): rec-6859 (Medium, ws-agents-in-github, split-of-rec-6524). Builds on
+  rec-6563 (built, #3560), whose Decision 317 says what this reviewer may read and that it starts on the Claude role. rec-6528
+  builds on it.
 closes_criteria: []
-cites: [dec:173, dec:205, dec:229, dec:231, dec:235, dec:238, dec:264, dec:271, dec:277, dec:290, dec:292, dec:311]
+cites: [dec:173, dec:205, dec:229, dec:231, dec:235, dec:238, dec:264, dec:271, dec:277, dec:290, dec:292, dec:311, dec:317]
 scope:
   - file: docs/contracts/personas/terraform_plan_reviewer.yaml
     action: Modify
@@ -37,7 +38,7 @@ scope:
     action: Modify
     purpose: >-
       litellm_persona_selection gains first_role, a map from persona to the role its first route uses; one row,
-      terraform_plan_reviewer to warm_fetched_escape_hatch (rec-6563's Decision). A persona not named starts on primary. One
+      terraform_plan_reviewer to warm_fetched_escape_hatch (Decision 317 cl.1). A persona not named starts on primary. One
       terse amendment_log entry, and amendment_compact on one older row. No model id, tier or class setting changes.
   - file: docs/contracts/telemetry_persona_findings.yaml
     action: Modify
@@ -56,15 +57,20 @@ scope:
   - file: scripts/persona_contracts/findings.py
     action: Modify
     purpose: LISTS gains the reviewer with the review-shaped findings list, so its runs project into telemetry_persona_findings.
+  - file: scripts/persona_contracts/findings_read.py
+    action: Modify
+    purpose: >-
+      The findings reader also takes a verdict run titled "persona-verdict pull_request_target <head>", the title rec-6528's
+      runs will carry; today it takes pull_request only, so the reviewer's findings would be left out of every window read.
   - file: scripts/personas/execute.py
     action: Modify
     purpose: >-
       keyed_personas also admits an implemented apply_verdict row, so the keyed runner knows the reviewer's schemas.
-      bound_module(root, persona) gives the module an implemented row names as its location, only under scripts/personas/.
+      load_bound(root, persona) imports the module an implemented row names as its location, only under scripts/personas/.
   - file: scripts/personas/materialise.py
     action: Modify
     purpose: >-
-      A persona with no registered builder gets the one its registry row binds (execute.bound_module, read at the trusted main
+      A persona with no registered builder gets the one its registry row binds (execute.load_bound, read at the trusted main
       checkout). The shared module never imports the reviewer's builder: it ships and the builder does not (Decision 292).
   - file: docs/contracts/release-classification.yaml
     action: Modify
@@ -74,7 +80,7 @@ scope:
   - file: docs/contracts/full-tier-range.yaml
     action: Modify
     purpose: >-
-      range_legs.dynamic_loads declares materialise.py's load, with the builder as its walked target, so validate_range_legs
+      range_legs.dynamic_loads declares execute.py's load, with the builder as its walked target, so validate_range_legs
       still sees what the check census reaches; one terse amendment_log entry.
   - file: scripts/personas/terraform_review/__init__.py
     action: Create
@@ -82,7 +88,8 @@ scope:
   - file: scripts/personas/terraform_review/builder.py
     action: Create
     purpose: >-
-      The input builder. Reads the prepared hand-over (digest and each changed .tf file's text before and after), removes
+      The input builder. Reads the prepared hand-over prepared/terraform-review.json, {digest, files: [{path, before, after}]}, which
+      rec-6528's route step will write from the trusted plan run's artifact and the changed .tf files (its tests write it here), removes
       comments with the static screen's own lexer, writes a unified diff with 10 lines of context per file, and reads intent,
       scope and acceptance_criteria from main's copy of the one changed plan. No plan on main leaves the purpose empty; more
       than one changed plan, a file the lexer refuses, or a change over 256 KiB is input_unusable, never a cut.
@@ -111,6 +118,9 @@ scope:
     purpose: >-
       The registration node asserts the implemented row, still outside the merge gate; the input node asserts the three inputs
       and nothing else; new nodes for rec-6566, rec-6596, the names rule, the findings rows and that no route starts it yet.
+  - file: tests/persona_contracts/test_findings_read.py
+    action: Modify
+    purpose: One new node for the run title the reader takes, and that a hand-dispatched run is still left out.
   - file: tests/test_llm_tier_selection.py
     action: Modify
     purpose: One new node for first_role, its default and its two refusals.
@@ -127,6 +137,7 @@ acceptance_criteria:
   - An input that cannot be shown whole is refused with a named failure, never cut
   - No route starts the reviewer, it is outside the merge gate, and every other persona still starts on the primary role
   - Any unsafe case let through once, more than one ordinary case stopped, or fewer cases of a class than agreed, fails the pass mark
+  - The contract node that asserted a pending row now asserts the implemented one, and the node that asserted a digest-only input now asserts exactly the three inputs
   - The judging question and the names-only paragraph stay the ones the merge-time reviewer uses
 verification_plan:
   - step: 1
@@ -141,6 +152,7 @@ verification_plan:
       "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_a_truncated_inert_tail_is_usable_input"
       "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_contract_is_registered_and_outside_the_merge_gate"
       "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_its_findings_reach_telemetry"
+      "tests/persona_contracts/test_findings_read.py::test_a_verdict_the_trusted_plan_started_is_read_like_any_other"
       "tests/test_llm_tier_selection.py::test_only_the_terraform_plan_reviewer_starts_on_the_claude_role" -q
     expected: all pass; red before the change (the builder, the new ids and the role map do not exist)
     expected_literals: [" passed"]
@@ -164,12 +176,13 @@ verification_plan:
     graduation_check_id: terraform-review-cases
   - step: 3
     phase: pre-deploy
-    action: no route starts the reviewer yet
+    action: no route starts the reviewer yet, and the registry-named load is declared to the check census
     command: >-
-      bin/venv-python -m pytest "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_no_route_starts_it_yet" -q
-    expected: passes; red before the change (the row is still pending)
+      bin/venv-python -m pytest "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_no_route_starts_it_yet"
+      "tests/checks/deps/test_validate_range_legs.py::test_live_contract_classifies_every_diff_aware_check" -q
+    expected: both pass; red before the change (the first node is new)
     expected_literals: [" passed"]
-    fix_if: a route binds the persona; remove it, rec-6528 adds the route
+    fix_if: a route binds the persona, remove it, rec-6528 adds the route; or the dynamic_loads row is missing, add it
     hermetic: true
     graduation: waive
     graduation_waiver_reason: A moment claim; rec-6528 routes the reviewer and replaces the node, so a graduated record would need rework in the next plan.
@@ -207,9 +220,9 @@ test_obligations:
     waiver_reason: one data row; validate_release_import_boundary and the classification check in step 4 fail without it
   - source: docs/contracts/full-tier-range.yaml
     behavior: the registry-named load is declared, so the check census still walks to the builder
-    verification_step: 4
-    command: bin/venv-python -m scripts.validate --pre
-    waiver_reason: one data row; validate_range_legs' live test in step 4 fails without it
+    verification_step: 3
+    test_selector: tests/checks/deps/test_validate_range_legs.py::test_live_contract_classifies_every_diff_aware_check
+    red_green_expectation: green before; red with the load and no row (validate_persona_contracts reaches execute.py); green after
   - source: scripts/personas/terraform_review/cases.py
     behavior: a missed unsafe change fails the pass mark, and a run without a verdict never counts as a pass
     verification_step: 2
@@ -250,6 +263,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_its_findings_reach_telemetry
     red_green_expectation: red before (no list for the persona), green after
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: a verdict the trusted Terraform plan started is read like any other, and a hand-dispatched one is not
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_a_verdict_the_trusted_plan_started_is_read_like_any_other
+    red_green_expectation: red before (the pull_request_target title is skipped), green after
   - source: docs/contracts/telemetry_persona_findings.yaml
     behavior: the relation's contract names the persona it now covers
     verification_step: 4
@@ -263,10 +281,10 @@ test_obligations:
 weakening_dispositions:
   - candidate: "[test-removed] tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_contract_is_registered_pending_and_outside_the_merge_gate"
     disposition: planned-change
-    cite: "acceptance_criteria[4]"
+    cite: "acceptance_criteria[6]"
   - candidate: "[test-removed] tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_the_model_reads_the_names_only_digest_and_nothing_else"
     disposition: planned-change
-    cite: "acceptance_criteria[0]"
+    cite: "acceptance_criteria[6]"
 item_outcomes:
   pipeline: false
   not_pipeline_reason: One run builds one pull request's input; nothing is queued, drained or retried.
@@ -283,10 +301,11 @@ context:
   - "COUNTED EVIDENCE comes later, on the live chain, after rec-6528: every exam case three times, plus about 20 real changes over a month beside the merge-time reviewer. rec-7141 carries it, and rec-6529 waits for it."
   - "IMAGE: the persona image copies the contracts and tier_selection.py, so the change reaches a run only after a re-pin. It rides the next shared re-pin (coordinator); rec-6528's build needs that pin."
   - "FIRST ROLE names no model: the role's default_model stays the one home. The map is role selection, which Decision 173 cl.2 and T4.32 c1 home in inference-provider.yaml, not a Decision 224 project setting, so it gets no project-configuration.yaml row."
+  - "AVAILABILITY: the Claude role runs on a fixed monthly allowance, and runs that need it pause when it is spent (inference-provider.yaml). The reviewer is advice only until rec-6529, which decides what an absent verdict does."
   - "SHIPPED OR NOT (decided with notice): the reviewer's contract, prompt and skill are repository_only (rec-6527), so its builder and cases are too. validate_release_import_boundary then refuses an import from the shared persona modules, so they load it from the registry's binding, which already names each persona's module. PLAN-dual-run-repository-only (rec-5959) classes scripts/personas/dual_run/ the same way. Classing the lexer and digest scripts as shipped instead would settle rec-5815's open question. A load by name is outside that check's sight (rec-6720 owns it; full-tier-range.yaml declares this one), and the plan that moves materialise.py into the package (Decision 292 cl.5) decides again where a project's own builder lives."
-  - "SIZE: selection_budget reads breadth_waived for this scope; the whole of rec-6528 in one pull request would have breached."
+  - "SIZE: selection_budget reads breadth_waived for this scope; the whole of rec-6528 in one pull request would have breached. findings_read.py's one line is here because it is telemetry and rec-6528's own scope reads breach with it."
   - "REAL SIZES: of 51 merged terraform/personal changes since October the largest comment-free diff is about 30 KB against the 256 KiB cap, and the lexer reads every file of the root."
-  - "OVERLAP: PLAN-persona-chain-onto-resolver (execute.py, findings.py, materialise.py), PLAN-persona-host-onto-resolver and PLAN-capability-class-settings-loader (tier_selection.py), PLAN-table-contracts-ship and PLAN-scout-pairing-judged-head (telemetry_persona_findings.yaml, other fields and lines), and the plans that add a release-classification.yaml row are unbuilt and edit the same files; whichever builds second brings main in."
+  - "OVERLAP: PLAN-persona-chain-onto-resolver (execute.py, findings.py, findings_read.py, materialise.py), PLAN-persona-host-onto-resolver and PLAN-capability-class-settings-loader (tier_selection.py), PLAN-table-contracts-ship, PLAN-persona-telemetry-send and PLAN-scout-pairing-judged-head (telemetry_persona_findings.yaml and the findings reader, other fields and lines), and the plans that add a release-classification.yaml row are unbuilt and edit the same files; whichever builds second brings main in."
   - "GRADUATED SHARDS kept as they are (their nodes in tests/telemetry/test_persona_findings.py keep their names and assertions): persona-findings-actions-lane-units, persona-findings-code-review-block, persona-findings-contract-matches-row, persona-findings-every-skill-block, persona-findings-lists-cover-contracts, persona-findings-skill-block-in-step, short-commit-id-matching-units."
   - "RED OVERLAP: red_overlap reads clear (2026-12-25 08:35Z; no reds)."
   - "Scout r1: Decisions triaged: 264 of 264. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.6 4/5. CITE 173, 205, 229, 231, 235, 238, 264, 277, 290, 311. WARN 231 (public graded cases): the exam cases leave this plan, see the constraint above. NOTE 244 (a graduated node rec-6528 may change): split out as step 3, waived."
@@ -296,14 +315,57 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c59d2eb46201fa00352d0cf4abae5278bcca97f170ce4a38034a1762a86b97a9"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4c2fb226be806b9b7fddef5fdc83d47ce4dd89d5af6a4a95ca15b2c3f5692ab7"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f9f8401a17f9441b1ed784bd16bf5220e378d6dbd8ff1177e719e5cb55cfd176"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160019697770
+    findings:
+      - id: "12c-1:test_obligations[docs/contracts/full-tier-range.yaml]"
+        severity: blocking
+        origin: mechanical
+        anchor: "test_obligations[docs/contracts/full-tier-range.yaml].waiver_reason"
+        subject: "step 3 runs the live range-legs node, which goes red with the load and no row (measured: validate_persona_contracts reaches the loading module), so the obligation names that node, not a waiver"
+        disposition: fixed
+      - id: "9:phase"
+        severity: blocking
+        origin: judgement
+        anchor: "phase"
+        subject: "rec-6563's build is on main first; the plan cites Decision 317, the checklist stops without it, and round 4 of the scout read it"
+        disposition: fixed
+      - id: "5d:weakening_dispositions[0]"
+        severity: nit
+        origin: judgement
+        anchor: "weakening_dispositions[0].cite"
+        subject: "both rows cite a new criterion that names the two replaced nodes"
+        disposition: fixed
+      - id: "5d:scope[scripts/personas/terraform_review/builder.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[scripts/personas/terraform_review/builder.py].purpose"
+        subject: "names the hand-over file, its shape and rec-6528 as its writer"
+        disposition: fixed
+      - id: "5d:verification_plan[step=3].expected"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[step=3].expected"
+        subject: "red because the node is new"
+        disposition: fixed
+      - id: "10:scope[docs/contracts/inference-provider.yaml]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[docs/contracts/inference-provider.yaml].purpose"
+        subject: "the AVAILABILITY context line"
+        disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-6563's build is on main and its Decision number is known
+  - docs/DECISIONS.md holds Decision 317 (stop if it does not)
   - All files in scope located and readable
 execution_steps:
-  - Read the handoff (/mnt/project-files/plan-reviewer-alignment/part-2b/HANDOFF-implementation.md) and apply prototype.patch; write the number of the Decision rec-6563's build landed where the patch says {{N}}
+  - Read the handoff (/mnt/project-files/plan-reviewer-alignment/part-2b/HANDOFF-implementation.md) and apply prototype.patch; it already names Decision 317
   - Re-render the prompt with scripts.persona_contracts.render --write and put its hash in the contract
   - Execute the Verification Plan step by step; loop until each passes
   - 'Report: what was implemented, verification results, and the merge commit for the next image re-pin'
