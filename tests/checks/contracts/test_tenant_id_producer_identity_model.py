@@ -15,7 +15,9 @@ _CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 
 
 def test_producer_identity_model_is_recorded() -> None:
-    tenant = yaml.safe_load((_CONTRACTS / "tenant-id.yaml").read_text(encoding="utf-8"))
+    tenant_text = (_CONTRACTS / "tenant-id.yaml").read_text(encoding="utf-8")
+    tenant = yaml.safe_load(tenant_text)
+    assert "docs/contracts/telemetry-writer-principals.yaml" in comment_above(tenant_text, "governance_notes")
     note = " ".join(tenant["governance_notes"].split())
     for needle in ("Producer identity model", "signed caller's account", "house tenant", "registers each identity"):
         assert needle in note, needle
@@ -33,5 +35,5 @@ def test_producer_identity_model_is_recorded() -> None:
         "github_ci_persona_verdict",
     ]
     registry = yaml.safe_load(registry_text)
-    assert "rec-4420" in registry_text and registry["tenant_scope"] == "caller_account"
+    assert "rec-4420" in comment_above(registry_text, "contract") and registry["tenant_scope"] == "caller_account"
     assert list(registry["classes"]) == writer["contract"]["governance"]["principal_classes"]

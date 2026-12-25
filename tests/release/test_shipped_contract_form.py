@@ -422,7 +422,9 @@ def test_a_verb_contract_ships(name: str) -> None:
 
 @pytest.mark.parametrize("name", ["parent-observation-id", "project-id", "telemetry-event-envelope", "tenant-id"])
 def test_an_identity_contract_ships(name: str) -> None:
-    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["fields"]
+    """The whole contract ships: nothing leaves it but its history and the values that say how it was settled here."""
+    file = f"{name}.yaml"
+    assert _uncited(yaml.safe_load(sc.shipped_contract(file))) == _uncited(_expected(file, yaml.safe_load(_source(file))))
 
 
 RULE_CONTRACTS = (
