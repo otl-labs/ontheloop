@@ -266,8 +266,8 @@ class TestCalendarDayCompactionGuarantee:
         assert _file_count(con) == 2 * len(dates)
 
         con.execute("SET TimeZone='UTC'")
-        con.execute("CALL ducklake_merge_adjacent_files('lake')")
-        con.execute("CALL ducklake_cleanup_old_files('lake', cleanup_all => true)")
+        con.execute("CALL ducklake_merge_adjacent_files('lake')").fetchall()
+        con.execute("CALL ducklake_cleanup_old_files('lake', cleanup_all => true)").fetchall()
 
         remaining = con.execute("SELECT data_file FROM ducklake_list_files('lake', 'telemetry_sessions')").fetchall()
         assert len(remaining) == len(dates)
