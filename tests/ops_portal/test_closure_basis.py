@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
-import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -13,7 +11,9 @@ from unittest.mock import patch
 import pytest
 
 from scripts.ops_portal.closure_basis import (
+    CI_RCA_MONITOR_FILE,
     MAX_REF,
+    MONITOR_CLEARED,
     SYNTHETIC_PROBE,
     SYNTHETIC_PROBE_FINGERPRINT,
     attested_record_for,
@@ -22,6 +22,7 @@ from scripts.ops_portal.closure_basis import (
     basis_refusal,
 )
 from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
+from scripts.ops_portal.registered_probes import _registered_probes, registered_probe
 from scripts.paths import current
 
 _REPO = current().project_root
@@ -87,7 +88,45 @@ def test_synthetic_probe_refused_for_other_source_or_fingerprint() -> None:
         assert "fingerprint" in str(basis_refusal(SYNTHETIC_PROBE, {"source": "ci_rca"}, ctx))
 
 
-@pytest.mark.parametrize("basis", ["monitor_cleared", "vibes", "", None, ["stale_no_recurrence"]])
+def _census_monitor_sources() -> dict:
+    """The census's MONITOR_SOURCES, read as a literal: a test module never imports another one."""
+    tree = ast.parse((_REPO / "tests" / "test_machine_closer_census.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "MONITOR_SOURCES":
+            return ast.literal_eval(node.value)
+    raise AssertionError("the census names no MONITOR_SOURCES")
+
+
+_PROBE_ROWS = [
+    (source, f"{_registered_probes(source)[0]} x") for sources in _census_monitor_sources().values() for source in sources
+]
+
+
+@pytest.mark.parametrize("source,acceptance", _PROBE_ROWS)
+def test_monitor_cleared_accepts_a_registered_probe_row(source: str, acceptance: str) -> None:
+    row = {"source": source, "acceptance": acceptance, "file": CI_RCA_MONITOR_FILE}
+    assert basis_refusal(MONITOR_CLEARED, row, {}) is None
+
+
+@pytest.mark.parametrize("acceptance", [None, "", "grep -q x y", "true && false"])
+def test_monitor_cleared_refuses_an_unregistered_acceptance(acceptance: object) -> None:
+    row = {"source": "cost_reconciliation", "acceptance": acceptance}
+    assert "registered" in str(basis_refusal(MONITOR_CLEARED, row, {}))
+
+
+def test_monitor_cleared_refuses_another_sources_probe() -> None:
+    row = {"source": "cost_reconciliation", "acceptance": _registered_probes("actions_capacity")[0]}
+    assert "registered" in str(basis_refusal(MONITOR_CLEARED, row, {}))
+
+
+def test_monitor_cleared_ci_rca_needs_the_monitor_file() -> None:
+    probe = registered_probe("ci_rca", "--assert-dedup-clear")
+    row = {"source": "ci_rca", "acceptance": probe, "file": "scripts/validate.py"}
+    assert CI_RCA_MONITOR_FILE in str(basis_refusal(MONITOR_CLEARED, row, {}))
+    assert basis_refusal(MONITOR_CLEARED, {**row, "file": CI_RCA_MONITOR_FILE}, {}) is None
+
+
+@pytest.mark.parametrize("basis", ["vibes", "", None, ["stale_no_recurrence"]])
 def test_unknown_basis_refused(basis: object) -> None:
     assert "unknown basis" in str(basis_refusal(basis, {"source": "ci_rca"}, {}))
 
@@ -141,5 +180,4 @@ def test_only_the_cli_builds_an_attested_record(tmp_path: Path) -> None:
 
 def test_fingerprint_matches_the_dedup_probe_workflow() -> None:
     workflow = (_REPO / ".github" / "workflows" / "dedup-probe.yml").read_text(encoding="utf-8")
-    markers = re.findall(r'FINGERPRINT = hashlib\.sha256\(b"([^"]+)"\)', workflow)
-    assert [hashlib.sha256(m.encode()).hexdigest() for m in markers] == [SYNTHETIC_PROBE_FINGERPRINT]
+    assert "SYNTHETIC_PROBE_FINGERPRINT" in workflow and "hashlib" not in workflow

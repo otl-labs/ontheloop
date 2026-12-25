@@ -2,8 +2,8 @@
 
 Client-side only. update_rec stays the one enforcement site for Decision 201's acceptance gate (cl.2); the refusal of a
 non-holds record here is a derived pre-check for a clearer message, never authoritative. Both CLI routes pass
-update_rec a record: the run's verdict, or an attested record of the approval reference. The absent-record refusal for
-other callers is rec-6403's. The rule reads no rec row: it binds on the requested status. The approval reference is an
+update_rec a record: the run's verdict, or an attested record of the approval reference. update_rec itself refuses a
+close with no record. The rule reads no rec row: it binds on the requested status. The approval reference is an
 unverified claim (shape only): verifying it is rec-6402's, recording who wrote a close is rec-6347's.
 """
 

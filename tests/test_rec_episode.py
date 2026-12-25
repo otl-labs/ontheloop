@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
 from scripts.rec_episode import decide, find_rec, find_recs, main, run_episode
 
 
@@ -208,8 +209,36 @@ class TestRunEpisode:
         existing = {"id": "rec-1", "source": "x", "status": "open"}
         with patch("scripts.ops_data_portal.update_rec") as ur:
             result = run_episode(**self._kwargs(over_threshold=False, rows=[existing]))
-        ur.assert_called_once_with("rec-1", {"status": "closed", "resolution": "r"}, profile=None)
+        ur.assert_called_once_with(
+            "rec-1",
+            {"status": "closed", "resolution": "r"},
+            profile=None,
+            acceptance_verdict={"rec_id": "rec-1", "basis": "monitor_cleared"},
+        )
         assert result == {"action": "close", "rec_id": "rec-1"}
+
+
+def test_close_lands_through_the_real_gate() -> None:
+    pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
+    from scripts.ops_portal.acceptance_lint import registered_probe
+    from tests.fixtures.ops_rec_rows import reader_rec_row
+
+    source = "actions_capacity"
+    probe = registered_probe(source, "--assert-clear")
+    for acceptance, lands in ((f"{probe} x", True), ("grep -q x y", False)):
+        row = reader_rec_row(id="rec-1", source=source, acceptance=acceptance, status="open")
+        with (
+            patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=row),
+            patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as write,
+            patch("scripts.ops_data_portal._sync_table"),
+        ):
+            if lands:
+                result = run_episode(**TestRunEpisode()._kwargs(source=source, over_threshold=False, rows=[row]))
+                assert result == {"action": "close", "rec_id": "rec-1"}
+            else:
+                with pytest.raises(AcceptanceVerdictRefused):
+                    run_episode(**TestRunEpisode()._kwargs(source=source, over_threshold=False, rows=[row]))
+        assert write.call_count == int(lands)
 
 
 class TestMain:
@@ -246,7 +275,7 @@ class TestMain:
         fr.assert_called_once_with("x", profile="agent_platform")
 
     def test_no_destructive_verb_is_reachable_from_this_module(self) -> None:
-        """No destructive verb lives in this module -- see scripts/rec_episode_dedupe.py."""
+        """No destructive verb lives in this module."""
         import scripts.rec_episode as mod
 
         assert not hasattr(mod, "confirm")

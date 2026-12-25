@@ -29,8 +29,7 @@ another model, note it in the Step 5 presentation and the Step 9 message.*
 bin/venv-python -m scripts.session.preflight
 ```
 
-Read `logs/.preflight-report.json` (branch, creds, and cache freshness feed recon; the
-recommendations cache preflight refreshes feeds Step 4's dedup pointers). If preflight fails on
+Read `ontheloop/.local/logs/.preflight-report.json` (branch, creds, and cache freshness feed recon). If preflight fails on
 creds/egress, proceed anyway -- recon degrades to best-effort dedup pointers, and the generated
 prompt's mandatory SETUP section carries the pinned degraded-dedup escape hatch either way (see
 the skill's anatomy row 5).
