@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from scripts.checks._source_roots import SourceRoot, require_source_roots
 from scripts.personas import reference_hits as R
+
+ROOTS = tuple(SourceRoot(d) for d in ("scripts", "src", "packages/ontheloop-py/src/ontheloop"))
 
 OLD = "def kept(x):\n    return 1\n\n\ndef removed_helper():\n    return 2\n\n\ndef changed_function():\n    return 3\n"
 NEW = (
@@ -25,7 +28,7 @@ def _write(root: Path, files: dict[str, str | bytes]) -> None:
 def _run(
     root: Path, files: list[dict[str, Any]], base: dict[str, Any], scope: str = "", plan: str | None = None
 ) -> dict[str, Any]:
-    return json.loads(R.reference_hits(root, files, base, scope, plan))
+    return json.loads(R.reference_hits(root, files, base, scope, ROOTS, plan))
 
 
 def _terms(doc: dict[str, Any]) -> dict[str, Any]:
@@ -91,3 +94,38 @@ def test_code_callers_survive_plan_history(tmp_path: Path, monkeypatch: Any) -> 
     paths = [h["path"] for h in hits]
     assert paths[0] == "src/pkg/mod.py" and "tests/test_mod.py" in paths and paths.index("tests/test_mod.py") < 2
     assert hits and sum(p.startswith("docs/plans/") for p in paths) <= 1
+
+
+def test_a_package_file_is_named_by_its_import_name(tmp_path: Path) -> None:
+    rel = "packages/ontheloop-py/src/ontheloop/paths/roots.py"
+    init = "packages/ontheloop-py/src/ontheloop/paths/__init__.py"
+    _write(
+        tmp_path / "snap",
+        {
+            rel: NEW,
+            init: "",
+            "scripts/user.py": "from ontheloop.paths.roots import changed_function\n",
+        },
+    )
+    files = [{"filename": rel, "status": "modified"}, {"filename": init, "status": "modified"}]
+    doc = _run(tmp_path / "snap", files, {rel: OLD, init: ""})
+    named = {t["term"]: t["source"] for t in doc["terms"] if t["kind"] == "module"}
+    assert named == {"ontheloop.paths.roots": rel, "ontheloop.paths": init}
+    assert [h["path"] for h in _terms(doc)["ontheloop.paths.roots"]["hits"]] == ["scripts/user.py"]
+
+
+def test_callers_rank_in_the_declared_order_with_the_package_after_src(tmp_path: Path) -> None:
+    places = [
+        "scripts/z.py",
+        "src/y.py",
+        "packages/ontheloop-py/src/ontheloop/x.py",
+        "tests/w.py",
+        ".github/v.yml",
+        "a.md",
+        "docs/plans/PLAN-u.yaml",
+    ]
+    _write(tmp_path / "snap", dict.fromkeys(places, "changed_function\n") | {"src/pkg/mod.py": NEW})
+    files = [{"filename": "src/pkg/mod.py", "status": "modified"}]
+    hits = _terms(_run(tmp_path / "snap", files, {"src/pkg/mod.py": OLD}))["changed_function"]["hits"]
+    assert [h["path"] for h in hits if h["path"] != "src/pkg/mod.py"] == places
+    assert require_source_roots(Path(__file__).resolve().parents[2]) == ROOTS
