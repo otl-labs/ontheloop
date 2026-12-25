@@ -16,8 +16,9 @@ import yaml
 
 from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
-from scripts.decisions.ids import parse_decision_id
-from scripts.paths import ProjectPaths, resolve
+from scripts.contract_rules import parse_yaml
+from scripts.decisions.ids import load_id_grammar, parse_decision_id
+from scripts.paths import ProjectPaths, resolve, role
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
 from tests.fixtures.declared_testpaths import declare_source_roots
@@ -65,6 +66,9 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
     if "ratified_via" in header:
         header["ratified_via"] = "Decision 240" if name == "glossary.yaml" else "the upstream repository"
+    if "projects_to" in header:
+        for key in ("generator", "note"):
+            header["projects_to"].pop(key, None)
     header.pop("provisional_v0", None)
     if "principal_classes" in (header.get("governance") or {}):
         header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
@@ -89,7 +93,7 @@ def shipped_tree(shipped: dict[str, str], tmp_path_factory: pytest.TempPathFacto
     who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
     for args in (
         ["init", "-q"],
-        ["add", "-A"],
+        ["-c", "core.looseCompression=0", "add", "-A"],
         [*who, "commit", "-qm", "x"],
         ["update-ref", "refs/remotes/origin/main", "HEAD"],
     ):
@@ -126,15 +130,14 @@ _OURS = re.compile(r"\bDecisions?[\s-]+#?\d+|\bdec[-:]\d+")
 def test_decisions_are_cited_by_otl_id(shipped: dict[str, str]) -> None:
     ids = {name: re.findall(r"\botl-\d+(?:#c\d+)?", text) for name, text in shipped.items()}
     assert sum(len(found) for found in ids.values()) >= 500
+    # Loaded once for every id: without it, parse_decision_id reads the contract on each call (rec-7209).
+    grammar = load_id_grammar()
     for found in ids.values():
-        assert [i for i in found if parse_decision_id(i).issuer != "otl"] == []
+        assert [i for i in found if parse_decision_id(i, grammar=grammar).issuer != "otl"] == []
     for name, text in shipped.items():
-        kept = dict(_samples(name, yaml.safe_load(text)))
-        left = {
-            path: value
-            for path, value in sc._strings(yaml.safe_load(text))
-            if _OURS.search(value.replace(kept.get(path) or "\0", ""))
-        }
+        data = yaml.safe_load(text)
+        kept = dict(_samples(name, data))
+        left = {path: value for path, value in sc._strings(data) if _OURS.search(value.replace(kept.get(path) or "\0", ""))}
         assert left.keys() <= {path for path, sample in kept.items() if sample is None}, name
 
 
@@ -201,14 +204,22 @@ print(json.dumps([str(current().project_root), out]))
 
 
 def _evaluators() -> list[str]:
-    checks = {(yaml.safe_load(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
+    checks = {(parse_yaml(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
     return sorted(c for c in checks if c)
 
 
-def test_every_shipped_contract_passes_its_own_evaluator(shipped_tree: Path) -> None:
-    """Run by the tree's own code, since some checks compare a module's path with the project root."""
+SHARES = 6
+
+
+@pytest.mark.parametrize("share", range(SHARES))
+def test_every_shipped_contract_passes_its_own_evaluator(share: int, shipped_tree: Path) -> None:
+    """Run by the tree's own code, since some checks compare a module's path with the project root; in shares, so that no
+    test comes near the per-test time limit."""
+    evaluators = _evaluators()
+    assert set(STRICT) <= set(evaluators) and len(evaluators) >= SHARES
+    names = evaluators[share::SHARES]
     done = subprocess.run(
-        [sys.executable, "-c", _RUN_CHECKS, *_evaluators()],
+        [sys.executable, "-c", _RUN_CHECKS, *names],
         cwd=shipped_tree,
         env={**os.environ, ENV_VAR: str(shipped_tree)},
         capture_output=True,
@@ -218,8 +229,9 @@ def test_every_shipped_contract_passes_its_own_evaluator(shipped_tree: Path) -> 
     assert done.returncode == 0, done.stderr[-2000:]
     judged, outcomes = json.loads(done.stdout)
     assert Path(judged) == shipped_tree.resolve()
+    assert outcomes.keys() == set(names)
     assert {name: failed for name, (_status, failed) in outcomes.items() if failed} == {}
-    assert {outcomes[name][0] for name in STRICT} == {"enforced"}
+    assert {name: outcomes[name][0] for name in STRICT if name in names and outcomes[name][0] != "enforced"} == {}
 
 
 @pytest.mark.parametrize(
@@ -373,6 +385,16 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     assert first == "a.yaml: note names a recommendation (rec-12)" and "gone.yaml" in second
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["telemetry-model-usage", "telemetry_agents", "telemetry_observations", "telemetry_sessions", "telemetry_transcripts"],
+)
+def test_a_table_contract_ships(name: str) -> None:
+    shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    assert shipped["fields"].keys() == yaml.safe_load(_source(f"{name}.yaml"))["fields"].keys()
+    assert not {"generator", "note"} & set(shipped["contract"].get("projects_to") or {})
+
+
 def test_the_first_contracts_ship() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     for name in ("observation-id.yaml", "session-id.yaml"):
@@ -400,7 +422,9 @@ def test_a_verb_contract_ships(name: str) -> None:
 
 @pytest.mark.parametrize("name", ["parent-observation-id", "project-id", "telemetry-event-envelope", "tenant-id"])
 def test_an_identity_contract_ships(name: str) -> None:
-    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["fields"]
+    """The whole contract ships: nothing leaves it but its history and the values that say how it was settled here."""
+    file = f"{name}.yaml"
+    assert _uncited(yaml.safe_load(sc.shipped_contract(file))) == _uncited(_expected(file, yaml.safe_load(_source(file))))
 
 
 RULE_CONTRACTS = (
@@ -426,6 +450,38 @@ def test_the_residue_block_cannot_come_back_to_decision_entry() -> None:
     )
     with pytest.raises(sc.NotShippable, match="own block at field_grammar.projection_residue"):
         sc.shipped_form("decision-entry.yaml", text)
+
+
+def test_contract_population_ships_without_our_rows() -> None:
+    name = "contract-population.yaml"
+    shipped, own = (
+        yaml.safe_load(sc.shipped_contract(name)),
+        yaml.safe_load(role("contract_population_rows").read_text("utf-8")),
+    )
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    listed = {row: _ships(table, CONTRACTS + row) for row in {**shipped["evaluator_coverage"], **own["evaluator_coverage"]}}
+    assert {row for row, ships in listed.items() if ships} == set(shipped["evaluator_coverage"])
+    for block, key in (
+        ("ratchet", "grandfathered_max"),
+        ("ratchet", "status_active_max"),
+        ("amendment_log_retention", "exempt_files"),
+    ):
+        back = yaml.safe_load(_source(name))
+        back[block][key] = own[block][key]
+        with pytest.raises(sc.NotShippable, match=f"own block at {block}.{key}"):
+            sc.shipped_form(name, yaml.safe_dump(back))
+
+
+def test_the_glossary_ships_and_may_only_mention_this_repository() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    form = sc.shipped_contract("glossary.yaml")
+    mentions = sorted(path for _name, path, _what in sc.MENTIONED)
+    assert sorted(n.split()[0] for n in sc.own_names(form, table)) == mentions
+    used = form.replace("the upstream repository", "this repository", 1)
+    assert sc.own_names(form, table, name="glossary.yaml") == [] and used != form
+    assert sc.own_names(used, table, name="glossary.yaml")
+    assert sc.own_names(form.replace("written: this repository", "written: rec-12"), table, name="glossary.yaml")
+    assert sc.own_names(form, table, name="session-id.yaml")
 
 
 @pytest.mark.parametrize(

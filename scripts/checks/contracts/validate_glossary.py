@@ -1,12 +1,12 @@
 """Glossary check (Decision 240): shape of docs/contracts/glossary.yaml, its guidance projection, and three text legs.
 
 SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as pointer and the ambient pointer in
-docs/AGENTS.md; and in the file of role glossary_read_as, the read_as rows, records, note and roster. GUIDANCE:
-get_rec_write_guidance() carries the contract's terms and say_instead values. When both are clean, three legs run and
-none gates another. NOTE: each Decision in read_as.noted_decisions carries the reads-through note. WHOLE-FILE: no live
-governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified. LINT: a governed
-line added on this branch (never text already on the base) fails the same rule. The token rule and span exemptions
-live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
+docs/AGENTS.md; and in the file of role glossary_read_as, the identifiers and the read_as rows, records, note and
+roster. GUIDANCE: get_rec_write_guidance() carries the contract's terms and say_instead values. When both are clean,
+three legs run and none gates another. NOTE: each Decision in read_as.noted_decisions carries the reads-through note.
+WHOLE-FILE: no live governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified.
+LINT: a governed line added on this branch (never text already on the base) fails the same rule. The token rule and span
+exemptions live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 _CONTRACT = "glossary.yaml"
 _LABEL = "Glossary"
 _TOP_KEYS = frozenset({"contract", "amendment_log", "terms", "relative_words", "read_as", "anti_patterns"})
-_ROWS_KEYS = frozenset({"amendment_log", "read_as"})
+_ROWS_KEYS = frozenset({"amendment_log", "identifiers", "read_as"})
 _POINTER_KEYS = frozenset({"home", "rule"})
 _TERM_KEYS = (
     "on_the_loop",
@@ -88,6 +88,7 @@ def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
         out.append("read_as holds only rule and home, and home names path role glossary_read_as")
     if set(rows) != _ROWS_KEYS:
         out.append(f"{role_rel('glossary_read_as')} keys {sorted(rows)} differ from {sorted(_ROWS_KEYS)}")
+    out += _identifiers(rows)
     out += _read_as(rows.get("read_as") or {})
     pointer = root / role_rel("docs_agents_md")
     if not pointer.is_file() or contract_rel("glossary.yaml") not in pointer.read_text(encoding="utf-8"):
@@ -136,10 +137,14 @@ def _relative(data: dict[str, Any]) -> list[str]:
         for word in ("platform", "product")
         if not _text((block.get(word) or {}).get("say_instead"))
     ]
-    known = _glossary_words.identifiers(data)
-    out += [
-        f"relative_words.identifiers lacks {need}" for need in ("agent-platform-*", "platform-security-*") if need not in known
-    ]
+    return out
+
+
+def _identifiers(rows: dict[str, Any]) -> list[str]:
+    listed, known = rows.get("identifiers"), _glossary_words.identifiers(rows)
+    out = [f"identifiers lacks {need}" for need in ("agent-platform-*", "platform-security-*") if need not in known]
+    if not isinstance(listed, list) or len(set(known)) != len(listed):
+        out.append("identifiers must be a list of distinct names, each with platform or product inside a longer name")
     return out
 
 
@@ -305,7 +310,7 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
         reading = base_dir / role_rel("glossary_read_as")
         rows = yaml.safe_load(reading.read_text(encoding="utf-8"))
         findings = _shape(data, rows, base_dir)
-        data = {**data, "read_as": {**rows["read_as"]}}
+        data = {**data, "read_as": {**rows["read_as"]}, "identifiers": rows.get("identifiers")}
         if not findings:
             findings += _guidance(data, path)
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
