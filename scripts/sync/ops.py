@@ -5,8 +5,8 @@ Read path: the DuckLake closed reader, for every migrated table. It is the sole 
 (Decision 84 I-1); on reader failure the cache is left untouched with a loud warning.
 ops_recommendations has no local cache (Decision 215): it is never pulled, and any stale
 logs/.recommendations-log.jsonl is deleted by sync and warm_sync.
-Caches and reject logs live in the runtime root's logs/ (path role `logs`); the priority-queue cache and the retired
-recs cache stay in the project root's logs/. A successful pull deletes the superseded project-root copy.
+Caches and reject logs live in the runtime root's logs/ (path role `logs`); only the retired recs cache is still looked
+for in the project root's logs/. A successful pull deletes the superseded project-root copy.
 
 Provides one CLI subcommand:
   sync   -- pull decisions, priority queue and execution plans from the reader; exits non-zero if any pull failed
@@ -51,15 +51,12 @@ def _legacy_logs_dir() -> Path:
     return current().project_root / "logs"
 
 
-# Maps warehouse table name -> local JSONL file, relative to its home (see cache_path)
+# Maps warehouse table name -> local JSONL file, relative to logs/ (see cache_path)
 _TABLE_TO_LOCAL: dict[str, str] = {
     "ops_decisions": ".decisions-index.jsonl",
     "ops_priority_queue": "priority-queue/.priority-queue.jsonl",
     "ops_execution_plans": ".execution-plans-index.jsonl",
 }
-
-# Read by scripts/preflight at the project root's logs/; moves with its reader (rec-5958).
-_LEGACY_HOME_TABLES = frozenset({"ops_priority_queue"})
 
 # Retired recs cache (Decision 215): never written; any pre-existing copy is deleted on every sync.
 _RETIRED_RECS_CACHE = ".recommendations-log.jsonl"
@@ -76,14 +73,11 @@ def _decisions_sync_rejects_log() -> Path:
 
 
 def cache_path(table: str) -> Path:
-    base = _legacy_logs_dir() if table in _LEGACY_HOME_TABLES else _logs_dir()
-    return base / _TABLE_TO_LOCAL[table]
+    return _logs_dir() / _TABLE_TO_LOCAL[table]
 
 
 def _delete_superseded_copy(table: str) -> None:
     """Remove the copy an older sync left in the project root's logs/, once the runtime-root copy is written."""
-    if table in _LEGACY_HOME_TABLES:
-        return
     try:
         (_legacy_logs_dir() / _TABLE_TO_LOCAL[table]).unlink(missing_ok=True)
     except OSError as exc:
