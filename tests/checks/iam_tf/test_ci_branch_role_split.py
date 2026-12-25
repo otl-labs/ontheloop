@@ -54,6 +54,17 @@ def _is_literal_statement_list(trust: str) -> bool:
     return False
 
 
+def _has_literal_condition(statement: str) -> bool:
+    """True when the statement's one Condition is an object literal with nothing wrapped around it."""
+    masked = _mask(statement)
+    found = list(re.finditer(r"\bCondition\s*=\s*", masked))
+    if len(found) != 1 or masked[found[0].end() : found[0].end() + 1] != "{":
+        return False
+    body = _block_body(statement, found[0].end())
+    rest = masked[found[0].end() + len(body) + 2 :]
+    return re.match(r"\s*\}|[ \t]*[,\n]\s*\w+\s*=", rest) is not None
+
+
 def trust_problems(text: str) -> list[str]:
     """Every way github_ci_branch's trust differs from: one statement whose StringLike sub list is the main ref."""
     role = re.search(r'^resource\s+"aws_iam_role"\s+"github_ci_branch"\s*\{', text, re.M)
@@ -104,7 +115,9 @@ def github_trust_problems(files: dict[str, str]) -> list[str]:
                     problems.append(f"{role.group(1)}: the trust is not a literal list of statements")
                 for stmt in _jsonencode_statement_blocks(trust):
                     plain = _ASSUME_ROLE_ONLY_RE.search(stmt) and not _WEB_IDENTITY_RE.search(stmt)
-                    if not plain and (stmt.count(":sub") != 1 or not _ALLOWED_SUB_RE.search(stmt)):
+                    if not plain and (
+                        stmt.count(":sub") != 1 or not _ALLOWED_SUB_RE.search(stmt) or not _has_literal_condition(stmt)
+                    ):
                         problems.append(f"{role.group(1)}: the sub condition is not a list of allowed subjects")
     return problems
 
@@ -213,3 +226,16 @@ def test_a_trust_statement_the_check_cannot_read_is_reported(statements: str) ->
     role = 'resource "aws_iam_role" "r" {\n  assume_role_policy = jsonencode({\n    Statement = %s\n  })\n}\n'
     assert github_trust_problems({"x.tf": role % '[{ Action = "sts:AssumeRole" }]'}) == []
     assert github_trust_problems({"x.tf": role % statements})
+
+
+@pytest.mark.parametrize("wrapper", ["merge(%s, local.wide)", "var.wide ? local.wide : %s", "var.wide ? %s : local.wide"])
+def test_a_wrapped_condition_is_reported(wrapper: str) -> None:
+    role = (
+        'resource "aws_iam_role" "r" {\n  assume_role_policy = jsonencode({\n    Statement = [{\n'
+        '      Action    = "sts:AssumeRoleWithWebIdentity"\n      Condition = %s\n    }]\n  })\n}\n'
+    )
+    literal = (
+        '{ StringLike = { "token.actions.githubusercontent.com:sub" = [for repo in local.github_repos : "%s"] } }' % _MAIN
+    )
+    assert github_trust_problems({"x.tf": role % literal}) == []
+    assert github_trust_problems({"x.tf": role % (wrapper % literal)})

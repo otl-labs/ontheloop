@@ -296,7 +296,7 @@ resource "aws_iam_role_policy" "github_ci_branch" {
 
 resource "aws_iam_role" "github_ci_pr" {
   name                 = "agent-platform-github-ci-pr"
-  description          = "GitHub Actions CI (reads, DuckLake artifact upload): PR context via OIDC"
+  description          = "GitHub Actions CI (PR context via OIDC): DuckLake reader and writer invoke, artifact upload"
   permissions_boundary = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
 
   assume_role_policy = jsonencode({
