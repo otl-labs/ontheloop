@@ -70,18 +70,19 @@ scope:
     action: Create
     new_imports: [scripts.build_lambda_config, scripts.paths]
     purpose: >-
-      Fails when a layer row lacks prevent_destroy or the source_code_hash marker, takes its description or key from
-      elsewhere, describes another engine than its key, shares a key, or has a key that is neither an engine layer's (kind,
-      engine, digest) nor the pgclient layer's; when a row that is protected at the diff base (_common.status_diff_base) was
-      edited (added and removed rows pass), since s3_key is ignored on the first rows and the trusted plan is no required
-      check; when the current pins have no row; when the engine is not in verified_engine_versions or a chosen layer is
-      another engine's, or an old row of the pinned engine; when a function carries an engine layer without the locals, or
-      sets DUCKLAKE_ENGINE_VERSION to anything but local.ducklake_engine_version (a literal, an empty value or none). Fails
-      closed when a layer or function block does not parse, version.yaml is missing, malformed or without its list, or no
-      diff base resolves.
+      Fails when a layer row's prevent_destroy is absent or not true, it lacks the source_code_hash marker, takes its
+      description or key from elsewhere, describes another engine than its key, shares a key, or has a key that is neither an
+      engine layer's (kind, engine, digest) nor the pgclient layer's; when a row that is protected at the diff base
+      (status_diff_base in scripts/checks/_common.py) was edited (added and removed rows pass), since s3_key is ignored on
+      the first rows and the trusted plan is no required check; when the current pins have no row; when the engine is not in
+      verified_engine_versions or a chosen layer is another engine's, or an old row of the pinned engine; when a DuckLake
+      function's layers hold anything but the two engine locals and the pgclient row (a direct row, a variable, a literal),
+      or a function with an engine layer sets DUCKLAKE_ENGINE_VERSION to anything but local.ducklake_engine_version (a
+      literal, an empty value or none). Fails closed when a layer or function block does not parse, version.yaml is missing,
+      malformed or without its list, or no diff base resolves.
   - file: scripts/checks/iam_tf/_manifest.py
     action: Modify
-    purpose: The new check's Entry, in the fast and full tiers, with globs for the HCL, version.yaml, build-lambda.yaml and the three modules its key derives from (build_lambda_config, lambda_manifest, ducklake_version).
+    purpose: The new check's Entry, in the fast and full tiers, with globs for the HCL, version.yaml, build-lambda.yaml and the three modules its key derives from (build_lambda_config, lambda_manifest, ducklake_version), beside the usual COMMON_GLOBS, scripts/checks/registry.py and the check's own module.
   - file: ontheloop/ci_rca/taxonomy.yaml
     action: Modify
     purpose: The new check's function_to_category row (schema_drift, as validate_ducklake_version_lockstep).
@@ -89,10 +90,11 @@ scope:
     action: Modify
     purpose: >-
       environment gains DUCKLAKE_ENGINE_VERSION "1.5.4", the engine its two pinned layers carry, so the ninth function states its
-      engine too; its suite requires every setting the telemetry reader has. Its layer pins stay (Decision 272 cl.2).
+      engine too; its suite requires every setting the telemetry reader has. Its layer pins stay (Decision 272 cl.2);
+      assert_duckdb_version compares the literal with the loaded engine on every connection (Decision 301 cl.4).
   - file: tests/checks/iam_tf/test_validate_ducklake_layer_rows.py
     action: Create
-    purpose: The rules on synthetic HCL, the switch and its rollback, the deployed functions of the real tree, a function's wrong or empty engine value, an unknown row, and every unreadable input.
+    purpose: The rules on synthetic HCL, the switch and its rollback, the deployed functions of the real tree, a function's wrong or empty engine value, a direct, variable or literal layer, an unknown row, and every unreadable input.
   - file: tests/test_build_lambda_config.py
     action: Modify
     purpose: A layer's key moves with its engine and its pins and with nothing else.
@@ -116,7 +118,7 @@ scope:
       DECISIONS_ARCHIVE.md plus one and {{DATE}} the build date. Gated.
   - file: docs/contracts/environment-taxonomy.yaml
     action: Modify
-    purpose: ducklake_detail says how a layer version is published and which key each layer uses (conformance text only, no guard or axis change); one new amendment_log entry.
+    purpose: ducklake_detail says how a layer version is published and which key each layer uses (conformance text only, no guard or axis change); one new amendment_log entry, and the one old row scripts.checks.contracts.amendment_compact selects, if any (none on 2026-12-25), compacted (Decision 282 cl.1).
   - file: docs/contracts/environment-reads.yaml
     action: Modify
     purpose: >-
@@ -232,7 +234,8 @@ verification_plan:
       A layer in the plan - its literal differs from the live text; correct the literal, never the live row. Any other change is
       not this PR's; stop and report it to the plan owner before merging. An empty file means no comment for this head yet.
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: Reads a live comment for the PR's final head, so no standing record can express it.
   - step: 7
     phase: post-deploy
     action: Confirm the merge's own push run applied the saved plan.
@@ -253,8 +256,10 @@ verification_plan:
     phase: post-deploy
     action: >-
       At least an hour after step 7's apply, the functions still work with the setting: a rec written and read back, a telemetry
-      read, and, on the five functions that run all day, calls and no refused engine in the last hour's logs. The Lambda Errors metric is not
-      read: a refused engine answers 500 and is logged, never counted there, and maintenance has unrelated errors.
+      read, and, on five functions, calls and no refused engine in the last hour's logs. The round trip calls writer and reader, the read
+      calls telemetry-reader, terraform/personal/ducklake_maintenance_telemetry.tf:71 calls maintenance 20 times every hour, and
+      agent sessions' capture calls telemetry-writer. The Lambda Errors metric is not read: a refused engine answers 500 and is
+      logged, never counted there, and maintenance has unrelated errors.
     command: |
       export AWS_PROFILE=agent_platform AWS_DEFAULT_REGION=eu-west-2; bin/venv-python -m scripts.ops_data_portal --selftest-roundtrip || exit 1
       bin/venv-python -c 'import datetime as d; from scripts.telemetry_capture.read_route import make_routed_reader as r; n = d.datetime.now(d.timezone.utc); rows = r().named("sessions_window", day_from=n.date().isoformat(), day_to=n.date().isoformat(), as_of=n.isoformat()); print("TELEMETRY-READ", len(rows))' || exit 1
@@ -281,16 +286,17 @@ verification_plan:
       git fetch -q origin main && build=$(git log -1 --format=%H -S'DUCKLAKE_ENGINE_VERSION' origin/main -- src/lambdas/ducklake_telemetry_content_reader/deploy_config.json) && test -n "$build" || { echo "WAIT: no build on main"; exit 1; }
       ok=
       for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
-        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
-        test -n "$job" || continue
-        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | "\(.id) \(.name)"')
+        echo "$jobs" | grep -q ' record$' || continue
+        gate=$(echo "$jobs" | grep ' gate / ' | cut -d' ' -f1)
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$gate/logs" | grep -oE 'DEPLOY-GATE deploy reason=[a-z_]+ sha=[0-9a-f]{40}' | head -1 | sed 's/.*sha=//')
         git merge-base --is-ancestor "$build" "$deployed" && ok=contains
         echo "run $id deployed $deployed ${ok:-lacks the build}"
         break
       done
       test -n "$ok"
     expected: '"run <id> deployed <sha> contains", exit 0. "lacks the build" means the operator has not approved it yet: a wait, not a failure.'
-    fix_if: The deploy failed - use the content channel's own recovery; never dispatch one from here. A blank sha means the job log changed shape - read the deploy record the run wrote instead.
+    fix_if: The deploy failed - use the content channel's own recovery; never dispatch one from here. The sha is the one scripts/ci/deploy_gate.py prints in its DEPLOY-GATE line; blank means that line changed.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -449,7 +455,7 @@ context:
     (its keys stay literals directly under lambda-packages/, as here). Whoever lands second brings main in and re-runs both test files.
   - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. Its test file (437) likewise: over the limit, move the recorded-key node out by a scope amendment. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
   - "red_overlap 2026-12-25: verdict clear, reds []. Step 9's deploy also carries rec-6670's code, so it can prove that plan's step 7 too."
-  - "Step 8 measured 2026-12-25: over 14 days maintenance had at least 20 calls every hour and telemetry-writer at least 1; the step itself calls writer and telemetry-reader. Run before the build it prints FUNCTIONS-ANSWER, and its filter syntax was checked by swapping one term for a line the log holds."
+  - "Step 8 measured 2026-12-25: over 14 days maintenance had at least 20 calls every hour (its gated merge rule ticks 20 times an hour) and telemetry-writer at least 1 (live traffic, not traced in the tree). Run before the build it prints FUNCTIONS-ANSWER, and its filter syntax was checked by swapping one term for a line the log holds."
   - "Read from the workflows and main, not run: Reconcile runs ducklake_artifacts.py from main's tree, hence the recorded key. First exercised by later recs: publishing a new layer row (rec-6892 rehearses it, rec-4810 switches)."
   - "Accepted: a build-script change that alters a layer's bytes with no pin change still publishes nothing, as today; the pgclient layer's key has no digest."
   - "Prototype and tests: /mnt/project-files/ducklake-layers-side-by-side-rec-4253/prototype.patch (merges cleanly onto rec-6670's build, PR 3539). Plan owner: this planning thread."
@@ -481,6 +487,25 @@ gate_rounds:
     - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "the waiver reason no longer names a standing record", disposition: fixed}
     - {id: "12c-1:test_obligations[16]", severity: nit, origin: judgement, anchor: "test_obligations[16]", subject: "the row says its node also asserts the environment-reads row", disposition: fixed}
     - {id: "12c-1:test_obligations[10]", severity: nit, origin: judgement, anchor: "test_obligations[10]", subject: "a row for each of the two nodes", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160047158748"
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    findings:
+    - {id: "5d:verification_plan[9].command", severity: blocking, origin: judgement, anchor: "verification_plan[9].command", subject: "reads the DEPLOY-GATE line deploy_gate.py prints; tried on the last deploy. The S3 record answers 403 to agents", disposition: fixed}
+    - {id: "5d:verification_plan[8].expected", severity: blocking, origin: judgement, anchor: "verification_plan[8].expected", subject: "does not hold (consult): terraform/personal/ducklake_maintenance_telemetry.tf:71-83 calls the same function 20 times every hour, as measured; step 8 now names that schedule", disposition: disputed}
+    - {id: "5d:scope[scripts/checks/iam_tf/_manifest.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/iam_tf/_manifest.py].purpose", subject: "the usual globs and the check's own module are named", disposition: fixed}
+    - {id: "5d:scope[scripts/checks/iam_tf/validate_ducklake_layer_rows.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_ducklake_layer_rows.py].purpose", subject: "both input forms and the full path are named; the prototype plants them", disposition: fixed}
+    - {id: "5d:scope[docs/contracts/environment-taxonomy.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/environment-taxonomy.yaml].purpose", subject: "the one-row decay is stated; the tool selects no row today", disposition: fixed}
+    - {id: "12o:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "waive with its reason", disposition: fixed}
+    - {id: "6:scope[src/lambdas/ducklake_telemetry_content_reader/deploy_config.json].purpose", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/deploy_config.json].purpose", subject: "the row names assert_duckdb_version as the existing check", disposition: fixed}
+    - {id: "5b:plan_obligations.decision_drafts", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", subject: "resolves when this plan is on main; confirm that before writing the Decision", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
