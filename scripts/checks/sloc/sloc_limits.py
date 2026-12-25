@@ -5,6 +5,7 @@ from __future__ import annotations
 from scripts.checks import _common, registry
 from scripts.checks.sloc._shared import _SLOC_LIMIT as SLOC_LIMIT
 from scripts.checks.sloc._shared import _WAIVER_PATTERN, iter_gated_py_files
+from scripts.paths import role_rel
 
 _BUDGETS_HEADER = (
     "# SLOC budget registry (Decision 102, amends Decision 43; whole-repo per Decision 130).\n"
@@ -19,7 +20,7 @@ def _load_sloc_budgets() -> dict[str, int]:
     """Load config/sloc_budgets.yaml; return {} if absent or empty."""
     import yaml as _yaml  # noqa: PLC0415
 
-    budget_path = _common.ROOT / "config" / "sloc_budgets.yaml"
+    budget_path = _common.ROOT / role_rel("sloc_budgets")
     if not budget_path.exists():
         return {}
     data = _yaml.safe_load(budget_path.read_text(encoding="utf-8")) or {}
@@ -62,7 +63,7 @@ def _update_sloc_budgets() -> None:
 
     yaml_body = _yaml.safe_dump({"budgets": new_budgets}, default_flow_style=False, sort_keys=True)
 
-    budget_path = _common.ROOT / "config" / "sloc_budgets.yaml"
+    budget_path = _common.ROOT / role_rel("sloc_budgets")
     budget_path.write_text(header + yaml_body, encoding="utf-8")
 
     print(f"SLOC budgets updated: {len(lowered)} lowered, {len(dropped)} dropped (no auto-seed; Decision 128).")

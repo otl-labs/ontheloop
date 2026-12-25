@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.checks import registry
+from scripts.checks._marker_guard import registry_rel
 from scripts.checks.structural import _byte_raises
 from scripts.checks.structural.budget_raises import (
     _BUDGET_SPEC,
@@ -173,7 +174,7 @@ class TestValidateStructuralSizeBudgetRaises:
         assert _BUDGET_SPEC.gated_direction == "up"
         assert _LONG_LINE_SPEC.token == "raise-approved"
         assert _LONG_LINE_SPEC.gated_direction == "up"
-        assert _BUDGET_SPEC.rel_path == _LONG_LINE_SPEC.rel_path
+        assert registry_rel(_BUDGET_SPEC) == registry_rel(_LONG_LINE_SPEC)
 
 
 _FROZEN_LINE = "  docs/ROADMAP-SEMANTO.yaml: 4707  # raise-approved: dec-166 grandfather at measured size\n"
@@ -456,7 +457,12 @@ class TestExaminedDeclaration:
         with patch("scripts.checks._common.ROOT", tmp_path), contextlib.redirect_stdout(io.StringIO()):
             validate_structural_size_budget_raises([], base_reader=_recording_reader)
         assert calls.count("config/structural_size_budgets.yaml") == 1
-        assert set(calls) <= {"config/structural_size_budgets.yaml", "docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"}
+        assert set(calls) <= {
+            "config/structural_size_budgets.yaml",
+            "docs/DECISIONS.md",
+            "docs/DECISIONS_ARCHIVE.md",
+            "docs/contracts/path-roles.yaml",
+        }
 
     def test_live_registry_examines_every_entry(self) -> None:
         live = (Path(__file__).resolve().parents[3] / "config" / "structural_size_budgets.yaml").read_text(encoding="utf-8")

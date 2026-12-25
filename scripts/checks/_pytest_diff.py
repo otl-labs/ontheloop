@@ -28,6 +28,7 @@ from pathlib import Path
 
 from scripts.checks import _common
 from scripts.checks._source_roots import prefixes, require_source_roots
+from scripts.paths import role_rel
 
 # Parallelism + per-test timeout for both --pre pytest-diff invocations (primary and reactive
 # survivor re-run). Cap (60s) is comfortably above the slowest legitimate unit (~3s) and well
@@ -352,8 +353,8 @@ def _excluded_heavy_import_names() -> set[str]:
     floor set, never the compiled closure -- every transitive pin would otherwise join the excluded
     set and defer far more than Decision 135's strictly-additive selection intends.
     """
-    full = _parse_requirement_dist_names(_common.ROOT / "requirements.in")
-    fast = _parse_requirement_dist_names(_common.ROOT / "requirements-fast.txt")
+    full = _parse_requirement_dist_names(_common.ROOT / role_rel("requirements_in"))
+    fast = _parse_requirement_dist_names(_common.ROOT / role_rel("requirements_fast"))
     return {_dist_to_import_name(dist) for dist in full - fast}
 
 

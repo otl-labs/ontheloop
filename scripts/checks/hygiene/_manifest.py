@@ -43,6 +43,8 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "tests/**",
+            "pyproject.toml",
+            "scripts/checks/_testpaths.py",
             "scripts/checks/hygiene/validate_no_cross_test_imports.py",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -83,7 +85,12 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.hygiene.validate_check_accounting",
         attr="validate_check_accounting",
         pre=True,
-        pre_globs=(*CHECKS_TREE_GLOBS, "config/check_accounting_baseline.yaml", "scripts/decisions_md.py"),
+        pre_globs=(
+            *CHECKS_TREE_GLOBS,
+            "config/check_accounting_baseline.yaml",
+            "docs/contracts/path-roles.yaml",
+            "scripts/decisions_md.py",
+        ),
         full_segment="full_after_lint",
     ),
     Entry(

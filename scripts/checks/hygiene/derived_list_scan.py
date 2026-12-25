@@ -30,8 +30,8 @@ import yaml
 
 from scripts.checks._source_roots import SourceRoot, SourceRootsError, module_stem, require_source_roots
 from scripts.checks.hygiene import derived_list_rank
+from scripts.paths import current
 
-ROOT = Path(__file__).resolve().parents[3]
 MIN_ENTRIES = 10
 MIN_TRIGGER_PATHS = 3
 RESOLVED_SHARE = 0.6
@@ -424,14 +424,14 @@ def assert_dispositioned(root: Path, rel: str) -> int:
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Report hand-kept lists the repo can derive (rec-5516)")
-    parser.add_argument("--root", default=str(ROOT))
+    parser.add_argument("--root", default=None)
     parser.add_argument("--result", default=None)
     parser.add_argument("--summary", default=None)
     parser.add_argument("--no-history", action="store_true")
     parser.add_argument("--history-days", type=int, default=90)
     parser.add_argument("--assert-dispositioned", default=None, metavar="PATH")
     args = parser.parse_args(argv)
-    root = Path(args.root)
+    root = Path(args.root) if args.root is not None else current().project_root
     try:
         if args.assert_dispositioned is not None:
             return assert_dispositioned(root, args.assert_dispositioned)

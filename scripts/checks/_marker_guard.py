@@ -32,17 +32,20 @@ from scripts.checks import _common
 from scripts.checks._decision_chain import resolve_live
 from scripts.checks._marker_guard_state_options import (
     base_corpus,
+    base_registry_rel,
     bodies_from_text,
     effective_marker,
     kind_failure,
     mentions,
+    registry_rel,
     transition_failure,
 )
+from scripts.decisions_md import decision_rels
 
-# Bounds this module's public surface to exactly the nine names
+# Bounds this module's public surface to exactly the eleven names
 # docs/contracts/marker-grammar.yaml's binding_surface.exports promises (eight at Slice B, plus
-# check_state_diff added by PLAN-verifier-weakening-guards) -- validate_marker_grammar_exports
-# pins that these nine are PRESENT and no more; __all__ additionally keeps the surface from
+# check_state_diff and the two registry-path helpers) -- validate_marker_grammar_exports
+# pins that these eleven are PRESENT and no more; __all__ additionally keeps the surface from
 # silently growing past what the contract documents (e.g. MarkerEntry, StateEntry,
 # RETRO_SCAN_GRANDFATHER stay importable by
 # explicit dotted access, but are not part of the promised star-import / documented surface).
@@ -56,10 +59,9 @@ __all__ = [
     "check_diff",
     "check_state_diff",
     "check_present_markers",
+    "registry_rel",
+    "base_registry_rel",
 ]
-
-_DECISIONS_REL_PATH = "docs/DECISIONS.md"
-_DECISIONS_ARCHIVE_REL_PATH = "docs/DECISIONS_ARCHIVE.md"
 
 # The day-one-empty retroactive-scan grandfather hook (Decision 151 forward-conformance
 # departure bound). MUST ship empty -- the measured install-state population is already
@@ -94,11 +96,12 @@ class StateEntry(NamedTuple):
     reason: str | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RegistrySpec:
     """One registry's binding to the shared authorization mechanism.
 
-    rel_path: repo-relative path to the registry YAML file.
+    rel_path, role, contract: the registry file's locator, exactly one of them set, resolved by registry_rel at call
+        time: a literal path relative to the project root, a path role's name, or a contract's file name.
     token: the marker's own token (e.g. "raise-approved", "baseline-lowered"), distinct per
         registry so a marker copy-pasted from one registry can never silently authorize an
         edit in another.
@@ -142,7 +145,9 @@ class RegistrySpec:
     transition_label: check_state_diff only -- names the gated transition in its message (default weakening).
     """
 
-    rel_path: str
+    rel_path: str = ""
+    role: str | None = None
+    contract: str | None = None
     token: str
     gated_direction: str
     extractor: Callable[[str], dict[str, MarkerEntry]]
@@ -272,7 +277,7 @@ def load_decision_bodies() -> dict[int, str]:
         return cached
 
     bodies: dict[int, str] = {}
-    for rel_path in (_DECISIONS_REL_PATH, _DECISIONS_ARCHIVE_REL_PATH):
+    for rel_path in decision_rels():
         md_path = _common.ROOT / rel_path
         if not md_path.exists():
             continue
@@ -347,12 +352,13 @@ def check_diff(spec: RegistrySpec, base_reader: Callable[[str], str | None] | No
     advisory, mirroring every one of the five incumbents' base-unreachable contract).
     """
     reader = base_reader or default_base_reader
-    current_path = _common.ROOT / spec.rel_path
+    rel = registry_rel(spec)
+    current_path = _common.ROOT / rel
     if not current_path.exists():
-        print(f"  {spec.rel_path} not found -- nothing to check.")
+        print(f"  {rel} not found -- nothing to check.")
         return []
 
-    base_text = reader(spec.rel_path)
+    base_text = reader(base_registry_rel(spec, reader))
     if base_text is None:
         print("  SKIP: origin/main unreachable (advisory locally, authoritative in CI).")
         return []
@@ -410,7 +416,7 @@ def check_state_diff(spec: RegistrySpec, base_reader: Callable[[str], str | None
     gates_deletion) -- the check_diff sibling for the two holes that shape does not fit:
 
     base_reader's contract here is STRICTER than check_diff's: it must return "" (never None)
-    for a base ref that IS reachable but does not carry spec.rel_path at all (a brand-new
+    for a base ref that IS reachable but does not carry the registry at all (a brand-new
     manifest domain has no base entries, not an unreachable base) -- None is reserved for "the
     base ref itself is unreachable", which SKIPs loudly (prints, never an affirmative pass) and
     returns []. Defaults to default_base_reader, which does not preserve this distinction (every
@@ -431,16 +437,16 @@ def check_state_diff(spec: RegistrySpec, base_reader: Callable[[str], str | None
     head line to carry a marker, so none is ever consulted on that branch.
     """
     if spec.state_extractor is None or spec.weakened is None or spec.gates_deletion is None:
-        raise ValueError(f"{spec.rel_path}: check_state_diff requires state_extractor/weakened/gates_deletion")
+        raise ValueError(f"{registry_rel(spec)}: check_state_diff requires state_extractor/weakened/gates_deletion")
 
     reader = base_reader or default_base_reader
-    base_text = reader(spec.rel_path)
+    base_text = reader(base_registry_rel(spec, reader))
     if base_text is None:
-        print(f"  SKIP: origin/main unreachable for {spec.rel_path} (advisory locally, authoritative in CI).")
+        print(f"  SKIP: origin/main unreachable for {registry_rel(spec)} (advisory locally, authoritative in CI).")
         return []
     base_entries = spec.state_extractor(base_text)
 
-    current_path = _common.ROOT / spec.rel_path
+    current_path = _common.ROOT / registry_rel(spec)
     current_text = current_path.read_text(encoding="utf-8", errors="replace") if current_path.exists() else None
     current_entries = spec.state_extractor(current_text) if current_text is not None else {}
 
@@ -494,7 +500,7 @@ def check_present_markers(spec: RegistrySpec) -> list[str]:
     Frozen-hook and moved_from entries are skipped (not failed); moved_from has no base map to
     prove against in this retroactive shape.
     """
-    current_path = _common.ROOT / spec.rel_path
+    current_path = _common.ROOT / registry_rel(spec)
     if not current_path.exists():
         return []
 

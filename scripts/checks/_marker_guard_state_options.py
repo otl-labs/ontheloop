@@ -17,14 +17,40 @@ from typing import TYPE_CHECKING
 import yaml
 
 from scripts.decisions_md import extract_entry_envelope, iter_decision_sections
+from scripts.paths import PathRoleError, contract_rel, role_rel
+from scripts.paths.roles import ROLES_REL, parse_roles
 
 if TYPE_CHECKING:
     from scripts.checks._marker_guard import MarkerEntry, RegistrySpec, StateEntry
 
-_DECISIONS_REL = "docs/DECISIONS.md"
-_ARCHIVE_REL = "docs/DECISIONS_ARCHIVE.md"
-_MAP_REL = "docs/contracts/approval-routing.yaml"
 _FLOORS: dict[str, tuple[int, str, int | None]] = {}
+
+
+def registry_rel(spec: RegistrySpec) -> str:
+    """The spec's registry path relative to the project root, from its one locator (role, contract or rel_path)."""
+    if sum(1 for locator in (spec.role, spec.contract, spec.rel_path) if locator) != 1:
+        raise ValueError(f"{spec.label}: a RegistrySpec needs exactly one of role, contract or rel_path")
+    if spec.role:
+        return role_rel(spec.role)
+    return contract_rel(spec.contract) if spec.contract else spec.rel_path
+
+
+def base_role_rel(name: str, reader: Callable[[str], str | None]) -> str:
+    """A role's path at the base, so a change that repoints the role cannot hide the file that pins it.
+
+    The base role table is read through reader. The head path answers when that table is unreadable, does not parse,
+    lacks the role or roots it outside the project; role_rel raises for release and runtime roles."""
+    try:
+        table = parse_roles(reader(ROLES_REL) or "", f"base {ROLES_REL}")
+    except (PathRoleError, TypeError):
+        return role_rel(name)
+    row = table.roles.get(name)
+    return row.path if row is not None and table.roots[row.root] == "project_root" else role_rel(name)
+
+
+def base_registry_rel(spec: RegistrySpec, reader: Callable[[str], str | None]) -> str:
+    """The spec's registry path at the base: base_role_rel for a role spec, else registry_rel."""
+    return base_role_rel(spec.role, reader) if spec.role else registry_rel(spec)
 
 
 def mentions(body: str, candidates: list[str], bounded: bool) -> bool:
@@ -55,13 +81,13 @@ def base_corpus(spec: RegistrySpec, reader: Callable[[str], str | None]) -> tupl
     at a reachable base is a violation, never an empty corpus; an empty archive is an empty archive."""
     if not spec.fresh_mention:
         return None, []
-    decisions = reader(_DECISIONS_REL)
-    archive = reader(_ARCHIVE_REL)
+    decisions = reader(base_role_rel("decisions", reader))
+    archive = reader(base_role_rel("decisions_archive", reader))
     if decisions is None or archive is None:
         print("  SKIP: Decision corpus unreadable at the base (freshness unchecked; advisory locally).")
         return None, []
     if not decisions:
-        return None, [f"{spec.rel_path}: Decision corpus absent at the base, so no change can be shown fresh."]
+        return None, [f"{registry_rel(spec)}: Decision corpus absent at the base, so no change can be shown fresh."]
     bodies: dict[int, str] = {}
     bodies_from_text(decisions, bodies)
     bodies_from_text(archive, bodies)
@@ -117,7 +143,7 @@ def transition_failure(
 
 def _floor(root: Path) -> tuple[str, int | None]:
     """(state, kind_floor) of the working-tree map: absent | inert | unreadable | sampled, memoized per mtime_ns."""
-    path = Path(root) / _MAP_REL
+    path = Path(root) / contract_rel("approval-routing.yaml")
     try:
         stamp = path.stat().st_mtime_ns
     except OSError:

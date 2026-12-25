@@ -211,7 +211,7 @@ class TestLiveMarkerCorpusInvariant:
     def _live_marker_entries(self) -> list[tuple[RegistrySpec, str, str]]:
         found: list[tuple[RegistrySpec, str, str]] = []
         for spec in self._SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             entries = spec.extractor(path.read_text(encoding="utf-8"))
@@ -223,7 +223,7 @@ class TestLiveMarkerCorpusInvariant:
     def test_live_markers_across_all_five_registries_are_authorization_clean(self) -> None:
         bodies = load_decision_bodies()
         for spec, key, marker in self._live_marker_entries():
-            assert not authorization_failure(marker, key, bodies, spec.mention_candidates), (spec.rel_path, key, marker)
+            assert not authorization_failure(marker, key, bodies, spec.mention_candidates), (spec.label, key, marker)
 
     # Whole-file scanning is semantically exact for these four ONLY: each is built by
     # make_flat_extractor (every non-blank, non-full-line-comment line is a candidate) with
@@ -254,7 +254,7 @@ class TestLiveMarkerCorpusInvariant:
         extracted = sum(1 for spec, _key, _marker in self._live_marker_entries() if spec in self._FLAT_SCAN_SPECS)
         independent_count = 0
         for spec in self._FLAT_SCAN_SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             marker_re = re.compile(rf"#\s*{re.escape(spec.token)}:\s*dec-\d+")
@@ -581,7 +581,7 @@ class TestIncumbentSpecsUnaffectedByStateFields:
 
     def test_five_directly_importable_specs_round_trip_check_diff_against_their_own_current_text(self) -> None:
         for spec in self._SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             current_text = path.read_text(encoding="utf-8")
@@ -590,7 +590,7 @@ class TestIncumbentSpecsUnaffectedByStateFields:
                 return _text
 
             violations = check_diff(spec, base_reader=_reader)
-            assert violations == [], (spec.rel_path, violations)
+            assert violations == [], (spec.label, violations)
 
 
 class TestCoverageGrandfatheredCommentsAreNotMarkers:

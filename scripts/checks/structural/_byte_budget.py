@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from scripts.paths import CONTRACTS_REL
+
 _PERMITTED_MAX_BYTES: dict[str, int] = {"contracts": 49152}
-_ROSTER_DIR = "docs/contracts/"
+_ROSTER_DIR = CONTRACTS_REL + "/"
 
 
 def _is_int(value: object) -> bool:
