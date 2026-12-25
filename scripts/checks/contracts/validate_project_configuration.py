@@ -61,6 +61,7 @@ _CONTRACT_BASENAME = "project-configuration.yaml"
 _CHECK_LABEL = "Project configuration contract"
 _TRACKED_OR_IN_TREE_HOMES = frozenset({"project_file", "clone_file"})
 _D206_HOMES = frozenset({"vendor_store", "container_env_file", "fargate_injection"})
+_D206_CITES = ("Decision 206 clause 2", "otl-206#c2")
 _OTL_VARIABLE = r"^OTL_[A-Z0-9_]+$"
 _EXPORT_VARIABLE = r"^[A-Z][A-Z0-9_]*$"
 _PORT_ADAPTER_ID = re.compile(r"^ports\.([a-z0-9_]+)\.([a-z0-9_]+)\.")
@@ -189,7 +190,7 @@ def _check_homes(body: ProjectConfigurationBody) -> list[str]:
                     findings.append(f"setting {row.id}: home {name!r} is not allowed for kind {row.kind!r} on {substrate}")
                 if row.kind in ("secret", "private") and name in _TRACKED_OR_IN_TREE_HOMES:
                     findings.append(f"setting {row.id}: secret/private row names tracked/in-tree home {name!r}")
-                if name in _D206_HOMES and "Decision 206 clause 2" not in row.basis:
+                if name in _D206_HOMES and not any(cite in row.basis for cite in _D206_CITES):
                     findings.append(f"setting {row.id}: home {name!r} needs 'Decision 206 clause 2' cited in basis")
     return findings
 
