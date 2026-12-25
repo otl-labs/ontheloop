@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-telemetry-alarms-ci-rca.yaml
 phase: >-
   rec-6855: the alarm route of the telemetry functions T2.36 (complete) put in production; closes no criterion.
 closes_criteria: []
-cites: [dec:101, dec:142, dec:143, dec:205, dec:226, dec:250, dec:267, dec:270, dec:290, dec:293, dec:297, dec:298, dec:301, dec:308, dec:39, dec:55, dec:72]
+cites: [dec:101, dec:142, dec:143, dec:205, dec:226, dec:250, dec:267, dec:270, dec:290, dec:293, dec:297, dec:298, dec:301, dec:308, dec:314, dec:316, dec:39, dec:55, dec:72]
 amends: []
 introduces: []
 scope:
@@ -101,7 +101,9 @@ scope:
     purpose: >-
       One amendment_log entry and one terse row on live-state signals (the file is 13 lines under its cap): one rec per alarm (more than
       5 in one run collapse into one mass-failure rec, as for any run), a failure on the fix commit itself is a regression, an
-      alarm that stays in ALARM is re-reported every 7 days, and an alarm between a fix's merge and its deploy counts as a regression. The sweep is unchanged.
+      alarm that stays in ALARM is re-reported every 7 days, an alarm between a fix's merge and its deploy counts as a regression,
+      and flake_escalation reads test failures only, since an alarm that comes back is a real event (Decision 142 cl.4 leaves its
+      thresholds and wiring to this contract; the rule has no caller today). The sweep is unchanged.
   - file: tests/ci/test_telemetry_alarm_check.py
     action: Create
     purpose: >-
@@ -133,6 +135,17 @@ item_outcomes:
     - outcome: "alarm whose rec was closed by a fix newer than the run's commit: dropped as a stale rerun"
       ends: named_loss
       accepted_by: dec:142
+  drain:
+    arrival_per_day: at most 9 changes into ALARM in a day, all of one alarm (45-day replay)
+    capacity_per_pass: every routed alarm, with no cap (16 live, 25 with the dead-men and rec-6630's four)
+    passes_per_day: one daily, plus one per change
+    deadline: >-
+      14 days, the Lambda log groups' retention (the API access log keeps 400). A source that stays unreadable is red on every daily
+      run, so evidence can only expire under a red that has stood for two weeks.
+    measured:
+      - 9 reader-errors-episodes-on-the-worst-of-45-days-alarm-replay 2026-12-24
+      - 16 live-ducklake-telemetry-alarms-describe-alarms 2026-12-25
+      - 14 retention-days-describe-log-groups 2026-12-25
   denominator: >-
     AWS/Events TriggeredRules of the alarm event rule: EventBridge's own count of telemetry alarms changing into ALARM, which the
     check never reads.
@@ -243,10 +256,10 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      One real reader alarm ends in one CI-RCA rec. Force it with step 5 of PLAN-telemetry-failure-alarms.yaml once that build is
-      deployed, or take the first natural ducklake-telemetry-reader-errors alarm after step 5, whichever is first. Export ALARM_AT, the
-      UTC time it changed (2027-01-05T10:00:00Z form). Run it in the background. A forced alarm's rec is closed right after as a
-      deliberate test, on the operator's sign-off of this plan.
+      One real reader alarm ends in one CI-RCA rec. Take the first natural ducklake-telemetry-reader-errors alarm after step 5; if none
+      came within 7 days, force one with step 5 of PLAN-telemetry-failure-alarms.yaml once that build is deployed. Export ALARM_AT, the
+      UTC time it changed (2027-01-05T10:00:00Z form). Run it in the background. A forced alarm's rec is then closed as a deliberate
+      test with --closure-approval-ref naming the operator's sign-off of 2026-12-25 (Decision 316 cl.2); a natural one is a real red.
     command: |
       runs=repos/otl-labs/ontheloop/actions
       for minute in $(seq 1 15); do
@@ -328,12 +341,14 @@ context:
   - "Benjamin, 2026-12-24 16:35Z: telemetry failures are critical and deserve a full RCA; 2026-12-25 08:32Z he chose 'Write it, with both permissions' (the role's log and history reads, and the alarm rule starting the dispatcher)."
   - "Decision-scout round 1 FLAGS_FOUND. CITE: 39, 55, 72, 142, 205, 226, 250, 267, 270, 290, 297, 298, 308. Decisions triaged: 264 of 264."
   - "Flags folded: 142 (no live-state exception; the drop is narrowed to commits older than the fix, and the 7-day re-report keeps the sweep off a firing alarm); 267 (the event rule is a field of the row, DISABLED in SIT); 298 (ledger below)."
-  - "143 NOTE accepted: until rec-4480 lands an agent branch could use the CI branch role's new log reads; agent sessions already hold the same reads (Decision 256), so nothing new is exposed. 205 NOTE: the agent starts on a deterministic run's failure (cl.1), as telemetry-arrival does; the AWS event only starts that deterministic run."
+  - "143 NOTE accepted: until rec-4480 lands an agent branch could use the CI branch role's new log reads; agent sessions already hold the same reads (Decision 256), so the log reads are no new reach; the alarm-history read is new to them and carries names, times and numbers only. 205 NOTE: the agent starts on a deterministic run's failure (cl.1), as telemetry-arrival does; the AWS event only starts that deterministic run."
   - "Decision-scout round 2 FLAGS_FOUND. CITE: 39, 55, 72, 142, 143, 205, 226, 250, 267, 270, 290, 293, 297, 298, 301, 308. Decisions triaged: 265 of 265. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.6 3/5. Folded: 301 (the list moves under ontheloop/), 293 (aws CLI, no SDK import; the check sits in scripts/ci beside security_detector_probe), 267 (up to 24 h late without the event rule, accepted)."
+  - "Decision-scout round 3 FLAGS_FOUND. CITE: round 2's plus 314 and 316. Counts and Serves line as round 2. Folded: 142 cl.4 (the contract row says flake escalation reads test failures only), 298 (drain added), 316 (step 6 names its closing record), 143 (reworded above)."
+  - "Round 3's 314 NOTE accepted: a forced alarm closed as a test would count as an earlier red for 90 days, so step 6 prefers a natural alarm."
   - "Round 2's 142 NOTE accepted: an alarm that fires after a fix merged and before it is deployed runs old code yet files a REGRESSION, as any later main commit does today. Failing closed is Decision 55's default, and the diagnosis can close it."
   - "39: the chain runs on Actions under Decisions 205 and 267; SNS stays the notifier. 100: the event payload is only a doorbell, because two events inside the skip window start one run and only history holds both."
   - "Design advice: blind consult 2026-12-24, adopted except its split into five plans and its Decision 267 amendment (the event rule is a row field, Decision 297 cl.1)."
-  - "Volume, 45-day replay of today's alarms: reader-errors 25 episodes (up to 9 in a day), reader-slow 7, writer-errors 2, the rest 0; repeats bump one open rec, so few of them start a diagnosis. rec-7143 (Low) owns the same per-commit skip for three other monitors."
+  - "Volume, 45-day replay of 2026-12-24: reader-errors 25 episodes (up to 9 in a day), reader-slow 7, writer-errors 2, the rest 0; repeats bump one open rec, so few of them start a diagnosis. rec-7143 (Low) owns the same per-commit skip for three other monitors."
   - "Evidence prototype 2026-12-24: a junit with two alarms gave two bundles with distinct, stable fingerprints and category unknown. The HCL screen passed a prototype event rule, target and permission."
   - "GitHub documents concurrency queue: max (up to 100 pending runs, not with cancel-in-progress true); no workflow here uses it yet, so step 6's bursts are its first live use."
   - "UNPROVEN until step 5: the two new grants. PROVEN by daily use: DescribeAlarms on the role, the dispatcher's constant input, TriggeredRules readable by agent sessions."
@@ -344,6 +359,7 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:dd7bc7bda9e96a76713f1c96209fd9d4e81fbd6faf865dfd386e367ac795f283"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a1bdffb42039440ceea4fb6c5db1353160862aca890dd1e645a1d536c4850952"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:de27086b942760f06df76f24717a64fd408b664e76f717da93781e471a1a6ad9"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
