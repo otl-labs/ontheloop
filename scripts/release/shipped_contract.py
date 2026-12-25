@@ -29,7 +29,10 @@ from scripts.paths import CONTRACTS_REL, ProjectPaths, contract, contract_rel, c
 HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
 # Blocks that hold this repository's own values, per contract. A path stays after its block has moved out, so that the
 # block cannot come back unseen.
-OWN_BLOCKS: dict[str, tuple[str, ...]] = {"project-configuration.yaml": ("settings.*.this_repository",)}
+OWN_BLOCKS: dict[str, tuple[str, ...]] = {
+    "check-accounting.yaml": ("decision_181_residuals",),
+    "project-configuration.yaml": ("settings.*.this_repository",),
+}
 # When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
 # model requires one.
 OWN_VALUES: dict[str, str | None] = {

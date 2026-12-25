@@ -325,3 +325,10 @@ def test_an_unclassified_contract_is_refused(tmp_path: Path) -> None:
     (contracts / "release-classification.yaml").write_text("directories: {}\nfiles: {}\n", encoding="utf-8")
     with pytest.raises(sc.NotShippable, match="unclassified"):
         sc.shipped_contract("a.yaml", project)
+
+
+def test_check_accounting_ships_without_our_residuals() -> None:
+    assert yaml.safe_load(sc.shipped_contract("check-accounting.yaml"))["discrimination_rule"]
+    text = _source("check-accounting.yaml") + "decision_181_residuals: {merge_gate: {status: unenforced_residual}}\n"
+    with pytest.raises(sc.NotShippable, match="own block at decision_181_residuals"):
+        sc.shipped_form("check-accounting.yaml", text)
