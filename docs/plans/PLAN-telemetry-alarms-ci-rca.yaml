@@ -22,8 +22,8 @@ scope:
     purpose: >-
       The one list. routed holds the name prefix ducklake-telemetry- and the five exact dead-man names
       (agent-platform-workflow-dispatch-not-fired- for persona-telemetry-send, telemetry-arrival, telemetry-causal-chain,
-      telemetry-golden-replay and telemetry-verification). evidence maps a name prefix (longest wins) to the log group that
-      explains it, with the source paths the diagnosis should open. The Terraform literals repeat it and a test holds them equal.
+      telemetry-golden-replay and telemetry-verification). evidence is a list of {prefix, log_groups, sources}, longest
+      prefix wins: the log groups that explain the alarm (none for a dead-man alarm) and the source paths the diagnosis should open. The Terraform literals repeat it and a test holds them equal.
   - file: scripts/ci_rca/telemetry_alarm.py
     action: Create
     purpose: >-
@@ -48,9 +48,10 @@ scope:
   - file: .github/workflows/ci-rca.yml
     action: Modify
     purpose: >-
-      Adds telemetry-alarm to the watched list; for that workflow leaves ANCHOR_SHA empty (the per-commit status layer would
-      skip a second alarm on the same main head); adds queue max to the concurrency group, since GitHub
-      otherwise cancels an older pending run of the same head and workflow.
+      Adds telemetry-alarm to the watched list; the Dedup guard step reads an empty ANCHOR_SHA when workflow_slug is
+      telemetry-alarm, by an expression on the line that is there (the per-commit status layer would skip a second alarm on the same
+      main head, and the step may not grow); adds queue max to the concurrency group, since GitHub otherwise cancels an older
+      pending run of the same head and workflow.
   - file: scripts/ops_portal/ci_rca_lifecycle.py
     action: Modify
     purpose: >-
@@ -73,17 +74,24 @@ scope:
   - file: .github/workflows/deploy-prod-lambdas.yml
     action: Modify
     purpose: The smoke's expected row list gains telemetry-alarm.
+  - file: terraform/personal/scheduled_workflow_dispatch_daily.tf
+    action: Modify
+    purpose: The row's daily rule, target, permission and not-fired alarm, in that file's four-block form.
   - file: terraform/personal/telemetry_alarm_route.tf
     action: Create
     purpose: >-
-      The daily rule, target, permission and not-fired alarm of the row, plus one event rule on CloudWatch alarm state changes
-      into ALARM for the routed names, with the same constant input to the same dispatcher and its own invoke permission.
-      Both rules are DISABLED in SIT (Decision 267 cl.4). The daily row and its not-fired alarm back the event path.
+      Event rule agent-platform-telemetry-alarm-changes on CloudWatch alarm state changes into ALARM for the routed names (the prefix
+      and the five literals), with the row's constant input to the same dispatcher and its own invoke permission. Literals only: no
+      variable, attribute or expression form the HCL screen does not list already. DISABLED in SIT like the row rules (Decision 267
+      cl.4). The daily row and its not-fired alarm back this path, so the event rule has no alarm of its own.
   - file: terraform/personal/oidc_ci_roles.tf
     action: Modify
     purpose: >-
-      The CI branch role reads the routed alarms' state history, and FilterLogEvents on the listed log groups only (telemetry
-      reader, writer, writer smoke, maintenance and the DuckLake API access log).
+      Two read statements on the CI branch role: DescribeAlarmHistory on the routed alarm names, and FilterLogEvents on exactly
+      five log groups (telemetry reader, writer and writer smoke, DuckLake maintenance, the DuckLake API access log).
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: The new workflow's inline step bodies, registered at their size (three short bodies; the logic is in the script).
   - file: docs/contracts/github-actions-evidence.yaml
     action: Modify
     purpose: The new workflow's pytest-junit upload row, and one amendment_log entry.
@@ -103,13 +111,31 @@ scope:
   - file: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py
     action: Modify
     purpose: >-
-      The stack test reads the new file, holds the new row, and holds the one event rule beside the row rules (shard
-      scheduled-workflow-dispatch-stack is kept).
+      telemetry-alarm joins the pending set (the register gives liveness_floor tight only after rec-5974), and a new node holds the
+      event rule to the row that names it: input, target, permission, SIT state, with red cases. Shard
+      scheduled-workflow-dispatch-stack is kept.
 bundled_recommendations: [rec-6855]
-followon_recs: []
+followon_recs: [rec-7142]
 item_outcomes:
-  pipeline: false
-  not_pipeline_reason: Draft; settled before critique.
+  pipeline: true
+  outcomes:
+    - {outcome: "reported: an alarm with a new change into ALARM gives one failing case, and CI-RCA files or bumps its rec", ends: delivered}
+    - {outcome: "merged: several changes of one alarm since the last run give one case whose log lists every change", ends: delivered}
+    - {outcome: "event not delivered, or dropped by the dispatcher's skip window: the next run, at the latest the daily one, reads the change from history", ends: delivered}
+    - {outcome: "over 5 alarms in one run: CI-RCA's mass-failure rule files one rec whose affected node ids name every alarm", ends: delivered}
+    - {outcome: "report uploaded and the cursor not saved: the next run reports the same change again and CI-RCA bumps the open rec", ends: delivered}
+    - {outcome: "a source could not be read (history, alarm list or any listed log group): exit 2, cursor not moved", ends: red}
+    - {outcome: "the CI-RCA run fails or never files: ci-rca-watchdog.yml goes red, as for every watched workflow", ends: red}
+    - outcome: "change older than the look-back when the cursor is gone (cache evicted, or the first run)"
+      ends: named_loss
+      bound: {kind: age, limit: "26 h: without a cursor the check reads 26 h, and is red when its previous completed run is older than that", failing_step: 1}
+    - outcome: "alarm whose rec was closed by a fix newer than the run's commit: dropped as a stale rerun"
+      ends: named_loss
+      accepted_by: dec:142
+  denominator: >-
+    AWS/Events TriggeredRules of the alarm event rule: EventBridge's own count of telemetry alarms changing into ALARM, which the
+    check never reads.
+  reconcile_step: 7
 infrastructure_dependencies:
   - "Order: the merge's automatic apply creates the rules and the grants; the dispatcher's new row ships through deploy-prod-lambdas after main's CI. An alarm in between makes the dispatcher log an unknown row and email its error alarm; the first daily run then reads the missed alarm from history."
 acceptance_criteria:
@@ -117,29 +143,219 @@ acceptance_criteria:
   - Two different alarms on one main commit give two recs; the same alarm again bumps its open rec and starts no second diagnosis.
   - The same alarm after its rec closed files a new rec marked as a regression, also while main is still on the fix commit.
   - The diagnosis run is given log evidence from around the alarm, and nothing it prints or uploads holds an id, ARN, caller or transcript text.
-  - A forced reader failure ends in one CI-RCA rec for ducklake-telemetry-reader-errors.
+  - A real reader alarm ends in one CI-RCA rec for ducklake-telemetry-reader-errors.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The route end to end over fakes, with its red cases.
-    command: bin/venv-python -m pytest tests/test_ci_rca_telemetry_alarm.py::test_every_telemetry_alarm_reaches_ci_rca -q
-    expected: exit 0
-    fix_if: an alarm is unrouted
+    action: The route end to end over fakes, with its red cases, the regression rule on real git commits, and the Terraform stack.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_ci_rca_telemetry_alarm.py::test_every_telemetry_alarm_reaches_ci_rca
+      tests/test_ci_rca_telemetry_alarm.py::test_changes_since_the_cursor_are_reported_once_per_alarm
+      tests/test_ci_rca_telemetry_alarm.py::test_an_alarm_that_stays_on_is_reported_every_seven_days
+      tests/test_ci_rca_telemetry_alarm.py::test_an_unreadable_source_exits_2_and_keeps_the_cursor
+      tests/test_ci_rca_telemetry_alarm.py::test_no_cursor_and_no_run_for_26_hours_is_red
+      tests/test_ci_rca_telemetry_alarm.py::test_only_allow_listed_fields_are_printed
+      tests/test_ci_rca_telemetry_alarm.py::test_two_alarms_on_one_commit_give_two_bundles_with_files
+      tests/test_ci_rca_telemetry_alarm.py::test_a_failure_on_the_fix_commit_is_a_regression
+      tests/test_ci_rca_telemetry_alarm.py::test_the_workflow_and_ci_rca_wiring
+      tests/test_ci_rca_telemetry_alarm.py::test_the_branch_role_reads_only_the_listed_logs
+      tests/test_ci_rca_telemetry_alarm.py::test_the_contracts_and_prompt_name_the_route
+      tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_an_event_rule_starts_only_the_row_that_names_it
+      tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
+      tests/verify_ci_workflow/test_deploy_gate_wiring.py::test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher
+      -q
+    expected: exit 0 with every test passing; red before (the module, the workflow, the rule and the test file are absent)
+    fix_if: an alarm is unrouted, two alarms share a rec, a planted identifier is printed, or a red case stays green
     hermetic: true
     expected_literals: [" passed"]
     graduation: graduate
     graduation_check_id: telemetry-alarms-reach-ci-rca
-test_obligations: []
+  - step: 2
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Read the build PR's trusted Terraform plan comment for the current head.
+    command: >-
+      PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') && test -n "$PR" &&
+      HEAD=$(git rev-parse HEAD) && gh api "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100"
+      --jq "[.[] | select(.body | contains(\"terraform/personal speculative plan (trusted\")) | select(.body | contains(\"$HEAD\"))] | last | .body // \"NO_COMMENT_FOR_HEAD\""
+      | grep -E "NO_COMMENT_FOR_HEAD|^State:|^Predicted guard verdict:|to import, |^Drift detected|^[|] aws_"
+    expected: >-
+      0 to import, 7 to add, 1 to change, 0 to destroy: two event rules, two targets, two Lambda permissions, one not-fired alarm, and
+      an update of aws_iam_role_policy.github_ci_branch. Any other address stops the build.
+    fix_if: >-
+      NO_COMMENT_FOR_HEAD: wait for this head's comment. An extra address, a replace, a destroy or a trust change: stop and report to the
+      planner. A verdict that routes the apply to a person is reported to the operator by name, never worked around.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: The merge's own apply and the covering dispatcher deploy both succeeded (Decision 79).
+    command: |
+      git fetch -q origin main && M=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-telemetry-alarms-ci-rca.yaml) && test -n "$M" || exit 1
+      gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&per_page=20" --jq '.workflow_runs[] | select(.event=="push") | "APPLY \(.conclusion) \(.html_url)"' | tee /dev/stderr | grep -q '^APPLY success' || exit 1
+      ok=
+      for r in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=100' --jq '.workflow_runs[] | "\(.id),\(.head_sha)"' | tac); do
+        git merge-base --is-ancestor "$M" "${r#*,}" 2>/dev/null || continue
+        gh api "repos/otl-labs/ontheloop/actions/runs/${r%,*}/jobs" --jq '.jobs[] | select(.name == "smoke") | .conclusion' | grep -q success && echo "DEPLOY ${r%,*} smoke success" && ok=1 && break
+      done
+      test -n "$ok"
+    expected: '"APPLY success <url>" for the build''s merge, then "DEPLOY <run> smoke success", exit 0'
+    fix_if: >-
+      the apply waits for approval or behind an earlier one: report it and wait. A failed apply or deploy: root-cause it (Decision 55);
+      recovery is deploy-paths.yaml's row for it, never a hand-started run
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs on the merge commit and the deploy after main is green.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: >-
+      A run the AWS clock started read every source with the new grants: the first completed telemetry-alarm run the dispatcher's App
+      started after step 4's deploy. The daily rule starts one within 24 h.
+    command: |
+      runs=repos/otl-labs/ontheloop/actions
+      run=$(gh api "$runs/workflows/telemetry-alarm.yml/runs?per_page=50" --jq '[.workflow_runs[] | select(.actor.login == "otl-workflow-dispatcher[bot]" and .status == "completed")][0].id // empty')
+      test -n "$run" || { echo "WAIT: no run started by the AWS clock yet"; exit 1; }
+      gh api "$runs/jobs/$(gh api "$runs/runs/$run/jobs" --jq '.jobs[0].id')/logs" | grep -o 'TELEMETRY-ALARM \(source\|verdict\)=.*' | tr -d '\r' | tee "${TMPDIR:-/tmp}/sources"
+      want=$(bin/venv-python -c "import yaml; e = yaml.safe_load(open('config/ci_rca/telemetry_alarms.yaml'))['evidence']; print(1 + len({g for row in e for g in row['log_groups']}))")
+      echo "run $run sources wanted $want"
+      test "$(grep -c '^TELEMETRY-ALARM source=.* read=ok$' "${TMPDIR:-/tmp}/sources")" = "$want" && grep -q '^TELEMETRY-ALARM verdict=' "${TMPDIR:-/tmp}/sources"
+    expected: >-
+      Six read=ok lines (alarm history and the five log groups), a verdict line and "sources wanted 6", exit 0. A red verdict for a real
+      alarm passes too: this step proves the reads.
+    fix_if: a source line is missing or reads denied (the grant did not apply, or names the wrong log group)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs step 4's apply and deploy, then one tick of the daily rule.
+    after_merge_due_days: 5
+  - step: 6
+    phase: post-deploy
+    action: >-
+      One real reader alarm ends in one CI-RCA rec. Force it with step 5 of PLAN-telemetry-failure-alarms.yaml once that build is
+      deployed, or take the first natural ducklake-telemetry-reader-errors alarm after step 5, whichever is first. Export ALARM_AT, the
+      UTC time it changed (2027-01-05T10:00:00Z form). Run it in the background. A forced alarm's rec is closed right after as a
+      deliberate test, on the operator's sign-off of this plan.
+    command: |
+      runs=repos/otl-labs/ontheloop/actions
+      for minute in $(seq 1 15); do
+        red=$(gh api "$runs/workflows/telemetry-alarm.yml/runs?per_page=30" --jq "[.workflow_runs[] | select(.created_at >= \"$ALARM_AT\" and .conclusion == \"failure\")] | last // empty | \"\(.id) \(.actor.login) \(.created_at)\"")
+        test -n "$red" && break; sleep 60
+      done
+      test -n "$red" || { echo "no red run within 15 minutes"; exit 1; }
+      echo "red run $red"
+      for minute in $(seq 1 45); do
+        bin/venv-python - <<'PY' && exit 0
+      import os, pathlib
+      from scripts.ops_portal.ci_rca_lifecycle import list_open_ci_rca_recs
+      rows = [r for r in list_open_ci_rca_recs(profile="agent_platform") if any(n.endswith("::ducklake-telemetry-reader-errors") for n in r["_ctx"].get("affected_nodeids") or [])]
+      seen = [r for r in rows if str(r["_ctx"].get("last_seen") or r["created_timestamp"]).replace(" ", "T") >= os.environ["ALARM_AT"].rstrip("Z")]
+      for r in rows:
+          print(r["id"], r.get("priority"), r.get("file"), "occurrences", r["_ctx"].get("occurrence_count") or 1)
+      raise SystemExit(0 if len(rows) == 1 and len(seen) == 1 and pathlib.Path(rows[0]["file"]).is_file() else 1)
+      PY
+        sleep 60
+      done
+      exit 1
+    expected: >-
+      A red run by otl-workflow-dispatcher[bot] created within 10 minutes of ALARM_AT, then exactly one open rec for the alarm, Critical,
+      naming a file that exists, seen since ALARM_AT, exit 0.
+    fix_if: >-
+      no red run within 15 minutes (the event rule or its permission; the daily run is the fallback, not a pass), no rec (read the ci-rca
+      run), or two recs for one alarm (the fingerprint is not stable)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs step 5 and then a real alarm.
+    after_merge_due_days: 14
+  - step: 7
+    phase: post-deploy
+    action: >-
+      One closed UTC day reconciles: export DAY, the date of step 6's alarm, and run this two days after it. EventBridge's count of
+      changes into ALARM equals the changes the check reported, and none is unaccounted.
+    command: |
+      next=$(date -u -d "$DAY + 1 day" +%F); after=$(date -u -d "$DAY + 2 days" +%F)
+      events=$(aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace AWS/Events --metric-name TriggeredRules --dimensions Name=RuleName,Value=agent-platform-telemetry-alarm-changes --start-time "${DAY}T00:00:00Z" --end-time "${next}T00:00:00Z" --period 86400 --statistics Sum --query 'Datapoints[0].Sum' --output text)
+      runs=repos/otl-labs/ontheloop/actions
+      for id in $(gh api "$runs/workflows/telemetry-alarm.yml/runs?per_page=100&created=$DAY..$after" --jq '.workflow_runs[].id'); do
+        gh api "$runs/jobs/$(gh api "$runs/runs/$id/jobs" --jq '.jobs[0].id')/logs" | grep -o "TELEMETRY-ALARM change alarm=[^ ]* at=$DAY[^ ]*"
+      done | sort -u > "${TMPDIR:-/tmp}/changes"
+      cat "${TMPDIR:-/tmp}/changes"; reported=$(wc -l < "${TMPDIR:-/tmp}/changes")
+      echo "eventbridge $events reported $reported unaccounted $(jq -n "$events - $reported")"
+      jq -en "$events > 0 and $events == $reported"
+    expected: One line per change, then two equal counts above 0 with 0 unaccounted, then true, exit 0.
+    fix_if: EventBridge counts more than the check reported (a change was lost between runs), or fewer (the rule's pattern misses an alarm the list routes)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs one closed day after a real alarm.
+    after_merge_due_days: 18
+test_obligations:
+  - {source: config/ci_rca/telemetry_alarms.yaml, behavior: "every telemetry alarm in Terraform is routed and every routed name has a source path, and the Terraform literals equal the list", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_every_telemetry_alarm_reaches_ci_rca", red_green_expectation: "red before (the list is absent), green after"}
+  - {source: scripts/ci_rca/telemetry_alarm.py, behavior: "each alarm with a new change is one failing case, and an unreadable source is red with the cursor unmoved", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_changes_since_the_cursor_are_reported_once_per_alarm", red_green_expectation: "red before (the module is absent), green after"}
+  - {source: .github/workflows/telemetry-alarm.yml, behavior: "main only, the branch role, junit uploaded before the cursor is saved, exit code kept", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_workflow_and_ci_rca_wiring", red_green_expectation: "red before (the workflow is absent), green after"}
+  - {source: .github/workflows/ci-rca.yml, behavior: "telemetry-alarm is watched, skips the per-commit layer and its runs queue instead of cancelling each other", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_workflow_and_ci_rca_wiring", red_green_expectation: "red before (not watched), green after"}
+  - {source: scripts/ops_portal/ci_rca_lifecycle.py, behavior: "a failure on the fix commit is a regression, an older commit still drops", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_a_failure_on_the_fix_commit_is_a_regression", red_green_expectation: "red before (the fix commit drops), green after"}
+  - {source: ontheloop/ci_rca/taxonomy.yaml, behavior: "the workflow is watched and never read as a gate escape", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_workflow_and_ci_rca_wiring", red_green_expectation: "red before (no row), green after"}
+  - {source: .claude/agents/scheduled/ci-rca.md, behavior: "the prompt tells the agent how to read an alarm bundle", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_contracts_and_prompt_name_the_route", red_green_expectation: "red before (no section), green after"}
+  - {source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml, behavior: "the row, its rule and its dead-man agree, and the row names its event rule", verification_step: 1, test_selector: "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_an_event_rule_starts_only_the_row_that_names_it", red_green_expectation: "red before (no row), green after"}
+  - {source: .github/workflows/deploy-prod-lambdas.yml, behavior: "the smoke expects exactly the register's rows", verification_step: 1, test_selector: "tests/verify_ci_workflow/test_deploy_gate_wiring.py::test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher", red_green_expectation: "red once the row exists and the list does not name it, green after"}
+  - {source: terraform/personal/scheduled_workflow_dispatch_daily.tf, behavior: "the row has its rule, target, permission and dead-man", verification_step: 1, test_selector: "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man", red_green_expectation: "red once the row exists without them, green after"}
+  - {source: terraform/personal/telemetry_alarm_route.tf, behavior: "only changes into ALARM of the routed names start the row, and nothing in SIT", verification_step: 1, test_selector: "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_an_event_rule_starts_only_the_row_that_names_it", red_green_expectation: "red before (the file is absent), green after"}
+  - {source: terraform/personal/oidc_ci_roles.tf, behavior: "the role reads exactly the routed alarms' history and the five log groups", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_branch_role_reads_only_the_listed_logs", red_green_expectation: "red before (no statements), green after"}
+  - {source: config/composite_action_body_baseline.yaml, behavior: "each inline body of the new workflow is registered", verification_step: 2, command: "bin/venv-python -m scripts.validate", waiver_reason: "validate_composite_action_shell_bodies fails both tiers on an inline body with no entry, so an omission cannot pass step 2."}
+  - {source: docs/contracts/github-actions-evidence.yaml, behavior: "the junit upload is declared", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_contracts_and_prompt_name_the_route", red_green_expectation: "red before (no row), green after"}
+  - {source: docs/contracts/ci-rca-lifecycle.yaml, behavior: "the contract states the alarm route and the fix-commit rule", verification_step: 1, test_selector: "tests/test_ci_rca_telemetry_alarm.py::test_the_contracts_and_prompt_name_the_route", red_green_expectation: "red before (no row), green after"}
 constraints:
   - No step before the merge relies on the CI branch role from an agent branch (rec-4480 removes that trust).
+  - No agent runs terraform init, validate, plan or apply (Decisions 119 and 283); CI plans on the PR and applies on merge.
+  - Nothing public carries an id, ARN, caller, raw log line or transcript text; the check prints the listed fields only (Decision 290 cl.2).
+  - No alarm, threshold or email action changes; the emails end only by rec-7142.
+  - The platform-security alarms, the content reader's own logs and every non-telemetry alarm stay out (Decision 270 cl.3; rec-2850 owns the rest).
+  - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Benjamin, 2026-12-24 16:35Z: telemetry failures are critical and deserve a full RCA; 2026-12-25 08:32Z he chose 'Write it, with both permissions' (the role's log and history reads, and the alarm rule starting the dispatcher)."
   - "Decision-scout round 1 FLAGS_FOUND. CITE: 39, 55, 72, 142, 205, 226, 250, 267, 270, 290, 297, 298, 308. Decisions triaged: 264 of 264. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.6 3/5."
-  - "Flags folded: 142 (no live-state exception, the drop is only narrowed to commits older than the fix; 7-day re-report keeps the sweep off a firing alarm); 267 (the event rule is a field of the row, DISABLED in SIT); 298 (the ledger replaces the placeholder when the plan is completed)."
+  - "Flags folded: 142 (no live-state exception; the drop is narrowed to commits older than the fix, and the 7-day re-report keeps the sweep off a firing alarm); 267 (the event rule is a field of the row, DISABLED in SIT); 298 (ledger below)."
   - "143 NOTE accepted: until rec-4480 lands an agent branch could use the CI branch role's new log reads; agent sessions already hold the same reads (Decision 256), so nothing new is exposed. 205 NOTE: the agent starts on a deterministic run's failure (cl.1), as telemetry-arrival does; the AWS event only starts that deterministic run."
-  - "Draft for the decision scout and the alignment sign-off; the verification plan and test obligations are completed after it."
+  - "39: the chain runs on Actions under Decisions 205 and 267; SNS stays the notifier. 100: the event payload is only a doorbell, because two events inside the skip window start one run and only history holds both."
+  - "Design advice: blind consult 2026-12-24, adopted except its split into five plans and its Decision 267 amendment (the event rule is a row field, Decision 297 cl.1)."
+  - "Volume, 45-day replay of today's alarms: reader-errors 25 episodes (up to 9 in a day), reader-slow 7, writer-errors 2, the rest 0; repeats bump one open rec, so few of them start a diagnosis. rec-7143 (Low) owns the same per-commit skip for three other monitors."
+  - "Evidence prototype 2026-12-24: a junit with two alarms gave two bundles with distinct, stable fingerprints and category unknown. The HCL screen passed a prototype event rule, target and permission."
+  - "GitHub documents concurrency queue: max (up to 100 pending runs, not with cancel-in-progress true); no workflow here uses it yet, so step 6's bursts are its first live use."
+  - "UNPROVEN until step 5: the two new grants. PROVEN by daily use: DescribeAlarms on the role, the dispatcher's constant input, TriggeredRules readable by agent sessions."
+  - "rec-6630's four new alarms carry the routed prefix; its build and this one land in either order. Alarms of the scheduled runs in the persona and arrival workflows already reach CI-RCA."
+  - "Unbuilt plans on the same files, other lines, second one rebases: PLAN-ci-branch-role-main-only and PLAN-planner-drift-session-only (oidc_ci_roles.tf), PLAN-ci-rca-taxonomy-split, PLAN-package-installed-everywhere and PLAN-persona-telemetry-send (ci-rca.yml), PLAN-dispatched-loop-liveness-floor (schedules.yaml), PLAN-writer-refuses-unclosable-acceptance (ci-rca.md), PLAN-batched-main-validate-vehicle and PLAN-trusted-plan-digest-handover (github-actions-evidence.yaml)."
+  - "ci-rca-lifecycle.yaml is NEAR_CAP: measure at build time and fold the oldest amendment rows to terse rows before adding, never a raise."
+  - "red_overlap 2026-12-25: clear. selection_budget 2026-12-25: breadth_waived, predicted test half 152 to 580 s; the breadth is ci_rca_lifecycle.py and the workflow files."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:dd7bc7bda9e96a76713f1c96209fd9d4e81fbd6faf865dfd386e367ac795f283"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
 execution_steps:
-  - Completed after the alignment sign-off.
+  - tests/test_ci_rca_telemetry_alarm.py and the new stack node -- write the nodes; see step 1 fail.
+  - config/ci_rca/telemetry_alarms.yaml, then scripts/ci_rca/telemetry_alarm.py -- the list, then the check over injected CloudWatch, Logs and GitHub readers.
+  - scripts/ops_portal/ci_rca_lifecycle.py -- the fix commit is a regression; the commit map comes first, as today.
+  - .github/workflows/telemetry-alarm.yml, ci-rca.yml, taxonomy, evidence contract and body baseline -- the workflow and its registrations.
+  - schedules.yaml, the two Terraform files, the smoke's row list, then oidc_ci_roles.tf; terraform fmt.
+  - .claude/agents/scheduled/ci-rca.md and docs/contracts/ci-rca-lifecycle.yaml -- the section and the row; measure the contract.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 4 to 7 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit. CI's apply removes the rules and the alarm (a delete waits for the gated approval) and the grants, the next
+  deploy-prod-lambdas run drops the row, and the alarms go on emailing as they do today. No data or schema change.
