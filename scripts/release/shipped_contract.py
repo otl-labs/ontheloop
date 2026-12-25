@@ -37,6 +37,7 @@ HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
 OWN_BLOCKS: dict[str, tuple[str, ...]] = {
     "check-accounting.yaml": ("decision_181_residuals",),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
+    "decision-entry.yaml": ("field_grammar.projection_residue",),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
 # When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
