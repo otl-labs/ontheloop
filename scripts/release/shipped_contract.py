@@ -36,6 +36,13 @@ HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
 # block cannot come back unseen.
 OWN_BLOCKS: dict[str, tuple[str, ...]] = {
     "check-accounting.yaml": ("decision_181_residuals",),
+    "contract-population.yaml": (
+        "ratchet.grandfathered_max",
+        "ratchet.status_active_max",
+        "ratchet.raisability_asymmetry",
+        "amendment_log_retention.exempt_files",
+        "amendment_log_retention.exempt_files_reason",
+    ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
@@ -58,8 +65,6 @@ OWN_VALUES: dict[str, str | None] = {
 KEPT = frozenset({("glossary.yaml", "contract.ratified_via")})
 # Where a contract shows a citation or an id as data: the text named here, or the whole value for None, ships as written.
 SAMPLES: dict[str, dict[str, str | None]] = {
-    # Words of a skill, which a check looks up there: they change when the skill's own shipped form does (rec-5591).
-    "contract-population.yaml": {"evaluator_coverage.*.triggers.*": None},
     "decision-entry.yaml": {
         "field_grammar.*.accepted_forms.*.example": None,
         "field_grammar.*.rejected_forms.*.example": None,
