@@ -74,6 +74,11 @@ SAMPLES: dict[str, dict[str, str | None]] = {
         "fields.related_decisions_v2.description": '["dec-083", "dec-044"]',
     },
 }
+# The glossary defines the words "this repository" and says that shipped text does not use them: a mention, not a use.
+MENTIONED = frozenset(
+    ("glossary.yaml", path, "this repository")
+    for path in ("terms.this_repository.written", "terms.this_repository.do_not_use_for", "anti_patterns.2")
+)
 # What reads as the adopter's own, or as nothing, in an adopter's repository. A Decision is not here: it has an otl form.
 _OWN_NAMES = (
     ("a recommendation", re.compile(r"\brec-\d+\b")),
@@ -178,15 +183,17 @@ def _code_pattern(project_root: Path) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w./-])(?:(?:{paths})/[\w./-]*\w|(?:{dotted})(?:\.[a-z_]\w*)+)")
 
 
-def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None) -> list[str]:
-    """Each place a shipped form still names something only this repository has, code that does not ship included."""
+def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
+    """Each place a shipped form still names something only this repository has, code that does not ship included. name is
+    the contract's, for MENTIONED."""
     active = paths if paths is not None else current()
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)
     out = []
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
-        out += [f"{path} names {what} ({hit})" for what, pattern in names for hit in pattern.findall(value)]
+        asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
+        out += [f"{path} names {what} ({hit})" for what, pattern in asked for hit in pattern.findall(value)]
         out += [f"{path} names code that does not ship ({n})" for n in code.findall(value) if not _code_ships(n, table)]
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
     return out
@@ -250,7 +257,7 @@ def _shipped(name: str, active: ProjectPaths, table: release_table.Table) -> str
     if not _ships(row):
         raise NotShippable(release_table.describe(contract_rel(name), row) + ": only a release_schema_defaults contract ships")
     form = shipped_form(name, contract(name, active).read_text(encoding="utf-8"))
-    named = own_names(form, table, active)
+    named = own_names(form, table, active, name=name)
     if named:
         raise NotShippable(f"{name}: " + "; ".join(named))
     return form

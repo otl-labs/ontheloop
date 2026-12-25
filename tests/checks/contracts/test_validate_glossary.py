@@ -106,14 +106,16 @@ def _dump(root: Path, rel: str, data: dict[str, Any]) -> None:
 
 
 def _contract(root: Path) -> dict[str, Any]:
-    """The contract with the instance's read_as rows in place of its pointer, as the check reads them."""
-    return {**_load(root, "docs/contracts/glossary.yaml"), "read_as": _load(root, _ROWS)["read_as"]}
+    """The contract with the instance's identifiers, and its read_as rows in place of the pointer, as the check reads them."""
+    rows = _load(root, _ROWS)
+    return {**_load(root, "docs/contracts/glossary.yaml"), "read_as": rows["read_as"], "identifiers": rows["identifiers"]}
 
 
 def _save(root: Path, data: dict[str, Any]) -> None:
     pointer = _load(root, "docs/contracts/glossary.yaml")["read_as"]
-    _dump(root, _ROWS, {**_load(root, _ROWS), "read_as": data["read_as"]})
-    _dump(root, "docs/contracts/glossary.yaml", {**data, "read_as": pointer})
+    contract = {k: v for k, v in data.items() if k != "identifiers"}
+    _dump(root, _ROWS, {**_load(root, _ROWS), "read_as": data["read_as"], "identifiers": data["identifiers"]})
+    _dump(root, "docs/contracts/glossary.yaml", {**contract, "read_as": pointer})
 
 
 _PASSING = [
@@ -294,6 +296,30 @@ def _no_say_instead(d: dict[str, Any]) -> None:
 
 
 def _no_identifiers(d: dict[str, Any]) -> None:
+    d["identifiers"] = []
+
+
+def _identifiers_as_prose(d: dict[str, Any]) -> None:
+    d["identifiers"] = " ".join(d["identifiers"])
+
+
+def _identifier_twice(d: dict[str, Any]) -> None:
+    d["identifiers"].append(d["identifiers"][0])
+
+
+def _identifier_that_exempts_every_word(d: dict[str, Any]) -> None:
+    d["identifiers"].append("*")
+
+
+def _identifier_that_is_the_bare_word(d: dict[str, Any]) -> None:
+    d["identifiers"].append("Platform")
+
+
+def _identifier_that_is_no_text(d: dict[str, Any]) -> None:
+    d["identifiers"].append(1)
+
+
+def _no_identifiers_rule(d: dict[str, Any]) -> None:
     d["relative_words"]["identifiers"] = ""
 
 
@@ -315,7 +341,7 @@ def _no_do_not_use_for(d: dict[str, Any]) -> None:
 
 
 def _lost_identifier(d: dict[str, Any]) -> None:
-    d["relative_words"]["identifiers"] = d["relative_words"]["identifiers"].replace("platform-security-*", "x")
+    d["identifiers"].remove("platform-security-*")
 
 
 _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
@@ -327,6 +353,12 @@ _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "duplicate_written": _duplicate_written,
     "no_say_instead": _no_say_instead,
     "no_identifiers": _no_identifiers,
+    "identifiers_as_prose": _identifiers_as_prose,
+    "identifier_twice": _identifier_twice,
+    "identifier_that_exempts_every_word": _identifier_that_exempts_every_word,
+    "identifier_that_is_the_bare_word": _identifier_that_is_the_bare_word,
+    "identifier_that_is_no_text": _identifier_that_is_no_text,
+    "no_identifiers_rule": _no_identifiers_rule,
     "row_without_reads_as": _row_without_reads_as,
     "duplicate_phrase": _duplicate_phrase,
     "no_rows": _no_rows,
@@ -422,7 +454,10 @@ def test_the_contract_holds_a_pointer_and_no_rows(repo: Path, capsys, change: di
 def test_a_key_beside_the_rows_fails(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _dump(repo, _ROWS, {**_load(repo, _ROWS), "extra": 1})
     failed = _run(repo)
-    assert failed == ["Glossary"] and "keys ['amendment_log', 'extra', 'read_as'] differ" in capsys.readouterr().out
+    assert (
+        failed == ["Glossary"]
+        and "keys ['amendment_log', 'extra', 'identifiers', 'read_as'] differ" in capsys.readouterr().out
+    )
 
 
 def test_the_inventory_notes_a_missing_rows_file(tmp_path: Path) -> None:
