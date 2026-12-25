@@ -7,8 +7,8 @@ release-classification check. shipped_form(name, text) is the change itself, tex
 empty lists, so the strict models that require the key still load the file, and OWN_VALUES are taken out or replaced. A
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
-own_names does not judge paths outside bin/, scripts/, src/ and tests/: those are cross-references, not code an adopter would
-run.
+own_names does not judge paths outside bin/, tests/ and the declared source roots: those are cross-references, not code an
+adopter would run.
 
 A path is dotted keys from the top of the file; `*` is every value of a mapping or a list.
 """
@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
+from pathlib import Path
 from typing import Any
 
 import yaml
 
 from scripts import contract_rules
 from scripts.checks import registry
+from scripts.checks._source_roots import SourceRootsError, require_source_roots
 from scripts.checks.contracts import release_table
 from scripts.paths import CONTRACTS_REL, ProjectPaths, contract, contract_rel, current
 
@@ -53,7 +55,6 @@ _OWN_NAMES = (
     ("a candidate decision", re.compile(r"\bCD\.\d+\b")),
     ("this repository", re.compile(r"\bthis repo(?:sitory)?\b", re.IGNORECASE)),
 )
-_CODE = re.compile(r"(?<![\w./-])(?:(?:bin|scripts|src|tests)/[\w./-]*\w|(?:scripts|src|tests)(?:\.[a-z_]\w*)+)")
 _WORD = re.compile(r"(?<![\w./-])\w+")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
@@ -139,14 +140,27 @@ def _own_check(name: str, table: release_table.Table) -> bool:
     return entry is not None and not _code_ships(entry.module, table)
 
 
+def _code_pattern(project_root: Path) -> re.Pattern[str]:
+    """A path or dotted name of repository code: the declared source roots, beside the wrappers and the tests."""
+    try:
+        roots = [r.directory for r in require_source_roots(project_root)]
+    except SourceRootsError as exc:
+        raise NotShippable(f"code names cannot be judged: {exc}") from exc
+    paths = "|".join(map(re.escape, ("bin", *roots, "tests")))
+    dotted = "|".join(map(re.escape, (*(d for d in roots if "/" not in d), "tests")))
+    return re.compile(rf"(?<![\w./-])(?:(?:{paths})/[\w./-]*\w|(?:{dotted})(?:\.[a-z_]\w*)+)")
+
+
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None) -> list[str]:
     """Each place a shipped form still names something only this repository has, code that does not ship included."""
-    names = (*_OWN_NAMES, ("a deployed resource", _deployed(paths if paths is not None else current())))
+    active = paths if paths is not None else current()
+    names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
+    code = _code_pattern(active.project_root)
     out = []
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         out += [f"{path} names {what} ({hit})" for what, pattern in names for hit in pattern.findall(value)]
-        out += [f"{path} names code that does not ship ({n})" for n in _CODE.findall(value) if not _code_ships(n, table)]
+        out += [f"{path} names code that does not ship ({n})" for n in code.findall(value) if not _code_ships(n, table)]
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
     return out
 
