@@ -16,6 +16,7 @@ import yaml
 
 from scripts import contracts as contract_loader
 from scripts.checks.contracts import release_table
+from scripts.contract_rules import parse_yaml
 from scripts.decisions.ids import load_id_grammar, parse_decision_id
 from scripts.paths import ProjectPaths, resolve
 from scripts.paths.roots import ENV_VAR
@@ -92,7 +93,7 @@ def shipped_tree(shipped: dict[str, str], tmp_path_factory: pytest.TempPathFacto
     who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
     for args in (
         ["init", "-q"],
-        ["add", "-A"],
+        ["-c", "core.looseCompression=0", "add", "-A"],
         [*who, "commit", "-qm", "x"],
         ["update-ref", "refs/remotes/origin/main", "HEAD"],
     ):
@@ -129,6 +130,7 @@ _OURS = re.compile(r"\bDecisions?[\s-]+#?\d+|\bdec[-:]\d+")
 def test_decisions_are_cited_by_otl_id(shipped: dict[str, str]) -> None:
     ids = {name: re.findall(r"\botl-\d+(?:#c\d+)?", text) for name, text in shipped.items()}
     assert sum(len(found) for found in ids.values()) >= 500
+    # Loaded once for every id: without it, parse_decision_id reads the contract on each call (rec-7209).
     grammar = load_id_grammar()
     for found in ids.values():
         assert [i for i in found if parse_decision_id(i, grammar=grammar).issuer != "otl"] == []
@@ -202,14 +204,22 @@ print(json.dumps([str(current().project_root), out]))
 
 
 def _evaluators() -> list[str]:
-    checks = {(yaml.safe_load(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
+    checks = {(parse_yaml(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
     return sorted(c for c in checks if c)
 
 
-def test_every_shipped_contract_passes_its_own_evaluator(shipped_tree: Path) -> None:
-    """Run by the tree's own code, since some checks compare a module's path with the project root."""
+SHARES = 6
+
+
+@pytest.mark.parametrize("share", range(SHARES))
+def test_every_shipped_contract_passes_its_own_evaluator(share: int, shipped_tree: Path) -> None:
+    """Run by the tree's own code, since some checks compare a module's path with the project root; in shares, so that no
+    test comes near the per-test time limit."""
+    evaluators = _evaluators()
+    assert set(STRICT) <= set(evaluators) and len(evaluators) >= SHARES
+    names = evaluators[share::SHARES]
     done = subprocess.run(
-        [sys.executable, "-c", _RUN_CHECKS, *_evaluators()],
+        [sys.executable, "-c", _RUN_CHECKS, *names],
         cwd=shipped_tree,
         env={**os.environ, ENV_VAR: str(shipped_tree)},
         capture_output=True,
@@ -219,8 +229,9 @@ def test_every_shipped_contract_passes_its_own_evaluator(shipped_tree: Path) -> 
     assert done.returncode == 0, done.stderr[-2000:]
     judged, outcomes = json.loads(done.stdout)
     assert Path(judged) == shipped_tree.resolve()
+    assert outcomes.keys() == set(names)
     assert {name: failed for name, (_status, failed) in outcomes.items() if failed} == {}
-    assert {outcomes[name][0] for name in STRICT} == {"enforced"}
+    assert {name: outcomes[name][0] for name in STRICT if name in names and outcomes[name][0] != "enforced"} == {}
 
 
 @pytest.mark.parametrize(
