@@ -8,8 +8,15 @@ from unittest.mock import patch
 import pytest
 
 from scripts.checks import registry
+from scripts.checks._source_roots import source_dirs
 from scripts.checks.ops_governance import validate_rec_write_paths as rec_write_paths_module
 from scripts.checks.ops_governance.validate_rec_write_paths import validate_rec_write_paths
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestValidateRecWritePaths:
@@ -197,7 +204,7 @@ class TestRecWritePathsAccountingDeclaration:
         whitelist = {_REPO_ROOT / rel for rel in _WHITELIST_REL}
         expected = sum(
             1
-            for top in ("scripts", "personal_scripts")
+            for top in (*source_dirs(_REPO_ROOT, skip=("src",)), "personal_scripts")
             if (_REPO_ROOT / top).exists()
             for path in (_REPO_ROOT / top).glob("**/*.py")
             if path not in whitelist and path.is_file()

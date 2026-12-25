@@ -10,6 +10,7 @@ import statistics
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import python_files
 
 
 @registry.register("validate_complexity", owner="platform")
@@ -92,27 +93,10 @@ def validate_complexity(failed: list[str]) -> list[dict]:
     # Collect Python file metrics
     py_metrics: dict[str, list[tuple[Path, float]]] = {}
 
-    src_dir = _common.ROOT / "src"
-    if src_dir.exists():
-        for py_file in sorted(src_dir.glob("**/*.py")):
-            if _should_exclude(py_file):
-                continue
-            pkg = _get_package(py_file)
+    for py_file in python_files(_common.ROOT):
+        if not _should_exclude(py_file):
             complexity = float(_count_public_functions(py_file) + _count_imports(py_file))
-            if pkg not in py_metrics:
-                py_metrics[pkg] = []
-            py_metrics[pkg].append((py_file, complexity))
-
-    scripts_dir = _common.ROOT / "scripts"
-    if scripts_dir.exists():
-        for py_file in sorted(scripts_dir.glob("**/*.py")):
-            if _should_exclude(py_file):
-                continue
-            pkg = _get_package(py_file)
-            complexity = float(_count_public_functions(py_file) + _count_imports(py_file))
-            if pkg not in py_metrics:
-                py_metrics[pkg] = []
-            py_metrics[pkg].append((py_file, complexity))
+            py_metrics.setdefault(_get_package(py_file), []).append((py_file, complexity))
 
     # Flag outliers in Python files
     py_warnings: list[dict] = []
