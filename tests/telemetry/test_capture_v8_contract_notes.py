@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+from scripts.settings.current_homes import load_current_homes
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-claude-p-capture-adapter"
@@ -80,7 +81,8 @@ def test_project_configuration_carries_the_ci_allow_list_row_and_the_new_pin_rea
     doc = load("project-configuration.yaml")
     rows = {r["id"]: r for r in doc["settings"]} if "settings" in doc else {r["id"]: r for r in doc["rows"]}
     row = rows["project.telemetry_capture.ci_workflows"]
-    assert row["this_repository"]["current_home"] == "config/telemetry/capture.yaml" and row["set_by"] == "user"
+    home = load_current_homes()["project.telemetry_capture.ci_workflows"]
+    assert home["current_home"] == "config/telemetry/capture.yaml" and row["set_by"] == "user"
     assert "scripts/telemetry_capture/ci_pass.py" in row["readers"] and "scripts/telemetry_capture/switch.py" in row["readers"]
     assert "scripts/telemetry_capture/ci_pass.py" in rows["project.ref"]["readers"]
     assert len(logged(doc["amendment_log"])) == 1

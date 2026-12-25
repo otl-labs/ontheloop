@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -66,7 +67,15 @@ def test_report_path_follows_project_root(tmp_path: Path, monkeypatch) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    assert _preflight.report_path() == _project() / "logs" / ".preflight-report.json"
+    assert _preflight.report_path() == _project() / "ontheloop" / ".local" / "logs" / ".preflight-report.json"
+
+
+def test_report_path_under_runtime_root() -> None:
+    old = _plant(_project() / "logs" / ".preflight-report.json", '{"stale": true}')
+    written = _preflight.write_report({"fresh": True})
+    assert written == _preflight.report_path() == paths.current().runtime_root / "logs" / ".preflight-report.json"
+    assert json.loads(written.read_text(encoding="utf-8")) == {"fresh": True}
+    assert not old.exists()
 
 
 def test_context_docs_reads_fixture_project(tmp_path: Path, monkeypatch) -> None:
