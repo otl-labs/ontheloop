@@ -25,7 +25,7 @@ scope:
       telemetry-golden-replay and telemetry-verification). evidence is a list of {prefix, log_groups, sources}, longest
       prefix wins: the log groups that explain the alarm and the source paths the diagnosis should open. A dead-man alarm has no log
       group, and neither has a ducklake-telemetry-content- alarm (rec-6630 adds them): it is routed with the content handler as its
-      source, and that function's logs stay out (Decision 270 cl.3). The Terraform literals repeat it and a test holds them equal.
+      source, and that function's logs stay out of public CI (Decision 290 cl.2). Every row carries all three keys, log_groups possibly empty. The Terraform literals repeat it and a test holds them equal.
   - file: scripts/ci/telemetry_alarm_check.py
     action: Create
     purpose: >-
@@ -33,7 +33,10 @@ scope:
       and gives each alarm with at least one new change into ALARM one failing case, however many changes it had, while it prints one
       line for every change. Its fixed lines are "TELEMETRY-ALARM source=<name> read=ok" (or read=<reason>) per source, "TELEMETRY-ALARM
       change alarm=<name> at=<UTC time, 2027-01-05T10:00:00Z form>" per change, and last "TELEMETRY-ALARM verdict=<green, red or
-      unreadable>"; the tests hold all three. An alarm that merely stays
+      unreadable>"; the tests hold all three. source=alarms covers
+      the alarm list and history together, and each log group has its own source line. Only when there is no cursor does it read the
+      age of the previous completed run, from the Actions runs API with the job's own token; if that read fails the verdict is
+      unreadable, exit 2, with no source line. An alarm that merely stays
       in ALARM is reported again each time its time in ALARM passes another 7 days, so its open rec's last_seen stays fresh and the
       30-day inactivity sweep never closes it while the alarm fires (Decisions 142 cl.4, 308). For each it prints the
       alarm's metric, threshold, state reason and datapoints, its episodes of the last seven days, and counts from its log group
@@ -49,14 +52,17 @@ scope:
     purpose: >-
       Runs the check on main as the CI branch role, started by the alarm event through the dispatcher, by its daily row and by
       hand; its one on.schedule cron equals the row's (Decision 297 cl.1), and a schedule event runs it too, like its siblings. Cursor in the Actions cache (persona-telemetry-send precedent), saved only after the pytest-junit artifact is uploaded.
-      One job, no LLM. The step that runs the check, and fails on its exit code, is named "Check telemetry alarms".
+      Cache key telemetry-alarm-cursor-<run id>-<attempt>, restored by its prefix. Permissions: contents read, actions read (the
+      previous run's age), id-token write (the role). One run at a time and a running one is never cancelled; a waiting run that a newer
+      one replaces loses nothing, since the newer one reads from the same cursor. One job, no LLM. The step that runs the check, and fails on its exit code, is named "Check telemetry alarms".
   - file: .github/workflows/ci-rca.yml
     action: Modify
     purpose: >-
       Adds telemetry-alarm to the watched list; the Dedup guard step reads an empty ANCHOR_SHA when workflow_slug is
       telemetry-alarm, by the expression workflow_slug != 'telemetry-alarm' && anchor_sha || '' on the line that is there (the per-commit status layer would skip a second alarm on the same
       main head, and the step may not grow); adds queue max to the concurrency group, since GitHub otherwise cancels an older
-      pending run of the same head and workflow.
+      pending run of the same head and workflow. That holds for every watched workflow: a burst on one head then waits (GitHub's cap is
+      100) where its middle runs were cancelled undiagnosed, and the dedup steps end a repeat before the agent starts.
   - file: scripts/ops_portal/ci_rca_lifecycle.py
     action: Modify
     purpose: >-
@@ -92,13 +98,16 @@ scope:
       Event rule agent-platform-telemetry-alarm-changes on CloudWatch alarm state changes into ALARM for the routed names (the prefix
       and the five literals), with the row's constant input to the same dispatcher and its own invoke permission. Literals only: no
       variable, attribute or expression form the HCL screen does not list already. DISABLED in SIT like the row rules (Decision 267
-      cl.4). The event rule is a second rule of its row with no dead-man of its own (Decision 267 cl.1 and cl.6): if it
+      cl.4). The event rule is an adapter trigger beside its row's one schedule rule, and has no dead-man: it is quiet for
+      weeks when nothing fails, so a not-fired alarm would be false (Decision 267 cl.6's dead-man watches the schedule rule). If it
       stops, the daily row still reports every change, up to 24 h late. rec-7142 adds its failure alarm before the emails end.
   - file: terraform/personal/oidc_ci_roles.tf
     action: Modify
     purpose: >-
       Two read statements on the CI branch role: DescribeAlarmHistory on the routed alarm names, and FilterLogEvents on exactly
-      five log groups (telemetry reader, writer and writer smoke, DuckLake maintenance, the DuckLake API access log).
+      five log groups (telemetry reader, writer and writer smoke, DuckLake maintenance, the DuckLake API access log). The live inline
+      policy is 5,387 of AWS's 10,240 bytes (read 2026-12-25) and the two statements add about 1,300; the build measures the rendered
+      document.
   - file: config/composite_action_body_baseline.yaml
     action: Modify
     purpose: The new workflow's inline step bodies, registered at their size (three short bodies; the logic is in the script).
@@ -137,7 +146,8 @@ item_outcomes:
     - {outcome: "over 5 alarms in one run: CI-RCA's mass-failure rule files one rec whose affected node ids name every alarm", ends: delivered}
     - {outcome: "report uploaded and the cursor not saved: the next run reports the same change again and CI-RCA bumps the open rec", ends: delivered}
     - {outcome: "a source could not be read (history, alarm list or any listed log group): exit 2, cursor not moved", ends: red}
-    - {outcome: "the CI-RCA run fails or never files: ci-rca-watchdog.yml goes red, as for every watched workflow", ends: red}
+    - {outcome: "the diagnosis fails or runs out of turns: CI-RCA's fallback step files an undetermined rec and that run ends red", ends: red}
+    - {outcome: "no CI-RCA run starts, or one ends with no rec: the telemetry-alarm run itself stays red on main, and ci-rca-watchdog.yml (which stays green) lists it in its GitHub issue", ends: red}
     - outcome: "change older than the look-back when the cursor is gone (cache evicted, or the first run)"
       ends: named_loss
       bound: {kind: age, limit: "26 h: without a cursor the check reads 26 h, and is red when its previous completed run is older than that", failing_step: 1}
@@ -165,7 +175,7 @@ acceptance_criteria:
   - Every telemetry alarm in terraform/personal (a name that starts ducklake-telemetry-, or one of the five listed dead-man alarms) reaches a CI-RCA watched red run when it goes into ALARM, including one that clears again before the run reads it. The new row's own dead-man alarm keeps emailing, since it reports that this route stopped.
   - Two different alarms on one main commit give two recs; the same alarm again bumps its open rec and starts no second diagnosis.
   - The same alarm after its rec closed files a new rec marked as a regression, also while main is still on the fix commit.
-  - The diagnosis run is given log evidence from around the alarm, and nothing it prints or uploads holds an id, ARN, caller or transcript text.
+  - The diagnosis run is given log evidence from around the alarm, and nothing it prints or uploads holds a class public-identity.yaml marks confidential, an ARN, a caller, a raw log line or transcript text; alarm and log group names are allowed.
   - A real reader alarm ends in one CI-RCA rec for ducklake-telemetry-reader-errors.
 verification_plan:
   - step: 1
@@ -260,7 +270,7 @@ verification_plan:
       run=$(gh api "$runs/workflows/telemetry-alarm.yml/runs?per_page=50" --jq '[.workflow_runs[] | select(.actor.login == "otl-workflow-dispatcher[bot]" and .status == "completed")][0].id // empty')
       test -n "$run" || { echo "WAIT: no run started by the AWS clock yet"; exit 1; }
       gh api "$runs/jobs/$(gh api "$runs/runs/$run/jobs" --jq '.jobs[0].id')/logs" | grep -o 'TELEMETRY-ALARM \(source\|verdict\)=.*' | tr -d '\r' | tee "${TMPDIR:-/tmp}/sources"
-      want=$(bin/venv-python -c "import yaml; e = yaml.safe_load(open('ontheloop/ci_rca/telemetry_alarms.yaml'))['evidence']; print(1 + len({g for row in e for g in row['log_groups']}))")
+      want=$(bin/venv-python -c "import yaml; e = yaml.safe_load(open('ontheloop/ci_rca/telemetry_alarms.yaml'))['evidence']; print(1 + len({g for row in e for g in row.get('log_groups') or []}))")
       echo "run $run sources wanted $want"
       test "$(grep -c '^TELEMETRY-ALARM source=.* read=ok$' "${TMPDIR:-/tmp}/sources")" = "$want" && grep -q '^TELEMETRY-ALARM verdict=' "${TMPDIR:-/tmp}/sources"
     expected: >-
@@ -355,7 +365,7 @@ constraints:
   - No agent runs terraform init, validate, plan or apply (Decisions 119 and 283); CI plans on the PR and applies on merge.
   - Nothing public carries an id, ARN, caller, raw log line or transcript text; the check prints the listed fields only (Decision 290 cl.2).
   - No alarm, threshold or email action changes; the emails end only by rec-7142.
-  - The platform-security alarms, the content reader's own logs and every non-telemetry alarm stay out (Decision 270 cl.3; rec-2850 owns the rest).
+  - The platform-security alarms, the content reader's own logs and every non-telemetry alarm stay out (Decision 270 cl.3 for the platform-security family, Decision 290 cl.2 for those logs; rec-2850 owns the rest).
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Benjamin, 2026-12-24 16:35Z: telemetry failures are critical and deserve a full RCA; 2026-12-25 08:32Z he chose 'Write it, with both permissions' (the role's log and history reads, and the alarm rule starting the dispatcher)."
@@ -396,6 +406,23 @@ gate_rounds:
       - {id: "9:verification_plan[step 6]", severity: nit, origin: judgement, anchor: "verification_plan[step 6]", subject: "the forced alarm is offered only once that plan is built; until then the natural alarm is the route", disposition: fixed}
       - {id: "10:scope:terraform/personal/telemetry_alarm_route.tf", severity: nit, origin: judgement, anchor: "scope:terraform/personal/telemetry_alarm_route.tf", subject: "the register header names the second rule as a trigger of the row; content alarms are routed with a source and no log group", disposition: fixed}
       - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "the criterion states which alarms count and which one keeps emailing", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160022483756
+    findings:
+      - {id: "5d:item_outcomes", severity: blocking, origin: mechanical, anchor: "item_outcomes", subject: "split in two: the fallback files and that run ends red; with no rec at all the alarm run stays red and the watchdog lists it in an issue", disposition: fixed}
+      - {id: "5d:verification_plan[step 5]", severity: nit, origin: mechanical, anchor: "verification_plan[step 5]", subject: "source=alarms covers list and history, each log group has a line, the previous-run read has none", disposition: fixed}
+      - {id: "5d:scope:scripts/ci/telemetry_alarm_check.py", severity: nit, origin: judgement, anchor: "scope:scripts/ci/telemetry_alarm_check.py", subject: "the row names the Actions runs API, the job's token and exit 2 when that read fails", disposition: fixed}
+      - {id: "5d:verification_plan[step 5].command", severity: nit, origin: mechanical, anchor: "verification_plan[step 5].command", subject: "the command accepts a missing key and the list row says every row carries it", disposition: fixed}
+      - {id: "6:scope:terraform/personal/telemetry_alarm_route.tf", severity: nit, origin: judgement, anchor: "scope:terraform/personal/telemetry_alarm_route.tf", subject: "the row says why an event rule has no dead-man and what clause 6 watches", disposition: fixed}
+      - {id: "6:scope:ontheloop/ci_rca/telemetry_alarms.yaml", severity: nit, origin: judgement, anchor: "scope:ontheloop/ci_rca/telemetry_alarms.yaml", subject: "the content logs stay out under Decision 290 cl.2; 270 cl.3 is kept for the platform-security family", disposition: fixed}
+      - {id: "5d:scope:terraform/personal/oidc_ci_roles.tf", severity: nit, origin: mechanical, anchor: "scope:terraform/personal/oidc_ci_roles.tf", subject: "measured live: 5,387 of 10,240 bytes; the build measures the rendered document", disposition: fixed}
+      - {id: "10:scope:.github/workflows/ci-rca.yml", severity: nit, origin: judgement, anchor: "scope:.github/workflows/ci-rca.yml", subject: "the row says the queue applies to every watched workflow, and why that is accepted", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "the criterion names the confidential classes and allows alarm and log group names", disposition: fixed}
+      - {id: "5d:scope:.github/workflows/telemetry-alarm.yml", severity: nit, origin: judgement, anchor: "scope:.github/workflows/telemetry-alarm.yml", subject: "the row gives the permissions, the cache key and the concurrency", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
