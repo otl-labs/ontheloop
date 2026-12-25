@@ -15,16 +15,13 @@ from pathlib import Path
 from scripts.paths import current
 from scripts.s3_log_store import append_jsonl as s3_append_jsonl
 from scripts.s3_log_store import get_backend
+from scripts.session.preflight_report import report_path as preflight_report_path
 
 PYTHON = sys.executable
 
 
 def metrics_log_path() -> Path:
     return current().project_root / "logs" / ".session-metrics-log.jsonl"
-
-
-def preflight_report_path() -> Path:
-    return current().project_root / "logs" / ".preflight-report.json"
 
 
 def get_git_stats() -> tuple[int, int, int]:

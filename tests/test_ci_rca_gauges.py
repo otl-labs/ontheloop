@@ -282,6 +282,7 @@ class TestEscalateDedupEffectiveness:
             result = escalate_dedup_effectiveness(gauge, open_recs=[existing])
         assert result == {"action": "close", "rec_id": "rec-900"}
         mock_update_rec.assert_called_once()
+        assert mock_update_rec.call_args.kwargs["acceptance_verdict"] == {"rec_id": "rec-900", "basis": "monitor_cleared"}
 
 
 # ---------------------------------------------------------------------------
