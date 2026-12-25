@@ -46,6 +46,8 @@ OWN_VALUES: dict[str, str | None] = {
     "contract.ratified_via": "the upstream repository",
     "contract.provisional_v0": None,
     "contract.governance.principal_classes": None,
+    "contract.projects_to.generator": None,
+    "contract.projects_to.note": None,
     "ratified_at": None,
     "ratified_via": None,
     "landed_by": None,

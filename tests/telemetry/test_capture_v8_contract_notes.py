@@ -9,9 +9,11 @@ from typing import Any
 import yaml
 
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+from scripts.checks.contracts._telemetry_field_owners import load_owners
 from scripts.settings.current_homes import load_current_homes
 
-CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
+ROOT = Path(__file__).resolve().parents[2]
+CONTRACTS = ROOT / "docs" / "contracts"
 PLAN = "PLAN-telemetry-claude-p-capture-adapter"
 TOP_LEVEL = ["workflow_run", "workflow_dispatch", "push", "schedule", "eventbridge", "manual", "smoke_test"]
 
@@ -36,7 +38,7 @@ def test_telemetry_agents_requires_host_run_ref_on_top_level_triggers_and_realiz
     assert len(logged(column["amendment_log"])) == 1
     produced = doc["realization"]["produced"]["claude_code"]
     assert {"workflow_run_id", "host_run_ref"} <= set(produced)
-    assert "T3.20:c9" not in doc["realization"]["unproduced"]
+    assert "T3.20:c9" not in load_owners(ROOT)["telemetry_agents"].values()
     assert "claude_code producer from parser_version 8" in doc["fields"]["workflow_run_id"]["populated_by"]
     assert "parser_version 8 the claude_code producer writes these rows" in " ".join(doc["governance_notes"].split())
     assert "keyed by its closing record" in doc["run_shapes"]["top_level"]["external_ref"]

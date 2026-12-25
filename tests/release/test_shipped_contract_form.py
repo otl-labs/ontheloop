@@ -65,6 +65,9 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     header = {k: v for k, v in data["contract"].items() if k != "ratified_at"}
     if "ratified_via" in header:
         header["ratified_via"] = "Decision 240" if name == "glossary.yaml" else "the upstream repository"
+    if "projects_to" in header:
+        for key in ("generator", "note"):
+            header["projects_to"].pop(key, None)
     header.pop("provisional_v0", None)
     if "principal_classes" in (header.get("governance") or {}):
         header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
@@ -371,6 +374,16 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     listed = [CONTRACTS + name for name in rows] + ["docs/plans/a.yaml"]
     first, second = sc.unshippable(table, listed, project)
     assert first == "a.yaml: note names a recommendation (rec-12)" and "gone.yaml" in second
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["telemetry-model-usage", "telemetry_agents", "telemetry_observations", "telemetry_sessions", "telemetry_transcripts"],
+)
+def test_a_table_contract_ships(name: str) -> None:
+    shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
+    assert shipped["fields"].keys() == yaml.safe_load(_source(f"{name}.yaml"))["fields"].keys()
+    assert not {"generator", "note"} & set(shipped["contract"].get("projects_to") or {})
 
 
 def test_the_first_contracts_ship() -> None:

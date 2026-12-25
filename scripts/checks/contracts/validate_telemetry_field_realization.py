@@ -1,20 +1,22 @@
 """Telemetry field-realization check (rec-4589; T3.20 c7; Decision 210 cl.3, Decision 170 accounting).
 
 Every stored column of the four telemetry contracts is credited, in the contract's `realization` block, to the producer (or the
-write boundary) that writes it, or to the owner of its absence. The block is compared with the producer's golden corpus, the
-producer registry, the generated field semantics and the roadmap. Rules (each error names table and field):
-R1 coverage: each stored field is under at least one produced key, exactly one unproduced owner or exactly one retired owner
-(a third placement for columns no producer ever wrote), never two placements, once per key, never write_boundary together with
-a producer; an unknown or read-derived name is an error. R2 a produced key is write_boundary or a registered producer.
-R3 produced.write_boundary equals the generated role-derived columns plus the payload uri column. R4 every produced field of a
+write boundary) that writes it, or listed there as unproduced or retired. Who owns the absence is in this repository's file
+(_telemetry_field_owners joins the two, and the rules below read the joined block). That block is compared with the producer's
+golden corpus, the producer registry, the generated field semantics and the roadmap. Rules (each error names table and field):
+R1 coverage: each stored field is under at least one produced key, exactly one unproduced owner or exactly one retired owner (a
+third placement for columns no producer ever wrote), never two placements, once per key, never write_boundary together with a
+producer; an unknown or read-derived name is an error. R2 a produced key is write_boundary or a registered producer. R3
+produced.write_boundary equals the generated role-derived columns plus the payload uri column. R4 every produced field of a
 producer is non-null in its golden rows or in the corpus normalised_out list. R5 no unproduced or retired field is non-null in
 any producer's golden rows. R6 every contract column non-null in a producer's golden rows is credited to it or to
-write_boundary. R7 owners are well formed (a retired owner is a rec id; the hold label is refused), a criterion owner is an
-open roadmap criterion and its text names each field it owns. R8 an inline field's populated_by, or that of a
-$ref field whose target file exactly one contract $refs, starts with the phrase its entry implies (a retired field's starts
-"retired: <owner>" at a word boundary). Fields are read with every $ref resolved. Pure function realization_errors(inputs); the
-wrapper loads the inputs. Pure owner_recs and owner_errors serve the owners command of scripts.telemetry_verify, which checks
-each rec owner is open and names its fields.
+write_boundary. R7 every listed column has an owner and every owner a listed column, owners are well formed (a retired owner is
+a rec id; the hold label is refused), a criterion owner is an open roadmap criterion and its text names each field it owns. R8
+an inline field's populated_by, or that of a $ref field whose target file exactly one contract $refs, starts with the phrase
+its entry implies (an unwritten field's starts with the word unproduced or retired and names no owner: the contract ships, the
+owner does not). Fields are read with every $ref resolved. Pure function realization_errors(inputs); the wrapper loads the
+inputs. Pure owner_recs and owner_errors serve the owners command of scripts.telemetry_verify, which checks each rec owner is
+open and names its fields.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts import _telemetry_field_owners as field_owners
 from scripts.contracts import ContractValidationError, load_contract, resolve_refs
 from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 from scripts.paths import contracts_dir as _contracts_dir
@@ -71,6 +74,7 @@ WRITE_BOUNDARY = "write_boundary"
 _OWNER_RE = re.compile(r"^(rec-[0-9]+|T-?[0-9]+(\.[0-9]+)*[a-z]?:c[0-9]+)$")
 _REC_RE = re.compile(r"^rec-[0-9]+$")
 _CRITERION_RE = re.compile(r"^(T-?[0-9]+(?:\.[0-9]+)*[a-z]?):(c[0-9]+)$")
+_NAMES_OWNER_RE = re.compile(r"\brec-[0-9]+|\bT-?[0-9]+(?:\.[0-9]+)*[a-z]?:c[0-9]+")
 
 
 def stored_fields(contract: dict[str, Any]) -> list[str]:
@@ -290,15 +294,17 @@ def _populated_errors(table: str, contract: dict[str, Any], placed: dict, owners
             continue
         want: str | None
         if gone.get(name):
-            want = f"retired: {gone[name][0]}"
+            want = "retired"
         elif owners.get(name):
-            want = f"unproduced: {owners[name][0]}"
+            want = "unproduced"
         else:
             want = _populated_prefix(placed.get(name, []), list(inputs["producers"]))
         by_owner = bool(gone.get(name) or owners.get(name))
         ok = _owner_boundary(populated, want or "") if by_owner else " ".join(populated.split()).startswith(want or "")
         if want is not None and not ok:
             errors.append(f"{table}.{name}: populated_by must start with {want!r} (R8)")
+        if by_owner and _NAMES_OWNER_RE.search(populated):
+            errors.append(f"{table}.{name}: populated_by names an owner, which belongs in the owners file alone (R8)")
     return errors
 
 
@@ -307,7 +313,7 @@ def _table_errors(table: str, inputs: dict[str, Any]) -> tuple[list[str], int]:
     block = contract.get("realization")
     if not block:
         return [f"{table}: no realization block"], 0
-    errors: list[str] = []
+    errors: list[str] = list(block.get(field_owners.GAPS) or [])
     placed, owners, gone = _placements(table, block, inputs, errors)
     produced = block.get("produced") or {}
     errors += _coverage_errors(table, contract, placed, owners, gone)
@@ -368,15 +374,18 @@ def owner_errors(contracts: dict[str, Any], rows: list[dict[str, Any]], missing:
 
 
 def load_contracts(root: Path) -> dict[str, Any]:
-    """Each telemetry table's realization block and its fields with every $ref resolved."""
+    """Each telemetry table's realization block, joined with its owners, and its fields with every $ref resolved."""
     contracts: dict[str, Any] = {}
+    blocks: dict[str, Any] = {}
     for table in canonical_tables(root / CONTRACTS_REL):
         path = root / contract_rel(f"{table}.yaml")
         fields = resolve_refs(load_contract(path), path.parent)
         contracts[table] = {
             "fields": {name: spec.model_dump(by_alias=True, exclude_none=True) for name, spec in fields.items()},
-            "realization": yaml.safe_load(path.read_text(encoding="utf-8")).get("realization"),
         }
+        blocks[table] = yaml.safe_load(path.read_text(encoding="utf-8")).get("realization")
+    for table, block in field_owners.owned_blocks(blocks, field_owners.load_owners(root)).items():
+        contracts[table]["realization"] = block
     return contracts
 
 

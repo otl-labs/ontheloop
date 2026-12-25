@@ -129,13 +129,16 @@ def project_contracts(root: Path, registered_verbs: set[str]) -> list[FactRow]:
     """Rows for the five telemetry contracts; `registered_verbs` decides when a read-derived fact counts as served."""
     contracts_dir = root / "docs" / "contracts"
     rows: list[FactRow] = []
+    from scripts.checks.contracts import _telemetry_field_owners as field_owners  # noqa: PLC0415 -- loads scripts.checks lazily
+
+    owners = field_owners.load_owners(root)
     for table in tables(root):
         path = contracts_dir / f"{table}.yaml"
         doc = load_contract(path)
         resolved = resolve_refs(doc, contracts_dir)
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         raw_fields = raw.get("fields") or {}
-        realization = raw.get("realization") or {}
+        realization = field_owners.owned_block(table, raw.get("realization") or {}, owners)
         lines = _field_lines(path)
         rel = f"docs/contracts/{table}.yaml"
         for name, spec in resolved.items():
