@@ -15,7 +15,7 @@ from collections.abc import Iterator, Mapping
 import yaml
 
 CONTEXTS = ("secrets", "vars")
-_EXPRESSION = re.compile(r"\$\{\{((?:'(?:[^']|'')*'|[^'])*?)\}\}", re.S)  # a }} inside a literal does not end it
+_EXPRESSION = re.compile(r"\$\{\{((?:'[^']*'|[^'])*?)\}\}", re.S)  # a }} inside a literal does not end it
 _TOKEN = re.compile(r"'(?:[^']|'')*'|[A-Za-z_][\w-]*|[^\s\w]")
 _NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 

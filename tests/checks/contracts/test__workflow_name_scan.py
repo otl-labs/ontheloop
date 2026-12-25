@@ -68,6 +68,8 @@ def test_ignores_what_is_no_read(text: str) -> None:
         "if: contains(toJSON(vars), 'x')",
         "jobs: {a: {uses: other/repo/.github/workflows/b.yml@v1, secrets: inherit}}",
         'a: "${{ secrets.KEY"',
+        'a: "${{' + " ''" * 40 + '"',
+        'a: "${{' + "''" * 40 + '"',
         "a: [",
     ],
 )

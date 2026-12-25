@@ -299,6 +299,7 @@ def test_a_one_run_override_only_shrinks_and_is_set_nowhere(run: Callable[..., s
     assert "PASS" in run(edit=edit, base={"pending": {"PENDING": "rec-1"}})
     assert "PASS" in run(edit=edit, base={"one_run_override": {"PENDING": "the default"}})
     assert "one_run_override PENDING is new" in run(edit=edit, base={"pending": {}})
+    assert "pending PENDING is new" in run(base={"one_run_override": {"PENDING": "the default"}})
     assert "one_run_override PENDING: .github/w.yml names it" in run(edit=edit, workflow="  PENDING: 1\n")
 
 

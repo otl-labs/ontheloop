@@ -220,8 +220,10 @@ def _check_pending(contract: Contract, base_reader: Callable[[str], str | None])
             print("  SKIP (pending only shrinks): origin/main unreachable (advisory locally, authoritative in CI).")
         return []
     base = yaml.safe_load(base_text) or {}
-    held = {**(base.get("pending") or {}), **(base.get("one_run_override") or {})}
-    groups = [("pending", contract.pending, held), ("one_run_override", contract.one_run_override, held)]
+    pending = base.get("pending") or {}
+    # a name may move from pending to one_run_override, never back
+    overrides = {**pending, **(base.get("one_run_override") or {})}
+    groups = [("pending", contract.pending, pending), ("one_run_override", contract.one_run_override, overrides)]
     if "workflow_pending" in base:
         groups.append(("workflow_pending", contract.workflow_pending, base["workflow_pending"] or {}))
     return [
