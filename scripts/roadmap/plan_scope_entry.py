@@ -8,10 +8,21 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_serializer
+
+from scripts.checks._source_roots import require_source_roots
+from scripts.paths import current
 
 ScopeAction = Literal["Create", "Modify", "Delete"]
 _GLOB_CHARS = ("*", "?", "[")
+
+
+def _first_party_module(name: str) -> str:
+    known = {r.name for r in require_source_roots(current().project_root)} | {"tests"}
+    head, *rest = name.split(".")
+    if head not in known or not rest or not all(p.isidentifier() for p in rest):
+        raise ValueError(f"{name!r} is not a first-party module of {sorted(known)}")
+    return name
 
 
 class ScopeEntry(BaseModel):
@@ -20,9 +31,7 @@ class ScopeEntry(BaseModel):
     file: str = Field(min_length=1)
     action: ScopeAction
     purpose: str = Field(min_length=1)
-    new_imports: list[Annotated[str, Field(pattern=r"^(scripts|src|tests)(\.[A-Za-z_][A-Za-z0-9_]*)+$")]] = Field(
-        default_factory=list
-    )
+    new_imports: list[Annotated[str, AfterValidator(_first_party_module)]] = Field(default_factory=list)
     moved_to: str | None = None
     old_path_kept_in: list[str] = Field(default_factory=list)
 

@@ -7,6 +7,8 @@ import copy
 import pytest
 from pydantic import ValidationError
 
+from scripts.checks._source_roots import SourceRootsError
+from scripts.roadmap import plan_scope_entry
 from scripts.roadmap.plan_document import PlanDocument
 from tests.fixtures.plan_document_helpers import _base
 
@@ -72,3 +74,26 @@ def test_unset_fields_are_omitted_from_dump() -> None:
     assert plain == _base()["scope"]
     dumped = PlanDocument.model_validate(_doc(_DELETE, _CREATE)).model_dump()["scope"]
     assert dumped[0]["moved_to"] == "cfg/new/" and "old_path_kept_in" not in dumped[0] and "moved_to" not in dumped[1]
+
+
+@pytest.mark.parametrize("name", ["scripts.checks.registry", "src.common.config", "tests.fixtures.x", "ontheloop.checks.a"])
+def test_new_imports_accept_every_first_party_package(name: str) -> None:
+    doc = PlanDocument.model_validate(
+        _doc({"file": "scripts/a.py", "action": "Modify", "purpose": "p", "new_imports": [name]})
+    )
+    assert doc.scope[0].new_imports == [name]
+
+
+@pytest.mark.parametrize("name", ["scripts", "yaml.safe_load", "ontheloop.a-b", "scripts..a", "packages.ontheloop"])
+def test_new_imports_refuse_other_names(name: str) -> None:
+    row = {"file": "scripts/a.py", "action": "Modify", "purpose": "p", "new_imports": [name]}
+    assert "is not a first-party module" in _refused(row)
+
+
+def test_new_imports_are_refused_with_the_reason_when_no_source_roots_are_declared(monkeypatch: pytest.MonkeyPatch) -> None:
+    def undeclared(_root: object) -> None:
+        raise SourceRootsError("[tool.mypy] files is not declared")
+
+    monkeypatch.setattr(plan_scope_entry, "require_source_roots", undeclared)
+    row = {"file": "scripts/a.py", "action": "Modify", "purpose": "p", "new_imports": ["scripts.a"]}
+    assert "[tool.mypy] files is not declared" in _refused(row)
