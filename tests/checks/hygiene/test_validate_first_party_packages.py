@@ -248,6 +248,22 @@ def test_exempt_files_and_tests_are_not_judged(tmp_path: Path) -> None:
     assert all(_lists(tmp_path, text, rel) == [] for rel in PARTIAL_LIST_EXEMPT)
 
 
+def test_no_advisory_tool_keeps_its_own_root_list() -> None:
+    tools = (
+        "scripts/checks/decisions/consolidation_inventory/_citations.py",
+        "scripts/checks/decisions/consolidation_inventory/_structured.py",
+        "scripts/checks/hygiene/derived_list_scan.py",
+        "scripts/ci_rca/coverage.py",
+        "scripts/ci_rca/fingerprint.py",
+        "scripts/recs_related/mentions.py",
+        "scripts/recs_related/neighbourhood.py",
+        "scripts/roadmap/plan_lint/companions.py",
+        "scripts/roadmap/plan_scope_entry.py",
+    )
+    assert not set(tools) & set(PARTIAL_LIST_EXEMPT)
+    assert partial_root_lists(_common.ROOT, tools, require_source_roots(_common.ROOT)) == []
+
+
 def test_every_exempt_row_still_needs_its_exemption(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = list(PARTIAL_LIST_EXEMPT)
     monkeypatch.setattr(mod, "PARTIAL_LIST_EXEMPT", {})
