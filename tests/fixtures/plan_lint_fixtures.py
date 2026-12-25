@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from scripts.paths import role_rel
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 ROWS = {
     "pre_glob_closure": True,
@@ -47,6 +48,8 @@ def write_yaml(root: Path, rel: str, data: Any) -> Path:
 def write_contract(root: Path, gating: dict[str, bool] | None = None, frozen: list[dict[str, str]] | None = None) -> Path:
     rows = {name: {"gating": flag} for name, flag in {**ROWS, **(gating or {})}.items()}
     data = {"derived_findings": {"rows": rows}, "frozen_companions": frozen or []}
+    if not (root / "pyproject.toml").exists():
+        declare_source_roots(root)
     return write_yaml(root, "docs/contracts/plan-obligations.yaml", data)
 
 
