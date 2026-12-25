@@ -121,3 +121,26 @@ def test_a_rootless_tree_is_reported_never_alarmed() -> None:
     report = _run(con, last + timedelta(days=2))
     assert report.rootless_trees == 1 and report.quiet == 1
     assert not [c for c in report.findings() if c.startswith(("orphan_undercount", "rederivation"))]
+
+
+def test_a_tree_signed_from_two_tenants_shows_as_orphans_and_a_rootless_tree() -> None:
+    """What tenant-id.yaml says a broken tenant pin leaves behind, here with a child session signed by another tenant."""
+    con, projects, last = _world()
+    sessions = f"{g.db.ALIAS}.telemetry_sessions"
+    where = "project_id = ? AND parent_session_id IS NOT NULL"
+    ((child,),) = con.execute(f"SELECT DISTINCT session_id FROM {sessions} WHERE {where}", [projects[TREES[0]][0]]).fetchall()
+    as_of = last + timedelta(days=2)
+    whole = _run(con, as_of)
+    assert whole.rootless_trees == 0 and not [c for c in whole.findings() if c.startswith("orphan_")]
+    for table in g.TABLES:
+        con.execute(f"UPDATE {g.db.ALIAS}.{table} SET tenant_id = 'other-tenant' WHERE session_id = ?", [child])
+    split = _run(con, as_of)
+    assert split.rootless_trees == 1 and split.findings()[f"orphan_quiescent:{SESSION_JOIN}"] == 1
+
+
+def test_a_root_signed_by_two_tenants_is_one_root_of_two_trees() -> None:
+    con, projects, last = _world()
+    root = {"event_id": "root-again", "tenant_id": "other-tenant"}
+    g.clone_row(con, "telemetry_sessions", projects[TREES[0]][0], root, where="parent_session_id IS NULL")
+    report = _run(con, last + timedelta(days=2))
+    assert report.rootless_trees == 1 and not [c for c in report.findings() if c.startswith("orphan_")]

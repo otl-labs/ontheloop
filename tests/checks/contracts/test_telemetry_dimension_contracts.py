@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from src.common.ducklake_event_read_verbs import EVENT_READS
 from tests.fixtures.contract_comments import comment_above
 
 pytestmark = pytest.mark.unit
@@ -79,7 +80,12 @@ def test_identity_contracts_name_counter_lock() -> None:
     project_text, tenant_text = _text("project-id"), _text("tenant-id")
     assert "rec-4026 owns" in comment_above(project_text, "fields", "project_id", "description")  # the catalog-local residual
     assert "deployment obligation" in tenant["write_time_validation"]
-    assert "rec-4063 owns" in comment_above(tenant_text, "fields", "tenant_id", "write_time_validation")
+    pin_comment = comment_above(tenant_text, "fields", "tenant_id", "write_time_validation")
+    assert all(word in pin_comment for word in ("rec-4063 owns", "orphan_quiescent", "rootless_trees"))
+    for verb in ("telemetry_orphan_counts", "telemetry_root_sessions"):
+        assert verb in EVENT_READS and verb in tenant["write_time_validation"]
+    assert "no monitor reports" not in tenant_text.split("amendment_log:")[0]
+    assert "Declared coverage: by producer construction only" in " ".join(project["description"].split())
     for name in ("project-id", "tenant-id"):
         assert "_joins.yaml" in _load(name)["governance_notes"]
         assert any(e["date"] == "2026-10-05" for e in _load(name)["amendment_log"])
