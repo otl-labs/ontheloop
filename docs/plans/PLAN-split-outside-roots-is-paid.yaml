@@ -19,11 +19,12 @@ scope:
   - file: scripts/checks/contracts/release_import_boundary.py
     action: Modify
     purpose: >-
-      Side gains files, the Python files read_side was given. A new private _replaced(node, head, base) takes the node's file and, for
-      each folder D above it, gives the base module of D.py when the base holds D.py and not D/__init__.py, and the head holds
-      D/__init__.py and not D.py. origins() in unfunded() adds these to what it finds today. Today's rule over dotted names stays as it
-      is, line for line, so nothing inside the roots changes. One removed edge still pays for one new edge, both ends must still match,
-      and the edges themselves are read as today.
+      Side gains files, the Python files read_side was given. A new private _replaced(node, head, base) takes the node's path without
+      .py (a path key as it is, a dotted name through module_stem, so no file is looked up and nothing can raise) and, for each folder D
+      on it, gives the base module of D.py when the base holds D.py and not D/__init__.py, and the head holds D/__init__.py and not D.py.
+      origins() in unfunded() adds these to what it finds today. Today's rule over dotted names stays as it is, line for line, so a split
+      that the linter's graph holds on both sides pays as today. One removed edge still pays for one new edge, both ends must still
+      match, and the edges themselves are read as today.
     new_imports: []
   - file: tests/checks/contracts/test_release_import_boundary.py
     action: Modify
@@ -32,7 +33,8 @@ scope:
       folder without __init__.py under a root; each passes, and a second new edge in the same split fails.
       test_a_split_pays_only_for_the_module_it_replaced holds five that must still fail: the package was at the base already, the old
       file of an importer is still there, that of a target is, the folder is no package, and its name only begins like the old file's.
-      Two small helpers on the Repo fixture class (write_all, rebase). No present test changes.
+      Both
+      assert only through repo.check(). Two small helpers on the Repo fixture class (write_all, rebase). No present test changes.
     new_imports: []
 bundled_recommendations: [rec-6909]
 followon_recs: []
@@ -46,7 +48,8 @@ acceptance_criteria:
   - >-
     For a module the linter's graph does not hold, nothing is paid for by a folder that was a package at the base or is none now, by an
     old file that is still there, or by a folder with a longer name.
-  - The set of imports read on this repository, and the result for every module inside the roots, stay as they are.
+  - A split of a module that the linter's graph holds on both sides gives the result it gives today.
+  - The imports that --list prints for this repository are the same with the old module and the new one.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -63,15 +66,16 @@ verification_plan:
     graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
   - step: 2
     phase: pre-deploy
-    action: On the merge base's module the three splits fail, and this repository gives the same imports there and here.
+    action: On the merge base's module the three splits fail, and --list prints the same imports with it and with the new module, both read on the merge base's tree.
     command: |-
-      set -e
+      set -e; unset OTL_PROJECT_ROOT
       R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
       trap 'git -C "$R" worktree remove --force "$W"' EXIT
       git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
       T=tests/checks/contracts/test_release_import_boundary.py; M=scripts/checks/contracts/release_import_boundary.py
       cd "$W"
       edges() { PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m scripts.checks.contracts.release_import_boundary --list; }
+      test "$("$R/bin/venv-python" -c 'from scripts.checks import _common; print(_common.ROOT)')" = "$W"
       edges > "$O/base"; cp "$R/$T" "$T"
       if "$R/bin/venv-python" -m pytest -q "$T" -k test_a_split_ > "$O/red"; then echo "not red before"; exit 1; fi
       test "$(grep -c '^FAILED.*test_a_split_outside_the_roots_keeps_one_edge' "$O/red")" = 3
@@ -79,7 +83,7 @@ verification_plan:
       cp "$R/$M" "$M"; edges > "$O/head"
       diff "$O/base" "$O/head" && echo same_imports
     expected: exit 0, and the last line prints. Run it on the committed build.
-    fix_if: another count of failures, then a case proves nothing; or the imports differ, then read_side changed more than Side
+    fix_if: another count of failures, then a case proves nothing or a new test reads the module itself where only repo.check() is meant; or the imports differ, then read_side changed more than Side
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
@@ -108,7 +112,7 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
 test_obligations:
   - source: scripts/checks/contracts/release_import_boundary.py
-    behavior: a file outside the linter's graph that becomes a package keeps one import for one, and nothing else is paid for
+    behavior: a file outside the linter's graph that becomes a package keeps one import for one, and nothing else is paid for (the second half by test_a_split_pays_only_for_the_module_it_replaced, in the same step)
     verification_step: 1
     test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_split_outside_the_roots_keeps_one_edge
     red_green_expectation: red before (each split is reported as a new import), green after
@@ -117,7 +121,7 @@ constraints:
   - No present test, assertion or rule is changed or removed.
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "Measured on 9e965f23 with a fixture repository: a file outside the linter's graph is keyed by its path, and unfunded() looks for the package it became by splitting the key on dots, so it finds none. A repository_only target outside the graph is not in Side.imports at all, so the same split of a target fails too. The rec names the importer; both are the same missed case."
+  - "Measured on 9e965f23 with a fixture repository, two forms of one missed case. A file outside the roots is keyed by its path, and unfunded() looks for the package it became by splitting the key on dots, so it finds none. A file under a root in a folder without __init__.py has a dotted name, but the linter's graph skips such folders, and base.imports and head.packages come from the graph. The rec names an importer of the first form; targets fail in both. _replaced decides by files for both."
   - "What changes for a pull request: a split like these fails today and passes after the build. No split has met this on main; no list or count is relaxed."
   - "Fork settled by a blind consult: decide by files, with the base holding D.py and not D/__init__.py; it reads this as the stated rule applied to modules it missed, not a loosening, and asks that the build's pull request says that some changes that fail today will pass. The dotted rule is kept beside it, since a declared root may move with its split. It does not ask that the old file is gone; the new rule does, wherever it lets something new pass, and the dotted one is left alone."
   - "rec-6861 (first removed import that can pay is taken, where another choice would pay for all) stays separate: reproduced on 2026-12-26 on a module folded into a package that another module became. It edits the loop below origins(); build it after this one."
@@ -129,6 +133,21 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ee67ec37ed081a1ecee8132794ea02ec8e68dba3dbb1d23dbd325fc115440b6c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160761453465"
+    findings:
+      - {id: "5d:acceptance_criteria[3]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[3]", subject: "Reworded to a split the linter's graph holds on both sides; scope[0] says the same, and the plain-folder case is outside it", disposition: fixed}
+      - {id: "5d:verification_plan[1].command", severity: blocking, origin: judgement, anchor: "verification_plan[1].command", subject: "Step 2 unsets OTL_PROJECT_ROOT and first checks that the merge base's tree is the one read", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "_replaced works from the node's path and looks no file up, so it cannot raise; the purpose says so", disposition: fixed}
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "The context names both forms of the missed case and why each fails", disposition: fixed}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "The scope and step 2's fix_if say that the new tests assert only through repo.check()", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "Split in two criteria; the second names what --list prints, which step 2 compares", disposition: fixed}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "The obligation's behavior names the second test, which the same step runs", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
