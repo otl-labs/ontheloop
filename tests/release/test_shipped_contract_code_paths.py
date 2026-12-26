@@ -10,7 +10,7 @@ from scripts.release import shipped_contract as sc
 
 TABLE = """
 directories: {scripts/: core_engine, scripts/data/: repository_only, tests/: repository_only}
-files: {scripts/a/our_x.py: repository_only, scripts/a/b/ours.py: repository_only}
+files: {scripts/a/our_x.py: repository_only, scripts/a/b/ours.py: repository_only, scripts/a/kit_x.py: core_engine}
 """
 
 
@@ -32,6 +32,12 @@ files: {scripts/a/our_x.py: repository_only, scripts/a/b/ours.py: repository_onl
 def test_a_wildcard_is_judged_by_its_folder_and_by_each_file_row_it_matches(path: str, ships: bool) -> None:
     found = sc.own_names(yaml.safe_dump({"a": f"see {path}, and tests/** or scripts/<x>/"}), release_table.loads(TABLE))
     assert found == ([] if ships else [f"a names code that does not ship ({path})"])
+
+
+def test_a_wildcard_matching_a_shipping_file_row_is_accepted() -> None:
+    table = release_table.loads(TABLE)
+    assert sc.own_names("a: see scripts/a/kit_*.py\n", table) == []
+    assert sc.own_names("a: see scripts/a/*_x.py\n", table) == ["a names code that does not ship (scripts/a/*_x.py)"]
 
 
 @pytest.mark.parametrize("folder", ["/usr/", "~/", "../", "a/./", "$ROOT/sub/", "a/{name}/", ".claude/skills/a/"])
