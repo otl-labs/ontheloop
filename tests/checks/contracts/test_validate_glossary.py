@@ -14,8 +14,10 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts import validate_glossary as vg
+from scripts.checks.decisions.consolidation_inventory import _structured as inventory
 
 _REPO = Path(__file__).resolve().parents[3]
+_ROWS = "ontheloop/glossary/read_as.yaml"
 _OLD = "The platform runs old."
 _PLAN_HEADER = "## Decision NNN: The platform account moves (amends Decision 106) (Decided)"
 _PLAN_NOTE = "> **Amended by Decision NNN (2026-MM-DD):** the platform moved; Decision NNN holds it."
@@ -53,19 +55,19 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 
 def _older(root: Path, *, noted: bool = True) -> str:
-    note = yaml.safe_load((root / "docs/contracts/glossary.yaml").read_text(encoding="utf-8"))["read_as"]["note"]
+    note = _contract(root)["read_as"]["note"]
     body = "## Decision 27: Older (Decided)\n\n**Decision:** older.\n\n"
     return "\n" + body + (note.strip().replace("DATE", _NOTE_DATE) + "\n\n" if noted else "") + "---\n"
 
 
 def _build(root: Path, *, entry_on_base: bool) -> None:
     _git(root, "init", "-q", "-b", "main")
-    for rel in ("docs/contracts/glossary.yaml", "docs/contracts/instruction-architecture.yaml", "docs/AGENTS.md"):
+    for rel in ("docs/contracts/glossary.yaml", _ROWS, "docs/contracts/instruction-architecture.yaml", "docs/AGENTS.md"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_REPO / rel, root / rel)
-    glossary = root / "docs/contracts/glossary.yaml"
-    glossary.write_text(
-        re.sub(r"(?m)^  noted_decisions: \[.*\]$", "  noted_decisions: [27]", glossary.read_text(encoding="utf-8")),
+    rows = root / _ROWS
+    rows.write_text(
+        re.sub(r"(?m)^  noted_decisions: \[.*\]$", "  noted_decisions: [27]", rows.read_text(encoding="utf-8")),
         encoding="utf-8",
     )
     for rel, text in _BASE_FILES.items():
@@ -95,12 +97,25 @@ def _append(root: Path, rel: str, line: str) -> None:
     path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
 
 
+def _load(root: Path, rel: str) -> dict[str, Any]:
+    return yaml.safe_load((root / rel).read_text(encoding="utf-8"))
+
+
+def _dump(root: Path, rel: str, data: dict[str, Any]) -> None:
+    (root / rel).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
 def _contract(root: Path) -> dict[str, Any]:
-    return yaml.safe_load((root / "docs/contracts/glossary.yaml").read_text(encoding="utf-8"))
+    """The contract with the instance's identifiers, and its read_as rows in place of the pointer, as the check reads them."""
+    rows = _load(root, _ROWS)
+    return {**_load(root, "docs/contracts/glossary.yaml"), "read_as": rows["read_as"], "identifiers": rows["identifiers"]}
 
 
 def _save(root: Path, data: dict[str, Any]) -> None:
-    (root / "docs/contracts/glossary.yaml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    pointer = _load(root, "docs/contracts/glossary.yaml")["read_as"]
+    contract = {k: v for k, v in data.items() if k != "identifiers"}
+    _dump(root, _ROWS, {**_load(root, _ROWS), "read_as": data["read_as"], "identifiers": data["identifiers"]})
+    _dump(root, "docs/contracts/glossary.yaml", {**contract, "read_as": pointer})
 
 
 _PASSING = [
@@ -197,9 +212,26 @@ def test_untracked_governed_file_is_linted(repo: Path, capsys: pytest.CaptureFix
     assert failed == ["Glossary"] and "docs/contracts/new.yaml:1" in out
 
 
-def test_defining_entry_exempt_when_its_header_is_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_a_ratified_via_that_opens_with_no_decision_id_is_a_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _build(tmp_path, entry_on_base=True)
+    data = _contract(tmp_path)
+    data["contract"]["ratified_via"] = "see Decision 240"
+    _save(tmp_path, data)
+    assert _run(tmp_path) == ["Glossary"]
+    assert "'see Decision 240' names no existing Decision header" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ratified_via", ["Decision 240 / PLAN-glossary", "otl-240"])
+def test_defining_entry_exempt_when_its_header_is_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, ratified_via: str
+) -> None:
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     _build(tmp_path, entry_on_base=False)
+    data = _contract(tmp_path)
+    data["contract"]["ratified_via"] = ratified_via
+    _save(tmp_path, data)
     _append(tmp_path, "docs/DECISIONS.md", _ENTRY + "The platform is named here.\n---")
     failed = _run(tmp_path)
     out = capsys.readouterr().out
@@ -264,6 +296,30 @@ def _no_say_instead(d: dict[str, Any]) -> None:
 
 
 def _no_identifiers(d: dict[str, Any]) -> None:
+    d["identifiers"] = []
+
+
+def _identifiers_as_prose(d: dict[str, Any]) -> None:
+    d["identifiers"] = " ".join(d["identifiers"])
+
+
+def _identifier_twice(d: dict[str, Any]) -> None:
+    d["identifiers"].append(d["identifiers"][0])
+
+
+def _identifier_that_exempts_every_word(d: dict[str, Any]) -> None:
+    d["identifiers"].append("*")
+
+
+def _identifier_that_is_the_bare_word(d: dict[str, Any]) -> None:
+    d["identifiers"].append("Platform")
+
+
+def _identifier_that_is_no_text(d: dict[str, Any]) -> None:
+    d["identifiers"].append(1)
+
+
+def _no_identifiers_rule(d: dict[str, Any]) -> None:
     d["relative_words"]["identifiers"] = ""
 
 
@@ -285,7 +341,7 @@ def _no_do_not_use_for(d: dict[str, Any]) -> None:
 
 
 def _lost_identifier(d: dict[str, Any]) -> None:
-    d["relative_words"]["identifiers"] = d["relative_words"]["identifiers"].replace("platform-security-*", "x")
+    d["identifiers"].remove("platform-security-*")
 
 
 _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
@@ -297,6 +353,12 @@ _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "duplicate_written": _duplicate_written,
     "no_say_instead": _no_say_instead,
     "no_identifiers": _no_identifiers,
+    "identifiers_as_prose": _identifiers_as_prose,
+    "identifier_twice": _identifier_twice,
+    "identifier_that_exempts_every_word": _identifier_that_exempts_every_word,
+    "identifier_that_is_the_bare_word": _identifier_that_is_the_bare_word,
+    "identifier_that_is_no_text": _identifier_that_is_no_text,
+    "no_identifiers_rule": _no_identifiers_rule,
     "row_without_reads_as": _row_without_reads_as,
     "duplicate_phrase": _duplicate_phrase,
     "no_rows": _no_rows,
@@ -367,6 +429,41 @@ def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch: py
     failed = _run(repo)
     out = capsys.readouterr().out
     assert failed == ["Glossary"] and "FAIL" in out and len(skipped) == 1
+
+
+@pytest.mark.parametrize(
+    "text", [None, "", "read_as: [unclosed\n", "- a\n", "amendment_log: []\n", "amendment_log: []\nread_as:\n"]
+)
+def test_an_absent_or_malformed_rows_file_fails(repo: Path, capsys: pytest.CaptureFixture[str], text: str | None) -> None:
+    (repo / _ROWS).unlink() if text is None else (repo / _ROWS).write_text(text, encoding="utf-8")
+    failed = _run(repo)
+    assert failed == ["Glossary"] and "read_as" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "change", [{"rows": []}, {"home": "elsewhere"}, {"home": "not the path role glossary_read_as"}, {"rule": ""}]
+)
+def test_the_contract_holds_a_pointer_and_no_rows(repo: Path, capsys, change: dict[str, Any]) -> None:
+    data = _load(repo, "docs/contracts/glossary.yaml")
+    data["read_as"].update(change)
+    _dump(repo, "docs/contracts/glossary.yaml", data)
+    failed = _run(repo)
+    assert failed == ["Glossary"] and "read_as holds only rule and home" in capsys.readouterr().out
+
+
+def test_a_key_beside_the_rows_fails(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _dump(repo, _ROWS, {**_load(repo, _ROWS), "extra": 1})
+    failed = _run(repo)
+    assert (
+        failed == ["Glossary"]
+        and "keys ['amendment_log', 'extra', 'identifiers', 'read_as'] differ" in capsys.readouterr().out
+    )
+
+
+def test_the_inventory_notes_a_missing_rows_file(tmp_path: Path) -> None:
+    notes: list[dict[str, str]] = []
+    assert inventory.glossary(tmp_path, (27,), {}, notes) == []
+    assert notes == [{"surface": _ROWS, "reason": "surface file is missing"}]
 
 
 def test_entry_resolves_and_is_sequenced() -> None:

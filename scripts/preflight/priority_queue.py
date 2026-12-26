@@ -7,8 +7,8 @@ import sys
 from datetime import datetime, timezone
 from typing import cast
 
-from scripts import paths
 from scripts.preflight import _common
+from scripts.sync.ops import cache_path
 from src.common.ducklake_reader_client import DuckLakeReader
 
 
@@ -51,7 +51,7 @@ def _read_priority_queue_cache(max_items: int) -> list[dict]:
     READ-ONLY: it never restages or writes the cache (warehouse-as-source-of-truth;
     no resurrection loop).
     """
-    cache = paths.current().project_root / "logs" / "priority-queue" / ".priority-queue.jsonl"
+    cache = cache_path("ops_priority_queue")
     if not cache.exists():
         print(
             "[WARN] priority queue unavailable: credentials down and no local cache at "

@@ -20,7 +20,7 @@ scripts.checks.registry._ALL_ENTRIES -- membership alone is vacuous for the majo
 
 A supplied closing record is checked on every write whose resulting status is bound, a re-close and a move between
 bound statuses included (scripts/ops_portal/closure_basis.py holds the kinds beside the holds verdict). A write that
-supplies no record passes until rec-6403.
+supplies no record is refused when it moves a rec into a bound status from any other status.
 
 Never remediates (Decision 55/72): every function here either resolves a fact or raises. Nothing
 in this module writes, files, retries, or downgrades a status. The single subprocess call is a
@@ -411,10 +411,9 @@ class AcceptanceVerdictRefused(ValueError):
     """Raised when a supplied acceptance_verdict record does not resolve to a holds verdict
     correctly keyed to this rec, its current acceptance text and the closing sha. Writes nothing
     -- the caller (scripts.ops_data_portal::update_rec) never reaches _ducklake_write on this
-    path. This predicate alone never makes an ABSENT verdict a refusal (see
-    assert_acceptance_verdict); the structural binding that keeps a trailer-named rec with no
-    verdict out of update_rec entirely lives one layer up, in
-    ci_rca_lifecycle.close_recs_from_trailer's require_acceptance_verdict flag (Decision 163)."""
+    path. An absent record is refused too, on a move into a bound status (assert_acceptance_verdict);
+    ci_rca_lifecycle.close_recs_from_trailer's require_acceptance_verdict flag (Decision 163) still
+    keeps a trailer-named rec with no verdict out of update_rec, one layer up."""
 
 
 def holds_record_for(record: Optional[dict], rec_id: str, acceptance: Optional[str]) -> bool:
@@ -437,18 +436,23 @@ def assert_acceptance_verdict(
     closing_sha: Optional[str],
     record: Optional[dict],
 ) -> None:
-    """Raise AcceptanceVerdictRefused iff `record` IS supplied, the resulting status is bound ({closed, declined,
-    superseded}) and the record is not a holds verdict correctly keyed to `rec_id`, the sha256 of the CURRENT
-    `acceptance` text, and `closing_sha`. The existing status does not matter, so a re-close and a move between bound
-    statuses are checked too. An absent record passes until rec-6403.
+    """Raise AcceptanceVerdictRefused iff the resulting status is bound ({closed, declined, superseded}) and either a
+    supplied `record` is not a holds verdict correctly keyed to `rec_id`, the sha256 of the CURRENT `acceptance` text,
+    and `closing_sha` (the existing status does not matter, so a re-close and a move between bound statuses are checked
+    too), or no record is supplied and the write moves the status (a write that leaves it as it was needs none).
 
     `closing_sha` is compared against `record["sha"]` as an INDEPENDENT gate input, supplied by
     the caller from its own commit_sha, never read back out of `record` itself -- doing the
     latter would make the sha arm a self-comparison, vacuously true in production while a direct
     call to this predicate (as in the VP suite) still stayed green.
     """
-    if record is None or new_status not in _bound_statuses():
+    if new_status not in _bound_statuses() or (record is None and existing_status == new_status):
         return
+    if record is None:
+        raise AcceptanceVerdictRefused(
+            f"{rec_id}: a move into {new_status!r} carries no record: pass a holds verdict, a closure basis or an "
+            "attested operator approval as acceptance_verdict. See docs/contracts/git-ops.yaml::trailer_acceptance_gate."
+        )
     if not holds_record_for(record, rec_id, acceptance) or record.get("sha") != closing_sha:
         raise AcceptanceVerdictRefused(
             f"{rec_id}: acceptance_verdict record does not resolve to a holds verdict keyed to this "
@@ -469,7 +473,7 @@ def assert_closure_basis(
     """update_rec's one acceptance-side gate. A verdict record or no record takes assert_acceptance_verdict (Decision
     201 cl.2). A basis or attested record licenses only a close and is checked on every write into a bound status. A
     basis is recomputed from the STORED row, never from the write, so a context_v2_json in the same write cannot supply
-    its own proof. An absent record passes until rec-6403."""
+    its own proof. An absent record is refused on a move into a bound status."""
     if not isinstance(record, dict) or not {"basis", "attested"} & set(record):
         assert_acceptance_verdict(
             existing.get("status"), merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, record

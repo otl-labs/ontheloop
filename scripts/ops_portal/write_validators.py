@@ -27,7 +27,7 @@ import yaml
 
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.writer_transport import _project_ops_record
-from scripts.paths import contract
+from scripts.paths import contract, role
 from src.common.ducklake_scd2_schema import SchemaGateError, resolve_table_spec, schema_gate
 from src.common.ducklake_write_rules import (
     WRITER_REFERENCE_KINDS,
@@ -187,7 +187,7 @@ class _GlossaryLint:
         from scripts.checks.contracts import _glossary_words  # noqa: PLC0415
 
         contract = _load_glossary(_glossary_path())
-        known = _glossary_words.identifiers(contract)
+        known = _glossary_words.identifiers(_load_glossary(role("glossary_read_as")))
         held = {s.strip() for s in _SENTENCE_END.split(str((self._existing or {}).get(column) or ""))}
         for sentence in _SENTENCE_END.split(str(value)):
             if sentence.strip() in held:

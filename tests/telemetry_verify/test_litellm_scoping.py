@@ -15,10 +15,11 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.paths import role_rel
 from scripts.telemetry_verify import silent_checks as sc
 from tests.fixtures.telemetry_litellm_tree import PARSER_VERSION, T0, litellm_batches, stored_rows
 
-_STANDARD = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "data-modeling-standard.yaml"
+_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_a_litellm_tree_counts_toward_no_silent_check() -> None:
@@ -77,7 +78,7 @@ def test_a_litellm_root_reads_from_its_end_record_close(ended: bool, after: time
 
 
 def test_the_sessions_arrival_denominator_excludes_litellm_roots() -> None:
-    tables = yaml.safe_load(_STANDARD.read_text(encoding="utf-8"))["arrival_expectations"]["tables"]
+    tables = yaml.safe_load((_ROOT / role_rel("arrival_declarations")).read_text(encoding="utf-8"))["tables"]
     denominator = tables["telemetry_sessions"]["denominator"]
     for token in ("A litellm root", "LL-5", "no harness_session_key", "telemetry_agents' residual expectation (rec-4951)"):
         assert token in denominator

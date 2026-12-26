@@ -11,7 +11,7 @@ import pytest
 from scripts import contract_rules
 from scripts.ops_portal import write_validators as wv
 from scripts.ops_portal.write_validators import LintResult, gate_write
-from scripts.paths import contract, use_project
+from scripts.paths import contract, role, use_project
 from tests.fixtures.ducklake_fakes import ops_rec_fields
 from tests.fixtures.ops_portal_records import VALID_FIELDS
 from tests.fixtures.ops_rec_rows import reader_rec_row, writer_stand_in
@@ -54,18 +54,41 @@ def test_every_advisory_finding_is_collected() -> None:
     assert {r.column for r in results if r.outcome == "finding"} == {"title", "verification", "context"}
 
 
-def test_unloadable_glossary_is_an_error_result(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    for i, content in enumerate([None, "", "- just\n- a list\n", "relative_words: {platform: {}}\n"]):
-        project = make_fixture_project(tmp_path / f"p{i}")
-        wv._load_glossary.cache_clear()
-        with use_project(project):
+_GLOSSARY = contract("glossary.yaml").read_text(encoding="utf-8")
+_ROWS = role("glossary_read_as").read_text(encoding="utf-8")
+_NO_TEXT = "identifiers: [1, [platform-x]]\n"
+
+
+@pytest.mark.parametrize(
+    ("glossary", "rows"),
+    [
+        (None, _ROWS),
+        ("", _ROWS),
+        ("- just\n- a list\n", _ROWS),
+        ("relative_words: {platform: {}}\n", _ROWS),
+        (_GLOSSARY, None),
+        (_GLOSSARY, "identifiers: [unclosed\n"),
+        (_GLOSSARY, _NO_TEXT),
+        (_GLOSSARY, _ROWS),
+    ],
+)
+def test_unloadable_glossary_is_an_error_result(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], glossary: str | None, rows: str | None
+) -> None:
+    with use_project(make_fixture_project(tmp_path)):
+        for path, content in ((contract("glossary.yaml"), glossary), (role("glossary_read_as"), rows)):
             if content is not None:
-                path = contract("glossary.yaml")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
-            results = gate_write("ops_recommendations", {**ops_rec_fields(), "title": _BAD_TITLE}, insert=True)
-        assert _by_column(results, "title").outcome == "error", content
-        assert "glossary_lint error" in capsys.readouterr().err
+        results = gate_write("ops_recommendations", {**ops_rec_fields(), "title": _BAD_TITLE}, insert=True)
+    expected = "finding" if glossary == _GLOSSARY and rows in (_ROWS, _NO_TEXT) else "error"
+    assert _by_column(results, "title").outcome == expected
+    assert f"glossary_lint {expected}" in capsys.readouterr().err
+
+
+def test_the_projects_identifiers_are_no_finding() -> None:
+    record = {**ops_rec_fields(), "title": "Rotate the key of agent-platform for the reader"}
+    assert _by_column(gate_write("ops_recommendations", record, insert=True), "title").outcome == "pass"
 
 
 def test_unchanged_column_is_skipped() -> None:

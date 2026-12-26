@@ -85,8 +85,10 @@ class TestSessionsEventJournalShape:
         assert doc.fields["steps_total"].derivation is None
 
         # Post-close facts are owned by the annotate event_kind.
-        for annotate_field in ("pr_url", "ci_outcome", "coverage_after"):
+        for annotate_field in ("pr_url", "ci_outcome"):
             assert doc.fields[annotate_field].dq_intent["required_when"] == {"event_kind": ["annotate"]}, annotate_field
+        # coverage_after is retired: nothing writes it, so no rule asks for it and no exemption excuses it.
+        assert not doc.fields["coverage_after"].dq_intent
 
 
 class TestObservationsEventJournalShape:
@@ -307,7 +309,8 @@ class TestStorageSubstrateDisposition:
 
 class TestDataModelingStandardNotes:
     def test_data_modeling_standard_notes(self) -> None:
-        standard = yaml.safe_load(open(_CONTRACTS_DIR / "data-modeling-standard.yaml", encoding="utf-8"))
+        text = (_CONTRACTS_DIR / "data-modeling-standard.yaml").read_text(encoding="utf-8")
+        standard = yaml.safe_load(text)
         rules_by_id = {r["id"]: r for r in standard["rules"]}
 
         identity_rule = rules_by_id["identity-ulid-at-boundary"]
@@ -318,7 +321,7 @@ class TestDataModelingStandardNotes:
 
         derived_rule = rules_by_id["derived-state"]
         assert "derivation.timing: read" in derived_rule["statement"]
-        assert "T2.52" in derived_rule["statement"]
+        assert "T2.52" in text.split("  - id: derived-state\n", 1)[0].splitlines()[-1]
 
 
 _CALENDAR_DAY_TRIPLE = "history=year(session_started_at), month(session_started_at), day(session_started_at)"
@@ -422,11 +425,11 @@ class TestTokenClassesDisjoint:
                 "model_call's total prompt is tokens_input + tokens_cache_read + tokens_cache_creation, derived at read and "
                 "never stored. An inclusive export such as OpenTelemetry's gen_ai.usage.input_tokens is that sum. Anthropic's "
                 "input_tokens already means this; a producer for a provider that reports an inclusive prompt total subtracts "
-                "the cached tokens it reports (rec-4028 owns the per-provider mapping)."
+                "the cached tokens it reports."
             ),
             (
                 "Coverage (Decision 181 cl.2): the claude_code producer's one-to-one mapping is enforced by "
-                "tests/turn_capture/test_observations.py; every other producer is an unenforced residual owned by rec-4028; "
+                "its tests; every other producer is an unenforced residual; "
                 "the writer cannot decide disjointness from one row (Decision 210 cl.1)."
             ),
         ):

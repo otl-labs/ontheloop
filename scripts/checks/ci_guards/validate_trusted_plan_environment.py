@@ -36,6 +36,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import module_stem, require_source_roots
 from scripts.checks.ci_guards import _trusted_plan_role_partition as _partition
 from scripts.checks.ci_guards._shared import is_sha_pinned
 from scripts.verify_ci_workflow import _load
@@ -58,7 +59,7 @@ _SCRIPT_PATH_RE = re.compile(
 )
 _ACTION_PATH_RE = re.compile(r"\$\{\{\s*github\.action_path\s*\}\}/([\w./-]+)")
 _GIT_REF_RE = re.compile(r"(?<![\w-])git\s+(?:fetch|checkout)\b")
-_MODULE_RE = re.compile(r"(?<!\S)-m\s+(scripts(?:\.\w+)+)")
+_MODULE_RE = re.compile(r"(?<!\S)-m\s+([A-Za-z_]\w*(?:\.\w+)*)")
 _PYTHON_RE = re.compile(r"(?<![\w.-])(?:[\w./$-]*/)?(?:[\w-]*-)?python[\d.]*(?=\s|$|[;|&)\"'])(\s+\S+)?")
 _ISOLATED_FLAG_RE = re.compile(r"-[A-VYZa-z]*I[A-Za-z]*")
 
@@ -376,17 +377,18 @@ def _imported_paths(text: str, read: Reader) -> set[str]:
     except SyntaxError:
         return set()
     found: set[str] = set()
+    roots = require_source_roots(_common.ROOT)
 
     def add_module(dotted: str, submodule: bool = False) -> None:
         parts = dotted.split(".")
-        if parts[0] not in ("scripts", "src"):
+        if parts[0] not in {r.name for r in roots}:
             return
-        base = "/".join(parts)
+        base = module_stem(dotted, roots)
         if submodule:
             if read(base + ".py") is not None:
                 found.add(base + ".py")
             return
-        found.update("/".join(parts[:i]) + "/__init__.py" for i in range(1, len(parts)))
+        found.update(module_stem(".".join(parts[:i]), roots) + "/__init__.py" for i in range(1, len(parts)))
         found.add(base + ".py" if read(base + ".py") is not None else base + "/__init__.py")
 
     for node in ast.walk(tree):
@@ -435,13 +437,15 @@ def _closure(py_paths: set[str], read: Reader) -> set[str]:
 
 
 def _executed_paths(expanded: list[tuple[str, str, str | None]]) -> list[str]:
+    roots = require_source_roots(_common.ROOT)
+    names = {r.name for r in roots}
     paths = [text[2:].rstrip("/") for kind, text, _ in expanded if kind == "uses" and text.startswith("./")]
     for kind, raw, directory in expanded:
         if kind != "run":
             continue
         text = re.sub(r"(?m)^\s*#.*$", "", raw)
         paths += _SCRIPT_PATH_RE.findall(text)
-        paths += [m.replace(".", "/") + ".py" for m in _MODULE_RE.findall(text)]
+        paths += [module_stem(m, roots) + ".py" for m in _MODULE_RE.findall(text) if m.partition(".")[0] in names]
         if directory:
             paths += [f"{directory}/{f}" for f in _ACTION_PATH_RE.findall(text)]
     return paths

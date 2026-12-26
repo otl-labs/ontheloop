@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from src.common import ducklake_handler_errors as he
+from tests.fixtures.contract_comments import comment_above
 
 pytestmark = pytest.mark.unit
 
@@ -167,7 +168,8 @@ def test_action_is_registered_or_unknown(monkeypatch, capsys):
     "name", ["ducklake_telemetry_writer", "ducklake_telemetry_reader", "ducklake_reader", "ducklake_writer"]
 )
 def test_serving_contracts_declare_the_terminal_answers(name):
-    contract = yaml.safe_load((_CONTRACTS / f"{name}.yaml").read_text(encoding="utf-8"))
+    text = (_CONTRACTS / f"{name}.yaml").read_text(encoding="utf-8")
+    contract = yaml.safe_load(text)
     verbs = contract["verbs"]
     assert verbs
     for verb, spec in verbs.items():
@@ -179,7 +181,8 @@ def test_serving_contracts_declare_the_terminal_answers(name):
     if name in ("ducklake_reader", "ducklake_telemetry_reader"):
         assert "named_read_input" in verbs["named_read"]["typed_errors"] and 400 in verbs["named_read"]["response_codes"]
     invariants = " ".join(contract["audit_invariants"])
-    assert "502" in invariants and "unmapped" in invariants and "rec-4303" in invariants
+    assert "502" in invariants and "unmapped" in invariants
+    assert "rec-4303" in comment_above(text, "audit_invariants")
 
 
 def test_named_read_input_log_line_is_redacted_and_carries_the_request_id(capsys):

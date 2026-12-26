@@ -182,6 +182,14 @@ def test_bad_location_fails(root: Path) -> None:
     assert any("SA-01" in f and "neither an existing path" in f for f in findings)
 
 
+def test_an_otl_id_is_a_location(root: Path) -> None:
+    def at(loc: str) -> list[str]:
+        return _mutated(root, lambda d: d["structural_assumptions"][0].update(location=loc))
+
+    assert at("otl-205") == []
+    assert any("neither an existing path" in f for f in at("otl-205#c1"))
+
+
 def test_unknown_semantics_key_fails(root: Path) -> None:
     findings = _mutated(root, lambda d: d["semantics"].update(local_oracle="x"))
     assert any("'local_oracle' names no field" in f for f in findings)

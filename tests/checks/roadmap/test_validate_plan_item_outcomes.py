@@ -297,4 +297,4 @@ def test_contract_bucket_is_pinned() -> None:
         cwd=_REPO,
         check=True,
     ).stdout
-    assert "split:release_schema_defaults+repository_only" in out and "rec-5589" in out
+    assert out == "docs/contracts/item-outcomes.yaml release_schema_defaults\n"

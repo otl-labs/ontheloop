@@ -13,7 +13,7 @@ argument-hint: [docs/plans/PLAN-slug.yaml]
 ```bash
 bin/venv-python -m scripts.session.preflight
 ```
-stdout is a one-line summary; Read logs/.preflight-report.json for the full constraint surface.
+stdout is a one-line summary; Read ontheloop/.local/logs/.preflight-report.json for the full constraint surface.
 
 Preflight runs `git fetch origin main` and emits `main_freshness` (status, commits_behind, commits_ahead, main_files_changed_since_branch). The report is slim: roadmap state carries only `next_eligible` + `strategic_pending`; `non_automatable_details` is dropped (Decision 73). Handle constraints (including the `main_freshness` cases) as defined in the **Preflight Constraints** section of your `implement` skill. After Step 2 loads the plan, apply the **Main Divergence Check** from the skill before proceeding to Step 3.
 

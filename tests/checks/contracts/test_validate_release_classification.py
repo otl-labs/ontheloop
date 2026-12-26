@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import _structural_assumptions
 from scripts.checks.contracts import validate_release_classification as mod
 
 RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
@@ -90,6 +91,20 @@ def test_unclassified_contract_fails(tmp_path: Path) -> None:
     text = mk({"docs/": RO}, {})
     failed = run(tmp_path, text, ["docs/contracts/new.yaml"])
     assert len(failed) == 1 and "docs/contracts/new.yaml" in failed[0] and "exact_only" in failed[0]
+
+
+def test_a_shipping_contract_that_names_a_rec_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = tmp_path / "docs" / "contracts" / "a.yaml"
+    contract.parent.mkdir(parents=True)
+    names = "frozen_identifiers: {families: [{family: acme-*}]}\n"
+    (contract.parent / "public-identity.yaml").write_text(names, encoding="utf-8")
+    monkeypatch.setattr(mod.shipped_contract, "contract", lambda name, paths=None: contract.parent / name)
+    text = mk({"docs/": RO}, {"docs/contracts/a.yaml": RSD})
+    contract.write_text("contract: {id: a}\nnote: owned by rec-12\n", encoding="utf-8")
+    failed = run(tmp_path, text, ["docs/contracts/a.yaml"])
+    assert len(failed) == 1 and "ships: a.yaml: note names a recommendation (rec-12)" in failed[0]
+    contract.write_text("contract: {id: a}\n# owned by rec-12\nnote: open\n", encoding="utf-8")
+    assert run(tmp_path, text, ["docs/contracts/a.yaml"]) == []
 
 
 def test_directory_default_covers_new_file(tmp_path: Path) -> None:
@@ -273,6 +288,15 @@ def test_live_table_classifies_every_tracked_file() -> None:
     assert failed == []
     declaration = registry.pop_declaration()
     assert declaration is not None and declaration.kind == "examined" and declaration.count > 0
+
+
+def test_session_probes_do_not_ship() -> None:
+    probes = ["scripts/session/deployment_approval_probe.py", "scripts/session/workflow_dispatcher_probe.py"]
+    table = mod.release_table.load()
+    assert [table.resolve(p).bucket for p in probes] == [RO, RO]
+    assert table.resolve("scripts/session/merge_step.py").bucket == CE
+    excused = [row["location"] for row in _structural_assumptions.load_structural_assumptions()]
+    assert excused and not set(probes) & set(excused)
 
 
 def test_live_table_fails_on_new_unclassified_contract() -> None:

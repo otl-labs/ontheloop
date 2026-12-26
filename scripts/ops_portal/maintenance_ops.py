@@ -1,19 +1,17 @@
-"""Non-CRUD portal operations (CLI-driven): selftests, bulk-enqueue, and postmortem maintenance.
+"""Non-CRUD portal operations (CLI-driven): selftests, bulk-enqueue, and postmortem lookup.
 
 Owner-concern: operational verbs that support the rec/decision CRUD in the facade and
-decisions.py but are not themselves CRUD. purge_postmortems_for stays a private surface
-(Decision 70: no public delete_rec is introduced).
+decisions.py but are not themselves CRUD.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import re
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Optional, cast
+from typing import Optional
 
 from pydantic import ValidationError
 
@@ -180,64 +178,6 @@ def find_open_postmortem_for(failed_rec_id: str) -> Optional[dict]:
         ):
             return rec
     return None
-
-
-def purge_postmortems_for(failed_rec_id: str, dry_run: bool = False, profile: Optional[str] = None) -> dict:
-    """Supersede all executor postmortems for failed_rec_id and decline the rec itself.
-
-    SCD2 deletion model (Decision 84): postmortems become status=superseded via update_rec --
-    no DML DELETE, no local-JSONL rewrite. The cache refresh after each update reflects the
-    new current rows; history retains the full audit trail.
-
-    Returns:
-        {"matched": [rec ids], "superseded": N}
-    """
-    from scripts.ops_data_portal import update_rec  # noqa: PLC0415
-
-    if not re.fullmatch(r"rec-\d+", failed_rec_id):
-        raise ValueError(f"Invalid rec ID for purge: {failed_rec_id!r}. Must match rec-\\d+.")
-
-    from src.common.ducklake_reader_client import DuckLakeReader, make_reader  # noqa: PLC0415
-
-    title_prefix = f"Investigate executor failure for {failed_rec_id}"
-    # make_reader() is annotated -> Reader (the Protocol, which deliberately does not declare
-    # named()) but only ever constructs a DuckLakeReader; cast narrows the type at this one call
-    # site rather than widening the Protocol by omission.
-    reader = cast(DuckLakeReader, make_reader(profile=profile))
-    rows = reader.named("recs_by_title_prefix", title_prefix=f"{title_prefix}%")
-    id_re = re.compile(rf"Investigate executor failure for {re.escape(failed_rec_id)}(?![0-9])")
-    matched = [
-        r["id"]
-        for r in rows
-        if r.get("source") == "executor-postmortem"
-        and r.get("status") != "superseded"
-        and id_re.match(r.get("title", ""))  # LIKE 'rec-1%' also matches rec-10/rec-1NN -- re-filter exactly
-    ]
-    result: dict = {"matched": matched, "superseded": 0}
-
-    if dry_run:
-        logger.info("[PURGE] Dry-run for %s: %d postmortems would be superseded.", failed_rec_id, len(matched))
-        return result
-
-    for rec_id in matched:
-        update_rec(
-            rec_id,
-            {
-                "status": "superseded",
-                "resolution": f"Superseded via ops_data_portal --purge-postmortems-for {failed_rec_id}.",
-            },
-            profile=profile,
-        )
-        result["superseded"] += 1
-
-    resolution = (
-        f"SCP block prevents IAM/OIDC operations required by {failed_rec_id}. "
-        "Executor postmortems superseded via ops_data_portal --purge-postmortems-for."
-    )
-    update_rec(failed_rec_id, {"status": "declined", "resolution": resolution}, profile=profile)
-
-    logger.info("[PURGE] Complete for %s: %d postmortems superseded.", failed_rec_id, result["superseded"])
-    return result
 
 
 def repair_dependency_tokens(dry_run: bool = False, profile: Optional[str] = None) -> dict:

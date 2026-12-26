@@ -66,6 +66,7 @@ from scripts.checks._scaffolding import (  # noqa: F401,E402
     run_terraform_checks,
     run_terraform_creds_free,
 )
+from scripts.checks._source_roots import import_env, require_source_roots  # noqa: E402
 
 # Module-style imports (Decision 182, extended by Decision 208): scripts/checks/deps/selection_budget.py
 # is the SINGLE home of every budget constant this tier asserts on, of the three-term split, and of
@@ -367,7 +368,9 @@ def main() -> None:
             if changed_py:
                 print("\n=== Type check (mypy -- informational) ===")
                 mypy_result = _common.run(
-                    [_common.PYTHON, "-m", "mypy", "--follow-imports=silent"] + changed_py, cwd=_common.ROOT
+                    [_common.PYTHON, "-m", "mypy", "--follow-imports=silent"] + changed_py,
+                    cwd=_common.ROOT,
+                    env=import_env(_common.ROOT, require_source_roots(_common.ROOT), "MYPYPATH"),
                 )
                 if mypy_result.returncode != 0:
                     print("mypy: type errors found in changed files (informational - not blocking). Fix progressively.")
