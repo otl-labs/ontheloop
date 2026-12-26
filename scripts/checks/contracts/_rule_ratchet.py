@@ -317,6 +317,7 @@ def ratchet_errors(base_root: Path, head_root: Path) -> list[str]:
         if table not in base_tables:
             base = TableView(head.table_class)
         elif table in head_tables and _same_inputs(base_root, head_root, table):
+            # One object on both sides: nothing below may change a view, or the change hides from the comparison.
             base = head
         else:
             base = view_of(base_root, table)
