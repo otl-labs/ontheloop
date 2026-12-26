@@ -43,7 +43,7 @@ fields:
     $ref: tenant-id.yaml#/contract/fields/tenant_id
     dq_intent_local: {not_null: true}
     governance_notes_local: >-
-      Merge key of this dimension. Minted by plan 3's register_tenant verb (an opaque ULID), never
+      Merge key of this dimension. Minted by the register_tenant verb (an opaque ULID), never
       caller-supplied: it projects as role input only because the generic verbs refuse the table (the
       ops_recommendations.id precedent for a writer-allocated key).
 
@@ -56,7 +56,7 @@ fields:
     semantics: >-
       Part of the natural key (principal_kind, principal_ref). aws_account: the principal is the AWS account of the signed caller; configured: the single-tenant local adapter's fixed configured tenant.
     populated_by: >-
-      Plan 3's register_tenant verb, from the signed caller's identity (cloud) or deployment configuration (local).
+      The register_tenant verb, from the signed caller's identity (cloud) or deployment configuration (local).
     dq_intent: {not_null: true, accepted_values: {values: [aws_account, configured]}}
 
   principal_ref:
@@ -68,7 +68,7 @@ fields:
     semantics: >-
       Part of the natural key (principal_kind, principal_ref); immutable once bound to a tenant_id. Confidential (Decision 101): the value never appears in a fixture, log or response body -- tests and docs use placeholders only.
     populated_by: >-
-      Plan 3's register_tenant verb, from the signed caller's identity; never read back out through any response.
+      The register_tenant verb, from the signed caller's identity; never read back out through any response.
     dq_intent: {not_null: true}
 
   name:
@@ -79,8 +79,9 @@ fields:
       Human label of the tenant.
     semantics: >-
       Mutable attribute; carries no identity.
+    # rec-4210 owns the attribute update.
     populated_by: >-
-      rec-4210 (attribute update; the register_tenant verb of plan 3 part 1 takes no attribute keys).
+      No writer yet: the register_tenant verb takes no attribute keys, and an attribute-update verb is not built.
     dq_intent: {}
 
   plan:
@@ -91,8 +92,9 @@ fields:
       Commercial or capacity plan label of the tenant.
     semantics: >-
       Mutable attribute; carries no identity or enforcement.
+    # rec-4210 owns the attribute update.
     populated_by: >-
-      rec-4210 (attribute update; the register_tenant verb of plan 3 part 1 takes no attribute keys).
+      No writer yet: the register_tenant verb takes no attribute keys, and an attribute-update verb is not built.
     dq_intent: {}
 
   status:
@@ -104,7 +106,7 @@ fields:
     semantics: >-
       active: rows are accepted for this tenant; suspended: the registration is retained but a future enforcement layer may refuse writes. Status never changes a tenant_id.
     populated_by: >-
-      Plan 3's register_tenant verb.
+      The register_tenant verb.
     dq_intent: {not_null: true, accepted_values: {values: [active, suspended]}}
 
   canonical_tenant_id:
@@ -114,10 +116,11 @@ fields:
     description: >-
       Optional remap to the canonical tenant this registration folds into.
     semantics: >-
-      Read-side only (Decision 200 clause 3: never by rewriting facts): a reader maps rows of this tenant_id to the canonical one; the write boundary never changes what it resolves. Single-hop: the target must be a registered self-canonical row (declared coverage: DQ monitor, rec-4063 family, residual until slice 2b).
+      Read-side only (Decision 200 clause 3: never by rewriting facts): a reader maps rows of this tenant_id to the canonical one; the write boundary never changes what it resolves. Single-hop: the target must be a registered self-canonical row (a declared residual: no monitor checks it yet).
     populated_by: >-
-      Plan 3's register_tenant verb.
+      The register_tenant verb.
     dq_intent: {}
+    amendment_log: [{date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6781: own ids and names leave the text; the rule is as it was."}]
 
   created_timestamp:
     type: datetime
@@ -152,33 +155,34 @@ governance:
   partition_by: "history=year(created_timestamp), month(created_timestamp), day(created_timestamp); current=bucket(8, tenant_id)"
   dedup_view: ops_tenants_current
   write_path: >-
-    The register_tenant verb on the agent-platform-ducklake-telemetry-writer Lambda (Decision 213), in the telemetry
+    The register_tenant verb on the telemetry writer Lambda (ducklake_telemetry_writer.yaml, Decision 291), in the telemetry
     catalog only. The generic write_ops / update_ops / file_ops / create_ops_tables verbs on the shared ducklake_writer
-    REFUSE this table (write_boundary=registration); the generic read verbs refuse it too (reads arrive as named verbs
-    in slice 2b).
+    REFUSE this table (write_boundary=registration); the generic read verbs refuse it too (reads go through named verbs only).
   id_allocator: >-
     Writer-minted opaque ULID (id_scheme ulid, id_keyspace writer): the registration verb mints tenant_id once per
     request outside the retry loop and binds it inside the transaction that takes the lock-only counter-row UPDATE on
     ops_entity_counters (Decision 81 cl.3, Decision 200). No entity_id_prefix: the id is not a serial.
   merge_key: tenant_id
 
+# rec-4483 owns the status vocabulary; rec-4063 and its family the canonical-remap monitor; rec-4121 a replay whose
+# content differs. rec-4024 built the registration verb.
 governance_notes: >-
-  Pre-production: registered in the generated registry (status pre_production, reconcile_scope telemetry_catalog) and provisioned in
-  the disposable ducklake_smoke catalog and, empty, in the production telemetry catalog ducklake_telemetry (Decision 230); its
-  registry entry's scope_reason names that catalog and its column path, and the status vocabulary for a table in a non-ops
-  catalog is rec-4483's.
+  Registered in the generated registry (status pre_production, reconcile_scope telemetry_catalog) and provisioned in the disposable ducklake_smoke catalog and in the production telemetry catalog ducklake_telemetry (Decision 230); its registry entry's scope_reason names that catalog and its column path. The registry has no status of its own for a table in a non-ops catalog, a declared residual.
   principal_ref is confidential (Decision 101): placeholders only in fixtures, logs and responses.
   Coverage per invariant (Decision 181): natural-key (principal_kind, principal_ref) uniqueness and binding
-  immutability are enforced by the registration verb built in plan 3 (rec-4024, closed; src/common/ducklake_telemetry_registration.py resolve_or_register_tenant: the counter-row lock and the
-  insert-only-when-absent path). Known residual (rec-4121): history MERGE-on-ULID does not reject a replay
-  carrying different content for the same ulid; applies to this dimension. Canonical-remap single-hop is a DQ
-  monitor in slice 2b (rec-4063 family).
+  immutability are enforced by the registration verb (src/common/ducklake_telemetry_registration.py resolve_or_register_tenant: the counter-row lock and the
+  insert-only-when-absent path). Known residual: history MERGE-on-ULID does not reject a replay
+  carrying different content for the same ulid; applies to this dimension. Canonical-remap single-hop is a declared residual: no monitor checks it yet.
 
+# The refusals are held by tests/lambdas/ducklake_writer/handler/test_ops_actions.py
+# (test_generic_verbs_refuse_telemetry_and_registration_tables) and tests/test_ducklake_reader_handler.py
+# (test_generic_reads_refuse_telemetry_and_registration_tables).
 audit_invariants:
-  - "The generic write verbs (write_ops, update_ops, file_ops, create_ops_tables) and generic read verbs refuse ops_tenants (write_boundary=registration) -- tests/lambdas/ducklake_writer/handler/test_ops_actions.py::test_generic_verbs_refuse_telemetry_and_registration_tables and tests/test_ducklake_reader_handler.py::test_generic_reads_refuse_telemetry_and_registration_tables."
+  - "The generic write verbs (write_ops, update_ops, file_ops, create_ops_tables) and generic read verbs refuse ops_tenants (write_boundary=registration)."
   - "(principal_kind, principal_ref) never re-binds to a different tenant_id -- enforced by the registration verb (src/common/ducklake_telemetry_registration.py resolve_or_register_tenant, counter-row lock)."
   - "principal_ref never appears in a fixture, log or response body (Decision 101)."
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6781: own ids and names leave the values, open owners for comments; no field, rule or type changes."}
   - date: "2026-10-29"
     semantic_break: false
     change_class: prose_improvement
