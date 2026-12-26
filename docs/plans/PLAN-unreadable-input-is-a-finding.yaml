@@ -22,8 +22,9 @@ scope:
       gated_counter raises one of LOAD_ERRORS (the present _LOAD_ERRORS, made public) when the classification does not load or git ls-tree
       fails, and hands back none_gated only when nothing classifies; its two arguments stay. _load leaves what git ls-files --deleted lists out
       of the head Index, so a deletion counts as it will once committed; a failed listing is a load error. A new _modules gives the package
-      zero, the stale-row check and the census the shipping modules, less links that lead to no file. A module that is only absent, as in a sparse
-      checkout, stays in it and fails to read, which is a finding.
+      zero, the stale-row check and the census the shipping modules, less links that lead to no file. A module of the package, or one a row
+      covers, that is absent but not deleted (a sparse checkout) stays in and fails to read, which is a finding. What the check reads does not
+      widen: other unchanged modules are read by the census alone, as today.
   - file: scripts/checks/hygiene/_zero_lock.py
     action: Modify
     purpose: >-
@@ -38,12 +39,13 @@ scope:
     action: Modify
     purpose: >-
       Six new tests: deleted modules are skipped; a deletion counts the same before and after its commit; a link that leads nowhere is no
-      module; one a sparse checkout left out is a finding; a failed deletion listing is a finding; a gated count that cannot be made raises. No
+      module; a package module a sparse checkout left out is a finding; a failed deletion listing is a finding; a gated count that cannot be made raises. No
       present line changes.
   - file: tests/checks/hygiene/test__zero_lock.py
     action: Modify
     purpose: >-
-      Three new tests: a count that cannot be made is a finding while a moved root is still caught (both causes); an unreadable file is a
+      Three new tests: a count that cannot be made is a finding (a classification that does not load, where a moved root is still caught, and a failed ls-tree,
+      where the lock stops at its own listing); an unreadable file is a
       finding and the directory stays locked; a base file the tree lacks is read from git. No present line changes.
   - file: tests/checks/hygiene/test_validate_file_location_roots.py
     action: Modify
@@ -57,17 +59,20 @@ item_outcomes:
   not_pipeline_reason: One existing check reports what it could not read; nothing takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - When the classification does not load, or git ls-tree fails, the zero lock reports that no directory is held to zero gated paths, and still reports a module-location root moved into a directory at zero.
-  - A file that is there and cannot be read, or a shipping module that is absent and not deleted, is a finding that names it, never a crash of the check or a silent pass.
+  - When the classification does not load, the zero lock reports that no directory is held to zero gated paths, and still reports a module-location root moved into a directory at zero.
+  - When git ls-tree fails, the zero lock reports that same count, and then its own failed listing, at which it stops as today.
+  - A file that is there and cannot be read, or a module of the package or under an assumption row that is absent and not deleted, is a finding that names it, never a crash of the check.
   - An uncommitted deletion of a shipping module, or of a file a shipping module names, gives the result its commit gives.
   - What is counted on a clean checkout, and every present test line, stays as it is.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: A gated count that cannot be made is a finding of the lock, for both causes, and the other half of the lock still runs.
+    action: >-
+      A gated count that cannot be made is a finding of the lock. After a classification that does not load the other half of the lock still
+      runs; after a failed git ls-tree, failed for every caller at once, the lock's own listing finding follows.
     command: bin/venv-python -m pytest -q tests/checks/hygiene/test__zero_lock.py::test_a_gated_count_that_cannot_be_made_is_a_finding
     expected: exit 0; red before (the test does not exist, and the counter answers with an empty list).
-    fix_if: no finding; the caller must catch LOAD_ERRORS. The root finding is missing; the stand-in counter must answer [] and never None
+    fix_if: no finding; the caller must catch LOAD_ERRORS. The root finding is missing; the stand-in counter must answer [] and never None. Fail ls-tree in _common.run, which both modules call, not in one of them
     hermetic: true
     expected_literals: []
     graduation: graduate
@@ -146,7 +151,12 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
 test_obligations:
   - source: scripts/checks/hygiene/_repo_paths.py
-    behavior: a count that cannot be made raises, and a file deleted in the working tree is out of the head Index
+    behavior: a count that cannot be made raises
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_a_gated_count_that_cannot_be_made_raises
+    red_green_expectation: red before (an empty counter comes back), green after
+  - source: scripts/checks/hygiene/_repo_paths.py
+    behavior: a file deleted in the working tree is out of the head Index
     verification_step: 2
     test_selector: tests/checks/hygiene/test__repo_paths.py::test_tracked_but_deleted_module_is_skipped
     red_green_expectation: red before (FileNotFoundError), green after
@@ -156,7 +166,7 @@ test_obligations:
     test_selector: tests/checks/hygiene/test__zero_lock.py::test_a_file_that_cannot_be_read_is_a_finding
     red_green_expectation: red before (PermissionError), green after
   - source: scripts/checks/hygiene/validate_file_location_roots.py
-    behavior: a failed gated count is one finding of the lock, whose other half still runs
+    behavior: a failed gated count is one finding of the lock, and the lock goes on to its next finding
     verification_step: 1
     test_selector: tests/checks/hygiene/test__zero_lock.py::test_a_gated_count_that_cannot_be_made_is_a_finding
     red_green_expectation: red before (no zero lock finding for the cause), green after
@@ -186,6 +196,7 @@ context:
   - "BUILD AFTER PLAN-package-zero-counts-named-reads: it edits the same function, _package_findings, and its test then guards the edit here."
   - "The consult kept the empty counter and passed it the failed list. Raising is used instead: rec-5955's plan and test_preflight_reads_through_resolver call gated_counter with two arguments, and for them too a failure must not read as zero."
   - "When the classification does not load, or ls-tree fails, another leg already reports the cause, so no run that passes today turns red. The new finding says which protection did not run."
+  - "Measured with git 2.43.0: ls-files --deleted does not list a skip-worktree file, so a sparse checkout is not read as a deletion. The tests inject PermissionError, so they hold for a root user too. With this prototype test__repo_paths.py is at 410 of 500 lines."
   - "The stopped-check finding covers what the lock does not read itself: the changed-module loop, the fourth counter and the test-patch counter."
   - "rec-6024's acceptance was a bare negated grep, which the closing job cannot decide. It now runs two tests of steps 1 and 2, one per gap the rec names; step 3 keeps the grep."
   - "PLAN-persona-entry-egress-onto-resolver and PLAN-resolver-tables-ship (both unbuilt) scope files of this plan; whichever builds second rebases."
@@ -193,10 +204,23 @@ context:
   - "Left to rec-5966 (open): the lock's untyped helpers and whether a module that does not parse is reported."
   - "Graduated shards resolver-migration-seam, unmediated-repo-paths, contract-reads-by-name-counted and package-zero-counts-named-reads are kept as they are; the nodes they name stay."
   - "Prototype: /mnt/project-files/project-config/zero-reads-lock/PROTOTYPE-B.diff (outside the repo; applies on the first plan's)."
-  - "Decision-scout round 1 FLAGS_FOUND. CITE 235. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5. Its one NOTE (Decision 170: a module that a sparse checkout left out was passed over in silence) is taken: such a module is now a finding, with a test."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE 235. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5. Its one NOTE (Decision 170: a module that a sparse checkout left out was passed over in silence) is taken: such a module of the package is now a finding, with a test."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6fa32a08cb92680735cafbcc88569679a7e5bcd53eb30ce752a149b641fc76ca"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160688591434"
+    findings:
+      - {id: "5c:scope[scripts/checks/hygiene/_repo_paths.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/hygiene/_repo_paths.py].purpose", subject: "an absent module outside the package and the rows is not read; the claim is narrowed to what the check reads", disposition: fixed}
+      - {id: "5d:acceptance_criteria[0]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[0]", subject: "a failed git ls-tree stops the lock's own listing too; the criterion, step 1 and the test now separate the two causes", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: mechanical, anchor: "test_obligations[0]", subject: "one row named two behaviours; split", disposition: fixed}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "git ls-files --deleted does not list a skip-worktree file; measured, in context", disposition: fixed}
+      - {id: "5d:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "the PermissionError is injected, so a root user sees it too; in context", disposition: fixed}
+      - {id: "12n:scope[tests/checks/hygiene/test__repo_paths.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/checks/hygiene/test__repo_paths.py].purpose", subject: "size measured on the prototype, 410 of 500; in context", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main, and main holds the build of PLAN-package-zero-counts-named-reads
   - docs/PROJECT_CONTEXT.md read
