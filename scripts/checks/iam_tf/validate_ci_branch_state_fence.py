@@ -1,6 +1,6 @@
 """CI branch-role state fence (rec-4632, slice S1 of the trusted plan executor) and S3 write list (rec-6663).
 
-agent-platform-github-ci-branch is trusted from refs/heads/agent/*, so unreviewed pushes run under it. Its policy
+agent-platform-github-ci-branch is trusted from main only (rec-4480); this fence holds whatever its trust says. Its policy
 document (source_policy_documents resolved transitively) must keep at least one unconditioned Deny of the five S3
 object verbs on tfstate/*, tfplan/* and ci-rca-evidence/review-transcripts/*. An unresolvable document fails loud
 (Decision 129 clause 4). Credential-free text parsing; the live-IAM proof is the post-deploy simulate in the plan.
