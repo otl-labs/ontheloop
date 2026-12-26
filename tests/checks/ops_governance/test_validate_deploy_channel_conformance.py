@@ -474,6 +474,9 @@ _DUCKLAKE_CASES = [
     ("awaiting-prod-name", lambda t: _wait(t, _DISP), [f"{_DISP} is in ducklake_awaiting_wiring but"]),
     ("awaiting-no-date", _all(_add, lambda t: _wait(t, entry="{rec: rec-1}")), [_BAD_ENTRY]),
     ("awaiting-bad-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "soon"}')), [_BAD_ENTRY]),
+    ("awaiting-compact-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "20261224"}')), [_BAD_ENTRY]),
+    ("awaiting-week-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "2026-W52-4"}')), [_BAD_ENTRY]),
+    ("awaiting-plain-date", _all(_add, lambda t: _wait(t, entry="{rec: rec-1, declared: 2026-12-24}")), []),
     ("awaiting-no-rec", _all(_add, lambda t: _wait(t, entry='{rec: later, declared: "2026-12-24"}')), [_BAD_ENTRY]),
     ("no-awaiting-key", lambda t: _sub(t, _BL, _NONE_WAIT, ""), [_BAD_SHAPE]),
     (
@@ -569,3 +572,13 @@ def test_terraform_that_does_not_lex_is_reported(tmp_path: Path) -> None:
     _agreeing(tmp_path)
     _put(tmp_path, _NEW_TF, "locals {\n  x = <<EOT\nEOT\n}\n")
     assert any("cannot parse ducklake_new.tf:2 (heredoc)" in failure for failure in _run_check(tmp_path))
+
+
+@pytest.mark.parametrize("rel", [_BL, _BL.with_name("environment-taxonomy.yaml"), _MANIFEST_PATH], ids=lambda rel: rel.stem)
+def test_impossible_contract_date_is_reported_as_a_failure(tmp_path: Path, rel: Path) -> None:
+    """YAML raises a bare ValueError for 2026-13-01; the check names the file instead of crashing (rec-7053)."""
+    _agreeing(tmp_path)
+    _put(tmp_path, rel, (tmp_path / rel).read_text(encoding="utf-8") + "reviewed: 2026-13-01\n")
+    failed = _run_check(tmp_path)
+    assert failed
+    assert all(f"cannot read/parse {tmp_path / rel}: month must be in 1..12" in f for f in failed), failed
