@@ -20,16 +20,20 @@ scope:
   - file: scripts/checks/contracts/_rule_ratchet.py
     action: Modify
     purpose: >-
-      One comment line above `base = head` in ratchet_errors: both sides are one object there, so nothing after it may change a
-      view. No code changes.
+      One comment line above `base = head` in ratchet_errors: "One object on both sides: nothing below may change a view, or the
+      change hides from the comparison." No code changes.
   - file: tests/checks/contracts/test__rule_ratchet_refs.py
     action: Modify
     new_imports: [scripts.paths]
     purpose: >-
-      Adds test_shared_view_compares_every_file_the_view_reads, for every in-scope table of the real tree: _reads records each file under
-      the root that view_of opens or probes, and _uncompared changes one of them at a time in a copied base and lists those for which
-      _same_inputs still answers True. Adds test_a_new_read_of_the_view_is_seen_as_uncompared, which gives view_of one more
-      read, of a present and of an absent file, and requires the same helpers to name it. Existing tests stay as they are.
+      Adds test_shared_view_compares_every_file_the_view_reads, for every in-scope table of the real tree. _reads records each file
+      under the root that view_of opens or probes, by wrapping Path.open (which read_text and read_bytes call), Path.stat (is_file,
+      exists) and the built-in open. _uncompared copies the recorded reads and registry_rel(), which _same_inputs reads for every
+      table, into a base; asserts that _same_inputs answers True on the unchanged copies, so the check is live for each of the
+      nine tables; then changes one recorded read at a time and returns those for which it still answers True. The test compares
+      a mapping of table to uncompared paths with an empty one, so a failure names both. Adds
+      test_a_new_read_of_the_view_is_seen_as_uncompared, which gives view_of one more read, of a present and of an absent file, for a
+      table that does not read the registry, and requires the same helpers to name it. Existing tests stay as they are.
 bundled_recommendations: [rec-7323]
 followon_recs: []
 item_outcomes:
@@ -39,7 +43,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - tests/checks/contracts/test__rule_ratchet_refs.py::test_shared_view_compares_every_file_the_view_reads passes, over every table in_scope_tables names on the real tree.
   - Taking any one compared file out of _same_inputs fails that test, and so does a read added to view_of or contract_rules under the root without a compare.
-  - The line that reuses the head view says that both views are only read after it.
+  - The comment above `base = head` is the sentence in the first scope row (read in review; no test pins a comment).
   - No existing test line is removed or changed, and no finding, message or scope of the check changes.
 verification_plan:
   - step: 1
@@ -74,10 +78,11 @@ verification_plan:
     graduation: not-applicable
   - step: 3
     phase: pre-deploy
-    action: Every test of the check and its ratchet passes, and no existing test line went. hermetic false because it re-runs a whole file this plan edits.
+    action: Every test of the check and its ratchet passes, and no existing test line went (a missing origin/main fails the step). hermetic false because it re-runs a whole file this plan edits.
     command: >-
       bin/venv-python -m pytest tests/checks/contracts/test__rule_ratchet_refs.py tests/checks/contracts/test__rule_ratchet.py
       tests/checks/contracts/test_validate_ops_rule_source.py -q -n 4 &&
+      git rev-parse --verify -q origin/main >/dev/null &&
       test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')"
     expected: exit 0, under a minute
     fix_if: an existing test fails or a test line was removed
@@ -106,7 +111,7 @@ constraints:
 context:
   - "Why it is worth a build: view_of's reads are spread over three functions of scripts/contract_rules.py, and _same_inputs repeats them by hand. A missed one makes the ratchet compare the head with itself for that table, so a loosened rule passes. Nothing is missed on main 55afdd45 (all nine in-scope tables checked)."
   - "Decided with notice: a test, not a recorder inside view_of. A recorder needs a hook in scripts/contract_rules.py, which eleven contract check modules import (selection_budget reads breach with it in scope)."
-  - "Limits: a directory listing is not recorded, and neither is a file read from outside the root the view was given (both sides would read the same one)."
+  - "Limits: a directory listing or a read through os.open is not recorded, and neither is a file read from outside the root the view was given (both sides would read the same one)."
   - "Tried on main 55afdd45: 13 tests of the file pass in 2 s; removing the registry compare or the $ref target compare fails the new test."
   - "Selection breadth, declared: breadth_waived, 238 test modules, predicted test half 201 to 765 s."
   - "Build order: before PLAN-source-registry-split (rec-6311), which edits both files and makes the view read two registry files; this test then requires both to be compared. PLAN-resolver-tables-ship (rec-6813) and PR 3511's plan (rec-6913) edit neither file."
@@ -118,6 +123,18 @@ context:
   - "Reference diff outside the repository: /mnt/project-files/fast-tier-non-test-cost/rec-7323/PROTOTYPE.diff."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:6011451e0cda8a75db57ae0bcd17f5b899e71cc78c0cc5217e14edc477dfe53c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160693726107
+    findings:
+      - {id: "5d:scope[1]", severity: blocking, origin: judgement, anchor: "scope[1]", subject: "the copied base must hold the registry and be judged the same before any change, else seven tables pass unseen; the scratch build does both and the scope row now requires both", disposition: fixed}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "the scope row now says the failure names each table and path", disposition: fixed}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "step 3 checks that origin/main resolves before reading the diff", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the scope row names the wrapped calls, Path.open and the built-in open included; the limit names what is left", disposition: fixed}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the scope row carries the sentence and the criterion says it is read in review", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
