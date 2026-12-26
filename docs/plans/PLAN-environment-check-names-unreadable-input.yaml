@@ -1,0 +1,183 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: environment-check-names-unreadable-input
+implementation_declared: true
+intent: >-
+  validate_environment_reads turns every input it cannot read into one finding that names it, and still judges what does not need that input;
+  it reads a Decision's clauses through the shared decision parser, so text after the Decision's own words no longer counts (rec-7319, rec-7306, rec-7321).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-environment-check-names-unreadable-input.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7319 (Medium), a code-review finding on the build of rec-6853, with rec-7306 (Medium) and rec-7321 (Low). No criterion is claimed.
+closes_criteria: []
+cites: [dec:134, dec:224, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/validate_environment_reads.py
+    action: Modify
+    purpose: >-
+      One helper _read returns the texts of a set of files and a finding for each it cannot read; every check that reads files uses it. Git's
+      file list is read once, and a failure there is the one finding, since nothing can be judged. origin/main's copy goes through _load into a
+      small model, BaseLists, so a list where a mapping belongs is a finding, and so is an error of the reader. _check_rows splits into
+      _check_setters, _check_vendor_inputs and _check_owners, so an unreadable roadmap no longer hides a vendor_inputs finding.
+      _DECISION_SECTION goes: the text of a Decision is the decision_text that parse_decisions_md of scripts/decisions_md.py returns. The model
+      Settings becomes SettingsFile. The same finding is printed once. The docstring says so.
+  - file: tests/checks/contracts/test_validate_environment_reads.py
+    action: Modify
+    purpose: >-
+      New tests, among them those of verification steps 1 and 2. The fixture's semantics are written out instead of taken from the model, its
+      Decision 224 gains a numbered line after a --- rule, and a fixture lets a test read a real roadmap file. No assertion or test is removed.
+bundled_recommendations: [rec-7319, rec-7306, rec-7321]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check reports what it cannot read instead of raising; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A source file, a workflow, a file under a setter tree, a setter file, a decision file, the contract or the settings file that cannot be read gives one finding saying it is not readable, with its path, and nothing raises.
+  - A git that cannot list files, a base reader that raises, and a copy on origin/main whose pending, one_run_override or workflow_pending is no mapping each give a finding, and nothing raises.
+  - A roadmap file that is missing, empty, a list, unparseable or malformed is named, and the vendor_inputs rows are still judged.
+  - A numbered line that follows a --- rule after a Decision's text is no clause of it.
+  - This repository's own list passes, and docs/contracts/environment-reads.yaml does not change.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each input that cannot be read is a finding and never a traceback, which is rec-7319's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_environment_reads.py::test_every_unreadable_input_is_named_not_raised
+      tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_file_list_is_named_and_nothing_is_judged
+      tests/checks/contracts/test_validate_environment_reads.py::test_a_base_that_cannot_be_fetched_is_named
+      tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_base_is_named
+    expected: >-
+      exit 0. The first test refuses the read of each of seven files in turn, asserts exactly one not-readable finding, with that path, and that a
+      wrong vendor_inputs row is still reported unless the file was the contract or the settings file. Red before (the first three do not exist, and the unchanged check raises).
+    fix_if: an error escapes the check, a path is missing from its finding, or a later check is skipped
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: environment-unreadable-input-named
+  - step: 2
+    phase: pre-deploy
+    action: A roadmap file that cannot be read is named and hides nothing else, which is rec-7321's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_environment_reads.py::test_a_bad_roadmap_file_is_named_and_vendor_rows_still_judged
+    expected: exit 0 for no file, an empty one, a list, one that does not parse and one with a bad item, each with the roadmap's finding and both findings of a wrong vendor_inputs row; red before (the test does not exist, and the unchanged check returns before the rows).
+    fix_if: a vendor_inputs finding is missing, or the real file is not what the test reads
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: environment-bad-roadmap-hides-no-row
+  - step: 3
+    phase: pre-deploy
+    action: The check holds no Decision grammar of its own, and text after the Decision's words is no clause, which is rec-7306's acceptance.
+    command: >-
+      test "$(grep -c '_DECISION_SECTION' scripts/checks/contracts/validate_environment_reads.py)" = 0 &&
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py::test_a_missing_clause_fails -q
+    expected: exit 0, with otl-224#c4 refused though a line numbered 4 follows the --- rule; red before (the name is in the file twice, and the unchanged check accepts otl-224#c4 on the new fixture).
+    fix_if: the row passes, or otl-224#c3 of test_a_vendor_input_needs_a_row_that_exports_it_and_a_clause fails
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The kept shard environment-vendor-basis-clause-exists already re-runs this test, its new case included.
+  - step: 4
+    phase: pre-deploy
+    action: The registered check, run on this repository with no git to call, prints a finding and does not raise; with git it passes.
+    command: |-
+      set -e
+      run() { bin/venv-python -c 'import os, sys; from scripts.checks.contracts.validate_environment_reads import validate_environment_reads as v; os.environ.update(PATH=sys.argv[1]); f = []; v(f); sys.exit(len(f))' "$1"; }
+      out=$(mktemp); if run /nonexistent > "$out" 2>&1; then echo "passed with no git"; exit 1; fi
+      grep "FAIL: the list of tracked files is not readable" "$out"
+      run "$PATH"
+    expected: exit 0; the finding is printed, then the clean run prints PASS. Before the change the grep finds nothing, because the check raises FileNotFoundError.
+    fix_if: a traceback, or the clean run fails
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Both test files pass, this repository's own list among them, the check is fully covered, and no assertion is removed.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py tests/checks/contracts/test__environment_read_scan.py -q --cov=scripts.checks.contracts.validate_environment_reads --cov-report=term-missing --cov-fail-under=100
+      git diff --exit-code origin/main...HEAD -- docs/contracts/environment-reads.yaml
+      ! git diff origin/main...HEAD -- tests/checks/contracts/ | grep -E '^-.*(assert|def test_)'
+    expected: exit 0 and the module reads 100%; run it on the committed build.
+    fix_if: a test fails, a line is uncovered, the contract changed, or an assertion was removed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A suite every full tier already runs, plus claims about this branch's own diff.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
+test_obligations:
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a file that exists and cannot be read is one finding with its path, and the other checks still run
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_every_unreadable_input_is_named_not_raised
+    red_green_expectation: red before (PermissionError escapes), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a git that cannot list the files gives one finding and no count
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_file_list_is_named_and_nothing_is_judged
+    red_green_expectation: red before (ValueError escapes), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: origin/main's copy with a list or a number where a mapping belongs is named
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_base_is_named
+    red_green_expectation: red before for the two new cases (TypeError escapes), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: an error of the base reader is named
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_base_that_cannot_be_fetched_is_named
+    red_green_expectation: red before (FileNotFoundError escapes), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: an unreadable roadmap hides no vendor_inputs finding
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_bad_roadmap_file_is_named_and_vendor_rows_still_judged
+    red_green_expectation: red before (one finding instead of three), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a Decision's clauses end where the shared parser ends its text
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_missing_clause_fails
+    red_green_expectation: red before for otl-224#c4 on the new fixture, green after
+constraints:
+  - The check refuses all it refuses today; no assertion, test, class row or exemption is loosened or removed (Decision 235).
+  - scripts/decisions_md.py is imported, not edited, and no private name of it is used (Decision 134 cl.3).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Builds on main as it is (78c3d6b6): the builds of rec-6999, rec-7150 and rec-6853 are merged. Nothing else has to land first."
+  - "Why three recs in one plan (settled by consult): the missing error handling of the clause lookup (rec-7319) and its own grammar (rec-7306) are fixed by one parse_decisions_md call; rec-7321's early return is the same error path. Its fixture and naming parts are a few lines in the same two files."
+  - "Measured on 78c3d6b6: over all 293 decision sections both grammars find the same numbered clauses, so no live row changes; the one vendor_inputs row, otl-315#c2, passes. parse_decisions_md takes 0.14 s for both files, skips a missing one and raises only OSError. git ls-files runs once instead of four times (0.12 s each)."
+  - "Behaviour that moves with the shared parser: a decision file with bytes that are not UTF-8 is read with replacements instead of raising, and of two entries with one number the first counts. Other checks own both faults."
+  - "Not covered: a file refused under a tree or as a setter also gives the follow-on finding its missing text causes (nothing reads a name, or never names it), as a file that is not UTF-8 does today. A YAML document nested past Python's recursion limit still raises."
+  - "Left alone on purpose: test_an_unreadable_roadmap_is_named keeps its stub, since it alone asserts that a bad roadmap is the only finding on a clean tree; the new test reads real files."
+  - "Not in this plan: rec-7307 (what is left of it is one message, one test name and a 0.05 s pass), rec-7320 and rec-7133 (both accept what the check refuses today, so they wait for the operator), rec-7294 and rec-7295 (scanner only)."
+  - "Overlap: a build of rec-7133 or rec-7320 edits the same check and test file; whichever lands second merges main in. No open PR or unbuilt plan edits either file."
+  - "Kept as they are: the graduated shards that name this test file: environment-reads-undeclared-read-rejected, workflow-names-undeclared-read-rejected, environment-overrides-set-in-no-deploy-config, environment-vendor-basis-clause-exists, environment-setter-file-spelled-as-tracked, environment-computed-read-count-pinned, environment-settings-duplicate-key-refused, environment-computed-names-occur-in-file. tests/checks/contracts/test__environment_read_scan.py kept: the scanner does not change."
+  - "Selection: breadth_waived expected, declared here (233 modules, test half 196 to 744 s). red_overlap: clear."
+  - "Prototype: /mnt/project-files/project-config/rec-7319/PROTOTYPE.diff, to apply on 78c3d6b6 (outside the repo; the steps above prove its claims). The full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The tests and the fixture first; see them fail on the unchanged check.
+  - validate_environment_reads.py, then the graduation shards of steps 1 and 2.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7319, rec-7306 and rec-7321; read all three back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
