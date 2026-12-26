@@ -1,0 +1,242 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: unread-citation-forms-refused
+intent: >-
+  When a contract is turned into the form a release ships, the spellings of a decision citation that the rewrite cannot read are
+  refused by name (other case, other separators, ranges, a second number after a joining word), and a clause of an unnamed
+  document is never read as one of On The Loop's decisions, so a wrong or half rewritten id does not ship to an adopter in
+  silence (rec-7186, Decision 294 cl.4).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-unread-citation-forms-refused.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7186 (Medium), a code-review follow-up of rec-6783, whose parent rec-5589 serves T4.40
+  c32. It closes no criterion.
+closes_criteria: []
+cites: [dec:235, dec:275, dec:282, dec:294]
+amends: []
+introduces: []
+scope:
+  - file: scripts/decisions/citations.py
+    action: Modify
+    purpose: >-
+      by_otl_id reads the same word and prefix forms as today and no longer a bare "N cl.M" (the second alternative of _SEED goes).
+      _LEFT, the pattern behind unread_citations, becomes one alternative per kind of leftover. The word or the dec prefix in any case or
+      spelling ("decision 84", "DEC-084", "Decisions: 84", "Decision No. 84", "Decision (84)", "Decision84", "Decision_84", "DECISION-84", "decision-84 cl.2"). An otl id in
+      another spelling ("otl-84", "OTL-084", "otl:84", "otl84"). A bare number joined to an id, or to the clauses after it, by a dash of
+      any kind, "..", ";", ",", "/", "&", "+", to, through, thru, until, or, nor, and, and/or, plus, as well as, up to, versus, vs, "(and". A bare number before
+      the shared clause pattern (_CLAUSE_QUALIFIER), in any case: "95 cl.1", "95 Clause 2", "95 pt 5", "95 section 3". A date after the
+      lowercase word, "Dec 84" and a lowercase slug such as decision-172-owner-half stay no citation; "Decision 2026-09-29" stays refused
+      as today. The id is built as
+      DecisionId(...) and checked by parse_decision_id, so this module formats no id of its own (rec-7202). The docstring says why a
+      refusal is preferred to a guess.
+  - file: tests/decisions/test_citations.py
+    action: Modify
+    purpose: >-
+      test_unread_joiners_and_case_variants_are_named, one case per spelling, 52 cases (rec-7186's acceptance).
+      test_a_clause_of_an_unnamed_document_is_never_read_as_a_decision takes over the "rule (95 cl.1/cl.2, 96 cl.4)" row of
+      test_a_citation_becomes_its_otl_id, which is removed there because the text is now refused.
+      test_the_otl_id_comes_from_the_id_parser (rec-7202's acceptance). Rows join test_what_is_no_citation_is_left and
+      test_what_has_no_otl_form_is_named (a date after the capitalised word is still refused).
+  - file: docs/contracts/telemetry-event-envelope.yaml
+    action: Modify
+    purpose: >-
+      The one shipping contract with bare clause citations. governance_notes drops the bracket "(95 cl.1/cl.2/cl.4, 96 cl.1/ cl.3, 97
+      cl.1-4)" after "rule"; contract.description names the amended decisions and Decision 199 holds the clauses. One terse amendment_log
+      row. The file is at 53,852 of 53,867 bytes, so the header comment line "Ratified as part of the telemetry event-journal re-model
+      (Decision 199).", which repeats ratified_via, goes too. The prototype ends at 53,861.
+bundled_recommendations: [rec-7186, rec-7202]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A text rewrite and its refusal pattern change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every spelling that rec-7186 lists is either rewritten whole or named by unread_citations; none passes in silence.
+  - by_otl_id leaves "95 cl.1" and "ISO 9001 cl.5" as they are, and unread_citations names them.
+  - Every citation form that is rewritten today, but for the bare "N cl.M", is rewritten to the same text.
+  - Every contract whose row is release_schema_defaults still has a shipped form, and only telemetry-event-envelope.yaml's changes.
+  - citations.py writes no otl id of its own; the text comes from DecisionId.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7186's acceptance, one case per spelling the rewrite cannot read.
+    command: bin/venv-python -m pytest tests/decisions/test_citations.py::test_unread_joiners_and_case_variants_are_named -q
+    expected: exit 0; red before (the test does not exist, and all 52 cases of the prototype fail against today's pattern).
+    fix_if: a spelling is not named, or is named twice; fix the alternative of _LEFT it belongs to, never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: unread-decision-citations-are-named
+  - step: 2
+    phase: pre-deploy
+    action: The bare clause form is never read, ids are formatted by the parser's own type, and texts that are no citation pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/decisions/test_citations.py::test_a_clause_of_an_unnamed_document_is_never_read_as_a_decision
+      tests/decisions/test_citations.py::test_the_otl_id_comes_from_the_id_parser
+      tests/decisions/test_citations.py::test_what_is_no_citation_is_left
+      tests/decisions/test_citations.py::test_a_citation_becomes_its_otl_id -q
+    expected: exit 0; red before (the first two do not exist).
+    fix_if: a row of test_a_citation_becomes_its_otl_id that stands today fails; a reading was lost, restore it
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The module runs in the fast tier on every PR that touches the rewrite, the parser or the id grammar.
+  - step: 3
+    phase: pre-deploy
+    action: Compare every shipped form with the one the base's code makes from the base's contracts; one contract differs, by the bracket alone.
+    command: |-
+      set -e
+      B=$(mktemp -d); trap 'git worktree remove --force "$B/t"' EXIT
+      git worktree add -q --detach "$B/t" "$(git merge-base origin/main HEAD)"
+      cat > "$B/forms.py" <<'EOF'
+      import json, sys
+      sys.path.insert(0, ".")
+      from scripts.checks.contracts import release_table
+      from scripts.paths import contract, contract_rel
+      from scripts.release import shipped_contract as sc
+      t = release_table.load()
+      rows = [p.rpartition("/")[2] for p in t.files if p.startswith("docs/contracts/") and p.count("/") == 2 and p.endswith(".yaml")]
+      names = [n for n in rows if sc._ships(t.resolve(contract_rel(n)))]
+      print(json.dumps({n: sc.shipped_form(n, contract(n).read_text(encoding="utf-8")) for n in names}))
+      EOF
+      P="$PWD/bin/venv-python"
+      "$P" "$B/forms.py" > "$B/head.json" & H=$!
+      (cd "$B/t" && OTL_VENV_PYTHON="$("$P" -c 'import sys; print(sys.executable)')" bin/venv-python "$B/forms.py" > "$B/base.json")
+      wait $H
+      "$P" - "$B" <<'EOF'
+      import json, sys
+      base, head = (json.load(open(f"{sys.argv[1]}/{n}.json")) for n in ("base", "head"))
+      assert base.keys() == head.keys() and len(base) >= 28, (len(base), len(head))
+      changed = sorted(n for n in base if base[n] != head[n])
+      assert changed == ["telemetry-event-envelope.yaml"], changed
+      name = changed[0]
+      squeeze = lambda text: " ".join(text.split())
+      assert squeeze(base[name]).replace(" (otl-095#c1/cl.2/cl.4, otl-096#c1/ cl.3, otl-097 cl.1-4)", "") == squeeze(head[name])
+      print("one contract changed, by its bracket")
+      EOF
+    expected: exit 0 and "one contract changed, by its bracket"; run it on the committed build.
+    fix_if: another contract differs; the rewrite lost or gained a reading, or main brought a contract edit in (merge main and run again)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with the merge base holds only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: The shipped-form tests pass, every live contract included.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q -n 4
+    expected: every test passes.
+    fix_if: a contract that ships is refused; main brought in a spelling the rewrite cannot read, so reword that text in its source (a file outside scope is a plan defect)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The test file already runs in the tiers.
+  - step: 5
+    phase: pre-deploy
+    action: The two contract checks pass on the live contracts.
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_release_classification import validate_release_classification as r;
+      from scripts.checks.contracts.validate_contract_drift import validate_contract_drift as d; f=[]; r(f); d(f); assert not f, f;
+      print('CONTRACTS', 'CLEAN')"
+    expected: exit 0 and "CONTRACTS CLEAN".
+    fix_if: a byte or amendment finding on telemetry-event-envelope.yaml; shorten the new row, never raise the budget
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Both checks run in the fast tier on every PR that touches a contract.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/decisions/citations.py
+    behavior: what the rewrite cannot read is named, and a bare clause citation is never read
+    verification_step: 1
+    test_selector: tests/decisions/test_citations.py::test_unread_joiners_and_case_variants_are_named
+    red_green_expectation: red before (each case passes in silence today), green after
+  - source: tests/decisions/test_citations.py
+    behavior: the new cases hold and the forms read today keep their text
+    verification_step: 2
+    test_selector: tests/decisions/test_citations.py::test_a_clause_of_an_unnamed_document_is_never_read_as_a_decision
+    red_green_expectation: red before (the test does not exist), green after
+  - source: docs/contracts/telemetry-event-envelope.yaml
+    behavior: the contract still has a shipped form once bare clause citations are refused
+    verification_step: 5
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_release_classification import validate_release_classification as r;
+      from scripts.checks.contracts.validate_contract_drift import validate_contract_drift as d; f=[]; r(f); d(f); assert not f, f;
+      print('CONTRACTS', 'CLEAN')"
+    red_green_expectation: red with the new pattern and the old text (95 cl.1 has no otl form), green with both
+constraints:
+  - >-
+    Decision 235: one row of test_a_citation_becomes_its_otl_id moves to a test that refuses the same text (planned change, second acceptance
+    criterion). Every text refused today is still refused; no other row or assertion changes, and none is removed.
+  - scripts/release/shipped_contract.py is not edited; rec-7147 and rec-7067 are being planned on it, and rec-7188 and rec-7203 stay theirs or later.
+  - No byte budget is raised (Decision 275); telemetry-event-envelope.yaml stays at or under 53,867 bytes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Decision scout round 2: FLAGS_FOUND, one NOTE on Decision 294, folded (upper-case and lower-case "decision-N", up to, versus, vs). CITE
+    dec:235, dec:275, dec:282, dec:294. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.4 2/5 --
+    refusing a wrong or half-rewritten id keeps shipped contracts unambiguous for the agents that read them. Round 1's two NOTEs were
+    folded too: a date after "Decision" stays refused, and more spellings are named.
+  - >-
+    Residual, on purpose: a number joined by other words ("Decision 84's and 86") and "dec 084" are not named, since "Dec 24" is a date and a
+    pattern for every phrase would refuse plain prose. No contract that ships holds one.
+  - >-
+    Blind consult, 2026-12-26, all points adopted: refuse every misread spelling and rewrite none, since no contract uses one and each new reading
+    is a new way to misread; never read a bare "N cl.M", because "ISO 9001 cl.5" would ship as an otl id; a loud refusal of text that is no citation is
+    acceptable, as "Decision 199, 30 days" is refused today and a writer can reword.
+  - >-
+    Measured on main 8df82443: outside change history no contract that ships holds a refused spelling but the envelope's bracket. Three
+    contracts that never ship hold one each (environment-taxonomy, public-identity, secret-material-handling); they are not judged.
+  - >-
+    decision-entry.yaml's field_grammar examples hold "Decision 122 and 116"; SAMPLES in shipped_contract.py already lets them ship as written.
+  - >-
+    rec-7189 (a public name for the clause pattern in scripts/decisions_md.py) is not bundled: that file selects about 80 to 310 s more tests.
+  - >-
+    Breadth declared: selection_budget predicts breadth_waived (contracts glob), so the fast tier's breadth waiver is expected.
+  - No deploy follows; docs/contracts is no path of deploy_gate's ducklake channel.
+  - "Prototype, three files, on main 8df82443: /mnt/project-files/project-config/rec-7186/PROTOTYPE.diff (outside the repo)."
+  - >-
+    rec-6735's check will read citations through this module; its plan follows this one.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:3791b149bcbe894c90a17ec72ce0e0f2c969d4c1c91d28b5df24b3650958003b
+  - gate: decision-scout
+    round: 2
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:f799883fbf9ff860940b0515029d42a56e14b441f9a9c813a65f330eb3889d44
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160457366964"
+    category_consistency: []
+    findings:
+    - {id: "5d:verification_plan[3].expected", severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "BUILD NOTE: OTL_PROJECT_ROOT must be unset when VP 3 runs, or both sides read the head's contracts; an empty list of changed contracts means that", disposition: build-note}
+    - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "BUILD NOTE: the joined alternative is an id followed by a bare number, never the reverse, so '3, and otl-097' stays unnamed and the canonical rows hold", disposition: build-note}
+    - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "BUILD NOTE: measure telemetry-event-envelope.yaml with wc -c on main first; if it has grown, shorten the new amendment row, never raise the cap", disposition: build-note}
+    - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "BUILD NOTE: 'ISO 9001 cl.5' and '95 cl.1' are rewritten to otl ids today, so their red-before is a wrong rewrite, not a silent pass", disposition: build-note}
+    - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "BUILD NOTE: 52 is the prototype's case count (PROTOTYPE.diff); another count at build time is no defect as long as every spelling of rec-7186 has a case", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/decisions/test_citations.py first; run steps 1 and 2 and see them fail.
+  - scripts/decisions/citations.py, then docs/contracts/telemetry-event-envelope.yaml (measure its bytes after the edit).
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7186 and rec-7202; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

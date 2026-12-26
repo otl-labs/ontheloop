@@ -1,0 +1,399 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: close-waits-for-proof
+intent: >-
+  A rec whose merged plan still owes a post-merge proof cannot be marked done by hand or by a monitor. Each push to main
+  stamps such recs with the tag awaiting-proof, derived from main's plans and proof files, and clears it once every step
+  has a PASS; update_rec refuses to close a rec that carries the tag, whatever record the close supplies (rec-6732;
+  Decision 316 clause 5).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-close-waits-for-proof.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6732 (Medium, ws-release-prep), split from rec-6403, whose build is on
+  main. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:55, dec:128, dec:181, dec:186, dec:201, dec:210, dec:235, dec:282, dec:298, dec:308, dec:316]
+scope:
+  - file: scripts/ops_portal/closure_gate.py
+    action: Modify
+    purpose: >-
+      Adds AWAITING_PROOF_TAG = "awaiting-proof", awaits_proof(row) (True when the row's tags hold it; tags may be null) and
+      AwaitingProofRefused(AcceptanceVerdictRefused). assert_closure_basis raises it first, before any record is looked at,
+      when the STORED row (existing, never merged) awaits proof and the write moves the status into a bound status that
+      differs from the stored one. So a holds verdict, a basis, an attested approval and an absent record are all refused,
+      and a write that drops the tag in the same call does not help. A write that leaves the status as it was, or that
+      reopens, passes as today. The message carries PROOF-GATED, the rec id, docs/contracts/post-merge-proof.yaml closer, the
+      command that names the plan (scripts.ops_portal.awaiting_proof_tag list) and the two ways out: the plan's all-PASS
+      proof merge, or a plan amendment that unbundles the rec. No git, network or subprocess call in the gate. 403 of 500
+      lines at planning. This module is the one home of the tag's name; rec-5864's readers use awaits_proof.
+  - file: scripts/ops_portal/awaiting_proof_tag.py
+    action: Create
+    new_imports: [scripts.ops_portal.closure_gate, scripts.checks.verification.proof_file, scripts.contract_rules, scripts.paths, src.common.ducklake_reader_client, scripts.ops_data_portal]
+    purpose: >-
+      The one writer of the tag. awaiting_recs(root, sha) returns rec id -> plan slugs and unproven steps, for every plan at
+      that commit that reads implementation_declared true, is proof-gated (proof_file.is_proof_gated) and whose proof file
+      is not all PASS (proof_file.load_at, all_pass; an unreadable proof counts as not passed); a git error or an
+      unparseable matched plan raises. It finds plans with one git grep over the plans role's folder for both needles, as
+      scripts/preflight/awaiting_proof.py does, and parses with contract_rules.parse_yaml. reconcile(root) fetches
+      origin main, resolves FETCH_HEAD to a sha, derives the set there (so the answer does not depend on the caller's
+      checkout), reads the holders with recs_by_tag (status open,failed; raise when total exceeds the rows returned) and the
+      derived recs by id, and writes only the differences, each through update_rec(id, {"tags": [...]}) on a row read again
+      just before that write. It never writes a rec in a bound status (closure_gate.bound_statuses). It never raises: a
+      failed fetch, derivation or read prints one FAIL line and returns 1 with nothing written; a derived id with no row, or
+      a failed write, is named, the others go on, and it returns 1. It prints one line per change and one summary line
+      with the sha and the counts (awaiting, stamped, cleared, unchanged, failed). CLI verbs: list (each awaiting rec,
+      its plans and steps; git only), check (prints what reconcile would change, writes nothing, exits 1 on any difference)
+      and reconcile. Imports ops_data_portal inside functions, as rec_pause.py does.
+  - file: scripts/rec_trailer_acceptance.py
+    action: Modify
+    new_imports: [scripts.ops_portal.awaiting_proof_tag]
+    purpose: >-
+      cmd_close runs awaiting_proof_tag.reconcile(ROOT) first, before it reads the census artifact and before its no-trailer
+      return, so every push to main reconciles, and the first all-PASS proof merge clears its recs' tags before the trailer
+      closes them. The closes are attempted whatever reconcile returned; the exit code is the larger of the two. The import
+      stays inside the function, like its neighbours. No workflow file changes: ci.yml's trailer-closure job already runs
+      this verb on every push with full history, the writer's address and a 10-minute limit.
+  - file: scripts/rec_episode.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      run_episode's close branch catches AwaitingProofRefused only, prints one line and returns {"action": "held", "rec_id"};
+      any other refusal still raises. The docstring's action list gains held. The next run closes the rec once its
+      proof is in. This covers every monitor that closes through run_episode.
+  - file: scripts/ci_rca/probe_health.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: escalate's close branch returns action held on AwaitingProofRefused, as run_episode does, so a preflight never aborts on it.
+  - file: scripts/preflight/ci_rca_gauges.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      escalate_dedup_effectiveness's close branch returns action held on AwaitingProofRefused. It runs in every session's
+      preflight, which today swallows only a reader outage. NEAR_CAP, 483 of 500 lines at planning, and this adds about four;
+      relief if main has grown - measure first, and shorten the branch's own lines before anything else.
+  - file: scripts/cost_reconciliation.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: The close of a cleared trigger records action held on AwaitingProofRefused and the loop goes on to the next condition.
+  - file: scripts/checks/decisions/append_only_census_recs.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      _Writer.act counts AwaitingProofRefused as held (a new counts key, printed as held and in the summary line), not as a
+      failed write, and _episode returns held for it; every other exception stays a failure.
+  - file: tests/ops_data_portal/test_awaiting_proof_close_gate.py
+    action: Create
+    purpose: The gate's tests, rec-6732's acceptance node test_update_rec_refuses_a_close_before_proof among them, run through update_rec with a fake reader and writer.
+  - file: tests/ops_portal/test_awaiting_proof_tag.py
+    action: Create
+    purpose: >-
+      The mirrored tests of awaiting_proof_tag.py over real git repos (tests/fixtures/proof_repos.py, its make_built_repo and
+      write_proof), a fake reader and a recorded update_rec. They cover the whole module, since per-file coverage counts only this file.
+  - file: tests/test_rec_trailer_acceptance.py
+    action: Modify
+    purpose: >-
+      The _range_seams autouse fixture stubs awaiting_proof_tag.reconcile to return 0 (one line; 496 of 500 lines at planning,
+      so no node is added here). Every existing assertion stays.
+  - file: tests/ci/test_range_aware_consumers.py
+    action: Modify
+    purpose: >-
+      _setup and the one test that calls cmd_close without it stub awaiting_proof_tag.reconcile. New nodes: cmd_close reconciles
+      before it closes and also with no trailer, and a failed reconcile still closes and returns 1.
+  - file: tests/test_rec_episode.py
+    action: Modify
+    purpose: A held close returns held and any other refusal still raises.
+  - file: tests/test_ci_rca_probe_health.py
+    action: Modify
+    purpose: escalate returns held on AwaitingProofRefused. 460 of 500 lines at planning.
+  - file: tests/test_ci_rca_gauges.py
+    action: Modify
+    purpose: escalate_dedup_effectiveness returns held on AwaitingProofRefused.
+  - file: tests/test_cost_reconciliation.py
+    action: Modify
+    purpose: A held close is recorded as held and the next condition is still handled.
+  - file: tests/checks/decisions/test_append_only_census_recs.py
+    action: Modify
+    purpose: A held close is counted as held, not failed; the summary line shows it.
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: CLOSERS lists scripts/ops_portal/awaiting_proof_tag.py as NON_CLOSING (it writes tags only and names no bound status).
+  - file: docs/contracts/post-merge-proof.yaml
+    action: Modify
+    purpose: >-
+      closer gains a held_tag key: what the tag means, that the trailer-closure job's reconcile is its one writer, that
+      update_rec refuses any close of a rec that carries it whatever the record, that a monitor reports held, and that the
+      ways out are the ones remedies names. The residual row owned by rec-6732 goes. In its place: the three windows
+      rec-7270 owns (no tag between the build's merge and the end of the trailer-closure job; a tag lost to a caller that
+      writes an older tags list, until the next push; a rec of a gated plan not built yet), and a write around the
+      portal, rec-6733. rec-5864's row says its readers can use closure_gate.awaits_proof. One amendment_log row.
+  - file: docs/contracts/ops_recommendations.yaml
+    action: Modify
+    purpose: >-
+      tags.semantics names awaiting-proof, its one writer (scripts/ops_portal/awaiting_proof_tag.py), that update_rec's
+      gate reads it and that the DuckLake writer does not check it yet (rec-6733, Decision 210 cl.1); one field amendment_log row (prose_improvement). No column, rule or projection changes. Rebase over
+      PR 3632, which edits this file, and re-measure its size with plan_obligations; relief is amendment_compact, never a raise.
+bundled_recommendations: [rec-6732]
+followon_recs: [rec-7270]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "update_rec refuses to move a rec whose stored row carries awaiting-proof into closed, declined or superseded, whatever record it is given, and writes nothing; every other write behaves as before."
+  - "One reconcile of a commit on main leaves the tag on exactly the open or failed recs bundled by a declared, proof-gated plan whose proof file is not all PASS, whichever checkout it runs from; a second run writes nothing."
+  - "A first all-PASS proof merge still closes its recs in the same trailer-closure job."
+  - "No monitor, preflight or cost run fails because a rec it would close awaits proof; it reports held. The ci-rca inactivity sweep keeps its own rule (Decision 308 cl.2: a refused close ends its run red) until rec-5864."
+  - "A reconcile that could not read or write everything exits 1 and never stops the trailer closes."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The gate. The first node is rec-6732's acceptance.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_data_portal/test_awaiting_proof_close_gate.py::test_update_rec_refuses_a_close_before_proof"
+      "tests/ops_data_portal/test_awaiting_proof_close_gate.py::test_every_record_kind_is_refused"
+      "tests/ops_data_portal/test_awaiting_proof_close_gate.py::test_dropping_the_tag_in_the_same_write_is_refused"
+      "tests/ops_data_portal/test_awaiting_proof_close_gate.py::test_other_writes_and_untagged_closes_pass" -q
+    expected: exit 0; red before (the file is absent on main)
+    fix_if: a node fails; fix the gate, never the expected refusal
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: close-waits-for-proof-gate
+  - step: 2
+    phase: pre-deploy
+    action: The tag's writer, its place in the trailer-closure job, and the held closes.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_awaiting_recs_follow_plan_and_proof"
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_reads_main_not_the_checkout"
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_writes_only_the_differences"
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_never_writes_a_closed_rec"
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_unreadable_input_writes_nothing_and_exits_1"
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_one_failed_write_does_not_stop_the_others"
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_check_writes_nothing"
+      "tests/ci/test_range_aware_consumers.py::test_close_reconciles_first_also_without_a_trailer"
+      "tests/ci/test_range_aware_consumers.py::test_failed_reconcile_still_closes_and_exits_1"
+      "tests/ci/test_range_aware_consumers.py::test_proof_merge_clears_the_tag_then_closes"
+      "tests/test_rec_episode.py::test_awaiting_proof_close_is_held"
+      "tests/test_ci_rca_probe_health.py::test_awaiting_proof_close_is_held"
+      "tests/test_ci_rca_gauges.py::test_awaiting_proof_close_is_held"
+      "tests/test_cost_reconciliation.py::test_awaiting_proof_close_is_held"
+      "tests/checks/decisions/test_append_only_census_recs.py::test_awaiting_proof_close_is_held" -q
+    expected: exit 0; red before (the nodes are absent on main)
+    fix_if: a node fails; fix the code, never the expected text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: close-waits-for-proof-reconcile
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Every existing suite that closes a rec or reads a proof still passes. hermetic: false under rule (v): the step needs the
+      whole files, because it guards every existing node in them.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal tests/ops_portal tests/ci_rca/test_close_recs_from_trailer.py
+      tests/ci_rca/test_trailer_refusal_next_step.py tests/test_rec_trailer_acceptance.py
+      tests/ci/test_range_aware_consumers.py tests/test_ci_rca_inactivity_sweep.py tests/test_rec_episode.py
+      tests/test_ci_rca_probe_health.py tests/test_ci_rca_gauges.py tests/session/preflight/test_ci_rca_gauges.py
+      tests/test_cost_reconciliation.py tests/checks/decisions/test_append_only_census_recs.py tests/convergence_health
+      tests/test_backlog_health_escalate.py tests/ci/test_actions_capacity_alarm.py tests/test_machine_closer_census.py
+      tests/checks/verification tests/checks/ci_guards/test_rec_autoclose_merge_leg.py -q -n 4
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, or stub the reconcile where a test calls cmd_close, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs these suites; the graduated shards already guard the new nodes
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Live read, no write, from a thread session under its default identity: the built check verb derives the set from main
+      and reads the warehouse. Before the merge no rec carries the tag, so it exits 1 and lists what the first run will stamp.
+    command: >-
+      bin/venv-python -m scripts.ops_portal.awaiting_proof_tag list;
+      bin/venv-python -m scripts.ops_portal.awaiting_proof_tag check; test $? -eq 1
+    expected: >-
+      exit 0; the recs to stamp are the open recs of the list (25 at planning, rec-6327 and rec-6782 among them), none to clear,
+      no FAIL line; rec-7191, rec-7206 and rec-7211 are not in the list unless a plan that bundles them has merged since
+    fix_if: a FAIL line, or a rec to stamp that no awaiting plan bundles; fix the derivation
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read, not replayable offline
+  - step: 5
+    phase: pre-deploy
+    action: The contracts state the rule and the new owners.
+    command: >-
+      ! grep -q "owner: rec-6732" docs/contracts/post-merge-proof.yaml &&
+      grep -q "held_tag:" docs/contracts/post-merge-proof.yaml &&
+      grep -q "owner: rec-7270" docs/contracts/post-merge-proof.yaml &&
+      grep -q "awaiting-proof" docs/contracts/ops_recommendations.yaml
+    expected: exit 0; red before (main names rec-6732 as the owner of the gap)
+    fix_if: a grep fails; the wording or an owner is missing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a moment claim; the owners change when rec-7270 closes, and steps 1 and 2 guard the behaviour
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Live reconcile. After a push run of ci.yml on main whose head contains the build merge has concluded success, export RUN
+      with its id, check out that run's head commit and compare two counts made without the new module: the open recs that
+      preflight's own awaiting list says owe a proof, and the recs that carry the tag. This plan's own rec is among them,
+      because this step makes the plan proof-gated.
+    command: |-
+      : "${RUN:?set RUN to the ci.yml push run id}" && test "$(gh api repos/otl-labs/ontheloop/actions/runs/$RUN --jq '[.path, .event, .conclusion, .head_sha] | join(" ")')" = ".github/workflows/ci.yml push success $(git rev-parse HEAD)" && bin/venv-python -c "
+      import sys, yaml
+      from scripts.preflight.awaiting_proof import preflight_bucket
+      from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
+      b = preflight_bucket(); r = make_reader()
+      ids = sorted({str(i) for p in b['plans'] for i in yaml.safe_load(open('docs/plans/PLAN-%s.yaml' % p['slug']))['bundled_recommendations'] or []})
+      want = {x['id'] for k in range(0, len(ids), 50) for x in fetch_recs_by_ids(r, ids[k:k + 50])[0] if x['status'] in ('open', 'failed')}
+      held = {x['id'] for x in r.named('recs_by_tag', tag='awaiting-proof', status='open,failed', source='', priority='', since_ts='', before='', max_rows='100')}
+      print('AWAITING-PROOF want=%d held=%d unstamped=%s stale=%s' % (len(want), len(held), sorted(want - held), sorted(held - want)))
+      sys.exit(1 if not want or want != held else 0)"
+    expected: exit 0; want equals held, unstamped and stale are empty (at planning the same command read want=25 held=0)
+    fix_if: >-
+      a difference that names a plan or proof merged after that run's head; take the newest successful run and repeat. Any
+      other difference is a defect of the build; read the trailer-closure job's summary line and fix forward, never tag by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read after the merge; the job repeats the reconcile on every push and fails when it cannot finish
+    after_merge: true
+    after_merge_reason: the tag is written by the trailer-closure job, which runs only on a push to main with the build in it
+    after_merge_due_days: 3
+test_obligations:
+  - source: scripts/ops_portal/closure_gate.py
+    behavior: a close of a rec whose stored row carries the tag is refused with every record kind and writes nothing
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_awaiting_proof_close_gate.py::test_every_record_kind_is_refused
+    red_green_expectation: red before (node absent; the close passes on main), green after
+  - source: scripts/ops_portal/awaiting_proof_tag.py
+    behavior: the tag follows main's plans and proof files and only differences are written
+    verification_step: 2
+    test_selector: tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_writes_only_the_differences
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/rec_trailer_acceptance.py
+    behavior: the close verb reconciles first on every push, a push with no trailer included
+    verification_step: 2
+    test_selector: tests/ci/test_range_aware_consumers.py::test_close_reconciles_first_also_without_a_trailer
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/rec_episode.py
+    behavior: a monitor's refused close is reported held and does not raise
+    verification_step: 2
+    test_selector: tests/test_rec_episode.py::test_awaiting_proof_close_is_held
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/ci_rca/probe_health.py
+    behavior: the probe-health close is reported held and does not raise
+    verification_step: 2
+    test_selector: tests/test_ci_rca_probe_health.py::test_awaiting_proof_close_is_held
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/preflight/ci_rca_gauges.py
+    behavior: the dedup gauge's close is reported held, so a session preflight does not abort
+    verification_step: 2
+    test_selector: tests/test_ci_rca_gauges.py::test_awaiting_proof_close_is_held
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/cost_reconciliation.py
+    behavior: a held close is recorded and the remaining triggers are handled
+    verification_step: 2
+    test_selector: tests/test_cost_reconciliation.py::test_awaiting_proof_close_is_held
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/checks/decisions/append_only_census_recs.py
+    behavior: a held close is not counted as a failed write
+    verification_step: 2
+    test_selector: tests/checks/decisions/test_append_only_census_recs.py::test_awaiting_proof_close_is_held
+    red_green_expectation: red before (node absent), green after
+  - source: docs/contracts/post-merge-proof.yaml
+    behavior: the closer section states the tag rule and the closed gap no longer names rec-6732 as its owner
+    verification_step: 5
+    command: '! grep -q "owner: rec-6732" docs/contracts/post-merge-proof.yaml && grep -q "held_tag:" docs/contracts/post-merge-proof.yaml'
+    red_green_expectation: red before, green after
+  - source: docs/contracts/ops_recommendations.yaml
+    behavior: the tags field names the reserved tag and its one writer
+    verification_step: 5
+    command: grep -q "awaiting-proof" docs/contracts/ops_recommendations.yaml
+    red_green_expectation: red before, green after
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "an open or failed rec bundled by an awaiting plan carries the tag after the push's trailer-closure job", ends: delivered}
+    - {outcome: "a rec no awaiting plan bundles any more has the tag taken off, before the same job's trailer closes", ends: delivered}
+    - {outcome: "main, a plan, the warehouse or one rec could not be read or written, or a bundled id has no row: named, the job fails, the next push tries the whole set again", ends: red}
+    - outcome: "a close asked for between the build's merge and the end of its push run finds no tag yet, or a caller's older tags list dropped it until the next push"
+      ends: named_loss
+      accepted_by: rec-7270
+    - outcome: "a close refused while the proof is due (hand, monitor or trailer): the rec stays open until the proof merge closes it or a plan amendment unbundles it; a proof that never comes is overdue, which preflight shows today and rec-6073 turns into a filed rec"
+      ends: named_loss
+      accepted_by: rec-6073
+  drain:
+    arrival_per_day: at most 43 plan files a day change their declared line on main, proof-gated or not (upper bound for new awaiting plans)
+    capacity_per_pass: the whole set in one pass, no cap; about 25 single writes at the first run, then only the differences
+    passes_per_day: one per push to main, at least 16 a day
+    deadline: the trailer-closure job's 10-minute limit, which its trailer closes share
+    measured:
+      - 43 declared-line-changes-on-main-2026-12-24 2026-12-26
+      - 16 first-parent-commits-on-main-2026-12-19-week-minimum 2026-12-26
+      - 25 open-recs-awaiting-proof-at-main 2026-12-26
+      - 5 assumed -> seconds per tag write; test_one_failed_write_does_not_stop_the_others covers a failing one and the job's 10-minute limit fails the run when it is wrong
+  denominator: open or failed recs bundled by the plans in preflight's awaiting_proof bucket on the run's head commit (plan and proof files in git, read by code this plan does not change)
+  reconcile_step: 7
+constraints:
+  - "No new column, table, named read, job or workflow edit; a column would need an operator's admin step and a hold on DuckLake deploys."
+  - "The gate reads the stored row only (Decision 210 cl.1), so it can later move into the writer (rec-6733)."
+  - "There is no bypass flag, for an operator approval either: post-merge-proof.yaml closer.remedies already says a hand close is never sanctioned for a PROOF-GATED refusal."
+  - "Decision 201 cl.1's vocabulary, Decision 186's obligation (asserted first) and Decision 316's record kinds are unchanged; update_rec's signature and scripts/ops_data_portal.py are not edited."
+  - "The inactivity sweep, pick_rec and /orient are rec-5864's. Until then the sweep reports the refusal and leaves the rec open, as it does for any refused close; no awaiting rec is ci_rca-sourced today."
+  - "The held outcomes silence no red that exists today (Decision 299, Decision 235 cl.1): AwaitingProofRefused is a new refusal, only it is caught, and every refusal that fails a run now still fails it."
+  - "Decision 235 cl.1: no existing assertion changes. No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Data-model check (data-modeling-standard.yaml design_time_walk step 0). Fact: this rec's plan is built and owes a proof. Stored nowhere; derived by scripts/preflight/awaiting_proof.py from git. The home chosen is a row value in the existing tags column, rebuilt whole from git at each push, so the row is a projection and git stays the source."
+  - "Blind consult 2026-12-26: /mnt/project-files/ci-red-closure/rec-6732/ADVICE.md (brief beside it). Adopted: tag, whole-set reconcile at main's tip inside cmd_close, every record kind refused, no flag, subclass of the 201 refusal, held closes. Changed: one constant tag, not one per plan, because the whole rec-to-plans map is derived each time. Not adopted: two plans, since rec-6732 is itself a split."
+  - "Live reads 2026-12-26 at 36434ae1: 33 recs are bundled by 29 awaiting plans, 25 of them open (23 owned by other workspaces, rec-6327 and rec-6782 by this one), none sourced from a monitor or ci_rca. A dry run of the portal's rules accepts the added tag on all 25. No rec carries the tag."
+  - "rec-7191, rec-7206 and rec-7211 are not bundled by an awaiting plan, so the rule does not touch their closes."
+  - "This plan is proof-gated by step 7: the build PR carries no Resolves trailer, and rec-6732 closes on the proof PR's merge, which is also the first live clear-then-close."
+  - "Open PRs on the same files 2026-12-26: 3632 (ops_recommendations.yaml). PR 3548 edits ops_data_portal.py, which this plan does not."
+  - "selection_budget 2026-12-26: 163 test files, test half 165-628 s against 628 s, outcome breadth_waived, the declared breadth."
+  - "Graduated shards, their files unedited because every node they name survives: ci-rca-abstention-gauge-widened-truthfully kept, ci-rca-dedup-effectiveness-gauge-duplicate-detection kept, closure-basis-gate-and-census kept, cost-reconciliation-assert-clear kept, decision-census-merge-probe kept, dedup-gauge-own-row kept, every-close-carries-a-record-gate kept, every-close-carries-a-record kept, gauge-assert-clear-exit-codes kept, gauge-escalation-reraises-non-transient kept, rec-episode-missing-key-raises kept, rec-pause-and-blockers kept, rec-trailer-acceptance-close-requires-verdict kept, recs-consumers-read-live-rows kept, rule-grammar-advisory-leg kept, sensor-acceptance-lint-clean kept, trailer-acceptance-route-is-statically-partitioned kept, trailer-acceptance-vocabulary-total-and-axis-distinct kept, trailer-census-executes-decidability-ratchet kept, trailer-range-ci-yml-shape kept, trailer-range-neutral-when-parent-covered kept, trailer-range-non-covering-run-binds-nothing kept, trailer-range-three-merge-batch kept."
+  - "Unbuilt plans that share a file (whichever builds second rebases): batched-main-validate-vehicle (closer census), ci-rca-taxonomy-split and source-registry-split (census recs test), rec-guidance-from-contract, table-contracts-ship and writer-refuses-unclosable-acceptance (ops_recommendations.yaml)."
+  - "red_overlap 2026-12-26: clear, reds []."
+  - "Decision-scout round 1 FLAGS_FOUND, all folded: Decision 298 (WARN: the refused-close row now names rec-6073, which owns overdue proofs), Decision 210 (NOTE: tags.semantics names rec-6733), Decision 299 (NOTE: a constraint on the held outcomes), Decision 308 cl.2 (the sweep is exempt in the acceptance criteria). CITE 128 181 186 201 210 235 282 298 308 316. Decisions triaged: 266 of 266. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:508eda2acb19621a182991f903ad62468582992ca3b811f07a84381e86ca808b"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160459053700
+    findings:
+      - {id: "12n:scope[tests/test_rec_trailer_acceptance.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/test_rec_trailer_acceptance.py].purpose", subject: "measure the file first; if main has grown past 499 lines, compact the _range_seams fixture's own lines, never add a node here or cross 500", disposition: build-note}
+      - {id: "12n:scope[docs/contracts/ops_recommendations.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ops_recommendations.yaml].purpose", subject: "add words inside the tags.semantics scalar and one amendment_log line; under two lines of headroom, cite post-merge-proof.yaml instead (amendment_compact frees bytes, not lines)", disposition: build-note}
+      - {id: "5d:scope[scripts/ops_portal/awaiting_proof_tag.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/awaiting_proof_tag.py].purpose", subject: "no per-file coverage gate reaches scripts/ops_portal; the mirrored tests cover the whole module anyway", disposition: build-note}
+      - {id: "5d:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "a KeyError in step 7 means preflight_bucket() returned an error or a plan lists no recs: print it, clear that cause and repeat; not a build defect", disposition: build-note}
+      - {id: "5d:scope[scripts/ops_portal/closure_gate.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_gate.py].purpose", subject: "the docstring says AwaitingProofRefused comes before the record kinds but after update_rec's Decision 186 obligation; the held branches catch it only", disposition: build-note}
+      - {id: "5d:verification_plan[step=4].action", severity: nit, origin: judgement, anchor: "verification_plan[step=4].action", subject: "list fetches and derives at the same main commit as check and reconcile, through the same function", disposition: build-note}
+pre_implementation_checklist:
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Bring in origin/main, run session preflight, then scripts.ci_rca.red_overlap and tests/test_machine_closer_census.py; a closer added since planning gets the same held branch if it closes outside run_episode."
+  - "Tests first: the two new test files and the new nodes. Then closure_gate.py and awaiting_proof_tag.py; run VP 1 and the module's nodes of VP 2."
+  - "rec_trailer_acceptance.py with its two test files' stubs, then the five closers. Run VP 2 and VP 3."
+  - "The two contracts, each with its amendment_log row, then scripts.checks.contracts.amendment_compact --write on them (Decision 282 cl.1); VP 5."
+  - "VP 4 live. Never run the reconcile verb by hand: the first write is the job's."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands. VP 6."
+  - "CLOSURE (git-ops.yaml; post-merge-proof.yaml): implementation_declared true in the build PR, no Resolves trailer; merge with scripts.session.merge_pr once every required check, code review included, is green on the head. After the merge run VP 7 and open the proof PR (docs/plans/proof/close-waits-for-proof.yaml) with Resolves: rec-6732; read back that the rec closed."
+  - "Report: what was implemented, verification results, the counts of the first run and the recs it stamped."
+rollback: >-
+  Revert the build PR: the gate stops reading the tag and nothing writes it. Tags already written stay as plain labels that no
+  code reads; they need no clean-up for closes to work again.

@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from scripts import contracts as contract_loader
+from scripts.checks import registry
 from scripts.checks.contracts import release_table
 from scripts.contract_rules import parse_yaml
 from scripts.decisions.ids import load_id_grammar, parse_decision_id
@@ -253,6 +254,22 @@ def test_every_shipped_contract_passes_its_own_evaluator(outcomes: dict[str, lis
 def test_only_the_expected_evaluators_skip(outcomes: dict[str, list[Any]]) -> None:
     assert NOT_ENFORCED.isdisjoint(STRICT)
     assert {name for name, (status, _failed) in outcomes.items() if status != "enforced"} == NOT_ENFORCED & outcomes.keys()
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        *({"validate_other": status} for status in sorted(registry.STATUS_VOCABULARY - {"enforced"})),
+        *({name: "enforced"} for name in sorted(NOT_ENFORCED)),
+        {"validate_other": "skipped", min(NOT_ENFORCED): "enforced"},
+    ],
+)
+def test_the_skip_comparison_refuses_planted_changes(changed: dict[str, str]) -> None:
+    statuses = {"validate_other": "enforced", **dict.fromkeys(NOT_ENFORCED, "skipped")}
+    test_only_the_expected_evaluators_skip({name: [status, []] for name, status in statuses.items()})
+    test_only_the_expected_evaluators_skip({"validate_other": ["enforced", []]})
+    with pytest.raises(AssertionError):
+        test_only_the_expected_evaluators_skip({name: [status, []] for name, status in {**statuses, **changed}.items()})
 
 
 @pytest.mark.parametrize(
