@@ -1,0 +1,220 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: contract-text-guards-can-fail
+intent: >-
+  Three tests that guard what contracts say can pass today without the thing they guard: a joining word may leave the citation refusal, an
+  owner comment may go, and one wording of a false claim is not read. Each gets a case that fails when its guard is lost (rec-7278, rec-7274,
+  rec-7279).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-contract-text-guards-can-fail.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7278 (Low, one Medium finding), a code-review follow-up of rec-7186. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/decisions/test_citations.py
+    action: Modify
+    purpose: >-
+      rec-7278. New test_every_joiner_is_refused_and_named_in_full, parametrized over every joining word and sign that
+      scripts/decisions/citations.py refuses, " / #" and " (and " among them. "Decision 84", the joiner and "86" leave one refusal, which
+      is the whole text with the first number as its otl id. Nothing under scripts/ changes.
+  - file: tests/checks/contracts/test_telemetry_dimension_contracts.py
+    action: Modify
+    purpose: >-
+      rec-7274. test_dimension_write_paths_name_the_telemetry_writer looks for rec-4210 in the comment above populated_by of name and of
+      plan, through comment_above, in place of anywhere in ops_tenants.yaml, whose change history names it too. The other half of that
+      assertion stays.
+  - file: tests/checks/contracts/test_telemetry_production_cutover.py
+    action: Modify
+    purpose: >-
+      rec-7279. _NOT_SERVED also reads "served by no function". New test_the_not_served_pattern_refuses_served_by_no_function keeps the required
+      phrases of ports.yaml PC-06 and of the shared reader's rule, appends the claim in both wordings, and expects that one problem alone.
+      test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server becomes
+      test_pc01_names_the_telemetry_reader_and_pc06_the_content_reader; its body does not change.
+  - file: ontheloop/verification_registry/entries/telemetry-cutover-contract-text.yaml
+    action: Modify
+    purpose: >-
+      The graduated record telemetry-cutover-contract-text names the renamed test by its new name; one line, no other field. Its claim still
+      holds, because the four tests it runs are the same four.
+bundled_recommendations: [rec-7278, rec-7274, rec-7279]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Test cases, one test pattern and one test name change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Taking any one joining word or sign out of the refusal pattern of scripts/decisions/citations.py fails a test, and each refusal quotes the whole text.
+  - Taking the rec-4210 comment away from either name.populated_by or plan.populated_by fails a test, although the change history still names rec-4210.
+  - '"served by no function" is refused in PC-06 and in the shared reader rule while every required phrase is still there.'
+  - No file under scripts/, src/ or docs/contracts/ changes, and telemetry-cutover-contract-text still runs its four tests.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The joiner test, which is rec-7278's acceptance.
+    command: bin/venv-python -m pytest tests/decisions/test_citations.py::test_every_joiner_is_refused_and_named_in_full -q
+    expected: exit 0; red before (the test does not exist; the module already refuses every joiner).
+    fix_if: a joiner is not refused, or its text is cut; if the module is wrong, stop and report it, since no module is in scope
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: every-citation-joiner-is-refused-in-full
+  - step: 2
+    phase: pre-deploy
+    action: rec-7274's acceptance.
+    command: >-
+      grep -q "comment_above(.*populated_by" tests/checks/contracts/test_telemetry_dimension_contracts.py && bin/venv-python -m pytest
+      tests/checks/contracts/test_telemetry_dimension_contracts.py::test_dimension_write_paths_name_the_telemetry_writer -q
+    expected: exit 0; red before (the test does not read the comment).
+    fix_if: the comment is not found; correct the keys given to comment_above
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The graduated check telemetry-writer-contract-paths already runs this test.
+  - step: 3
+    phase: pre-deploy
+    action: rec-7279's acceptance, with the renamed test and the graduated record that names it.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/checks/contracts/test_telemetry_production_cutover.py::test_the_not_served_pattern_refuses_served_by_no_function tests/checks/contracts/test_telemetry_production_cutover.py::test_pc01_names_the_telemetry_reader_and_pc06_the_content_reader
+      grep -q '::test_pc01_names_the_telemetry_reader_and_pc06_the_content_reader$' ontheloop/verification_registry/entries/telemetry-cutover-contract-text.yaml
+      ! grep -rq 'no_content_server' tests ontheloop/verification_registry
+    expected: exit 0; red before (neither test exists by that name).
+    fix_if: another problem is reported beside the claim; the case lost a required phrase, so append to the text and replace nothing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The full tier runs both tests, and telemetry-cutover-contract-text runs the renamed one.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Drop each joining word and sign in turn, each owner comment in turn, and the wider claim pattern; a test fails for each, and all pass
+      on the real tree.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import re
+
+      import pytest
+
+      import tests.checks.contracts.test_telemetry_dimension_contracts as dims
+      import tests.checks.contracts.test_telemetry_production_cutover as cutover
+      import tests.decisions.test_citations as cites
+      from scripts.decisions import citations
+
+      joined = cites.test_every_joiner_is_refused_and_named_in_full
+      cases = joined.pytestmark[0].args[1]
+
+
+      def fails(test, *rows):
+          for row in rows or ((),):
+              try:
+                  test(*row)
+              except AssertionError:
+                  return True
+          return False
+
+
+      def cited(pattern):
+          with pytest.MonkeyPatch.context() as patch:
+              patch.setattr(citations, "_LEFT", re.compile(pattern))
+              return fails(joined, *((case,) for case in cases))
+
+
+      whole = citations._LEFT.pattern
+      signs = r"[/&+;,\u2010-\u2015\u2212-]"
+      words = citations._WORDS.split("|")
+      assert whole.count(citations._WORDS) == whole.count(signs) == 1 and not cited(whole)
+      single = ["/", "&", "+", ";", ",", "-", r"\u2212", *(rf"\u201{n}" for n in range(6))]
+      dropped = [whole.replace(citations._WORDS, "|".join(w for w in words if w != word)) for word in words]
+      dropped += [whole.replace(signs, "(?:" + "|".join(re.escape(s) if len(s) == 1 else s for s in single if s != sign) + ")") for sign in single]
+      dropped += [whole.replace(r"|\.\.+)", ")"), whole.replace("(?:and|or|to)", "(?:and|or)"), whole.replace(r"\s*\(?(?:", r"\s*(?:")]
+      assert whole not in dropped
+      assert [p for p in dropped if not cited(p)] == []
+
+      real, pin = dims._text, dims.test_dimension_write_paths_name_the_telemetry_writer
+      owner = "    # rec-4210 owns the attribute update.\n"
+      first, second, third = real("ops_tenants").split(owner)
+      assert "rec-4210" in third and not fails(pin)
+      for text in (first + second + owner + third, first + owner + second + third):
+          dims._text = lambda name, text=text: text if name == "ops_tenants" else real(name)
+          assert fails(pin)
+
+      claim, pattern = cutover.test_the_not_served_pattern_refuses_served_by_no_function, cutover._NOT_SERVED
+      assert not fails(claim)
+      cutover._NOT_SERVED = re.compile(pattern.pattern.replace("(?:deployed )?", "deployed "), re.IGNORECASE)
+      assert cutover._NOT_SERVED.pattern != pattern.pattern and fails(claim)
+      print(len(dropped), "joiners pinned, both owner comments pinned, narrow claim pattern refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the new tests do not exist).
+    fix_if: a dropped joiner or comment passes; add the case that tells it from the real one. The joiner test takes one parameter and the other two tests none, because this step calls them itself.
+    hermetic: true
+    expected_literals: ["28 joiners pinned, both owner comments pinned, narrow claim pattern refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new tests once; a registry entry would be a test of the tests.
+  - step: 5
+    phase: pre-deploy
+    action: The three test files pass, and no code or contract changes.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/decisions/test_citations.py tests/checks/contracts/test_telemetry_dimension_contracts.py tests/checks/contracts/test_telemetry_production_cutover.py -q
+      test -z "$(git diff --name-only origin/main...HEAD -- scripts src docs/contracts)"
+      echo "tests only"
+    expected: every test passes and the last line prints; run it on the committed build.
+    fix_if: a test fails, or a file outside the scope changed; restore it. If the fetch fails, run the step again; never drop the diff line.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: tests/decisions/test_citations.py
+    behavior: every joining word and sign is refused, and the refusal quotes the whole text
+    verification_step: 1
+    test_selector: tests/decisions/test_citations.py::test_every_joiner_is_refused_and_named_in_full
+    red_green_expectation: red before (the test does not exist), green after; step 4 shows it red for each dropped joiner
+  - source: tests/checks/contracts/test_telemetry_dimension_contracts.py
+    behavior: the owner of the attribute update stands in the comment above both populated_by keys
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_telemetry_dimension_contracts.py::test_dimension_write_paths_name_the_telemetry_writer
+    red_green_expectation: red before when a comment is taken away (the present test passes on the change history), green after
+  - source: tests/checks/contracts/test_telemetry_production_cutover.py
+    behavior: the claim that no function serves transcript text is refused on its own, in both wordings
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_telemetry_production_cutover.py::test_the_not_served_pattern_refuses_served_by_no_function
+    red_green_expectation: red before (the narrow pattern misses it), green after
+constraints:
+  - Nothing is loosened (Decision 235). The one assertion that is replaced becomes stricter, and the one test that is renamed keeps its body.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: the CI code reviews of PR 3648 (rec-7186), PR 3632 (rec-6781) and PR 3650 (rec-7099). One outcome, a guard on contract text that fails when what it guards is lost; test files only, one kind of risk; each bundled rec closes whole on its own acceptance."
+  - "rec-7274 is more than tidiness: the change history of ops_tenants.yaml names rec-4210, and history is never edited, so the present assertion cannot fail."
+  - "The build records two weakening_dispositions, both refactor: [assertion-changed] test_dimension_write_paths_name_the_telemetry_writer, cited as the same node, and [test-removed] test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server, cited as tests/checks/contracts/test_telemetry_production_cutover.py::test_pc01_names_the_telemetry_reader_and_pc06_the_content_reader."
+  - "Graduated shards telemetry-writer-contract-paths, telemetry-dimension-contract-guards, telemetry-writer-contract-states-production, shared-reader-holds-no-telemetry-grant, telemetry-cutover-stale-reference-guard and unread-decision-citations-are-named are kept as they are: they name tests whose names do not change."
+  - "Measured 2026-12-26 with the prototype on c78b1bdc: the three files pass, and step 4 refuses all 31 losses. The full tier was not run on it. Prototype: /mnt/project-files/project-config/rec-7278/PROTOTYPE.diff (outside the repo)."
+  - "Selection: within_budget (5 to 16 s of tests predicted). red_overlap 2026-12-26: clear. No open pull request and no unbuilt plan edits these four files."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The three test files, then the one line of the graduated record, then the graduation shard of step 1.
+  - The two weakening_dispositions of this plan, as context names them.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable verification failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7278, rec-7274 and rec-7279; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
