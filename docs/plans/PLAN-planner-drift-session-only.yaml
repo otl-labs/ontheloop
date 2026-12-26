@@ -100,7 +100,7 @@ infrastructure_dependencies:
   - >-
     The policy edit goes through the PR -> CI pipeline (Decision 283): one in-budget inline policy update, guard PASS, applied by the
     merge's own push run from the plan step 8 reads.
-  - "Live read 2026-12-24 (agent_platform profile): both roles' trusts and the planner's policy match main's HCL; the planner's three statements to remove are present; no open pull request touches terraform/personal."
+  - "Live read 2026-12-24 (agent_platform profile): both roles' trusts and the planner's policy match main's HCL; the planner's three statements to remove are present (rec-6662 has since removed one); no open pull request touches terraform/personal."
   - No Lambda-packaged file is in scope, so no code deploy. No new Terraform variable, attribute read or expression form, so the trusted screen needs no policy row (step 2 runs it).
 acceptance_criteria:
   - The planner role's live trust is one statement, admitting only main's reserved drift session.
@@ -184,7 +184,8 @@ verification_plan:
     expected: ARTIFACTS_UNDER_PR_ROLE with the run id, then THREE_ROWS.
     fix_if: >-
       No ARTIFACTS line - do not post the block; a failed sign-in or upload goes to the plan owner. No THREE_ROWS - another
-      change is planned, or main moved; find it before anything else.
+      change is planned, or main moved; find it before anything else. A State other than CHANGES in the comment judged no plan:
+      bring main in by update-branch and run this step again on the new head.
     hermetic: false
     graduation: not-applicable
   - step: 6
@@ -206,13 +207,14 @@ verification_plan:
   - step: 7
     phase: pre-deploy
     action: >-
-      ADMIN BLOCK, operator-run in AWS CloudShell as the break-glass user, on words that name it, between minute 20 and minute 45 of an
-      hour (after the drift run at minute 17). The build fills SRC with the PR's full, green, reviewed and approved head. The
-      block fetches main and that head from GitHub; refuses unless the head changes exactly the four scope files under terraform/ and adds no block
-      or data source; checks the convergence record; installs the pinned terraform against HashiCorp's SHA256SUMS; plans only
-      the two roles; applies only when the plan is exactly those two updates with exactly those attributes; then reads both live
-      trusts back. It prints markers, addresses, attribute names, subject forms and one undo line, never a value, an ARN or an account id. Errors go to $HOME/pds-tf.err, read in CloudShell only. The
-      operator's paste is the direction for the apply (Decision 283 cl.3).
+      ADMIN BLOCK, operator-run in AWS CloudShell as the break-glass user, on words that name it, between minute 20 and minute 45 of
+      an hour (after the drift run at minute 17). The build fills SRC with the PR's full, green, reviewed and approved head. The
+      block fetches main and that head from GitHub; refuses unless the head changes exactly the four scope files under terraform/
+      and adds no block or data source; checks the convergence record; installs the pinned terraform against HashiCorp's SHA256SUMS;
+      plans only the two roles; applies only when the plan is exactly those two updates with exactly those attributes; then reads
+      both live trusts back. It prints markers, addresses, attribute names, subject forms and one undo line, never a value, an ARN
+      or an account id. Errors go to $HOME/pds-tf.err, read in CloudShell only. The operator's paste is the direction for the apply
+      (Decision 283 cl.3).
     command: |-
       ( set -o pipefail; SRC=<full build PR head sha>; WANT=1; G=https://github.com/otl-labs/ontheloop.git
       W="${TMPDIR:-/tmp}/pds"; L="$HOME/pds-tf.err"; rm -rf "$W"; mkdir -p "$W/bin"; : > "$L"; trap 'rm -rf "$W"' EXIT
@@ -249,51 +251,88 @@ verification_plan:
       statements=1 subjects=ref:refs/heads/main; TRUSTED_PLAN refs=terraform-plan-trusted.yml@refs/heads/main; the undo line.
     fix_if: >-
       WRONG_MINUTE: paste again inside the window. CLI_HISTORY_ON or a setup marker: nothing changed; fix and paste again.
-      SCREEN_REFUSED: nothing ran; main moved under terraform/, so update the branch, redo steps 5 and 6 and re-post. RECORD_NOT_CLEAR:
-      nothing ran; wait for the pending or red state to clear by its own path. PLAN_FAILED: nothing applied; the operator reads the
-      error file in CloudShell, and if the state lock is held (a slow drift run), waits for that run to end and pastes again inside the
-      window; any other cause goes to the plan owner. APPLY_SKIPPED: nothing applied; report the printed plan to the plan owner. APPLY_FAILED, or trust lines other than expected: do not merge; the operator pastes the undo form, and the
-      plan owner is told.
+      SCREEN_REFUSED: nothing ran; main moved under terraform/, so update the branch, redo steps 5 and 6 and re-post.
+      RECORD_NOT_CLEAR: nothing ran; wait for the pending or red state to clear by its own path. PLAN_FAILED: nothing applied; the
+      operator reads the error file in CloudShell, and if the state lock is held (a slow drift run), waits for that run to end and
+      pastes again inside the window; any other cause goes to the plan owner. APPLY_SKIPPED: nothing applied; report the printed
+      plan to the plan owner. APPLY_DONE with an empty or missing PLANNER or TRUSTED_PLAN line: that read failed, which says nothing
+      about the change; run step 10's two trust reads from the session and go by them. APPLY_FAILED: do not merge; run the same two
+      reads. Both print false and the planner still has two statements - nothing changed, so there is nothing to undo; the plan
+      owner reads the cause before another paste. Anything else, or a trust line that was read and is wrong: do not merge; the
+      operator pastes the undo form, and the plan owner is told.
     hermetic: false
     graduation: not-applicable
   - step: 8
     phase: pre-deploy
     action: >-
-      Re-run the trusted plan on the same head (the command's first pass starts it) and, when its comment arrives, run the command
-      again to check that no trust change is left, and that no
-      drift run since the block turned the record red. Then merge at once, before the next drift run at minute 17 if possible
-      and never later than 2 hours after APPLY_DONE.
+      Get a trusted plan made after the block, on the head that will merge. The first pass starts it: update-branch when main has
+      moved (a new push event, so the run reads main as it is now), a re-run only when it has not, because a re-run keeps the old
+      main commit and the job then refuses the pull request (base_not_ancestor_of_main). Later passes read the result, the merging
+      head's packages and every drift run since the block. update-branch makes a new head: SRC and the block stay as they are, the
+      operator's approval stays (stale reviews are not dismissed), and merge_pr waits for that head's checks and code review. Then
+      merge at once, before the next drift run at minute 17 if possible and never later than 2 hours after APPLY_DONE.
     command: |-
-      N=<build PR number>; T1=<APPLY_DONE as YYYY-MM-DDTHH:MM:00Z>; A=repos/otl-labs/ontheloop; H=$(gh api "$A/pulls/$N" --jq .head.sha); F=$(mktemp)
-      R=$(gh api "$A/actions/workflows/terraform-plan-trusted.yml/runs?head_sha=$H&per_page=1" --jq ".workflow_runs[0] | select(.status == \"completed\" and .updated_at < \"$T1\") | .id")
-      [ -n "$R" ] && gh api -X POST "$A/actions/runs/$R/rerun" && echo "RERUN_STARTED $R"
-      gh api "$A/issues/$N/comments?per_page=100" --jq ".[] | select(.created_at > \"$T1\") | select(.body | startswith(\"### terraform/personal speculative plan (trusted, Decision 238)\")) | .body | @json" | grep -F "$H" | tail -n 1 | jq -r . > "$F"
-      grep -qF "0 to import, 0 to add, 1 to change, 0 to destroy (0 replaced)." "$F" && grep -qF "Predicted guard verdict: PASS" "$F" &&
-      [ "$(grep '^| aws_' "$F")" = '| aws_iam_role_policy.github_ci_planner | update | policy |' ] && echo ONLY_THE_POLICY
-      for R in $(gh api "$A/actions/workflows/terraform-drift.yml/runs?per_page=10" --jq ".workflow_runs[] | select(.created_at > \"$T1\" and .conclusion != \"success\") | .id"); do
-      J=$(gh api "$A/actions/runs/$R/jobs" --jq '.jobs[0].id'); gh api "$A/actions/jobs/$J/logs" | grep -q 'Argument list too long' && echo "DRIFT_RUN $R CRASHED_UNRECORDED" || echo "DRIFT_RUN $R CHECK_IT"; done; echo DRIFT_READ
-    expected: RERUN_STARTED on the first pass; on the second, ONLY_THE_POLICY, then DRIFT_READ with no CHECK_IT line before it.
+      N=<build PR number>; T1=<APPLY_DONE as YYYY-MM-DDTHH:MM:00Z>; S=$T1; A=repos/otl-labs/ontheloop; D=$(mktemp -d)
+      H=$(gh api "$A/pulls/$N" --jq .head.sha); C="$A/commits/$H/check-runs?check_name=ducklake-artifacts"
+      IFS=$'\t' read -r R AT ST < <(gh api "$A/actions/workflows/terraform-plan-trusted.yml/runs?per_page=100" --jq "[.workflow_runs[] | select(.head_sha == \"$H\")][0] // empty | [.id, .run_started_at, .status] | @tsv")
+      if [ -z "$R" ]; then echo PLAN_NOT_STARTED
+      elif [[ "$AT" < "$S" ]]; then B=$(gh api "$A/compare/main...$H" --jq .behind_by)
+        if [ "$B" = 0 ]; then gh api -X POST "$A/actions/runs/$R/rerun" > /dev/null && echo "PLAN_RERUN $R"
+        else gh api -X PUT "$A/pulls/$N/update-branch" -f expected_head_sha="$H" > /dev/null && echo "BRANCH_UPDATED from $H"; fi
+      elif [ "$ST" != completed ]; then echo "PLAN_RUNNING $R"
+      else gh api "$A/issues/$N/comments?since=$S&per_page=100" --jq ".[] | select(.user.login == \"github-actions[bot]\" and .created_at > \"$S\") | select(.body | startswith(\"### terraform/personal speculative plan (trusted, Decision 238)\")) | .body | @json" | grep -F "$H" | tail -n 1 | jq -r . > "$D/plan"
+        if ! grep -qE '^State: (CHANGES|NO_CHANGES)$' "$D/plan"; then echo "PLAN_NOT_JUDGED $(grep -E '^(State:|REFUSED )' "$D/plan" | tr '\n' ' ')"
+        elif grep -qE '^\| aws_iam_role\.github_ci_(planner|trusted_plan) ' "$D/plan"; then echo TRUST_STILL_PLANNED
+        elif [ "$(grep '^| aws_' "$D/plan")" = '| aws_iam_role_policy.github_ci_planner | update | policy |' ] && grep -qF "0 to import, 0 to add, 1 to change, 0 to destroy (0 replaced)." "$D/plan" && grep -qF "Predicted guard verdict: PASS" "$D/plan"; then echo "ONLY_THE_POLICY $H"
+        else echo OTHER_PLAN; grep -E '^(\| aws_|Predicted|State)' "$D/plan"; fi; fi
+      J=$(gh api "$C" --jq '.check_runs[0] | select(.conclusion == "success") | .id')
+      [ -n "$J" ] && gh api "$A/actions/jobs/$J/logs" > "$D/art" && grep -qF "DUCKLAKE_PR_UPLOAD_OK: 10 packages and inputs.json at lambda-packages/pr/$H/" "$D/art" && echo PACKAGES_UP || echo PACKAGES_NOT_READ
+      for R in $(gh api "$A/actions/workflows/terraform-drift.yml/runs?per_page=20" --jq ".workflow_runs[] | select(.run_started_at > \"$T1\") | .id"); do
+        [ "$(gh api "$A/actions/runs/$R" --jq .status)" = completed ] || { echo "DRIFT_RUN $R RUNNING"; continue; }
+        J=$(gh api "$A/actions/runs/$R/jobs" --jq '.jobs[0].id'); gh api "$A/actions/jobs/$J/logs" > "$D/log" || { echo "DRIFT_RUN $R LOG_NOT_READ"; continue; }
+        if grep -qE '^[^ ]+Z (##\[error\]CONVERGENCE_STALE_MARKER_ESCALATED|Wrote red convergence record|Prior convergence record status: red)' "$D/log"; then echo "DRIFT_RUN $R RECORD_RED"
+        elif grep -qE '^[^ ]+Z ##\[error\]OIDC_ASSUME_FAILED' "$D/log"; then echo "DRIFT_RUN $R SIGN_IN_FAILED"; else echo "DRIFT_RUN $R WROTE_NO_RED"; fi; done; echo DRIFT_READ
+    expected: >-
+      First pass BRANCH_UPDATED or PLAN_RERUN. Last pass ONLY_THE_POLICY with the head that will merge, PACKAGES_UP, then DRIFT_READ
+      with only WROTE_NO_RED drift runs before it.
     fix_if: >-
-      Any other row, or a guard verdict other than PASS - do not merge; the operator pastes the undo form and the
-      plan owner is told. No comment yet - wait for the run, never merge without it. CHECK_IT - wait for the run to end and read it;
-      if it turned the record red the merge's apply would refuse, so do not merge: the operator pastes the undo form, and the record heals by review of
-      the drift rec and deploy-paths.yaml's acknowledge-and-retry dispatch.
+      Only TRUST_STILL_PLANNED, or a SIGN_IN_FAILED that repeats as below, is evidence against the change. PLAN_NOT_STARTED or
+      PLAN_RUNNING - wait and run it again. No start line on the first pass (update-branch refused, a conflict) - merge main in and
+      push, which starts the plan too. PLAN_NOT_JUDGED (a refusal, an error or no comment) - no plan was read, so nothing is known:
+      set S to the current minute and run it again, which starts a new plan. TRUST_STILL_PLANNED - the live trusts are not the pull
+      request's: do not merge; the operator pastes the undo form and the plan owner is told. OTHER_PLAN - do not merge yet; the
+      trusts are right and something else is planned or the guard differs: find it with the plan owner, no undo. PACKAGES_NOT_READ -
+      wait for the job, then step 5's fix_if. RUNNING or LOG_NOT_READ - wait and read it again. SIGN_IN_FAILED - re-run that run
+      once (POST actions/runs/<id>/rerun-failed-jobs); a second refusal by AWS is a real fault: undo. RECORD_RED - the merge's apply
+      would refuse, and the record's heal plans main, which would put the old trusts back; so do not merge, the operator pastes the
+      undo form, and the record heals by review of the drift rec and deploy-paths.yaml's acknowledge-and-retry dispatch. Not ready
+      90 minutes after APPLY_DONE, whatever the reason - ask for the undo paste and do this step another day; that is the clock, not
+      a finding against the change.
     hermetic: false
     graduation: not-applicable
   - step: 9
     phase: post-deploy
-    action: Confirm the merge's own push run applied the saved plan.
-    command: >-
-      M=<merge sha>; A=repos/otl-labs/ontheloop/actions;
-      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq '.workflow_runs[0] |
-      select(.conclusion == "success") | .id') && test -n "$R" && gh api "$A/runs/$R/jobs" --jq '[.jobs[] | select(.name ==
-      "apply-sandbox") | .steps[] | select((.name | startswith("Terraform apply (same plan file")) and .conclusion ==
-      "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
+    action: >-
+      Confirm the merge's own push run applied the saved plan, in apply-sandbox, or in gated-apply when the plan reviewer returned
+      REVISE and the operator approved it (Decision 265).
+    command: |-
+      M=<merge sha>; A=repos/otl-labs/ontheloop/actions
+      IFS=$'\t' read -r R ST C < <(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?per_page=100" --jq "[.workflow_runs[] | select(.head_sha == \"$M\" and .event == \"push\")][0] // empty | [.id, .status, .conclusion // \"none\"] | @tsv")
+      if [ -z "$R" ]; then echo RUN_NOT_FOUND; else
+      gh api "$A/runs/$R/jobs" --jq "def step(\$j; \$s): [.jobs[] | select(.name == \$j) | .steps[] | select(.name | startswith(\$s)) | .conclusion][0];
+        [step(\"apply-sandbox\"; \"Terraform apply (same plan file\"), step(\"gated-apply\"; \"Terraform apply (gated\")] as \$a |
+        if \$a | index(\"success\") then (if \"$C\" == \"success\" then \"APPLIED\" else \"APPLIED_BUT_RUN_$C\" end) elif \$a | index(\"failure\") then \"APPLY_FAILED\" elif \"$ST\" != \"completed\" then \"NOT_YET $ST\"
+        else \"NOTHING_APPLIED \" + ([.jobs[] | select(.conclusion != \"skipped\") | .name + \"=\" + .conclusion] | join(\" \")) end + \" run=$R\""; fi
     expected: APPLIED with the run id.
     fix_if: >-
-      The run waits - the plan reviewer returned REVISE and Decision 265 sends it to the operator's tf-gated-apply approval; put the
-      review and the run link in front of them within the 2 hours. The run failed - read its job and
-      report it to the plan owner. Never apply by hand; a red record heals by deploy-paths.yaml's reconcile row.
+      RUN_NOT_FOUND - look again in a minute. NOT_YET waiting - the plan reviewer returned REVISE and Decision 265 sends it to the
+      operator's tf-gated-apply approval; put the review and the run link in front of them within the 2 hours. NOTHING_APPLIED - no
+      apply was tried (the reviewer gave no verdict, a step before the apply failed, or the run was cancelled), so it says nothing
+      about the change: read the job, re-run that run once (POST runs/<id>/rerun-failed-jobs, or rerun when it was cancelled), and
+      report a second one to the plan owner; when the operator rejected the approval, or the record refused the run, go to the plan
+      owner instead. APPLIED_BUT_RUN_failure - the policy is applied; steps 10 and 11 still decide, and the plan owner reads why the
+      record write failed. APPLY_FAILED - report it to the plan owner; a stale saved plan is not a fault in the change either. Never
+      apply by hand; a red record heals by deploy-paths.yaml's reconcile row, never by the revert.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -309,7 +348,10 @@ verification_plan:
       r planner | jq -e --arg c $C '(.Statement | length == 1) and ([.Statement[].Condition.StringLike[$c + ":sub"]] | flatten | length > 0 and all(endswith(":ref:refs/heads/main") and (test("[*?]") | not))) and ([.Statement[].Condition.StringEquals["sts:RoleSessionName"]] == ["tf-drift-convergence-writer"])' &&
       r trusted-plan | jq -e --arg c $C '[.Statement[].Condition.StringEquals[$c + ":job_workflow_ref"]] | flatten == ["otl-labs/ontheloop/.github/workflows/terraform-plan-trusted.yml@refs/heads/main"]' && echo LIVE_AS_PLANNED
     expected: true three times, then LIVE_AS_PLANNED (each read printed false on 2026-12-24, before the change).
-    fix_if: false or an error - compare with the HCL and the applied run, report to the plan owner; never edit the live role.
+    fix_if: >-
+      An aws error, or fewer than three printed values with none false - the read failed and says nothing about the roles: repeat
+      it. false before step 9 prints APPLIED - not due yet. false after it, twice a few minutes apart - compare with the HCL and the
+      applied run, report to the plan owner; never edit the live role.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -317,17 +359,27 @@ verification_plan:
     after_merge_due_days: 3
   - step: 11
     phase: post-deploy
-    action: Read the first terraform-drift.yml run that started after step 9's apply ended; it signs in as the planner role.
-    command: >-
-      R=<id of the first terraform-drift.yml run on main created after step 9's apply finished>; A=repos/otl-labs/ontheloop/actions;
-      gh api "$A/runs/$R" --jq '[.head_branch, .conclusion, .path] | @tsv' | grep -qxF "$(printf
-      'main\tsuccess\t.github/workflows/terraform-drift.yml')" && gh api "$A/runs/$R/jobs" --jq '[.jobs[].steps[] | select((.name |
-      startswith("Configure AWS credentials (OIDC -- planner role")) or (.name | startswith("Terraform plan (drift check")))
-      | .conclusion] | . == ["success", "success"]' | grep -qx true && echo "DRIFT_RUN_GREEN run=$R"
-    expected: DRIFT_RUN_GREEN with the run id (the workflow runs hourly).
+    action: >-
+      Read the terraform-drift.yml runs that started after step 9's apply ended, oldest first, up to the first that signed in as the
+      planner role and planned. A run that skipped because the state lock was held, or broke before it planned, proves nothing
+      either way; the next hourly run does.
+    command: |-
+      T2=<end of step 9's apply as YYYY-MM-DDTHH:MM:SSZ>; A=repos/otl-labs/ontheloop/actions; D=$(mktemp -d)
+      for R in $(gh api "$A/workflows/terraform-drift.yml/runs?per_page=100" --jq "[.workflow_runs[] | select(.head_branch == \"main\" and .created_at > \"$T2\") | .id] | sort | .[]"); do
+      IFS=$'\t' read -r ST C < <(gh api "$A/runs/$R" --jq '[.status, .conclusion // "none"] | @tsv'); [ "$ST" = completed ] || { echo "NOT_YET run=$R"; break; }
+      J=$(gh api "$A/runs/$R/jobs" --jq '.jobs[0].id'); gh api "$A/jobs/$J/logs" > "$D/log" || { echo "LOG_NOT_READ run=$R"; break; }
+      if grep -qE '^[^ ]+Z ##\[error\]OIDC_ASSUME_FAILED' "$D/log"; then echo "SIGN_IN_FAILED run=$R"
+      elif grep -qE '^[^ ]+Z Drift check: ' "$D/log" && [ "$C" = success ]; then echo "DRIFT_RUN_GREEN run=$R"; break
+      elif grep -qE '^[^ ]+Z Drift check: ' "$D/log"; then echo "PLANNED_THEN_$C run=$R"
+      else echo "NOT_PLANNED $C run=$R"; fi; done; echo RUNS_READ
+    expected: DRIFT_RUN_GREEN with the run id, then RUNS_READ (the workflow runs hourly).
     fix_if: >-
-      The sign-in failed - drift detection has no identity; tell the operator at once and open the revert PR with its block. The
-      plan step failed - read the run, a removed grant had a user after all.
+      RUNS_READ alone, NOT_YET or LOG_NOT_READ - read again after the next hourly run. NOT_PLANNED success - the lock was held; read
+      the next run. NOT_PLANNED or PLANNED_THEN with failure - read the log: AccessDenied for the planner role means a removed grant
+      had a user after all, so report it to the plan owner with the call it names; any other cause is not this change, and the next
+      run decides. SIGN_IN_FAILED - re-run that run once (POST runs/<id>/rerun-failed-jobs); if AWS refuses the sign-in again (Not
+      authorized to perform sts:AssumeRoleWithWebIdentity) while other jobs on main sign in, drift detection has no identity: tell
+      the operator at once and open the revert PR with its block.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -405,6 +457,7 @@ context:
   - "Operator approval: Benjamin, 2026-12-22 23:40Z, \"Write all four plans\" (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyG5UuhfEH8Adfmg1yUu4Bey): this plan, its merge on green after the first critique PROCEED, and closing rec-4619, rec-4627 and rec-4629 once step 11 passes."
   - "Decision-scout r1: FLAGS_FOUND. Decisions triaged: 265 of 265. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5. CITE: 143, 223, 235, 237, 238, 244, 247, 256, 265, 277, 283. Flag 277 WARN (the window's drift reading was overstated) -> infrastructure_dependencies and step 8 corrected; 265 -> step 9 and the card; 283 -> the card shows the planned rows."
   - "Decision-scout r2 (amendment 1, step 5's upload folder): NO_FLAGS. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5. CITE: unchanged."
+  - "Amendment 2 (audit finding on rec-6600): a run that gave no verdict no longer reads as a failed change, in steps 5 and 7-11 and the rollback. A re-run keeps the original GITHUB_SHA (docs.github.com, re-run workflows and jobs), and trusted_plan_overlay.py refuses a merge ref whose base is newer. Checked read-only against past runs: step 9 on 48103915315 (gated apply), 51618412661 and 43871111764 (review failure, no apply); step 11 on the crashed drift runs of 2026-12-23."
   - "Closed after step 11, not bundled, because their own acceptance names other fixes: rec-4627 and rec-4629 concern the session step 10 shows is gone; rec-4619's remaining ask was settled by Decision 238 cl.4. The operator approved closing them on the same card."
   - "Dependencies met: rec-6598 live, rec-6599 merged 7c736225 and proven, rec-4230 live 454a045b."
   - "Decided with notice: the role description is corrected in the same two-role apply (it names a job the role lost)."
@@ -477,6 +530,19 @@ gate_rounds:
       - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "a weakening line from test_terraform_github_plan_trusted.py cites test_obligations[4]", disposition: build-note}
       - {id: "5d:verification_plan[step=11].command", severity: nit, origin: judgement, anchor: "verification_plan[step=11].command", subject: "if that drift run logged a skip because the state lock was held, read the next hourly run instead", disposition: build-note}
       - {id: "5c:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "the screen does not count statement or condition blocks; the two-role target and the exact rows bound the apply, so never widen them", disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160594146711
+    findings:
+      - {id: "5d:infrastructure_dependencies[2]", severity: nit, origin: judgement, anchor: "infrastructure_dependencies[2]", subject: "the build removes two statements, since rec-6662 took one after the dated read; the lower count is not drift", disposition: build-note}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[0].test_selector", subject: "the grants half is held by test_planner_policy_is_the_drift_set_alone, which step 1 runs", disposition: build-note}
+      - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "a weakening line from test_terraform_github_plan_trusted.py cites test_obligations[4]", disposition: build-note}
+      - {id: "8:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose (.github/workflows/terraform-github-plan.yml)", subject: "keep the header edit, and keep the card's code-owner line explicit", disposition: build-note}
+      - {id: "5d:verification_plan[step=8].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=8].expected", subject: "step 8's first pass may already print ONLY_THE_POLICY when a push started the plan after APPLY_DONE; that is the wanted end state", disposition: build-note}
+      - {id: "5d:test_obligations[1].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[1].test_selector", subject: "PERSONAL_WORKFLOW is a string: wrap it in a one-element set in the guard and in test_trusted_plan_identity.py, so it is never iterated by character", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -487,12 +553,15 @@ execution_steps:
   - "tests/checks/iam_tf/test_planner_has_no_pr_trust.py -- write it first and see its two real-tree tests fail."
   - "terraform/personal (four files), then the two checks, the restated tests, the workflow header and the contract, as scoped. git mv the two records to entries/deprecated/ (Decision 176 pt 5)."
   - "Run steps 1-4, open the PR and get checks and code review green. Then run steps 5 and 6 and post the card the constraints describe, with step 7's block, SRC filled."
-  - "After the operator's paste: step 8, then merge at once with scripts.session.merge_pr. If anything blocks the merge for 2 hours, the operator pastes the undo form."
+  - "After the operator's paste: step 8 until its last pass, on the head it names, then merge at once with scripts.session.merge_pr. If the merge is not ready 90 minutes after APPLY_DONE, ask the operator for the undo form."
   - "After the merge: steps 9-11, then the proof PR (docs/plans/proof/planner-drift-session-only.yaml, post-merge-proof.yaml), which alone carries Resolves: rec-6600. Then close rec-4619, rec-4627 and rec-4629 through the ops portal (not the proof PR), naming the approval card, and any tf_drift rec a drift run filed for this plan's own window, naming step 9's run; and tell the coordinator, since rec-6601 waits on this."
   - "Report: what was implemented, verification results"
 rollback: >-
-  Before the merge: step 7's block again with SRC set to the main sha it printed and WANT=2, which puts both trusts and the
-  description back. After the merge, in this order: a revert PR with green checks; step 6; the same block with SRC set to that PR's
-  head and WANT=2, on the operator's words; then step 8's command on the revert PR, because the block makes its saved plan stale and
-  a push apply never plans again. Merge the revert only when the new comment shows the planner's policy as the one row, with guard
-  PASS; its merge restores the policy.
+  Undo only on a finding against the change (a wrong live trust, a sign-in AWS refuses twice, a removed grant that had a user), a
+  red record before the merge, or step 8's clock; never because a run, read or review gave no answer. Before the merge: step 7's
+  block again with SRC set to the main sha it printed and WANT=2, which puts both trusts and the description back. SCREEN_REFUSED
+  there means main moved under terraform/ since: paste it with SRC set to main's current head. APPLY_SKIPPED with no rows means
+  there was nothing to undo. After the merge, in this order: a revert PR with green checks; step 6; the same block with SRC set to
+  that PR's head and WANT=2, on the operator's words; then step 8 on the revert PR with T1 set to that paste's APPLY_DONE, because
+  the block makes its saved plan stale and a push apply never plans again. Merge the revert only on ONLY_THE_POLICY (or, when step 9
+  never applied, on OTHER_PLAN showing State: NO_CHANGES alone); its merge restores the policy, and step 9 reads it.
