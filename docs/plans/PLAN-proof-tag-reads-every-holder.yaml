@@ -1,0 +1,229 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: proof-tag-reads-every-holder
+intent: >-
+  The awaiting-proof tag keeps being set and cleared however many recs hold it. Today the run that keeps it reads one page of
+  100 holders and writes nothing once there are more, so from then on no tagged rec could close, even with its proof on main
+  (rec-7308; Decision 298). It also says in the code why the tag's writer is handed in (rec-7283).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-proof-tag-reads-every-holder.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7308 (Medium, ws-release-prep) with rec-7283 (Low), both review findings on
+  PR 3655 (rec-6732) in one module. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:55, dec:128, dec:201, dec:235, dec:298, dec:299, dec:316]
+scope:
+  - file: scripts/ops_portal/recs_by_tag.py
+    action: Create
+    purpose: >-
+      recs_by_tag(reader, tag, status) returns every rec that carries a tag in the given statuses. It follows the verb's own
+      cursor (the last row's last_updated_timestamp|id) until a page holds everything the reader still announces, or adds no new
+      rec, so a cursor that does not move ends the loop. A rec updated between two page reads jumps ahead of the cursor and is
+      missed, so a read that returns fewer recs than its first page announced is repeated once from the start; a second short
+      read raises "recs_by_tag <tag>: <n> recs announced, only <m> returned". It takes the reader from the caller and imports
+      no first-party module. 21 statements in the scratch build.
+  - file: scripts/ops_portal/awaiting_proof_tag.py
+    action: Modify
+    new_imports: [scripts.ops_portal.recs_by_tag]
+    purpose: >-
+      _holders returns the ids recs_by_tag reads; its own single-page call, its raise above 100 and _PAGE go. reconcile and check
+      do not change, so a read that stays short still writes nothing and exits 1. One comment above reconcile says that
+      .importlinter keeps scripts.ops_portal below scripts.ops_data_portal, which is why the writer is handed in (rec-7283).
+  - file: tests/ops_portal/test_recs_by_tag.py
+    action: Create
+    purpose: >-
+      Unit tests against a fake verb that orders newest first, serves rows strictly past the cursor and caps a page at 100. For 0,
+      1, 100, 101, 200 and 250 recs, with distinct and with shared timestamps, every rec comes once, the cursors are exactly the
+      last rows of the pages before, and no page is read for nothing. A rec updated between two pages is still returned. A cursor
+      that does not move, and an empty page while more recs are announced, each raise after two passes of two reads.
+  - file: tests/ops_portal/test_awaiting_proof_tag.py
+    action: Modify
+    purpose: >-
+      Adds test_reconcile_pages_past_one_hundred_holders: 250 holders, one still awaiting, 249 cleared once each, three tag reads,
+      exit 0. The Store fake's tag read gains the verb's order, cursor and 100-row cap, and _rec a last_updated_timestamp. No
+      existing assertion changes: test_unreadable_input_writes_nothing_and_exits_1 still expects exit 1 and no write when the
+      reader announces one holder more than it returns.
+bundled_recommendations: [rec-7308, rec-7283]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "With 250 tagged recs, of which one still awaits its proof, the reconcile clears the other 249 and exits 0; on main it writes nothing and exits 1."
+  - "Every tagged rec is read exactly once at any page boundary, shared timestamps included, and the paging always ends."
+  - "When two reads both return fewer recs than the reader announced, nothing is written and the job exits 1, as today."
+  - "At 100 holders or fewer the reconcile makes the same single tag read and the same writes as on main."
+  - "The module says why the writer is handed in."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The reconcile works past 100 holders, and the paging loses no rec, reads none twice and always ends. The first node is rec-7308's acceptance.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_pages_past_one_hundred_holders"
+      "tests/ops_portal/test_recs_by_tag.py::test_every_row_is_read_once_in_as_few_pages_as_possible"
+      "tests/ops_portal/test_recs_by_tag.py::test_a_rec_updated_between_two_pages_is_not_lost"
+      "tests/ops_portal/test_recs_by_tag.py::test_a_read_that_stays_short_raises" -q
+    expected: exit 0; red before (the nodes are absent on main, and against main's awaiting_proof_tag.py the first one fails)
+    fix_if: a node fails; fix the code, never the counts it expects
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: proof-tag-reads-every-holder
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      What the tag's reconcile and its caller did before still holds, and the import contracts are kept. hermetic: false because
+      the step re-runs whole test files.
+    command: >-
+      bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -m pytest tests/ops_portal/test_awaiting_proof_tag.py tests/ci/test_range_aware_consumers.py
+      tests/ops_data_portal/test_awaiting_proof_close_gate.py tests/test_rec_trailer_acceptance.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the graduated record close-waits-for-proof-reconcile already guards these nodes, and the full tier runs the files
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live, read-only. The helper pages the production reader's own timestamps - the ws-release-prep tag has several hundred open
+      recs (570 on 2026-12-26, six pages) - and its count equals the total the reader announces for the tag. Then the read-only
+      check verb runs through it.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.ops_portal.recs_by_tag import recs_by_tag
+      from src.common.ducklake_reader_client import make_reader
+
+      reader = make_reader()
+      tag, status = "ws-release-prep", "open"
+      first = reader.named("recs_by_tag", tag=tag, status=status, since_ts="", priority="", source="", before="", max_rows="1")
+      ids = [r["id"] for r in recs_by_tag(reader, tag, status)]
+      print(f"PAGED announced={first[0]['total']} read={len(ids)} distinct={len(set(ids))}")
+      assert first[0]["total"] == len(ids) == len(set(ids)) > 100
+      EOF
+      bin/venv-python -m scripts.ops_portal.awaiting_proof_tag check
+    expected: '"PAGED announced=N read=N distinct=N" with N above 100, then the check''s summary line and exit 0'
+    fix_if: >-
+      the counts differ by a rec filed or closed between the reads (repeat once); a cursor error (the timestamp format; fix the
+      helper). check exits 1 with "would stamp" or "would clear" lines when main has moved and its run has not finished: wait for
+      that run and repeat; a FAIL line is a defect
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read, not replayable offline; the verb's own paging is held by tests/test_ducklake_named_reads.py
+  - step: 4
+    phase: pre-deploy
+    action: The module names the import rule (rec-7283's acceptance).
+    command: >-
+      grep -q 'importlinter' scripts/ops_portal/awaiting_proof_tag.py &&
+      grep -q 'def reconcile' scripts/ops_portal/awaiting_proof_tag.py
+    expected: exit 0; red before (main's module does not name it)
+    fix_if: the comment is missing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a comment's presence; the layers contract itself refuses the import the comment warns about
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Live reconcile. After a push run of ci.yml on main whose head contains the build merge has concluded success, export RUN with
+      its id and check out that run's head commit. The open or failed recs that preflight's own awaiting list says owe a proof all
+      carry the tag, and the reader announces exactly that many holders. Neither count uses the new module.
+    command: |-
+      : "${RUN:?set RUN to the ci.yml push run id}" && test "$(gh api repos/otl-labs/ontheloop/actions/runs/$RUN --jq '[.path, .event, .conclusion, .head_sha] | join(" ")')" = ".github/workflows/ci.yml push success $(git rev-parse HEAD)" && bin/venv-python -c "
+      import sys, yaml
+      from scripts.preflight.awaiting_proof import preflight_bucket
+      from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
+      b = preflight_bucket(); r = make_reader()
+      ids = sorted({str(i) for p in b['plans'] for i in yaml.safe_load(open('docs/plans/PLAN-%s.yaml' % p['slug']))['bundled_recommendations'] or []})
+      want = [x for k in range(0, len(ids), 50) for x in fetch_recs_by_ids(r, ids[k:k + 50])[0] if x['status'] in ('open', 'failed')]
+      untagged = sorted(x['id'] for x in want if 'awaiting-proof' not in (x['tags'] or []))
+      page = r.named('recs_by_tag', tag='awaiting-proof', status='open,failed', source='', priority='', since_ts='', before='', max_rows='1')
+      held = page[0]['total'] if page else 0
+      print('AWAITING-PROOF want=%d held=%d untagged=%s' % (len(want), held, untagged))
+      sys.exit(1 if untagged or not want or held != len(want) else 0)"
+    expected: exit 0; want equals held and untagged is empty
+    fix_if: >-
+      a difference caused by a plan or proof merged after that run's head: take the newest successful run and repeat. Any other
+      difference is a defect of the build; read the trailer-closure job's summary line and fix forward, never tag by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read after the merge; the job repeats the reconcile on every push and fails when it cannot finish
+    after_merge: true
+    after_merge_reason: the tag is written by the trailer-closure job, which runs only on a push to main with the build in it
+    after_merge_due_days: 3
+test_obligations:
+  - source: scripts/ops_portal/recs_by_tag.py
+    behavior: every rec of a tag is read once whatever the count, a rec that moves between pages is not lost, and a read that stays short raises
+    verification_step: 1
+    test_selector: tests/ops_portal/test_recs_by_tag.py::test_every_row_is_read_once_in_as_few_pages_as_possible
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/ops_portal/awaiting_proof_tag.py
+    behavior: the reconcile clears and keeps tags correctly with more than 100 holders
+    verification_step: 1
+    test_selector: tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_pages_past_one_hundred_holders
+    red_green_expectation: red before (exit 1, nothing written), green after
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "an open or failed rec bundled by an awaiting plan carries the tag after the push's trailer-closure job", ends: delivered}
+    - {outcome: "a rec no awaiting plan bundles any more has the tag taken off, whatever the number of holders", ends: delivered}
+    - {outcome: "main, a plan, the warehouse or one rec could not be read or written, two tag reads in a row came back short, or the job ran out of its 10 minutes: the job fails and the next push goes on from the tags already written", ends: red}
+    - outcome: "a close asked for before the first stamp, or after a caller's older tags list dropped it, finds no tag"
+      ends: named_loss
+      accepted_by: rec-7270
+    - outcome: "a close refused while the proof is due; a proof that never comes is overdue"
+      ends: named_loss
+      accepted_by: rec-6073
+  drain:
+    arrival_per_day: at most 43 plan files a day change their declared line on main (upper bound for plans that start or stop awaiting)
+    capacity_per_pass: about 75 tag writes in the job's 10 minutes, at 7.1 s each after 40 s of set-up and reads; each write stands on its own
+    passes_per_day: one per push to main
+    deadline: the trailer-closure job's 10-minute limit, which its trailer closes share
+    measured:
+      - 43 declared-line-changes-on-main-2026-12-24 2026-12-26
+      - 184 seconds-for-26-writes-in-job-160550147350 2026-12-26
+      - 3 first-parent-commits-on-main-2026-12-13-30-day-minimum 2026-12-26
+      - 26 open-or-failed-holders-at-main 2026-12-26
+  denominator: open or failed recs bundled by the plans in preflight's awaiting_proof bucket on the run's head commit (plan and proof files in git, read by code this plan does not change)
+  reconcile_step: 6
+constraints:
+  - "Nothing is loosened (Decisions 235, 299). No existing assertion changes. What was red only because the read stopped at 100 is now read and written, which is delivered and not silenced; a reader that returns less than it announces is still red and still writes nothing."
+  - "The verb, its SQL, the reader client, the close gate and the job do not change. No src/ file is touched, because the data-pipeline Lambda bundles all of src/."
+  - "Never call reconcile by hand: only the trailer-closure job writes the tag. list and check are read-only."
+  - "The build PR carries no Resolves trailer: step 6 makes the plan proof-gated, so the trailer rides the proof PR (docs/plans/proof/proof-tag-reads-every-holder.yaml)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Blind consult 2026-12-26 (digest outside the repository). Adopted: rec-7283 in, rec-7282 (a message in the preflight dedup gauge, another file and behaviour) left to its own plan; one shared helper, only this caller moves; a short read is read again once. Changed: the helper sits in scripts/ops_portal, not src/common (Lambda bundle); a second short read writes nothing, where the consult would write what it had read, because that would soften what the graduated test pins."
+  - "The two other readers of the verb, class_tally.py (raises on a full page) and priority_blockers.py (own loop, no completeness test), move to the helper under rec-7309; their behaviour changes, so they are not in this plan."
+  - "Scratch build on main addf47e9: 39 nodes pass across the two test files and test_range_aware_consumers.py, 100% line and branch coverage of the helper, 15 import contracts kept, and the acceptance node fails against main's module. Its diff is a reference outside the repository: /mnt/project-files/ci-red-closure/rec-7308/PROTOTYPE.diff. The full tier was not run on it."
+  - "Live 2026-12-26: 26 open or failed holders; the helper read the 570 open ws-release-prep recs in six pages, each cursor accepted by the production verb."
+  - "Breadth: selection_budget reads breadth_waived (246 test files, test half 210 to 797 s), because awaiting_proof_tag.py is imported by the trailer closure code; declared here."
+  - "Graduated shard close-waits-for-proof-reconcile kept: every node it names survives with its assertions."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Tests first: test_recs_by_tag.py, then the fake and the new node in test_awaiting_proof_tag.py; see the new node fail on main's module."
+  - "scripts/ops_portal/recs_by_tag.py, then _holders and the comment in awaiting_proof_tag.py. Run VP 1 to 4."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command. VP 5."
+  - "CLOSURE (git-ops.yaml; post-merge-proof.yaml): implementation_declared true in the build PR, no Resolves trailer; the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr. After the merge run VP 6 and open the proof PR with Resolves: rec-7308, rec-7283; read back that both closed."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the reconcile stops at 100 holders again. Tags already written stay correct.
