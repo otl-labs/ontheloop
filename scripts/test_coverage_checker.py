@@ -6,10 +6,10 @@ For each changed Python source file, verifies:
 2. Per-file line coverage is 100% (when --check-coverage is set).
 
 Usage:
-    python scripts/test_coverage_checker.py --check-tests
-    python scripts/test_coverage_checker.py --check-coverage
-    python scripts/test_coverage_checker.py --check-tests --check-coverage
-    python scripts/test_coverage_checker.py --check-tests --files src/common/config.py
+    bin/venv-python -m scripts.test_coverage_checker --check-tests
+    bin/venv-python -m scripts.test_coverage_checker --check-coverage
+    bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage
+    bin/venv-python -m scripts.test_coverage_checker --check-tests --files src/common/config.py
 """
 
 import argparse
@@ -75,8 +75,9 @@ _DUCKLAKE_RUNTIME_SPLIT_MODULES = {
 # prefix reproduces all three via the renamed test (test_llm_model_registry.py). agent_sdk keeps
 # full names (test_agent_sdk_<stem>.py), the same convention as roadmap. backlog_health keeps
 # full names (test_backlog_health_<stem>.py), the same convention as roadmap/agent_sdk
-# (PLAN-backlog-health-detection). Whitelisted to the eight known subpackages so a NEW
-# scripts/<pkg>/ does not silently inherit a mapping (do not generalise to any len==3).
+# (PLAN-backlog-health-detection). decisions keeps its mirror homes, tests/decisions/test_<stem>.py.
+# Whitelisted to the known subpackages so a NEW scripts/<pkg>/ does not silently inherit a mapping (do not
+# generalise to any len==3).
 _NESTED_SUBPACKAGE_TEST_PREFIX = {
     "ci_rca": "test_ci_rca_",
     "session": "test_session_",
@@ -86,6 +87,7 @@ _NESTED_SUBPACKAGE_TEST_PREFIX = {
     "agent_sdk": "test_agent_sdk_",
     "backlog_health": "test_backlog_health_",
     "paths": "test_paths_",
+    "decisions": "decisions/test_",
 }
 
 
@@ -116,7 +118,8 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
                               distinct, real test home instead of colliding on the stem-based
                               tests/test_handler.py fallback (retired).
     scripts/{ci_rca,session,sync,roadmap,llm,agent_sdk,backlog_health,paths}/<name>.py -> the module's
-                              kept-in-place flat test (nested subpackages, RS-01 / rec-164):
+                              kept-in-place flat test (nested subpackages, RS-01 / rec-164; decisions ->
+                              tests/decisions/test_<name>.py):
                               ci_rca/session/sync strip the family prefix ->
                               test_ci_rca_/test_session_/test_sync_<name>.py; roadmap, agent_sdk
                               and backlog_health keep full names -> test_<name>.py /
@@ -125,8 +128,8 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
                               keeps its name) but all three resolve via the
                               single test_llm_ prefix -> test_llm_client.py, test_llm_utils.py,
                               test_llm_model_registry.py. See
-                              _NESTED_SUBPACKAGE_TEST_PREFIX (whitelisted to these eight; no
-                              general len==3 rule).
+                              _NESTED_SUBPACKAGE_TEST_PREFIX (whitelisted; no general
+                              len==3 rule).
 
     Returns None for paths not under src/ or scripts/ -- including scripts/ops_portal/**, which
     deliberately has no source-to-test mapping (Decision 124).
@@ -284,9 +287,17 @@ def _mirror_source_to_test(source_path: Path) -> Path | None:
     return ROOT / "tests" / mirror_subdir / f"test_{stem}.py"
 
 
-def _package_source_to_test(source_path: Path) -> Path | None:
-    """The home of a module in a nested source root (packages/x/src/pkg/a/b.py -> tests/a/test_b.py, or the tests/a/b/
-    package when only that exists), so a module keeps its test when it moves out of scripts/ or src/."""
+def _package_source_to_test(source_path: Path, planned: frozenset[Path]) -> Path | None:
+    """The home of a module in a nested source root (packages/x/src/pkg/a/b.py): the first of these that exists, so a
+    module keeps its test when it moves out of scripts/ or src/.
+
+    1. the home of scripts/a/b.py;
+    2. the mirror tests/a/test_b.py, or the folder tests/a/b/ with tests in it;
+    3. for a module at the top of the root, tests/pkg_package/test_b.py: a flat tests/test_b.py would also become the
+       home of every src/**/b.py, and a folder named pkg would be a second package of that name;
+    4. the home of src/a/b.py, last because it can be a flat file named after the stem alone.
+
+    When none exists, the mirror file."""
     try:
         rel = source_path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
@@ -294,9 +305,15 @@ def _package_source_to_test(source_path: Path) -> Path | None:
     for root in require_source_roots(ROOT):
         if root.base != "." and rel.startswith(f"{root.directory}/"):
             inner = Path(rel[len(root.directory) + 1 :])
-            single = ROOT / "tests" / inner.parent / f"test_{inner.stem}.py"
-            folder = ROOT / "tests" / inner.with_suffix("")
-            return folder if not single.exists() and any(folder.glob("test_*.py")) else single
+            tests = ROOT / "tests"
+            mirror = tests / inner.parent / f"test_{inner.stem}.py"
+            homes = [map_source_to_test(ROOT / "scripts" / inner, planned=planned), mirror, tests / inner.with_suffix("")]
+            if len(inner.parts) == 1:
+                homes.append(tests / f"{root.name}_package" / mirror.name)
+            homes.append(map_source_to_test(ROOT / "src" / inner, planned=planned))
+            return next(
+                (h for h in homes if h and (h.is_file() or any(h.glob("test_*.py")) or h.resolve() in planned)), mirror
+            )
     return None
 
 
@@ -397,7 +414,7 @@ def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozense
         mirror = _mirror_source_to_test(source_path)
         if mirror is not None and (mirror.exists() or mirror.resolve() in planned):
             return mirror
-    return home if home is not None else _package_source_to_test(source_path)
+    return home if home is not None else _package_source_to_test(source_path, planned)
 
 
 def check_test_file_exists(source_path: Path) -> tuple[bool, str]:
