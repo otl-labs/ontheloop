@@ -37,43 +37,20 @@ from datetime import date
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks.ops_governance._deploy_channel_tf import lambda_functions, local_values, plain_string
+from scripts.ci.terraform_hcl_lexer import LexRefusal, Token, lex
 
 _DUCKLAKE_TF_GLOB = "ducklake*.tf"
-_IGNORE_CHANGES_RE = re.compile(r"ignore_changes\s*=\s*\[[^\]]*source_code_hash[^\]]*\]")
-_FUNCTION_BLOCK_RE = re.compile(r'resource\s+"aws_lambda_function"\s+"(\w+)"\s*\{')
 
 _PROD_CHANNEL_KEYS = ("prod_functions",)
 
 _RUNTIME_ATTR_RE = re.compile(r"^\s*runtime\s*=\s*(.+?)\s*$", re.MULTILINE)
 _COMPAT_RE = re.compile(r"^\s*compatible_runtimes\s*=\s*(\[[^\]]*\]|\S+)", re.MULTILINE)
 _RUNTIME_LITERAL_RE = re.compile(r"^python3\.[0-9]+$")
-_FUNCTION_NAME_RE = re.compile(r"^\s*function_name\s*=\s*(.+?)\s*$", re.MULTILINE)
-_LOCAL_REF_RE = re.compile(r"^local\.(\w+)$")
 _FRESHNESS_MARK = "deploy_gate freshness --channel prod"
 _FUNCTION_NAME_ARG_RE = re.compile(r"--function-name(?:=|\s+)(\S+)")
 _PROD_NAME_RE = re.compile(r"agent-platform-[\w-]+")
 _REC_ID_RE = re.compile(r"^rec-[0-9]+$")
-
-
-def _extract_function_blocks(text: str) -> dict[str, str]:
-    """Return {resource_name: block_text} for every aws_lambda_function resource, via
-    brace-depth counting from the opening brace (regex alone cannot match nested braces)."""
-    blocks: dict[str, str] = {}
-    for match in _FUNCTION_BLOCK_RE.finditer(text):
-        name = match.group(1)
-        start = match.end() - 1
-        depth = 0
-        i = start
-        while i < len(text):
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        blocks[name] = text[start : i + 1]
-    return blocks
 
 
 def _class_tf_paths(class_label: str) -> list[Path]:
@@ -81,6 +58,21 @@ def _class_tf_paths(class_label: str) -> list[Path]:
     personal = _common.ROOT / "terraform" / "personal"
     ducklake = set(personal.glob(_DUCKLAKE_TF_GLOB))
     return sorted(ducklake if class_label == "ducklake" else set(personal.glob("*.tf")) - ducklake)
+
+
+def _class_tokens(failed: list[str], class_label: str) -> dict[str, list[Token]] | None:
+    """{file name: its tokens} for the class's files, or None with a failure appended."""
+    tokens: dict[str, list[Token]] = {}
+    for path in _class_tf_paths(class_label):
+        try:
+            tokens[path.name] = lex(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
+            return None
+        except LexRefusal as exc:
+            failed.append(f"Deploy-channel conformance: cannot parse {path.name}:{exc.line} ({exc.rule}).")
+            return None
+    return tokens
 
 
 def _actual_decoupled_state(failed: list[str], class_label: str = "ducklake") -> bool | None:
@@ -91,18 +83,12 @@ def _actual_decoupled_state(failed: list[str], class_label: str = "ducklake") ->
     appended) if no functions were found or the state is a partial/mixed rollout --
     neither is a state the two textual SoT surfaces can validly agree with.
     """
-    decoupled_count = 0
-    total_count = 0
-    for tf_path in _class_tf_paths(class_label):
-        try:
-            text = tf_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            failed.append(f"Deploy-channel conformance: cannot read {tf_path}: {exc}")
-            return None
-        for _name, block in _extract_function_blocks(text).items():
-            total_count += 1
-            if _IGNORE_CHANGES_RE.search(block):
-                decoupled_count += 1
+    files = _class_tokens(failed, class_label)
+    if files is None:
+        return None
+    functions = [function for tokens in files.values() for function in lambda_functions(tokens)]
+    total_count = len(functions)
+    decoupled_count = sum(function.decoupled for function in functions)
 
     if total_count == 0:
         failed.append(
@@ -283,34 +269,27 @@ def _check_runtime_copies(failed: list[str], contract: dict) -> None:
 
 def _tf_names(failed: list[str], class_label: str) -> dict[str, str] | None:
     """{function name: file name} for the class's aws_lambda_function blocks, or None with a failure appended."""
-    texts: dict[str, str] = {}
-    for path in _class_tf_paths(class_label):
-        try:
-            texts[path.name] = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
-            return None
-    assigned: dict[str, set[str]] = {}
-    for text in texts.values():
-        for assignment in re.finditer(r'^\s*(\w+)\s*=\s*"([^"\n]*)"\s*$', text, re.MULTILINE):
-            assigned.setdefault(assignment.group(1), set()).add(assignment.group(2))
+    files = _class_tokens(failed, class_label)
+    if files is None:
+        return None
+    assigned: dict[str, list[list[Token]]] = {}
+    for tokens in files.values():
+        for local, values in local_values(tokens).items():
+            assigned.setdefault(local, []).extend(values)
     names: dict[str, str] = {}
-    for file_name, text in texts.items():
-        for block in _extract_function_blocks(text).values():
-            found = _FUNCTION_NAME_RE.search(block)
-            if found is None:
-                continue
-            raw = found.group(1)
-            ref = _LOCAL_REF_RE.match(raw)
-            if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
-                names[raw[1:-1]] = file_name
-            elif ref and len(assigned.get(ref.group(1), ())) == 1:
-                names.update(dict.fromkeys(assigned[ref.group(1)], file_name))
-            else:
-                failed.append(
-                    f"Deploy-channel conformance: {class_label} Terraform function_name {raw!r} is unresolved or ambiguous."
-                )
-                return None
+    for file_name, value in ((name, f.name) for name, tokens in files.items() for f in lambda_functions(tokens)):
+        if value is None:
+            continue
+        raw = "".join(f'"{t.text}"' if t.kind == "str" else t.text for t in value)
+        if [t.text for t in value[:2]] == ["local", "."] and len(value) == 3 and len(assigned.get(value[2].text, ())) == 1:
+            value = assigned[value[2].text][0]
+        name = plain_string(value)
+        if name is None:
+            failed.append(
+                f"Deploy-channel conformance: {class_label} Terraform function_name {raw!r} is unresolved or ambiguous."
+            )
+            return None
+        names[name] = file_name
     return names
 
 
