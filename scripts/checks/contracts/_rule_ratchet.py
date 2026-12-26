@@ -111,7 +111,7 @@ def _same_inputs(base_root: Path, head_root: Path, table: str) -> bool:
         if (name, field_name) == contract_rules.REGISTRY_KEY_REF
     }
     targets = {f"{CONTRACTS_REL}/{name}" for name, _field in refs}
-    return all(map(same, targets)) and all(map(same, {registry_rel(), *named} - {None}))
+    return all(map(same, targets)) and all(map(same, {registry_rel(), *filter(None, named)}))
 
 
 def _target_amendments(contracts: Path, ref: str | None, targets: dict[str, dict[str, Any]] | None = None) -> list[Any]:
