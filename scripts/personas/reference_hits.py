@@ -3,7 +3,8 @@
 Pure and read-only: the head snapshot is walked and read as bytes, never imported, executed or installed. Terms are each
 changed path, the import name of a changed .py under one of the caller's source roots (main's list, never the head's), and
 each top-level or class-level def or class name in a changed .py that the change edits or removes. One whole-tree pass
-matches the escaped terms as whole words.
+matches the escaped terms as whole words. Past MAX_TERMS the RANKS order says which terms are kept, terms_not_searched
+counts the rest by kind, and each term is one line of the JSON, because read_input serves whole lines.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import stat
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,15 @@ AFTER_SOURCE = ("tests/", ".github/")
 PLANS = "docs/plans/"
 BUNDLE_HEADER = re.compile(r"^=== (.+) ===$", re.MULTILINE)
 WORD = r"A-Za-z0-9_"
+RANKS = (
+    "name removed from a file that stays",
+    "file gone",
+    "name edited",
+    "file modified",
+    "file added",
+    "name gone with its file",
+    "name added",
+)
 
 
 def _priority(path: str, folders: tuple[str, ...]) -> int:
@@ -95,21 +106,25 @@ def _read_text(path: Path) -> str | None:
 
 def _terms(
     root: Path, files: list[dict[str, Any]], merge_base_texts: dict[str, Any], roots: tuple[SourceRoot, ...]
-) -> list[tuple[str, str, str]]:
+) -> tuple[list[tuple[str, str, str]], dict[str, int]]:
+    """(the terms to search, in the order found; how many of each kind are left out)."""
     terms: dict[str, tuple[str, str]] = {}
+    ranks: dict[str, int] = {}
 
-    def add(term: str, kind: str, source: str) -> None:
+    def add(term: str, kind: str, source: str, rank: str) -> None:
         if term and term not in terms:
             terms[term] = (kind, source)
+        ranks[term] = min(RANKS.index(rank), ranks.get(term, len(RANKS)))
 
     for item in files:
         path = str(item["filename"])
-        add(path, "path", path)
+        rank = {"removed": "file gone", "added": "file added"}.get(item["status"], "file modified")
+        add(path, "path", path, rank)
         if item.get("previous_filename"):
-            add(str(item["previous_filename"]), "path", str(item["previous_filename"]))
+            add(str(item["previous_filename"]), "path", str(item["previous_filename"]), "file gone")
         module = path_to_module(path, roots)
         if module:
-            add(module, "module", path)
+            add(module, "module", path, rank)
     for item in files:
         path = str(item["filename"])
         if not path.endswith(".py"):
@@ -120,15 +135,19 @@ def _terms(
         head_defs = _parse(head_text) or []
         old_defs = _parse(old) or []
         names_at_head = {name for name, _, _ in head_defs}
+        names_at_base = {name for name, _, _ in old_defs}
         edited = _changed_head_lines(old, head_text) if head_text is not None else set()
         for name, start, end in head_defs:
             if any(start <= line <= end for line in edited):
-                add(name, "symbol", path)
+                add(name, "symbol", path, "name edited" if name in names_at_base else "name added")
+        gone = "name gone with its file" if item["status"] == "removed" else "name removed from a file that stays"
         for name, _, _ in old_defs:
             if name not in names_at_head:
-                add(name, "removed_symbol", path)
+                add(name, "removed_symbol", path, gone)
     kept = [(t, k, s) for t, (k, s) in terms.items() if k in ("path", "module") or _name_ok(t)]
-    return kept[:MAX_TERMS]
+    searched = {t for t, _, _ in sorted(kept, key=lambda term: ranks[term[0]])[:MAX_TERMS]}
+    left_out = Counter(k for t, k, _ in kept if t not in searched)
+    return [term for term in kept if term[0] in searched], dict(left_out)
 
 
 def _name_ok(name: str) -> bool:
@@ -153,7 +172,7 @@ def reference_hits(
     roots: tuple[SourceRoot, ...],
     plan_path: str | None = None,
 ) -> str:
-    terms = _terms(root, files, merge_base_texts, roots)
+    terms, left_out = _terms(root, files, merge_base_texts, roots)
     folders = (*prefixes(roots), *AFTER_SOURCE)
     in_bundle = set(BUNDLE_HEADER.findall(review_scope_files))
     found: dict[str, dict[str, list[int]]] = {t: {} for t, _, _ in terms}
@@ -196,4 +215,6 @@ def reference_hits(
                 "truncated": totals[term] > len(shown),
             }
         )
-    return json.dumps({"terms": out_terms, "files_scanned": scanned, "files_skipped": skipped}, sort_keys=True)
+    head = json.dumps({"files_scanned": scanned, "files_skipped": skipped, "terms_not_searched": left_out}, sort_keys=True)
+    rows = ",\n".join(json.dumps(term, sort_keys=True) for term in out_terms)
+    return f'{head[:-1]}, "terms": [\n{rows}\n]}}'
