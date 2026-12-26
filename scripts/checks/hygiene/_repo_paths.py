@@ -41,6 +41,7 @@ EXTERNAL_PATHS = (
 )
 _SINKS = frozenset({"print", "warning", "error", "info", "debug", "exception", "critical"})
 _CTORS = frozenset({"Path", "PurePath"})
+_PLAIN = {**{f"pathlib.{name}": name for name in _CTORS}, "os.path.join": "os.path.join", "posixpath.join": "posixpath.join"}
 LOAD_ERRORS = (ValueError, OSError, KeyError, TypeError, yaml.YAMLError)
 REMEDY = (
     "name it through scripts.paths.role and add the role to docs/contracts/path-roles.yaml; for a location an adopter "
@@ -140,6 +141,33 @@ class Index:
         return Site(line, s, "manifest" if manifest else "path", _bucket(row), not manifest and not ships)
 
 
+def _dotted(node: ast.expr) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    return f"{_dotted(node.value)}.{node.attr}" if isinstance(node, ast.Attribute) else ""
+
+
+def parse(text: str) -> ast.Module | None:
+    """A module's tree, each path constructor and os.path join under its plain name however imported; None when unparseable."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bound |= {a.asname: a.name for a in node.names if a.asname}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            bound |= {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            head, dot, rest = _dotted(node.func).partition(".")
+            plain = _PLAIN.get(bound.get(head, head) + dot + rest)
+            if plain is not None:
+                node.func = ast.parse(plain, mode="eval").body
+    return tree
+
+
 def _call_name(node: ast.Call) -> str:
     func = node.func
     return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
@@ -178,9 +206,8 @@ def _docstring_ids(tree: ast.AST) -> set[int]:
 def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.Table) -> list[Site] | None:
     """Every repository-path literal in one module's source; None when the text does not parse."""
     index = tracked if isinstance(tracked, Index) else Index(tracked, table)
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
+    tree = parse(text)
+    if tree is None:
         return None
     docs = _docstring_ids(tree)
     sites: list[Site] = []
@@ -194,6 +221,8 @@ def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.T
         if isinstance(node, (ast.Raise, ast.Assert, ast.JoinedStr)):
             return
         if isinstance(node, ast.Call) and _call_name(node) in _SINKS:
+            for kw in node.keywords:
+                visit(kw.value, manifest)
             return
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str) and id(node) not in docs:

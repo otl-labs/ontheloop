@@ -123,6 +123,8 @@ def _join_sites(tree: ast.AST, roles: Roles) -> list[tuple[int, str]]:
         if isinstance(node, (ast.Raise, ast.Assert, ast.JoinedStr)):
             return
         if isinstance(node, ast.Call) and _repo_paths._call_name(node) in _repo_paths._SINKS:
+            for kw in node.keywords:
+                visit(kw.value)
             return
         ops = _repo_paths._operands(node) if isinstance(node, (ast.BinOp, ast.Call)) else None  # type: ignore[arg-type]
         if ops is not None and len(ops) >= 2:
@@ -150,9 +152,8 @@ def _join_sites(tree: ast.AST, roles: Roles) -> list[tuple[int, str]]:
 
 def module_sites(text: str, index: _repo_paths.Index, roles: Roles) -> list[tuple[int, str]] | None:
     """(line, literal) per counted site in one module's source; None when the text does not parse."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
+    tree = _repo_paths.parse(text)
+    if tree is None:
         return None
     found = _repo_paths.path_sites(text, index, index.table) or []
     sites = [(s.line, s.literal) for s in found if s.form in ("path", "glob") and _under(s.literal, roles)]
