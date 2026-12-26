@@ -186,8 +186,8 @@ def _check_computed(contract: Contract, found: dict[str, ModuleReads]) -> list[s
 def _check_computed_names(contract: Contract, root: Path) -> list[str]:
     """A listed name its file never writes is one the function no longer reads."""
     listed = {site: names for site, names in contract.computed.items() if isinstance(names, list)}
-    texts, _ = _read(root, {site.partition("::")[0] for site in listed})  # _reads names one it cannot read
-    return [
+    texts, unread = _read(root, sorted({site.partition("::")[0] for site in listed}))
+    return unread + [
         f"computed row {site} lists {name}, which its file never names: remove it"
         for site, names in listed.items()
         for name in names
@@ -269,36 +269,48 @@ def _open_owners(root: Path) -> set[str]:
     return {i.id for i in items} | {f"{i.id}:{c.id}" for i in items for c in i.exit_criteria if c.status == "open"}
 
 
-def _decision_texts(root: Path) -> dict[int, str]:
-    """Each Decision's own text, dropped where the shared parser took it from another section: the marker does not open a
-    line, or the text is empty and the next bold marker follows at once."""
+def _decision_texts(root: Path) -> dict[int, str | None]:
+    """Each Decision's own text, or None where the check cannot tell it from another section's. The shared parser takes a
+    bold Decision inside a sentence for the marker, and for an empty Decision it returns the next section (rec-7325). So a
+    text counts only if the words before its first occurrence are a marker that opens a line, and it does not open in bold."""
     rows = parse_decisions_md([root / rel for rel in decision_rels()])
     texts = {row["decision_id"]: (row["raw_block"], row["decision_text"]) for row in rows}
     return {
-        n: text
+        n: text if not text or (_ENDS_AT_MARKER.search(block[: block.find(text)]) and not text.startswith("**")) else None
         for n, (block, text) in texts.items()
-        if _ENDS_AT_MARKER.search(block[: block.find(text)]) and not text.startswith("**")
     }
 
 
-def _clause_exists(decisions: dict[int, str], basis: str) -> bool:
-    """basis is an otl clause id and its Decision's own text, not its problem or its options, counts up to that clause."""
+def _basis_fault(decisions: dict[int, str | None], basis: str) -> str | None:
+    """Why basis is no otl clause id up to whose clause its Decision's own text, not its problem or its options, counts."""
+    fault = f"basis {basis} is no clause (otl-N#cN) of an existing Decision"
     try:
         cited = parse_decision_id(basis)
     except BadDecisionId:
-        return False
-    wanted = {f"{cited.number} pt{n}" for n in range(1, (cited.clause or 0) + 1)}
-    return cited.issuer == "otl" and bool(wanted) and wanted <= partition(cited.number, decisions.get(cited.number, "")).keys()
+        return fault
+    if cited.issuer != "otl" or not cited.clause:
+        return fault
+    text = decisions.get(cited.number, "")
+    if text is None:
+        return (
+            f"{fault} whose text the check can find: that of Decision {cited.number} opens in bold, follows a bold Decision"
+            " inside a sentence, or repeats words of an earlier section"
+        )
+    wanted = {f"{cited.number} pt{n}" for n in range(1, cited.clause + 1)}
+    return None if wanted <= partition(cited.number, text).keys() else fault
 
 
 def _check_setters(contract: Contract, root: Path, tracked: list[str]) -> list[str]:
     named = [*contract.deploy_output.items(), *contract.process_handoff.items(), *contract.github_gating.items()]
     setters = [(name, *((by.file, by.written_as) if isinstance(by, Output) else (by, name))) for name, by in named]
-    texts, findings = _read(root, {rel for _, rel, _ in setters})
+    texts, findings = _read(root, sorted({rel for _, rel, _ in setters}))
+    listed = set(tracked)
     for name, rel, written in setters:
         if rel not in texts or not _names(texts[rel], written):
             findings.append(f"{name}: {rel} is absent or never names {written if written != name else 'it'}")
-        elif rel not in tracked or rel == CONTRACT_REL:
+        elif rel == CONTRACT_REL:
+            findings.append(f"{name}: {rel} proves nothing: it is this contract, so name the file that sets it")
+        elif rel not in listed:
             findings.append(f"{name}: {rel} proves nothing: name the file that sets it, spelled as git lists it")
     return findings
 
@@ -311,14 +323,10 @@ def _check_vendor_inputs(contract: Contract, exports: dict[str, list[str]], root
         if name not in exports.get(row.row, [])
     ]
     _, unread = _read(root, decision_rels(), "strict")
-    if unread:
+    if unread or not rows:
         return findings + unread
     decisions = _decision_texts(root)
-    return findings + [
-        f"vendor_inputs {name}: basis {row.basis} is no clause (otl-N#cN) of an existing Decision"
-        for name, row in rows
-        if not _clause_exists(decisions, row.basis)
-    ]
+    return findings + [f"vendor_inputs {name}: {fault}" for name, row in rows if (fault := _basis_fault(decisions, row.basis))]
 
 
 def _check_owners(contract: Contract, root: Path) -> list[str]:
@@ -333,17 +341,22 @@ def _check_owners(contract: Contract, root: Path) -> list[str]:
     ]
 
 
-def _check_pending(contract: Contract, base_reader: Callable[[str], str | None]) -> list[str]:
-    label = f"origin/main's {CONTRACT_REL}"
+def _base_text(base_reader: Callable[[str], str | None], rel: str) -> tuple[str | None, list[str]]:
     try:
-        base_text = base_reader(CONTRACT_REL)
-        if base_text is None:
-            if base_reader(_SETTINGS_REL) is None:
-                print("  SKIP (pending only shrinks): origin/main unreachable (advisory locally, authoritative in CI).")
-            return []
+        return base_reader(rel), []
     except OSError as exc:
-        return [f"{label} is not readable: {exc}"]
-    base, unread = _load(lambda: base_text, label, BaseLists)
+        return None, [f"origin/main's {rel} is not readable: {exc}"]
+
+
+def _check_pending(contract: Contract, base_reader: Callable[[str], str | None]) -> list[str]:
+    base_text, unread = _base_text(base_reader, CONTRACT_REL)
+    if base_text is None and not unread:
+        settings_text, unread = _base_text(base_reader, _SETTINGS_REL)
+        if settings_text is None and not unread:
+            print("  SKIP (pending only shrinks): origin/main unreachable (advisory locally, authoritative in CI).")
+    if base_text is None:
+        return unread
+    base, unread = _load(lambda: base_text, f"origin/main's {CONTRACT_REL}", BaseLists)
     if base is None:
         return unread
     pending = base.pending or {}

@@ -16,6 +16,7 @@ from scripts.checks.contracts import _manifest, release_table
 from scripts.checks.contracts import validate_environment_reads as module
 from scripts.decisions_md import decision_rels
 from scripts.paths import role_rel
+from tests.fixtures.environment_reads_decisions import DECISION
 
 READS = """import os
 A = os.environ.get('SUPPLIED')
@@ -34,52 +35,7 @@ SETTINGS = {
     ]
 }
 
-DECISION = """## Decision 226: A problem with a list
-
-**Problem:**
-1. Slow.
-
-**Decision:** Make it fast. The limit is
-1500. No more.
-
-## Decision 227: Two that name another one first
-
-**Problem:** It is as **Decision 7:** says.
-1. Slow.
-
-**Decision:** Make it fast.
-
-## Decision 228: The same with no colon
-
-**Problem:** It is as **Decision 7** says.
-
-**Options considered:**
-1. Fast.
-
-**Decision:** Make it fast.
-
-## Decision 229: One with no text of its own
-
-**Decision:**
-**Options considered:** One.
-1. Fast.
-
-## Decision 224: One home per kind of setting
-
-**Decision:**
-1. Kinds.
-2. Homes.
-3. Precedence.
-
----
-4. A note after the Decision's text.
-
-**Options considered:**
-1. One file.
-2. Two files.
-3. Three files.
-4. Four files.
-"""
+_OPEN_OWNERS = module._open_owners
 
 
 def _contract() -> dict[str, Any]:
@@ -105,18 +61,8 @@ def _contract() -> dict[str, Any]:
 
 
 @pytest.fixture
-def real_roadmap(tmp_path: Path) -> Path:
-    path = tmp_path / role_rel("roadmap")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-@pytest.fixture
-def run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], request: pytest.FixtureRequest
-) -> Callable[..., str]:
-    if "real_roadmap" not in request.fixturenames:
-        monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
+def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., str]:
+    monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
 
     def _run(
         source: str = "",
@@ -206,6 +152,29 @@ def test_a_missing_clause_fails(run: Callable[..., str], basis: str) -> None:
     rows = {"VENDOR": {"row": "clouds.aws.profile", "basis": basis}}
     out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
     assert f"basis {basis} is no clause (otl-N#cN) of an existing Decision" in out and out.count("FAIL") == 1
+
+
+@pytest.mark.parametrize(
+    ("basis", "found"),
+    [
+        ("otl-230#c1", False),
+        ("otl-231#c1", False),
+        ("otl-227#c1", False),
+        ("otl-228#c1", False),
+        ("otl-229#c1", False),
+        ("otl-226#c1", True),
+        ("otl-9#c1", True),
+        ("otl-232#c1", True),
+        ("otl-230", True),
+        ("dec-230#c1", True),
+    ],
+)
+def test_a_bold_led_decision_text_is_named_or_kept(run: Callable[..., str], basis: str, found: bool) -> None:
+    rows = {"VENDOR": {"row": "clouds.aws.profile", "basis": basis}}
+    out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
+    assert f"basis {basis} is no clause (otl-N#cN) of an existing Decision" in out and out.count("FAIL") == 1
+    why = f"whose text the check can find: that of Decision {basis[4:7]} opens in bold, follows a bold Decision inside a sen"
+    assert (why in out) != found
 
 
 def test_a_supplied_prefix_covers_its_names(run: Callable[..., str]) -> None:
@@ -329,10 +298,12 @@ def test_an_unreadable_roadmap_is_named(run: Callable[..., str], monkeypatch: py
 
 @pytest.mark.parametrize("body", [None, "", "[]", "tier_items: [\n", "tier_items: [x]\n"])
 def test_a_bad_roadmap_file_is_named_and_vendor_rows_still_judged(
-    run: Callable[..., str], real_roadmap: Path, body: str | None
+    run: Callable[..., str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str | None
 ) -> None:
+    monkeypatch.setattr(module, "_open_owners", _OPEN_OWNERS)
     if body is not None:
-        real_roadmap.write_text(body, encoding="utf-8")
+        (roadmap := tmp_path / role_rel("roadmap")).parent.mkdir(parents=True)
+        roadmap.write_text(body, encoding="utf-8")
     rows = {"VENDOR": {"row": "project.row", "basis": "otl-9#c1"}}
     out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
     assert "ROADMAP-PLATFORM.yaml is not readable, so no pending owner can be checked: " in out
@@ -395,6 +366,34 @@ def test_a_base_that_cannot_be_fetched_is_named(run: Callable[..., str], tmp_pat
     run()
     findings, _count, _unlisted = module.findings_for(tmp_path, refuse)
     assert [f for f in findings if f.startswith(f"origin/main's {module.CONTRACT_REL} is not readable")] == findings
+
+
+def test_an_unreadable_settings_probe_names_the_settings_file(
+    run: Callable[..., str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse_settings(rel: str) -> None:
+        if rel == module._SETTINGS_REL:
+            raise PermissionError(13, "Permission denied")
+
+    run()
+    findings, _count, _unlisted = module.findings_for(tmp_path, refuse_settings)
+    assert findings == [f"origin/main's {module._SETTINGS_REL} is not readable: [Errno 13] Permission denied"]
+    assert "SKIP" not in capsys.readouterr().out
+
+
+def test_an_unreadable_file_of_a_computed_row_outside_the_trees_is_named(
+    run: Callable[..., str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    read = Path.read_text
+
+    def refuse(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path.name == "far.py":
+            raise PermissionError(13, "Permission denied")
+        return read(path, *args, **kwargs)
+
+    (tmp_path / "far.py").touch()
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert "FAIL: far.py is not readable" in run(edit=lambda c: c["computed"].update({"far.py::pick": ["SUPPLIED"]}))
 
 
 @pytest.mark.parametrize(
@@ -568,6 +567,7 @@ def test_an_override_name_set_in_a_lambda_deploy_config_is_refused(run: Callable
 
 
 def test_every_file_that_sets_a_deployed_environment_is_under_a_setter_tree() -> None:
+    """The files looked for are the Lambda deploy configs and the Dockerfiles; no other kind is."""
     root = module._common.ROOT
     trees = yaml.safe_load((root / module.CONTRACT_REL).read_text(encoding="utf-8"))["setter_trees"]
     setters = [p for p in release_table.tracked_paths() if Path(p).name in ("deploy_config.json", "Dockerfile")]
@@ -578,6 +578,12 @@ def test_every_file_that_sets_a_deployed_environment_is_under_a_setter_tree() ->
 def test_dot_slash_github_setter_path_fails(run: Callable[..., str], by: str) -> None:
     out = run(edit=lambda c: c["github_gating"].update(GATE=by), workflow="  G: ${{ vars.GATE }}\n")
     assert f"GATE: {by} proves nothing" in out and out.count("FAIL") == 1
+
+
+def test_a_row_naming_the_contract_says_so(run: Callable[..., str]) -> None:
+    out = run(edit=lambda c: c["process_handoff"].update(HANDED=module.CONTRACT_REL))
+    assert f"HANDED: {module.CONTRACT_REL} proves nothing: it is this contract, so name the file that sets it" in out
+    assert out.count("FAIL") == 1
 
 
 @pytest.mark.parametrize("rel", [module.CONTRACT_REL, *(f"scripts/checks/contracts/{n}.py" for n in MODULES)])
