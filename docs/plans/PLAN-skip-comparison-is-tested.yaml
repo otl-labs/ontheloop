@@ -1,0 +1,155 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: skip-comparison-is-tested
+intent: >-
+  A committed test plants results for the comparison that names which shipped contract checks may skip, so that a later edit that weakens
+  the comparison fails a test instead of passing unseen (rec-7238).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-skip-comparison-is-tested.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7238 (Medium), a code-review follow-up of rec-7028. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:170, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      A new test, test_the_skip_comparison_refuses_planted_changes, calls test_only_the_expected_evaluators_skip with planted results. An
+      unnamed check that is enforced, with the three NOT_ENFORCED checks skipped, is accepted, and so is a share that holds none of the
+      three. One case each is refused for the unnamed check at every status of registry.STATUS_VOCABULARY other than enforced, for
+      each NOT_ENFORCED check at enforced, and for both changes at once. It is placed right after the test it calls; the file imports
+      scripts.checks.registry for the vocabulary.
+    new_imports: [scripts.checks.registry]
+bundled_recommendations: [rec-7238]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test is added to one file; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - An unnamed check at any status but enforced, and a named check at enforced, are each refused by a committed test, and so are both at once.
+  - The measured statuses, and a share that holds no named check, are accepted by the same test.
+  - Each weaker comparison of verification step 2 fails the new test.
+  - No line of the file's present tests changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test, which is rec-7238's acceptance.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_the_skip_comparison_refuses_planted_changes -q
+    expected: 8 passed; red before (the test is not found).
+    fix_if: a planted change is accepted, or a right result is refused; the comparison or the planted results are wrong
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: Put weaker comparisons in place of the real one; the new test fails for each, and passes for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import pytest
+
+      import tests.release.test_shipped_contract_form as t
+
+      NAMED = t.NOT_ENFORCED
+      new = t.test_the_skip_comparison_refuses_planted_changes
+      cases = new.pytestmark[0].args[1]
+
+
+      def off(o, skips=lambda s: s != "enforced"):
+          return {n for n, (s, _) in o.items() if skips(s)}
+
+
+      def fails():
+          for case in cases:
+              try:
+                  new(case)
+              except (AssertionError, pytest.fail.Exception):
+                  return True
+          return False
+
+
+      weaker = {
+          "subset": lambda o: off(o) <= NAMED & o.keys(),
+          "superset": lambda o: off(o) >= NAMED & o.keys(),
+          "whole list": lambda o: off(o) == NAMED,
+          "skipped only": lambda o: off(o, lambda s: s == "skipped") == NAMED & o.keys(),
+          "size only": lambda o: len(off(o)) == len(NAMED & o.keys()),
+          "nothing": lambda o: True,
+      }
+      assert not fails()
+      for name, holds in weaker.items():
+
+          def planted_check(o, holds=holds):
+              assert holds(o)
+
+          t.test_only_the_expected_evaluators_skip = planted_check
+          assert fails(), name
+      print("all", len(weaker), "weaker comparisons refused over", len(cases), "cases")
+      EOF
+    expected: exit 0 and the literal printed; red before (AttributeError, the new test does not exist).
+    fix_if: a weaker comparison passes; add the planted case that tells it from the real one
+    hermetic: true
+    expected_literals: ["all 6 weaker comparisons refused over 8 cases"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once; a registry entry would be a test of the test of a test.
+  - step: 3
+    phase: pre-deploy
+    action: The whole file, and the diff only adds lines to it.
+    command: |-
+      set -e
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q
+      test "$(git diff --numstat origin/main...HEAD -- tests/release/test_shipped_contract_form.py | cut -f2)" = 0
+      echo "no line removed"
+    expected: every test passes and the literal is printed; run it on the committed build.
+    fix_if: a test fails, or a present line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: tests/release/test_shipped_contract_form.py
+    behavior: the comparison refuses an unnamed check that stops judging and a named one that starts
+    verification_step: 1
+    test_selector: tests/release/test_shipped_contract_form.py::test_the_skip_comparison_refuses_planted_changes
+    red_green_expectation: red before (the test does not exist), green after
+constraints:
+  - No test, assertion, list or time limit that exists is changed (Decision 235); the build only adds one test and one import.
+  - No check under scripts/ changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: the Medium finding of the CI code review of PR 3616 (rec-7028, 2297cca8). Step 1 of PLAN-contract-checks-that-skip-are-named planted results by hand only, and its graduation was waived."
+  - "rec-7238 suggests moving the comparison to a helper. The plan calls the test itself instead: with a helper, the line that calls it would stay unguarded, and the present assertion would have to move. The rec's acceptance names the new test either way."
+  - "Five statuses exist (scripts/checks/registry.py STATUS_VOCABULARY; Decision 170). Reading them there covers a status added later."
+  - "The case with both changes is there because a comparison of the two sets' sizes passes the other seven (measured on the prototype)."
+  - "Prototype, one file, on 844ec4f7: /mnt/project-files/installable-package/rec-7238/PROTOTYPE.diff (outside the repo). The new test takes 0.5 s for its 8 cases, the whole file passes (105); the full tier was not run on it. The file stays under 500 lines."
+  - "Not carried: rec-7239 (Low, the same file: why the run of a share is cached) is a different fix. rec-7220 stays open; its acceptance names a test and a line that this build leaves as they are."
+  - "Overlap: the unbuilt PLAN-content-reader-contract-ships and PLAN-table-contracts-ship edit other parts of this test file; whichever lands second takes main in."
+  - "Graduated shard shipped-contract-reads-declared-source-roots is kept as it is: it names another test of this file, which does not change."
+  - "red_overlap 2026-12-26 on 844ec4f7: clear."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/release/test_shipped_contract_form.py, the new test and its import only.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7238; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
