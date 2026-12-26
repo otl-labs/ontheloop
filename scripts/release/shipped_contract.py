@@ -86,8 +86,12 @@ _OWN_NAMES = (
     ("a plan", re.compile(r"\bPLAN-[a-z0-9][a-z0-9-]*")),
     ("a roadmap item", re.compile(r"\bT-?\d+\.\d+[a-z]?\b")),
     ("a candidate decision", re.compile(r"\bCD\.\d+\b")),
+    ("a work label", re.compile(r"\b(?:slice|plan)s? \d[\w-]*", re.IGNORECASE)),
     ("this repository", re.compile(r"\bthis repo(?:sitory)?\b", re.IGNORECASE)),
 )
+# The label is slice(s) or plan(s), one space and a digit, in any case: a number in words, slice-2 and floorplan 3 pass.
+# A rule says what holds, so a date in one is when this repository measured or changed something. Elsewhere a date can be data.
+_RULES, _DATE = "audit_invariants.", re.compile(r"\b20\d\d-\d\d-\d\d\b")
 _WORD = re.compile(r"(?<![\w./-])\w+")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
@@ -201,6 +205,7 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
+        asked += [("a date", _DATE)] if path.startswith(_RULES) else []
         out += [f"{path} names {what} ({hit})" for what, pattern in asked for hit in pattern.findall(value)]
         out += [f"{path} names code that does not ship ({n})" for n in code.findall(value) if not _code_ships(n, table)]
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
