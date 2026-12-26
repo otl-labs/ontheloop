@@ -437,7 +437,45 @@ def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch: py
 def test_an_absent_or_malformed_rows_file_fails(repo: Path, capsys: pytest.CaptureFixture[str], text: str | None) -> None:
     (repo / _ROWS).unlink() if text is None else (repo / _ROWS).write_text(text, encoding="utf-8")
     failed = _run(repo)
-    assert failed == ["Glossary"] and "read_as" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert failed == ["Glossary"] and _ROWS in out and "docs/contracts/glossary.yaml:" not in out, out
+
+
+@pytest.mark.parametrize("rel", ["docs/AGENTS.md", "docs/DECISIONS.md"])
+def test_an_undecodable_document_is_named(repo: Path, capsys: pytest.CaptureFixture[str], rel: str) -> None:
+    (repo / rel).write_bytes(b"\xff")
+    failed = _run(repo)
+    assert failed == ["Glossary"] and f"FAIL: {repo / rel}: " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("key, value", [("terms", [1]), ("terms", None), ("contract", [1]), ("relative_words", [1])])
+def test_a_malformed_contract_is_reported_against_the_contract(repo: Path, capsys, key: str, value: Any) -> None:
+    _dump(repo, "docs/contracts/glossary.yaml", {**_load(repo, "docs/contracts/glossary.yaml"), key: value})
+    failed = _run(repo)
+    out = capsys.readouterr().out
+    assert failed == ["Glossary"] and _ROWS not in out, out
+    assert "docs/contracts/glossary.yaml: " in out or "FAIL: terms keys differ" in out, out
+
+
+@pytest.mark.parametrize("log", [None, "text", [1], [{"date": "2026-12-26"}]])
+def test_the_rows_files_log_states_a_date_and_a_summary(repo: Path, capsys, log: Any) -> None:
+    _dump(repo, _ROWS, {**_load(repo, _ROWS), "amendment_log": log})
+    failed = _run(repo)
+    assert failed == ["Glossary"] and f"{_ROWS} amendment_log must be a list" in capsys.readouterr().out
+
+
+def test_a_read_as_change_needs_an_amendment_row(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rows, new = _load(repo, _ROWS), {"date": "2026-12-26", "summary": "an identifier"}
+    wider = {**rows, "identifiers": [*rows["identifiers"], "platform-new-*"]}
+    _dump(repo, _ROWS, wider)
+    assert _run(repo) == ["Glossary"]
+    assert f"FAIL: {_ROWS}: content changed but no new amendment_log row" in capsys.readouterr().out
+    _dump(repo, _ROWS, {**wider, "amendment_log": [new, *rows["amendment_log"]]})
+    assert _run(repo) == []
+    _dump(repo, _ROWS, {**wider, "amendment_log": [new]})
+    assert _run(repo) == ["Glossary"] and "an old row stays as it was written" in capsys.readouterr().out
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    assert _run(repo) == [] and "SKIP: the lint and amendment-row legs" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
