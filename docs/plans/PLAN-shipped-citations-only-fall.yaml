@@ -1,0 +1,206 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: shipped-citations-only-fall
+intent: >-
+  A change can no longer add a citation of this repository's decisions as dec-N or "Decision N" to text that runs or is read in a
+  file a release ships; the ones that stand today may stay and may only become fewer, so what an adopter reads names On The Loop's
+  decisions by otl id and never one of their own by mistake (rec-6735, Decision 294 cl.4).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-shipped-citations-only-fall.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6735 (Medium), the shipped-file half of Decision 294 cl.4, split off rec-5823. It
+  serves T4.24 (release boundary) and closes no criterion.
+closes_criteria: []
+cites: [dec:294]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/decisions/validate_shipped_decision_citations.py
+    action: Create
+    purpose: >-
+      The check. It judges the changed files whose release-classification row is one shipping bucket (split, candidate and
+      repository_only rows do not ship; docs/contracts/ is judged by its shipped form). In a Python module it reads the string
+      constants that are no docstring, f-string pieces included; in another file every line without its # comment (.md and .json whole).
+      A citation is what scripts/decisions/citations.py finds: one it rewrites, or one unread_citations names. The count over the whole
+      diff may not exceed the merge base's count for the same files, both judged with the head's table; no number is stored, and a
+      moved file adds nothing. The message lists each new one with file, line, text and otl form, and says what may stay and what is not
+      judged. No base is skipped(), an unusable base or a file that does not parse is a failure, a base that did not parse is left out.
+    new_imports: [scripts.checks.contracts.release_table, scripts.decisions.citations, scripts.decisions.ids, scripts.paths]
+  - file: scripts/checks/decisions/_manifest.py
+    action: Modify
+    purpose: One Entry, both tiers, no pre_globs because any file a release ships may be in the diff.
+  - file: scripts/decisions/citations.py
+    action: Modify
+    purpose: >-
+      citations(text) yields each citation with its place and otl form, and by_otl_id is built on it, so the check needs no pattern of its own.
+  - file: tests/checks/decisions/test_validate_shipped_decision_citations.py
+    action: Create
+    purpose: >-
+      Two-commit repositories: a new citation in a message, an id string, an unread spelling, a shell line and a document fails; comments,
+      docstrings, an otl id, a moved file, a reworded line, a swap and a file that never ships pass; parse failures and a missing base.
+  - file: tests/decisions/test_citations.py
+    action: Modify
+    purpose: test_citations_give_place_and_otl_form.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The check's row, code_regression.
+  - file: docs/contracts/full-tier-range.yaml
+    action: Modify
+    purpose: The check joins range_legs.union (it judges a diff in the full tier); one terse amendment_log row.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: The check's own row, repository_only (an adopter ships no otl decision); one terse amendment_log row.
+bundled_recommendations: [rec-6735]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check over a diff; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A diff that adds "Decision 55", dec-055 or "decision 55" to a message, YAML, shell or document line of a shipping file fails, and the message names the line and the otl form.
+  - A diff that adds one to a comment, a docstring, a contract source, or a file whose row is split, candidate or repository_only passes.
+  - A diff that moves, rewords or removes text without adding a citation passes; no count is stored anywhere.
+  - The check runs in the fast and the full tier, adds no CI job and is green on main.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6735's acceptance, one case per kind of text a release ships.
+    command: bin/venv-python -m pytest tests/checks/decisions/test_validate_shipped_decision_citations.py::test_new_dec_citation_in_a_shipping_file_fails -q
+    expected: exit 0; red before (the check does not exist).
+    fix_if: a kind of text is not judged, or the message lacks the line or the otl form
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: new-shipped-decision-citation-fails
+  - step: 2
+    phase: pre-deploy
+    action: What a diff may do, the failure and skip paths, the registration, and the new reader in citations.py.
+    command: >-
+      bin/venv-python -m pytest tests/checks/decisions/test_validate_shipped_decision_citations.py tests/checks/decisions/test__manifest.py
+      tests/decisions/test_citations.py -q
+    expected: every test passes.
+    fix_if: by_otl_id changes a text it rewrote before; the refactor must not change a reading
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The test files run in the tiers.
+  - step: 3
+    phase: pre-deploy
+    action: On the live repository a planted citation fails and the clean tree passes.
+    command: |-
+      set -e
+      F=scripts/ops_portal/cli.py
+      git diff --quiet HEAD -- "$F"
+      trap 'git checkout -q -- "$F"' EXIT
+      run() { bin/venv-python -c "from scripts.checks.decisions.validate_shipped_decision_citations import validate_shipped_decision_citations as v; f=[]; v(f); print(len(f), *f)"; }
+      run | tail -1 | grep -x 0
+      printf '\nPLANTED = "refused (Decision 55 cl.2)"\n' >> "$F"
+      run | tail -1 | grep -F "otl-055#c2"
+    expected: exit 0; prints 0, then the finding with otl-055#c2. Run it on the committed build.
+    fix_if: the clean tree has a finding, so this build added one; write its otl form
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Edits a tracked file for a moment; the fixture tests hold the same behavior.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/decisions/validate_shipped_decision_citations.py
+    behavior: a new citation in shipped text fails and names its otl form
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_validate_shipped_decision_citations.py::test_new_dec_citation_in_a_shipping_file_fails
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/checks/decisions/_manifest.py
+    behavior: the check runs on every diff in both tiers
+    verification_step: 2
+    test_selector: tests/checks/decisions/test_validate_shipped_decision_citations.py::test_it_runs_on_every_diff_in_both_tiers
+    red_green_expectation: red before (no Entry), green after
+  - source: scripts/decisions/citations.py
+    behavior: each citation is given with its place and otl form
+    verification_step: 2
+    test_selector: tests/decisions/test_citations.py::test_citations_give_place_and_otl_form
+    red_green_expectation: red before (no such function), green after
+  - source: tests/checks/decisions/test_validate_shipped_decision_citations.py
+    behavior: what a diff may do stays allowed
+    verification_step: 2
+    test_selector: tests/checks/decisions/test_validate_shipped_decision_citations.py::test_what_a_diff_may_do
+    red_green_expectation: red before (the file does not exist), green after
+  - source: tests/decisions/test_citations.py
+    behavior: the forms read today keep their text
+    verification_step: 2
+    test_selector: tests/decisions/test_citations.py::test_a_citation_becomes_its_otl_id
+    waiver_reason: The row guards the refactor of by_otl_id, so it is green before and after.
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: every registered check has a class
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: validate_ci_rca_taxonomy fails in the full tier when the row is missing.
+  - source: docs/contracts/full-tier-range.yaml
+    behavior: every check that judges a diff in the full tier is listed
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: validate_full_tier_range fails in the full tier when the row is missing.
+  - source: docs/contracts/release-classification.yaml
+    behavior: the check does not ship
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: The row decides no behavior here; validate_release_classification judges its form.
+constraints:
+  - >-
+    Builds after rec-7186 (PLAN-unread-citation-forms-refused, merged in PR 3639), whose build changes citations.py and its tests; this plan's
+    texts assume it.
+  - >-
+    The scope of the check (messages now, comments and docstrings by the release build, rec-7272) is the operator's call, asked on 2026-12-26.
+    This plan merges only once they have chosen it; on another answer it is amended first.
+  - Decision 294 is not edited; the check enforces clause 4 on what a release ships and says what it does not judge.
+  - release-classification.yaml is merged by one build at a time; the build brings main in before its push.
+  - The coordinator sends the notice to the other workspaces before the merge; the build does not.
+  - No new CI job, no stored count, no exemption list or marker.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Blind consult, 2026-12-26: clause 4 binds what ships, not the sources; judge strings, YAML and shell at the source, rewrite comments and
+    docstrings at the build, compare with the merge base and store nothing. Its list of exempt parser modules is left out: no literal needs it.
+  - >-
+    rec-7272 owns the build-time rewrite of comments and docstrings. The scope can be widened later: the one place that leaves them out is _texts().
+  - >-
+    Measured 2026-12-26 on main 8df82443: 169 citations stand in judged text of 89 shipping files; three of them, the marker
+    decision-43 of the size checks, have no otl form and stay. Replayed over the last 526
+    merges (8 days), 4 would have failed, each by one or two new citations; 1,055 more stand in comments and docstrings.
+  - A value that must equal this repository's own text ("Decision 206 clause 2" in validate_project_configuration.py) stands today; a new one is built from the number.
+  - The count is a total over the diff, so a change that turns one citation into its otl form may add another; that is the ratchet of
+    scripts/checks/hygiene/_repo_paths.py.
+  - "red_overlap at fa552b48: clear, no reds."
+  - "Prototype on main 8df82443 plus the rec-7186 prototype: /mnt/project-files/project-config/rec-6735/PROTOTYPE.diff (outside the repo)."
+  - >-
+    release-classification.yaml is near its byte cap (46,760 of 49,152 after this change, measured in the prototype); if main has grown it past the
+    cap at build time, compact its amendment_log rows first (contract-population.yaml amendment_log_retention), never raise the budget.
+  - >-
+    Unbuilt plans that edit the same rows' files, whichever builds second brings main in: aws-profile-literals-use-resolver,
+    content-reader-contract-ships, dual-run-repository-only, resolver-tables-ship, source-registry-split, table-contracts-ship
+    (release-classification.yaml); batched-main-validate-vehicle, ducklake-layers-side-by-side (full-tier-range.yaml).
+  - >-
+    Breadth declared: selection_budget predicts breadth_waived (237 modules; the domain manifest and two contracts), so the waiver is expected.
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - rec-7186 closed and its build on main
+execution_steps:
+  - Tests first; run steps 1 and 2 and see them fail.
+  - scripts/decisions/citations.py, the check, its Entry, then the taxonomy row and the two contract rows.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6735; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
