@@ -1,0 +1,143 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: contract-checks-that-skip-are-named
+intent: >-
+  The test that runs every shipped contract's own check on the shipped files names the three checks that judge nothing there, so that
+  any other check that starts to skip fails a test instead of passing unseen (rec-7028).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-contract-checks-that-skip-are-named.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7028 (Low), a code-review follow-up of rec-6738. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:170, dec:201, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      The subprocess run of one share of the evaluators moves from test_every_shipped_contract_passes_its_own_evaluator into a
+      module-scoped fixture, outcomes, parametrised over range(SHARES), with the assertions on the run itself (exit 0, the tree judged
+      itself, every check of the share reported). Two tests read it. test_every_shipped_contract_passes_its_own_evaluator(outcomes)
+      asserts that no check failed. The new test_only_the_expected_evaluators_skip(outcomes) asserts that the checks of the share whose
+      status is not "enforced" are exactly the share's part of NOT_ENFORCED, and that no STRICT check is in NOT_ENFORCED. NOT_ENFORCED
+      is a frozenset of validate_data_model_standard, validate_plan_item_outcomes and validate_vp_replay, with one comment saying that
+      they judge what a diff adds or changes and the shipped tree has no diff. The fixture asserts that STRICT and NOT_ENFORCED are
+      among the evaluators, apart from the assertion that there is at least one evaluator per share, and _evaluators keeps its result
+      (functools.cache), so the six shares list the repository once (both are Low notes of the CI review of PR 3612). Two comment lines answer its other two Low notes: why SHARES is six, and why
+      _evaluators reads through parse_yaml.
+bundled_recommendations: [rec-7028, rec-6783]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test file changes; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A check outside the three named ones that is not enforced on the shipped files fails a test.
+  - A named check that becomes enforced also fails it, so the list cannot go stale.
+  - Every check is still run on the shipped files by their own code, once for each share, and a failing check still fails a test.
+  - Each share still ends inside 30 s, the fixture included.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      Call the new test with planted results; an unnamed check that skips, and a named one that is enforced, are both refused.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import tests.release.test_shipped_contract_form as t
+
+      check = t.test_only_the_expected_evaluators_skip
+
+
+      def refused(planted):
+          try:
+              check(planted)
+          except AssertionError:
+              return True
+          return False
+
+
+      right = {n: ["skipped" if n in t.NOT_ENFORCED else "enforced", []] for n in t._evaluators()}
+      assert not refused(right)
+      for name in right:
+          flipped = "enforced" if name in t.NOT_ENFORCED else "vacuous"
+          assert refused({**right, name: [flipped, []]}), name
+      print("every flip refused", len(t.NOT_ENFORCED), "named")
+      EOF
+    expected: exit 0 and the literal printed; red before (AttributeError, the test does not exist).
+    fix_if: a flip is accepted, so the comparison is not an equality
+    hermetic: true
+    expected_literals: ["every flip refused 3 named"]
+    graduation: waive
+    graduation_waiver_reason: The new test runs in every full tier on the real results; a registry entry would guard the test's own comparison.
+  - step: 2
+    phase: pre-deploy
+    action: The new test and the evaluator test pass with half of a pull request's time limit, and the whole file passes.
+    command: |-
+      set -e
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_only_the_expected_evaluators_skip tests/release/test_shipped_contract_form.py::test_every_shipped_contract_passes_its_own_evaluator -q --timeout=30 --timeout-method=thread --durations=8
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q
+    expected: both runs pass, 12 cases in the first; red before (the new test is not found).
+    fix_if: another check is not enforced; read why it skips before adding it to the list
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A wall-clock bound depends on the machine, and the tests themselves run in every full tier.
+  - step: 3
+    phase: pre-deploy
+    action: rec-6783's own acceptance.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_decisions_are_cited_by_otl_id -q
+    expected: 1 passed. It passes before this change too, because PR 3600 built it and PR 3610 made it fast enough.
+    fix_if: it fails; rec-6783 is then not done, so stop and report
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: tests/release/test_shipped_contract_form.py
+    behavior: a contract check that starts to skip on the shipped files is noticed
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_form.py::test_only_the_expected_evaluators_skip
+    red_green_expectation: red before (the test does not exist), green after
+constraints:
+  - Nothing the present test asserts is loosened (Decision 235); "the four STRICT checks are enforced" becomes "every check but three is enforced".
+  - No check under scripts/ changes, and no check is made to skip or to stop skipping.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Statuses on the shipped files, measured 2026-12-25 on b5b98834 and again on bfef8246, the merged head of PR 3612 for all 18 checks: 15 enforced; validate_data_model_standard skipped (neither of its two contracts is in the diff); validate_plan_item_outcomes and validate_vp_replay vacuous (no plan is added). The shipped tree's HEAD is its own origin/main, so its diff is always empty, also in a push run (push_context_base falls back when HEAD~1 is missing)."
+  - "The list holds names, not statuses: skipped and vacuous both mean that the check judged nothing, and which of the two a check declares is its own matter (Decision 170). This pins one test tree; it isn't the registry-wide gate that Decision 170 leaves out."
+  - "Why a fixture: rec-7028's acceptance names a test of its own, and both tests need the same run. pytest groups cases by a module-scoped parameter, so a worker runs a share once; if xdist hands the two tests of a share to two workers, that share runs twice (at most about 9 s)."
+  - "rec-6783 (shipped text cites decisions by otl id) was built by PR 3600 (5e403a89). Its closure was refused because its acceptance test hit the 120 s limit in that merge's run (Decision 201: no hand close); PR 3610 (8a42db3b) repaired that. ci-rca-lifecycle.yaml closure_dependency.manual_route leaves a fix-forward PR whose trailer names it. This build is only its closing commit; step 3 is its acceptance. The coordinator asked for it to ride here (2026-12-25 20:02Z)."
+  - "Prototype, one file, on rec-7220's build: /mnt/project-files/installable-package/rec-7028/PROTOTYPE.diff (outside the repo). The full tier was not run on it."
+  - "red_overlap 2026-12-25 21:20Z on 3bc8d01a: clear."
+  - "Not carried: rec-7220 stays open after PR 3612 (3bc8d01a), because its acceptance outlasts the closing job; the operator is asked about that separately."
+  - "Overlap: the unbuilt PLAN-content-reader-contract-ships, -decision-and-read-contracts-ship, -glossary-ships and -table-contracts-ship edit other parts of this test file; whichever lands second takes main in."
+  - "Graduated shard shipped-contract-reads-declared-source-roots is kept as it is: it names another test of this file, which does not change."
+  - "Decision-scout round 1 NO_FLAGS. CITE 170, 201, 235. Decisions triaged: 265 of 265. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.6 2/5, a check that silently stops judging a shipped contract becomes a test failure."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a927477572758824858be14dab304c78fca935a85c88e94c3603fb1e43549b2f"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 3, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160305970469", findings: [{id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "A share may run twice when xdist gives its two tests to two workers; the criterion means every check runs in its share.", disposition: build-note}, {id: "5d:verification_plan[0].command", severity: nit, origin: mechanical, anchor: "verification_plan[0].command", subject: "The new test takes outcomes alone and compares with NOT_ENFORCED & outcomes.keys(); the all-reported assertion stays in the fixture.", disposition: build-note}, {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "Nothing to build: the subprocess inherits the environment as today; a future run that sets FULL_TIER_PREV must strip it for this test.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Start from a main that holds rec-7220's build (3bc8d01a, PR 3612).
+  - tests/release/test_shipped_contract_form.py, the parts scope names only.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for both recs; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

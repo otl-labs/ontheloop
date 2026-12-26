@@ -22,18 +22,18 @@ contract:
   description: >-
     Write-scoped DuckLake runtime Lambda invoked over an AWS_IAM (SigV4) Function URL. The SOLE
     write authority for the ops_* governance tables (ops_recommendations, ops_decisions, ...) on
-    DuckLake-on-Neon (CD.33 cl.4 / Decision 81 cl.7): every ops write transits this URL; no
+    DuckLake-on-Neon (Decision 81 cl.7): every ops write transits this URL; no
     out-of-band write path exists. Production verbs are table-parameterized (a `table` field selects
     the ops_* target); the writer owns the keyspace (file_ops allocates the entity id in-transaction,
     Decision 84 I-2). This contract documents the PRODUCTION verb surface only; the smoke/diagnostic
     actions (attach_check, create_tables, write, idempotency_probe, partition_probe, inlining_probe,
-    loudfail_probe, churn, churn_single, connect_probe, reset_warm_connection) are T2.17 gate
+    loudfail_probe, churn, churn_single, connect_probe, reset_warm_connection) are deploy-gate
     instrumentation, NOT agent surfaces, and are out of contract scope.
   governance:
     auth_type: >-
       AWS_IAM SigV4-signed Function URL; write-scoped IAM role (DuckLake Parquet PutObject + Neon
-      catalog credential). Two recognized principals (CD.10 retained allow-list): PlatformDev
-      (default; file_ops / update_ops / write_ops) and PlatformAdmin (create_ops_tables admin path).
+      catalog credential). Two recognized classes of principal: the routine identity
+      (default; file_ops / update_ops / write_ops) and the admin identity (create_ops_tables admin path).
       The admin boundary is enforced by IAM-role scoping / credential possession + the
       create_ops_tables confirm_force_recreate guard -- the handler does NOT perform an in-code
       assumed-role ARN check; principal separation lives at the IAM layer.
@@ -44,7 +44,7 @@ contract:
       - >-
         create_ops_tables with force_recreate_tables=true DROPs the production table pair. The guard is
         a DESTRUCTIVE-ACTION confirm token (confirm_force_recreate=<table>), NOT an in-handler principal
-        check -- any holder of the write-scoped role (incl. PlatformDev) who supplies the token can
+        check -- any holder of the write-scoped role (the routine identity included) who supplies the token can
         force-recreate; the admin boundary is IAM-role scoping, not handler-enforced (Decision 84).
     write_path: >-
       ducklake_writer Lambda -> DuckLake-on-Neon SCD2 (history append via MERGE-on-ULID + current
@@ -52,7 +52,7 @@ contract:
     id_allocator: >-
       file_ops allocates the entity id (e.g. rec-NNNN) atomically inside the write transaction
       (Decision 84 I-2); update_ops / write_ops require the caller to supply an existing key. The
-      allocation counter itself (ops_entity_counters) is a control-class table (T2.26,
+      allocation counter itself (ops_entity_counters) is a control-class table (see
       docs/contracts/ops_entity_counters.yaml): it is read and mutated ONLY inside that same
       write transaction, or via the admin ducklake_maintenance control_health verb -- never
       through any agent-facing verb on this contract.
@@ -110,7 +110,7 @@ verbs:
     response_codes:
       200: "record updated; body {ok, table, ulid, key, occ_retries, commit_ms}"
       400: "WriterActionError: unknown/missing table"
-      409: "ReferentialError: update of an absent merge key (CD.33 cl.8 / D-5 require_exists); never a silent create"
+      409: "ReferentialError: update of an absent merge key (require_exists); never a silent create"
       422: "SchemaGateError: record carries a field outside the table schema gate. OR row_rule: the merged row breaks a contract-declared row rule (nothing written). OR StatusTransitionError: illegal rec status transition (Decision 103) -- a resolved rec (closed/declined/superseded) silently reactivated to open"
       500: "DuckLakeRuntimeError / VersionMismatchError; unmapped: any other exception answers 500 {ok, error_type, error_class, request_id, action, elapsed_ms}, never its message"
       503: "OCCRetryExhaustedError (retryable); catalog_unavailable: a dead catalog connection (retryable)"
@@ -163,7 +163,7 @@ verbs:
       catalog_unavailable: "a dead catalog connection (also after the reopen-once where the handler reopens): retryable, 503 {error_class, request_id, action, reopened}"
   describe:
     payload_schema_ref: >-
-      event envelope {action: "describe"}. Agent-facing verb (CD.10 / CD.15): returns the
+      event envelope {action: "describe"}. Agent-facing verb: returns the
       description + params_schema for every VERB_REGISTRY write verb (write_ops, update_ops,
       file_ops, create_ops_tables). Connectionless -- pure metadata, no Neon connection (Decision
       88 bounded egress).
@@ -172,20 +172,24 @@ verbs:
       500: "unmapped: an exception no row maps answers 500 {ok, error_type, error_class, request_id, action, elapsed_ms}, never its message"
     typed_errors:
       unmapped: "an exception no row maps: 500 {error_class, request_id, action}, never the message; one ducklake_unmapped_error log line carries the redacted detail (500)"
+# rec-4303 owns the async handlers; rec-4121 a replay whose content differs; rec-2158 the delete_ops verb; T4.3 c6 and T4.5 c2 the two
+# dormant tables. Held by tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py (test_handler_unmapped_exception_is_typed_500,
+# test_handler_dead_connection_after_reopen_is_503).
 audit_invariants:
   - "Closed boundary: every ops_* write transits this Function URL; there is no out-of-band write path (Decision 81 cl.7)."
-  - "Loud-fail discipline: every failure maps to a typed 4xx/5xx; never a silent drop (Decision 55 / Decision 70). The terminal answer is handler()'s outermost except: an exception no row maps answers 500 unmapped {error_class, request_id, action}, never its message, and a dead catalog connection that survives the reopen-once answers 503 catalog_unavailable. Enforced by the nodes of tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py named in the plan's verification step 5 (test_handler_unmapped_exception_is_typed_500, test_handler_dead_connection_after_reopen_is_503). Process-level failures remain the runtime's 502 and count in Errors. Declared residual: the ducklake_unmapped_error log line carries the redacted, 300-character-truncated message; the async DuckLake handlers (maintenance, maintenance_smoke, catalog_dr) keep Lambda's own retry behaviour, owner rec-4303."
-  - "Idempotency: file_ops replays the client idempotency_ulid to return the originally-allocated id on a response-lost retry; write_ops / update_ops mint a fresh write ULID per call, so a replay adds a history row while the current row converges on the merge key (rec-4121 residual: history MERGE-on-ULID does not reject differing content)."
+  - "Loud-fail discipline: every failure maps to a typed 4xx/5xx; never a silent drop (Decision 55 / Decision 70). The terminal answer is handler()'s outermost except: an exception no row maps answers 500 unmapped {error_class, request_id, action}, never its message, and a dead catalog connection that survives the reopen-once answers 503 catalog_unavailable. Enforced by tests. Process-level failures remain the runtime's 502 and count in Errors. Declared residual: the ducklake_unmapped_error log line carries the redacted, 300-character-truncated message; the async DuckLake handlers (maintenance, maintenance_smoke, catalog_dr) keep Lambda's own retry behaviour."
+  - "Idempotency: file_ops replays the client idempotency_ulid to return the originally-allocated id on a response-lost retry; write_ops / update_ops mint a fresh write ULID per call, so a replay adds a history row while the current row converges on the merge key (declared residual: history MERGE-on-ULID does not reject differing content)."
   - "An unknown `action` returns 400 with the sorted action allow-list (no silent no-op), and a body that is not valid JSON or not a JSON object returns 400 bad_request."
   - "Table allow-list: write_ops, update_ops, file_ops and create_ops_tables REFUSE (400, WriterActionError naming the write_boundary) every ops_tables entry whose write_boundary is telemetry_append or registration -- the four telemetry event tables, ops_tenants and ops_projects are written only by the telemetry verbs (slice 2a-2 plan 3), so no generic path can write or create them in any catalog."
-  - "Dormant refusal (Decision 210 cl.4, rec-4158): write_ops, update_ops and file_ops REFUSE (400, WriterActionError naming dormant) ops_priority_queue and ops_execution_plans -- every ops_tables entry whose write_boundary is dormant -- until the table's Class A contract lands and its row rules project into field_semantics.yaml (owners T4.3 c6 and T4.5 c2); create_ops_tables still provisions them, so catalog reinit, restore and the DQ reads of the empty tables are unaffected. The per-deploy --lambda-row-rules gate proves all six (table, verb) refusals."
-  - "_contract_version is stamped on every record at write time (default '1' when absent), per CD.25."
-  - "KNOWN GAP: no delete_ops verb yet (rec-2158); postmortem DELETE cannot transit the closed boundary. A future delete_ops verb is a field_add amendment to this contract."
+  - "Dormant refusal (Decision 210 cl.4): write_ops, update_ops and file_ops REFUSE (400, WriterActionError naming dormant) ops_priority_queue and ops_execution_plans -- every ops_tables entry whose write_boundary is dormant -- until the table's Class A contract lands and its row rules project into field_semantics.yaml; create_ops_tables still provisions them, so catalog reinit, restore and the DQ reads of the empty tables are unaffected. The per-deploy --lambda-row-rules gate proves all six (table, verb) refusals."
+  - "_contract_version is stamped on every record at write time (default '1' when absent)."
+  - "KNOWN GAP: no delete_ops verb yet; postmortem DELETE cannot transit the closed boundary. A future delete_ops verb is a field_add amendment to this contract."
   - "update_ops against a write_mode: append_only ops table raises AppendOnlyUpdateError (a DuckLakeRuntimeError subclass) -> 500 (require_exists=True; Decision 70 write-once). write_ops (require_exists=False) and file_ops do NOT raise -- write_ops performs a bare history append with no current-projection MERGE. The production scd2 ops tables are not append_only, so this is a latent path today (e.g. ops_smoke_events)."
-  - "T2.26: write_ops / file_ops / update_ops each refuse a control-class table (write_boundary=writer_internal, e.g. ops_entity_counters) -- resolve_table_spec raises a directed SchemaGateError before any of them could fall through into the SCD2 branch against current_table=None. create_ops_tables is the ONE legitimate provisioning path for a control-class table (a single CREATE + SET PARTITIONED BY, no history/current pair, no counter_seed)."
-  - "Row rules (Decision 210, rec-4158 plan B): write_ops, update_ops and file_ops evaluate the Class A contract's projected row rules (src/common/ducklake_write_rules.py over src/row_rules/rules.py, read from field_semantics.yaml) under the older-rows rule before any MERGE; a rejection is a terminal 422 row_rule that writes nothing and is never retried."
-  - "Session tripwire (PLAN-rec-writer-session-tripwire, operator ruling 2026-11-16): .claude/hooks/rec_writer_tripwire.py refuses an agent session's Bash or Monitor command that calls this writer directly (an HTTP client aimed at the ops/writer route or a writer URL, inline code calling the portal's writer transport, or aws lambda invoke on the writer) and points it at scripts.ops_data_portal. Authority: none. It is an early warning for honest mistakes and is never cited as a control: it is agent-editable code inside the agent's loop (Decision 143 cl.1), every session signs as one identity (Decision 256), and it fails open. Indirection it does not parse (variables, aliases, script files, other languages, tools other than Bash and Monitor) passes, so its silence is no evidence that no direct call happened. What binds is this writer's schema and row rules (Decision 210)."
+  - "Control-class tables: write_ops / file_ops / update_ops each refuse a control-class table (write_boundary=writer_internal, e.g. ops_entity_counters) -- resolve_table_spec raises a directed SchemaGateError before any of them could fall through into the SCD2 branch against current_table=None. create_ops_tables is the ONE legitimate provisioning path for a control-class table (a single CREATE + SET PARTITIONED BY, no history/current pair, no counter_seed)."
+  - "Row rules (Decision 210): write_ops, update_ops and file_ops evaluate the Class A contract's projected row rules (src/common/ducklake_write_rules.py over src/row_rules/rules.py, read from field_semantics.yaml) under the older-rows rule before any MERGE; a rejection is a terminal 422 row_rule that writes nothing and is never retried."
+  - "Session tripwire: .claude/hooks/rec_writer_tripwire.py refuses an agent session's Bash or Monitor command that calls this writer directly (an HTTP client aimed at the ops/writer route or a writer URL, inline code calling the portal's writer transport, or aws lambda invoke on the writer) and points it at scripts.ops_data_portal. Authority: none. It is an early warning for honest mistakes and is never cited as a control: it is agent-editable code inside the agent's loop (Decision 143 cl.1), every session signs as one identity (Decision 256), and it fails open. Indirection it does not parse (variables, aliases, script files, other languages, tools other than Bash and Monitor) passes, so its silence is no evidence that no direct call happened. What binds is this writer's schema and row rules (Decision 210)."
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6779: own ids and names leave the values, open owners for the comment above audit_invariants; no verb changes."}
   - date: "2026-11-17"
     semantic_break: false
     change_class: governance_note_add

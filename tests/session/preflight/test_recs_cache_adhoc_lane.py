@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts import paths
 from scripts.preflight import recs_cache
 from scripts.preflight.recs_signals_source import RecsSignalInputs
 from tests.fixtures import yaml_parse_spy
@@ -101,6 +102,15 @@ class TestAdHocLaneDerivations:
         assert log.pure_entries == []
         assert len(log.libyaml_sizes) == 1
         assert "preflight/recs_cache.py:_landed_followon_rec_ids" in log.libyaml_frames
+
+    def test_default_plans_dir_is_the_project_plans_role(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        plans = paths.role("plans")
+        plans.mkdir(parents=True)
+        _write_plan(plans, "fixture-only-followon", implementation_declared=True, followon_recs=["rec-7"])
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        assert recs_cache._landed_followon_rec_ids() == {"rec-7": "fixture-only-followon"}
 
     def test_both_derivations_never_call_the_reader(self, tmp_path: Path) -> None:
         _write_plan(tmp_path, "landed-parent", implementation_declared=True, followon_recs=["rec-3001"])
@@ -202,7 +212,7 @@ class TestAdHocLaneReportWiring:
     """main() writes both keys at report top level; a degraded read yields null for both."""
 
     def test_main_writes_both_keys_and_surfaces_the_injected_critical_row(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         injected = {
             "id": "rec-9001",
             "status": "open",
@@ -222,7 +232,6 @@ class TestAdHocLaneReportWiring:
                     ),
                 )
             )
-            stack.enter_context(patch("session_preflight.PREFLIGHT_REPORT", preflight_report))
             stack.enter_context(patch("builtins.print"))
             _preflight.main()
 
@@ -233,14 +242,13 @@ class TestAdHocLaneReportWiring:
         assert data["followon_recs"] == []
 
     def test_degraded_recommendation_pull_yields_null_never_empty_or_missing(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         with contextlib.ExitStack() as stack:
             for cm in _base_main_patches():
                 stack.enter_context(cm)
             stack.enter_context(
                 patch("session_preflight.fetch_recs_signal_inputs", return_value=RecsSignalInputs("unavailable", error="down"))
             )
-            stack.enter_context(patch("session_preflight.PREFLIGHT_REPORT", preflight_report))
             stack.enter_context(patch("builtins.print"))
             _preflight.main()
 

@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from scripts.checks._source_roots import prefixes, require_source_roots
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -282,6 +284,22 @@ def _mirror_source_to_test(source_path: Path) -> Path | None:
     return ROOT / "tests" / mirror_subdir / f"test_{stem}.py"
 
 
+def _package_source_to_test(source_path: Path) -> Path | None:
+    """The home of a module in a nested source root (packages/x/src/pkg/a/b.py -> tests/a/test_b.py, or the tests/a/b/
+    package when only that exists), so a module keeps its test when it moves out of scripts/ or src/."""
+    try:
+        rel = source_path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+    for root in require_source_roots(ROOT):
+        if root.base != "." and rel.startswith(f"{root.directory}/"):
+            inner = Path(rel[len(root.directory) + 1 :])
+            single = ROOT / "tests" / inner.parent / f"test_{inner.stem}.py"
+            folder = ROOT / "tests" / inner.with_suffix("")
+            return folder if not single.exists() and any(folder.glob("test_*.py")) else single
+    return None
+
+
 def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozenset()) -> Path | None:
     """Map a source file path to its expected test file (or test package directory) path.
 
@@ -379,7 +397,7 @@ def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozense
         mirror = _mirror_source_to_test(source_path)
         if mirror is not None and (mirror.exists() or mirror.resolve() in planned):
             return mirror
-    return home
+    return home if home is not None else _package_source_to_test(source_path)
 
 
 def check_test_file_exists(source_path: Path) -> tuple[bool, str]:
@@ -462,10 +480,10 @@ def check_per_file_coverage(source_files: list[Path]) -> list[str]:
         except ValueError:
             continue
         rel_str = str(rel).replace("\\", "/")
-        threshold = baseline.get(rel_str, 100.0)
+        threshold = baseline.get(rel_str, coverage_baseline.DEFAULT_COVERAGE_PCT)
         if not coverage_baseline.compare(pct, rel_str, baseline):
-            if threshold >= 100.0:
-                errors.append(f"{rel}: {pct:.1f}% line coverage (expected 100%)")
+            if threshold >= coverage_baseline.DEFAULT_COVERAGE_PCT:
+                errors.append(f"{rel}: {pct:.1f}% line coverage (expected {coverage_baseline.DEFAULT_COVERAGE_PCT:.0f}%)")
             else:
                 errors.append(f"{rel}: {pct:.1f}% line coverage (expected >= {threshold:.1f}%)")
 
@@ -503,6 +521,7 @@ def get_changed_source_files(files: list[str] | None = None, *, root: Path | Non
 
     result: list[Path] = []
     excluded_names = {"__init__.py", "conftest.py"}
+    governed = prefixes(require_source_roots(base_root))
     for p in paths:
         if not p.suffix == ".py":
             continue
@@ -512,10 +531,8 @@ def get_changed_source_files(files: list[str] | None = None, *, root: Path | Non
             rel = p.resolve().relative_to(base_root.resolve())
         except ValueError:
             continue
-        parts = rel.parts
-        if parts and parts[0] in ("src", "scripts"):
-            if p.resolve().exists():
-                result.append(p.resolve())
+        if rel.as_posix().startswith(governed) and p.resolve().exists():
+            result.append(p.resolve())
 
     return result
 

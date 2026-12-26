@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from scripts.convergence_health import budget_ingest
 from scripts.preflight import alerts, budget_quiet
 
 NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
@@ -96,6 +97,35 @@ class TestAssertBreachQuiet:
         reader = Reader([_rec()])
         budget_quiet.assert_breach_quiet("pytest", reader, now=NOW)
         assert reader.calls == [("ops_recommendations", {"row_filter": "source = 'budget_breach'"})]
+
+    @staticmethod
+    def _rows_after_ingest(monkeypatch, breach_age: float, closed_age: float) -> tuple[str, list]:
+        """The warehouse rows after one ingest tick meets a repeat of an already resolved breach."""
+        closed = {**_rec(updated=closed_age), "id": "rec-1", "source": "budget_breach", "status": "closed"}
+        other = {**_rec(), "id": "rec-2", "source": "budget_breach", "status": "open"}
+        other["context"] = "Branch: c. Dominant phase: pytest."
+        rows = [closed, other]
+        episode = {"branch": "b", "dominant_phase": "pytest", "outcome": "breach", "elapsed_s": 400.0, "limit_s": 300.0}
+        episode |= {"run_id": "7", "repository": "o/r", "head_sha": "a" * 40, "created_at": _stamp(breach_age)}
+        counts = dict.fromkeys(("scanned", "total_count", "expired", "fork", "without_budget", "unreadable"), 0)
+        monkeypatch.setattr(budget_ingest, "collect_budget_episodes", lambda **kw: {**counts, "episodes": [episode]})
+
+        def _file(action: str, fields: dict) -> str:
+            assert action == "file"
+            rows.append({**fields, "id": "rec-3", "created_timestamp": _stamp(0), "last_updated_timestamp": _stamp(0)})
+            return "rec-3"
+
+        result = budget_ingest.ingest_budget_breaches(portal_caller=_file, open_recs=[other], resolved_recs=[closed])
+        return result["actions"][0]["action"], rows
+
+    def test_dropped_repeat_breach_is_not_clear(self, monkeypatch) -> None:
+        _, rows = self._rows_after_ingest(monkeypatch, breach_age=1, closed_age=30)
+        assert self._run(rows) == 1
+
+    def test_repeat_older_than_the_close_stays_dropped_and_not_clear(self, monkeypatch) -> None:
+        action, rows = self._rows_after_ingest(monkeypatch, breach_age=2, closed_age=1)
+        assert action == "drop"
+        assert self._run(rows) == 1
 
     def test_no_portal_import(self) -> None:
         tree = ast.parse(Path(budget_quiet.__file__).read_text(encoding="utf-8"))

@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from scripts.checks import _common, _pytest_diff, registry
+from scripts.checks._source_roots import require_source_roots
 from scripts.test_coverage_checker import map_source_to_test as _default_map_source_to_test
 
 _SELECTION_MANIFEST_REL = "logs/debug/selection-manifest.json"
@@ -91,7 +92,7 @@ def _tracked_added_lines(root: Path, base: str) -> dict[str, set[int]]:
     `git diff <base>` is blind to untracked new files by construction (see
     added_line_numbers_by_file, which unions in the untracked leg)."""
     result = _common.run(
-        ["git", "diff", "-U0", "--no-color", "--no-renames", base, "--", "src", "scripts"],
+        ["git", "diff", "-U0", "--no-color", "--no-renames", base, "--", *(s.directory for s in require_source_roots(root))],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -134,7 +135,7 @@ def _untracked_added_lines(root: Path) -> dict[str, set[int]]:
     this classifier's domain entirely -- a CI checkout only ever contains committed/staged
     files, so this leg is primarily a local-session correctness fix, like rec-2638 itself."""
     result = _common.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "scripts"],
+        ["git", "ls-files", "--others", "--exclude-standard", "--", *(s.directory for s in require_source_roots(root))],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -275,7 +276,16 @@ def _replay_history(n: int, *, root: Optional[Path] = None) -> int:
     touched_total = mapped_total = unmapped_total = 0
     for commit in commits:
         diff = _common.run(
-            ["git", "diff", "--name-only", "--no-renames", f"{commit}^", commit, "--", "src", "scripts"],
+            [
+                "git",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                f"{commit}^",
+                commit,
+                "--",
+                *(s.directory for s in require_source_roots(r)),
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",

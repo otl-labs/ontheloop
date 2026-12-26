@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import cast
 
 from scripts.preflight import _common
+from scripts.sync.ops import cache_path
 from src.common.ducklake_reader_client import DuckLakeReader
 
 
@@ -45,26 +46,27 @@ def _read_priority_queue_cache(max_items: int) -> list[dict]:
     """Read priority-queue rows from the local read-cache (degraded-mode fallback).
 
     Returns [] (with a loud warning) when the cache file is absent. There is no
-    in-repo producer for PRIORITY_QUEUE_FILE today, so in practice this commonly
+    in-repo producer for the cache file today, so in practice this commonly
     degrades to empty rather than restoring rows -- acceptable under Decision 60.
     READ-ONLY: it never restages or writes the cache (warehouse-as-source-of-truth;
     no resurrection loop).
     """
-    if not _common.PRIORITY_QUEUE_FILE.exists():
+    cache = cache_path("ops_priority_queue")
+    if not cache.exists():
         print(
             "[WARN] priority queue unavailable: credentials down and no local cache at "
-            f"{_common.PRIORITY_QUEUE_FILE}; returning empty (sync after creds restored).",
+            f"{cache}; returning empty (sync after creds restored).",
             file=sys.stderr,
         )
         return []
-    mtime = datetime.fromtimestamp(_common.PRIORITY_QUEUE_FILE.stat().st_mtime, tz=timezone.utc)
+    mtime = datetime.fromtimestamp(cache.stat().st_mtime, tz=timezone.utc)
     print(
         f"[WARN] priority queue read from local cache (creds unavailable); may be stale as of "
         f"{mtime.isoformat()}; sync after creds restored.",
         file=sys.stderr,
     )
     rows: list[dict] = []
-    for line in _common.PRIORITY_QUEUE_FILE.read_text(encoding="utf-8").splitlines():
+    for line in cache.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if not stripped:
             continue

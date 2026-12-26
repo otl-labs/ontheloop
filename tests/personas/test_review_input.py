@@ -22,7 +22,7 @@ CONTEXT_PATH = "docs/PROJECT_CONTEXT.md"
 ARCHIVE_PATH = "docs/DECISIONS_ARCHIVE.md"
 SCOPE_PATH = "docs/contracts/implement-scope-boundary.yaml"
 DEPLOY_PATH = "docs/contracts/deploy-paths.yaml"
-GUIDANCE_PATH = "tests/CLAUDE.md"
+GUIDANCE_PATH = "tests/AGENTS.md"
 CONFIG_PATH = "docs/contracts/project-configuration.yaml"
 PLAN_REL = "docs/plans/PLAN-sample.yaml"
 TWO_ASSERTS = "def test_x():\n    assert 1 == 1\n    assert 2 == 2\n"
@@ -53,6 +53,7 @@ def _base(tmp_path: Path, **override: str) -> Path:
         DEPLOY_PATH: yaml.safe_dump({"admin_out_of_band": {"roots": ["terraform/bootstrap"]}}),
         GUIDANCE_PATH: "# T\n## Mock exhaustion (x)\nmock text\n## Other\nskip\n## Test-count coupling (y)\ncount text\n",
         CONFIG_PATH: _config(),
+        "pyproject.toml": '[tool.mypy]\nfiles = ["scripts", "src", "packages/kit/src/kit"]\n',
     }
     files.update(override)
     _write(base, files)
@@ -382,6 +383,25 @@ def test_code_reviewer_input_carries_reference_hits(tmp_path: Path, monkeypatch:
     assert "reference_hits" in schema["required"]
 
 
+def test_source_roots_come_from_main_never_from_the_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rel, other = "packages/kit/src/kit/a.py", "elsewhere/b.py"
+    head = {"pyproject.toml": '[tool.mypy]\nfiles = ["elsewhere"]\n', rel: "A = 1\n", other: "B = 1\n"}
+    ctx = _context(files=[{"filename": n, "status": "modified"} for n in (rel, other, "pyproject.toml")])
+    doc = json.loads(_build(tmp_path, monkeypatch, ctx, head)["reference_hits"])
+    assert [t["term"] for t in doc["terms"] if t["kind"] == "module"] == ["kit.a"]
+    undeclared = _base(tmp_path, **{"pyproject.toml": "[project]\nname = 'x'\n"})
+    refused = _unusable(tmp_path, monkeypatch, "input_unusable", ctx=ctx, base=undeclared)
+    assert "[tool.mypy] files is not declared" in str(refused)
+
+
+def test_a_change_cannot_hide_its_own_weakening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    head = {"pyproject.toml": '[tool.mypy]\nfiles = ["elsewhere"]\n', "scripts/a.py": "LIMIT = 9\n"}
+    files = [{"filename": n, "status": "modified"} for n in ("scripts/a.py", "pyproject.toml")]
+    ctx = _context(files=files, merge_base_texts={"scripts/a.py": "LIMIT = 5\n"})
+    body = _build(tmp_path, monkeypatch, ctx, head)
+    assert "CANDIDATE [constant-changed] scripts/a.py::LIMIT" in body["weakening_candidates"]
+
+
 MOVED = {"filename": "data/new/", "status": "moved_unchanged", "previous_filename": "data/old/", "count": 4}
 MOVE_PLAN = {
     "scope": [
@@ -409,3 +429,9 @@ def test_moved_entry_is_not_read_as_a_file(tmp_path: Path, monkeypatch: pytest.M
     assert "=== data/" not in body["review_scope_files"]
     assert "data/old" not in body["weakening_candidates"] and "data/new" not in body["weakening_candidates"]
     assert "data/new" not in body["reference_hits"] and "data/old" not in body["reference_hits"]
+
+
+def test_live_tests_guidance_section_is_non_empty() -> None:
+    text = (ROOT / review_input.TESTS_GUIDANCE).read_text(encoding="utf-8")
+    sections = [review_input._section(text, header) for header in review_input.GUIDANCE_SECTIONS]
+    assert all(sections)

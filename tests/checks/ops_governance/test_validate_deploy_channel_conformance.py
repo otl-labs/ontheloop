@@ -23,228 +23,27 @@ from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
     _taxonomy_state,
     validate_deploy_channel_conformance,
 )
-
-_TF_DECOUPLED = """
-resource "aws_lambda_function" "writer" {
-  function_name = "agent-platform-ducklake-writer"
-  source_code_hash = try(filemd5("x.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-
-resource "aws_lambda_function" "reader" {
-  function_name = "agent-platform-ducklake-reader"
-  source_code_hash = try(filemd5("y.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-"""
-
-_TF_COUPLED = """
-resource "aws_lambda_function" "writer" {
-  function_name = "agent-platform-ducklake-writer"
-  source_code_hash = try(filemd5("x.zip"), null)
-}
-
-resource "aws_lambda_function" "reader" {
-  function_name = "agent-platform-ducklake-reader"
-  source_code_hash = try(filemd5("y.zip"), null)
-}
-"""
-
-_TF_MIXED = """
-resource "aws_lambda_function" "writer" {
-  function_name = "agent-platform-ducklake-writer"
-  source_code_hash = try(filemd5("x.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-
-resource "aws_lambda_function" "reader" {
-  function_name = "agent-platform-ducklake-reader"
-  source_code_hash = try(filemd5("y.zip"), null)
-}
-"""
-
-# A COUPLED resource preceding a decoupled one: a block that over-runs its closing brace
-# absorbs the next resource's ignore_changes and the partial rollout disappears.
-_TF_MIXED_COUPLED_FIRST = """
-resource "aws_lambda_function" "writer" {
-  function_name = "agent-platform-ducklake-writer"
-  source_code_hash = try(filemd5("x.zip"), null)
-}
-
-resource "aws_lambda_function" "reader" {
-  function_name = "agent-platform-ducklake-reader"
-  source_code_hash = try(filemd5("y.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-"""
-
-# A nested environment/variables block that closes BEFORE the lifecycle block: a block that
-# stops at the first inner closing brace loses the ignore_changes text entirely.
-_TF_NESTED_BLOCK_DECOUPLED = """
-resource "aws_lambda_function" "writer" {
-  function_name = "agent-platform-ducklake-writer"
-  source_code_hash = try(filemd5("x.zip"), null)
-
-  environment {
-    variables = {
-      DUCKLAKE_STAGE = "prod"
-    }
-  }
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-"""
-
-_PROD_TF_DECOUPLED = """
-resource "aws_lambda_function" "scheduled_agent_dispatcher" {
-  function_name = "agent-platform-workflow-dispatcher"
-  source_code_hash = try(filemd5("a.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-
-resource "aws_lambda_function" "findings_processor" {
-  function_name = "agent-platform-findings-processor"
-  source_code_hash = try(filemd5("b.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-"""
-
-_PROD_TF_COUPLED = """
-resource "aws_lambda_function" "scheduled_agent_dispatcher" {
-  function_name = "agent-platform-workflow-dispatcher"
-  source_code_hash = try(filemd5("a.zip"), null)
-}
-
-resource "aws_lambda_function" "findings_processor" {
-  function_name = "agent-platform-findings-processor"
-  source_code_hash = try(filemd5("b.zip"), null)
-}
-"""
-
-_PROD_TF_MIXED = """
-resource "aws_lambda_function" "scheduled_agent_dispatcher" {
-  function_name = "agent-platform-workflow-dispatcher"
-  source_code_hash = try(filemd5("a.zip"), null)
-
-  lifecycle {
-    ignore_changes = [source_code_hash]
-  }
-}
-
-resource "aws_lambda_function" "findings_processor" {
-  function_name = "agent-platform-findings-processor"
-  source_code_hash = try(filemd5("b.zip"), null)
-}
-"""
-
-_BUILD_HEAD = """lambda_runtime: python3.12
-deploy_targets:
-  prod_functions:
-    - agent-platform-workflow-dispatcher
-"""
-
-_BUILD_LAMBDA_CHANNELS_COMPLETE = (
-    _BUILD_HEAD
-    + """
-deploy_channels:
-  ducklake_functions:
-    root: terraform/personal
-    channel_class: {ducklake_channel_class}
-  prod_functions:
-    root: terraform/personal
-    channel_class: decoupled_build_pipeline
-    governed_channel: .github/workflows/deploy-prod-lambdas.yml
-    break_glass_only: "bin/venv-python -m scripts.build_lambda --deploy"
-"""
+from tests.checks.ops_governance._deploy_channel_trees import (
+    _BUILD_LAMBDA_COUPLED,
+    _BUILD_LAMBDA_DECOUPLED,
+    _BUILD_LAMBDA_PROD_CHANNELS_INCOMPLETE,
+    _DISPATCHER_TF_DECOUPLED,
+    _PROD_TF_DECOUPLED,
+    _PROD_TF_MIXED,
+    _TAXONOMY_COUPLED,
+    _TAXONOMY_DECOUPLED,
+    _TAXONOMY_DUCKLAKE_AMBIGUOUS,
+    _TAXONOMY_DUCKLAKE_MISSING_KEY,
+    _TAXONOMY_PROD_AMBIGUOUS,
+    _TAXONOMY_PROD_COUPLED,
+    _TAXONOMY_PROD_MISSING_KEY,
+    _TF_COUPLED,
+    _TF_DECOUPLED,
+    _TF_MIXED,
+    _TF_MIXED_COUPLED_FIRST,
+    _TF_NESTED_BLOCK_DECOUPLED,
+    _write_tree,
 )
-
-_BUILD_LAMBDA_DECOUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(
-    ducklake_channel_class="terraform_personal_ignore_changes_decoupled"
-)
-_BUILD_LAMBDA_COUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(ducklake_channel_class="terraform_personal_filemd5_coupled")
-
-_BUILD_LAMBDA_PROD_CHANNELS_INCOMPLETE = (
-    _BUILD_HEAD
-    + """
-deploy_channels:
-  ducklake_functions:
-    root: terraform/personal
-    channel_class: terraform_personal_ignore_changes_decoupled
-  prod_functions:
-    root: terraform/personal
-    channel_class: decoupled_build_pipeline
-"""
-)
-
-_TAXONOMY_YAML_TEMPLATE = """conformance:
-  ducklake_class: {ducklake_marker}
-  prod_class: {prod_marker}
-"""
-
-_TAXONOMY_DECOUPLED = _TAXONOMY_YAML_TEMPLATE.format(ducklake_marker="DECOUPLED", prod_marker="DECOUPLED")
-_TAXONOMY_COUPLED = _TAXONOMY_YAML_TEMPLATE.format(ducklake_marker="COUPLED", prod_marker="DECOUPLED")
-_TAXONOMY_PROD_COUPLED = _TAXONOMY_YAML_TEMPLATE.format(ducklake_marker="DECOUPLED", prod_marker="COUPLED")
-_TAXONOMY_DUCKLAKE_AMBIGUOUS = _TAXONOMY_YAML_TEMPLATE.format(ducklake_marker="UNKNOWN", prod_marker="DECOUPLED")
-_TAXONOMY_PROD_AMBIGUOUS = _TAXONOMY_YAML_TEMPLATE.format(ducklake_marker="DECOUPLED", prod_marker="UNKNOWN")
-# conformance: dict present but missing the class-specific key entirely -- the silent-pass shape
-# a typed read that defaults on a missing key must NOT introduce (CFG-11 conversion).
-_TAXONOMY_DUCKLAKE_MISSING_KEY = "conformance:\n  prod_class: DECOUPLED\n"
-_TAXONOMY_PROD_MISSING_KEY = "conformance:\n  ducklake_class: DECOUPLED\n"
-
-
-_DISPATCHER_TF_DECOUPLED = (
-    'resource "aws_lambda_function" "workflow_dispatcher" {\n  lifecycle {\n    ignore_changes = [source_code_hash]\n  }\n}\n'
-)
-
-
-_RUNTIME_TF = (
-    'resource "aws_lambda_layer_version" "l" {\n  compatible_runtimes = ["python3.12"]\n  runtime = "python3.12"\n}\n'
-)
-_MANIFEST = "functions:\n  - agent-platform-workflow-dispatcher\n"
-_WORKFLOW = (
-    "jobs:\n  x:\n    steps:\n      - run: python3 -m scripts.ci.deploy_gate freshness --channel prod --expected-sha S "
-    "agent-platform-workflow-dispatcher\n"
-    "      - run: aws lambda invoke --function-name agent-platform-workflow-dispatcher out\n"
-)
-
-
-def _write_tree(tmp_path: Path, tf: str, build_lambda: str, taxonomy: str, prod_tf: str = _PROD_TF_DECOUPLED) -> None:
-    personal_dir = tmp_path / "terraform" / "personal"
-    personal_dir.mkdir(parents=True, exist_ok=True)
-    (personal_dir / "ducklake_lambdas.tf").write_text(tf, encoding="utf-8")
-    (personal_dir / "scheduled_workflow_dispatch.tf").write_text(prod_tf, encoding="utf-8")
-    (personal_dir / "runtime_copies.tf").write_text(_RUNTIME_TF, encoding="utf-8")
-    (personal_dir / "notes.md").write_text('runtime = "python3.1"\n', encoding="utf-8")
-    contracts_dir = tmp_path / "docs" / "contracts"
-    contracts_dir.mkdir(parents=True, exist_ok=True)
-    (contracts_dir / "build-lambda.yaml").write_text(build_lambda, encoding="utf-8")
-    (contracts_dir / "environment-taxonomy.yaml").write_text(taxonomy, encoding="utf-8")
-    manifest_dir = tmp_path / "src" / "lambdas" / "data-pipeline"
-    manifest_dir.mkdir(parents=True, exist_ok=True)
-    (manifest_dir / "manifest.yaml").write_text(_MANIFEST, encoding="utf-8")
-    workflow_dir = tmp_path / ".github" / "workflows"
-    workflow_dir.mkdir(parents=True, exist_ok=True)
-    (workflow_dir / "deploy-prod-lambdas.yml").write_text(_WORKFLOW, encoding="utf-8")
 
 
 def _run_check(tmp_path: Path) -> list[str]:
@@ -359,6 +158,7 @@ class TestValidateDeployChannelConformance:
 
     def test_prod_partial_rollout_fails(self, tmp_path: Path) -> None:
         self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED, prod_tf=_PROD_TF_MIXED)
+        _list_everywhere(tmp_path, "agent-platform-findings-processor")
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "partial rollout" in failed[0]
@@ -484,6 +284,7 @@ class TestDeployChannelBlockExtraction:
         """End-to-end companion: the nested-block resource still reads as decoupled, so the
         structural claim above is tied to the conformance verdict it feeds."""
         self._write(tmp_path, _TF_NESTED_BLOCK_DECOUPLED)
+        _sub(tmp_path, _BL, f"    {_READER}: lambda-packages/ducklake-reader.zip\n", "")
         assert self._run(tmp_path) == []
 
     def test_agreeing_state_prints_the_pass_line(self, tmp_path: Path, capsys) -> None:
@@ -592,7 +393,122 @@ def test_prod_function_name_copies_equal_contract(tmp_path: Path, mutate, expect
         assert any(expected in f for f in failed), failed
 
 
-@pytest.mark.parametrize("name", ["runtime_copies.tf", "scheduled_workflow_dispatch.tf"])
+def _list_everywhere(tmp_path: Path, name: str) -> None:
+    """List a second prod function in the contract, the manifest and the workflow's freshness line."""
+    _sub(tmp_path, _BL, f"    - {_DISP}\n", f"    - {_DISP}\n    - {name}\n")
+    _sub(tmp_path, _MANIFEST_PATH, f"  - {_DISP}\n", f"  - {_DISP}\n  - {name}\n")
+    _sub(tmp_path, _WF, f"S {_DISP}\n", f"S {_DISP} {name}\n")
+
+
+_X = "agent-platform-extra"
+_READER = "agent-platform-ducklake-reader"
+_NEW_TF = _PERSONAL / "ducklake_new.tf"
+_NONE_WAIT = "  ducklake_awaiting_wiring: {}\n"
+_NEITHER = "declared in Terraform but in neither ducklake_function_zip_keys nor ducklake_awaiting_wiring"
+
+
+def _new(name_expr: str = f'"{_X}"') -> str:
+    return _PROD_TF_DECOUPLED.replace(f'"{_DISP}"', name_expr).replace("scheduled_agent_dispatcher", "extra")
+
+
+def _wait(tmp_path: Path, name: str = _X, entry: str = '{rec: rec-1, declared: "2026-12-24"}') -> None:
+    _sub(tmp_path, _BL, _NONE_WAIT, f"  ducklake_awaiting_wiring:\n    {name}: {entry}\n")
+
+
+def _map(tmp_path: Path, name: str = _X) -> None:
+    _sub(tmp_path, _BL, _NONE_WAIT, f"    {name}: lambda-packages/x.zip\n{_NONE_WAIT}")
+
+
+def _all(*steps):
+    return lambda t: [step(t) for step in steps]
+
+
+def _add(t: Path) -> None:
+    _put(t, _NEW_TF, _new())
+
+
+_BAD_ENTRY = f"{_X} (ducklake_new.tf) must hold exactly rec"
+_BAD_SHAPE = "ducklake_awaiting_wiring mapping"
+_DUCKLAKE_CASES = [
+    ("agree", lambda t: None, []),
+    ("stray-in-terraform", _add, [f"{_X} (ducklake_new.tf) is {_NEITHER}"]),
+    ("mapped", _all(_add, _map), []),
+    ("missing-from-terraform", _map, [f"{_X} is in ducklake_function_zip_keys but declared in no ducklake*.tf"]),
+    (
+        "listed-as-prod",
+        _all(_add, lambda t: _list_everywhere(t, _X)),
+        ["prod Terraform function_names", f"{_X} (ducklake_new.tf) is"],
+    ),
+    ("prod-name-mapped", lambda t: _map(t, _DISP), [f"{_DISP} is in ducklake_function_zip_keys but"]),
+    (
+        "local-in-another-file",
+        _all(
+            lambda t: _put(t, _NEW_TF, _new("local.x")),
+            lambda t: _put(t, _PERSONAL / "ducklake_names.tf", f'locals {{\n  x = "{_X}"\n}}\n'),
+            _map,
+        ),
+        [],
+    ),
+    ("unresolved", lambda t: _put(t, _NEW_TF, _new("local.x")), ["ducklake Terraform function_name 'local.x' is unresolved"]),
+    ("awaiting", _all(_add, _wait), []),
+    (
+        "awaiting-and-mapped",
+        _all(
+            _add,
+            _wait,
+            lambda t: _sub(
+                t, _BL, "  ducklake_awaiting_wiring:", f"    {_X}: lambda-packages/x.zip\n  ducklake_awaiting_wiring:"
+            ),
+        ),
+        ["so remove it from ducklake_awaiting_wiring"],
+    ),
+    ("awaiting-not-in-terraform", _wait, [f"{_X} is in ducklake_awaiting_wiring but declared in no ducklake*.tf"]),
+    ("awaiting-prod-name", lambda t: _wait(t, _DISP), [f"{_DISP} is in ducklake_awaiting_wiring but"]),
+    ("awaiting-no-date", _all(_add, lambda t: _wait(t, entry="{rec: rec-1}")), [_BAD_ENTRY]),
+    ("awaiting-bad-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "soon"}')), [_BAD_ENTRY]),
+    ("awaiting-no-rec", _all(_add, lambda t: _wait(t, entry='{rec: later, declared: "2026-12-24"}')), [_BAD_ENTRY]),
+    ("no-awaiting-key", lambda t: _sub(t, _BL, _NONE_WAIT, ""), [_BAD_SHAPE]),
+    (
+        "map-not-a-mapping",
+        lambda t: _sub(t, _BL, "  ducklake_function_zip_keys:\n", "  ducklake_function_zip_keys: []\n  other:\n"),
+        [_BAD_SHAPE],
+    ),
+    (
+        "no-prod-function",
+        _all(_add, lambda t: (t / _PROD_TF_PATH).unlink()),
+        ["terraform/personal's prod files", f"{_X} (ducklake_new.tf) is"],
+    ),
+]
+
+
+@pytest.mark.parametrize(("mutate", "expected"), [c[1:] for c in _DUCKLAKE_CASES], ids=[c[0] for c in _DUCKLAKE_CASES])
+def test_ducklake_function_names_equal_contract(tmp_path: Path, mutate, expected: list[str]) -> None:
+    """ducklake*.tf function names equal the deploy map plus the declared, not yet wired functions (rec-6907)."""
+    _agreeing(tmp_path)
+    mutate(tmp_path)
+    failed = _run_check(tmp_path)
+    assert len(failed) == len(expected), failed
+    assert all(text in failure for text, failure in zip(expected, failed, strict=True)), failed
+
+
+@pytest.mark.parametrize(
+    ("in_terraform", "in_contract"),
+    [([_DISP], [_DISP]), ([_X, _DISP], [_DISP]), ([_X, _DISP], [_X, _DISP]), ([_DISP], [_X, _DISP])],
+    ids=["equal", "stray-in-terraform", "both-list-it", "missing-from-terraform"],
+)
+def test_prod_function_names_terraform_two_way(tmp_path: Path, in_terraform: list[str], in_contract: list[str]) -> None:
+    """The prod Terraform function names equal prod_functions, in both directions (rec-6213)."""
+    _agreeing(tmp_path)
+    extra = _PROD_TF_DECOUPLED.replace(_DISP, _X).replace("scheduled_agent_dispatcher", "extra")
+    _put(tmp_path, _PROD_TF_PATH, _PROD_TF_DECOUPLED + (extra if _X in in_terraform else ""))
+    if _X in in_contract:
+        _list_everywhere(tmp_path, _X)
+    differ = f"prod Terraform function_names {in_terraform} differ from prod_functions {in_contract}."
+    expected = [] if in_terraform == in_contract else [f"Deploy-channel conformance: {differ}"]
+    assert _run_check(tmp_path) == expected
+
+
+@pytest.mark.parametrize("name", ["runtime_copies.tf", "scheduled_workflow_dispatch.tf", "ducklake_lambdas.tf"])
 def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypatch, name: str) -> None:
     _agreeing(tmp_path)
     real = Path.read_text

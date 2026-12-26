@@ -2,6 +2,178 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 317: The Terraform plan reviewer reviews on the pull request, from the trusted plan run's digest, the code change and the approved plan's purpose, as advice until a later Decision makes an apply read it (amends Decisions 173, 205 and 238) (Decided)
+
+```yaml
+number: 317
+status: Decided
+decided_date: "2026-12-24"
+kind:
+  value: direction
+  justification: >-
+    It decides which run may start an LLM verdict job and what a job holding Terraform access may hand it; undone, a
+    later plan could pass protected values to a model through the same route.
+amends: [173, 205, 238]
+plan: trusted-plan-digest-handover
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 173 cl.1, Decision 205 cl.1, cl.2 and cl.4 and Decision 238 cl.1 and cl.4, ratified clauses that
+    change only by an entry (Decision 276 cl.7); a note in terraform-personal-cd.yaml or a dated note (amendment_forms,
+    both considered) cannot change a clause's meaning.
+```
+
+**Status:** Decided
+**Date:** 2026-12-24
+**Warehouse ID:** dec-317 (per Decision 84 backfill)
+
+**Problem:** The Terraform plan reviewer runs only at merge, inside the apply workflow, on its own prompt and login. Its
+runs are missing from the telemetry the other verdict personas share, and its REVISE arrives after the change has merged.
+
+**Intent:** The plan reviewer works as the other GitHub personas do: one shared setup, a verdict on the pull request, and
+full telemetry.
+
+**Decision:**
+1. **On the pull request, as advice (amends Decision 173 cl.1 and Decision 205 cl.4).** The reviewer becomes a verdict
+   persona on the pull request whose plan it reads. It runs through LiteLLM and does not wait for T4.26. Its first route
+   is Decision 173's fallback role, by the operator's choice for a low-volume review; every other persona keeps the
+   primary role, and inference-provider.yaml still names each role's provider and model. It posts one check through the
+   verdict App. That check gates neither a merge nor an apply: it is not a required check and has no gates row, so
+   Decision 311's wait does not cover it. An agent may therefore merge before this review finishes. That is accepted
+   because, until a Decision amending Decisions 265 and 277 says otherwise, the merge-time review still runs before every
+   apply the guard passes, and every other apply waits for the operator.
+2. **What may start it (amends Decision 205 cl.1 and cl.2).** A completed terraform-plan-trusted.yml run may start the
+   verdict job. It is the only pull_request_target workflow that may: it runs main's definition, reads the pull
+   request as data, and runs no LLM. From it the verdict job reads the fields GitHub sets and one named artifact, and
+   refuses the artifact unless its pull request, head commit and digest hash all match.
+3. **What is handed over (amends Decision 238 cl.4).** Only after the guard passes, and only the digest the merge-time
+   reviewer reads, with the pull request number, the head commit and the hashes of the saved plan and the digest. The
+   digest shows addresses, actions, attribute names and counts, and for an IAM policy, a Lambda permission or a function
+   URL a value only where the pull request's own Terraform source holds the same string. No protected value is among
+   them: the static screen lets one reach only the statements its policy row lists, and the digest shows no value from
+   those. The digest passes the run's scrub first. Never plan JSON or a saved plan. A digest over its size cap is not
+   handed over.
+4. **What the reviewer reads beside it (amends Decision 238 cl.4).** The pull request's change to the planned root's .tf
+   files with every comment removed, and the intent, scope and acceptance criteria of the plan file the pull request
+   changes, taken from main, where they were reviewed. A deterministic step builds both; where main holds no such plan,
+   the purpose is empty. Nothing else from the pull request: not its title, description or comments. The reviewer has no
+   tree access. Names and strings in the code are its author's, so they may raise a finding and never excuse one.
+5. **Capture (amends Decision 238 cl.1).** These runs are captured in full and read through the masked readers like
+   any other persona's, because their input is public source and a digest that holds no protected value. State, saved
+   plans and the merge-time review transcripts stay closed to every identity cl.1 names, and the merge-time reviewer
+   keeps its Decision 305 cl.4 exemption.
+6. **Coverage (Decision 181 cl.2).** Clause 3: test_terraform_plan_trusted, which allows this one upload and no other
+   and shows that no statement carrying a protected value has its value in the digest. Clauses 1, 2, 4 and 5: rec-6528's
+   route, trigger, input and capture tests; until it lands nothing reads the artifact.
+
+**Options considered:** Reading the digest from S3 in the verdict job: rejected, that job would need the plan bucket.
+Names and counts alone, or with a list of changed permissions: rejected by the operator, too little to judge a change by.
+The raw diff: rejected, comments are the easiest place to steer the model and it does not say what was planned. The whole
+tree: rejected, code_reviewer reads it already. Parsing the plan comment: rejected, anyone can post a comment. Reviewing
+inside the plan job: rejected, a model beside Terraform credentials. Capturing the merge-time reviewer in place: rejected
+by the operator, it keeps a separate setup.
+
+**Related:** Decisions 173 (amended), 181, 205 (amended), 238 (amended), 264, 265, 271, 277, 290, 305, 311; T4.26; rec-5443,
+rec-6524, rec-6527, rec-6528, rec-6529, rec-6563.
+
+---
+
+
+## Decision 316: update_rec's close gate accepts two more recomputed bases and an attested operator approval, and refuses a close with no record once every closer carries one (amends Decision 201 clauses 2 and 3 and Decision 308 clauses 1, 3 and 4) (Decided)
+
+```yaml
+number: 316
+status: Decided
+decided_date: "2026-12-24"
+kind:
+  value: direction
+  justification: >-
+    Clause 3 adds a gate: a hand close through update_rec needs a citation of the operator's approval unless a machine
+    record grounds it; undone, any caller closes a rec again with nothing to show for it.
+amends: [201, 308]
+plan: closure-record-kinds
+significance:
+  value: numbered_decision
+  justification: >-
+    It reverses Decision 201 cl.2 (an absent verdict is not refused) and widens Decision 308 cl.1 (the one basis),
+    ratified clauses that change only by an entry; git-ops.yaml trailer_acceptance_gate (considered) carries the field
+    semantics, never the rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-24
+**Warehouse ID:** dec-316 (per Decision 84 backfill)
+
+**Problem:** update_rec checks a closing record only when one is supplied, and only on a rec's first close. Of the
+fourteen closers Decision 308 cl.3 pinned as residual, only the CLI's --verdict-run route supplies one. So a rec can be
+closed with nothing on record to say why, and a later move (closed to superseded) is never checked. No record kind
+exists for the closers' real grounds: a monitor whose signal cleared, a probe closing its own test rec, or an operator
+who said yes.
+
+**Intent:** no rec is closed through update_rec without a record that says on what ground, and the record never claims
+more than the gate checked.
+
+**Decision:**
+1. **Three bases (amends Decision 308 cl.1).** Each is recomputed from the stored row and the source registry, never
+   from the write, and is refused beside a closing sha. stale_no_recurrence is unchanged. synthetic_probe: a
+   source=ci_rca row whose stored fingerprint is the dedup probe's fixed one. monitor_cleared, accepted from
+   rec-6403's build on, which also makes the monitors supply it: the stored acceptance starts with a probe registered
+   for the stored source, and a source=ci_rca row also names scripts/ci_rca/dedup.py as its file, because that monitor
+   shares its source with real CI failures. A basis shows that a closer is acting
+   on its own kind of rec. It does not show that the monitor's reading was right, and never that an acceptance holds
+   (Decision 189).
+2. **An attested approval is named for what it is.** {rec_id, attested: operator_approval, approval_ref,
+   closure_verdict} records the calling agent's claim that the operator approved. The gate checks the rec id and the
+   shape of the reference, nothing more, so this is not an approval the engine reads and Decision 310's
+   human_approval adapter is not involved. Only the CLI's --closure-approval-ref route builds one, and a test fails
+   on any other builder. Replacing the claim with an approval read through that adapter (Decision 310 cl.5) is
+   rec-6402's; recording who wrote a close is rec-6347's.
+3. **A close with no record is refused, from rec-6403's build on (amends Decision 201 cl.2 and cl.3, Decision 308
+   cl.3).** That build gives every remaining closer its record and turns the refusal on in the same change. From then,
+   update_rec refuses a write that moves a rec's status to closed, declined or superseded from any other status, one of
+   those three included, unless its acceptance_verdict argument carries a holds verdict (Decision 201), a basis (clause
+   1) or an attested approval (clause 2). A write that leaves the status as it was needs no record. A refused close
+   writes nothing and raises. Until that build, an absent record still passes and the census's residual list stands.
+4. **A supplied record is always checked (amends Decision 201 cl.2 and Decision 308 cl.1).** From this entry on, a
+   record, a basis included, is checked on every write whose resulting status is one of the three, not only on the
+   first close.
+5. **What is still open, and who owns it (amends Decision 308 cl.3 and cl.4).** The refusal, monitor_cleared and the
+   emptied census are rec-6403's. A close of a rec whose plan still awaits its post-merge proof is rec-6732's. The gate runs in the portal
+   client: moving it into the writer's own transaction (Decision 210 cl.2 and cl.5) is rec-6733's, and until then a
+   session writing around the portal stays Decision 186's declared gap.
+6. **Coverage (Decision 181 cl.2).** Clauses 1, 2 and 4: tests/ops_portal/test_closure_basis.py and
+   tests/ops_data_portal/test_closure_gate.py. Clause 3 and clause 1's monitor_cleared: not enforced until rec-6403's
+   build, whose acceptance is tests/test_machine_closer_census.py::test_every_closer_is_verdict_bound. Clause 5 names
+   its owners.
+
+**Options considered:** Re-run each monitor's probe inside the gate -- rejected: the gate runs in jobs that hold writer
+credentials (Decision 201 cl.4), and it could never move into the writer. Treat an operator approval as a basis --
+rejected: the gate cannot recompute it, so the name would claim a check that did not happen. Leave a move between two
+closed statuses unchecked, as Decision 186 does for its obligation -- rejected: relabelling a declined rec as superseded
+or closed is a new claim about why it ended. Refuse at once -- rejected: every closer that has no record yet would fail.
+
+```yaml reversal-conditions
+decision: 316
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: refusal-not-landed
+    kind: manual
+    description: "rec-6403's build has not merged by review_by: a close with no record still passes, so escalate, never re-defer (clause 3)."
+  - id: monitor-close-false-clear
+    kind: manual
+    description: "More than two recs closed on monitor_cleared in a quarter are filed again by the same monitor within 7 days: the monitor's reading needs a check of its own (clause 1)."
+  - id: refused-legitimate-close
+    kind: manual
+    description: "A close the operator wanted has no record kind that fits it: add a kind through a new entry, never widen an existing one (clause 3)."
+```
+
+**Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 308 (amended), 310; rec-6736,
+rec-6403, rec-6732, rec-6733, rec-6347, rec-6402.
+
+---
+
+
 ## Decision 315: A profile name every clone of a repository shares is a project setting, and AWS_PROFILE stays an input above it -- this repository's AWS profile name moves into ontheloop/project.yaml as clouds.aws.profile (amends Decision 224 clauses 1 and 3) (Decided)
 
 ```yaml
@@ -545,6 +717,8 @@ conditions:
 ```
 
 **Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 298; rec-3999, rec-6403, rec-3096.
+
+> **Amended by Decision 316 (2026-12-24):** Clause 1's one basis becomes three (synthetic_probe joins stale_no_recurrence, and monitor_cleared from rec-6403's build on), each checked on every write into closed, declined or superseded and not only on the first close; clause 3's residual is emptied by rec-6403's build, except the pre-proof close, now rec-6732's; clause 4's move into the writer is rec-6733's (Decision 316 cl.1 and cl.3-5).
 
 ---
 
@@ -6102,6 +6276,8 @@ conditions:
 
 > **Amended by Decision 257 (2026-11-14):** Clause 2's tf-trusted-plan also admits terraform-bootstrap-apply.yml's preview job under its own role, bootstrap-preview, which reads terraform/bootstrap's state (its trust documents carry ExternalIds) and shows names only; no LLM runs in it (clause 3).
 
+> **Amended by Decision 317 (2026-12-24):** Clause 1's plan-review transcripts are the merge-time reviewer's; the pull-request plan reviewer's runs, whose input holds no protected value, are captured and read like any persona's. Under clause 4 the trusted plan run hands over one artifact, the merge-time reviewer's digest and its hashes, which may show a value the pull request's own Terraform source already holds and never a protected one, and no plan JSON or saved plan; the pull-request reviewer also reads the Terraform code change without its comments and the plan file's purpose from main (Decision 317 cl.3-5).
+
 ---
 
 ## Decision 237: Secrets live as SSM SecureString parameters under a separate /secret/ root -- value verbs enumerated per parameter, out-of-band values outside Terraform, no secret read by a data source (amends Decision 101 point (b), Decision 213 clause 5 and Decision 230 clause 4) (Decided)
@@ -8351,6 +8527,8 @@ conditions:
 
 > **Amended by Decision 309 (2026-12-21):** Clause 1's "a maintainer's own identity" also covers the agent account gates.agent_user.id names, by numeric user id with a write or maintain role; a re-run qualifies only when its re-runner does too (Decision 309 cl.1-2).
 
+> **Amended by Decision 317 (2026-12-24):** Clauses 1 and 2: a completed terraform-plan-trusted.yml run, main's definition on pull_request_target, may start the Terraform plan reviewer's verdict job, which also reads that run's one named digest artifact; no other pull_request_target workflow and no other artifact qualifies. Clause 4: that persona uses the API-key lane before T4.26; the merge-time subagent-plan-review keeps claude -p (Decision 317 cl.1-2).
+
 ---
 
 ## Decision 204: Sanctioned admin-tier partition-layout rewrite for the ops history tables' day-of-month legacy files, human-directed ADMIN-agent execution (amends Decision 81, 126, 192) (Decided)
@@ -8702,6 +8880,8 @@ rec-3867, rec-3999, rec-4000, rec-4001.
 > **Amended by Decision 254 (2026-11-12):** Clause 4's per-push census and closure become range-aware: the covering main-validate run censuses the still-open junit-routed recs (git-ops.yaml trailer_acceptance_gate) of the merge commits in its range; a junit verdict binds to the first completed run whose range holds the merge commit, and clause 2's closing sha is that merge commit (Decision 254 cl.4).
 
 > **Amended by Decision 308 (2026-12-20):** Clause 2's gate also accepts a closure-basis record (stale_no_recurrence), recomputed from the stored row and never an acceptance verdict; the inactivity sweep supplies it, and clause 3's remaining fail-open is pinned by tests/test_machine_closer_census.py and owned by rec-6403 (Decision 308 cl.1-3).
+
+> **Amended by Decision 316 (2026-12-24):** Clause 2's gate checks a supplied record on every write into closed, declined or superseded, and also accepts an attested operator approval; from rec-6403's build on, a move into one of those statuses with no record is refused, which ends clause 3's fail-open for non-trailer callers (Decision 316 cl.1-4).
 
 ---
 
@@ -10814,6 +10994,8 @@ T4.2 and T4.17.
 
 > **Update (2026-09-28):** Decision 206 clause 3 clarifies clause 1's LiteLLM rule as governing every AI API call On The Loop code makes. The role pair binds deployments On The Loop operates; a user-owned deployment may run one BYOK key filling the primary role alone, with no fallback. A claude_cli run fills no role, so clause 4's cold-start assertion binds tier roles only -- claude_cli's allowance is guarded by Decision 206 clause 6's pause.
 
+> **Amended by Decision 317 (2026-12-24):** Clause 1: the Terraform plan reviewer on the pull request takes the fallback role as its first route, by the operator's choice for a low-volume review; every other persona keeps the primary role, and neither role's provider changes. Its draw counts towards fixed-allowance-saturation (Decision 317 cl.1).
+
 ---
 
 ## Decision 172: GitHub's immutable OIDC subject-claim format governs post-rename repositories; trust additively, contract only with live proof (Decided)
@@ -11647,6 +11829,12 @@ after 3 rounds with all blocking items applied. Roadmap/queue refs (not DECISION
 > moves no record to red or green, because no review or apply ran. The same gate stands before the
 > acknowledge-and-retry review, so Decision 183 point 1's guard-PASS cell also holds for admitted
 > dispatchers only.
+
+> **Update (2026-12-23, PLAN-dispatch-plan-private-handoff, rec-4230):** Point 2 route (ii)'s hand-off of the
+> fresh plan.bin is one object in the private bucket that holds the saved plans, not a run-scoped artifact. It
+> is written once, and a lifecycle rule on its own prefix expires it (Decision 192's rule covers lakehouse
+> prefixes, which this is not). No Actions artifact carries a plan file. The sha256 pair, the approval and
+> every route are unchanged. Read the reversal conditions' "upload-artifact step" as `store_fresh_plan`.
 
 ## Decision 159: push-context diff-base class fix restores the post-merge diff-aware validation layer; a bounded, tamper-guarded coverage baseline unblocks the 100%-coverage gate going live (Decided)
 

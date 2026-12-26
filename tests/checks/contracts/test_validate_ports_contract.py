@@ -22,6 +22,8 @@ _COPIED = (
     "docs/contracts/ports.yaml",
     "docs/contracts/structural-assumptions.yaml",
     "docs/contracts/inference-provider.yaml",
+    "docs/contracts/import-boundary.yaml",
+    "docs/contracts/project-configuration.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     "docs/DECISIONS.md",
@@ -179,6 +181,21 @@ def test_rejects_finding_location_that_is_neither_path_nor_decision(root: Path, 
     _expect_failure(root, capsys, "neither an existing path nor a resolvable dec id")
 
 
+@pytest.mark.parametrize(
+    ("ref", "ok"), [("otl-184", True), ("otl-9999", False), ("otl-184#c2", False), ("Decision 184", False)]
+)
+def test_an_otl_id_names_the_decision_its_dec_id_does(
+    root: Path, capsys: pytest.CaptureFixture[str], ref: str, ok: bool
+) -> None:
+    _mutate(root, lambda d: d["coupling_findings"][0].update(owning_item=ref, location=ref))
+    if ok:
+        failed: list[str] = []
+        validate_ports_contract(failed, root)
+        assert failed == []
+    else:
+        _expect_failure(root, capsys, f"{ref!r} does not resolve")
+
+
 def test_rejects_semantics_key_naming_no_field(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: d["semantics"].update(local_oracle="x"))
     _expect_failure(root, capsys, "'local_oracle' names no field")
@@ -211,7 +228,7 @@ def test_rejects_run_persona_adapter_not_a_persona_backend(root: Path, capsys: p
     _mutate(
         root,
         lambda d: _port(d, "run_persona")["adapters"].append(
-            {"id": "gemini_cli", "tier": "experimental", "status": "pending", "owning_item": "T4.27"}
+            {"id": "gemini_cli", "cloud": None, "tier": "experimental", "status": "pending", "owning_item": "T4.27"}
         ),
     )
     _expect_failure(root, capsys, "'gemini_cli' is not a persona_backend value")
@@ -331,3 +348,17 @@ def test_skips_persona_rule_without_run_persona_port(root: Path) -> None:
     failed: list[str] = []
     validate_ports_contract(failed, root=root)
     assert failed == []
+
+
+@pytest.mark.parametrize(
+    ("name", "key", "value", "needle"),
+    [
+        ("project-configuration.yaml", "clouds", "aws", "project-configuration.yaml: clouds is not a list"),
+        ("import-boundary.yaml", "family_adapters", ["aws"], "import-boundary.yaml: family_adapters is not a mapping"),
+    ],
+)
+def test_rejects_a_cloud_input_of_the_wrong_shape(
+    root: Path, capsys: pytest.CaptureFixture[str], name: str, key: str, value: object, needle: str
+) -> None:
+    _mutate(root, lambda d: d.update({key: value}), rel=f"docs/contracts/{name}")
+    _expect_failure(root, capsys, needle)

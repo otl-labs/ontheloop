@@ -210,3 +210,17 @@ def test_coverage_loader_accepts_rows_and_rejects_malformed_tables(tmp_path: Pat
     ):
         _write(tmp_path, pop, text)
         assert isinstance(cov.load_coverage(tmp_path), str), text
+
+
+def test_the_projects_own_rows_join_the_contracts_rows(tmp_path: Path) -> None:
+    pop, rows = "docs/contracts/contract-population.yaml", "ontheloop/contracts/population.yaml"
+    _write(tmp_path, pop, "evaluator_coverage:\n  a.yaml: {triggers: [t1]}\n")
+    assert cov.load_coverage(tmp_path) == {"a.yaml": cov.CoverageRow(triggers=("t1",))}
+    _write(tmp_path, rows, "evaluator_coverage:\n  b.yaml: {asserts: [k]}\n")
+    loaded = cov.load_coverage(tmp_path)
+    assert isinstance(loaded, dict) and sorted(loaded) == ["a.yaml", "b.yaml"]
+    _write(tmp_path, rows, "evaluator_coverage:\n  a.yaml: {triggers: [t1]}\n")
+    assert "a.yaml listed in both" in str(cov.load_coverage(tmp_path))
+    for text in ("evaluator_coverage: nope\n", "evaluator_coverage:\n  b.yaml: {}\n", "[unclosed\n"):
+        _write(tmp_path, rows, text)
+        assert isinstance(cov.load_coverage(tmp_path), str), text

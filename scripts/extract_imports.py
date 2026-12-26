@@ -5,6 +5,8 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+from scripts.checks._source_roots import SourceRoot, module_stem, require_source_roots
+
 _DEFAULT_REPO_ROOT = Path(__file__).parent.parent
 
 
@@ -26,7 +28,7 @@ def _resolve_relative_import(
             rel = file_path.resolve().relative_to(base.resolve())
         except ValueError:
             continue
-        parts = [root] + list(rel.parent.parts)
+        parts = [SourceRoot(root).name, *rel.parent.parts]
         if level > len(parts):
             return None
         base_parts = parts[: len(parts) - (level - 1)]
@@ -36,7 +38,7 @@ def _resolve_relative_import(
     return None
 
 
-def _resolvable_submodule(package: str, name: str, repo_root: Path | None = None) -> str | None:
+def _resolvable_submodule(package: str, name: str, repo_root: Path | None, roots: tuple[str, ...]) -> str | None:
     """Return "<package>.<name>" when that names a real first-party MODULE on disk, else None.
 
     `from <package> import <name>` is ambiguous in the AST: <name> is either a submodule or a
@@ -48,7 +50,7 @@ def _resolvable_submodule(package: str, name: str, repo_root: Path | None = None
     if not name.isidentifier():
         return None
     root = repo_root if repo_root is not None else _DEFAULT_REPO_ROOT
-    base = root.joinpath(*package.split("."), name)
+    base = root / module_stem(package, map(SourceRoot, roots)) / name
     if base.with_suffix(".py").is_file() or (base / "__init__.py").is_file():
         return f"{package}.{name}"
     return None
@@ -80,11 +82,11 @@ def _import_from_targets(
                     targets.append(f"{base}.{alias.name}")
     else:
         m = node.module or ""
-        if any(m == r or m.startswith(r + ".") for r in roots):
+        if m.partition(".")[0] in {SourceRoot(r).name for r in roots}:
             targets.append(m)
             # from <pkg> import <sub>: the package body runs too, so BOTH edges are real.
             for alias in node.names:
-                targets.append(_resolvable_submodule(m, alias.name, repo_root))
+                targets.append(_resolvable_submodule(m, alias.name, repo_root, roots))
     return targets
 
 
@@ -102,7 +104,7 @@ def _walk_source(file_path: Path) -> Iterable[ast.AST] | None:
 
 def extract_first_party_imports(
     file_path: Path,
-    roots: tuple[str, ...] = ("src", "scripts"),
+    roots: tuple[str, ...] | None = None,
     _repo_root: Path | None = None,
     _nodes: Iterable[ast.AST] | None = None,
 ) -> list[str]:
@@ -122,6 +124,9 @@ def extract_first_party_imports(
     if nodes is None:
         return []
 
+    if roots is None:
+        roots = tuple(r.directory for r in require_source_roots(_repo_root or _DEFAULT_REPO_ROOT))
+    names = {SourceRoot(r).name for r in roots}
     seen: set[str] = set()
     results: list[str] = []
 
@@ -134,7 +139,7 @@ def extract_first_party_imports(
         if isinstance(node, ast.Import):
             for alias in node.names:
                 m = alias.name
-                if any(m == r or m.startswith(r + ".") for r in roots):
+                if m.partition(".")[0] in names:
                     _add(m)
         elif isinstance(node, ast.ImportFrom):
             for mod in _import_from_targets(node, file_path, roots, _repo_root):

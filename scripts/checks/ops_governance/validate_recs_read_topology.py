@@ -17,10 +17,10 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import path_to_module, require_source_roots, source_dirs
 
 SELF_REL = "scripts/checks/ops_governance/validate_recs_read_topology.py"
 READER_CLIENT_REL = "src/common/ducklake_reader_client.py"
-SCAN_ROOTS = ("scripts", "src")
 
 DECLARED_READERS: tuple[tuple[str, str], ...] = (("DuckLakeReader", "read-engine.yaml#reader_client; Decision 84 I-1"),)
 
@@ -70,18 +70,13 @@ class ScanResult:
     files_parsed: int
 
 
-def _module_name(rel: str) -> str:
-    dotted = rel[: -len(".py")].replace("/", ".")
-    return dotted[: -len(".__init__")] if dotted.endswith(".__init__") else dotted
-
-
 def _allowed(rel: str, allowlist: tuple[tuple[str, str], ...]) -> bool:
     return any(fnmatch(rel, glob) for glob, _ in allowlist)
 
 
 def _walk(root: Path) -> list[str]:
     rels: set[str] = set()
-    for scan_root in SCAN_ROOTS:
+    for scan_root in source_dirs(root):
         base = root / scan_root
         if base.exists():
             rels.update(p.relative_to(root).as_posix() for p in base.glob("**/*.py"))
@@ -161,14 +156,15 @@ def _attribute_module(node: ast.Attribute, names: dict[str, str], chains: set[st
     return None
 
 
-def _derive(trees: dict[str, ast.Module], allowed: list[str]) -> dict[str, frozenset[str]]:
+def _derive(root: Path, trees: dict[str, ast.Module], allowed: list[str]) -> dict[str, frozenset[str]]:
+    roots = require_source_roots(root)
     exports: dict[str, set[str]] = {module: set(names) for module, names in _SEEDS.items()}
     changed = True
     while changed:
         changed = False
         for rel in allowed:
             tree = trees[rel]
-            module = _module_name(rel)
+            module = path_to_module(rel, roots) or rel
             names, _ = _bindings(list(tree.body))
             added: set[str] = set()
             for stmt in tree.body:
@@ -195,7 +191,7 @@ def derive_exports(root: Path, allowlist: tuple[tuple[str, str], ...] | None = N
     point. The two seed modules are excluded (R4 owns them)."""
     rows = ALLOWLIST if allowlist is None else allowlist
     trees, _ = _parse_all(root)
-    return _derive(trees, [rel for rel in trees if _allowed(rel, rows)])
+    return _derive(root, trees, [rel for rel in trees if _allowed(rel, rows)])
 
 
 def _check_rows(rows: tuple[tuple[str, str], ...], label: str) -> list[Finding]:
@@ -312,7 +308,7 @@ def scan(
     trees, findings = _parse_all(root)
     findings += _check_rows(readers, "DECLARED_READERS") + _check_rows(rows, "ALLOWLIST")
     findings += _check_factory(trees, declared, root)
-    derived = _derive(trees, [rel for rel in trees if _allowed(rel, rows)])
+    derived = _derive(root, trees, [rel for rel in trees if _allowed(rel, rows)])
     for rel, tree in trees.items():
         findings += _check_readers(rel, tree, declared)
         findings += _check_retired(rel, tree)

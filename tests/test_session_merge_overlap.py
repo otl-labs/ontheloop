@@ -87,8 +87,19 @@ def test_cli_line_format_and_exit_codes(repo: fx.Fixture, capsys: pytest.Capture
     assert capsys.readouterr().out.startswith("MERGE-OVERLAP UNAVAILABLE reason=")
 
 
-def test_cli_root_defaults_to_this_checkout() -> None:
-    assert mo.ROOT == Path(mo.__file__).resolve().parents[2]
+def test_cli_root_defaults_to_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    checkout = Path(mo.__file__).resolve().parents[2]
+    seen: list[Path] = []
+
+    def overlap(root: Path, head: str, base: str) -> mo.Verdict:
+        seen.append(root)
+        return mo.Verdict(mo.CLEAR)
+
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(checkout / "docs")
+    monkeypatch.setattr(mo, "overlap", overlap)
+    assert mo.main(["check", "--head", "x"]) == 0
+    assert seen == [checkout]
 
 
 def _fake(monkeypatch: pytest.MonkeyPatch, responder) -> None:  # noqa: ANN001
@@ -119,3 +130,13 @@ def test_unparseable_count_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> No
     _fake(monkeypatch, lambda a: (0, "many\n" if a[0] == "rev-list" else "abc\n"))
     v = mo.overlap(Path("."), "h", "b")
     assert v.kind == mo.UNAVAILABLE and "unparseable" in v.reason
+
+
+def test_cli_outside_any_project_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert mo.main(["check", "--head", "x"]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("MERGE-OVERLAP UNAVAILABLE") and "no project root" in out

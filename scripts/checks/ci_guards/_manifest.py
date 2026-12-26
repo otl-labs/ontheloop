@@ -393,9 +393,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "terraform/personal/**",
             "terraform/github/**",
-            "scripts/ci/terraform_hcl_screen.py",
-            "scripts/ci/terraform_hcl_screen_policy.py",
-            "scripts/ci/terraform_hcl_lexer.py",
+            "scripts/ci/terraform_hcl_*.py",
             "scripts/checks/ci_guards/validate_trusted_plan_screen.py",
             *CHECKS_TOP_GLOBS,
         ),

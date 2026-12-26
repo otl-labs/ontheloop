@@ -25,6 +25,7 @@ from tests.fixtures.merge_step_repos import (
     sidecar_text,
     write,
 )
+from tests.fixtures.project_root import project_file_rel
 
 IDENT = {
     "GIT_AUTHOR_NAME": "t",
@@ -69,6 +70,7 @@ def make_fixture(tmp_path: Path) -> Path:
         "bin/venv-python -m scripts.decisions_index --write", "bin/venv-python gen_index.py"
     )
     write(repo, "docs/contracts/mechanical-conflicts.yaml", contract)
+    write(repo, project_file_rel(), "schema_version: 1\n")
     write(repo, "gen_index.py", GEN)
     write(repo, "docs/DECISIONS.md", decisions())
     write(repo, "docs/decisions-index.json", "[1, 2]\n")
