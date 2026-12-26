@@ -89,6 +89,11 @@ _OWN_NAMES = (
     ("this repository", re.compile(r"\bthis repo(?:sitory)?\b", re.IGNORECASE)),
 )
 _WORD = re.compile(r"(?<![\w./-])\w+")
+# A path may hold wildcards and placeholders, but not end on one of ./- or be nothing else: tests/** is the bare folder.
+_OPEN = r"\*|\{[\w,]*\}|<[\w-]+>"
+_PATH_REST = rf"(?:[./-]|{_OPEN})*\w(?:[\w./-]|{_OPEN})*(?<![./-])"
+# What stands for the project root before a path: ./, or one shell expansion. A named folder there is another folder.
+_AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
 
@@ -163,6 +168,11 @@ def _family(name: str) -> str:
 
 def _code_ships(name: str, table: release_table.Table) -> bool:
     """Whether a path or a dotted name (a package, a module or an attribute of one) is classified as shipping."""
+    if opened := re.search(_OPEN, name):
+        # A wildcard names files that exist, so a row it matches counts too; a placeholder stands for a name still to choose.
+        named = [path for path in table.files if "*" in name and _wildcard(name).fullmatch(path)]
+        folder = name[: opened.start()].rstrip("./-") + "/"
+        return _is_shipping(table.resolve(folder)) and all(_is_shipping(table.files[path]) for path in named)
     parts = name.split(".")
     stems = [name] if "/" in name else ["/".join(parts[:n]) for n in range(len(parts), 1, -1)]
     path = name if "/" in name else f"{stems[0]}.py"
@@ -170,8 +180,18 @@ def _code_ships(name: str, table: release_table.Table) -> bool:
         if f"{stem}.py" in table.files or f"{stem}/" in table.directories:
             path = f"{stem}.py" if f"{stem}.py" in table.files else f"{stem}/__init__.py"
             break
-    row = table.resolve(path)
+    return _is_shipping(table.resolve(path))
+
+
+def _is_shipping(row: release_table.Row | None) -> bool:
     return row is not None and row.kind == "bucket" and row.bucket != "repository_only"
+
+
+def _wildcard(name: str) -> re.Pattern[str]:
+    """`*` and a placeholder stay inside one folder; `**` does not, and `**/` may be no folder at all."""
+    crossing = {"**/": "(?:.*/)?", "**": ".*"}
+    parts = re.split(rf"(\*\*/?|{_OPEN})", name)
+    return re.compile("".join(crossing.get(p, "[^/]*") if n % 2 else re.escape(p) for n, p in enumerate(parts)))
 
 
 def _own_check(name: str, table: release_table.Table) -> bool:
@@ -188,7 +208,13 @@ def _code_pattern(project_root: Path) -> re.Pattern[str]:
         raise NotShippable(f"code names cannot be judged: {exc}") from exc
     paths = "|".join(map(re.escape, ("bin", *roots, "tests")))
     dotted = "|".join(map(re.escape, (*(d for d in roots if "/" not in d), "tests")))
-    return re.compile(rf"(?<![\w./-])(?:(?:{paths})/[\w./-]*\w|(?:{dotted})(?:\.[a-z_]\w*)+)")
+    return re.compile(rf"(?<![\w.-])(?:(?:{paths})/{_PATH_REST}|(?:{dotted})(?:\.[a-z_]\w*)+)")
+
+
+def _code_names(value: str, code: re.Pattern[str]) -> list[str]:
+    """The paths and dotted names of repository code in a value: each stands alone or straight after the project root."""
+    found = [(m.group(), value[: m.start()]) for m in code.finditer(value)]
+    return [name for name, before in found if not before.endswith("/") or _AT_ROOT.search(before)]
 
 
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
@@ -202,7 +228,7 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
         out += [f"{path} names {what} ({hit})" for what, pattern in asked for hit in pattern.findall(value)]
-        out += [f"{path} names code that does not ship ({n})" for n in code.findall(value) if not _code_ships(n, table)]
+        out += [f"{path} names code that does not ship ({n})" for n in _code_names(value, code) if not _code_ships(n, table)]
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
     return out
 
