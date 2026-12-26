@@ -10,8 +10,11 @@ dependencies.
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import subprocess
+import sys
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -67,6 +70,22 @@ def test_verdict_precedence_matrix() -> None:
     assert classify_plan("{not valid json") == OUT_OF_BAND_DRIFT
     assert classify_plan("[1, 2, 3]") == OUT_OF_BAND_DRIFT
     assert classify_plan("") == OUT_OF_BAND_DRIFT
+
+
+def test_refresh_only_drift_on_unchanged_resource_is_pending_codification() -> None:
+    change = {"actions": ["update"], "before": {"code_sha256": "a"}, "after": {"code_sha256": "b"}}
+    drift = [{"address": "aws_lambda_function.f", "change": change}]
+    assert classify_plan(_plan(resource_drift=drift, resource_changes=json.loads(CHANGES_ONLY)["resource_changes"])) == (
+        PENDING_CODIFICATION
+    )
+    assert classify_plan(_plan(resource_drift=drift)) == CONVERGED
+
+
+def test_classify_plan_reads_plan_larger_than_env_limit() -> None:
+    plan = _plan(resource_changes=[{"address": "a" * 200_000}])
+    cmd = [sys.executable, "-m", "scripts.ci.convergence_classify", "--classify-plan"]
+    done = subprocess.run(cmd, input=plan, capture_output=True, text=True, timeout=30)
+    assert (done.returncode, done.stdout.strip()) == (0, PENDING_CODIFICATION), done.stderr
 
 
 class TestRouteExhaustiveness:
@@ -235,7 +254,7 @@ class TestRenderConvergenceAdvisoryRedDescription:
 
 class TestCliCommands:
     def test_classify_plan_command(self, capsys) -> None:
-        with patch.dict(os.environ, {"PLAN_JSON": CHANGES_ONLY}, clear=False):
+        with patch("sys.stdin", io.StringIO(CHANGES_ONLY)):
             rc = main(["--classify-plan"])
         assert rc == 0
         assert capsys.readouterr().out.strip() == PENDING_CODIFICATION

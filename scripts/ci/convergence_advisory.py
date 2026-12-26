@@ -23,7 +23,7 @@ classify() discriminates SEVEN mutually-exclusive outcomes:
   6. status != "red" with a pending_gated marker -> success, distinguishing a routed-pending
      episode (DEP-11) from plain green.
   7. status != "red" with a pending_codification marker (Decision 190) -> success, distinguishing
-     a benign code-behind-state delta (measured resource_changes with no resource_drift) from
+     a benign code-behind-state delta (measured resource_changes, no out-of-band drift behind them) from
      plain green, the same way outcome 6 already does for pending_gated.
 
 classify() is a pure function of (return code, stderr text, response body) -- no I/O, no AWS

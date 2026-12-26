@@ -9,16 +9,14 @@ terraform-apply-sandbox.yml -- that workflow installs NO Python dependencies any
 scripts.convergence_health is an eager facade whose import pulls yaml and boto3 and would
 ImportError there.
 
-The 2026-09-13 incident: a plan showing resource_changes with EMPTY resource_drift (a benign
-code-behind-state delta from an operator-sanctioned split-apply, not out-of-band infra change) was
-red-latched by terraform-drift.yml's bare `plan_ec == 2` branch, which cannot distinguish "drift"
-from "the code hasn't caught up to a change applied out-of-band yet". classify_plan() discriminates
-the three outcomes from the MEASURED plan content -- never from the exit code alone:
+classify_plan() discriminates the outcomes from the MEASURED plan content, never the exit code alone:
 
-  resource_drift non-empty                              -> OUT_OF_BAND_DRIFT (WHATEVER resource_changes holds)
-  resource_drift empty AND resource_changes non-empty    -> PENDING_CODIFICATION
-  both empty                                             -> CONVERGED
+  acting drift (plan_names_core.acting_drift)            -> OUT_OF_BAND_DRIFT (WHATEVER resource_changes holds)
+  no acting drift AND resource_changes non-empty         -> PENDING_CODIFICATION
+  neither                                                -> CONVERGED
   unparseable / non-object JSON                          -> OUT_OF_BAND_DRIFT (never CONVERGED -- fail-closed)
+
+Any other drift is scripts.ci.unexpected_drift's to alert.
 
 This module also hosts the marker read/write helpers BOTH workflows call (terraform-drift.yml
 writes/self-clears/escalates the pending_codification marker; terraform-apply-sandbox.yml renders
@@ -43,6 +41,8 @@ import re
 import sys
 from datetime import datetime, timezone
 from typing import Any, Optional
+
+from scripts.ci.plan_names_core import acting_drift
 
 CONVERGED = "converged"
 PENDING_CODIFICATION = "pending_codification"
@@ -91,7 +91,7 @@ def classify_plan(plan_json_text: str) -> str:
         return OUT_OF_BAND_DRIFT
     if not isinstance(plan, dict):
         return OUT_OF_BAND_DRIFT
-    if plan.get("resource_drift"):
+    if acting_drift(plan):
         return OUT_OF_BAND_DRIFT
     if plan.get("resource_changes"):
         return PENDING_CODIFICATION
@@ -384,8 +384,7 @@ def _read_json_env(name: str) -> dict[str, Any]:
 
 
 def _cmd_classify_plan() -> int:
-    plan_text = os.environ.get("PLAN_JSON", "")
-    print(classify_plan(plan_text))
+    print(classify_plan(sys.stdin.read()))
     return 0
 
 

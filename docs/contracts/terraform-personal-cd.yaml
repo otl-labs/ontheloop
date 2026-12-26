@@ -31,6 +31,7 @@ contract:
     check: validate_terraform_personal_cd
 
 amendment_log:
+  - {date: "2026-12-26", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift turns the record red; unexpected_drift_alert added."}
   - {date: "2026-12-25", semantic_break: false, change_class: correction, summary: "PLAN-pull-request-package-prefix (rec-6662): a pull request's packages go to lambda-packages/pr/; only main's jobs write the keys an apply reads."}
   - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-dispatch-plan-private-handoff (rec-4230): a routed dispatch stores its plan under tfplan/dispatch/ in the private bucket."}
   - {date: "2026-12-24", semantic_break: false, change_class: governance_note_add, summary: "PLAN-trusted-plan-digest-handover (rec-6563): speculative_plan_job hands over the reviewer digest."}
@@ -151,8 +152,8 @@ alarm_only_scheduled_drift_detection:
     out-of-band infra drift without auto-applying.
   cron_cadence: "17 * * * * (hourly, offset off the top of the hour)."
   exit_code_semantics:
-    - "0 -- no change; cycle is clean, no action."
-    - "2 -- drift (changes detected); see drift_signal below."
+    - "0 -- no planned change; the record is not turned red. Differences made outside Terraform still alert (unexpected_drift_alert)."
+    - "2 -- planned changes; the plan is classified, and only acting drift reaches drift_signal below."
     - >-
       1 -- error; if stderr matches "Error acquiring the state lock" it is a lock-held skip (an
       in-flight apply holds the native S3 lock -> exit 0, no alarm, no rec, record untouched).
@@ -166,7 +167,7 @@ alarm_only_scheduled_drift_detection:
     with apply is via the native S3 lock only -- there is no shared GHA concurrency group
     between terraform-drift and terraform-apply-sandbox.
   drift_signal: >-
-    (ec=2) On a green->red transition: (1) Merge-write the convergence record red (preserves all
+    (ec=2 with acting drift: scripts.ci.plan_names_core.acting_drift) On a green->red transition: (1) Merge-write the convergence record red (preserves all
     existing fields; adds drift_detected_at, drift_run_url, drift_reason). (2) File a rec
     directly via the ops portal: source=tf_drift, priority=High.
   dedup: >-
@@ -174,6 +175,14 @@ alarm_only_scheduled_drift_detection:
     apply), the workflow logs "already red; not re-alarming" and exits 0. No duplicate rec is
     filed. The already-red state folds all concurrent or subsequent drift signals into one open
     rec until the apply-dispatch unlatch clears it.
+  unexpected_drift_alert: >-
+    (ec=0 and ec=2) scripts/ci/unexpected_drift.py emails the operator once for each difference made outside Terraform
+    that no routine change explains; what is routine is defined only there. It files no rec and never turns the record
+    red. The seen list at s3://agent-platform-data-lake/convergence/personal/seen-drift.json holds digests of each
+    difference; no log may print them, because a digest can confirm a guess at a value. The metric
+    AgentPlatform/ConvergenceHealth UnexpectedDriftFound drives the alarm agent-platform-unexpected-drift-found
+    (terraform/personal/unexpected_drift_alarm.tf), put with the branch CI role; the list is written with the drift
+    job's own planner credentials.
   drift_never_writes_green: >-
     Green is written solely by a converged apply (terraform-apply-sandbox), so a clean drift
     cycle can never mask a prior apply-failure red. The convergence writer set is now
