@@ -4,9 +4,9 @@ handoff_policy:
   timeout_disposition: blocked
 slug: drift-tests-share-one-real-run
 intent: >-
-  The contract-drift gate's tests run the gate over the real contracts once per process instead of six times, so the coverage
-  measurement of the gate, one process with a 300 s limit that it has already hit under load, takes about 80 to 95 s instead
-  of about 126 s, with every check it makes today still made (rec-6149).
+  The contract-drift gate's tests run the gate over the real contracts twice per process instead of seven times, because six of
+  the seven share one run, so the coverage measurement of the gate, one process with a 300 s limit that it has already hit under
+  load, takes about 80 to 95 s instead of about 126 s, with every check it makes today still made (rec-6149).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-drift-tests-share-one-real-run.yaml
@@ -35,11 +35,14 @@ scope:
       every function that calls the gate with no contracts_dir, or with one built from a module-level name, and requires that set to
       equal a list with a reason for each - shared_real_tree_run, and test_real_live_contracts_pass (fake git, baseline unreachable);
       the scan has its own accept and refuse cases. A test that asks for the shared run may take no other fixture, and its file may
-      hold no autouse fixture, so no patch can reach the kept result. With a stand-in gate, two asks make one run, and a gate that raises raises for each.
+      hold no autouse fixture, so no patch can reach the kept result. With a stand-in gate, two asks make one run, and a gate that raises raises
+      for each; both of these tests rebind _REAL_TREE_RUNS to an empty list, and the gate's name, through monkeypatch.setattr, so
+      teardown puts the kept real run back and later files do not run the gate again.
   - file: tests/checks/contracts/validate_contract_drift/test_real_population.py
     action: Modify
     purpose: >-
-      The three tests that run the gate read real_tree_run instead. Adds test_the_shared_run_read_this_repository_and_its_pins - the
+      The three tests that run the gate read real_tree_run instead; the census test drops capsys and reads the census line from
+      the shared run's captured output, because a test that asks for the shared run takes no other fixture. Adds test_the_shared_run_read_this_repository_and_its_pins - the
       run read this repository's docs/contracts and ontheloop/contracts/population.yaml, the two paths these tests pass by hand
       today, and compared the pins (its output lacks "Ratchet: not examined"). The seeded-contract test builds the check index
       once and passes index.get as check_module_resolver, as the gate does, instead of rescanning scripts/checks for each of its 20 files.
@@ -80,7 +83,7 @@ verification_plan:
       "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_a_test_that_asks_for_the_shared_run_patches_nothing"
       "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_the_gate_runs_once_however_many_tests_ask"
       "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_a_gate_that_raises_fails_every_test_that_asks" -q
-    expected: exit 0 within a few seconds; red before (the file is absent on main; put beside main's package, the scan names six functions that run the gate themselves)
+    expected: exit 0 within a few seconds; red before (the file is absent on main; put beside main's package, the scan finds the seven functions that run the gate over the real tree there - test_real_live_contracts_pass, which is listed and stays, and six unlisted ones, which this plan converts - and no shared_real_tree_run)
     fix_if: a function outside the list runs the gate over the real tree; give it the fixture, and list it only if it needs a condition the shared run cannot show
     hermetic: true
     expected_literals: []
@@ -114,14 +117,14 @@ verification_plan:
     graduation_waiver_reason: A wall-clock bound that depends on the machine; step 1 holds the cause by counting runs.
   - step: 4
     phase: pre-deploy
-    action: No test name of the package is gone and no skip mark was added.
+    action: No test name of the package is gone and no skip or xfail, as a mark or a call, was added.
     command: >-
       test -z "$(comm -23
       <(git grep -hoE 'def test_\w+' origin/main -- tests/checks/contracts/validate_contract_drift | sort)
       <(git grep -hoE 'def test_\w+' HEAD -- tests/checks/contracts/validate_contract_drift | sort))" &&
-      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^\+.*(skip|xfail)')"
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^\+.*(mark\.(skip|xfail)|\b(skip|xfail|importorskip|skipTest)\()')"
     expected: exit 0 (run in bash on the committed build)
-    fix_if: a name is missing; restore that test
+    fix_if: a name is missing, restore that test; a skip or xfail was added, take it out (if the line found is only text that looks like one, reword the text)
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A claim about this branch's own diff.
@@ -144,7 +147,7 @@ test_obligations:
     behavior: a function that runs the gate over the real tree without being listed fails the package
     verification_step: 1
     test_selector: tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_only_listed_functions_run_the_gate_over_the_real_tree
-    red_green_expectation: red against main's package (six functions), green after
+    red_green_expectation: red against main's package (seven functions, six of them unlisted), green after
   - source: tests/checks/contracts/validate_contract_drift/test_real_population.py
     behavior: the shared run read this repository's contracts and rows file and compared the pins
     verification_step: 2
@@ -166,7 +169,7 @@ test_obligations:
     test_selector: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py::TestIndexBuiltOncePerGateCall::test_gate_builds_the_index_once
     red_green_expectation: green before and after; the same count, read from the shared run
   - source: tests/checks/contracts/validate_contract_drift/test_amendment_retention_wiring.py
-    behavior: every contract at its full-row limit can still take a new row, judged on the data the gate would parse
+    behavior: every contract at its full-row limit can still take a new row, judged on the data the gate would parse (TestRealTree::test_real_contracts_can_meet_the_ratchet, which step 3's whole-package run includes)
     verification_step: 3
     command: time timeout 150 bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/validate_contract_drift.py
     red_green_expectation: green before and after; only the loader changes
@@ -193,14 +196,14 @@ constraints:
   - Tests only. No file under scripts/, docs/contracts/ or .github/ changes, no time limit is raised, no test is skipped or removed, and no CI job is added.
   - Never add a function to the scan's list, or drop a test's claim, to obtain green (Decision 235).
 context:
-  - "The rec still applies on main 9e965f23. Its figure (206 s) fell to 126 s when PR 2893 gave the gate one check index per call; a sixth test that runs the real tree came with it."
-  - "Measured 2026-12-26, idle four-core container, the coverage measurement's own settings: 126 s before, 79 s with the prototype (93 s through VP 3's command, beside other work), and in every file of scripts/checks/contracts the same lines covered. Not run: the full tier on the prototype."
+  - "The rec still applies on main 9e965f23. Its figure (206 s) fell to 126 s when PR 2893 gave the gate one check index per call; that PR also added the sixth test that runs the gate on the real tree with real git (test_real_live_contracts_pass, on fake git, is the seventh)."
+  - "Measured 2026-12-26, idle four-core container, the coverage measurement's own settings: 126 s before, 79 s with the prototype (93 s through VP 3's command, beside other work), and in every file of scripts/checks/contracts the same lines covered. These are predictions for the build, which measures again at VP 3 and reports its own figure. Not run: the full tier on the prototype."
   - "What the shared run saves is in the single-process coverage measurement. Under xdist each worker that gets such a test makes its own run, so the full tier saves less."
   - "Decided with notice after a blind consult: six tests share the call without overrides, plus the test that it read the same two files; test_real_live_contracts_pass keeps its own run, the only real-tree look at the branch without a baseline; no wall-clock test; speed-ups of non-test code stay out."
   - "Not adopted from the consult: keeping a raised exception (a second ask runs again and raises again), and a run-time refusal under patches (the scan refuses such a test before it runs)."
   - "Left out: rec-7340 (libyaml in amendment_compact.py, about 45 of the 79 s that remain) and rec-7226 (the default rows lookup against a fixture project; the new test covers the real tree only)."
   - "rec-6149's acceptance named the whole file, which the closing job cannot decide; it now names that file's five tests, the same five it would have run."
-  - "The 94 contracts parse to equal data with both loaders. The phrase \"Ratchet: not examined\" is pinned by test_ratchet.py::test_an_override_without_rows_never_reads_the_real_rows."
+  - "The 94 contracts parsed to equal data with both loaders on 9e965f23 (each docs/contracts/*.yaml through yaml.safe_load and parse_yaml, compared); the build repeats that comparison once. The phrase \"Ratchet: not examined\" is pinned by test_ratchet.py::test_an_override_without_rows_never_reads_the_real_rows."
   - "Graduated records contracts-evaluator-must-read-its-contract and evaluator-coverage-live-surfaces name nodes of test_evaluator_resolution.py that this plan leaves as they are."
   - "selection_budget: within_budget (test half 33 to 122 s against 180 s). No open pull request edits these files; PLAN-live-tree-gates-single-pass reads as unbuilt, but its build is PR 2893."
   - "Prototype (outside the repository): /mnt/project-files/project-config/rec-6149/PROTOTYPE.diff."
@@ -209,6 +212,19 @@ context:
   - "Related-work check 2026-12-26: red_overlap clear, no open reds."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1e401c2766951867167eac7c824b914a2f82265f475777166fe413b5df44e993"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160756740812
+    findings:
+      - {id: "5d:verification_plan[0].expected", severity: blocking, origin: mechanical, anchor: "verification_plan[0].expected", subject: "seven functions run the gate over the real tree on main, six of them unlisted; step 1, the obligation, the intent and the context now say so", disposition: fixed}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "the pattern now matches skip and xfail marks and calls, not the word inside counts[skipped]", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the stand-in tests rebind the kept list through monkeypatch, so teardown restores it", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the census test drops capsys and reads the shared run's output", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the timings are named as predictions the build measures again, and the loader comparison is a build step", disposition: fixed}
+      - {id: "12c-1:test_obligations[6]", severity: nit, origin: mechanical, anchor: "test_obligations[6]", subject: "the behaviour names the node; a selector beside a command is refused by the schema, and step 2 stays at 15 s without it", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -217,7 +233,7 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
-  - "Write test_package_runtime_budget.py and see it fail against main's package; then the conftest, then the five test files. Run VP 1 and 2."
+  - "Write test_package_runtime_budget.py and see it fail against main's package; compare both loaders over docs/contracts/*.yaml; then the conftest, then the five test files. Run VP 1 and 2."
   - "Commit, then run VP 3 and 4, and graduate VP 1."
   - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6149 in the squash body."
   - "Report: what was implemented, the measured time of VP 3 and the verification results."
