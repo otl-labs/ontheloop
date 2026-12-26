@@ -103,6 +103,7 @@ def _prepare(call: _Call, role: str) -> tuple[tier_selection.Selection, dict[str
         role,
         inference_provider=inference_provider,
         project_configuration=config,
+        capability=tier_selection.load_capability(call.root),
         credential_holder=call.credential_holder,
     )
     kwargs = request_kwargs(

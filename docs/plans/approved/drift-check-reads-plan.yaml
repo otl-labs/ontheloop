@@ -1,0 +1,54 @@
+schema_version: 1
+slug: drift-check-reads-plan
+tldr: >-
+  The hourly AWS drift check turns main's Terraform record red only for a change Terraform would make because something
+  moved outside it. Every other difference made outside Terraform now emails you once instead of turning the record red,
+  which changes a rule (Decisions 235, 277, 299). Two kinds are routine and send nothing: what a code deploy changes on a
+  Lambda, and a role's copy of policies that exactly match the ones Terraform manages. Only you can approve a change to
+  that list or to the alarm (rec-4255, rec-4631).
+blocks:
+- id: pending-codification-meaning
+  file: docs/contracts/environment-taxonomy.yaml
+  before: |2
+          (resource_changes non-empty, resource_drift EMPTY) -- state ahead of code (e.g. an
+  after: |2
+          (resource_changes non-empty, no acting drift) -- state ahead of code (e.g. an
+- id: drift-route-criteria
+  file: docs/contracts/environment-taxonomy.yaml
+  before: |2
+        criteria: "resource_drift non-empty, WHATEVER resource_changes holds (drift wins on both-present)"
+        record_effect: "status=red (unchanged from the pre-Decision-190 behaviour)"
+      - verdict: pending_codification
+        criteria: "resource_drift empty AND resource_changes non-empty"
+        record_effect: "pending_codification marker merged; status unchanged"
+      - verdict: converged
+        criteria: "both resource_drift and resource_changes empty"
+  after: |2
+        criteria: >-
+          acting drift, WHATEVER else resource_changes holds: a drifted resource the plan would put back or recreate, or
+          one whose drifted attribute feeds a planned change (scripts.ci.plan_names_core.acting_drift)
+        record_effect: "status=red (unchanged from the pre-Decision-190 behaviour)"
+      - verdict: pending_codification
+        criteria: >-
+          no acting drift AND resource_changes non-empty; other drift is never red, and scripts.ci.unexpected_drift emails
+          the operator once for each difference no routine change explains (operator rulings 2026-12-21 and 2026-12-24)
+        record_effect: "pending_codification marker merged; status unchanged"
+      - verdict: converged
+        criteria: "no acting drift and resource_changes empty"
+- id: amendment-row
+  file: docs/contracts/environment-taxonomy.yaml
+  before: |
+    amendment_log:
+  after: |
+    amendment_log:
+      - {date: "{{DATE}}", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift is out_of_band_drift; other drift alerts the operator instead of turning the record red."}
+- id: codeowners-rows
+  file: .github/CODEOWNERS
+  before: |
+    /scripts/ci/convergence_classify.py @benjamin-blake
+  after: |
+    /scripts/ci/convergence_classify.py @benjamin-blake
+    # Operator ruling 2026-12-24: what the drift check treats as routine, and the alarm for everything else (rec-4631).
+    /scripts/ci/unexpected_drift.py @benjamin-blake
+    /tests/test_unexpected_drift.py @benjamin-blake
+    /terraform/personal/unexpected_drift_alarm.tf @benjamin-blake

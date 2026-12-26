@@ -18,6 +18,7 @@ import httpx
 import yaml
 
 from scripts.llm import litellm_cold_start, litellm_transport, tier_selection
+from scripts.paths import resolve
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "code_reviewer"
@@ -161,15 +162,21 @@ def error_body(status: int, message: str = "provider said no") -> tuple[int, dic
 
 def selection(persona: str = PERSONA, role: str = "primary", root: Path | None = None) -> tier_selection.Selection:
     inference_provider, config = tier_selection.load(root)
-    return tier_selection.resolve(persona, role, inference_provider=inference_provider, project_configuration=config)
+    capability = tier_selection.load_capability(root)
+    return tier_selection.resolve(
+        persona, role, inference_provider=inference_provider, project_configuration=config, capability=capability
+    )
 
 
 def contracts_copy(tmp_path: Path, mutate: Callable[[dict[str, Any], dict[str, Any]], None] | None = None) -> Path:
-    """Copy the two contracts to tmp_path and apply mutate(inference_provider, project_configuration) to the copies."""
+    """Copy the two contracts and the settings file to tmp_path; mutate edits the two contract copies."""
     target = tmp_path / "docs" / "contracts"
     target.mkdir(parents=True)
     for rel in (tier_selection._INFERENCE_PROVIDER, tier_selection._PROJECT_CONFIGURATION):
         shutil.copy(ROOT / rel, tmp_path / rel)
+    settings = resolve(ROOT, release_root=ROOT).project_file.relative_to(ROOT)
+    (tmp_path / settings).parent.mkdir(parents=True)
+    shutil.copy(ROOT / settings, tmp_path / settings)
     if mutate is not None:
         inference_provider, config = tier_selection.load(tmp_path)
         mutate(inference_provider, config)
