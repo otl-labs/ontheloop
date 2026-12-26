@@ -527,6 +527,7 @@ def escalate_dedup_effectiveness(
                     acceptance_verdict=basis_record_for(existing["id"], MONITOR_CLEARED),
                 )
         except AwaitingProofRefused:
+            print(f"held: {existing['id']} awaits a post-merge proof", file=sys.stderr)
             return {"action": "held", "rec_id": existing["id"]}
         return {"action": "close", "rec_id": existing["id"]}
 
