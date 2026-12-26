@@ -1,0 +1,141 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: split-outside-roots-is-paid
+intent: >-
+  A module that becomes a package keeps its known imports wherever the file lies, as the release import check already promises, so
+  splitting a file outside the linter's root packages is no longer reported as a new import (rec-6909).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-split-outside-roots-is-paid.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6909 (Medium), a code-review follow-up of rec-5814. No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/release_import_boundary.py
+    action: Modify
+    purpose: >-
+      Side gains modules, every module read_side has a file for, repository_only ones included, and packages is taken from the same files
+      in place of the graph's members alone. A new private _became gives the base modules that are now a package holding a node. For a
+      dotted name it is today's rule. For a path it pairs D.py with D/__init__.py for each folder D above the file. In both, the base holds
+      the module and not the package, and the head holds the package; for a path the old file must also be gone on the head. unfunded()
+      calls it in place of its own loop over dots. One removed edge still pays for one new edge, both ends must still match, and the
+      edges themselves are read as today.
+    new_imports: []
+  - file: tests/checks/contracts/test_release_import_boundary.py
+    action: Modify
+    purpose: >-
+      Two new tests. test_a_split_outside_the_roots_keeps_one_edge splits an importer in packages/, a target in tools/, and a target in a
+      folder without __init__.py under a root; each passes, and a second new edge in the same split fails.
+      test_a_split_pays_only_for_the_module_it_replaced holds three splits that must fail: the package was at the base already, the old
+      file is still there, and the folder's name only begins like the old file's. Two small helpers on the Repo fixture class
+      (write_all, rebase). No present test changes.
+    new_imports: []
+bundled_recommendations: [rec-6909]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One matching rule in a check and its tests; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Splitting one file into a package passes for an importer or a target that the linter's graph does not hold, as it does inside the roots.
+  - A second new import in the same split fails and is named.
+  - A folder that was a package at the base, a module that is still there, and a folder with a longer name pay for nothing.
+  - The set of imports read on this repository, and the result for every module inside the roots, stay as they are.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The first new test, which is rec-6909's acceptance, and the test of the splits that must still fail.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_release_import_boundary.py::test_a_split_outside_the_roots_keeps_one_edge
+      tests/checks/contracts/test_release_import_boundary.py::test_a_split_pays_only_for_the_module_it_replaced
+    expected: 6 passed; red before (the tests are not found).
+    fix_if: a split is reported, or one that must fail passes; correct _became or Side, never a case
+    hermetic: true
+    expected_literals: ["6 passed"]
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: On the merge base's module the three splits fail, and this repository gives the same imports there and here.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      T=tests/checks/contracts/test_release_import_boundary.py; M=scripts/checks/contracts/release_import_boundary.py
+      cd "$W"
+      edges() { PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m scripts.checks.contracts.release_import_boundary --list; }
+      edges > "$O/base"; cp "$R/$T" "$T"
+      if "$R/bin/venv-python" -m pytest -q "$T" -k test_a_split_ > "$O/red"; then echo "not red before"; exit 1; fi
+      test "$(grep -c '^FAILED.*test_a_split_outside_the_roots_keeps_one_edge' "$O/red")" = 3
+      test "$(grep -c '^FAILED' "$O/red")" = 3
+      cp "$R/$M" "$M"; edges > "$O/head"
+      diff "$O/base" "$O/head" && echo same_imports
+    expected: exit 0, and the last line prints. Run it on the committed build.
+    fix_if: another count of failures, then a case proves nothing; or the imports differ, then read_side changed more than Side
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The whole test file passes, the module is fully covered by it, the check passes on this repository, and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/release_import_boundary.py
+      bin/venv-python -c "from scripts.checks.contracts import release_import_boundary as b; f = []; b.validate_release_import_boundary(f); assert f == [], f"
+      test "$(git diff origin/main...HEAD -- tests/checks/contracts/test_release_import_boundary.py | grep -c '^-[^-]')" = 0
+      echo no_test_line_removed
+    expected: the module at 100%, no failure on this repository, and the last line prints. Run it on the committed build.
+    fix_if: a line is not covered, a present test fails, or a present test line changed; then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: a file outside the linter's graph that becomes a package keeps one import for one, and nothing else is paid for
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_split_outside_the_roots_keeps_one_edge
+    red_green_expectation: red before (each split is reported as a new import), green after
+constraints:
+  - "The rule stays the one the module's docstring states (each end is the same module, a git-detected move of it, or a module inside the package it became; one for one). The code is brought to it; no new exemption, no list (Decision 235)."
+  - No present test, assertion or rule is changed or removed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on 9e965f23 with a fixture repository: a file outside the linter's graph is keyed by its path, and unfunded() looks for the package it became by splitting the key on dots, so it finds none. A repository_only target outside the graph is not in Side.imports at all, so the same split of a target fails too. The rec names the importer; both are the same missed case."
+  - "What changes for a pull request: a split like these fails today and passes after the build. No split has met this on main; no list or count is relaxed."
+  - "Fork settled by a blind consult: decide by files, with the base holding D.py and not D/__init__.py; it reads this as the stated rule applied to modules it missed, not a loosening, and asks that the build's pull request says that some changes that fail today will pass. The dotted rule is kept beside it, since a declared root may move with its split."
+  - "rec-6861 (first removed import that can pay is taken, where another choice would pay for all) stays separate: reproduced on 2026-12-26 on a module folded into a package that another module became. It edits the loop below origins(); build it after this one."
+  - "Order: rec-6862's plan edits _base_side in the same file, not Side or unfunded(). Build one after the other, either first. No other unbuilt plan edits the two files."
+  - "Graduated shard kept as it is: release-import-boundary-never-grows names other tests of the test file, and none of them changes."
+  - "red_overlap 2026-12-26 on 9e965f23: clear."
+  - "Prototype: /mnt/project-files/project-config/rec-6909/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 3 pass on it; the full tier was not run on it. Taking out either guard of _became turns one case of step 1 red."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two new tests first; see the three splits of the first one fail.
+  - scripts/checks/contracts/release_import_boundary.py, Side, _became and the call in unfunded().
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6909; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
