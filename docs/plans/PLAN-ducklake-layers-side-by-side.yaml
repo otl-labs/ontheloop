@@ -48,7 +48,8 @@ scope:
     action: Modify
     purpose: >-
       New ducklake_layer_key(zip_name): the S3 key Terraform publishes a zip from. For the deps and extensions layers it is
-      lambda-packages/ducklake-<kind>-<engine>-<8 hex of the pins>-layer.zip; for every other zip lambda-packages/<name>.
+      lambda-packages/ducklake-<kind>-<engine, dots as hyphens>-<8 hex of the pins>-layer.zip, a name rec-6662's
+      test_lambda_code_reference.py accepts; for every other zip lambda-packages/<name>.
   - file: scripts/build_lambda_deploy.py
     action: Modify
     purpose: upload_to_s3 and publish_canary_layers use that key where they used lambda-packages/<name>. The per-commit key and all zip names stay.
@@ -59,7 +60,7 @@ scope:
     action: Modify
     purpose: >-
       The push and dispatch uploads write each layer to its publish key, and the dispatch upload also writes inputs.json.
-      fetch_reviewed copies each layer onto the key its own build recorded, because Reconcile runs this file from main, whose
+      fetch_reviewed copies each layer onto the key its own build recorded in lambda-packages/<sha>/inputs.json (never pr/), because Reconcile runs this file from main, whose
       pins may have moved; no record means the plain key, an unreadable one fails closed.
   - file: scripts/ci/terraform_hcl_screen_policy.py
     action: Modify
@@ -202,7 +203,8 @@ verification_plan:
     action: The suites of every file touched, the Terraform format and the trusted plan's own screen.
     command: >-
       bin/venv-python -m pytest -q -n auto tests/checks/iam_tf tests/test_build_lambda_config.py tests/test_build_lambda_packaging.py
-      tests/test_ducklake_artifacts.py tests/test_terraform_hcl_screen.py tests/test_trusted_plan_overlay.py
+      tests/test_ducklake_artifacts.py tests/test_ducklake_inputs.py tests/test_ducklake_attribution.py
+      tests/test_terraform_hcl_screen.py tests/test_trusted_plan_overlay.py
       tests/build_lambda_deploy tests/lambdas/ducklake_telemetry_content_reader tests/checks/deps/test_validate_range_legs.py &&
       terraform fmt -check terraform/personal && bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
     expected: All pass, the format check exits 0 and the screen prints PASS.
@@ -429,7 +431,7 @@ test_obligations:
 constraints:
   - No engine, layer version, zip name, requirements or catalog format change, and no edit to config/lambda/ducklake/version.yaml.
   - The build PR needs the operator's code-owner approval (the screen policy and the content reader's package; Decision 246 cl.4). Ask once, on the final head.
-  - No IAM change. The new keys match the pull request role's existing lambda-packages/ducklake-*.zip grant.
+  - No IAM change. Only main's jobs write the new keys, under the deploy role's existing lambda-packages/* grant; a pull request still writes lambda-packages/pr/ alone (rec-6662).
   - The telemetry content reader's own layer pins stay (Decision 272 cl.2); rec-4810 moves them and its engine together. Never dispatch its deploy.
 context:
   - >-
@@ -454,9 +456,9 @@ context:
     349 s (non-test half 226 s of 270 s) and reported the budget waived, so one PR stays.
   - >-
     Unbuilt plans on the same files: ducklake-dual-engine (rec-6670, first), aws-profile-literals-use-resolver, build-contract-fails-closed
-    (rec-6163), config-role-reads-remaining, lambda-runtime-prod-names-one-home, telemetry-failure-alarms (rec-6630), batched-main-validate-vehicle (full-tier-range.yaml), and rec-6662's
-    (its keys stay literals directly under lambda-packages/, as here). Whoever lands second brings main in and re-runs both test files.
-  - "ducklake_artifacts.py is near its 500-line limit (448; about 25 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. Its test file (425) likewise: over the limit, move the recorded-key node out by a scope amendment. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
+    (rec-6163), config-role-reads-remaining, lambda-runtime-prod-names-one-home, telemetry-failure-alarms (rec-6630), batched-main-validate-vehicle (full-tier-range.yaml).
+    rec-6662's build is on main: every s3_key stays a literal directly under lambda-packages/, as here. Whoever lands second brings main in and re-runs both test files.
+  - "ducklake_artifacts.py is near its 500-line limit (453; about 20 added). Over the limit at build time: move _publish_key and _recorded_publish_keys to ducklake_inputs.py, never a raise. Its test file (428) likewise: over the limit, move the recorded-key node out by a scope amendment. environment-taxonomy.yaml's amendment_log is over its retention limit already: keep the new row to one terse line."
   - "red_overlap 2026-12-26: verdict clear, reds []. Step 9's deploy also carries rec-6670's code, so it can prove that plan's step 7 too."
   - "Step 8 measured 2026-12-25: over 14 days maintenance had at least 20 calls every hour (its gated merge rule ticks 20 times an hour) and telemetry-writer at least 1 (live traffic, not traced in the tree). Run before the build it prints FUNCTIONS-ANSWER, and its filter syntax was checked by swapping one term for a line the log holds."
   - "Read from the workflows and main, not run: Reconcile runs ducklake_artifacts.py from main's tree, hence the recorded key. First exercised by later recs: publishing a new layer row (rec-6892 rehearses it, rec-4810 switches)."
@@ -477,7 +479,8 @@ gate_rounds:
     verdict: REVISE
     blocking: 3
     nits: 7
-    category_consistency: []
+    category_consistency:
+    - {entry: 'A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)', verdict: PASS}
     gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160031342084"
     findings:
     - {id: "5c:scope[scripts/checks/iam_tf/validate_ducklake_layer_rows.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_ducklake_layer_rows.py].purpose", subject: "the scope row states the outcome of a wrong, empty or missing engine value, an unknown row, and every unreadable input: all fail; step 1's nodes plant each", disposition: fixed}
@@ -495,7 +498,8 @@ gate_rounds:
     verdict: REVISE
     blocking: 2
     nits: 6
-    category_consistency: []
+    category_consistency:
+    - {entry: 'A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)', verdict: PASS}
     gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160047158748"
     escalated: true
     escalation_choice: one more round
@@ -514,7 +518,8 @@ gate_rounds:
     verdict: REVISE
     blocking: 1
     nits: 8
-    category_consistency: []
+    category_consistency:
+    - {entry: 'A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)', verdict: PASS}
     gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160053998782"
     findings:
     - {id: "5d:verification_plan[7].command", severity: blocking, origin: judgement, anchor: "verification_plan[7].command", subject: "reads the apply step in either job, apply-sandbox or gated-apply, and prints WAIT while one is open; tried on 14 merges, 6 of them gated", disposition: fixed}
@@ -531,7 +536,8 @@ gate_rounds:
     verdict: PROCEED
     blocking: 0
     nits: 7
-    category_consistency: []
+    category_consistency:
+    - {entry: 'A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)', verdict: PASS}
     gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160059753397"
     findings:
     - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/deploy_config.json].purpose", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/deploy_config.json].purpose", subject: "before the PR, read the descriptions of the two pinned layer versions and record that both name 1.5.4", disposition: build-note}
