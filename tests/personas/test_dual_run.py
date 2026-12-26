@@ -21,6 +21,7 @@ from tests.personas.dual_run_fakes import FakeGet, _commit, sha, verdict_run
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "code_reviewer"
 REG_TEXT = (ROOT / registration.PATH).read_text(encoding="utf-8")
+CALIBRATING_TEXT = REG_TEXT.replace("  code_reviewer:\n    status: closed\n", "  code_reviewer:\n    status: calibrating\n", 1)
 BASE = registration.parse_row(REG_TEXT, PERSONA)
 COUNTING = BASE.model_copy(update={"status": "counting", "n": 20, "seed_key_sha256": "a" * 64})
 START = 100.0
@@ -313,15 +314,15 @@ def test_run_to_run_variance_flags_heads_whose_verdict_changed() -> None:
 
 def test_read_back_lists_every_code_pr_and_prints_the_registration_digest(capsys: pytest.CaptureFixture[str]) -> None:
     git = FakeGit({}, {registration.PATH: [("r1", 50)]})
-    git.files[("r1", registration.PATH)] = REG_TEXT
-    reg = registration.load_registration(git, PERSONA, text=REG_TEXT)
+    git.files[("r1", registration.PATH)] = CALIBRATING_TEXT
+    reg = registration.load_registration(git, PERSONA, text=CALIBRATING_TEXT)
     code = pr(1, [agree_head("h1", 200)])
     plan_only = pr(2, [agree_head("h2", 210)], changed_paths=("docs/plans/PLAN-x.yaml",))
     outcomes = tool.pair_window([code, plan_only], ctx(BASE))
     out = tool.read_back(
         git, reg, outcomes, window={"day_from": "a", "day_to": "b"}, until=1000.0, main_resets=[], judge_tree="t"
     )
-    assert out["registration_sha256"] == hashlib.sha256(REG_TEXT.encode()).hexdigest()
+    assert out["registration_sha256"] == hashlib.sha256(CALIBRATING_TEXT.encode()).hexdigest()
     assert [p["change_id"] for p in out["prs"]] == ["1"] and out["prs"][0]["mark"] == "uncounted"
     assert out["status"] == "calibrating" and out["streak"] == 0 and out["n"] is None and out["undisposed"] == []
     assert set(out) >= {
@@ -337,7 +338,7 @@ def test_read_back_lists_every_code_pr_and_prints_the_registration_digest(capsys
     assert capsys.readouterr().err.startswith("error: ")
     shallow = FakeGit({}, {}, shallow=True)
     with pytest.raises(registration.RegistrationError, match="shallow_clone"):
-        registration.load_registration(shallow, PERSONA, text=REG_TEXT)
+        registration.load_registration(shallow, PERSONA, text=CALIBRATING_TEXT)
 
 
 def test_tool_imports_no_writer_and_writes_nothing() -> None:
@@ -441,7 +442,7 @@ def test_modified_or_deleted_records_invalidate_the_window() -> None:
 
 
 def test_committed_registration_and_records_parse() -> None:
-    row = registration.parse_row(REG_TEXT, PERSONA)
+    row = registration.parse_row(CALIBRATING_TEXT, PERSONA)
     assert row.status == "calibrating" and row.n is None and row.records_epoch == 0
     assert row.ceilings == {"unpaired_share": 0.30, "no_verdict_share": 0.10, "divergent_high_share": 0.20}
     assert set(row.skip_reasons) >= {"no_pair", "pr_closed_before_verdict", "no_in_session_lane", "update_branch"}
@@ -463,8 +464,8 @@ def test_run_assembles_the_read_back_from_stubbed_sources(monkeypatch: pytest.Mo
     from scripts.persona_contracts import findings_read
     from scripts.telemetry_capture import read_route
 
-    git = FakeGit({(registration.REF, registration.PATH): REG_TEXT}, {registration.PATH: [("r1", 50)]})
-    git.files[("r1", registration.PATH)] = REG_TEXT
+    git = FakeGit({(registration.REF, registration.PATH): CALIBRATING_TEXT}, {registration.PATH: [("r1", 50)]})
+    git.files[("r1", registration.PATH)] = CALIBRATING_TEXT
     monkeypatch.setattr(tool, "make_git", lambda root: git)
     monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([], {}, {}))
     monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
