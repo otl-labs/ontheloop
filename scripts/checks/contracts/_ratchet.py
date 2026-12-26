@@ -69,7 +69,7 @@ _SPEC_BY_KEY: dict[str, Callable[[], _marker_guard.RegistrySpec]] = {
 def _ratchet_block(path: Path) -> tuple[dict[str, object] | None, str | None]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         return None, f"{path.name}: could not parse for ratchet check: {exc}"
     if not isinstance(data, dict):
         return None, f"{path.name}: not a YAML mapping"

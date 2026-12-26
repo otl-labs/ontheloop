@@ -441,7 +441,10 @@ def validate_contract_drift(
         failed.extend(f"Contract drift (ratchet): {err}" for err in pin_errors)
         if baseline_available and rows is not None and rows.is_file():
             rows_rel = role_rel(_evaluator_coverage.ROWS_ROLE)
-            log_errors = _amendment_retention.rows_file_messages(rows_rel, _base_reader(rows_rel), rows.read_bytes())
+            try:
+                log_errors = _amendment_retention.rows_file_messages(rows_rel, _base_reader(rows_rel), rows.read_bytes())
+            except OSError as exc:
+                log_errors = [f"{rows_rel}: {exc}"]
             failed.extend(f"Contract drift (amendment): {err}" for err in log_errors)
         if not pins and not pin_errors:
             print("  Ratchet: not examined -- no pins are listed for this project.")

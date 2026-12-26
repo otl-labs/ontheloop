@@ -2,13 +2,16 @@
 
 Pure helpers behind validate_contract_drift's Pass 2: the retention rule held at
 docs/contracts/contract-population.yaml `amendment_log_retention`, the dropped-row guard, and the rewrite check
-that closes the reworded-old-row loophole scripts.checks.contracts._population's set membership leaves. Each
-returns a message, a list or None and never raises on malformed input (Decision 55). _population.py is not
-edited: it sits at its SLOC budget and its import graph reaches gated --pre entries.
+that closes the reworded-old-row loophole scripts.checks.contracts._population's set membership leaves. Beside them,
+rows_file_messages holds a project's rows file, which is no contract, to its own amendment rule; the files exempt from
+retention are listed in such a file, that of path role contract_population_rows, and exemption_problem says why that
+list cannot be read. Each returns a message, a list or None and never raises on malformed input (Decision 55).
+_population.py is not edited: it sits at its SLOC budget and its import graph reaches gated --pre entries.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from collections import Counter
 from pathlib import Path
@@ -29,7 +32,7 @@ _DEFAULT_TERSE_KEYS = ("date", "semantic_break", "change_class", "summary")
 def _block(path: Path) -> dict[str, Any] | None:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         return None
     block = data.get(_KEY) if isinstance(data, dict) else None
     return block if isinstance(block, dict) else None
@@ -47,6 +50,26 @@ def load_retention(root: Path | None = None) -> dict[str, Any] | None:
     return {**{k: v for k, v in cfg.items() if k != "exempt_files"}, **({"exempt_files": names} if names else {})}
 
 
+def exemption_problem(root: Path | None = None) -> str | None:
+    """Why the project's exempt_files cannot be read, for a caller that would rewrite an exempt file. load_retention
+    reads the same faults as no exemption; an absent file, block or key is none, and no fault."""
+    rel = role_rel(_ROWS_ROLE)
+    path = (root or _common.ROOT) / rel
+    if not path.exists():
+        return None
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return f"{rel}: {exc}"
+    if not isinstance(data, dict):
+        return f"{rel}: not a YAML mapping"
+    block = data.get(_KEY, {})
+    listed = block.get("exempt_files", []) if isinstance(block, dict) else None
+    if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
+        return f"{rel}: {_KEY} must be a mapping whose exempt_files is a list of strings"
+    return None
+
+
 def _log(data: object) -> list[Any]:
     log = data.get(_LOG_KEY) if isinstance(data, dict) else None
     return list(log) if isinstance(log, list) else []
@@ -60,8 +83,15 @@ def _mapping(text: str | bytes | None) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _is_date(value: object) -> bool:
+    try:
+        return dt.date.fromisoformat(str(value)).isoformat() == str(value)
+    except ValueError:
+        return False
+
+
 def _stated(row: object) -> bool:
-    return isinstance(row, dict) and bool(row.get("date")) and bool(str(row.get("summary") or "").strip())
+    return isinstance(row, dict) and _is_date(row.get("date")) and bool(str(row.get("summary") or "").strip())
 
 
 def is_terse(row: object, cfg: dict[str, Any]) -> bool:
@@ -371,7 +401,7 @@ def rows_file_messages(name: str, base_text: str | None, head_text: str | bytes)
     new = [row for row in _log(head) if _stated(row) and _canon(row) not in old]
     if new or {**base, _LOG_KEY: None} == {**head, _LOG_KEY: None}:
         return []
-    return [f"{name}: content changed but no new amendment_log row with a date and a summary was added"]
+    return [f"{name}: content changed but no new amendment_log row with a date (YYYY-MM-DD) and a summary was added"]
 
 
 def pass2_messages(
