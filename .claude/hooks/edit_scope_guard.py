@@ -14,6 +14,7 @@ Behaviour:
 
 Applies to: the file-editing tools in protected_action_match.EDIT_TOOLS only (see Tool set below).
 Bash is NOT gated -- the hook is for file mutations, not shell commands.
+The target is read from file_path, then notebook_path (NotebookEdit's key), then path.
 
 Failure-mode: malformed input JSON -> exit 0 ALLOW (defensive, per never_on_main precedent).
 
@@ -128,7 +129,7 @@ def main() -> int:
         return 2
 
     tool_input = payload.get("tool_input") or {}
-    file_path = tool_input.get("file_path") or tool_input.get("path") or ""
+    file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or ""
     if not file_path:
         return 0  # no file path to check -- allow (e.g. Bash commands)
 
