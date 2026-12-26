@@ -309,8 +309,8 @@ def _package_findings(root: Path, index: Index, rows: Sequence[AssumptionRow], f
         found = _counted(module, path_sites(_read(root, module), index, index.table) or [], rows)
         if found:
             failed.append(
-                "repository paths: the ontheloop package must hold no gated repository path: "
-                f"{'; '.join(_shown(module, found))}; {REMEDY}"
+                "repository paths: the ontheloop package must hold no gated repository path, and no read by name of a "
+                f"contract that does not ship: {'; '.join(_shown(module, found))}; {REMEDY}"
             )
     return scanned
 
@@ -383,8 +383,8 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
         where += _shown(new or "", head_sites)
     if head_total > base_total:
         failed.append(
-            f"repository paths: the diff's gated repository-path literals in shipping modules rose from {base_total} to "
-            f"{head_total} ({'; '.join(where)}); {REMEDY}"
+            f"repository paths: the diff's gated repository paths, and reads by name of a contract that does not ship, in "
+            f"shipping modules rose from {base_total} to {head_total} ({'; '.join(where)}); {REMEDY}"
         )
     return scanned
 

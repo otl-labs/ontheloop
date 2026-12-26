@@ -148,6 +148,7 @@ def test_a_read_of_a_contract_by_name_is_counted(tmp_path: Path) -> None:
     read = "N = 'foo.yaml'\nX = contract(N)\n"
     grown = _mine(_run(_repo(tmp_path / "new", {}, {"scripts/core.py": read})))
     assert len(grown) == 1 and "from 0 to 1 (scripts/core.py:1 docs/contracts/foo.yaml (repository_only))" in grown[0]
+    assert "reads by name of a contract that does not ship" in grown[0]
     by_path = {"scripts/core.py": 'X = "docs/contracts/foo.yaml"\n'}
     assert _mine(_run(_repo(tmp_path / "same", by_path, {"scripts/core.py": read}))) == []
     assert _mine(_run(_repo(tmp_path / "ships", {}, {"scripts/core.py": 'X = contract_schema("ships.yaml")\n'}))) == []
@@ -334,6 +335,14 @@ def test_package_module_must_hold_zero(tmp_path: Path) -> None:
     pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
     root = _repo(tmp_path, {pkg: 'X = "docs/a.md"\n'}, {"README.md": "y\n"})
     assert any("ontheloop package must hold no gated" in f and pkg in f for f in _run(root))
+
+
+@pytest.mark.parametrize(("name", "held"), [("foo.yaml", 1), ("ships.yaml", 0)])
+def test_the_package_zero_counts_a_contract_read_by_name(tmp_path: Path, name: str, held: int) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
+    root = _repo(tmp_path, {pkg: f"X = contract({name!r})\n"}, {"README.md": "y\n"})
+    found = _mine(_run(root))
+    assert len(found) == held and all(f"{pkg}:1 docs/contracts/{name}" in f and "by name" in f for f in found)
 
 
 def test_package_zero_runs_without_a_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
