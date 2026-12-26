@@ -206,6 +206,36 @@ def test_message_docstring_and_fstring_do_not_count() -> None:
     assert _sites(text) == []
 
 
+def test_sink_call_keyword_argument_path_is_counted() -> None:
+    text = (
+        'log.error(msg, path=Path("docs") / "a.md")\nprint(x, file=open("docs/old.md"))\n'
+        'log.info("docs/a.md", Path("docs") / "a.md")\n'
+    )
+    assert [(s.line, s.literal, s.gated) for s in _sites(text)] == [(1, "docs/a.md", True), (2, "docs/old.md", True)]
+
+
+@pytest.mark.parametrize(
+    ("bound", "call"),
+    [
+        ("from pathlib import Path as P", 'P("docs", "a.md")'),
+        ("from pathlib import PurePath as P", 'P("docs") / "a.md"'),
+        ("import pathlib", 'pathlib.Path("docs", "a.md")'),
+        ("import pathlib as pl", 'pl.PurePath("docs", "a.md")'),
+        ("import os.path as osp", 'osp.join("docs", "a.md")'),
+        ("import os as o", 'o.path.join("docs", "a.md")'),
+        ("from os import path", 'path.join("docs", "a.md")'),
+        ("from os.path import join as j", 'j("docs", "a.md")'),
+    ],
+)
+def test_a_join_counts_however_its_name_is_imported(bound: str, call: str) -> None:
+    assert [s.literal for s in _sites(f"{bound}\nX = {call}\n")] == ["docs/a.md"]
+
+
+def test_a_name_that_only_looks_like_a_path_join_is_not_one() -> None:
+    assert _sites('from .local import P\nfrom shop import Path as Q\nX = P("docs", "a.md")\nY = Q("docs", "a.md")\n') == []
+    assert [s.literal for s in _sites('from shop import Path\nX = Path("docs", "a.md")\n')] == ["docs/a.md"]
+
+
 def test_glob_and_pre_globs_are_reported_not_gated() -> None:
     sites = _sites('G = "docs/*.md"\nE = Entry(pre_globs=("docs/DECISIONS.md", "scripts/*.py"))\n')
     assert {(s.form, s.literal) for s in sites} == {

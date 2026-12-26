@@ -27,12 +27,14 @@ Third counter (rec-5573, scripts/checks/hygiene/_repo_paths.py): repository-path
 unless the target ships as code, plus reads by name (a string that is just the file name of a contract, as contract()
 takes it) of a contract that does not ship (rec-7289). Their sum never rises across the diff and is zero inside the
 ontheloop package; the zero lock below holds the paths alone. Blind spots, owned by rec-5928: paths passed through
-variables or built by f-strings or format, constants concatenated with +, a literal in a message sink, a target
-reclassified without a .py change, a module reclassified to non-shipping in the same diff dropping out of both totals, a
-non-code file inside a directory that also holds shipping .py (gated as a file literal, reported as a directory join),
-split module rows such as scripts/validate.py never scanned, a wildcard spelling of a single file reported as a glob,
-and a tracked-set-only change (a new docs file matching an existing literal) not selecting the check under --pre, so the
-package and stale-row findings can first fire on the full tier.
+variables or built by f-strings or format, constants concatenated with +, a literal or a read in a message (raise,
+assert, or a positional argument of a call named print, warning, error, info, debug, exception or critical; keyword
+arguments count), an import name bound twice in one module, a join from a star import of os.path or through a name
+assigned to it, a target reclassified without a .py change, a module reclassified to non-shipping in the same diff
+dropping out of both totals, a non-code file inside a directory that also holds shipping .py (gated as a file literal,
+reported as a directory join), split module rows such as scripts/validate.py never scanned, a wildcard spelling of a
+single file reported as a glob, and a tracked-set-only change (a new docs file matching an existing literal) not
+selecting the check under --pre, so the package and stale-row findings can first fire on the full tier.
 
 Zero lock (rec-5941, scripts/checks/hygiene/_zero_lock.py): a directory (the parent of a core-tree .py file, non-recursive)
 whose modules hold zero module-location roots (or zero gated repository paths) at the base must hold zero of that kind at
@@ -44,15 +46,15 @@ zero at the base fails until its sites are mediated, with no marker route. Inten
 repository_only, so scripts/ is gated-zero by construction and every new shipping package directly under scripts/ is
 gated-locked from creation, not only migrated packages.
 
-Fourth counter (rec-6110, scripts/checks/hygiene/_config_role_reads.py): per changed module, literal reads of roled config
-files (path-roles.yaml project roles under config/, instance and release roles) and folder-role joins landing on a file
-with its own role never rise against the base, both sides counted under head's role table. Blind spots: those of
-_repo_paths (f-strings, + concatenation, variable indirection, raise/assert literals and the print, warning, error, info,
-debug, exception and critical sinks); folder-role joins written as f-strings, with + over role_rel, through a join
-_repo_paths._operands does not flatten (a chained joinpath whose receiver is itself a join), a role result bound to a
-variable and then joined, .parent or .with_name navigation from a per-file role, the role(name=...) keyword form and a
-role name passed as a variable; Lambda-packaged modules; a role removed in the same diff (its readers reverted to
-literals count zero on both sides; test_roles_resolve_to_replaced_literals catches it on the full tier).
+Fourth counter (rec-6110, scripts/checks/hygiene/_config_role_reads.py): per changed module, literal reads of roled
+config files (path-roles.yaml project roles under config/, instance and release roles) and folder-role joins landing on
+a file with its own role never rise against the base, both sides counted under head's role table. Blind spots: those of
+_repo_paths (f-strings, + concatenation, variable indirection, messages); folder-role joins written as f-strings, with +
+over role_rel, through a join _repo_paths._operands does not flatten (a chained joinpath whose receiver is itself a
+join), a role result bound to a variable and then joined, .parent or .with_name navigation from a per-file role, the
+role(name=...) keyword form and a role name passed as a variable; Lambda-packaged modules; a role removed in the same
+diff (its readers reverted to literals count zero on both sides; test_roles_resolve_to_replaced_literals catches it on
+the full tier).
 """
 
 from __future__ import annotations
