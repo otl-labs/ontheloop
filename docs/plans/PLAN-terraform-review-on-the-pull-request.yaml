@@ -1,0 +1,267 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: terraform-review-on-the-pull-request
+intent: >-
+  Start the Terraform plan reviewer on the pull request it reviews: when the trusted plan run hands over a digest, the persona
+  chain checks that hand-over, runs the reviewer on the Claude role with full-text telemetry, and the verdict App posts one
+  check on the pull request. The check is advice. The merge-time reviewer still decides every apply.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-terraform-review-on-the-pull-request.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6528 (Medium, ws-agents-in-github, split-of-rec-6524). Builds on rec-6563
+  (built, #3560, Decision 317, the hand-over) and rec-6859 (the reviewer's inputs, plan merged #3473), and needs a persona image that holds rec-6859.
+closes_criteria: []
+cites: [dec:173, dec:199, dec:205, dec:212, dec:235, dec:238, dec:264, dec:271, dec:277, dec:290, dec:292, dec:311, dec:317]
+scope:
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: >-
+      terraform-plan-trusted joins the workflow_run upstreams; the concurrency group gains the upstream's event, so a Terraform
+      review and the other personas' run never cancel each other; run-fallback also accepts a pull_request_target upstream. The
+      run job does not. No line is added.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: The pinned upstream list and concurrency group say the same.
+  - file: scripts/checks/ci_guards/_persona_verdict_fallback.py
+    action: Modify
+    purpose: The pinned run-fallback condition gains the trusted plan's event; the run job's pinned condition is unchanged.
+  - file: scripts/checks/ci_guards/validate_persona_trigger_policy.py
+    action: Modify
+    purpose: >-
+      Admits one pull_request_target upstream, terraform-plan-trusted.yml, only while that is its sole trigger, it runs no LLM
+      step and every LLM step it starts sits behind an event condition (Decision 317 cl.2). Any other one still fails.
+  - file: scripts/personas/resolve_pr.py
+    action: Modify
+    purpose: >-
+      A completed trusted Terraform plan run resolves to its pull request like a pull_request run does; every other
+      pull_request_target run stays unresolved.
+  - file: scripts/personas/route.py
+    action: Modify
+    purpose: >-
+      For that run the route step calls route_run of the module the registry binds its one apply_verdict persona to
+      (execute.load_bound), and stops when none is bound. The shared module names no reviewer.
+  - file: scripts/personas/post_verdict.py
+    action: Modify
+    purpose: >-
+      The summary carries the reviewer's one-sentence reason. When the route step left a binding, the check text ends with one
+      machine line: the binding, a SHA-256 of each input, the contract version and the image digest, which rec-6529 will read.
+      A verdict whose first role is the fallback one is not marked as a fallback.
+  - file: scripts/personas/terraform_review/handover.py
+    action: Create
+    purpose: >-
+      The route step's Terraform half. Takes the run's own terraform-plan-reviewer-digest artifact, only one created since the
+      run's latest attempt started, refuses it unless it holds
+      exactly the digest and its binding and its pull request, head and digest hash all match, reads each changed
+      terraform/personal .tf file at the merge base and the head, and writes prepared/terraform-review.json. A run that handed
+      nothing over routes nothing; a refused one keeps the route, so the check fails instead of going missing.
+    new_imports: [scripts.llm.tier_selection, scripts.personas.execute, scripts.personas.resolve_pr, scripts.personas.route, scripts.personas.terraform_review.builder]
+  - file: scripts/personas/terraform_review/builder.py
+    action: Modify
+    purpose: route_run, one call into handover.py, so the registry keeps one bound module per persona.
+  - file: tests/personas/test_route_terraform_plan_review.py
+    action: Create
+    purpose: rec-6528's acceptance node, every refusal, the files read, the download, the machine line and the unbound registry.
+  - file: tests/checks/ci_guards/test_validate_persona_trigger_policy.py
+    action: Modify
+    purpose: The one admitted upstream and six near misses.
+  - file: tests/checks/ci_guards/test__persona_verdict_fallback.py
+    action: Modify
+    purpose: A run-fallback condition without the trusted plan, and a run job that takes it, each fail.
+  - file: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py
+    action: Modify
+    purpose: Four upstreams, and the event in the concurrency group.
+  - file: tests/persona_contracts/test_terraform_plan_reviewer_contract.py
+    action: Modify
+    purpose: The node that said nothing starts the reviewer becomes the one that says only the trusted plan does.
+bundled_recommendations: [rec-6528, rec-7070]
+followon_recs: [rec-7141, rec-6529]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6528's acceptance passes (test_trusted_plan_run_routes_the_reviewer_on_the_claude_role)
+  - A hand-over for another pull request, head or digest is refused, and the check then fails; a run with no hand-over posts no check
+  - A digest an earlier attempt of the same plan run left behind is never read (rec-7070)
+  - No other pull_request_target workflow can start a verdict job, and the primary run job never accepts that event
+  - The check is not required, has no gates row and no override route, and the merge-time reviewer is unchanged
+  - The check text names the saved plan, the digest, each input, the contract version and the image the verdict came from
+  - The two upstream nodes and the no-route node are replaced by nodes that assert the new upstream, event and route
+  - The first terraform/personal pull request after the merge shows the check, and its run is in telemetry with full text, clear of its turn and time budget
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: the acceptance node, the refusals, the files read and the machine line
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_route_terraform_plan_review.py::test_trusted_plan_run_routes_the_reviewer_on_the_claude_role"
+      "tests/personas/test_route_terraform_plan_review.py::test_a_run_that_handed_nothing_over_routes_nothing"
+      "tests/personas/test_route_terraform_plan_review.py::test_an_earlier_attempts_hand_over_is_never_read"
+      "tests/personas/test_route_terraform_plan_review.py::test_a_hand_over_that_does_not_match_this_head_fails_the_check"
+      "tests/personas/test_route_terraform_plan_review.py::test_only_the_trusted_plan_resolves_from_pull_request_target"
+      "tests/personas/test_route_terraform_plan_review.py::test_the_code_read_is_the_planned_root_at_the_merge_base_and_the_head"
+      "tests/personas/test_route_terraform_plan_review.py::test_the_check_names_the_plan_code_and_purpose_it_judged" -q
+    expected: all pass; red before the change (no hand-over reader)
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the reader, never the node
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: terraform-review-route
+  - step: 2
+    phase: pre-deploy
+    action: the workflow's shape and the two trigger rules
+    command: >-
+      bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_the_trusted_plan_is_the_one_pull_request_target_upstream"
+      "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_the_live_file_passes_with_four_upstreams"
+      "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_event_group_are_required"
+      "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_only_the_trusted_plan_starts_it" -q
+    expected: all pass; red before the change (the nodes are new)
+    expected_literals: [" passed"]
+    fix_if: a rule admits more than the one workflow; narrow it
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: terraform-review-upstream
+  - step: 3
+    phase: pre-deploy
+    action: the pinned persona image was built from a commit that holds the reviewer's version 2 contract
+    command: >-
+      git show "$(awk -F'"' '/^source_commit:/{print $2}' config/persona_image.yaml):docs/contracts/personas/terraform_plan_reviewer.yaml"
+      | grep -E '^contract_version: 2$'
+    expected: "one line, contract_version: 2"
+    fix_if: no line; stop, the shared re-pin that carries rec-6859 comes first (coordinator)
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: fast tier
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Full tier before hand-off (handoff_policy)
+    command: bin/venv-python -m scripts.validate
+    expected: Validation Summary with no failed checks; verdict read with scripts.checks.validation_result --verify-head
+    fix_if: a failure in a scope file -> fix on the branch; an unrelated red -> name its rec and stop
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: >-
+      The first terraform/personal pull request after the merge has the check, bound to the digest its plan run handed over. Set
+      HEAD_SHA to that pull request's head and RUN_ID to its trusted plan run (single attempt, within the artifact's 14 days)
+    command: >-
+      cd "$(mktemp -d)" && R=repos/otl-labs/ontheloop && ID=$(gh api "$R/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="terraform-plan-reviewer-digest") | .id')
+      && gh api "$R/actions/artifacts/$ID/zip" > a.zip && unzip -q a.zip
+      && gh api "$R/commits/$HEAD_SHA/check-runs?check_name=persona-verdict/terraform_plan_reviewer" --jq '.check_runs[0] | .output.title, .output.text' > check.txt
+      && head -1 check.txt && grep -F "$(jq -r .digest_sha256 binding.json)" check.txt | grep -F "$(jq -r .plan_sha256 binding.json)" | grep -c persona-verdict-binding
+    expected: "a title that reads verdict PROCEED or verdict REVISE, then 1"
+    fix_if: no check -> read the persona-verdict run the plan run started and fix forward; a check on a head it did not judge -> revert the build PR at once
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 30
+    after_merge_reason: workflow_run and pull_request_target run main's definitions, so the route exists only once merged and once a pull request changes terraform/personal
+  - step: 7
+    phase: post-deploy
+    action: >-
+      The same run is in telemetry with its transcript, and stayed clear of its budget of 10 turns and 600 seconds now that it
+      reads three inputs. Set PR to that pull request's number; the hourly ingest needs up to two hours
+    command: >-
+      ROW=$(bin/venv-python -m scripts.telemetry_content --profile agent_platform persona terraform_plan_reviewer --pr "$PR"
+      | grep -E ' terraform-plan-review litellm .*/run-fallback/[0-9]+ .* rows=[1-9]' | tail -1) && echo "$ROW"
+      && RUN=$(echo "$ROW" | grep -oE 'gha:[0-9]+' | cut -d: -f2)
+      && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name | startswith("run-fallback")) | .started_at + " " + .completed_at'
+    expected: "one row with rows of 1 or more and calls of 8 or fewer, then the job's start and end, at most 8 minutes apart"
+    fix_if: "no row: read the staging step of that run's run-fallback job, then the ingest sweep's log; fix forward. More calls or minutes: raise the contract's budget in its own change before rec-7141 counts a run"
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 30
+    after_merge_reason: only a live verdict run writes one
+test_obligations:
+  - source: scripts/personas/terraform_review/handover.py
+    behavior: only this head's own digest is read, and anything else handed over fails the review
+    verification_step: 1
+    test_selector: tests/personas/test_route_terraform_plan_review.py::test_a_hand_over_that_does_not_match_this_head_fails_the_check
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/terraform_review/builder.py
+    behavior: the registry's bound module answers the route step
+    verification_step: 1
+    test_selector: tests/personas/test_route_terraform_plan_review.py::test_trusted_plan_run_routes_the_reviewer_on_the_claude_role
+    red_green_expectation: red before (no route_run), green after
+  - source: scripts/personas/route.py
+    behavior: a finished trusted plan run routes only the Terraform plan reviewer
+    verification_step: 1
+    test_selector: tests/personas/test_route_terraform_plan_review.py::test_trusted_plan_run_routes_the_reviewer_on_the_claude_role
+    red_green_expectation: red before (the run is not looked at), green after
+  - source: scripts/personas/resolve_pr.py
+    behavior: no other pull_request_target run resolves to a pull request
+    verification_step: 1
+    test_selector: tests/personas/test_route_terraform_plan_review.py::test_only_the_trusted_plan_resolves_from_pull_request_target
+    red_green_expectation: red before (none resolves), green after
+  - source: scripts/personas/post_verdict.py
+    behavior: the check names the plan, digest, inputs, contract version and image it was judged from
+    verification_step: 1
+    test_selector: tests/personas/test_route_terraform_plan_review.py::test_the_check_names_the_plan_code_and_purpose_it_judged
+    red_green_expectation: red before (no machine line), green after
+  - source: scripts/checks/ci_guards/validate_persona_trigger_policy.py
+    behavior: one pull_request_target upstream is admitted and six near misses are not
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_the_trusted_plan_is_the_one_pull_request_target_upstream
+    red_green_expectation: red before (none is admitted), green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: the workflow keeps exactly four upstreams and a concurrency group that names path and event
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_event_group_are_required
+    red_green_expectation: red before (three upstreams, no event), green after
+  - source: scripts/checks/ci_guards/_persona_verdict_fallback.py
+    behavior: run-fallback must accept the trusted plan and run must not
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: two new cases of an existing parametrized node, which the fast tier selects from the test file's own edit
+  - source: .github/workflows/persona-verdict.yml
+    behavior: the live file has the four upstreams, the group and the two job conditions
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_the_live_file_passes_with_four_upstreams
+    red_green_expectation: red before (three upstreams), green after
+weakening_dispositions:
+  - candidate: "[test-removed] tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_the_live_file_passes_with_three_upstreams"
+    disposition: planned-change
+    cite: "acceptance_criteria[6]"
+  - candidate: "[test-removed] tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_three_upstreams_and_path_group_required"
+    disposition: planned-change
+    cite: "acceptance_criteria[6]"
+  - candidate: "[test-removed] tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_no_route_starts_it_yet"
+    disposition: planned-change
+    cite: "acceptance_criteria[6]"
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One plan run starts one review of one head; nothing is queued, drained or retried.
+constraints:
+  - The check stays advice - no ruleset, required check, gates row, override route or apply change (rec-6529)
+  - The merge-time reviewer and terraform-plan-trusted.yml are not edited
+  - A guard may gain the one admitted workflow and lose nothing else
+  - No new job, permission, secret, environment or egress host in persona-verdict.yml
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Direction: operator 2026-12-22 (review on the pull request, on Claude, full telemetry) and 2026-12-24 (card: Split into two plans). Umbrella rec-6524. Decision 317 says what may start it and what it is handed."
+  - "HEAD OF A pull_request_target RUN: GitHub sets the workflow_run head_sha and head_branch to the pull request's, not main's (read on the runs of 3321, 3370 and 3537; run 47410479545)."
+  - "ATTEMPTS (rec-7070, decided with notice): GitHub lists every attempt's artifacts under one run id. The reader compares each one's creation time with run_started_at, the latest attempt's start, so the hand-over workflow is not edited and Decision 317 cl.3's list of what is handed over stays whole."
+  - "SIZE: selection_budget reads breadth_waived for this scope (113-432 s). Adding execute.py or findings_read.py reads breach, so the registry lookup sits in route.py and the findings reader's change went with rec-6859."
+  - "KEPT AS THEY ARE: tests/checks/ci_guards/test_validate_persona_verdict_chain.py kept (its nodes run the live file through the changed lines), and the graduated shards persona-trigger-policy and persona-verdict-fallback-run-guards kept (their nodes keep names and assertions; both gain cases)."
+  - "HEADROOM: persona-verdict.yml gains no line (498 of 500 effective); post_verdict.py ends at 492 of 500 SLOC with the patch."
+  - "OVERLAP: PLAN-persona-chain-onto-resolver (route.py, post_verdict.py) and PLAN-declared-folder-move-listing (route.py) are unbuilt and edit the same files; whichever builds second brings main in."
+  - "BUDGET (rec-6859's critique round 2 asked): one read_input call returns up to 64 KiB, so the largest real change (a 30 KB diff) takes about one call per input; step 7 measures it live, before rec-7141 counts a run."
+  - "IMAGE: step 3 is red until the shared re-pin carries rec-6859."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-6563, rec-6859 and the image re-pin that carries rec-6859 are on main (stop if one is not)
+execution_steps:
+  - Read the handoff (/mnt/project-files/plan-reviewer-alignment/part-2c/HANDOFF-implementation.md) and apply prototype.patch
+  - Execute the Verification Plan step by step; loop until each passes
+  - 'Report: what was implemented, verification results, and what the two after-merge proofs wait for'
