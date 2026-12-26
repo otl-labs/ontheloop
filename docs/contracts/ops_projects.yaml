@@ -41,7 +41,7 @@ fields:
     $ref: project-id.yaml#/contract/fields/project_id
     dq_intent_local: {not_null: true}
     governance_notes_local: >-
-      Merge key of this dimension. Minted by plan 3's registration verb (an opaque ULID), never caller-supplied:
+      Merge key of this dimension. Minted by the registration verb (an opaque ULID), never caller-supplied:
       it projects as role input only because the generic verbs refuse the table (the ops_recommendations.id
       precedent for a writer-allocated key).
 
@@ -61,7 +61,7 @@ fields:
     semantics: >-
       Part of the natural key (tenant_id, project_ref); a registered resolution never re-binds (project-id.yaml). A ref beginning with a reserved prefix (see purpose) is never auto-registered.
     populated_by: >-
-      Plan 3's registration verb, from the caller's project_ref.
+      The registration verb, from the caller's project_ref.
     dq_intent: {not_null: true}
 
   registration:
@@ -73,7 +73,7 @@ fields:
     semantics: >-
       unregistered: auto-registered on first sight of an unknown project_ref (Decision 200 clause 1); registered: registered explicitly. Never reclassifies facts already written.
     populated_by: >-
-      Plan 3's registration verb.
+      The registration verb.
     dq_intent: {not_null: true, accepted_values: {values: [unregistered, registered]}}
 
   name:
@@ -85,7 +85,7 @@ fields:
     semantics: >-
       Mutable attribute; carries no identity.
     populated_by: >-
-      Plan 3's registration verb (attribute update).
+      The registration verb (attribute update).
     dq_intent: {}
 
   remote:
@@ -97,7 +97,7 @@ fields:
     semantics: >-
       Mutable attribute; carries no identity.
     populated_by: >-
-      Plan 3's registration verb (attribute update).
+      The registration verb (attribute update).
     dq_intent: {}
 
   canonical_project_id:
@@ -107,10 +107,11 @@ fields:
     description: >-
       Optional remap to the canonical project this registration folds into.
     semantics: >-
-      Read-side only (Decision 200 clause 3). Single-hop: the target must be a registered self-canonical row of the same tenant (declared coverage: DQ monitor, rec-4063 family, residual until slice 2b).
+      Read-side only (Decision 200 clause 3). Single-hop: the target must be a registered self-canonical row of the same tenant (a declared residual: no monitor checks it yet).
     populated_by: >-
-      Plan 3's registration verb.
+      The registration verb.
     dq_intent: {}
+    amendment_log: [{date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6781: own ids and names leave the text; the rule is as it was."}]
 
   status:
     type: str
@@ -121,7 +122,7 @@ fields:
     semantics: >-
       active or archived; status never changes a project_id.
     populated_by: >-
-      Plan 3's registration verb.
+      The registration verb.
     dq_intent: {not_null: true, accepted_values: {values: [active, archived]}}
 
   purpose:
@@ -133,7 +134,7 @@ fields:
     semantics: >-
       Derived at write time from project_ref and immutable with the binding, so a project's history is never reclassified at read. The reserved prefixes live in the derivation block's prefix_map (the single source; project-id.yaml states the never-auto-registered rule and points here). Not caller-supplied: schema_gate refuses a caller value; the writer computes it after the gate.
     populated_by: >-
-      Plan 3's registration verb, from project_ref through the derivation below.
+      The registration verb, from project_ref through the derivation below.
     dq_intent: {not_null: true, accepted_values: {values: [real, drill, synthetic]}}
     derivation:
       formula: >-
@@ -177,10 +178,9 @@ governance:
   partition_by: "history=year(created_timestamp), month(created_timestamp), day(created_timestamp); current=bucket(8, tenant_id)"
   dedup_view: ops_projects_current
   write_path: >-
-    The register_project verb on the agent-platform-ducklake-telemetry-writer Lambda (Decision 213), in the telemetry
+    The register_project verb on the telemetry writer Lambda (ducklake_telemetry_writer.yaml, Decision 291), in the telemetry
     catalog only. The generic write_ops / update_ops / file_ops / create_ops_tables verbs on the shared ducklake_writer
-    REFUSE this table (write_boundary=registration); the generic read verbs refuse it too (reads arrive as named verbs
-    in slice 2b). The purpose prefix_map projects into field_semantics as ops_tables.ops_projects.derivations.purpose,
+    REFUSE this table (write_boundary=registration); the generic read verbs refuse it too (reads go through named verbs only). The purpose prefix_map projects into field_semantics as ops_tables.ops_projects.derivations.purpose,
     where the writer reads it; this contract's derivation block stays the single source.
   id_allocator: >-
     Writer-minted opaque ULID (id_scheme ulid, id_keyspace writer), minted once per request outside the retry loop and
@@ -188,20 +188,22 @@ governance:
     Decision 200). No entity_id_prefix: the id is not a serial.
   merge_key: project_id
 
+# rec-4063 and its family own the canonical-remap monitor; rec-4121 owns a replay whose content differs. rec-4024 built
+# the registration verb.
 governance_notes: >-
-  Pre-production (see ops_tenants.yaml). No drill column exists on the four event tables: readers derive
+  No drill column exists on the four event tables: readers derive
   drill/synthetic from this table's purpose attribute (Decision 199 clause 1). Coverage per invariant
-  (Decision 181): (tenant_id, project_ref) never re-binds -- enforced by the registration verb built in plan 3 (rec-4024, closed; src/common/ducklake_telemetry_registration.py resolve_or_register_project: a hit returns the prior project_id, a miss mints one under the counter-row lock);
-  canonical remap is single-hop, to a registered self-canonical row of the same tenant -- DQ monitor in slice 2b
-  (rec-4063 family), residual until then; the reserved-namespace rule is stated in project-id.yaml and enforced by
-  plan 3's writer. Known residual (rec-4121): history MERGE-on-ULID does not reject a replay carrying different
+  (Decision 181): (tenant_id, project_ref) never re-binds -- enforced by the registration verb (src/common/ducklake_telemetry_registration.py resolve_or_register_project: a hit returns the prior project_id, a miss mints one under the counter-row lock);
+  canonical remap is single-hop, to a registered self-canonical row of the same tenant -- a declared residual, since no monitor checks it yet; the reserved-namespace rule is stated in project-id.yaml and enforced by the writer. Known residual: history MERGE-on-ULID does not reject a replay carrying different
   content for the same ulid; applies to this dimension.
 
+# The derived purpose is held by tests/test_ducklake_scd2_schema.py (test_order_columns_keeps_writer_derived_columns).
 audit_invariants:
   - "The generic write and read verbs refuse ops_projects (write_boundary=registration) -- the same two tests as ops_tenants.yaml."
   - "(tenant_id, project_ref) never re-binds to a different project_id -- enforced by the registration verb (src/common/ducklake_telemetry_registration.py resolve_or_register_project)."
-  - "purpose derives only from project_ref's reserved prefix via the derivation's prefix_map and is immutable with the binding; schema_gate refuses a caller-supplied value -- tests/test_ducklake_scd2_schema.py::test_order_columns_keeps_writer_derived_columns."
+  - "purpose derives only from project_ref's reserved prefix via the derivation's prefix_map and is immutable with the binding; schema_gate refuses a caller-supplied value."
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6781: own ids and names leave the values, open owners for comments; no field, rule or type changes."}
   - date: "2026-10-16"
     semantic_break: false
     change_class: prose_improvement

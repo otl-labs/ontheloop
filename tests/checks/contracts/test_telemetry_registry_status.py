@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from scripts.paths import role
+from tests.fixtures.contract_comments import comment_above
 
 pytestmark = pytest.mark.unit
 
@@ -42,9 +43,9 @@ def test_telemetry_registry_stays_pre_production_with_the_production_column_path
     )
     assert "slice 2c" not in comment_block and "rec-4483" in comment_block
 
-    tenants = yaml.safe_load((_ROOT / "docs/contracts/ops_tenants.yaml").read_text(encoding="utf-8"))
+    text = (_ROOT / "docs/contracts/ops_tenants.yaml").read_text(encoding="utf-8")
+    tenants, owners = yaml.safe_load(text), comment_above(text, "governance_notes")
     note = " ".join(tenants["governance_notes"].split())
-    assert "rec-4483" in note and "slice 2c" not in note and "pre_production" in note
+    assert "rec-4483 owns the status vocabulary" in owners and "slice 2c" not in note and "pre_production" in note
     assert "telemetry_catalog" in note and "scope_reason" in note and "exempt_reason" not in note
-    for kept in ("rec-4121", "rec-4024", "Decision 181"):
-        assert kept in note, kept
+    assert "rec-4121" in owners and "rec-4024" in owners and "Decision 181" in note
