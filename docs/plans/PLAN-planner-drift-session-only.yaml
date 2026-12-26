@@ -169,14 +169,15 @@ verification_plan:
     phase: pre-deploy
     action: >-
       On the build PR's final head, prove the PR's own package build used the pull request role and wrote its ten packages
-      (PLAN-artifact-job-role-switch step 5's read), and read the trusted plan before the block, which must hold exactly the three
-      expected rows.
+      (PLAN-pull-request-package-prefix step 5's read: since rec-6662 a pull request uploads to lambda-packages/pr/), and read
+      the trusted plan before the block, which must hold exactly the three expected rows.
     command: |-
       N=<build PR number>; A=repos/otl-labs/ontheloop; H=$(gh api "$A/pulls/$N" --jq .head.sha); D=$(mktemp -d)
       R=$(gh api "$A/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$H&event=pull_request&per_page=5" --jq '.workflow_runs[0].id')
       J=$(gh api "$A/actions/runs/$R/jobs" --jq '.jobs[] | select(.name == "ducklake-artifacts") | select(any(.steps[]; (.name | startswith("Build DuckLake lambda packages")) and .conclusion == "success")) | .id')
       test -n "$J" && gh api "$A/actions/jobs/$J/logs" > "$D/log" && grep -qE "role-to-assume: .*:role/agent-platform-github-ci-pr\s*$" "$D/log" &&
-      grep -oE "to s3://agent-platform-data-lake/lambda-packages/$H/ducklake-[a-z-]+\.zip" "$D/log" | sort -u | grep -c . | grep -qx 10 && echo "ARTIFACTS_UNDER_PR_ROLE run=$R"
+      grep -qE "Authenticated as assumedRoleId .*:ducklake-artifacts-pr\s*$" "$D/log" &&
+      grep -qF "DUCKLAKE_PR_UPLOAD_OK: 10 packages and inputs.json at lambda-packages/pr/$H/" "$D/log" && echo "ARTIFACTS_UNDER_PR_ROLE run=$R"
       gh api "$A/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . > "$D/plan"
       printf '%s\n' '| aws_iam_role.github_ci_planner | update | assume_role_policy, description |' '| aws_iam_role.github_ci_trusted_plan | update | assume_role_policy |' '| aws_iam_role_policy.github_ci_planner | update | policy |' > "$D/want"
       grep -qF "0 to import, 0 to add, 3 to change, 0 to destroy (0 replaced)." "$D/plan" && grep '^| aws_' "$D/plan" | LC_ALL=C sort | cmp - "$D/want" && echo THREE_ROWS
@@ -409,7 +410,7 @@ context:
   - "Step 1's record pins the five statements as an exact set on purpose (Decision 244 cl.4): the set is the role's intended limit, and a sixth statement is a decision, not growth."
   - "Where the retired claims are held: planner-role-dual-sub-session-partition's planner, main-subject and session-name legs by step 1's exact trust comparison; its pull request leg is re-decided by Decision 238 cl.6. terraform-github-plan-planner-state-grant's exact grant now sits on the trusted github plan role, held by TestPlannerStateGrant and test_trusted_github_plan_identity.py."
   - "Graduated records whose test files are edited, kept unchanged and still passing: github-org-transfer-evaluator-tests, github-org-transfer-terraform-github-root-row, secret-parameters-expand, terraform-github-plan-report-classifier, terraform-github-plan-trusted, trusted-plan-identity, trusted-plan-sids-no-github-state."
-  - "Overlaps: rec-6662 (being planned) may remove DucklakeLambdaPackagesWrite first, and either order works. PLAN-ci-branch-role-main-only (rec-4480, unbuilt) edits other hunks of oidc.tf, oidc_ci_roles.tf and terraform-personal-cd.yaml, and its gated apply must not be waiting when step 7 runs. The second to land takes main in by update-branch."
+  - "Overlaps: rec-6662 landed first (20c7239c): DucklakeLambdaPackagesWrite is already gone, and step 5 reads its new upload folder. PLAN-ci-branch-role-main-only (rec-4480, unbuilt) edits other hunks of oidc.tf, oidc_ci_roles.tf and terraform-personal-cd.yaml, and its gated apply must not be waiting when step 7 runs. The second to land takes main in by update-branch."
   - "Measured breadth, declared: selection_budget predicts breadth_waived (253 test files, test half 214-813 s of an 813 s allowance), because validate_github_org_transfer.py is imported by the check registry; the other files alone are within budget."
   - "Prototype: 6186 tests of the touched suites pass on main 4d057fda; on 376201d2 it applies, its own six test files pass and the screen prints PASS, tests/test_terraform_github_pr_plan.py shrinks by 19 lines, and step 7's block passed 13 stand-in runs (apply, undo and each refusal)."
 gate_rounds:
