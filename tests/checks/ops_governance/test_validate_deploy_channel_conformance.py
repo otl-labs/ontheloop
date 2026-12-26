@@ -535,6 +535,12 @@ def test_empty_class_signal_survives_a_reworded_message(tmp_path: Path, monkeypa
     assert _run_check(tmp_path) == ["reworded"]
 
 
+def test_a_mistyped_class_is_never_read_as_prod() -> None:
+    """The state reader refuses a class label it does not know (rec-6961)."""
+    with pytest.raises(ValueError, match="unknown Lambda class 'ducklak'"):
+        _actual_decoupled_state([], "ducklak")
+
+
 @pytest.mark.parametrize("label", ['"ducklake-ninth"', "ducklake_ninth", "ducklake-ninth"])
 def test_a_function_with_a_hyphenated_or_unquoted_label_is_reported(tmp_path: Path, label: str) -> None:
     """An unlisted function is reported whatever Terraform label it carries (rec-7149)."""
