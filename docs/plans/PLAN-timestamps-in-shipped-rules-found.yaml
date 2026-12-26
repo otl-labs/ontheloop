@@ -1,0 +1,202 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: timestamps-in-shipped-rules-found
+intent: >-
+  The check on contracts that ship also finds a date in a rule when a time follows it or when YAML reads it as a date, so that no contract
+  carries when this repository measured something to an adopter (rec-7284). The same module's path rules are written down, and its rule for
+  a wildcard gets the accepted case it lacks (rec-7286, rec-7285).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-timestamps-in-shipped-rules-found.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7284 (Low, one Medium finding), a code-review follow-up of rec-7130. No criterion is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/release/shipped_contract.py
+    action: Modify
+    purpose: >-
+      rec-7284. _DATE ends on (?!\d) in place of a word boundary, so 2026-10-09T11:00:00Z in a rule is found. _strings also yields a key or a
+      value that YAML has read as a date or a timestamp, as str() writes it. The own_names docstring says that a date in a rule is
+      refused. rec-7286. The module docstring states the prefix rule and the wildcard rule. _is_shipping gets a docstring that tells it from
+      _ships. _code_ships builds the wildcard pattern once per name, not once per row of table.files; what it answers does not change.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      New test_a_timestamp_in_a_rule_is_found, placed after test_a_date_is_found_in_a_rule_and_nowhere_else: a quoted timestamp, a
+      timestamp as a key and a bare date as a nested value are found, and 2026-10-123 is not.
+  - file: tests/release/test_shipped_contract_code_paths.py
+    action: Modify
+    purpose: >-
+      TABLE gains one files row that ships, scripts/a/kit_x.py. New test_a_wildcard_matching_a_shipping_file_row_is_accepted: a wildcard that
+      matches only that row is accepted, and one that also matches scripts/a/our_x.py is refused.
+bundled_recommendations: [rec-7284, rec-7285, rec-7286]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check reads two more spellings of a date it already looks for; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A date in audit_invariants is reported when a time follows it, when it is a key, and when it is a value YAML reads as a date.
+  - A wildcard path that matches only file rows that ship is accepted, and one that also matches a row that does not ship is refused.
+  - The module docstring states the prefix and wildcard rules, _is_shipping has a docstring, and own_names says that a date in a rule is refused.
+  - No contract that ships today is refused.
+  - No present test function changes; TABLE gains one row.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The timestamp test, which is rec-7284's acceptance.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_a_timestamp_in_a_rule_is_found -q
+    expected: exit 0; red before (the test does not exist, and the unchanged module finds none of its three dates).
+    fix_if: a date is missed, or 2026-10-123 is found; correct _DATE or _strings, never the expected list
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: timestamps-in-shipped-rules-found
+  - step: 2
+    phase: pre-deploy
+    action: The wildcard test, which is rec-7285's acceptance.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_code_paths.py::test_a_wildcard_matching_a_shipping_file_row_is_accepted -q
+    expected: exit 0; red before (the test does not exist; the module already judges both paths this way).
+    fix_if: a path is judged wrongly; correct _code_ships
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: >-
+      The graduated check wildcard-code-paths-judged-in-shipped-contracts already guards the rule; this case runs beside it in every full tier.
+  - step: 3
+    phase: pre-deploy
+    action: Put a wrong rule in place of the real one, five in turn; the new tests fail for each and pass for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import re
+
+      import yaml
+
+      import tests.release.test_shipped_contract_code_paths as paths
+      import tests.release.test_shipped_contract_form as form
+
+      sc = form.sc
+
+
+      def fails(test):
+          try:
+              test()
+          except AssertionError:
+              return True
+          return False
+
+
+      def swapped(test, **wrong):
+          real = {name: getattr(sc, name) for name in wrong}
+          for name, value in wrong.items():
+              setattr(sc, name, value)
+          try:
+              return fails(test)
+          finally:
+              for name, value in real.items():
+                  setattr(sc, name, value)
+
+
+      def text_only(node, at=""):
+          return ((p, t) for p, t in strings(node, at) if not re.match(r"20\d\d-\d\d-\d\d( |$)", t))
+
+
+      def refuse_any_row(name, table):
+          return ships(name, table) and not any(sc._wildcard(name).fullmatch(row) for row in table.files)
+
+
+      strings, ships = sc._strings, sc._code_ships
+      stamp, row = form.test_a_timestamp_in_a_rule_is_found, paths.test_a_wildcard_matching_a_shipping_file_row_is_accepted
+      assert not fails(stamp) and not fails(row)
+      assert swapped(stamp, _DATE=re.compile(r"\b20\d\d-\d\d-\d\d\b"))
+      assert swapped(stamp, _DATE=re.compile(r"\b20\d\d-\d\d-\d\d"))
+      assert swapped(stamp, _strings=text_only)
+      assert swapped(row, _code_ships=refuse_any_row)
+      assert swapped(row, _wildcard=lambda name: re.compile("(?!)"))
+      print("5 wrong rules refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the new tests do not exist).
+    fix_if: a wrong rule passes; add the case that tells it from the real one. Keep the names _DATE, _strings, _code_ships and _wildcard.
+    hermetic: true
+    expected_literals: ["5 wrong rules refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new tests once; a registry entry would be a test of the tests.
+  - step: 4
+    phase: pre-deploy
+    action: rec-7286's acceptance, and every contract that ships still ships.
+    command: |-
+      set -e
+      grep -A1 'def _is_shipping' scripts/release/shipped_contract.py | grep -q '"""'
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_the_first_contracts_ship -q
+    expected: exit 0; red before (_is_shipping has no docstring).
+    fix_if: a contract that ships is refused; that contract holds a date in a rule, so report it as a plan defect
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A docstring is no lasting guard, and the test already runs in every full tier.
+  - step: 5
+    phase: pre-deploy
+    action: Both test files pass, the changed module is fully covered, and no present line of the form test file changes.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py tests/release/test_shipped_contract_code_paths.py -q --cov=scripts.release.shipped_contract --cov-report=term-missing --cov-fail-under=100
+      test "$(git diff --numstat origin/main...HEAD -- tests/release/test_shipped_contract_form.py | cut -f2)" = 0
+      echo "no test line removed"
+    expected: every test passes, shipped_contract.py reads 100%, and the last line prints; run it on the committed build.
+    fix_if: a test fails, or a present line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/release/shipped_contract.py
+    behavior: a date in a rule is reported with a time after it, as a key and as a value YAML reads as a date
+    verification_step: 1
+    test_selector: tests/release/test_shipped_contract_form.py::test_a_timestamp_in_a_rule_is_found
+    red_green_expectation: red before (nothing is reported), green after
+  - source: scripts/release/shipped_contract.py
+    behavior: a wildcard that matches a file row that ships is accepted, now that the pattern is built once per name
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_code_paths.py::test_a_wildcard_matching_a_shipping_file_row_is_accepted
+    red_green_expectation: red before (the test does not exist), green after
+constraints:
+  - No present test, assertion or exception is changed or removed (Decision 235).
+  - A date outside audit_invariants stays data and is not judged, as today.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: the CI code reviews of PR 3656 (rec-7130) and PR 3657 (rec-7067). One module and its tests, one kind of risk; each bundled rec closes whole on its own acceptance."
+  - "Found while planning, taken into rec-7284: a bare date in a rule (since: 2026-10-09) is read by YAML as a date, not as text, so the check never saw it."
+  - "Measured 2026-12-26 with the prototype on c78b1bdc: no contract that ships is newly refused; both test files pass (137) with the module at 100% coverage; the five wrong rules of step 3 are all refused. The full tier was not run on it. Prototype: /mnt/project-files/project-config/rec-7284/PROTOTYPE.diff (outside the repo)."
+  - "Size: the form test file ends a few lines under its 500-line limit. Relief step: measure on main at build time; the new test there is six lines and its node stays in that file. If main has grown past the room, stop and report a plan defect; the cap is not raised."
+  - "Overlap: PR 3653 (PLAN-content-reader-contract-ships) changes one other line of the form test file; whichever lands second takes main in. PLAN-plan-obligations-ship (PR 3577) is unbuilt and shares no line."
+  - "Not carried: rec-7266 and rec-7281 (names and comments in the same form test file) change no outcome of a check and stay open. rec-7027 (a date that does not exist, such as 2026-13-45, stops the parse) is a different fix."
+  - "Graduated shards deployed-names-found-in-longer-names, prefixed-code-paths-found-in-shipped-contracts, same-named-folder-elsewhere-not-read-in-shipped-contracts and shipped-contract-reads-declared-source-roots are kept as they are: their tests do not change."
+  - "Selection: breadth_waived (201 to 765 s of tests predicted), declared here. red_overlap 2026-12-26 on c78b1bdc: clear."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two test files first; see test_a_timestamp_in_a_rule_is_found fail on the unchanged module.
+  - scripts/release/shipped_contract.py, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7284, rec-7285 and rec-7286; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
