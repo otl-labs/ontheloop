@@ -23,8 +23,10 @@ scope:
     purpose: >-
       write_scd2_guard(table, record, event) returns the write_scd2 arguments that bind the closing rule, or none when the
       table declares no resolved statuses, or when the write neither ends in one nor carries a record. The check calls
-      closure_refusal on the stored row with the event's closure_record and closing_sha and the prefixes read from
-      field_semantics.yaml, and raises ClosureRecordError(WriteRefusedError), which carries awaiting_proof. The resolved set is
+      closure_refusal(stored, record, rec_id, closing_sha, closure_record, resolved=, prefixes_for=), the signature the first plan
+      gives it, with the prefixes read from field_semantics.yaml. It asks write_scd2 for the rule's STORED_COLUMNS, tags among them,
+      so a stored row that awaits proof is refused as in the client. It raises ClosureRecordError(WriteRefusedError), defined here
+      and in ducklake_writes.py, which carries awaiting_proof. The resolved set is
       STATUS_TRANSITIONS, not a new list. A row whose id starts with test- may move with no record (the exemption, with its reason,
       in the docstring); a record supplied for one is checked. About 65 lines.
   - file: src/common/ducklake_writes.py
@@ -45,7 +47,8 @@ scope:
     new_imports: [src.lambdas.ducklake_writer.closure_record_gate]
     purpose: >-
       action_write_ops and action_update_ops pass the guard to write_scd2, so the rule binds the move and not one verb. A refusal
-      answers 422 {ok, error_type closure_record, awaiting_proof, error}, which the client already maps to the gate's own errors.
+      answers 422 {ok, error_type closure_record, awaiting_proof, error}. PLAN-closing-rule-shared-module's writer_transport.py turns that answer into AwaitingProofRefused or
+      AcceptanceVerdictRefused; on main before that build every 422 becomes a ValueError.
   - file: src/lambdas/ducklake_writer/manifest.yaml
     action: Modify
     purpose: The bundle gains src/row_rules/closure_record.py and closure_record_gate.py.
@@ -53,7 +56,7 @@ scope:
     action: Modify
     new_imports: [src.row_rules.closure_record]
     purpose: >-
-      Projects, per source, the command prefixes the source registry says a monitor closes into
+      442 of 500 lines before, 451 on the prototype. Projects, per source, the command prefixes the source registry says a monitor closes into
       ops_tables.ops_recommendations.monitor_closed_probes, quoted so that control_segments reads each back to the same argv.
       The registry stays the one source; it is read through its role, and each entry's prefixes come from the rule's module.
       The drift check, which has no globs and so runs on every pull request, refuses a stale projection. The generator still
@@ -67,7 +70,8 @@ scope:
     purpose: >-
       lambda_row_rules, which every deploy already runs, also calls lambda_closure_refusal. It writes an open test- row, closes it
       with another rec's record and expects 422 closure_record, reads the row back open, then closes it with no record, so a
-      green run leaves no open probe row. The gate fails when the check is not live. No workflow changes.
+      green run leaves no open probe row. The gate fails when the check is not live. Its one OK line ends with "a close with another
+      rec's record refused 422 closure_record", which step 6 greps. No workflow changes.
   - file: docs/contracts/ducklake_writer.yaml
     action: Modify
     purpose: The two payload fields, the 422 closure_record answer of write_ops and update_ops, one audit invariant and one amendment_log row (field_add).
@@ -90,7 +94,7 @@ scope:
       no longer fits, make an older amendment_log row terse (contract-population.yaml amendment_log_retention).
   - file: docs/contracts/post-merge-proof.yaml
     action: Modify
-    purpose: The residual "a write that goes around the portal", owned by rec-6733, goes, since the writer refuses a stamped rec's close too. One amendment_log row.
+    purpose: The residual "a write that goes around the portal", owned by rec-6733, goes, since the writer refuses a stamped rec's close too (step 1's test_the_stored_row_decides_not_the_write proves it). One amendment_log row.
   - file: tests/lambdas/ducklake_writer/test_closure_record_gate.py
     action: Create
     purpose: >-
@@ -105,7 +109,7 @@ scope:
     action: Modify
     purpose: >-
       One new test that write_scd2 hands the stored row to the caller's check. The full tier's coverage check maps this file, and not
-      the new one, to ducklake_writes.py and asks for 100%; no existing test changes.
+      the new one, to ducklake_writes.py and asks for 100%, which the prototype reaches with this test; no existing test changes.
   - file: tests/lambdas/ducklake_writer/handler/test_envelope_dispatch.py
     action: Modify
     purpose: One new test that a refused close maps to 422 and says if it awaits proof, for the same coverage check over handler.py; no existing test changes.
@@ -133,6 +137,8 @@ acceptance_criteria:
   - "A refusal is never retried, a close resent after a lost answer lands again, and the check adds no statement to the transaction."
   - "Every deploy of the writer fails unless the deployed function refuses a close that carries another rec's record."
   - "The contract names what stays the caller's claim (the attested approval, the closing sha, the verdict's truth), the test- exemption with its owner, and that a row created already resolved is not bound."
+  - "A rec whose stored tags hold awaiting-proof is refused by the writer with awaiting_proof true, whatever tags or record the write brings."
+  - "The generated file's header names the source registry, and the generator finds the registry through its role."
   - "The production writer runs the check, shown by a deploy that contains the build and by its smoke job's own line."
 verification_plan:
   - step: 1
@@ -240,8 +246,8 @@ verification_plan:
         git merge-base --is-ancestor "$build" "$deployed" && gh api "repos/otl-labs/ontheloop/actions/jobs/$smoke/logs" | grep -q "a close with another rec's record refused 422 closure_record" && echo writer_check_live && ok=1
         break
       done
-      test -n "$ok"
-    expected: '"run <id> deployed <sha>" then writer_check_live, exit 0. Non-zero before the deploy exists is a wait, not a failure.'
+      test -n "$ok" || { gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=1' --jq '.workflow_runs[0] | "newest completed run " + (.id|tostring) + " " + .conclusion'; exit 1; }
+    expected: '"run <id> deployed <sha>" then writer_check_live, exit 0. On a non-zero exit it prints the newest completed run; a success there is a wait for the next deploy, and a failure goes to fix_if.'
     fix_if: >-
       the smoke job is red on the new gate; the writer does not check, read its log and RCA (Decision 55), forward-fix by PR and
       never deploy by hand. A close refused in CI or a monitor after the deploy names the caller that sent no record; give it
@@ -344,8 +350,8 @@ test_obligations:
     command: '! grep -q "owner: rec-6733" docs/contracts/post-merge-proof.yaml'
     red_green_expectation: red before, green after
 weakening_dispositions:
-  - {candidate: "[assertion-changed] tests/test_schema_to_field_semantics_adapters.py::test_header_names_every_contract_table", disposition: planned-change, cite: "test_obligations[5]"}
-  - {candidate: "[assertion-changed] tests/test_schema_to_field_semantics_roles.py::test_paths_follow_the_roles", disposition: planned-change, cite: "test_obligations[5]"}
+  - {candidate: "[assertion-changed] tests/test_schema_to_field_semantics_adapters.py::test_header_names_every_contract_table", disposition: planned-change, cite: "acceptance_criteria[6]"}
+  - {candidate: "[assertion-changed] tests/test_schema_to_field_semantics_roles.py::test_paths_follow_the_roles", disposition: planned-change, cite: "acceptance_criteria[6]"}
 constraints:
   - Nothing is loosened (Decision 235). The writer refuses more; the client's rule, the bases and the artifact obligation stay.
   - No new basis, record kind or table column (Decision 316 is the operator's to amend). No Terraform, IAM, workflow or .importlinter change.
@@ -354,7 +360,7 @@ constraints:
   - docs/plans/proof/writer-checks-close-record.yaml is the proof file; the Resolves trailer rides the proof PR that makes both rows PASS, never the build PR.
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "Starts after PLAN-closing-rule-shared-module's build is on main. That plan passed its critique on 2026-12-26 and merges before this one. This build calls that module and relies on update_rec sending its record. The order is Decision 210 cl.4 read for a refusal: the sender first, then the check."
+  - "Starts after PLAN-closing-rule-shared-module's build is on main. That plan passed its critique on 2026-12-26 and merges before this one. This build uses three things it delivers, named in the checklist: the rule, the record update_rec sends, and the client's mapping of a 422 closure_record. The order is Decision 210 cl.4 read for a refusal: the sender first, then the check."
   - "In flight when the check goes live: a checkout older than that build sends no record and its close is refused with a message that names what to pass. It loses no write silently, and a refused close stays open for the next run. No dated grace period: Decision 316 cl.3 has refused an absent record since rec-6403's build."
   - "Not in the writer: Decision 186's artifact obligation, which resolves commits and paths in git. It stays client-side."
   - "Creates: file_ops and an insert by write_ops are not bound, since Decision 316 cl.3 rules moves and an import creates resolved rows."
@@ -373,9 +379,27 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6e0cd023a08c6d43bf48910cc67e621090b60942936f988996c635b4ed78dd15"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fbfc8e43a3df9f639ab6723ae390368023542d57aadd74d569bcd12395dfc3ec"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160795387016"
+    findings:
+      - {id: "5d:scope[4].purpose", severity: blocking, origin: judgement, anchor: "scope[4].purpose", subject: "the row says the first plan's build delivers the client's mapping, and the checklist holds this build until it is on main", disposition: fixed}
+      - {id: "5d:scope[12].purpose", severity: nit, origin: judgement, anchor: "scope[12].purpose", subject: "the guard's columns, tags included, the test that proves the refusal and an acceptance criterion are named", disposition: fixed}
+      - {id: "5d:weakening_dispositions[0]", severity: nit, origin: mechanical, anchor: "weakening_dispositions[0]", subject: "both cite a new acceptance criterion that plans the two changes", disposition: fixed}
+      - {id: "5d:verification_plan[5].command", severity: nit, origin: judgement, anchor: "verification_plan[5].command", subject: "the gate's scope row quotes the printed line", disposition: fixed}
+      - {id: "5d:verification_plan[5].expected", severity: nit, origin: judgement, anchor: "verification_plan[5].expected", subject: "a non-zero exit prints the newest completed run and its conclusion", disposition: fixed}
+      - {id: "5d:scope[15].purpose", severity: nit, origin: judgement, anchor: "scope[15].purpose", subject: "measured: the mapped home with the one new test covers 100% on the prototype", disposition: fixed}
+      - {id: "5d:scope[6].purpose", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "442 of 500 lines before, 451 on the prototype", disposition: fixed}
+      - {id: "9:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "scope[0] gives the call's signature and the checklist names what the first build must have delivered", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
-  - PLAN-closing-rule-shared-module's build is on main
+  - >-
+    PLAN-closing-rule-shared-module's build is on main, with closure_refusal in src/row_rules/closure_record.py, update_rec sending closure_record
+    and closing_sha, and writer_transport.py mapping a 422 closure_record to the gate's errors. A name that differs is a plan defect to report
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
