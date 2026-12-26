@@ -511,9 +511,28 @@ def test_prod_function_names_terraform_two_way(tmp_path: Path, in_terraform: lis
     _put(tmp_path, _PROD_TF_PATH, _PROD_TF_DECOUPLED + (extra if _X in in_terraform else ""))
     if _X in in_contract:
         _list_everywhere(tmp_path, _X)
-    differ = f"prod Terraform function_names {in_terraform} differ from prod_functions {in_contract}."
+    differ = f"prod Terraform function_names {sorted(in_terraform)} differ from prod_functions {sorted(in_contract)}."
+    if _X not in in_contract:
+        differ += f" {_X} is in {_PROD_TF_PATH.name}."
     expected = [] if in_terraform == in_contract else [f"Deploy-channel conformance: {differ}"]
     assert _run_check(tmp_path) == expected
+
+
+@pytest.mark.parametrize("files", [[_PROD_TF_PATH], [_PERSONAL / "ducklake_lambdas.tf"]], ids=["prod", "ducklake"])
+def test_empty_class_signal_survives_a_reworded_message(tmp_path: Path, monkeypatch, files: list[Path]) -> None:
+    """An empty class is one failure, whatever that failure says (rec-7034)."""
+    _agreeing(tmp_path)
+    for path in files:
+        (tmp_path / path).unlink()
+
+    def reworded(failed: list[str], class_label: str = "ducklake") -> bool | None:
+        own: list[str] = []
+        state = _actual_decoupled_state(own, class_label)
+        failed.extend("reworded" for _ in own)
+        return state
+
+    monkeypatch.setattr(f"{_actual_decoupled_state.__module__}._actual_decoupled_state", reworded)
+    assert _run_check(tmp_path) == ["reworded"]
 
 
 @pytest.mark.parametrize("label", ['"ducklake-ninth"', "ducklake_ninth", "ducklake-ninth"])

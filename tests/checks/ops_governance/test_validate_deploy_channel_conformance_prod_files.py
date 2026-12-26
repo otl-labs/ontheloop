@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance
+from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
+    _class_tf_paths,
+    validate_deploy_channel_conformance,
+)
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _DISP = "agent-platform-workflow-dispatcher"
@@ -142,3 +145,26 @@ def test_file_that_does_not_lex_is_reported(fixture_project: Path) -> None:
     failed = _run(root)
     assert failed
     assert all("cannot parse new.tf:2 (heredoc)" in failure for failure in failed), failed
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_COUPLED_STRAY_TF, ["Without it: stray (new.tf).", "agent-platform-stray is in new.tf."]),
+        (_stray("each.value"), ["'each.value' is unresolved or ambiguous (new.tf, resource stray)."]),
+    ],
+    ids=["coupled-and-unlisted", "unresolved"],
+)
+def test_failure_names_the_offending_file(fixture_project: Path, text: str, expected: list[str]) -> None:
+    """Each failure about a function says which file, and which resource or function, to look at (rec-6951)."""
+    root = _tree(fixture_project)
+    (root / "terraform" / "personal" / "new.tf").write_text(text, encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == len(expected), failed
+    assert all(failure.endswith(text) for text, failure in zip(expected, failed, strict=True)), failed
+
+
+def test_unknown_class_label_is_refused(fixture_project: Path) -> None:
+    """A mistyped class label never reads as the prod class (rec-6961)."""
+    with pytest.raises(ValueError, match="unknown Lambda class 'ducklak'"):
+        _class_tf_paths("ducklak")

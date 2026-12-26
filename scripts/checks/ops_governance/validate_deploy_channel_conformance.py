@@ -55,6 +55,8 @@ _REC_ID_RE = re.compile(r"^rec-[0-9]+$")
 
 def _class_tf_paths(class_label: str) -> list[Path]:
     """The terraform/personal files of one class: ducklake*.tf, or for prod every other .tf file."""
+    if class_label not in ("ducklake", "prod"):
+        raise ValueError(f"unknown Lambda class {class_label!r}")
     personal = _common.ROOT / "terraform" / "personal"
     ducklake = set(personal.glob(_DUCKLAKE_TF_GLOB))
     return sorted(ducklake if class_label == "ducklake" else set(personal.glob("*.tf")) - ducklake)
@@ -86,9 +88,10 @@ def _actual_decoupled_state(failed: list[str], class_label: str = "ducklake") ->
     files = _class_tokens(failed, class_label)
     if files is None:
         return None
-    functions = [function for tokens in files.values() for function in lambda_functions(tokens)]
+    functions = [(name, function) for name, tokens in files.items() for function in lambda_functions(tokens)]
     total_count = len(functions)
-    decoupled_count = sum(function.decoupled for function in functions)
+    coupled = [f"{function.label} ({name})" for name, function in functions if not function.decoupled]
+    decoupled_count = total_count - len(coupled)
 
     if total_count == 0:
         failed.append(
@@ -100,7 +103,7 @@ def _actual_decoupled_state(failed: list[str], class_label: str = "ducklake") ->
         failed.append(
             f"Deploy-channel conformance: {decoupled_count}/{total_count} {class_label} "
             "aws_lambda_function resources carry ignore_changes=[source_code_hash] -- "
-            "partial rollout is not a state either textual SoT can validly describe."
+            f"partial rollout is not a state either textual SoT can validly describe. Without it: {', '.join(coupled)}."
         )
         return None
     return decoupled_count == total_count
@@ -268,7 +271,8 @@ def _check_runtime_copies(failed: list[str], contract: dict) -> None:
 
 
 def _tf_names(failed: list[str], class_label: str) -> dict[str, str] | None:
-    """{function name: file name} for the class's aws_lambda_function blocks, or None with a failure appended."""
+    """{function name: file name} for the class's aws_lambda_function blocks. None when there is nothing to compare: a
+    failure was appended here, or the class has no such block, which _actual_decoupled_state reports."""
     files = _class_tokens(failed, class_label)
     if files is None:
         return None
@@ -276,8 +280,12 @@ def _tf_names(failed: list[str], class_label: str) -> dict[str, str] | None:
     for tokens in files.values():
         for local, values in local_values(tokens).items():
             assigned.setdefault(local, []).extend(values)
+    functions = [(name, function) for name, tokens in files.items() for function in lambda_functions(tokens)]
+    if not functions:
+        return None
     names: dict[str, str] = {}
-    for file_name, value in ((name, f.name) for name, tokens in files.items() for f in lambda_functions(tokens)):
+    for file_name, function in functions:
+        value = function.name
         if value is None:
             continue
         raw = "".join(f'"{t.text}"' if t.kind == "str" else t.text for t in value)
@@ -286,7 +294,8 @@ def _tf_names(failed: list[str], class_label: str) -> dict[str, str] | None:
         name = plain_string(value)
         if name is None:
             failed.append(
-                f"Deploy-channel conformance: {class_label} Terraform function_name {raw!r} is unresolved or ambiguous."
+                f"Deploy-channel conformance: {class_label} Terraform function_name {raw!r} is unresolved or ambiguous "
+                f"({file_name}, resource {function.label})."
             )
             return None
         names[name] = file_name
@@ -334,11 +343,6 @@ def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> 
     )
 
 
-def _none_found(failed: list[str], class_label: str) -> bool:
-    """True when _actual_decoupled_state already reported that the class has no function at all."""
-    return any(f"no aws_lambda_function resources found in terraform/personal's {class_label} files" in f for f in failed)
-
-
 def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
     """prod_functions equals the manifest copy, the workflow copies and the prod Terraform names."""
     declared = (contract.get("deploy_targets") or {}).get("prod_functions")
@@ -350,13 +354,12 @@ def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
     want = set(declared)
     _check_manifest_names(failed, want)
     _check_workflow_names(failed, contract, want)
-    if _none_found(failed, "prod"):
-        return
     tf_names = _tf_names(failed, "prod")
     if tf_names is not None and set(tf_names) != want:
+        stray = "".join(f" {name} is in {tf_names[name]}." for name in sorted(set(tf_names) - want))
         failed.append(
             f"Deploy-channel conformance: prod Terraform function_names {sorted(tf_names)} differ from "
-            f"prod_functions {sorted(want)}."
+            f"prod_functions {sorted(want)}.{stray}"
         )
 
 
@@ -380,7 +383,7 @@ def _check_ducklake_names(failed: list[str], contract: dict) -> None:
             "mapping and a ducklake_awaiting_wiring mapping ({} when nothing waits)."
         )
         return
-    names = None if _none_found(failed, "ducklake") else _tf_names(failed, "ducklake")
+    names = _tf_names(failed, "ducklake")
     declared_in = {name: f" ({file_name})" for name, file_name in (names or {}).items()}
     failed.extend(
         f"Deploy-channel conformance: ducklake_awaiting_wiring {name}{declared_in.get(name, '')} must hold exactly rec "
