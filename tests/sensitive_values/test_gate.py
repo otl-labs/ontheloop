@@ -17,7 +17,6 @@ from src.sensitive_values import CLASSES, PROFILES, DetectorClass, mask
 from src.sensitive_values import gate as gate_module
 from src.sensitive_values import profiles as profiles_module
 
-_DUCKDB_REASON = "env: duckdb is not installed in the fast-tier venv"
 _PROFILE = "read_masked"
 _FRAGMENTS = (
     "AKIA ASIA AIDA AROA sk-ant- sk- ghp_ github_pat_ npg_ xoxb- AIza eyJ -----END Bearer Basic "
@@ -64,7 +63,7 @@ def _single_character_nodes(tree: Any) -> Any:
 
 
 def _duckdb() -> Any:
-    duckdb = pytest.importorskip("duckdb", reason=_DUCKDB_REASON)
+    duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
     con = duckdb.connect()
     con.execute("SET threads=1")
     return con
