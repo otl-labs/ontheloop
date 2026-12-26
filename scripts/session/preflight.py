@@ -3,9 +3,8 @@
 # complexity-waiver: decision-43
 """Pre-session environment and context check.
 
-Thin CLI facade over the scripts/preflight package (T-sloc decomposition). Outputs JSON to
-logs/.preflight-report.json for use by plan.prompt.md. Exits 1 on critical failure (wrong venv),
-0 otherwise.
+Thin CLI facade over the scripts/preflight package (T-sloc decomposition). Writes its JSON report through
+scripts/session/preflight_report.py, which names the place. Exits 1 on critical failure (wrong venv), 0 otherwise.
 
 Usage:
     bin/venv-python -m scripts.session.preflight
@@ -14,7 +13,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess  # noqa: F401  (tests/session/preflight/test_env_git.py patches session_preflight.subprocess.run)
 import sys
@@ -150,11 +148,8 @@ from scripts.preflight.recs_cache import (  # noqa: F401
 from scripts.preflight.recs_signals_source import RecsSignalInputs, ci_rca_open_total, fetch_recs_signal_inputs  # noqa: F401
 from scripts.preflight.summary import _format_preflight_summary  # noqa: F401
 from scripts.roadmap import platform_roadmap
+from scripts.session.preflight_report import report_path, write_report  # noqa: F401  (report_path: the name tests and tools read)
 from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F401  (kept for back-compat test patch targets)
-
-
-def report_path() -> Path:
-    return paths.current().project_root / "logs" / ".preflight-report.json"
 
 
 def main(roadmap_detail: str = "slim") -> int:
@@ -428,10 +423,7 @@ def main(roadmap_detail: str = "slim") -> int:
     report["prose_context"] = prose_context.measure_prose_context()
     prose_context.print_prose_context_report(report["prose_context"])
 
-    # Ensure logs/ directory exists
-    report_file = report_path()
-    report_file.parent.mkdir(parents=True, exist_ok=True)
-    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_file = write_report(report)
 
     print(summary._format_preflight_summary(report, report_file))
 

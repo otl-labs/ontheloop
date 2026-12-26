@@ -1,0 +1,207 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ducklake-lambda-names-two-way
+intent: >-
+  A DuckLake function that Terraform declares but the deploy map (build-lambda.yaml
+  deploy_targets.ducklake_function_zip_keys) leaves out fails the deploy-channel check, unless the contract lists it as
+  awaiting its wiring; so no function can be provisioned and then silently never deployed or watched for drift (rec-6907).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ducklake-lambda-names-two-way.yaml
+phase: T4.40 (in_progress; follows c51's rec-6213, closes no criterion)
+cites: [dec:125, dec:235, dec:282, dec:283, dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+  action: Modify
+  purpose: >-
+    New leg _check_ducklake_names. The ducklake*.tf function names must equal the map's keys plus the keys of the new
+    ducklake_awaiting_wiring; the two lists are disjoint; each awaiting entry holds exactly rec (rec-NNNN) and declared (an
+    ISO date, quoted or a plain YAML date); a missing or malformed list, or an empty map, fails. Every message names the
+    function as `<function> (<file>)`, or by name alone when no ducklake*.tf declares it. If two files declare one name the
+    message names either. _prod_tf_names becomes _tf_names(failed, class_label), returning name -> file name for either
+    class, with the prod leg's unresolved-name message carrying the class label; the prod leg uses its keys and keeps its
+    messages. The "no function found" early return is per class (_none_found), so an empty prod class no longer hides a
+    DuckLake failure or the reverse. The module docstring gains the leg, and says of that leg only that its names come from
+    terraform/personal (the telemetry content reader in terraform/bootstrap has its own gated channel, Decision 272);
+    examined counts 5 legs.
+- file: docs/contracts/build-lambda.yaml
+  action: Modify
+  purpose: >-
+    deploy_targets gains the line `ducklake_awaiting_wiring: {}`, spelled so because VP 2 edits it, with a comment giving
+    the entry's shape and when it goes; one terse amendment_log row (four keys, a summary of at most 160 characters that
+    names the plan and the rec, so the ten full rows do not grow; no older row is compacted, because the tool selects none -
+    context, Decision 282). No existing value changes.
+- file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+  action: Modify
+  purpose: >-
+    New parametrized test_ducklake_function_names_equal_contract (rec-6907's acceptance node), 18 cases.
+    test_nested_block_resource_reads_as_decoupled_end_to_end, whose Terraform has the writer only, drops the reader from its
+    fixture map; its assertion stays. test_copy_legs_fail_closed_on_unreadable_terraform gains the ducklake_lambdas.tf case.
+- file: tests/checks/ops_governance/_deploy_channel_trees.py
+  action: Modify
+  purpose: >-
+    The fixture contract lists the writer and the reader and an empty ducklake_awaiting_wiring. The head is joined after
+    .format, because the empty mapping's braces would be read as a placeholder.
+- file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+  action: Modify
+  purpose: >-
+    Its own fixture contract gains the same two keys. The case ducklake-file-is-not-prod puts an unlisted function in
+    ducklake_new.tf and expected no failure; it now expects exactly one, the DuckLake one, which still proves the prod leg
+    does not count that file.
+closes_criteria: []
+bundled_recommendations: [rec-6907]
+followon_recs: [rec-6963]
+infrastructure_dependencies: []
+acceptance_criteria:
+- A function in a ducklake*.tf file that is in neither the deploy map nor ducklake_awaiting_wiring fails the check, with its name and file (VP 1, 2).
+- A name in the map or in ducklake_awaiting_wiring that no ducklake*.tf declares fails, so a prod function filed there fails too; so does a name in both lists (VP 1).
+- A function listed as awaiting passes, and an entry without a rec id and a date fails (VP 1, 2).
+- The prod leg accepts and refuses exactly what it did, with the same messages; the one existing expectation that changes gets stricter (VP 1, 3).
+- The check passes on the real tree (VP 2).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The DuckLake comparison and every earlier leg, on fixture trees.
+  command: >-
+    bin/venv-python -m pytest -q
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_names_terraform_two_way
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_name_copies_equal_contract
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_lambda_runtime_copies_equal_contract
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_copy_legs_fail_closed_on_unreadable_terraform
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::TestValidateDeployChannelConformance
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::TestDeployChannelBlockExtraction
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_baseline_tree_passes
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_stray_function_in_another_file_fails
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_absent_dispatcher_file_names_only_that_file
+  expected: exit 0, every node passes; with the tests and fixtures edited and the check not, 15 cases fail - 14 of the new node's 18 (agree, mapped, local-in-another-file and awaiting pass both ways) and ducklake-file-is-not-prod
+  fix_if: a case fails; correct the check, never the assertion
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: the registry entry deploy-channel-conformance-unit-tests already runs the first test file whole, and the full tier runs both
+- step: 2
+  phase: pre-deploy
+  action: On this repository's own Terraform and contract the check passes, catches a ninth DuckLake function, and accepts it once declared.
+  command: >-
+    T=$(mktemp -d) && mkdir -p "$T/docs" "$T/src/lambdas" "$T/.github" && cp -r terraform "$T/" && cp -r docs/contracts "$T/docs/"
+    && cp -r src/lambdas/data-pipeline "$T/src/lambdas/" && cp -r .github/workflows "$T/.github/"
+    && printf 'resource "aws_lambda_function" "s" {\n  function_name = "agent-platform-ducklake-ninth"\n  lifecycle {\n    ignore_changes = [source_code_hash]\n  }\n}\n' > "$T/terraform/personal/ducklake_ninth.tf"
+    && bin/venv-python -c "import pathlib, sys;
+    from scripts.checks import _common;
+    from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v;
+    clean, ninth, waiting = [], [], [];
+    v(clean);
+    _common.ROOT = pathlib.Path(sys.argv[1]);
+    v(ninth);
+    c = _common.ROOT / 'docs/contracts/build-lambda.yaml';
+    c.write_text(c.read_text().replace('ducklake_awaiting_wiring: {}', 'ducklake_awaiting_wiring: {agent-platform-ducklake-ninth: {rec: rec-1, declared: 2026-12-24}}'));
+    v(waiting);
+    print('clean', len(clean), 'ninth', len(ninth), 'named', sum('ducklake-ninth (ducklake_ninth.tf)' in f for f in ninth), 'waiting', len(waiting))" "$T"
+  expected: exit 0; no failure on the real tree, one failure naming the function and its file on the copy, none once the copy's contract declares it
+  expected_literals: ["clean 0 ninth 1 named 1 waiting 0"]
+  fix_if: the real tree fails (report it, never edit Terraform here), the ninth function passes, or the declared one fails
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the full tier runs the check on the real tree on every merge, and both other cases are unit tests the full tier keeps
+- step: 3
+  phase: pre-deploy
+  action: No existing assertion line is removed or edited.
+  command: >-
+    git fetch origin main --quiet
+    && git diff "$(git merge-base HEAD origin/main)" -- tests/checks/ops_governance
+    | grep -E '^-.*(assert|, \[\]\),)'
+  expected: one line, the ducklake-file-is-not-prod case, whose expected list was empty
+  fix_if: any other line; restore that assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+  behavior: the ducklake*.tf function names equal the deploy map's keys plus the declared awaiting functions
+  verification_step: 1
+  test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract
+  red_green_expectation: red before (an unlisted DuckLake function passes), green after
+- source: docs/contracts/build-lambda.yaml
+  behavior: the contract carries both lists in the shape the check requires
+  verification_step: 1
+  test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract
+  waiver_reason: one empty key; the check itself fails on the real tree without it, which VP 2 runs
+constraints:
+- No Terraform or workflow file and no existing contract value changes; nothing deploys.
+- The prod leg accepts and refuses what it does today. Giving it the same awaiting list is rec-6963, which needs the operator's word.
+- No assertion is loosened (Decision 235) and no size budget is raised (Decision 128).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Evidence, 2026-12-24 at main 2c0a3b88 - eight aws_lambda_function blocks in ducklake*.tf, each named by a local assigned once, equal to the map''s eight keys; the prototype passes all 83 nodes of the two test files and the real tree.'
+- 'Why a declared list and not bare equality, which is rec-6907''s wording. Every new function so far merged its Terraform first and its list entry after the gated apply had created it: c21ba7da then 077a1d43, a4e6a409 then d23f7036, 65456991 then 58985f48; PLAN-telemetry-reader-and-smoke-twin states it as the reason. Bare equality refuses the first of those pull requests; doing both in one leaves the map naming a function that does not exist, so its deploy leg fails on update-function-code (scripts/build_lambda_deploy.py) until the apply is approved. rec-6907''s own case, a function left out and unnoticed, still fails.'
+- 'Design settled by a blind consult (/mnt/project-files/config-layout/rec-6907/advisor-brief/ADVICE.md), adopted except one point - it kept the assertion of ducklake-file-is-not-prod by listing the function; this plan makes the case stricter and covers the listed one in the new node (mapped).'
+- 'Residual, accepted and stated - nothing forces the wiring once a function is declared. The entry names the open rec that owns it. An age limit does not belong here, because the check runs on every pull request and would turn unrelated ones red by date.'
+- 'Not the same change, each its own open rec - rec-6949, rec-6950, rec-6951, rec-6952, rec-6961 (review follow-ups of PR 3513). rec-6949 is not a prerequisite: each of the eight locals has one assignment. A block with no function_name stays skipped, as today; the provider refuses it.'
+- 'Weakening candidate to expect, not a weakening - the ducklake-file-is-not-prod expectation (planned-change, acceptance_criteria[3]); it goes from no failure to one named failure.'
+- 'Decision 282 on build-lambda.yaml, measured 2026-12-24 at origin/main b13ffd33 by running the code - 15 rows, 10 full (2026-11-17 x3, 2026-11-07, 2026-10-25 x2, 2026-10-11, 2026-10-09, 2026-08-26, 2026-08-13) and 5 terse. keep_full holds the newest five full rows, the 2026-11-07 one among them, so it is not a candidate; the other five are refused. `scripts.checks.contracts.amendment_compact --rows 1` prints compactable=0 refused=5[extra_keys=4,no_pointer=1], and _amendment_retention.py retention_violation returns None on the prototype text through its `not selected` branch. If the tool selects a row at build time, compact that row in the same change.'
+- 'Graduated entries on the test file, all kept, their nodes unchanged - deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests; deploy-channel-conformance-guard-passes stays true (VP 2).'
+- 'PLAN-build-contract-fails-closed (rec-6163) edits other lines of build-lambda.yaml and its log; whichever builds second rebases. Its stricter loader ignores the new key. PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb (rec-4841).'
+- 'Selection breadth on this scope: breadth_waived declared (predicted test half 203.0-772.4s), driven by scripts/checks importers, not by the edit. red_overlap 2026-12-24 at 2c0a3b88 - clear.'
+- 'Decision-scout round 1 NO_FLAGS; CITE 125, 235, 282, 283, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 2/5.'
+- 'Prototype to start from: /mnt/project-files/config-layout/rec-6907/build-kit/prototype.patch.'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:aae4ae9dd1a50e7d4c982ffbe5a1974c1793bd860cb353d02d2a89a3d87f9140"}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 3
+  category_consistency: []
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159736831229"
+  escalated: true
+  escalation_choice: one more round
+  findings:
+  - {id: "5d:context[6]", severity: blocking, origin: mechanical, anchor: "context[6]", subject: "not so; ten rows are full, not 14, and the 2026-11-07 row is among the newest five, so the tool selects none (context has the row list; a consult confirmed it)", disposition: disputed}
+  - {id: "5d:verification_plan[1].expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[1].expected_literals", subject: "the scope rows now fix the message shape, the key's spelling and both date forms", disposition: fixed}
+  - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the docstring sentence now speaks of the new leg only", disposition: fixed}
+  - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "an empty map fails, a duplicate name reports either file, the unresolved-name message mirrors the prod one", disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  category_consistency: []
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159744299468"
+  findings:
+  - {id: "5d:context[0]", severity: nit, origin: mechanical, anchor: "context[0]", subject: "83 counts the unreadable-Terraform case this plan also adds; re-count on the built tree and report the number", disposition: build-note}
+  - {id: "5c:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "a rec id is rec- and one or more digits, as in the prototype", disposition: build-note}
+  - {id: "5d:verification_plan[1].expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[1].expected_literals", subject: "the message carries the file's base name (path.name), never its path", disposition: build-note}
+  - {id: "5d:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "one intended exception - with no DuckLake function at all, the prod name comparison now runs instead of being skipped (stricter)", disposition: build-note}
+  - {id: "11:acceptance_criteria[2]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "the malformed awaiting entry is proven by VP 1 only", disposition: build-note}
+  - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the DuckLake leg returns early when _none_found reports the class empty, so test_no_ducklake_functions_found_fails keeps one failure", disposition: build-note}
+  - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "this leg compares the map's keys only; a malformed value is for the contract loader of PLAN-build-contract-fails-closed", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- 1. Fixtures and tests as their scope rows say; run VP 1 and see 15 cases fail.
+- 2. The check, then docs/contracts/build-lambda.yaml, as their scope rows say.
+- 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+- 4. Set implementation_declared true in this plan in the build PR, and record the weakening disposition the context names.
+- '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6907"; read rec-6907 back closed after the next main full tier.'
+implementation_declared: true
+rollback: Revert the merge commit; one check, one empty contract key and tests, nothing deploys.

@@ -18,9 +18,9 @@ scripts/session/postflight.py into scripts/postflight/ cannot silently change be
 4. Argparse flag-surface freeze via --help (all 13 flags).
 5. Behavioural self-reinvocation contract -- patches scripts.postflight._common._run, calls
    run_close(), and asserts the recorded argv is exactly
-   [PYTHON, "scripts/session/postflight.py", "--pre-commit-sanity"]. This is deliberately
+   [PYTHON, "-m", "scripts.session.postflight", "--pre-commit-sanity"]. This is deliberately
    behavioural rather than textual: a plain source-grep for the callsite (VP step 5) would also
-   match the module docstring's "python scripts/session/postflight.py ..." usage lines if not
+   match the module docstring's "-m scripts.session.postflight ..." usage lines if not
    carefully anchored; observing the actual recorded subprocess argv has no such ambiguity.
 """
 
@@ -38,6 +38,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.postflight import _common, housekeeping
+from scripts.session.session_logs import METRICS_LOG_NAME, log_path
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 from tests.fixtures.retired_session_cli import RETIRED_POSTFLIGHT_FLAGS
 
@@ -155,13 +156,13 @@ class TestMockInterceptionThroughFacade:
     def test_common_logs_dir_intercepts_moved_prune(self, fixture_project: Path) -> None:  # noqa: F811
         """prune_telemetry_logs moved to housekeeping.py; its logs folder is the resolved project's, so
         the fixture project steers it."""
-        logs = fixture_project / "logs"
-        logs.mkdir()
-        archive = logs / "archive"
+        log = log_path(METRICS_LOG_NAME)
+        log.parent.mkdir(parents=True)
+        archive = log.parent / "archive"
         old_line = json.dumps({"date": "2020-01-01", "msg": "old"})
-        (logs / ".intercept-test.jsonl").write_text(old_line + "\n", encoding="utf-8")
+        log.write_text(old_line + "\n", encoding="utf-8")
         result = housekeeping.prune_telemetry_logs(max_age_days=90)
-        assert ".intercept-test.jsonl" in result["pruned"]
+        assert METRICS_LOG_NAME in result["pruned"]
         archived = list(archive.glob("*.jsonl"))
         assert len(archived) == 1
         assert "2020-01-01" in archived[0].read_text(encoding="utf-8")
@@ -225,7 +226,7 @@ class TestArgparseFlagSurfaceFrozen:
 
 
 class TestSelfReinvocationBehavioural:
-    """run_close's self-reinvocation (`_run([PYTHON, "scripts/session/postflight.py",
+    """run_close's self-reinvocation (`_run([PYTHON, "-m", "scripts.session.postflight",
     "--pre-commit-sanity"])`) is proven BEHAVIOURALLY here, not just by source grep (VP step 5) --
     a bare textual grep for the argv fragments would also match the module docstring's usage
     lines; recording the actual subprocess argv at call time has no such false-positive risk.
@@ -254,6 +255,6 @@ class TestSelfReinvocationBehavioural:
             rc = _postflight.run_close()
 
         assert rc == 0
-        reinvocations = [c for c in recorded if len(c) >= 2 and c[1] == "scripts/session/postflight.py"]
+        reinvocations = [c for c in recorded if c[1:3] == ["-m", "scripts.session.postflight"]]
         assert len(reinvocations) == 1, f"expected exactly one self-reinvocation call, got {recorded}"
-        assert reinvocations[0] == [_common.PYTHON, "scripts/session/postflight.py", "--pre-commit-sanity"]
+        assert reinvocations[0] == [_common.PYTHON, "-m", "scripts.session.postflight", "--pre-commit-sanity"]

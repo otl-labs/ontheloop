@@ -12,8 +12,7 @@ import sys
 from pathlib import Path
 
 from scripts.checks.hygiene.validate_placement import _load_router, _validate_routes_shape
-
-_DEFAULT_ROUTER = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "file-router.yaml"
+from scripts.paths import contract
 
 
 def _description(route: dict) -> str:
@@ -28,10 +27,10 @@ def _format(route: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scripts.session.file_router", description=__doc__)
     parser.add_argument("terms", nargs="+", help="case-insensitive terms; a route must contain all of them")
-    parser.add_argument("--router", type=Path, default=_DEFAULT_ROUTER, help="router file (tests)")
+    parser.add_argument("--router", type=Path, help="router file (tests)")
     args = parser.parse_args(argv)
 
-    loaded = _load_router(args.router)
+    loaded = _load_router(args.router or contract("file-router.yaml"))
     if isinstance(loaded, str):
         print(f"file_router: {loaded}", file=sys.stderr)
         return 1

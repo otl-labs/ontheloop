@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.checks.contracts._telemetry_field_owners import load_owners
 from scripts.contracts import load_contract
 from scripts.paths import role
 from scripts.schema_to_field_semantics import _enforce_reconcile_pending_subset
@@ -117,9 +118,10 @@ def test_top_level_run_shape_is_declared_and_write_enforced() -> None:
     realization = agents.realization
     assert realization is not None
     assert {"host_run_ref", "workflow_run_id"} <= set(realization.produced["claude_code"])
-    assert "T3.20:c9" not in realization.unproduced
-    assert "T3.22:c5" not in realization.unproduced
-    assert set(realization.retired["rec-4711"]) >= {"lambda_request_id", "findings_count"}
+    owners = load_owners(ROOT)["telemetry_agents"]
+    assert not {"T3.20:c9", "T3.22:c5"} & set(owners.values())
+    assert set(realization.retired) >= {"lambda_request_id", "findings_count"}
+    assert owners["lambda_request_id"] == owners["findings_count"] == "rec-4711"
 
 
 @pytest.mark.parametrize("reason", ["lives in ducklake_telemetry", None, "", "   "])

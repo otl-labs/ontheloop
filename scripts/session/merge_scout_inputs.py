@@ -4,8 +4,8 @@
       one line `MERGE-SCOUT-INPUTS <KIND> path=<p> candidates=<n> elapsed=<s>s ...`; exit 0 CLEAR, 1 STALE, 2 UNAVAILABLE
 
 STALE means a plan the re-scout barrier examines on the PR has a different scout-input fingerprint on the PR head than on
-base_ref merged with the PR. Every fingerprint value comes from scripts.roadmap.plan_fingerprint, imported only on the
-computed path. It never fetches, never writes into the repository (the merge it computes writes only unreachable git
+base_ref merged with the PR. Every fingerprint value comes from scripts.roadmap.plan_fingerprint, imported only for a PR
+that changes a plan. It never fetches, never writes into the repository (the merge it computes writes only unreachable git
 objects) and fails closed: every failure to compute is UNAVAILABLE.
 """
 
@@ -17,24 +17,21 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
+from scripts import paths
+from scripts.paths.at_ref import rel_in_table
+from scripts.paths.roles import ROLES_REL, PathRoleError, parse_roles
+
 CLEAR = "CLEAR"
 STALE = "STALE"
 UNAVAILABLE = "UNAVAILABLE"
 DEFAULT_TIMEOUT = 15.0
-TREE_FILES: tuple[str, ...] = (
-    "docs/DECISIONS.md",
-    "docs/DECISIONS_ARCHIVE.md",
-    "docs/ROADMAP-PLATFORM.yaml",
-    "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-    "docs/contracts/north-star.yaml",
-)
-PLAN_PATH_RE = re.compile(r"^docs/plans/PLAN-([^/]+)\.yaml$")
+PLANS = "plans"
+TREE_ROLES = ("decisions", "decisions_archive", "roadmap", "roadmap_archive")
 FINGERPRINT_MIN_SCHEMA_VERSION = 6
 _SLUG_RE = re.compile(r"[A-Za-z0-9._-]+")
 _clock = time.monotonic
@@ -79,7 +76,7 @@ def _text(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace").strip()
 
 
-def _show(root: Path, rev: str, rel: str, dl: _Deadline, step: str) -> bytes | None:
+def _show(root: Path, rev: str, rel: str, dl: _Deadline | None, step: str) -> bytes | None:
     listed = _git(root, "ls-tree", "-z", "--name-only", rev, "--", rel, dl=dl, step=step)
     if listed.returncode != 0:
         raise _Unavailable(f"git ls-tree {rev} failed: {_text(listed.stderr)[:200]}")
@@ -99,17 +96,66 @@ def _quiet_diff(root: Path, merge_base: str, ref: str, paths: list[str], dl: _De
     return result.returncode == 0
 
 
-def _plan_candidates(root: Path, merge_base: str, head_ref: str) -> list[tuple[str, str]]:
-    result = _git(root, "diff", "--name-status", "--no-renames", merge_base, head_ref, "--", "docs/plans")
+@dataclass(frozen=True)
+class _Layout:
+    rels: Mapping[str, str]
+    tracked: bool
+
+
+def _layout(root: Path, rev: str, dl: _Deadline | None = None) -> _Layout:
+    """Where rev keeps the plans and tree roles, by its own role table; a rev without one keeps this checkout's layout.
+
+    The change that lets a project's settings override a role path must read rev's settings here too.
+    """
+    here = {name: paths.role_rel(name) for name in (PLANS, *TREE_ROLES)}
+    raw = _show(root, rev, ROLES_REL, dl, "role table")
+    if raw is None:
+        return _Layout(here, False)
+    try:
+        table = parse_roles(raw.decode("utf-8"), f"{rev}:{ROLES_REL}")
+    except (PathRoleError, UnicodeDecodeError) as exc:
+        raise _Unavailable(f"{rev}: the role table does not parse: {exc}") from exc
+    project = paths.current()
+    instance_rel = project.instance_root.relative_to(project.project_root).as_posix()
+    there = {name: rel_in_table(table, name, instance_rel) or rel for name, rel in here.items()}
+    return _Layout(there | {PLANS: there[PLANS].rstrip("/") + "/"}, True)
+
+
+def _kept(root: Path, rev: str, layout: _Layout, old: _Layout, dl: _Deadline) -> _Layout:
+    """layout, with every tree role back at its old place where rev still holds a file there.
+
+    Comparing the old place too is the fail-closed reading of Decision 288 cl.3: refusals only widen.
+    """
+    held = {name for name in TREE_ROLES if _show(root, rev, old.rels[name], dl, "old place") is not None}
+    return _Layout({name: old.rels[name] if name in held else rel for name, rel in layout.rels.items()}, layout.tracked)
+
+
+def _check_assumed(root: Path, layouts: Mapping[str, _Layout]) -> None:
+    """A rev without a table, beside one with a table, must hold every tree file where the assumed layout says."""
+    if len({layout.tracked for layout in layouts.values()}) < 2:
+        return
+    for rev, layout in layouts.items():
+        for name in TREE_ROLES if not layout.tracked else ():
+            if _show(root, rev, layout.rels[name], None, "assumed layout") is None:
+                raise _Unavailable(f"{rev} holds no {ROLES_REL} and no {layout.rels[name]}; update the branch")
+
+
+def plan_path_re(plans_rel: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(plans_rel)}PLAN-([^/]+)\.yaml$")
+
+
+def _plan_candidates(root: Path, merge_base: str, head_ref: str, plan_dirs: Collection[str]) -> list[tuple[str, str]]:
+    result = _git(root, "diff", "--name-status", "--no-renames", merge_base, head_ref, "--", *sorted(plan_dirs))
     if result.returncode != 0:
         raise _Unavailable(f"git diff failed: {_text(result.stderr)[:200]}")
     found: list[tuple[str, str]] = []
+    rules = [plan_path_re(plans_rel) for plans_rel in plan_dirs]
     for line in result.stdout.decode("utf-8", errors="replace").strip().splitlines():
         parts = line.split("\t")
         if len(parts) != 2:
             continue
         status, path = parts[0].strip()[:1], parts[1].strip()
-        if status in ("A", "M") and PLAN_PATH_RE.match(path):
+        if status in ("A", "M") and any(rule.match(path) for rule in rules):
             found.append((status, path))
     return found
 
@@ -138,16 +184,18 @@ def _load_plan(raw: bytes, name: str) -> Mapping[str, Any]:
     return plan
 
 
-def _sidecar_rel(plan: Mapping[str, Any], name: str) -> str:
+def _sidecar_rel(plan: Mapping[str, Any], path: str) -> str:
     slug = plan.get("slug")
     if not isinstance(slug, str) or not _SLUG_RE.fullmatch(slug):
-        raise _Unavailable(f"{name}: plan has no usable slug (the sidecar lookup needs it)")
-    return f"docs/plans/approved/{slug}.yaml"
+        raise _Unavailable(f"{path}: plan has no usable slug (the sidecar lookup needs it)")
+    return PurePosixPath(path).with_name("approved").joinpath(f"{slug}.yaml").as_posix()
 
 
-def _materialise(root: Path, rev: str, rels: list[str], dest: Path, dl: _Deadline) -> None:
-    for rel in rels:
-        data = _show(root, rev, rel, dl, "materialise")
+def _materialise(root: Path, rev: str, layout: _Layout, rels: list[str], dest: Path, dl: _Deadline) -> None:
+    """Copy rels, and each tree role from where rev keeps it to where this checkout's fingerprint code reads it."""
+    moves = {layout.rels[name]: paths.role_rel(name) for name in TREE_ROLES} | {rel: rel for rel in rels}
+    for source, rel in moves.items():
+        data = _show(root, rev, source, dl, "materialise")
         if data is None:
             continue
         target = dest / rel
@@ -192,34 +240,40 @@ def _read_tree_plan(base: Path, rel: str, name: str) -> Mapping[str, Any]:
     return _load_plan(path.read_bytes(), name)
 
 
-def _sidecar_bytes(base: Path, plan: Mapping[str, Any], name: str) -> bytes | None:
-    path = base / _sidecar_rel(plan, name)
+def _sidecar_bytes(base: Path, plan: Mapping[str, Any], rel: str) -> bytes | None:
+    path = base / _sidecar_rel(plan, rel)
     return path.read_bytes() if path.is_file() else None
 
 
 def _compare(
-    root: Path, merge_base: str, head_ref: str, tree_id: str, candidates: list[tuple[str, str]], dl: _Deadline
+    root: Path,
+    merge_base: str,
+    head_ref: str,
+    tree_id: str,
+    places: tuple[_Layout, _Layout],
+    candidates: list[tuple[str, str]],
+    dl: _Deadline,
 ) -> list[tuple[str, list[str]]]:
     from scripts.roadmap import plan_fingerprint as fp  # noqa: PLC0415
 
     plans = {path: _load_plan(_must(_show(root, head_ref, path, dl, "head plan"), path), path) for _, path in candidates}
     sidecars = [_sidecar_rel(plan, path) for path, plan in plans.items()]
-    rels = list(TREE_FILES) + [path for _, path in candidates] + sidecars
+    rels = _fixed_files() + [path for _, path in candidates] + sidecars
     with tempfile.TemporaryDirectory() as head_dir, tempfile.TemporaryDirectory() as merged_dir:
         head_base, merged_base = Path(head_dir), Path(merged_dir)
-        _materialise(root, head_ref, rels, head_base, dl)
-        _materialise(root, tree_id, rels, merged_base, dl)
+        _materialise(root, head_ref, places[0], rels, head_base, dl)
+        _materialise(root, tree_id, places[1], rels, merged_base, dl)
         head_tree, merged_tree = fp.load_tree(head_base), fp.load_tree(merged_base)
         moved: list[tuple[str, list[str]]] = []
         for status, path in candidates:
             name = Path(path).name
             head_plan = _read_tree_plan(head_base, path, name)
-            head_payload = _projection(fp, head_plan, head_tree, _sidecar_bytes(head_base, head_plan, name))
+            head_payload = _projection(fp, head_plan, head_tree, _sidecar_bytes(head_base, head_plan, path))
             head_fp = fp.fingerprint(head_payload)
             if status == "M" and _unchanged_plan(root, merge_base, path, name, fp, head_tree, head_fp, dl):
                 continue
             merged_plan = _read_tree_plan(merged_base, path, name)
-            merged_payload = _projection(fp, merged_plan, merged_tree, _sidecar_bytes(merged_base, merged_plan, name))
+            merged_payload = _projection(fp, merged_plan, merged_tree, _sidecar_bytes(merged_base, merged_plan, path))
             if fp.fingerprint(merged_payload) != head_fp:
                 keys = sorted(
                     k for k in set(head_payload) | set(merged_payload) if head_payload.get(k) != merged_payload.get(k)
@@ -242,16 +296,11 @@ def _unchanged_plan(
     if raw is None:
         return False
     base_plan = _load_plan(raw, name)
-    sidecar = _show(root, merge_base, _sidecar_rel(base_plan, name), dl, "base sidecar")
+    sidecar = _show(root, merge_base, _sidecar_rel(base_plan, path), dl, "base sidecar")
     return bool(fp.fingerprint(_projection(fp, base_plan, head_tree, sidecar)) == head_fp)
 
 
-def _guard_conflicts(conflicts: set[str], candidates: list[tuple[str, str]], root: Path, head_ref: str, dl: _Deadline) -> None:
-    watched = set(TREE_FILES) | {path for _, path in candidates}
-    for _, path in candidates:
-        raw = _show(root, head_ref, path, dl, "conflict check")
-        if raw is not None:
-            watched.add(_sidecar_rel(_load_plan(raw, path), path))
+def _guard_conflicts(conflicts: set[str], watched: set[str]) -> None:
     hit = sorted(conflicts & watched)
     if hit:
         raise _Unavailable(
@@ -260,30 +309,44 @@ def _guard_conflicts(conflicts: set[str], candidates: list[tuple[str, str]], roo
         )
 
 
+def _fixed_files() -> list[str]:
+    """The fingerprint's tree files that no role locates."""
+    from scripts.roadmap.plan_fingerprint import tree_files  # noqa: PLC0415
+
+    return sorted(set(tree_files()) - {paths.role_rel(name) for name in TREE_ROLES})
+
+
 def _judge(root: Path, head_ref: str, base_ref: str, merge_base: str, timeout: float) -> Verdict:
-    entries = _plan_candidates(root, merge_base, head_ref)
+    head, old = _layout(root, head_ref), _layout(root, merge_base)
+    entries = _plan_candidates(root, merge_base, head_ref, {head.rels[PLANS], old.rels[PLANS]})
     if not entries:
         return Verdict(CLEAR, path="no-plan")
-    if _quiet_diff(root, merge_base, base_ref, [*TREE_FILES, "docs/plans/"], None):
+    layouts = {merge_base: old, base_ref: _layout(root, base_ref), head_ref: head}
+    _check_assumed(root, layouts)
+    tree = {*_fixed_files(), *(layout.rels[name] for layout in layouts.values() for name in TREE_ROLES)}
+    plan_dirs = {layout.rels[PLANS] for layout in layouts.values()}
+    if _quiet_diff(root, merge_base, base_ref, sorted(tree | plan_dirs), None):
         return Verdict(CLEAR, path="main-unchanged")
     dl = _Deadline(timeout)
     candidates: list[tuple[str, str]] = []
-    plans: dict[str, Mapping[str, Any]] = {}
+    watched = set(tree)
     for status, path in entries:
         plan = _load_plan(_must(_show(root, head_ref, path, dl, "schema"), path), path)
         if _schema_version(plan, path) >= FINGERPRINT_MIN_SCHEMA_VERSION:
             candidates.append((status, path))
-            plans[path] = plan
+            homes = {path, *(f"{plan_dir}{PurePosixPath(path).name}" for plan_dir in plan_dirs)}
+            watched |= homes | {_sidecar_rel(plan, home) for home in homes}
     if not candidates:
         return Verdict(CLEAR, path="no-candidate")
-    watched = [*TREE_FILES]
-    for _, path in candidates:
-        watched += [path, _sidecar_rel(plans[path], path)]
-    if _quiet_diff(root, merge_base, base_ref, watched, dl):
+    if _quiet_diff(root, merge_base, base_ref, sorted(watched), dl):
         return Verdict(CLEAR, path="inputs-unchanged", candidates=len(candidates))
     tree_id, conflicts = _conflicts(root, merge_base, head_ref, base_ref, dl)
-    _guard_conflicts(conflicts, candidates, root, head_ref, dl)
-    moved = _compare(root, merge_base, head_ref, tree_id, candidates, dl)
+    _guard_conflicts(conflicts, watched | {ROLES_REL})
+    places = (head, _layout(root, tree_id, dl))
+    moved = _compare(root, merge_base, head_ref, tree_id, places, candidates, dl)
+    if not moved and any(head.rels[name] != old.rels[name] for name in TREE_ROLES):
+        places = (_kept(root, head_ref, head, old, dl), _kept(root, tree_id, places[1], old, dl))
+        moved = _compare(root, merge_base, head_ref, tree_id, places, candidates, dl)
     if moved:
         reason = "; ".join(f"{name}: scout inputs moved on main ({', '.join(keys)})" for name, keys in moved)
         return Verdict(STALE, tuple(name for name, _ in moved), reason, "computed", len(candidates))
@@ -293,7 +356,8 @@ def _judge(root: Path, head_ref: str, base_ref: str, merge_base: str, timeout: f
 def judge(root: Path, head_ref: str, base_ref: str, merge_base: str, timeout: float = DEFAULT_TIMEOUT) -> Verdict:
     started = _clock()
     try:
-        verdict = _judge(Path(root), head_ref, base_ref, merge_base, timeout)
+        with paths.use_project(root):
+            verdict = _judge(Path(root), head_ref, base_ref, merge_base, timeout)
     except _Unavailable as exc:
         verdict = Verdict(UNAVAILABLE, reason=str(exc))
     except Exception as exc:  # noqa: BLE001 - fail closed: every failure to compute refuses, never a crash
@@ -322,15 +386,16 @@ def main(argv: list[str] | None = None, *, run: Callable[..., Verdict] = judge) 
     parser.add_argument("--head-ref", required=True)
     parser.add_argument("--base-ref", required=True)
     parser.add_argument("--merge-base")
-    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     args = parser.parse_args(argv)
     try:
-        merge_base = args.merge_base or _merge_base(args.root, args.base_ref, args.head_ref)
-    except _Unavailable as exc:
+        root = args.root or paths.current().project_root
+        merge_base = args.merge_base or _merge_base(root, args.base_ref, args.head_ref)
+    except (_Unavailable, paths.ProjectRootNotFound) as exc:
         verdict = Verdict(UNAVAILABLE, reason=str(exc))
     else:
-        verdict = run(args.root, args.head_ref, args.base_ref, merge_base, args.timeout)
+        verdict = run(root, args.head_ref, args.base_ref, merge_base, args.timeout)
     print(format_line(verdict))
     return _EXIT[verdict.kind]
 

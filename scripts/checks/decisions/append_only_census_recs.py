@@ -215,8 +215,12 @@ class _Writer:
 
         if verb == "file":
             return ops_data_portal.file_rec(payload, profile=self.profile)
+        from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
         rec_id = payload["id"]
-        ops_data_portal.update_rec(rec_id, {k: v for k, v in payload.items() if k != "id"}, profile=self.profile)
+        record = basis_record_for(rec_id, MONITOR_CLEARED) if "status" in payload else None
+        updates = {k: v for k, v in payload.items() if k != "id"}
+        ops_data_portal.update_rec(rec_id, updates, profile=self.profile, acceptance_verdict=record)
         return rec_id
 
     def act(self, verb: str, label: str, payload: Optional[dict[str, Any]], rec: Optional[dict[str, Any]]) -> None:

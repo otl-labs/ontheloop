@@ -1,6 +1,6 @@
 """telemetry-arrival.yml is an alarm-only check that merged sessions arrived (PLAN-arrival-expectations, rec-4940).
 
-Static shape: the three triggers and the same-repository main-push guard, a cron the liveness sweep accepts, scoped
+Static shape: the two triggers and the main guard, a clock equal to the scheduling register's row, scoped
 permissions, the masked reader URL, the arrival invocation, the pytest-junit artifact ci-rca reads, and the ci-rca wiring.
 """
 
@@ -15,6 +15,7 @@ import yaml
 from scripts.ci_rca import taxonomy
 from scripts.convergence_health.sensor_liveness import cron_period_seconds
 from scripts.telemetry_capture import read_route
+from src.data.handlers.workflow_dispatcher_handler import load_register
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "telemetry-arrival.yml"
@@ -50,16 +51,20 @@ def test_triggers_and_job_guard() -> None:
     doc = _doc()
     assert doc["name"] == "telemetry-arrival" and list(doc["jobs"]) == ["arrival"]
     trigger = doc.get("on", doc.get(True))
-    assert set(trigger) == {"workflow_run", "schedule", "workflow_dispatch"}
-    assert trigger["workflow_run"] == {"workflows": ["CI"], "types": ["completed"], "branches": ["main"]}
-    (entry,) = trigger["schedule"]
-    assert entry["cron"] == "17 */12 * * *" and cron_period_seconds(entry["cron"]) == 43200
-    guard = " ".join(str(_job()["if"]).split())
-    assert "github.event_name == 'schedule'" in guard
-    assert "github.event.workflow_run.event == 'push'" in guard
-    assert "github.event.workflow_run.head_branch == 'main'" in guard
-    assert "github.event.workflow_run.head_repository.full_name == github.repository" in guard
-    assert "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" in guard
+    assert set(trigger) == {"schedule", "workflow_dispatch"}
+    assert len(trigger["schedule"]) == 1
+    assert " ".join(str(_job()["if"]).split()) == (
+        "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"
+    )
+
+
+def test_the_check_runs_on_the_clock_not_on_every_merge() -> None:
+    """The register row sets the cadence; any value from 1 to 12 hours passes, so changing it in that range edits no test."""
+    trigger = _doc().get("on", _doc().get(True))
+    assert set(trigger) == {"schedule", "workflow_dispatch"}
+    (row,) = [r for r in load_register()["schedules"].values() if r["workflow"] == WORKFLOW.name]
+    assert trigger["schedule"] == [{"cron": row["cron"]}]
+    assert 3600 <= cron_period_seconds(row["cron"]) <= 43200
 
 
 def test_permissions_concurrency_and_timeout_are_scoped() -> None:

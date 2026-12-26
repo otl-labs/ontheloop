@@ -43,6 +43,7 @@ from scripts.checks._pytest_diff import (  # noqa: F401
     partition_changed_tests_by_collectability,
     run_pytest_diff,
 )
+from scripts.checks._source_roots import source_dirs
 from scripts.checks._terraform import (  # noqa: F401
     _TERRAFORM_ROOTS,
     _TRANSIENT_INIT_SIGNATURES,
@@ -161,7 +162,7 @@ def run_precommit_checks(failed: list[str], *, all_files: bool, files: list[str]
     return escalated
 
 
-_LINT_TARGETS: tuple[str, ...] = ("src/", "tests/", "scripts/")
+_LINT_TARGETS: tuple[str, ...] = ("src/", "tests/", "scripts/", "packages/")
 
 
 def run_lint_checks(failed: list[str], files: list[str] | None = None) -> None:
@@ -230,7 +231,7 @@ def _build_unit_test_cmd() -> list[str]:
         "120",
         "--timeout-method=thread",
         f"--randomly-seed={_PYTEST_RANDOMLY_SEED}",
-        "--cov=src",
+        *(f"--cov={d}" for d in source_dirs(_common.ROOT, skip=("scripts",))),
         "--cov-report=term-missing",
         "--disable-socket",
         "--junitxml=logs/debug/pytest-junit.xml",

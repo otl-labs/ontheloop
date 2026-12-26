@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import _structural_assumptions
 from scripts.checks.contracts import validate_release_classification as mod
 
 RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
@@ -57,10 +58,10 @@ def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = Non
     contract = tmp_path / "c.yaml"
     contract.write_text(text, encoding="utf-8")
     failed: list[str] = []
-    if "project_configuration_path" not in kw:
+    if "current_homes_path" not in kw:
         cfg = tmp_path / "pc.yaml"
-        cfg.write_text("settings: []\n", encoding="utf-8")
-        kw["project_configuration_path"] = cfg
+        cfg.write_text("current_homes: {s0: null}\n", encoding="utf-8")
+        kw["current_homes_path"] = cfg
     mod.validate_release_classification(failed, contract_path=contract, paths=paths, base_text=base_text, **kw)
     return failed
 
@@ -90,6 +91,20 @@ def test_unclassified_contract_fails(tmp_path: Path) -> None:
     text = mk({"docs/": RO}, {})
     failed = run(tmp_path, text, ["docs/contracts/new.yaml"])
     assert len(failed) == 1 and "docs/contracts/new.yaml" in failed[0] and "exact_only" in failed[0]
+
+
+def test_a_shipping_contract_that_names_a_rec_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = tmp_path / "docs" / "contracts" / "a.yaml"
+    contract.parent.mkdir(parents=True)
+    names = "frozen_identifiers: {families: [{family: acme-*}]}\n"
+    (contract.parent / "public-identity.yaml").write_text(names, encoding="utf-8")
+    monkeypatch.setattr(mod.shipped_contract, "contract", lambda name, paths=None: contract.parent / name)
+    text = mk({"docs/": RO}, {"docs/contracts/a.yaml": RSD})
+    contract.write_text("contract: {id: a}\nnote: owned by rec-12\n", encoding="utf-8")
+    failed = run(tmp_path, text, ["docs/contracts/a.yaml"])
+    assert len(failed) == 1 and "ships: a.yaml: note names a recommendation (rec-12)" in failed[0]
+    contract.write_text("contract: {id: a}\n# owned by rec-12\nnote: open\n", encoding="utf-8")
+    assert run(tmp_path, text, ["docs/contracts/a.yaml"]) == []
 
 
 def test_directory_default_covers_new_file(tmp_path: Path) -> None:
@@ -275,6 +290,15 @@ def test_live_table_classifies_every_tracked_file() -> None:
     assert declaration is not None and declaration.kind == "examined" and declaration.count > 0
 
 
+def test_session_probes_do_not_ship() -> None:
+    probes = ["scripts/session/deployment_approval_probe.py", "scripts/session/workflow_dispatcher_probe.py"]
+    table = mod.release_table.load()
+    assert [table.resolve(p).bucket for p in probes] == [RO, RO]
+    assert table.resolve("scripts/session/merge_step.py").bucket == CE
+    excused = [row["location"] for row in _structural_assumptions.load_structural_assumptions()]
+    assert excused and not set(probes) & set(excused)
+
+
 def test_live_table_fails_on_new_unclassified_contract() -> None:
     failed: list[str] = []
     mod.validate_release_classification(failed, paths=[*cached_paths(), "docs/contracts/zz-probe.yaml"])
@@ -416,9 +440,9 @@ def dest(paths: dict[str, Any], homes: Any = None) -> str:
 
 
 def pc(tmp_path: Path, *currents: Any) -> Path:
-    rows = [{"id": f"s{i}", "this_repository": {"current_home": c}} for i, c in enumerate(currents)]
+    rows = {f"s{i}": {"current_home": c} for i, c in enumerate(currents)}
     target = tmp_path / "pc2.yaml"
-    target.write_text(yaml.safe_dump({"settings": rows}), encoding="utf-8")
+    target.write_text(yaml.safe_dump({"current_homes": rows}), encoding="utf-8")
     return target
 
 
@@ -452,19 +476,19 @@ def test_destinations_unknown_home_fails(tmp_path: Path) -> None:
 def test_destinations_deepest_directory_wins(tmp_path: Path) -> None:
     assert run(tmp_path, dest(GOOD), CFG) == []
     cfg = pc(tmp_path, "config/d/y/z.yaml")
-    assert run(tmp_path, dest(GOOD), CFG, project_configuration_path=cfg) == []
+    assert run(tmp_path, dest(GOOD), CFG, current_homes_path=cfg) == []
 
 
 def test_destinations_settings_home_fails(tmp_path: Path) -> None:
     cfg = pc(tmp_path, "config/a.yaml")
-    failed = run(tmp_path, dest(GOOD), CFG, project_configuration_path=cfg)
+    failed = run(tmp_path, dest(GOOD), CFG, current_homes_path=cfg)
     assert len(failed) == 1 and "holds no settings" in failed[0]
 
 
 def test_destinations_reads_home_names(tmp_path: Path) -> None:
     homes = {"mine": {"to": "m", "holds_settings": True}}
     cfg = pc(tmp_path, "config/a.yaml")
-    assert run(tmp_path, dest({"mine": ["config/a.yaml", "config/d/"]}, homes), CFG, project_configuration_path=cfg) == []
+    assert run(tmp_path, dest({"mine": ["config/a.yaml", "config/d/"]}, homes), CFG, current_homes_path=cfg) == []
 
 
 def test_destinations_malformed_entries_fail(tmp_path: Path) -> None:
@@ -488,13 +512,13 @@ def test_destinations_malformed_entries_fail(tmp_path: Path) -> None:
     for odd in (["a"], {"homes": HOMES}):
         assert len(run(tmp_path, mk({"config/": RO}, {}, destinations=odd), CFG)) == 1, odd
     untracked = pc(tmp_path, "config/nowhere.yaml")
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=untracked)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=untracked)) == 1
     nonstring = pc(tmp_path, 7)
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=nonstring)) == 1
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=tmp_path / "missing.yaml")) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=nonstring)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=tmp_path / "missing.yaml")) == 1
     broken = tmp_path / "broken.yaml"
     broken.write_text(": : [", encoding="utf-8")
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=broken)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=broken)) == 1
 
 
 def test_destinations_live_table() -> None:

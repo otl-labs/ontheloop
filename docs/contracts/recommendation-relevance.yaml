@@ -11,13 +11,15 @@ contract:
   contract_version: 2
   status: active
   description: >-
-    Class D mechanism-contract envelope for this file (migration-step-3-grandfathering, T2.56
-    migration step 3). The verdict-enum body itself is unchanged by this envelope.
+    The relevance verdicts of an open recommendation, the signals that give them, which close by themselves and which
+    are only proposed, and the basis every close names.
   subject: recommendation-relevance
   evaluator:
     check: validate_rec_relevance_contract
 
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "PLAN-rule-contracts-no-own-rows (rec-6770): work ids and dated history leave the values for comments; no rule changes."}
+  - {date: "2026-12-24", semantic_break: false, change_class: correction, summary: "PLAN-every-close-carries-a-record (rec-6403): update_rec refuses no record."}
   - {date: "2026-12-24", semantic_break: false, change_class: correction, summary: "PLAN-closure-record-kinds (rec-6736): cli_close_basis records are checked on every write."}
   - {date: "2026-12-20", semantic_break: false, change_class: prose_improvement, summary: "PLAN-sweep-close-names-its-basis: exemption owner rec-6403."}
   - {date: "2026-12-20", semantic_break: false, change_class: field_add, summary: "PLAN-cli-close-names-its-basis (rec-3096): cli_close_basis key; the --update-rec CLI close names its verdict and basis. No verdict changed."}
@@ -68,27 +70,22 @@ description: >-
   Relevance verdict contract for open recommendations. The verdict is a read-time signal
   computed deterministically-first, with semantic fallback. No new Class A columns are
   added to ops_recommendations (Decision 84); this projection is ephemeral and surfaced only.
+# Here, as one command: bin/venv-python -c "from scripts.rec_relevance import evaluate_rec_relevance; from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, missing = fetch_recs_by_ids(make_reader(), ['rec-NNNN']); rec = rows[0] if rows else None; verdict, evidence = evaluate_rec_relevance(rec, run_acceptance_probe=False); print(verdict, '|', evidence[:120])"
 planning_gate_protocol: >-
-  Planning-time relevance gate (relocated from the planning skill's Recommendation Relevance
-  Gate, PLAN-skills-layer-prose-relocation). Fires before bundling any rec. Before adding any open
-  recommendation to the plan's bundled_recommendations list, re-check its relevance using
-  scripts/rec_relevance.py. Recs can go stale between filing and the current session (target file
-  deleted, decision ratified, sibling plan already fixed it). Protocol: for each candidate rec
-  identified via the "Suggest Aligned Recommendations" step, run
-  `bin/venv-python -c "from scripts.rec_relevance import evaluate_rec_relevance; from
-  src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, missing =
-  fetch_recs_by_ids(make_reader(), ['rec-NNNN']); rec = rows[0] if rows else None; verdict,
-  evidence = evaluate_rec_relevance(rec, run_acceptance_probe=False); print(verdict, '|',
-  evidence[:120])"` (one recs_by_ids call per batch of up to 50 ids; Decision 215). Verdict handling: relevant or unknown -- proceed; offer to
-  bundle normally. satisfied -- do NOT bundle; surface the evidence and the proposal command from
-  propose_or_close_rec(rec_id, 'satisfied', evidence, deterministic=False) (planning time: never
-  deterministic); wait for operator to run the closure command, then proceed without bundling.
-  superseded, duplicate, contradicted, stale_target, blocked_by_decision -- do NOT bundle; present
-  the propose_or_close_rec output and wait for operator decision; remove from candidate list
-  regardless of outcome. Constraints: run_acceptance_probe=False is mandatory at planning time
-  (Decision 55: no auto-closure from semantic judgment); acceptance probes run only at /implement
-  time. Read recs only through fetch_recs_by_ids (Decision 215: no local recs cache exists; one
-  bounded named-verb call per batch, never a per-rec loop or a full-table read).
+  Planning-time relevance gate. Fires before bundling any rec. Before adding any open recommendation to the plan's
+  bundled_recommendations list, re-check its relevance with evaluate_rec_relevance. Recs can go stale between filing and
+  the current session (target file deleted, decision ratified, sibling plan already fixed it). Protocol: for each
+  candidate rec identified via the "Suggest Aligned Recommendations" step, fetch the row with fetch_recs_by_ids
+  (src.common.ducklake_reader_client; one recs_by_ids call per batch of up to 50 ids; Decision 215) and call
+  evaluate_rec_relevance(rec, run_acceptance_probe=False), which returns the verdict and its evidence. Verdict handling:
+  relevant or unknown -- proceed; offer to bundle normally. satisfied -- do NOT bundle; surface the evidence and the
+  proposal command from propose_or_close_rec(rec_id, 'satisfied', evidence) (it never closes); wait for operator to run the closure command, then
+  proceed without bundling. superseded, duplicate,
+  contradicted, stale_target, blocked_by_decision -- do NOT bundle; present the propose_or_close_rec output and wait for
+  operator decision; remove from candidate list regardless of outcome. Constraints: run_acceptance_probe=False is
+  mandatory at planning time (Decision 55: no auto-closure from semantic judgment); acceptance probes run only at
+  /implement time. Read recs only through fetch_recs_by_ids (Decision 215: no local recs cache exists; one bounded
+  named-verb call per batch, never a per-rec loop or a full-table read).
 
 verdicts:
   - relevant
@@ -102,10 +99,11 @@ verdicts:
 closure_split:
   deterministic_auto_close:
     verdicts: [satisfied]
+    # The reconciler is T3.9's.
     condition: >-
-      Acceptance probe passes on main (non-empty acceptance field, run_acceptance_probe=True).
-      Auto-closes via update_rec(status=closed, resolution=<proof>). Decision 70 lifecycle.
-      Post-merge venue only (T3.9); never at /implement time (implement_gate below).
+      Acceptance probe passes on main (non-empty acceptance field). The trailer-closure job closes with its holds
+      record, a reconciler supplies one when built, and propose_or_close_rec never closes. Decision 70 lifecycle.
+      Post-merge venue only; never at /implement time (implement_gate below).
     proof_required: true
   close_proposed:
     verdicts:
@@ -116,15 +114,17 @@ closure_split:
       - stale_target
       - blocked_by_decision
     condition: >-
-      Semantic signal (including a semantic satisfied, e.g. commit correlation) or deterministic
-      non-satisfaction verdict.
-      Emits a printed close_proposed command (--update-rec ... --status closed --closure-verdict <v> --closure-approval-ref <ref>).
-      Never auto-closes on semantic or LLM judgement (CD.36 / Decision 55).
+      Semantic signal (including a semantic satisfied, e.g. commit correlation) or deterministic non-satisfaction
+      verdict. Emits a printed close_proposed command (--update-rec ... --status closed --closure-verdict <v>
+      --closure-approval-ref <ref>). Never auto-closes on semantic or LLM judgement (Decision 55).
   no_action:
     verdicts: [relevant, unknown]
     condition: >-
       No resolution signal detected, or insufficient data to assess.
       Surfaced for operator review; no action is taken automatically.
+# rec-6733 owns the exemption: re-decided when the writer receives the record; review by 2027-06-30. Replacing the
+# attested approval with a verified one is rec-6402's; rec-6347 records the actor. A verb rule living only in a client
+# is NS.5's failure signal, accepted until then.
 cli_close_basis:
   rule: >-
     The --update-rec CLI refuses an update into a bound status (closed, declined, superseded) without --closure-verdict.
@@ -135,31 +135,31 @@ cli_close_basis:
     its rec id and acceptance sha256 on every write into a bound status) or an operator approval reference
     (--closure-approval-ref); every other verdict carries an approval reference. The verdict and basis are appended to
     the resolution. The approval route passes update_rec an attested record of the reference, an unverified claim (shape
-    only); replacing it with a verified approval is rec-6402's (rec-6347 records the actor).
+    only).
   extra_verdicts: [operator_declined]
+  # Enforced by tests/ops_data_portal/test_cli.py::test_update_rec_close_requires_closure_verdict (the CLI) and
+  # tests/ops_data_portal/test_closure_gate.py::test_absent_record_refused_between_bound_statuses (a direct call, in
+  # scripts/ops_portal/closure_gate.py).
   scope: >-
-    A CLI-interface rule, not a write-time data rule. Decision 210 cl.3 exemption: a write-time rule would refuse every
-    machine closer at once and amend Decision 201 cl.2; owning rec rec-6403; trigger: re-decided when rec-6403's build
-    lands; review_by 2027-03-31. NS.5's failure signal (a verb rule living only in a client) is the deliberately
-    accepted residual until then. Per surface (Decision 181 cl.2): the CLI is enforced by
-    tests/ops_data_portal/test_cli.py::test_update_rec_close_requires_closure_verdict; a direct update_rec call is an
-    unenforced residual owned by rec-6403 (Decision 186 reversal condition (d)).
+    A CLI-interface rule: update_rec itself refuses a move into a bound status with no record, so --closure-verdict
+    stays the CLI's own flag. The rule still lives in the portal client, because the writer does not receive the record
+    yet (Decision 210 cl.3 exemption, temporary). Per surface (Decision 181 cl.2): the CLI refuses the update, and so
+    does a direct update_rec call.
+# Here: bin/venv-python -m scripts.rec_relevance --implement-recheck rec-NNNN[,rec-MMMM]
 implement_gate: >-
-  /implement Workflow Step 3 (`bin/venv-python -m scripts.rec_relevance --implement-recheck`) runs the acceptance
-  probe on each bundled rec but never closes one (rec-4592): a probe that passes on the implementing tree does not
-  prove the work merged (a non-discriminating probe, a drifted premise, or a resumed run's own edits all pass). A
-  satisfied verdict is reported and the rec stays bundled; the Resolves trailer closes it after merge through
-  Decision 201's gate. Every verdict other than relevant, unknown or satisfied prints the close_proposed command
-  (deterministic=False).
+  /implement Workflow Step 3 (the relevance command's --implement-recheck) runs the acceptance probe on each bundled rec
+  but never closes one: a probe that passes on the implementing tree does not prove the work merged (a
+  non-discriminating probe, a drifted premise, or a resumed run's own edits all pass). A satisfied verdict is reported
+  and the rec stays bundled; the Resolves trailer closes it after merge through Decision 201's gate. Every verdict other
+  than relevant, unknown or satisfied prints the close_proposed command.
 signal_definitions:
   acceptance_probe:
     type: deterministic
     signal: >-
-      Run rec.acceptance shell command with bounded timeout (default 10s). On-demand per-rec
-      only -- never queue-wide (Decision 103; corrected 2026-09-07 from a Decision 88 mis-cite --
-      Decision 88 is the Neon catalog-EGRESS budget, and this probe is a local subprocess call
-      with no warehouse round-trip). Exit 0 => satisfied. No acceptance field => probe is
-      skipped; rec cannot resolve to satisfied via this signal alone.
+      Run rec.acceptance shell command with bounded timeout (default 10s). On-demand per-rec only -- never queue-wide
+      (Decision 103; the probe is a local subprocess call with no warehouse round-trip, so Decision 88's catalog-egress
+      budget is not the reason). Exit 0 => satisfied. No acceptance field => probe is skipped; rec cannot resolve to
+      satisfied via this signal alone.
   target_existence:
     type: deterministic
     signal: >-
@@ -185,9 +185,8 @@ signal_definitions:
 constraints:
   - "Decision 84: no new Class A columns added to ops_recommendations."
   - >-
-    Decision 103: acceptance probe is on-demand per-rec only; never queue-wide (corrected
-    2026-09-07 from a Decision 88 mis-cite -- Decision 88 is the Neon catalog-EGRESS budget, and
-    this probe is a local subprocess call with no warehouse round-trip).
+    Decision 103: acceptance probe is on-demand per-rec only; never queue-wide (see
+    signal_definitions.acceptance_probe).
   - "Decision 55: semantic verdicts produce close_proposed only; no auto-action."
   - "Decision 70: verdict and lifecycle status are orthogonal; no new status enum value."
-  - "CD.36: deterministic satisfied auto-closes with proof (post-merge venue; never at /implement, see implement_gate); all else is close_proposed."
+  - "Decision 103: deterministic satisfied auto-closes with proof (post-merge venue; never at /implement, see implement_gate); all else is close_proposed."

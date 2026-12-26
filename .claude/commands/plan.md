@@ -17,7 +17,7 @@ model: opus[1m]
 bin/venv-python -m scripts.session.preflight
 ```
 
-stdout is a one-line summary; Read logs/.preflight-report.json for the full constraint surface.
+stdout is a one-line summary; Read ontheloop/.local/logs/.preflight-report.json for the full constraint surface.
 
 Preflight runs `git fetch origin main` and emits `main_freshness` (status, commits_behind, commits_ahead, main_files_changed_since_branch). Do NOT manually `git pull --rebase origin main` here -- that's a destructive operation on a feature branch and should only happen via the Step 4 Main Divergence Assessment (`docs/contracts/git-ops.yaml#rebase_phase_distinction.assessment_time`) after Scope is known and the human has chosen to rebase.
 
