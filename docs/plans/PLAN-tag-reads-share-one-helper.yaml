@@ -62,8 +62,8 @@ scope:
       _Warehouse takes its tag page from the fixture, and _Short's row gains the total the verb always sends.
       test_a_full_page_of_class_recs_is_an_error is replaced by rec-7309's acceptance node,
       test_class_recs_are_read_past_a_full_page (99, 100, 101 and 250 class recs, each read once), and by
-      test_a_short_read_of_class_recs_is_an_error_and_records_nothing (100 of 101 announced recs come, the tally raises and writes
-      nothing).
+      test_a_short_read_of_class_recs_is_an_error_and_records_nothing (100 of 101 announced recs come, the tally raises the
+      helper's "101 recs announced, only 100 returned" and writes nothing).
 bundled_recommendations: [rec-7309, rec-7324]
 followon_recs: []
 infrastructure_dependencies: []
@@ -72,7 +72,7 @@ acceptance_criteria:
   - "A tag read that announces more recs than it returns still stops the class tally before it files or updates anything."
   - "The paused list names every open paused rec, one updated between two pages included, or says UNAVAILABLE and exits 1."
   - "Up to 100 awaiting-proof holders cost one tag read."
-  - "No other code under scripts/ calls the recs_by_tag verb, and the four test modules that fake it take its page rule from one fixture."
+  - "No other code under scripts/ calls the recs_by_tag verb, and the four test modules whose fakes page through it take its page rule from one fixture (the fifth fake, in tests/ci/test_range_aware_consumers.py, serves one row and stays)."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -137,7 +137,9 @@ verification_plan:
       bin/venv-python -m scripts.roadmap.priority_blockers --paused >/dev/null &&
       { bin/venv-python -m scripts.ci_rca.class_tally --reconcile --since 2020-01-01T00:00:00Z --until 2020-01-02T00:00:00Z; test $? -eq 2; }
     expected: exit 0
-    fix_if: either prints UNAVAILABLE or class tally failed; check the session's reader access first, then the reader's change
+    fix_if: >-
+      either prints UNAVAILABLE or class tally failed; check the session's reader access first, then the reader's response cap on the
+      read of all ci_rca reds (not this plan's), then the reader's change
     hermetic: false
     expected_literals: []
     graduation: waive
@@ -153,10 +155,15 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
 test_obligations:
   - source: scripts/ci_rca/class_tally.py
-    behavior: every class rec of a tag is read whatever the count, and a short read raises before anything is written
+    behavior: every class rec of a tag is read whatever the count
     verification_step: 1
     test_selector: tests/test_ci_rca_class_tally.py::test_class_recs_are_read_past_a_full_page
     red_green_expectation: red before (a full page raises), green after
+  - source: scripts/ci_rca/class_tally.py
+    behavior: a read that announces more class recs than it returns raises before anything is written
+    verification_step: 1
+    test_selector: tests/test_ci_rca_class_tally.py::test_a_short_read_of_class_recs_is_an_error_and_records_nothing
+    red_green_expectation: red before (main raises for the full page and never compares the announced count), green after
   - source: scripts/roadmap/priority_blockers.py
     behavior: a paused rec updated between two pages is listed, and a short read is UNAVAILABLE
     verification_step: 1
@@ -196,6 +203,20 @@ item_outcomes:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:77ea8f5aefd01350d65c7aecd70b9e81ab46dba7d81dfd2b76dd8bfa7ad9f454"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6ba86a145f98de614997658a4eecdea1b4e22fc3d286e3329ee8c7934d08d83e"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160723226662
+    findings:
+      - {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "the scope row names the message that the short-read node matches", disposition: applied-wording}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[4]", subject: "the criterion names the fifth fake, which serves one row and stays", disposition: applied-wording}
+      - {id: "9:context", severity: nit, origin: judgement, anchor: "context", subject: "rec-7308's code is on main and only its proof is open; the build still starts after rec-7308 closes, because rec-7309 depends on it", disposition: build-note}
+      - {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: judgement, anchor: "test_obligations[0].behavior", subject: "the short read has an obligation row of its own", disposition: applied-wording}
+      - {id: "12o:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "say in the report that no standing guard stops a later direct caller of the verb; each caller's own tests do that", disposition: build-note}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "at step 3 also list the test modules that import tests.fixtures.recs_by_tag_page and report that they are the four named", disposition: build-note}
+      - {id: "5c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "fix_if names the reader's response cap", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
