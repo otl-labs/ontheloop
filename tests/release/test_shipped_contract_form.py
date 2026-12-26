@@ -305,6 +305,9 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
         ("retired at T-1.9", "a roadmap item (T-1.9)"),
         ("per CD.25", "a candidate decision (CD.25)"),
         ("code in This repository", "this repository (This repository)"),
+        ("only the telemetry verbs (slice 2a-2)", "a work label (slice 2a-2)"),
+        ("built by Plan 3 part 1", "a work label (Plan 3)"),
+        ("a slice of rows, the plan, slice-2 and floorplan 3", None),
         ("retried by scripts/validate.py", "code that does not ship (scripts/validate.py)"),
         ("tests/release/test_x.py::test_y holds it", "code that does not ship (tests/release/test_x.py)"),
         ("scripts.rec_relevance.probe decides", "code that does not ship (scripts.rec_relevance.probe)"),
@@ -328,6 +331,12 @@ def test_a_name_only_this_repository_has_is_found(value: str, found: str | None)
     text = yaml.safe_dump({"a": [{"b": value}], value: 1})
     expected = [f"a.0.b names {found}", f"{value} names {found}"] if found else []
     assert sc.own_names(text, table) == expected
+
+
+def test_a_date_is_found_in_a_rule_and_nowhere_else() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    text = yaml.safe_dump({"audit_invariants": ["holds from 2026-10-15 on", "at 11:39"], "fields": {"a": "since 2026-10-15"}})
+    assert sc.own_names(text, table) == ["audit_invariants.0 names a date (2026-10-15)"]
 
 
 def test_a_name_split_over_two_lines_is_found() -> None:

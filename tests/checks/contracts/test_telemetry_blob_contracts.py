@@ -72,7 +72,8 @@ def test_writer_contract_carries_begin_blobs_and_the_claim_check() -> None:
     for needle in ("Claim-check rule", "single object, content-addressed", "SHA-256- and length-bound", "at most 15 minutes"):
         assert needle in invariants, needle
     text = (ROOT / "docs/contracts/ducklake_telemetry_writer.yaml").read_text(encoding="utf-8")
-    assert "rec-4033 owns the orphan sweep" in comment_above(text, "audit_invariants")
+    beside = comment_above(text, "audit_invariants")
+    assert "rec-4033 owns the orphan sweep" in beside and "2026-10-09" in beside and "2026-10-15" in beside
     for needle in (
         "deleted by the maintenance sweep",
         "only the telemetry writer roles put to the blob root",
