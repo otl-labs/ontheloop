@@ -12,6 +12,7 @@ from scripts.checks.verification.validate_hermeticity_flags import (
     _read_pyproject_addopts,
     validate_hermeticity_flags,
 )
+from tests.fixtures.declared_outcome import declared
 
 _FIXED_SEED_FLAG = f"--randomly-seed={_PYTEST_RANDOMLY_SEED}"
 
@@ -49,6 +50,8 @@ class TestBuildUnitTestCmd:
     def test_retains_cov_and_junitxml(self) -> None:
         cmd = _build_unit_test_cmd()
         assert "--cov=src" in cmd
+        assert "--cov=packages/ontheloop-py/src/ontheloop" in cmd
+        assert "--cov=scripts" not in cmd
         assert "--cov-report=term-missing" in cmd
         assert "--junitxml=logs/debug/pytest-junit.xml" in cmd
 
@@ -159,3 +162,7 @@ class TestWidenedGuardFastTierAndAddopts:
         addopts = _read_pyproject_addopts()
         assert "--disable-socket" in addopts
         assert any(a.startswith("--allow-hosts") for a in addopts)
+
+
+def test_declares_the_flags_it_held() -> None:
+    assert declared(validate_hermeticity_flags) == ("examined", 5)

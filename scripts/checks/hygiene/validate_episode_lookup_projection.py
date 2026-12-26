@@ -50,14 +50,14 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 from src.common.ducklake_reader_client import ALL_TABLE_COLUMNS, VERB_FIELDS
 
-_SCAN_ROOTS: tuple[str, ...] = ("scripts",)
 _EXCLUDE_DIR_PARTS = frozenset({"tests", "__pycache__"})
 
 
 def _iter_source_files(root: Path) -> Iterator[Path]:
-    for base in _SCAN_ROOTS:
+    for base in source_dirs(root, skip=("src",)):
         base_dir = root / base
         if not base_dir.is_dir():
             continue

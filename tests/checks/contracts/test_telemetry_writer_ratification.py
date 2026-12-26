@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from tests.checks.contracts.telemetry_writer_typed_error_registry import TYPED_ERROR_TESTS
+from tests.fixtures.contract_comments import comment_above
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/contracts/ducklake_telemetry_writer.yaml"
@@ -417,11 +418,18 @@ class TestWriterContractRatification:
         for needle in (
             "unknown_action",
             "Both are refused before any verb is chosen",
-            "Except the declared rec-4317 residual",
-            "Declared residual (rec-4492)",
+            "Except the declared handler-level residual",
+            "Declared residual (handler level)",
+            "Declared residual (spill)",
             "Declared residual (principal classes)",
         ):
             assert needle in invariants
+        owners = comment_above(CONTRACT.read_text(encoding="utf-8"), "audit_invariants")
+        for needle in ("rec-4317 the steps outside any try", "rec-4492 the spill directory"):
+            assert needle in owners, needle
+        principals = CONTRACT.with_name("telemetry-writer-principals.yaml").read_text(encoding="utf-8")
+        for needle in ("agent-platform-session", "rec-4707 owns", "rec-4204 owes the alarm"):
+            assert needle in comment_above(principals, "classes"), needle
         log = raw["amendment_log"]
         at = next(i for i, e in enumerate(log) if e["summary"].startswith("PLAN-ratify-telemetry-writer-contract"))
         assert all(str(e["date"]) > "2026-10-29" for e in log[:at])

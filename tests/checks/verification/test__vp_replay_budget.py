@@ -215,12 +215,12 @@ class TestDivergenceTextBuilders:
         msg = b.format_green_exit_code_divergence(
             "docs/plans/PLAN-x.yaml", 1, "pytest x::test_thing -q", 4, out, "Exit 0.", 0.1
         )
-        assert "module-level skip -- e.g. a dependency absent from requirements-fast.txt (rec-2809)" in msg
+        assert "module-level skip -- e.g. a dependency absent from requirements-fast.txt" in msg
 
     def test_green_pytest_exit_5_whole_file_skip_hint(self) -> None:
         out = "1 skipped in 0.01s\n"
         msg = b.format_green_exit_code_divergence("docs/plans/PLAN-x.yaml", 1, "pytest x.py -q", 5, out, "Exit 0.", 0.1)
-        assert "module-level skip -- e.g. a dependency absent from requirements-fast.txt (rec-2809)" in msg
+        assert "module-level skip -- e.g. a dependency absent from requirements-fast.txt" in msg
 
     def test_green_non_pytest_exit_4_is_target_absent_with_no_hint(self) -> None:
         msg = b.format_green_exit_code_divergence(

@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from src.common.ducklake_event_read_verbs import EVENT_READS
+from tests.fixtures.contract_comments import comment_above
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -73,9 +76,17 @@ def test_identity_contracts_name_counter_lock() -> None:
         assert "race test" in validation and "reversal condition" in validation
         assert "FUTURE (rec-4024)" not in validation
     assert "committed in-repo" not in _text("project-id")
-    assert "code committed in this repository" in project["description"]
-    assert "rec-4026" in project["description"]  # ids are catalog-local; residual owner named
-    assert "deployment obligation" in tenant["write_time_validation"] and "rec-4063" in tenant["write_time_validation"]
+    assert "the engine's own committed code" in project["description"]
+    project_text, tenant_text = _text("project-id"), _text("tenant-id")
+    assert "rec-4026 owns" in comment_above(project_text, "fields", "project_id", "description")  # the catalog-local residual
+    assert "deployment obligation" in tenant["write_time_validation"]
+    pin_comment = comment_above(tenant_text, "fields", "tenant_id", "write_time_validation")
+    assert all(word in pin_comment for word in ("rec-4063 owns", "rec-7212", "orphan_quiescent", "rootless_trees"))
+    for verb in ("telemetry_orphan_counts", "telemetry_root_sessions"):
+        assert verb in EVENT_READS and verb in tenant["write_time_validation"]
+    pin = " ".join(tenant["write_time_validation"].split())
+    assert "no monitor reports" not in pin and "neither count shows the breach" in pin
+    assert "Declared coverage: by producer construction only" in " ".join(project["description"].split())
     for name in ("project-id", "tenant-id"):
         assert "_joins.yaml" in _load(name)["governance_notes"]
         assert any(e["date"] == "2026-10-05" for e in _load(name)["amendment_log"])
@@ -85,7 +96,8 @@ def test_writer_contract_idempotency_corrected() -> None:
     doc = _load("ducklake_writer")
     invariants = " ".join(doc["audit_invariants"])
     assert "MERGE-idempotent" not in invariants
-    assert "fresh write ULID per call" in invariants and "rec-4121" in invariants
+    assert "fresh write ULID per call" in invariants and "declared residual: history" in invariants
+    assert "rec-4121 a replay whose content differs" in comment_above(_text("ducklake_writer"), "audit_invariants")
     assert "write_boundary" in invariants and "telemetry_append" in invariants and "registration" in invariants
     assert any(e["date"] == "2026-10-05" and "PLAN-telemetry-table-registration" in e["summary"] for e in doc["amendment_log"])
 
@@ -119,12 +131,10 @@ def test_reader_contracts_document_read_version() -> None:
     )
     assert "read_version" in verbs["describe"]["response_codes"][200]
     invariants = " ".join(reader["audit_invariants"])
-    assert (
-        "write_boundary" in invariants
-        and "No reader action accepts caller-supplied SQL" in invariants
-        and "rec-3771" in invariants
-        and "rec-4024" in invariants
-    )
+    assert "write_boundary" in invariants and "No reader action accepts caller-supplied SQL" in invariants
+    assert "not a read-capability model, which is a declared residual" in invariants
+    comment = comment_above(_text("ducklake_reader"), "audit_invariants")
+    assert "rec-3771 owns the read-capability model" in comment and "rec-4024" in comment
     assert any(e["change_class"] == "field_add" and e["date"] == "2026-10-05" for e in reader["amendment_log"])
     engine = _text("read-engine")
     assert "read_version" in engine and "equality only" in engine

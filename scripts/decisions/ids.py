@@ -66,6 +66,15 @@ def parse_decision_id(raw: str, *, grammar: re.Pattern[str] | None = None, legac
     raise BadDecisionId(f"{raw!r} does not match id_grammar.pattern")
 
 
+def decision_number(ref: str) -> int | None:
+    """The number of a whole decision's id, or None when ref is not one."""
+    try:
+        found = parse_decision_id(ref)
+    except BadDecisionId:
+        return None
+    return found.number if found.clause is None else None
+
+
 def authored_decision_id(
     raw: str, *, upstream: bool, grammar: re.Pattern[str] | None = None, legacy: bool = False
 ) -> DecisionId:
