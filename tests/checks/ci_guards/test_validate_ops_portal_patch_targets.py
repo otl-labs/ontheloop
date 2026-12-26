@@ -188,3 +188,25 @@ class TestOpsPortalPatchTargetsWrapperEmission:
 
         assert failed == []
         assert "No stale facade patch targets against moved ops_portal callers found." in capsys.readouterr().out
+
+
+class TestScanPastTheTextFilter:
+    """A file that names a moved caller is parsed, so these paths need one that does."""
+
+    def _scan(self, tmp_path: Path, body: str) -> list[str]:
+        path = tmp_path / "test_edge.py"
+        path.write_text(body, encoding="utf-8")
+        with use_project_at(tmp_path):
+            return _ops_portal_patch_violations([path])
+
+    def test_an_unparseable_file_that_names_a_moved_caller_is_tolerated(self, tmp_path: Path) -> None:
+        assert self._scan(tmp_path, "def test_x(:\n    file_decision()\n") == []
+
+    def test_a_named_but_uncalled_caller_is_not_flagged(self, tmp_path: Path) -> None:
+        body = (
+            "from unittest.mock import patch\n"
+            "def test_x():\n"
+            "    with patch('scripts.ops_data_portal.gate_write'):\n"
+            "        assert 'file_decision'\n"
+        )
+        assert self._scan(tmp_path, body) == []

@@ -23,6 +23,8 @@ from scripts.checks.ci_guards.validate_masked_errexit_steps import (
     scanned_workflow_files,
     validate_masked_errexit_steps,
 )
+from tests.fixtures.declared_outcome import declared
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _MODULE = "scripts.checks.ci_guards.validate_masked_errexit_steps"
 _ROOT = Path(__file__).resolve().parents[3]
@@ -372,3 +374,12 @@ class TestMalformedWorkflowInputsSkipGracefully:
             "        run: |\n          $X = (Get-Content foo)\n"
         )
         assert _run_with_single_file(tmp_path, content) == []
+
+
+def test_declares_the_bodies_it_judged(fixture_project: Path) -> None:
+    masked = {"continue-on-error": True, "run": "X=$(cmd)\necho $X\n"}
+    steps = [masked, {"run": "X=$(cmd)\n"}, {**masked, "shell": "python"}]
+    path = fixture_project / ".github" / "workflows" / "a.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump({"jobs": {"j": {"steps": steps}}}), encoding="utf-8")
+    assert declared(validate_masked_errexit_steps) == ("examined", 1)

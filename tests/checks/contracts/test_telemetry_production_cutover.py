@@ -31,6 +31,7 @@ _BARE_FLAG = re.compile(r"--lambda-telemetry(?![-\w])")
 _HISTORY_KEY = re.compile(r"^(\s*)(amendment_log|previous_versions):")
 _CONTRACTS = _ROOT / "docs" / "contracts"
 _TELEMETRY_READER = "agent-platform-ducklake-telemetry-reader"
+_SERVED_ELSEWHERE = "served by the telemetry reader"
 _RETIRED_READ_SURFACE = ("require_smoke_pin", "_SMOKE_ONLY", "until slice 2c")
 _SHARED_READER_DEADLINE = re.compile(r"deadline_ms|\b504\b|read_deadline_exceeded|TELEMETRY_META_SCHEMA")
 _SMOKE_DEFERRAL = re.compile(r"smoke catalog only|until slice 2c")
@@ -177,8 +178,8 @@ def _invariant(doc: dict, prefix: str) -> str:
 def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict) -> list[str]:
     problems = []
     for prefix in ("Event-journal verbs", "Verification verbs"):
-        if _TELEMETRY_READER not in _invariant(shared, prefix):
-            problems.append(f"the shared reader's {prefix!r} invariant must name {_TELEMETRY_READER}")
+        if _SERVED_ELSEWHERE not in _invariant(shared, prefix):
+            problems.append(f"the shared reader's {prefix!r} invariant must say {_SERVED_ELSEWHERE!r}")
     if "unregistered verb" not in _invariant(shared, "Event-journal verbs"):
         problems.append("the shared reader must answer an event verb as an unregistered verb")
     hits = [n for n, line in live_lines(shared_text, skip_history=True) if _SHARED_READER_DEADLINE.search(line)]
@@ -222,7 +223,7 @@ def test_reader_contract_routes_production_reads_to_the_telemetry_reader() -> No
         doc["audit_invariants"][at[prefix]] = doc["audit_invariants"][at[prefix]].replace(old, new)
 
     mutations = [
-        lambda s, t: swap(s, "Event-journal verbs", _TELEMETRY_READER, "the shared reader"),
+        lambda s, t: swap(s, "Event-journal verbs", _SERVED_ELSEWHERE, "served by the shared reader"),
         lambda s, t: swap(s, "Event-journal verbs", "unregistered verb", "served verb"),
         lambda s, t: s["audit_invariants"].append("Telemetry slot threads and spill (rec-4474): threads=1."),
         lambda s, t: swap(t, "Event read deadline", "one catalog probe", "a probe"),

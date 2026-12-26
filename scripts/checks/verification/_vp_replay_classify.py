@@ -97,7 +97,7 @@ _COLLECTION_HINTS: tuple[_CollectionHint, ...] = (
         "name": "module_level_skip",
         "requires": [r"\d+ skipped"],
         "forbids": [r"\d+ errors?\b", r"\d+ passed", r"\d+ failed"],
-        "text": "module-level skip -- e.g. a dependency absent from requirements-fast.txt (rec-2809)",
+        "text": "module-level skip -- e.g. a dependency absent from requirements-fast.txt",
     },
     {
         "name": "missing_node",

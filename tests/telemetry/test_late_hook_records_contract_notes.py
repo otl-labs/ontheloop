@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+from tests.fixtures.contract_comments import comment_above
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-late-hook-records"
@@ -15,6 +16,10 @@ PLAN = "PLAN-telemetry-late-hook-records"
 
 def load(name: str) -> dict[str, Any]:
     return yaml.safe_load((CONTRACTS / f"{name}.yaml").read_text(encoding="utf-8"))
+
+
+def owners(name: str, *keys: str) -> str:
+    return comment_above((CONTRACTS / f"{name}.yaml").read_text(encoding="utf-8"), *keys)
 
 
 def flat(value: Any) -> str:
@@ -28,8 +33,9 @@ def logged(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def test_sessions_declares_the_late_pin_and_late_resume_rules() -> None:
     contract = load("telemetry_sessions")
     notes = flat(contract["governance_notes"])
-    for token in ("parser_version 7", "HG-1..HG-4", "pin_after_first_prompt", "rec-4641", "closes no turn", "SC-1 close"):
+    for token in ("parser_version 7", "HG-1..HG-4", "pin_after_first_prompt", "not built", "closes no turn", "SC-1 close"):
         assert token in notes, token
+    assert "rec-4641 the read-time recovery" in owners("telemetry_sessions", "governance_notes")
     assert len(logged(contract["amendment_log"])) == 1
 
 
@@ -37,8 +43,10 @@ def test_observations_declares_one_row_per_hook_run() -> None:
     contract = load("telemetry_observations")
     parent = contract["fields"]["parent_observation_id"]
     note = flat(parent["governance_notes_local"])
-    for token in ("ONE row per hook RUN", "rule HG-1", "first copy in file order", "startup, clear or resume", "rec-4439"):
+    for token in ("ONE row per hook RUN", "rule HG-1", "first copy in file order", "startup, clear or resume", "residual"):
         assert token in note, token
+    owner = owners("telemetry_observations", "fields", "parent_observation_id", "governance_notes_local")
+    assert "rec-4439 the process_event parentage" in owner
     assert len(logged(parent["amendment_log"])) == 1
 
 

@@ -9,10 +9,18 @@ map_source_to_test returns None for unregistered subpackages (gap owned by rec-2
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from scripts import dependency_graph as dg
+from scripts.checks._source_roots import (
+    SourceRoot,
+    SourceRootsError,
+    module_stem,
+    path_to_module,
+    require_source_roots,
+)
 from scripts.recs_related.envelope import CHANNEL_OK, unavailable
 from scripts.test_coverage_checker import map_source_to_test
 
@@ -22,7 +30,7 @@ RELATION_PATCH_STRING = "patch_string"
 RELATION_SIBLING = "sibling"
 RELATION_TESTS_MIRROR = "tests_mirror"
 
-_MODULE_ROOTS = ("src", "scripts", "tests")
+_TESTS = SourceRoot("tests")
 
 
 @dataclass(frozen=True)
@@ -33,20 +41,14 @@ class Neighbours:
     imports: str
 
 
-def module_of(path: str) -> str | None:
-    """The dotted first-party module name of a repo-relative .py path, or None outside src/scripts/tests."""
-    p = PurePosixPath(path)
-    if p.suffix != ".py" or not p.parts or p.parts[0] not in _MODULE_ROOTS:
-        return None
-    parts = list(p.with_suffix("").parts)
-    if parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts) if parts else None
+def module_roots(repo_root: Path) -> tuple[SourceRoot, ...]:
+    """The declared source roots plus tests/; raises SourceRootsError when the project declares none."""
+    return (*require_source_roots(repo_root), _TESTS)
 
 
-def path_of(module: str, tracked: frozenset[str]) -> str | None:
+def path_of(module: str, tracked: frozenset[str], roots: Iterable[SourceRoot]) -> str | None:
     """The tracked file a dotted module name resolves to (module file, else package __init__), or None."""
-    base = module.replace(".", "/")
+    base = module_stem(module, roots)
     for candidate in (f"{base}.py", f"{base}/__init__.py"):
         if candidate in tracked:
             return candidate
@@ -62,7 +64,10 @@ def _tests_mirror(path: str, repo_root: Path, tracked: frozenset[str]) -> set[st
     if not path.endswith(".py") or path.startswith("tests/"):
         return set()
     found: set[str] = set()
-    mapped = map_source_to_test(repo_root / path)
+    try:
+        mapped = map_source_to_test(repo_root / path)
+    except SourceRootsError:
+        mapped = None
     if mapped is not None:
         try:
             rel = mapped.resolve().relative_to(repo_root.resolve()).as_posix()
@@ -80,7 +85,13 @@ def _tests_mirror(path: str, repo_root: Path, tracked: frozenset[str]) -> set[st
 
 def _import_edges(path: str, repo_root: Path, tracked: frozenset[str]) -> tuple[dict[str, set[str]], str]:
     out: dict[str, set[str]] = {}
-    module = module_of(path)
+    if not path.endswith(".py"):
+        return out, CHANNEL_OK
+    try:
+        roots = module_roots(repo_root)
+    except SourceRootsError as exc:
+        return out, unavailable(str(exc))
+    module = path_to_module(path, roots)
     if module is None:
         return out, CHANNEL_OK
     if path not in tracked:
@@ -93,7 +104,7 @@ def _import_edges(path: str, repo_root: Path, tracked: frozenset[str]) -> tuple[
         return out, unavailable(f"{module} is not a node of the import graph")
 
     def add(neighbour: str, relation: str) -> None:
-        resolved = path_of(neighbour, tracked)
+        resolved = path_of(neighbour, tracked, roots)
         if resolved is not None and resolved != path:
             out.setdefault(resolved, set()).add(relation)
 

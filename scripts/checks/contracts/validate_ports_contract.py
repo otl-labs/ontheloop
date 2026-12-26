@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import registry
 from scripts.checks.contracts._structural_assumptions import check_structural_assumptions
+from scripts.decisions.ids import decision_number
 from scripts.paths import contract_rel, current, role_rel
 
 _CONTRACT_BASENAME = "ports.yaml"
@@ -167,9 +168,8 @@ def _roadmap_criteria(root: Path) -> dict[str, set[str]]:
 def _resolves(ref: str, items: dict[str, set[str]], decs: set[int]) -> bool:
     if re.match(r"^rec-\d+$", ref):
         return True
-    dec = re.match(r"^dec-(\d+)$", ref)
-    if dec:
-        return int(dec.group(1)) in decs
+    if (number := decision_number(ref)) is not None:
+        return number in decs
     item, _, crit = ref.partition(":")
     return item in items and (not crit or crit in items[item])
 
@@ -193,7 +193,7 @@ def _check_refs(body: PortsBody, root: Path) -> list[str]:
     ]
     for row in body.coupling_findings:
         loc = row.location
-        if not (root / loc).exists() and not (re.match(r"^dec-\d+$", loc) and _resolves(loc, items, decs)):
+        if not (root / loc).exists() and not (decision_number(loc) is not None and _resolves(loc, items, decs)):
             findings.append(f"coupling finding {row.id}: location {loc!r} is neither an existing path nor a resolvable dec id")
     return findings
 
