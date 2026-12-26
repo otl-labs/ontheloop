@@ -180,7 +180,7 @@ def run_episode(
     guard, T2.37 c4) -- an already-open rec still updates/closes normally; refreshing an existing
     rec is not a double-file.
 
-    Returns {"action": "file"|"update"|"unchanged"|"close"|"none"|"skipped"|"skipped_suppressed",
+    Returns {"action": "file"|"update"|"unchanged"|"close"|"held"|"none"|"skipped"|"skipped_suppressed",
     "rec_id": str|None}.
     """
     existing = find_rec(
@@ -224,14 +224,20 @@ def run_episode(
 
     if action == "close" and existing is not None:
         updates = build_close(existing)
-        if portal_caller is not None:
-            portal_caller("close", {"id": existing["id"], **updates})
-        else:
-            from scripts.ops_data_portal import update_rec  # noqa: PLC0415
-            from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
 
-            record = basis_record_for(existing["id"], MONITOR_CLEARED)
-            update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
+        try:
+            if portal_caller is not None:
+                portal_caller("close", {"id": existing["id"], **updates})
+            else:
+                from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+                from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
+                record = basis_record_for(existing["id"], MONITOR_CLEARED)
+                update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
+        except AwaitingProofRefused:
+            print(f"held: {existing['id']} awaits a post-merge proof", file=sys.stderr)
+            return {"action": "held", "rec_id": existing["id"]}
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}  # pragma: no cover -- decide() is exhaustive

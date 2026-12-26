@@ -14,6 +14,7 @@ import pytest
 
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_refusal
+from scripts.ops_portal.closure_gate import AwaitingProofRefused
 from scripts.ops_portal.registered_probes import registered_probe
 from scripts.preflight.ci_rca_gauges import (
     DEDUP_EFFECTIVENESS_MIN_SAMPLE,
@@ -440,3 +441,12 @@ class TestAssertDedupClearCli:
         over_rows = [_rec("rec-dup-1", "fp-a"), _rec("rec-dup-2", "fp-a"), _rec("rec-dup-3", "fp-a")]
         assert assert_dedup_clear_exit_code(clear_rows, now=NOW) == 0
         assert assert_dedup_clear_exit_code(over_rows, now=NOW) != 0
+
+
+def test_awaiting_proof_close_is_held() -> None:
+    result = escalate_dedup_effectiveness(
+        _gauge(total=10, duplicates=0),
+        open_recs=[_monitor_rec("rec-900")],
+        portal_caller=MagicMock(side_effect=AwaitingProofRefused("no")),
+    )
+    assert result == {"action": "held", "rec_id": "rec-900"}

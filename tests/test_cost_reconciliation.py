@@ -33,6 +33,7 @@ from scripts.cost_reconciliation import (
     main,
     reconcile,
 )
+from scripts.ops_portal.closure_gate import AwaitingProofRefused
 
 FIXTURES = Path("tests/fixtures/cost_reconciliation")
 TRIPPED = FIXTURES / "snapshot_tripped.json"
@@ -538,3 +539,14 @@ class TestAssertClear:
         ):
             result = reconcile(str(TRIPPED), "2026-06", dry_run=False)
         assert result["triggers"] == [c.key for c in conditions if c.tripped]
+
+
+def test_awaiting_proof_close_is_held() -> None:
+    with (
+        patch("scripts.ops_data_portal.file_rec"),
+        patch("scripts.ops_data_portal.update_rec", side_effect=[AwaitingProofRefused("no"), True, True, True, True]),
+        patch("scripts.cost_reconciliation.find_open_cost_rec_for", return_value="rec-200"),
+    ):
+        result = reconcile(str(CLEAN), "2026-06", dry_run=False)
+    actions = [a["action"] for a in result["actions"]]
+    assert actions == ["held", "close", "close", "close", "close"]
