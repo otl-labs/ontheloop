@@ -267,7 +267,7 @@ def escalate(
         profile:       AWS profile for the portal.
 
     Returns:
-        {"action": "file"|"update"|"close"|"none"|"skipped", "rec_id": str|None}
+        {"action": "file"|"update"|"close"|"held"|"none"|"skipped", "rec_id": str|None}
     """
     existing = find_open_probe_health_rec(open_recs)
     open_rec_exists = existing is not None
@@ -305,14 +305,20 @@ def escalate(
                 f"Abstention rate returned to {rate:.0%} (below the {threshold:.0%} threshold); probe-health episode resolved."
             ),
         }
-        if portal_caller is not None:
-            portal_caller("close", {"id": existing["id"], **updates})
-        else:
-            from scripts.ops_data_portal import update_rec  # noqa: PLC0415
-            from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
 
-            record = basis_record_for(existing["id"], MONITOR_CLEARED)
-            update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
+        try:
+            if portal_caller is not None:
+                portal_caller("close", {"id": existing["id"], **updates})
+            else:
+                from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+                from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
+                record = basis_record_for(existing["id"], MONITOR_CLEARED)
+                update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
+        except AwaitingProofRefused:
+            print(f"held: {existing['id']} awaits a post-merge proof", file=sys.stderr)
+            return {"action": "held", "rec_id": existing["id"]}
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}

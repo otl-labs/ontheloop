@@ -22,6 +22,8 @@ from pathlib import Path
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 _ROOT = Path(__file__).resolve().parents[3]
 _CONTRACT = _ROOT / "docs" / "contracts" / "ducklake_telemetry_writer.yaml"
 _LOGIN = "ducklake_telemetry_writer_prod"
@@ -182,7 +184,7 @@ def _invariant(doc: dict, prefix: str) -> str:
     return found[0] if len(found) == 1 else ""
 
 
-def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict) -> list[str]:
+def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict, telemetry_text: str) -> list[str]:
     problems = []
     for prefix in ("Event-journal verbs", "Verification verbs"):
         if _SERVED_ELSEWHERE not in _invariant(shared, prefix):
@@ -201,8 +203,11 @@ def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict) -
     ):
         problems.append("the telemetry reader must carry the moved deadline invariant with its one catalog probe")
     threads = _invariant(telemetry, "Threads and spill")
-    if not all(s in threads for s in ("threads=1", "withdrawn", "/tmp/telemetry-spill")):
+    if not all(s in threads for s in ("threads=1", "only with measured evidence", "/tmp/telemetry-spill")):
         problems.append("the telemetry reader must carry the moved threads-and-spill invariant at threads=1")
+    trial = comment_above(telemetry_text, "audit_invariants")
+    if "withdrawn" in threads or not all(s in trial for s in ("8-thread", "withdrawn", "100 s deadline")):
+        problems.append("the withdrawn 8-thread trial must stand in the comment above audit_invariants, not in the rule")
     return problems
 
 
@@ -213,8 +218,8 @@ def _load(name: str) -> tuple[dict, str]:
 
 def test_reader_contract_routes_production_reads_to_the_telemetry_reader() -> None:
     shared, shared_text = _load("ducklake_reader.yaml")
-    telemetry, _ = _load("ducklake_telemetry_reader.yaml")
-    assert reader_contracts_problems(shared, shared_text, telemetry) == []
+    telemetry, telemetry_text = _load("ducklake_telemetry_reader.yaml")
+    assert reader_contracts_problems(shared, shared_text, telemetry, telemetry_text) == []
     named = shared["verbs"]["named_read"]
     assert 504 not in named["response_codes"] and "read_deadline_exceeded" not in named["typed_errors"]
     at = {
@@ -235,17 +240,21 @@ def test_reader_contract_routes_production_reads_to_the_telemetry_reader() -> No
         lambda s, t: s["audit_invariants"].append("Telemetry slot threads and spill (rec-4474): threads=1."),
         lambda s, t: swap(t, "Event read deadline", "one catalog probe", "a probe"),
         lambda s, t: swap(t, "Threads and spill", "threads=1", "threads=8"),
+        lambda s, t: swap(t, "Threads and spill", "only with measured evidence", "at will"),
+        lambda s, t: swap(t, "Threads and spill", "are serial", "are serial (8 threads withdrawn)"),
         lambda s, t: t.update(audit_invariants=[i for i in t["audit_invariants"] if not i.startswith("Threads and spill")]),
     ]
     for mutate in mutations:
         bad_shared, bad_telemetry = copy.deepcopy(shared), copy.deepcopy(telemetry)
         mutate(bad_shared, bad_telemetry)
-        assert reader_contracts_problems(bad_shared, shared_text, bad_telemetry), mutate
+        assert reader_contracts_problems(bad_shared, shared_text, bad_telemetry, telemetry_text), mutate
+    for word in ("8-thread", "withdrawn", "100 s deadline"):
+        assert reader_contracts_problems(shared, shared_text, telemetry, telemetry_text.replace(word, "x")), word
     for line in ("      504: x", "      event envelope {action: named_read, deadline_ms?}", "  - TELEMETRY_META_SCHEMA pin"):
         live = shared_text.replace("amendment_log:\n", line + "\namendment_log:\n", 1)
-        assert reader_contracts_problems(shared, live, telemetry), line
+        assert reader_contracts_problems(shared, live, telemetry, telemetry_text), line
     history = shared_text.replace("amendment_log:\n", "amendment_log:\n  - summary: dropped deadline_ms and 504\n", 1)
-    assert reader_contracts_problems(shared, history, telemetry) == []
+    assert reader_contracts_problems(shared, history, telemetry, telemetry_text) == []
 
 
 def read_engine_problems(doc: dict, text: str) -> list[str]:

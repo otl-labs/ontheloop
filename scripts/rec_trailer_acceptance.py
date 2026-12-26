@@ -45,13 +45,13 @@ from scripts.backlog_health import probe as probe_mod
 from scripts.ci import trailer_range
 from scripts.ci.deploy_gate import Git, GithubApi
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
-from scripts.ops_portal.closure_gate import ACCEPTANCE_VERDICTS, FAILS, HOLDS, OUT_OF_GRAMMAR, UNMEASURABLE
+from scripts.ops_portal.closure_gate import FAILS, HOLDS, OUT_OF_GRAMMAR, UNMEASURABLE
+from scripts.ops_portal.trailer_rejoin import rejoin
 from scripts.rec_trailer_acceptance_junit import ROUTE_JUNIT, ROUTE_REFUSE, ROUTE_STATIC, classify_grammar
 
 ROOT = Path(__file__).resolve().parents[1]
 
 SOURCE_STATIC = "static"
-SOURCE_JUNIT = "junit"
 
 _CENSUS_ARTIFACT = "trailer_census.json"
 _VERDICT_ARTIFACT = "acceptance_verdict.json"
@@ -206,71 +206,6 @@ def evaluate(entries: list[dict[str, Any]], repo_root: Path, sha: str) -> dict[s
     }
 
 
-def _clean_records(doc: dict[str, Any], census_entries: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    clean: dict[str, dict[str, Any]] = {}
-    for record in doc.get("records") or []:
-        if not isinstance(record, dict):
-            continue
-        rec_id = record.get("rec_id")
-        if not isinstance(rec_id, str) or record.get("verdict") not in ACCEPTANCE_VERDICTS:
-            continue
-        census_entry = census_entries.get(rec_id)
-        if census_entry is None or record.get("acceptance_sha256") != census_entry.get("acceptance_sha256"):
-            continue
-        clean[rec_id] = record
-    return clean
-
-
-def rejoin(
-    census_doc: dict[str, Any],
-    verdict_doc: dict[str, Any],
-    junit_doc: Optional[dict[str, Any]] = None,
-) -> dict[str, dict[str, Any]]:
-    """Rejoin the (untrusted) static verdict_doc, and optionally the (also untrusted) junit_doc,
-    against census_doc's own entries on rec_id + acceptance_sha256 -- mirrors
-    scripts.backlog_health.escalate.rejoin_probe_verdicts. A record for a rec_id census never
-    sent to evaluate, whose verdict is outside ACCEPTANCE_VERDICTS, or whose acceptance_sha256 no
-    longer matches (a stale/tampered artifact) is dropped rather than trusted.
-
-    RAISES if a rec_id carries a clean record in BOTH documents -- two sources for one rec is the
-    TAP hazard at the transport layer, and a routing defect must fail the closure rather than
-    silently electing a winner.
-
-    junit_doc=None is DISTINCT from a present-but-empty document ({"records": []}): it means the
-    junit-verdict job's artifact was never produced at all (e.g. trailer-census itself failed, so
-    the CLI adapter refused to write one). In that case every census entry routed to "junit" is
-    resolved here to a synthetic report_unavailable/unmeasurable record rather than silently
-    carrying no verdict at all -- an absent document and an empty one must not be
-    indistinguishable. Returns {rec_id: record} -- the exact shape update_rec's
-    acceptance_verdict kwarg expects for that rec."""
-    census_entries = {e["rec_id"]: e for e in census_doc.get("entries") or [] if isinstance(e, dict) and e.get("rec_id")}
-
-    clean = _clean_records(verdict_doc, census_entries)
-    junit_clean = _clean_records(junit_doc, census_entries) if junit_doc is not None else {}
-
-    overlap = set(clean) & set(junit_clean)
-    if overlap:
-        raise RuntimeError(
-            f"rec_trailer_acceptance rejoin: rec_id(s) {sorted(overlap)} carry a clean record in "
-            "BOTH the static and junit verdict documents -- two sources for one rec is a routing "
-            "defect, never a winner to elect"
-        )
-    clean.update(junit_clean)
-
-    if junit_doc is None:
-        for rec_id, entry in census_entries.items():
-            if entry.get("route") == ROUTE_JUNIT and rec_id not in clean:
-                clean[rec_id] = {
-                    "rec_id": rec_id,
-                    "sha": entry.get("closing_sha") or census_doc.get("sha", "unknown"),
-                    "acceptance_sha256": entry.get("acceptance_sha256"),
-                    "verdict": UNMEASURABLE,
-                    "source": SOURCE_JUNIT,
-                    "arm": "report_unavailable",
-                }
-    return clean
-
-
 def _current_sha(repo_root: Path) -> str:
     result = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -367,13 +302,17 @@ def cmd_junit_verdict(args: argparse.Namespace) -> int:
 def cmd_close(args: argparse.Namespace) -> int:
     import os  # noqa: PLC0415
 
+    from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+    from scripts.ops_portal import awaiting_proof_tag  # noqa: PLC0415
     from scripts.ops_portal.ci_rca_lifecycle import close_recs_from_trailer  # noqa: PLC0415
 
+    # Before the no-trailer return, so every push reconciles, and before the closes, so a proof merge clears its tags first.
+    reconciled = awaiting_proof_tag.reconcile(ROOT, update_rec)
     census_doc = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
     ids = census_doc.get("ids") or []
     if not ids:
         print("[rec_trailer_acceptance close] no Resolves trailer found -- no-op")
-        return 0
+        return reconciled
 
     verdict_doc = _read_json(args.artifact_dir / _VERDICT_ARTIFACT)
     junit_doc = None
@@ -393,7 +332,7 @@ def cmd_close(args: argparse.Namespace) -> int:
         if found:
             recs_cache[rec_id] = dict(found[0])
 
-    code = 0
+    code = reconciled
     for closing_sha, group_ids in trailer_range.close_groups(census_doc, commit_sha):
         code = max(
             code,

@@ -57,6 +57,7 @@ def _range_seams(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("GithubApi", "Git", "_make_reader"):
         monkeypatch.setattr(m, name, MagicMock())
     monkeypatch.setattr(m, "_current_sha", lambda root: _HEAD)
+    monkeypatch.setattr("scripts.ops_portal.awaiting_proof_tag.reconcile", lambda root, update_rec: 0)
 
 
 def _run_cmd_close(
