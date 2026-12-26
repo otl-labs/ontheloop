@@ -195,6 +195,48 @@ def test_base_blob_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest
     assert findings and all("git show" in f and "nope" in f for f in findings)
 
 
+@pytest.mark.parametrize(
+    ("cause", "said", "then"),
+    [("classification", "", "scripts/zero held no module-location roots"), ("ls-tree", "boom", "zero lock: git ls-tree")],
+)
+def test_a_gated_count_that_cannot_be_made_is_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, said: str, then: str
+) -> None:
+    moved = {"scripts/hot/r.py": None, "scripts/zero/r.py": ROOT + BULK}
+    root = _repo(tmp_path, {**moved, **({CLS_PATH: "directories: [unclosed\n"} if cause == "classification" else {})})
+    real = lock._common.run
+
+    def failing(cmd: list[str], **kwargs: object):  # type: ignore[no-untyped-def]
+        if cmd[1] == "ls-tree" and cause == "ls-tree":
+            return subprocess.CompletedProcess(cmd, 128, b"", b"boom")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(lock._common, "run", failing)
+    unheld, next_one = _locks(_run(root))
+    assert "cannot be counted" in unheld and said in unheld and then in next_one
+
+
+def test_a_file_that_cannot_be_read_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {"scripts/zero/new.py": SITE, "scripts/hot/h.py": BULK}, {"scripts/zero/y.py": "x = 1\n"})
+    real = Path.read_text
+
+    def refused(self: Path, *args: str, **kwargs: str) -> str:
+        if self.name == "y.py":
+            raise PermissionError(13, "refused", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    unread, _again, held = _locks(_run(root))
+    assert "cannot read scripts/zero/y.py" in unread and "scripts/zero/new.py:1" in held
+
+
+def test_a_base_file_the_tree_lacks_is_read_from_git(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE}, {"scripts/zero/far.py": SITE})
+    _git(root, "update-index", "--skip-worktree", "scripts/zero/far.py")
+    (root / "scripts/zero/far.py").unlink()
+    assert _locks(_run(root)) == []
+
+
 def test_lock_is_classified_repository_only() -> None:
     table = release_table.load(_REPO / CLS_PATH)
     row = table.resolve("scripts/checks/hygiene/_zero_lock.py")
