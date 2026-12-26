@@ -36,7 +36,8 @@ diagnostics.
 from __future__ import annotations
 
 import sys
-from typing import Any, Callable, Optional
+from contextlib import AbstractContextManager, contextmanager
+from typing import Any, Callable, Iterator, Optional
 
 _OPS_RECOMMENDATIONS_TABLE = "ops_recommendations"
 
@@ -241,6 +242,31 @@ def run_episode(
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}  # pragma: no cover -- decide() is exhaustive
+
+
+@contextmanager
+def past_refused_closes() -> Iterator[Callable[[str], AbstractContextManager[None]]]:
+    """Let one run go on past a close that update_rec's gate refuses, and still fail.
+
+    Yields step(label), a context manager for one episode. A refusal inside it is printed and kept, and the code after
+    the step runs. On a normal exit from the outer block, one AcceptanceVerdictRefused names every refusal. Any other
+    exception leaves at once: only a refused close is known to have written nothing and to concern one rec.
+    """
+    from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused  # noqa: PLC0415
+
+    refused: list[str] = []
+
+    @contextmanager
+    def step(label: str) -> Iterator[None]:
+        try:
+            yield
+        except AcceptanceVerdictRefused as exc:
+            refused.append(f"{label}: {exc}")
+            print(f"REFUSED CLOSE {refused[-1]}", file=sys.stderr)
+
+    yield step
+    if refused:
+        raise AcceptanceVerdictRefused(f"{len(refused)} refused close(s): {'; '.join(refused)}")
 
 
 def main(argv: Optional[list[str]] = None) -> int:
