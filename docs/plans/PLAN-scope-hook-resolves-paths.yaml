@@ -1,0 +1,198 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: scope-hook-resolves-paths
+intent: >-
+  With an active plan, the scope hook judges an edit by the file it reaches, so a path that climbs out of an in-scope folder with `..`
+  or a symlink is refused, and a call the hook cannot judge is refused instead of let through (rec-7271).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-scope-hook-resolves-paths.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7271 (Medium), a follow-up of rec-6164. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: .claude/hooks/edit_scope_guard.py
+    action: Modify
+    purpose: >-
+      A new helper _reached_from_root(path, root) joins the path to the real root, resolves it with os.path.realpath and returns it
+      relative to that root. The body of main() from the active plan on moves to _judge(tool_input). It resolves the target once,
+      refuses a file outside the root, and compares the rest with the scope entries as today (_file_is_in_scope does not change). The
+      active plan's own path goes through the same helper, so both copies of the prefix strip go (rec-3165). main() calls _judge in a
+      try; any exception prints a BLOCKED message, then the HOOK-BLOCK marker as the last line, and exits 2. The docstring says both.
+  - file: tests/test_edit_scope_guard.py
+    action: Modify
+    purpose: >-
+      Two module-level tests and a small project fixture function, _project, added at the end.
+      test_dot_dot_path_is_judged_by_the_file_it_reaches (rec-7271's acceptance) runs a table of refused and allowed targets with the
+      project reached by its real path and through a symlink, under file_path and notebook_path; its plan also scopes `.` and `..`,
+      which must open nothing. test_a_call_that_cannot_be_judged_is_refused_under_a_plan covers a list, a number, a null byte, a
+      tool_input that is a list, and a marker that is a folder; the first four are allowed with no plan, as edits are.
+bundled_recommendations: [rec-7271, rec-3165]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One hook resolves the path it judges and two tests are added; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With an active plan, an edit whose file is outside the scope or outside the project is refused however its path is spelled.
+  - An edit whose file is in scope is allowed however its path is spelled, also when the project is reached through a symlink.
+  - With an active plan, a call that makes the hook raise is refused with the HOOK-BLOCK line; with no plan every edit is allowed as today.
+  - Each weaker version of verification step 3 fails one of the new tests.
+  - No line of the file's present tests changes, and the hook holds one copy of the path handling.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two new tests; the first is rec-7271's acceptance.
+    command: >-
+      bin/venv-python -m pytest tests/test_edit_scope_guard.py::test_dot_dot_path_is_judged_by_the_file_it_reaches
+      tests/test_edit_scope_guard.py::test_a_call_that_cannot_be_judged_is_refused_under_a_plan -q
+    expected: both pass; red before (they do not exist, and with the hook as rec-6164 leaves it both fail).
+    fix_if: a target is judged wrongly; fix the hook, never the table
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: waive
+    graduation_waiver_reason: The selected tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: The hook as settings.json starts it, on three spellings in this checkout.
+    command: |-
+      export CLAUDE_PROJECT_DIR="$PWD"
+      P=$(mktemp -d)
+      printf 'scope:\n- file: tests/\n' > "$P/plan.yaml"
+      for f in tests/../AGENTS.md docs/../tests/x.py tests/x.py; do
+        rc=0
+        printf '{"tool_name":"Edit","tool_input":{"file_path":"%s/%s"}}' "$PWD" "$f" \
+          | CLAUDE_ACTIVE_PLAN="$P/plan.yaml" bin/venv-python .claude/hooks/edit_scope_guard.py 2>/dev/null || rc=$?
+        echo "$f gives exit $rc"
+      done
+      rm -r "$P"
+    expected: the climb to AGENTS.md exits 2 and both spellings of the tests/ file exit 0; red before (0, 2, 0).
+    fix_if: another exit code; exit 1 means the hook raised outside its guard
+    hermetic: true
+    expected_literals:
+      - "tests/../AGENTS.md gives exit 2"
+      - "docs/../tests/x.py gives exit 0"
+    graduation: waive
+    graduation_waiver_reason: A smoke run of the registered command; step 1's tests hold the behaviour for good.
+  - step: 3
+    phase: pre-deploy
+    action: Four weaker versions of the hook, written to a temporary folder; the new tests fail for each and pass for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import importlib.util
+      import tempfile
+      from pathlib import Path
+
+      import tests.test_edit_scope_guard as t
+
+      SOURCE = t._HOOK_PATH.read_text(encoding="utf-8")
+      TESTS = (t.test_dot_dot_path_is_judged_by_the_file_it_reaches, t.test_a_call_that_cannot_be_judged_is_refused_under_a_plan)
+      WEAKER = {
+          "symlinks not resolved": ("os.path.realpath(os.path.join", "os.path.normpath(os.path.join"),
+          "outside not refused": ('not rel_path.startswith("../") and ', ""),
+          "root not resolved": ("os.path.realpath(root)", "str(root)"),
+          "a crash lets the call through": ("except Exception as exc:", "except KeyError as exc:"),
+      }
+
+
+      def fails(source):
+          with tempfile.TemporaryDirectory() as tmp:
+              hook = Path(tmp) / ".claude" / "hooks" / "edit_scope_guard.py"
+              hook.parent.mkdir(parents=True)
+              hook.write_text(source, encoding="utf-8")
+              spec = importlib.util.spec_from_file_location("edit_scope_guard", hook)
+              t._MOD = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(t._MOD)
+              t.main = t._MOD.main
+              for n, test in enumerate(TESTS):
+                  case = Path(tmp) / str(n)
+                  case.mkdir()
+                  try:
+                      test(case)
+                  except (AssertionError, AttributeError, TypeError, ValueError):
+                      return True
+          return False
+
+
+      assert not fails(SOURCE)
+      for name, (old, new) in WEAKER.items():
+          assert SOURCE.count(old) == 1, name
+          assert fails(SOURCE.replace(old, new)), name
+      print("all", len(WEAKER), "weaker versions refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the new tests do not exist).
+    fix_if: a weaker version passes (add the target that tells it apart), or a pattern is not found once (match it to the built line)
+    hermetic: true
+    expected_literals: ["all 4 weaker versions refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new tests once against edits of the hook's own text, which later work may reword.
+  - step: 4
+    phase: pre-deploy
+    action: The hook suites, rec-3165's acceptance, and the diff only adds lines to the test file.
+    command: |-
+      set -e
+      git fetch origin main --quiet
+      bin/venv-python -m pytest tests/test_edit_scope_guard.py tests/hooks/test_hook_block_marker.py tests/hooks/test_plugin_hooks.py -q
+      test "$(grep -c 'len(root_str)' .claude/hooks/edit_scope_guard.py)" -le 1
+      test "$(git diff --numstat origin/main...HEAD -- tests/test_edit_scope_guard.py | cut -f2)" = 0
+      echo "no line removed"
+    expected: every test passes and the literal is printed; run it on the committed build.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/hooks/edit_scope_guard.py
+    behavior: an edit is judged by the file it reaches, and a file outside the project is never in scope
+    verification_step: 1
+    test_selector: tests/test_edit_scope_guard.py::test_dot_dot_path_is_judged_by_the_file_it_reaches
+    red_green_expectation: red before (tests/../AGENTS.md is allowed), green after
+  - source: .claude/hooks/edit_scope_guard.py
+    behavior: with a plan active, a call that makes the hook raise is refused with the marker line
+    verification_step: 1
+    test_selector: tests/test_edit_scope_guard.py::test_a_call_that_cannot_be_judged_is_refused_under_a_plan
+    red_green_expectation: red before (the hook raises and exits 1, which lets the call through), green after
+constraints:
+  - Build only after rec-6164's build is on main; it adds the notebook_path read this plan's tests use.
+  - The hook's rule stays the same, a file in the plan's scope or the plan itself; no present test or assertion changes (Decision 235).
+  - .claude/settings.json, .claude/hooks/hooks.json and scripts/session/protected_action_match.py do not change.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main e70c1fcd with scope tests/: <root>/tests/../AGENTS.md and an absolute /tests/x.py outside the project are allowed; a list as the path exits 1."
+  - "Newly allowed, by design: a spelling refused today whose file is in scope, such as <root>/docs/../tests/x.py. It meets the hook's stated rule. implement-scope-boundary.yaml's CONTENT map does not name this hook, so Decision 235's class does not cover it."
+  - "Fork settled with notice by a blind consult (Fable): resolve the target with realpath, as never_on_main.py _target_inside_repo does; leave scope entries as written, so a folder swapped for a symlink cannot widen the scope and `.` still matches nothing; refuse on any exception. Brief and answer: /mnt/project-files/code-list-copies/rec-7271/advisor-brief/ (outside the repo)."
+  - "Scope entries in docs/plans: 17,348, none absolute, none with `..`, 4 with `*` (matched literally, as today), so no plan's meaning changes."
+  - "Kept: a payload that is not a JSON object still exits 1, and an edit call with no path is allowed; Claude Code sends neither for a real edit. Bash stays ungated."
+  - "Relative targets stay relative to the project root, as the present tests pin; the payload's cwd is rec-5062."
+  - "Prototype on e70c1fcd plus rec-6164's patch: /mnt/project-files/code-list-copies/rec-7271/PROTOTYPE.diff (outside the repo). The suites of step 4 pass; with rec-6164's hook only the two new tests fail. The full tier was not run on it."
+  - "Overlap: the unbuilt PLAN-hooks-read-project-dir (rec-5955) passes the root into these functions; _reached_from_root takes it as an argument for that. Whichever lands second takes main in. rec-6348 will switch the hook on and wants this first."
+  - "Not bundled: rec-7267 (one home for the path keys) is a different fix in a CODEOWNERS file."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm rec-6164's build is on main (the hook reads notebook_path); if not, stop and tell the coordinator.
+  - .claude/hooks/edit_scope_guard.py, the helper, _judge, the guarded call in main() and the docstring.
+  - tests/test_edit_scope_guard.py, _project and the two tests at the end of the file.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7271 and rec-3165; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
