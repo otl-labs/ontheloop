@@ -76,14 +76,19 @@ class _Lock:
         return True
 
     def read(self, rel: str, side: str) -> str | None:
-        if side == "base" and rel in self.touched:
+        """The text of one side; None, with a finding, when it cannot be read. A base file the tree lacks is read from git."""
+        if side == "base" and (rel in self.touched or not (self.tree / rel).is_file()):
             shown = _git(self.tree, "show", f"{self.base}:{rel}")
             if shown.returncode != 0:
                 err = shown.stderr.decode("utf-8", errors="replace").strip()
                 self.failed.append(f"zero lock: git show {self.base}:{rel} failed: {err}")
                 return None
             return shown.stdout.decode("utf-8", errors="replace")
-        return (self.tree / rel).read_text(encoding="utf-8", errors="replace")
+        try:
+            return (self.tree / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            self.failed.append(f"zero lock: cannot read {rel}: {exc}")
+            return None
 
     def count(self, rel: str, side: str) -> tuple[list[int], list[tuple[int, str]]] | None:
         text = self.read(rel, side)
