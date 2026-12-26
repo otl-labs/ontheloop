@@ -14,9 +14,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from scripts import paths
 from scripts.checks.verification import proof_file
-from scripts.contract_rules import parse_yaml
 from scripts.ops_portal.closure_gate import AWAITING_PROOF_TAG, bound_statuses
 from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
 
@@ -50,7 +51,7 @@ def awaiting_recs(root: Path, sha: str) -> dict[str, list[tuple[str, list[int]]]
         shown = _git(root, "show", f"{sha}:{rel}")
         if shown.returncode != 0:
             raise RuntimeError(f"cannot read {rel} at {sha}: {shown.stderr.strip()}")
-        plan = parse_yaml(shown.stdout)
+        plan = yaml.safe_load(shown.stdout)
         if not isinstance(plan, dict):
             raise RuntimeError(f"{rel} at {sha} is not a mapping")
         if plan.get("implementation_declared") is not True or not proof_file.is_proof_gated(plan):
