@@ -254,6 +254,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contract_rules.py",
             "scripts/checks/verification/**",
             "scripts/roadmap/plan_obligations.py",
+            "scripts/roadmap/plan_rule_triggers.py",
             "scripts/roadmap/plan_decision_drafts.py",
             "scripts/roadmap/approved_text.py",
             "scripts/roadmap/approved_words.py",
