@@ -448,5 +448,5 @@ resource "aws_iam_role_policy" "github_ci_pr" {
 }
 
 # github_ci_apply role and policy migrated to terraform/bootstrap/ (CD.35 Wave 4 / T2.23).
-# github_ci_planner (T2.49 / DEP-12: the merged dual-sub speculative-plan + drift role) lives in
+# github_ci_planner (T2.49 / DEP-12: the drift detection role, trusted from main only) lives in
 # oidc_pipeline_roles.tf, alongside github_ci_deploy.
