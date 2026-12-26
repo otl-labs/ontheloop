@@ -20,7 +20,8 @@ scope:
     action: Modify
     purpose: >-
       The JSON gets a first line with files_scanned, files_skipped and the new terms_not_searched (left-out terms counted by kind, empty
-      when none), then one term per line, so read_input can serve it in parts. Past MAX_TERMS, _terms keeps terms in the order of a new
+      when none), then one term per line, so read_input can serve it in parts. The whole stays one JSON object: the first line ends by
+      opening the terms list and the last line closes it. Past MAX_TERMS, _terms keeps terms in the order of a new
       RANKS tuple: a name removed from a file that stays, a file gone (removed, or the old path of a rename), a name edited, a file
       modified, a file added, a name gone with its file, a name added. A term met twice keeps its better rank. Kept terms are printed in
       today's order. The cap stays 150 terms and 50 hits a term. The module docstring says so.
@@ -30,7 +31,8 @@ scope:
     purpose: >-
       Two new tests. test_a_list_over_the_read_limit_can_be_read_in_full reads a list of more than 128 KB through read_input.serve, call
       by call, and gets it back whole. test_dropped_terms_are_counted_and_old_names_are_kept_first lowers the cap rank by rank and checks
-      the kept terms, their order and the counts. No present test changes.
+      the kept terms, their order and the counts; its files include a class, a file that does not parse and one that is not Python, the lines
+      no test reaches today. No present test changes.
     new_imports: [src.persona_backends.read_input]
 bundled_recommendations: [rec-7359, rec-7356]
 followon_recs: []
@@ -65,6 +67,7 @@ verification_plan:
       (82863918), and a made-up move of scripts.paths that rewrites every importer in the present tree.
     command: |-
       set -e
+      for c in 557a4720 82863918; do git cat-file -e "$c^^{commit}" || { echo "$c or its parent is not in this clone: git fetch --unshallow"; exit 1; }; done
       O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; git fetch -q origin main
       git show "$(git merge-base HEAD origin/main)":scripts/personas/reference_hits.py > "$O/before.py"
       for c in 557a4720 82863918 HEAD; do mkdir "$O/$c"; git archive "$c" | tar -x -C "$O/$c"; done
@@ -96,7 +99,7 @@ verification_plan:
           files, texts = [], {}
           for line in git("diff", "-M", "--name-status", f"{sha}^", sha).splitlines():
               code, *names = line.split("\t")
-              files.append({"filename": names[-1], "status": STATUS[code[0]]})
+              files.append({"filename": names[-1], "status": STATUS.get(code[0], "modified")})
               if code[0] == "R":
                   files[-1]["previous_filename"] = names[0]
               if code[0] != "A" and names[0].endswith(".py"):
@@ -142,12 +145,12 @@ verification_plan:
     action: The module is fully covered by its own test file, the persona suites pass, no persona image input changed, and no present test line changed.
     command: |-
       set -e; git fetch -q origin main
-      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/personas/reference_hits.py
+      bin/venv-python -m pytest tests/personas/test_reference_hits.py -q --cov=scripts.personas.reference_hits --cov-report=term-missing --cov-fail-under=100
       bin/venv-python -m pytest tests/personas tests/persona_contracts -q
       bin/venv-python -m scripts.ci.persona_image_changed --base "$(git merge-base origin/main HEAD)" | grep "run=false"
       test "$(git diff --numstat origin/main...HEAD -- tests/personas/test_reference_hits.py | cut -f2)" = 0
       echo no_test_line_removed
-    expected: the module reads 100%, the suites pass, the image line reads run=false, and the last line prints. Run it on the committed build.
+    expected: the module's own tests reach 100% of its lines (pytest-cov measures it; scripts.test_coverage_checker has no mapping for this folder and would pass unmeasured), the suites pass, the image line reads run=false, and the last line prints. Run it on the committed build.
     fix_if: a line is not covered, a present test failed or changed, or an image input changed (then stop and tell the coordinator)
     hermetic: false
     graduation: waive
@@ -185,7 +188,7 @@ context:
   - "Agents in GitHub agreed on 2026-12-26 that Release Prep takes rec-7356, on two terms: avoid new wording in the reviewer's contract, and check the input's size on a change like rec-6818's. Step 2 does the second."
   - "Readers of the output: read_input (any text), keyed_reads.not_examined (wants an object, so a string gives None as today; rec-7360) and the tests, which parse it. A line passes the read limit only if 50 hits have paths of over 1,200 characters."
   - "Order: PLAN-persona-chain-onto-resolver (rec-5960, unbuilt) edits other lines of reference_hits.py; this one goes first and that one takes it in (agreed 2026-12-26). No open pull request edits either file."
-  - "Prototype: /mnt/project-files/project-config/rec-7356/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 and 2, the coverage check and the persona suites passed on it, and ten ways of breaking the new lines each fail a new test; the full tier was not run on it."
+  - "Prototype: /mnt/project-files/project-config/rec-7356/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 and 2, the coverage run and the persona suites passed on it, and ten ways of breaking the new lines each fail a new test; the full tier was not run on it."
   - "Graduated shard kept as it is, it names other tests of the test file: reviewer-input-reads-declared-source-roots."
   - "Selection budget: breadth_waived (the persona modules are widely reached). Inherent to the change."
   - "Decision scout round 1: NO_FLAGS, CITE 235. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5 -- One term per line lets the reviewing agent retrieve only the part of the list it needs, where today a list over the read limit returns nothing. The effect is limited to one persona's input on large changes."
@@ -193,6 +196,7 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:64a0b5a043377f200cc2acb53bd5901206b10e93df2073c8f94da6c83cb21dd4'}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 1, nits: 4, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160850498385", findings: [{id: "5d:verification_plan[3]", severity: blocking, origin: mechanical, anchor: "verification_plan[3]", subject: "step 3 measures the module's own tests with pytest-cov at 100%; the first new test now reaches the four lines that had no test", disposition: fixed}, {id: "5d:execution_steps[4]", severity: nit, origin: mechanical, anchor: "execution_steps[4]", subject: "tier name dropped", disposition: fixed}, {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "an unknown diff status reads as modified", disposition: fixed}, {id: "5d:verification_plan[2].expected", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", subject: "step 2 first checks that both commits and their parents are in the clone; its results were measured on the prototype", disposition: fixed}, {id: "5d:scope[scripts/personas/reference_hits.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/reference_hits.py].purpose", subject: "says the output stays one JSON object", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -203,7 +207,7 @@ execution_steps:
   - Check that no open pull request edits the two scope files; if one does, stop and tell the coordinator.
   - The two new tests first; see them fail.
   - scripts/personas/reference_hits.py, the ranks and the counts in _terms, then the layout, then the module docstring.
-  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with the Resolves trailer for rec-7359 and rec-7356; read both back as closed.
   - After the merge, read the prepare job of the next code pull request's persona-verdict run on the new main; its review-context line must read files=N, not failed. If it failed, revert.
   - 'Report: what was implemented, verification results'
