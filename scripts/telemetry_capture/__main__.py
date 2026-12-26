@@ -127,20 +127,31 @@ def _cmd_run(
     return 0
 
 
+def _pinned_reader() -> Any:
+    """The routed reader under the profile verify.credentials_available() tests, never AWS_PROFILE (Decision 315 clause 2).
+
+    An unusable setting gives None: the same call then answers False there, so the check ends before any read.
+    """
+    from scripts.aws_profile import pinned_profile  # noqa: PLC0415
+    from scripts.telemetry_capture import read_route  # noqa: PLC0415
+
+    try:
+        profile = pinned_profile()
+    except Exception:  # noqa: BLE001 -- the credential check reports it as no_credentials
+        profile = None
+    return read_route.make_routed_reader(profile=profile)
+
+
 def _run_check(args: argparse.Namespace, result: Any, reader_factory: Callable[[], Any] | None) -> None:
     """The in-session source check, in this already-detached process; imported here so an import failure changes nothing."""
     from scripts.telemetry_capture import verify  # noqa: PLC0415
 
-    if reader_factory is None:
-        from scripts.telemetry_capture import read_route  # noqa: PLC0415
-
-        reader_factory = read_route.make_routed_reader
     verify.run_verify(
         Path(args.transcript),
         args.session_id,
         trigger="detached",
         scheduling_record=result.diag,
-        reader=reader_factory(),
+        reader=(reader_factory or _pinned_reader)(),
         portal=None,
         budget=Budget.start(verify.VERIFY_BUDGET_S),
     )
@@ -320,11 +331,7 @@ def _cmd_verify(args: argparse.Namespace, reader_factory: Callable[[], Any] | No
     if args.assert_zero is not None and args.assert_zero not in verify.ALARM_CLASSES:
         out(f"verify: {args.assert_zero} is not an alarm class")
         return 2
-    if reader_factory is None:
-        from scripts.telemetry_capture import read_route  # noqa: PLC0415
-
-        reader_factory = read_route.make_routed_reader
-    reader = reader_factory()
+    reader = (reader_factory or _pinned_reader)()
     result = verify.run_verify(
         args.tree,
         args.session_id or args.tree.stem,
