@@ -190,9 +190,10 @@ def test_dimension_write_paths_name_the_telemetry_writer() -> None:
             for e in doc["amendment_log"]
         )
     assert "derivations.purpose" in " ".join(_load("ops_projects")["governance"]["write_path"].split())
-    assert "rec-4210" in _text("ops_tenants") and "Plan 3's register_tenant verb (attribute update)" not in _text(
-        "ops_tenants"
-    )
+    tenants = _text("ops_tenants")
+    for field in ("name", "plan"):
+        assert "rec-4210" in comment_above(tenants, "fields", field, "populated_by"), field
+    assert "Plan 3's register_tenant verb (attribute update)" not in tenants
     counters = _load("ops_entity_counters")
     path = " ".join(counters["governance"]["write_path"].split())
     for needle in (
