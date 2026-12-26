@@ -58,8 +58,9 @@ def telemetry_zip(rid: int, job: str = "run", **changes: Any) -> bytes:
     )
 
 
-def listing_page(runs: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
-    """One page as GitHub serves it: rows in the created range, newest first, nothing past the first 1,000 results."""
+def listing(runs: list[dict[str, Any]], path: str) -> tuple[list[dict[str, Any]], int]:
+    """One page and total_count as GitHub serves them: rows in the created range, newest first; past the first 1,000
+    results the page is empty and total_count reads 0."""
     query = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
     low, _, high = query["created"].removeprefix(">=").partition("..")
 
@@ -69,9 +70,25 @@ def listing_page(runs: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
             return not high
         return low <= created and (not high or created <= high)
 
-    rows = sorted((r for r in runs if inside(r)), key=lambda r: str(r.get("created_at")), reverse=True)[:1000]
+    rows = sorted((r for r in runs if inside(r)), key=lambda r: str(r.get("created_at")), reverse=True)
     size, page = int(query["per_page"]), int(query["page"])
-    return rows[(page - 1) * size : page * size]
+    return rows[:1000][(page - 1) * size : page * size], len(rows) if (page - 1) * size < 1000 else 0
+
+
+def listing_page(runs: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
+    return listing(runs, path)[0]
+
+
+def github_runs(runs: list[dict[str, Any]]) -> Any:
+    """A request() that answers every run listing from runs and every other path with the repository record."""
+
+    def request(method: str, path: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
+        if "/runs?" not in path:
+            return 200, b'{"id": 7}'
+        page, total = listing(runs, path)
+        return 200, json.dumps({"total_count": total, "workflow_runs": page}).encode()
+
+    return request
 
 
 class FakeGitHub:
