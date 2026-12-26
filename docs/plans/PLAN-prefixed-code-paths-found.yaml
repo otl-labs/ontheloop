@@ -1,0 +1,297 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: prefixed-code-paths-found
+intent: >-
+  The check on shipping contracts also reads a path to our code when something stands for the project root before it, or when it holds a
+  wildcard, so that no contract sends an adopter to code the release does not contain (rec-7067).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-prefixed-code-paths-found.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7067 (Medium), a review finding on the build of rec-6777 (T4.40 c32). No criterion is claimed.
+closes_criteria: []
+cites: [dec:235, dec:282]
+amends: []
+introduces: []
+scope:
+  - file: scripts/release/shipped_contract.py
+    action: Modify
+    purpose: >-
+      _code_pattern also matches a path straight after a slash and a path that holds *, {x} or <x>; the wildcard is never the whole rest of
+      the path, so tests/** stays the bare folder, which is not judged. A new helper _code_names(value, code) keeps a match that follows a
+      slash only when what stands before it is ./ or one shell expansion ($NAME, ${NAME} or $(...)) that itself starts the path. own_names
+      calls it. _code_ships judges a path with a wildcard or placeholder by the row of the folder before the first one, and, when it holds
+      *, also by each files row it matches; one that does not ship is enough. * and a placeholder stay inside one folder, ** crosses folders.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      New test_a_prefixed_code_path_is_found, placed before test_code_is_looked_for_in_every_declared_source_root: after each of four ways to
+      write the project root, a path to code that does not ship is reported and one that ships is not.
+  - file: tests/release/test_shipped_contract_code_paths.py
+    action: Create
+    purpose: >-
+      Two tests on a small table of their own. test_a_wildcard_is_judged_by_its_folder_and_by_each_file_row_it_matches has ten paths, seven
+      refused and three accepted. test_a_folder_of_the_same_name_elsewhere_is_not_read has seven places that are not the project root. A new
+      file, because the form test file nears its 500-line limit.
+  - file: docs/contracts/vp-red-before.yaml
+    action: Modify
+    purpose: >-
+      collect_only_verbosity_lint gives "$R/bin/venv-python" as an example. This contract ships and bin/ does not, so the example becomes "an
+      interpreter whose path starts with a variable". One new amendment_log entry in terse form; no rule changes. The log is one full row over what Decision 282 allows a
+      change that adds a row, so the same change compacts its oldest one:
+      bin/venv-python -m scripts.checks.contracts.amendment_compact --write --rows 1 docs/contracts/vp-red-before.yaml.
+  - file: docs/contracts/plan-obligations.yaml
+    action: Modify
+    purpose: >-
+      The finding text of coverage_home_unscoped says "test files" in place of "tests/**.py files". The contract is a split row today and
+      ships whole after rec-6798, which keeps that sentence. One new amendment_log entry in terse form; no rule changes.
+bundled_recommendations: [rec-7067]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check reads more spellings of the paths it already looks for; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A path to code that does not ship is reported after ./, $NAME/, ${NAME}/ and $(...)/, and the finding names the path without the prefix.
+  - The same folder name inside another folder (/usr/bin/x, .claude/skills/a/bin/x, $ROOT/sub/bin/x) is not read.
+  - tests/**.py and scripts/checks/deps/validate_h*.py are reported; scripts/checks/<domain>/_manifest.py is not.
+  - No contract that ships is refused after the two rewordings, and no path that a contract holds today and the check reports goes unreported.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The prefix test, which is rec-7067's acceptance.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_a_prefixed_code_path_is_found -q
+    expected: exit 0; red before (the test does not exist, and with only the module unchanged no prefixed path is reported).
+    fix_if: a prefixed path is missed, or reported with its prefix; correct _code_names or _AT_ROOT
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: prefixed-code-paths-found-in-shipped-contracts
+  - step: 2
+    phase: pre-deploy
+    action: A path with a wildcard is judged by its folder and by the file rows it matches.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_shipped_contract_code_paths.py::test_a_wildcard_is_judged_by_its_folder_and_by_each_file_row_it_matches
+    expected: exit 0; red before (the file does not exist).
+    fix_if: a path is judged wrongly; correct _code_ships or _wildcard, never the expected column
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: wildcard-code-paths-judged-in-shipped-contracts
+  - step: 3
+    phase: pre-deploy
+    action: A folder of the same name elsewhere is not read as our code.
+    command: bin/venv-python -m pytest -q tests/release/test_shipped_contract_code_paths.py::test_a_folder_of_the_same_name_elsewhere_is_not_read
+    expected: exit 0; red before (the file does not exist).
+    fix_if: another folder is read as the project's; narrow _AT_ROOT
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: same-named-folder-elsewhere-not-read-in-shipped-contracts
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      On the live table and contracts, the forms the rec names are judged as stated, every contract that ships still ships, plan-obligations.yaml has its new phrase, and each path the
+      old pattern reports in a contract file is still reported, at least as long.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import re
+      from pathlib import Path
+
+      from scripts.checks.contracts import release_table
+      from scripts.release import shipped_contract as sc
+
+      table = release_table.load()
+      for path, ships in {
+          "tests/**.py": False,
+          "scripts/checks/deps/validate_h*.py": False,
+          "scripts/checks/<domain>/_manifest.py": True,
+          "./scripts/checks/registry.py": True,
+          "$ROOT/scripts/validate.py": False,
+      }.items():
+          assert bool(sc.own_names(f"a: see {path}\n", table)) is not ships, path
+      assert sc.unshippable(table, release_table.tracked_paths()) == []
+      assert "tests/**.py" not in Path("docs/contracts/plan-obligations.yaml").read_text(encoding="utf-8")
+      new = sc._code_pattern(Path.cwd())
+      was = new.pattern.replace(sc._PATH_REST, r"[\w./-]*\w").replace(r"(?<![\w.-])", r"(?<![\w./-])")
+      assert sc._PATH_REST not in was and was.startswith(r"(?<![\w./-])")
+      kept = 0
+      for path in Path("docs/contracts").glob("*.yaml"):
+          text = " ".join(path.read_text(encoding="utf-8").split())
+          now = {m.start(): m.group() for m in new.finditer(text)}
+          for m in re.finditer(was, text):
+              if not sc._code_ships(m.group(), table):
+                  name = now[m.start()]
+                  assert name.startswith(m.group()) and not sc._code_ships(name, table), (path, name)
+                  kept += 1
+      assert kept > 100
+      EOF
+    expected: exit 0; red before (tests/**.py is not reported).
+    fix_if: >-
+      a contract that ships is refused; if it is one this plan rewords, finish the rewording, and if it is another, report it as a plan
+      defect. If a path is lost, correct _PATH_REST or _code_ships; keep the names the step reads. If a row of the live table changed what ships, correct the expectation from the table and say so.
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A moment claim about today's table rows; steps 1 to 3 hold the rule on rows of their own.
+  - step: 5
+    phase: pre-deploy
+    action: Put a wrong rule in place of the real one, six in turn; the new tests fail for each and pass for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import re
+
+      import tests.release.test_shipped_contract_code_paths as paths
+      import tests.release.test_shipped_contract_form as form
+
+      sc = form.sc
+      wild = paths.test_a_wildcard_is_judged_by_its_folder_and_by_each_file_row_it_matches
+      other = paths.test_a_folder_of_the_same_name_elsewhere_is_not_read
+
+
+      def fails():
+          try:
+              form.test_a_prefixed_code_path_is_found()
+              for path, ships in wild.pytestmark[0].args[1]:
+                  wild(path, ships)
+              for folder in other.pytestmark[0].args[1]:
+                  other(folder)
+          except AssertionError:
+              return True
+          return False
+
+
+      crossing = sc._wildcard
+      wrong = {
+          "no prefix is the root": ("_AT_ROOT", re.compile(r"(?!)")),
+          "only ./ is the root": ("_AT_ROOT", re.compile(r"(?<![\w./-])\./$")),
+          "any folder is the root": ("_AT_ROOT", re.compile(r"/$")),
+          "no file row counts": ("_wildcard", lambda name: re.compile(r"(?!)")),
+          "a star crosses folders": ("_wildcard", lambda name: crossing(re.sub(r"\*+", "**", name))),
+          "two stars stay in one": ("_wildcard", lambda name: crossing(re.sub(r"\*+", "*", name))),
+      }
+      assert not fails()
+      for what, (attr, value) in wrong.items():
+          real = getattr(sc, attr)
+          setattr(sc, attr, value)
+          assert fails(), what
+          setattr(sc, attr, real)
+      assert not fails()
+      print("all", len(wrong), "wrong rules refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the new test file does not exist).
+    fix_if: a wrong rule passes; add the case that tells it from the real one. Keep the names _AT_ROOT and _wildcard.
+    hermetic: true
+    expected_literals: ["all 6 wrong rules refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new tests once; a registry entry would be a test of the tests.
+  - step: 6
+    phase: pre-deploy
+    action: Both test files and the neighbouring suites pass, the changed module is fully covered, and no present test line changes.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py tests/release/test_shipped_contract_code_paths.py -q --cov=scripts.release.shipped_contract --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_release_classification.py tests/test_plan_obligations.py -q
+      test "$(git diff --numstat origin/main...HEAD -- tests/release/test_shipped_contract_form.py | cut -f2)" = 0
+      echo "no test line removed"
+    expected: both runs pass, shipped_contract.py reads 100%, and the last line prints; run it on the committed build.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 7
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 to 3 carry the durable regressions.
+test_obligations:
+  - source: scripts/release/shipped_contract.py
+    behavior: a path to code that does not ship is reported when something stands for the project root before it
+    verification_step: 1
+    test_selector: tests/release/test_shipped_contract_form.py::test_a_prefixed_code_path_is_found
+    red_green_expectation: red before (nothing is reported), green after
+  - source: scripts/release/shipped_contract.py
+    behavior: a path with a wildcard is judged by its folder and by each file row it matches
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_code_paths.py::test_a_wildcard_is_judged_by_its_folder_and_by_each_file_row_it_matches
+    red_green_expectation: red before (tests/**.py is not reported), green after
+  - source: docs/contracts/vp-red-before.yaml
+    behavior: the contract still ships under the new pattern
+    verification_step: 7
+    command: bin/venv-python -m scripts.validate
+    red_green_expectation: red with the new pattern and the old sentence (validate_release_classification refuses the contract), green after
+  - source: docs/contracts/plan-obligations.yaml
+    behavior: the finding text names no path of ours
+    verification_step: 7
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: >-
+      One phrase of a finding's description, which no code reads. Step 4 asserts that the phrase is gone; once the contract ships whole
+      (rec-6798) validate_release_classification holds it.
+constraints:
+  - No present test, assertion or exception is changed or removed (Decision 235).
+  - The two contract edits change wording only, never a rule, a key or a version number; the one compacted amendment row keeps its date, class and ids (Decision 282).
+  - What ships is read from release-classification.yaml alone; no list of variable names or folders is added.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Selection: breadth_waived (220 to 840 s of tests predicted), declared here. red_overlap: clear."
+  - "Origin: rec-7067, the code review of rec-6777's build (PR 3569), widened by the 2026-12-25 audit to paths with a wildcard."
+  - "The rec says no contract that ships is affected. That was true when it was filed; vp-red-before.yaml ships since rec-6770, so it is reworded here."
+  - "Forks settled by a blind consult 2026-12-26 (/mnt/project-files/project-config/rec-7067/advisor-brief/, outside the repo): a wildcard is judged by its folder plus matching files rows, not by listing the tree, so check and build cannot disagree; ./ and any one shell expansion count as the root. Departure from it: a placeholder is judged by its folder only, because <name> stands for a file still to be written."
+  - "Accepted over-refusals: a wildcard over a folder that mixes both kinds (scripts/checks/**/*.py) is refused, and so is $HOME/bin/x. No contract that ships has either; the finding quotes the words to change."
+  - "Measured 2026-12-26 with the prototype on 36434ae1 over every docs/contracts/*.yaml: new findings are the two reworded values and one in composite-action-shape.yaml (repository_only); no finding of today is lost, though five now quote the whole path. In 17.7 million random strings the pattern lost a finding in 43, each with a root folder's name glued to a wildcard (src/**tests.x)."
+  - "Order: build after rec-7147 (PLAN-deployed-names-in-longer-names), which edits the same module and test file. With it and PR 3632 in, the form test file holds about 479 of 500 lines (counted on the prototype); relief step: measure on main at build time; this plan's test there is seven lines and its node stays in that file, so any other new case goes to the new file."
+  - "Overlap: PLAN-plan-obligations-ship (PR 3577, unbuilt) edits the same sentence of plan-obligations.yaml; whichever builds second takes main in and keeps the words test files. PLAN-table-contracts-ship (PR 3632), PLAN-content-reader-contract-ships and PLAN-ci-rca-taxonomy-split (rows of the same files, no shared lines) and PLAN-verb-contracts-without-history (rec-7130, planned in parallel) are unbuilt too; the later build takes main in."
+  - "Graduated shard shipped-contract-reads-declared-source-roots is kept as it is: its test does not change and still passes."
+  - "Prototype: /mnt/project-files/project-config/rec-7067/PROTOTYPE.diff, on top of rec-7147's (outside the repo; the steps above prove its claims). The full tier was not run on it."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE 235, 282. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.7 2/5. Its one WARN, Decision 282 on the amendment log of vp-red-before.yaml, is taken into that scope row."
+  - "After critique round 2's PROCEED the two contract rows of test_obligations and one assertion in step 4 were added, because validate_plan_documents refused the plan without them; the head that holds them is judged afresh."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fccf8c01effe4ab998fbd8fdd8a523f9f3631a63d10fe0f7d1559391fb094303"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160463387637
+    findings:
+      - {id: "12o:verification_plan[3]", severity: blocking, origin: judgement, anchor: "verification_plan[3]", subject: "step 3 graduates with its own check id", disposition: fixed}
+      - {id: "12n:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "the compaction command names its one file", disposition: fixed}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "step 4 now compares the old pattern with the new over every contract file", disposition: fixed}
+      - {id: "9:execution_steps[1]", severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "the gate on rec-7147's build is kept as it is, as the finding asks", disposition: build-note}
+      - {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "no criterion is claimed and none is owed; kept, as the finding asks", disposition: build-note}
+      - {id: "5d:context[216]", severity: nit, origin: judgement, anchor: "context[216]", subject: "both figures are marked as readings of the prototype", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160467841099
+    findings:
+      - {id: "5d:verification_plan[4]", severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "the prefix test takes no fixture, and the other two are parametrized by one table each (all so in the prototype); step 5 reads them that way", disposition: build-note}
+      - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "a KeyError at now[m.start()] in step 4 means a lost path: the new match began earlier. Correct _code_pattern as its fix_if says", disposition: build-note}
+      - {id: "5d:context[236]", severity: nit, origin: judgement, anchor: "context[236]", subject: "the relief step keeps the test and its node in the form file", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the three examples end in /x, as the test's cases do", disposition: applied-wording}
+      - {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "T4.40 c32 is named only as the origin of rec-6777; no criterion is claimed or closed", disposition: build-note}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "one comment above _PATH_REST says that a path with nothing but wildcards after the folder stays the bare folder (in the prototype)", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm on main that PLAN-deployed-names-in-longer-names is built (_family exists in shipped_contract.py); if not, stop and tell the coordinator.
+  - The two test files first; see the new tests fail on the unchanged module.
+  - scripts/release/shipped_contract.py, then the two contract sentences with their amendment rows, then the three graduation shards.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7067; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
