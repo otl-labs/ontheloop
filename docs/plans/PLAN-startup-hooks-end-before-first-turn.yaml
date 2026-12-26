@@ -5,15 +5,15 @@ handoff_policy:
 slug: startup-hooks-end-before-first-turn
 intent: >-
   Every session's capture starts with its first turn: no repository startup hook runs past the time Claude Code waits before
-  that turn, so the capture pin is in the transcript when the first Stop pass looks for it and no session can finish
-  unrecorded for want of it (NS.6).
+  that turn, so the capture pin is in the transcript when the first Stop pass looks for it, and a slow start no longer
+  leaves a session unrecorded (NS.6).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-startup-hooks-end-before-first-turn.yaml
 phase: >-
   ad_hoc_rec: rec-7249 (High), a capture-timing defect in the session startup hooks; closes no roadmap criterion.
 closes_criteria: []
-cites: []
+cites: [dec:100, dec:235, dec:250, dec:295, dec:298, dec:305]
 amends: []
 introduces: []
 scope:
@@ -23,8 +23,9 @@ scope:
       On a shallow clone the hook starts itself again with --wait, detached (setsid where present) with stdin, stdout and
       stderr closed to it, prints one line saying the history is still being fetched, how to tell when it is complete and
       where the outcome is, and exits 0 at once. The --wait child is today's body unchanged (single --unshallow, 120 s
-      bound, exit 0 on every branch, WARNING lines); its lines are appended to session_start_deepen_history.log in the git
-      directory (git rev-parse --git-path), or dropped when that file cannot be written. The not-a-repository and
+      bound, exit 0 on every branch, WARNING lines); its lines are appended to
+      ontheloop/.local/logs/session_start_deepen_history.log (the clone's own ignored folder, Decision 295 cl.2, made if
+      missing), or dropped when that file cannot be written. The not-a-repository and
       already-complete branches answer in the foreground as today. The header gains the startup-wait reason.
   - file: .claude/hooks/session_start_log_turn.sh
     action: Modify
@@ -53,7 +54,7 @@ acceptance_criteria:
     and fails with main's hook.
   - The full history still arrives in every shallow clone, and a failed fetch is still reported, in the log file the hook names.
   - The capture pin hook's default wait ends before Claude Code's 10 s, shown by a test that fails with main's hook.
-  - "Live: among at least 15 sessions started after the merge, none has its first capture pin after its first turn or no startup pin at all, and no startup hook takes 8 s or more."
+  - "Live: among at least 15 sessions started after the merge, none has its first capture pin after its first turn or no startup pin at all, no startup hook takes 8 s or more, and every session named by a commit merged to main has arrived."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -106,7 +107,7 @@ verification_plan:
       .claude/hooks/session_start_deepen_history.sh "$D/r/.claude/hooks/" && A=$(date +%s%N) && bash
       "$D/r/.claude/hooks/session_start_deepen_history.sh" && B=$(date +%s%N) && echo "hook_ms=$(((B - A) / 1000000))" && for
       i in $(seq 120); do [ -f "$D/r/.git/shallow" ] || break; sleep 1; done; sleep 1; cat
-      "$D/r/.git/session_start_deepen_history.log"; test ! -f "$D/r/.git/shallow" && test $(((B - A) / 1000000)) -lt 1000;
+      "$D/r/ontheloop/.local/logs/session_start_deepen_history.log"; test ! -f "$D/r/.git/shallow" && test $(((B - A) / 1000000)) -lt 1000;
       echo "rc=$?"; rm -rf "$D"
     expected: >-
       hook_ms under 1000 (22 on 2026-12-26), then a clone completed line from 50 to the full commit count, and rc=0
@@ -129,8 +130,11 @@ verification_plan:
     action: >-
       Real sessions, read from the telemetry reader (counts, times and session keys only, about 4 s a session). Set T0 to one
       hour after the implementation merge and run it once at least 15 sessions have started since. For each it compares the
-      place of the first startup pin with that of the first turn and reads the slowest startup hook.
+      place of the first startup pin with that of the first turn and reads the slowest startup hook. That list holds
+      captured sessions only, so the arrival check runs first: its list is the sessions named by commits merged to main
+      (Decision 250 cl.5).
     command: |
+      bin/venv-python -m scripts.telemetry_verify arrival || exit 1
       T0=${T0:?UTC time one hour after the implementation merge, as 2026-12-27T21:00:00} PYTHONPATH=. bin/venv-python - <<'E'
       import json, os
       from datetime import date, datetime, timedelta, timezone
@@ -151,10 +155,10 @@ verification_plan:
       raise SystemExit(0 if len(R) >= 15 and not late and max(m for *_, m in R) < 8000 else 1)
       E
     expected: >-
-      exit 0 and a line with sessions at least 15, late 0 and slowest_startup_hook_ms under 8000 (from 2026-12-25T18:00:00,
+      exit 0; the arrival check passes, then a line with sessions at least 15, late 0 and slowest_startup_hook_ms under 8000 (from 2026-12-25T18:00:00,
       before the fix: sessions 9, late 1, slowest 11445)
     fix_if: >-
-      fewer than 15 sessions means wait, inside the due date; a late session is looked up by its key: one whose checkout
+      a merged session the arrival check misses is a FAIL to trace by its key; fewer than 15 sessions means wait, inside the due date; a late session is looked up by its key: one whose checkout
       predates the merge is left out and named in the proof, any other is a FAIL and names the slow hook
     hermetic: false
     graduation: not-applicable
@@ -187,7 +191,7 @@ context:
   - "MECHANISM, shown by Claude Code's own startup timing (new_plugin_hooks_join_ms, 2.1.358) in two real sessions of 2026-12-26. Fast: slowest hook, the history fetch, 7,975 ms; join 7,981 ms; pin before the first turn; stored normally. Slow: fetch 11,445 ms; join exactly 10,000 ms; every hook record after the first turn; two Stop passes with no pin; nothing stored for 88 minutes. So the join follows the slowest hook and is cut at 10 s."
   - "SPREAD (telemetry reader, 2026-12-26): late sessions 0 of 41 sampled on 18-20 Dec, 4 of 24 on 25 Dec, 1 of 6 on 26 Dec. On 24-26 Dec each late one had a fetch over 10.0 s (10,023 to 15,848 ms) and each on-time one a shorter fetch. The second-slowest startup hook peaks at 4,980 ms over 126 sessions; the pin hook at 1,300 ms."
   - "NOT EXPLAINED: one session of 25 Dec 11:00Z has no startup hook records at all and was stored only after a resume 46 minutes later. A slow fetch is likely (a session started 4 s earlier took 10,023 ms) but not shown; step 6 counts such a session as late."
-  - "DECIDED WITH NOTICE: the script detaches its own fetch. Not chosen: Claude Code's async hook setting, which also works in a trial but drops the hook's plain text, needs the test that forbids async hooks loosened, and waits on the plugin copy; a filtered or bounded fetch, which still grows with the repository or keeps the wrong-answer boundary the hook exists to remove."
+  - "DECIDED WITH NOTICE (Decision 100): the script detaches its own fetch instead of using Claude Code's async hook setting. Async would deliver a JSON message once the fetch ends, but says nothing at the start, while the history is wrong and the agent is already working; it also needs the test that forbids async on every hook loosened (Decision 235) and waits on the plugin copy. The cost: a failed fetch is in the log, not in the conversation; the startup line names the check. A bounded or filtered fetch keeps the wrong-answer boundary or still grows."
   - "DECIDED WITH NOTICE: pin wait 6 s. Past 10 s the pin is late and its base is lost anyway (rec-4641), so the cost is only an unknown base on a stale branch whose fetch ends between 6 and 10 s."
   - "COST ACCEPTED: for about the first 10 to 16 s git log and git blame can be wrong for old paths, now in every new session rather than only slow ones. The hook says so in its startup line. Readers that need depth already check is-shallow (recs_related, dual_run registration, code_drift); rec-3191 owns the one that does not."
   - "A trial with a detached 13 s child under Claude Code 2.1.358 (claude -p): the hook recorded 15 ms, the turn started at once and the child outlived the process."
@@ -195,9 +199,14 @@ context:
   - "Prototype on main c748e5d7: 63 nodes of the step 3 suites green, both new nodes red on main's hooks, step 4 passes. /mnt/project-files/late-capture-pin-rec-7249/prototype.patch; the build may start from it and owns every line."
   - "Graduated shards kept, not edited: cc-web-deepen-hook-unit-suite and capture-pin-base-from-live-main name nodes in the two test files; both keep every assertion."
   - "red_overlap 2026-12-26: clear, no open reds."
-  - "Decision-scout verdict + CITE list: see gate_rounds; filled from round 1."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE dec:235, dec:298, dec:305. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T3.20, T4.23). Serves: NS.6 3/5. Folded: 295 (log under ontheloop/.local/), 100 (async answered above), 250 (arrival check in step 6; intent narrowed)."
+  - "RESIDUAL (Decision 250): a session that never merges and was never captured is in no list step 6 reads; the arrival declaration says the same, and rec-4954 owns the alarm."
   - "PROOF-GATED: the build PR carries no Resolves trailer; the proof PR (docs/plans/proof/startup-hooks-end-before-first-turn.yaml) carries rec-7249's."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:968c17003210ef8816875c169d50949679f168e6290859746ff6175073696e49"
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
