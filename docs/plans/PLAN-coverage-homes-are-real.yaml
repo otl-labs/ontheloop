@@ -1,0 +1,206 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: coverage-homes-are-real
+intent: >-
+  The per-file coverage check measures a changed module by the test file it really has: the decision scripts are no longer skipped, and a
+  module that moves into the ontheloop package keeps its test (rec-6878, rec-7148, rec-7008).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-coverage-homes-are-real.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6878 (Medium), found in review of PR 3464. No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/test_coverage_checker.py
+    action: Modify
+    purpose: >-
+      _NESTED_SUBPACKAGE_TEST_PREFIX gains the row decisions -> decisions/test_, so scripts/decisions/<name>.py maps to
+      tests/decisions/test_<name>.py. _package_source_to_test takes the planned test paths too and, for a/b.py inside a nested source root,
+      returns the first of these that is on disk or planned - (1) the home of scripts/a/b.py, (2) the mirror tests/a/test_b.py, then the
+      folder tests/a/b/ with tests in it, (3) for a module at the top of the root, tests/<root name>_package/test_b.py, (4) the home of src/a/b.py -
+      else the mirror path, as today. (3) exists because a flat tests/test_cli.py would also become the home of every src/**/cli.py,
+      and is not tests/<root name>/ because validate_first_party_packages refuses a second folder named ontheloop with Python in it;
+      (4) is last because it can be a flat file named after the stem alone. The module docstring shows the -m form, the only one that
+      runs. The comments that count the listed packages stop counting them. No threshold or message changes.
+    new_imports: []
+  - file: tests/test_coverage_checker/test_coverage_checker_map.py
+    action: Modify
+    purpose: >-
+      One new test, test_decisions_package_maps_to_its_mirror_tests (every module on disk, so a new one is covered), six lines at the end of
+      the file. The file is at 493 of 500 SLOC, so nothing else is added here. No present test changes.
+  - file: tests/test_coverage_checker/test_package_homes.py
+    action: Create
+    purpose: >-
+      test_a_package_module_prefers_the_home_it_had (nine layouts on a temporary tree: each home, and each pair whose order matters) and
+      test_a_planned_test_is_the_home_of_a_new_package_module.
+  - file: tests/checks/deps/test_package_source_root.py
+    action: Modify
+    purpose: >-
+      Two new tests over the live tree: test_a_moved_module_keeps_its_existing_test_home (every scripts/ and src/ module whose home exists)
+      and test_package_entry_modules_map_to_their_existing_tests (every
+      module of a nested source root has a home on disk that is no scripts/ or src/ module's home). No present test changes.
+  - file: tests/fixtures/package_import.py
+    action: Create
+    purpose: >-
+      package_from_source, a context manager that puts the package's source folder first on the import path and restores the path and the
+      ontheloop entries of sys.modules after. Without it, import ontheloop in pytest finds the settings folder of the same name.
+  - file: tests/ontheloop_package/__init__.py
+    action: Create
+    purpose: Empty, as in the other test folders.
+  - file: tests/ontheloop_package/test_cli.py
+    action: Create
+    purpose: The home of the package's cli.py. Runs main in process for --version (the version lookup replaced) and without arguments.
+  - file: tests/ontheloop_package/test___main__.py
+    action: Create
+    purpose: The home of the package's __main__.py. Runs the package as python -m does and checks that it exits with main's own code.
+bundled_recommendations: [rec-6878, rec-7148, rec-7008]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A path lookup inside one check; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A changed module of scripts/decisions is measured by its own test, and fails the full tier under 100 percent.
+  - Every scripts/ and src/ module whose test home exists has the same home at its path in the package.
+  - Every module of the package has a test home on disk, and cli.py and __main__.py read 100 percent from theirs.
+  - The home of every present scripts/ and src/ module outside scripts/decisions is the one it had at the merge base.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance tests of rec-6878, rec-7008 and rec-7148, then the order of homes, a planned home and the two entry modules.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_coverage_checker/test_coverage_checker_map.py::test_decisions_package_maps_to_its_mirror_tests
+      tests/checks/deps/test_package_source_root.py::test_package_entry_modules_map_to_their_existing_tests
+      tests/checks/deps/test_package_source_root.py::test_a_moved_module_keeps_its_existing_test_home
+      tests/test_coverage_checker/test_package_homes.py::test_a_package_module_prefers_the_home_it_had
+      tests/test_coverage_checker/test_package_homes.py::test_a_planned_test_is_the_home_of_a_new_package_module
+      tests/ontheloop_package/test_cli.py::test_otl_prints_its_version_and_its_help
+      tests/ontheloop_package/test___main__.py::test_running_the_package_exits_with_the_command_code
+    expected: all pass; red before (none is found).
+    fix_if: a moved module's home differs, then the lookup under scripts/ or src/ is skipped or comes after the mirror
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The floor itself, not only the map. Each newly reached module reads 100 percent from its home, and a decision script with an uncovered
+      line fails the check, which skips it today. The broken copy lives in a worktree W, never in this checkout.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet
+      cov() { "$R/bin/venv-python" -m scripts.test_coverage_checker --check-tests --check-coverage --files "$@"; }
+      P=packages/ontheloop-py/src/ontheloop
+      cov scripts/decisions/ids.py scripts/decisions/citations.py $P/cli.py $P/__main__.py scripts/test_coverage_checker.py
+      cd "$W"; printf '\n\ndef unread() -> int:\n    return 1\n' >> scripts/decisions/ids.py
+      if cov scripts/decisions/ids.py > "$W/out.txt"; then echo "the floor missed an uncovered line"; exit 1; fi
+      grep -E "scripts/decisions/ids.py: 9[0-9.]+% line coverage" "$W/out.txt"
+      echo floor_reaches_decisions
+    expected: a passing verdict for the five files, the line that names ids.py under 100 percent, then the last line. Run it on the committed build.
+    fix_if: a module reads under 100, then add the missing test to its home; never add a baseline entry
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It starts one pytest run per module, about 30 s in all, and the full tier's own check does the same for each changed module.
+  - step: 3
+    phase: pre-deploy
+    action: Merge base against build, over every tracked scripts/ and src/ module; only the scripts/decisions rows change.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      cat > "$O/homes.py" <<'EOF'
+      import subprocess
+      from pathlib import Path
+
+      from scripts.test_coverage_checker import ROOT, map_source_to_test
+
+      out = subprocess.run(["git", "ls-files", "scripts/*.py", "src/*.py"], cwd=ROOT, capture_output=True, text=True, check=True)
+      for rel in out.stdout.split():
+          home = map_source_to_test(ROOT / rel)
+          print(rel, home and home.relative_to(ROOT))
+      EOF
+      homes() { (cd "$1" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$1" "$R/bin/venv-python" "$O/homes.py"); }
+      homes "$W" > "$O/base"; homes "$R" > "$O/head"; test "$(wc -l < "$O/base")" -gt 900
+      diff "$O/base" "$O/head" | grep '^[<>]' | tee "$O/changed"
+      test -z "$(grep -v 'scripts/decisions/' "$O/changed")"; grep -q '> scripts/decisions/ids.py tests/decisions/test_ids.py' "$O/changed"
+      test -z "$(git diff --numstat origin/main...HEAD -- tests | awk '$2 != 0')"
+      echo only_decisions_changed
+    expected: the rows of scripts/decisions, None before and a test path after, then the last line. Run it on the committed build.
+    fix_if: another module's home changed, then the package lookup leaked into scripts/ or src/ paths; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/test_coverage_checker.py
+    behavior: the decision scripts have a home, and a package module takes the home its sub-path had
+    verification_step: 1
+    test_selector: tests/test_coverage_checker/test_package_homes.py::test_a_package_module_prefers_the_home_it_had
+    red_green_expectation: red before (the mirror path is returned), green after
+  - source: tests/fixtures/package_import.py
+    behavior: a test imports the package from its source folder and leaves no trace of it
+    verification_step: 1
+    test_selector: tests/ontheloop_package/test_cli.py::test_otl_prints_its_version_and_its_help
+    red_green_expectation: red before (the file does not exist), green after
+constraints:
+  - No present test, assertion, threshold, baseline entry or message is changed or removed (Decision 235).
+  - config/coverage_baseline.yaml gains no entry; a module under 100 percent gets a test.
+  - No other unmapped package joins the map here; rec-2634 and rec-2641 own them.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the
+    limits that message sets."
+  - "Fast tier: nothing is added to its 270 s half. The per-file floor is full tier only (scripts/checks/misc/_manifest.py, full_after_lint)
+    and costs one pytest run per changed module: 2 s for ids.py, 4 s for citations.py. Both read 100 percent today, so no debt appears."
+  - "Why only decisions (measured on 159438a1): of 142 unmapped modules with a mirror test, 72 read under 100 percent and the runs take
+    879 s, so a general rule would put debt on whoever touches them next. rec-2634 and rec-2641 own those."
+  - "Census on main: 645 scripts/ and src/ modules have a home on disk; at their package path 124 would name another one, 123 of them a file
+    that does not exist. On the trial 0 of 647 differ."
+  - "selection_budget on this scope: 74 test files, test half 78 to 297 s, predicted outcome breadth_waived, declared here. The breadth comes
+    from the checker's importers, not from the new tests, which take under 3 s."
+  - "Blind consult (2026-12-26): one explicit row for decisions, not a rule (adopted); -m in the docstring (adopted); entry tests away from
+    flat tests/ paths, since tests/test_cli.py would re-home src/persona_hosts/local_container/cli.py (adopted); keep the mirror rule and
+    rename each test at its move (not adopted: rec-7148's acceptance names the lookup, 123 renames are planned by nobody, and registry
+    entries name such flat test files; its fallback, the old home wins over the mirror, is what this plan does)."
+  - "The checker is also imported by scripts/roadmap/plan_lint through map_source_to_test; its planned argument now reaches package modules."
+  - "Not blocked by PR 3540, which installs the package in CI: the entry tests put the source folder first and replace the version lookup."
+  - "Left out: scripts/CLAUDE.md's list of nested test homes lacks scripts/decisions/ (gated wording, file at its byte cap); reported to the
+    coordinator. rec-3032 and rec-3729 (the by-path form) keep their own acceptance and are not claimed."
+  - "Registry entries kept as they are, since no present test they name changes: backlog-health-package-suite,
+    coverage-checker-map-covers-vp-replay-split, plan-document-concern-split-mapping, roadmap-models-mirror-package-mapping,
+    telemetry-writer-test-homes, coverage-checker-at-100, coverage-checker-package-suite, mapped-coverage-diagnostic-contract."
+  - "Size: the map test file lands at 499 of 500 SLOC and the checker near 483 (trial). If main has grown by the build, measure first; the
+    acceptance test keeps its file and name, so make room by moving the present package test to test_package_homes.py unchanged."
+  - "A trial diff that passes steps 1 to 3 is with the coordinator's handoff. It is a reference, not a patch to apply unread."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Measure the SLOC of the two near-cap files on main, then the new tests; see them fail.
+  - scripts/test_coverage_checker.py, the row, the package lookup and the docstrings.
+  - tests/fixtures/package_import.py and the two entry-module tests.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6878, rec-7148 and rec-7008; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
