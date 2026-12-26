@@ -1,0 +1,126 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: notebook-edits-scope-gated
+intent: >-
+  With an active plan, the scope hook judges a NotebookEdit call by the file it edits, as it judges the other edit tools, so a notebook
+  outside the plan's scope is refused instead of let through (rec-6164).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-notebook-edits-scope-gated.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6164 (Medium), a follow-up of rec-6159. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: .claude/hooks/edit_scope_guard.py
+    action: Modify
+    purpose: >-
+      main() takes the target from file_path, then notebook_path, then path. Today it reads file_path or path only, finds no target in a
+      NotebookEdit call and allows it. One docstring line under "Applies to" names the three keys. Nothing else changes.
+  - file: tests/test_edit_scope_guard.py
+    action: Modify
+    purpose: >-
+      A module table _PATH_KEY maps each edit tool to the key it sends its target under, as tests/hooks/test_never_on_main.py does. A
+      new class TestEveryEditToolIsGatedByItsOwnPathKey holds one test, test_each_edit_tool_is_judged_by_the_key_it_sends. It asserts the
+      table names exactly protected_action_match.EDIT_TOOLS, so a tool added there needs a row here. Then, for each tool with only its
+      own key, a file outside the scope exits 2 with a message naming that file, and a file inside exits 0 with no message.
+bundled_recommendations: [rec-6164]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One hook reads one more key and one test is added; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With an active plan, a NotebookEdit call that carries only notebook_path exits 2 for a notebook outside the scope and 0 for one inside it.
+  - The other edit tools behave as before, and a committed test ties each tool in EDIT_TOOLS to the key it sends.
+  - No line of the file's present tests changes, and no call the hook refuses today is allowed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test.
+    command: bin/venv-python -m pytest tests/test_edit_scope_guard.py::TestEveryEditToolIsGatedByItsOwnPathKey::test_each_edit_tool_is_judged_by_the_key_it_sends -q
+    expected: one test passes; red before (it does not exist, and with main's hook it fails on NotebookEdit).
+    fix_if: a tool is allowed outside the scope or refused inside it; fix the hook, never the assertion
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: waive
+    graduation_waiver_reason: The selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The hook as settings.json starts it, with the absolute notebook_path Claude Code sends.
+    command: |-
+      set -e
+      export CLAUDE_PROJECT_DIR="$PWD"
+      P=$(mktemp -d)
+      printf 'scope:\n- file: notebooks/in.ipynb\n' > "$P/plan.yaml"
+      for f in out in; do
+        rc=0
+        printf '{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"%s/notebooks/%s.ipynb","new_source":"x"}}' "$PWD" "$f" \
+          | CLAUDE_ACTIVE_PLAN="$P/plan.yaml" bin/venv-python .claude/hooks/edit_scope_guard.py 2>/dev/null || rc=$?
+        echo "notebook $f of scope list exit $rc"
+      done
+      rm -r "$P"
+    expected: the outside notebook exits 2 and the inside one 0; red before (both exit 0).
+    fix_if: the outside notebook exits 0 (its key is not read) or the inside one exits 2 (the root prefix is not stripped)
+    hermetic: true
+    expected_literals: ["notebook out of scope list exit 2", "notebook in of scope list exit 0"]
+    graduation: waive
+    graduation_waiver_reason: A smoke run of the registered command; step 1's test holds the behaviour for good.
+  - step: 3
+    phase: pre-deploy
+    action: The hook suites, and the diff only adds lines to the test file.
+    command: |-
+      set -e
+      bin/venv-python -m pytest tests/test_edit_scope_guard.py tests/hooks/test_hook_block_marker.py tests/hooks/test_plugin_hooks.py -q
+      test "$(git diff --numstat origin/main...HEAD -- tests/test_edit_scope_guard.py | cut -f2)" = 0
+      echo "no line removed"
+    expected: every test passes and the literal is printed; run it on the committed build.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/hooks/edit_scope_guard.py
+    behavior: every edit tool is judged by the key it sends, NotebookEdit by notebook_path
+    verification_step: 1
+    test_selector: tests/test_edit_scope_guard.py::TestEveryEditToolIsGatedByItsOwnPathKey::test_each_edit_tool_is_judged_by_the_key_it_sends
+    red_green_expectation: red before (NotebookEdit outside the scope exits 0), green after
+constraints:
+  - The hook only gets stricter; no present test, assertion or refusal changes (Decision 235).
+  - .claude/settings.json, .claude/hooks/hooks.json and scripts/session/protected_action_match.py do not change.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: critique of PLAN-hook-edit-tools-one-home (rec-6159, #2891). The present test_deny_notebook_edit_out_of_scope sends file_path, a key NotebookEdit does not have, so it never saw the gap; it stays as it is."
+  - "Precedent for the key order: never_on_main.py _target_inside_repo and protected_action_match.py tamper_message read file_path, then notebook_path."
+  - "The hook acts only when CLAUDE_ACTIVE_PLAN or .claude/active_plan names a plan, and nothing sets either today; rec-6348 (open) switches it on during builds. This fix is wanted before that."
+  - "Kept: an edit call with no path at all is allowed (test_allow_no_file_path_in_payload). The four tools require their path, so such a call edits nothing."
+  - "Prototype, both files, on 8df82443: /mnt/project-files/code-list-copies/rec-6164/PROTOTYPE.diff (outside the repo). The three suites of step 3 pass; with main's hook only the new test fails. The full tier was not run on it."
+  - "Overlap: the unbuilt PLAN-hooks-read-project-dir (rec-5955) rewrites how both files find the project; whichever lands second takes main in and keeps the notebook_path read and this test. No order between them."
+  - "Not bundled: rec-3165 (Low, repeated prefix strip in the same function) is a tidy-up rec-5955's rewrite touches; rec-5062 changes the cwd the hooks judge by."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - .claude/hooks/edit_scope_guard.py, the one read in main() and the one docstring line.
+  - tests/test_edit_scope_guard.py, the _PATH_KEY table and the new class at the end of the file.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6164; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
