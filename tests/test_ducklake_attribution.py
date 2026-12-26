@@ -54,8 +54,8 @@ def _build_writer_zip(packages_dir: Path, foo_content: str) -> bytes:
 
 
 def _seed_reference(client: _FakeS3Client, pr_sha: str, name: str, zip_bytes: bytes, record: dict[str, Any]) -> None:
-    client.objects[f"lambda-packages/{pr_sha}/{name}"] = zip_bytes
-    client.objects[f"lambda-packages/{pr_sha}/inputs.json"] = json.dumps(record).encode()
+    client.objects[f"lambda-packages/pr/{pr_sha}/{name}"] = zip_bytes
+    client.objects[f"lambda-packages/pr/{pr_sha}/inputs.json"] = json.dumps(record).encode()
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ def test_push_mismatch_without_inputs_record_fails_closed(tmp_path: Path, monkey
     names = ["ducklake-writer.zip"]
     packages_dir = _write_packages(tmp_path, names, content=b"local-bytes")
     sha = "shanoinputsrecord"
-    client = _FakeS3Client(objects={f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes"})
+    client = _FakeS3Client(objects={f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes"})
     monkeypatch.setenv("GITHUB_SHA", "a" * 40)
 
     with pytest.raises(DucklakeArtifactError) as excinfo:
@@ -173,7 +173,7 @@ def test_push_partly_attributed_mismatch_fails_closed(tmp_path: Path, monkeypatc
 
     client = _FakeS3Client()
     _seed_reference(client, pr_sha, "ducklake-writer.zip", pr_writer_bytes, reference)
-    client.objects[f"lambda-packages/{pr_sha}/ducklake-deps-layer.zip"] = pr_layer_bytes
+    client.objects[f"lambda-packages/pr/{pr_sha}/ducklake-deps-layer.zip"] = pr_layer_bytes
     monkeypatch.chdir(repo)
 
     with pytest.raises(DucklakeArtifactError) as excinfo:
@@ -194,7 +194,7 @@ def test_push_unset_merge_sha_fails_closed(tmp_path: Path, monkeypatch: pytest.M
     names = ["ducklake-writer.zip"]
     packages_dir = _write_packages(tmp_path, names, content=b"local-bytes")
     sha = "shaunsetmerge"
-    client = _FakeS3Client(objects={f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes"})
+    client = _FakeS3Client(objects={f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes"})
     monkeypatch.delenv("GITHUB_SHA", raising=False)
 
     with pytest.raises(DucklakeArtifactError) as excinfo:
@@ -207,7 +207,7 @@ def test_push_merge_sha_equals_artifact_sha_fails_closed(tmp_path: Path, monkeyp
     names = ["ducklake-writer.zip"]
     packages_dir = _write_packages(tmp_path, names, content=b"local-bytes")
     sha = "shaselfequal"
-    client = _FakeS3Client(objects={f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes"})
+    client = _FakeS3Client(objects={f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes"})
     monkeypatch.setenv("GITHUB_SHA", sha)
 
     with pytest.raises(DucklakeArtifactError) as excinfo:
@@ -234,8 +234,8 @@ def test_push_inputs_record_not_describing_reference_fails_closed(tmp_path: Path
     }
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes",
-            f"lambda-packages/{sha}/inputs.json": json.dumps(bogus_record).encode(),
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes",
+            f"lambda-packages/pr/{sha}/inputs.json": json.dumps(bogus_record).encode(),
         }
     )
     monkeypatch.setenv("GITHUB_SHA", "c" * 40)
@@ -255,8 +255,8 @@ def test_push_inputs_record_missing_artifact_fails_closed(tmp_path: Path, monkey
     record_without_artifact = {"schema": 1, "tooling": {}, "artifacts": {}}
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes",
-            f"lambda-packages/{sha}/inputs.json": json.dumps(record_without_artifact).encode(),
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes",
+            f"lambda-packages/pr/{sha}/inputs.json": json.dumps(record_without_artifact).encode(),
         }
     )
     monkeypatch.setenv("GITHUB_SHA", "f" * 40)
@@ -288,8 +288,8 @@ def test_push_inputs_record_entries_mismatch_fails_closed(tmp_path: Path, monkey
     }
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": remote_bytes,
-            f"lambda-packages/{sha}/inputs.json": json.dumps(record_with_wrong_entries).encode(),
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": remote_bytes,
+            f"lambda-packages/pr/{sha}/inputs.json": json.dumps(record_with_wrong_entries).encode(),
         }
     )
     monkeypatch.setenv("GITHUB_SHA", "a" * 40)
@@ -307,8 +307,8 @@ def test_push_schema_mismatch_fails_closed(tmp_path: Path, monkeypatch: pytest.M
     wrong_schema_record = {"schema": 0, "tooling": {}, "artifacts": {}}
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes",
-            f"lambda-packages/{sha}/inputs.json": json.dumps(wrong_schema_record).encode(),
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes",
+            f"lambda-packages/pr/{sha}/inputs.json": json.dumps(wrong_schema_record).encode(),
         }
     )
     monkeypatch.setenv("GITHUB_SHA", "d" * 40)
@@ -325,8 +325,8 @@ def test_push_malformed_inputs_record_fails_closed(tmp_path: Path, monkeypatch: 
     sha = "shamalformed"
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes",
-            f"lambda-packages/{sha}/inputs.json": b"{not valid json!!",
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes",
+            f"lambda-packages/pr/{sha}/inputs.json": b"{not valid json!!",
         }
     )
     monkeypatch.setenv("GITHUB_SHA", "e" * 40)
@@ -344,7 +344,7 @@ def test_push_identical_with_preexisting_pointer_fails_closed(tmp_path: Path, mo
     pointer = {"schema": 1, "artifact_sha": "g" * 40, "reason": "DUCKLAKE_ZIP_INPUTS_MOVED", "moved": {}}
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"same-bytes",
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"same-bytes",
             f"lambda-packages/{sha}/superseded-by.json": json.dumps(pointer).encode(),
         }
     )
@@ -368,7 +368,7 @@ def test_push_identical_with_403_shaped_pointer_read_fails_closed(tmp_path: Path
                 raise _NoSuchKeyError("Forbidden", code="403")
             return super().get_object(Bucket=Bucket, Key=Key)
 
-    client = _Forbidden(objects={f"lambda-packages/{sha}/ducklake-writer.zip": b"same-bytes"})
+    client = _Forbidden(objects={f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"same-bytes"})
     monkeypatch.setenv("GITHUB_SHA", "i" * 40)
 
     with pytest.raises(DucklakeArtifactError, match="DUCKLAKE_FETCH_BAD_POINTER"):
@@ -483,14 +483,18 @@ def test_fetch_pointer_target_missing_fails_closed(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_main_upload_only_invokes_expected_build_and_skips_assert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """main()'s --mode upload-only runs exactly `scripts.build_lambda --ducklake-only --profile ""
-    --bucket <bucket>` with no --skip-upload, and never calls assert_and_upload."""
+def test_main_upload_only_invokes_expected_build_and_skips_assert(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """main()'s --mode upload-only builds with --skip-upload, uploads every package itself, all under the
+    pull request's own prefix, and never calls assert_and_upload."""
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.chdir(repo)
+    _write_packages(repo, list(DUCKLAKE_ARTIFACT_NAMES))
+    client = _FakeS3Client()
     fake_boto3 = MagicMock()
-    fake_boto3.client.return_value = _FakeS3Client()
+    fake_boto3.client.return_value = client
     calls: list[Any] = []
 
     def _fake_run(cmd: list[str], **kwargs: Any) -> MagicMock:
@@ -509,8 +513,10 @@ def test_main_upload_only_invokes_expected_build_and_skips_assert(tmp_path: Path
     cmd = calls[0]
     assert "scripts.build_lambda" in cmd
     assert "--ducklake-only" in cmd
-    assert "--skip-upload" not in cmd
-    assert cmd[cmd.index("--bucket") + 1] == "my-bucket"
+    assert "--skip-upload" in cmd
+    prefix = f"lambda-packages/pr/{'a' * 40}/"
+    assert set(client.objects) == {prefix + name for name in (*DUCKLAKE_ARTIFACT_NAMES, "inputs.json")}
+    assert f"DUCKLAKE_PR_UPLOAD_OK: 10 packages and inputs.json at {prefix}" in capsys.readouterr().out
 
 
 def test_upload_only_writes_inputs_record_after_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -540,7 +546,7 @@ def test_upload_only_writes_inputs_record_after_build(tmp_path: Path, monkeypatc
 
     build_calls = [c for c in mock_run.call_args_list if "scripts.build_lambda" in c.args[0]]
     assert len(build_calls) == 1
-    key = f"lambda-packages/{sha}/inputs.json"
+    key = f"lambda-packages/pr/{sha}/inputs.json"
     assert key in client.objects
     record = json.loads(client.objects[key])
     assert record["schema"] == 1

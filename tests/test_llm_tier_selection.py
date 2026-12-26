@@ -11,6 +11,8 @@ import pytest
 import yaml
 
 from scripts.llm import tier_selection as ts
+from scripts.paths import resolve
+from tests.fixtures import litellm_capture as cap
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CONTRACTS = ("docs/contracts/inference-provider.yaml", "docs/contracts/project-configuration.yaml")
@@ -366,6 +368,7 @@ def test_cli_check_real_tree(capsys: pytest.CaptureFixture[str]) -> None:
 def test_cli_check_same_vendor_fixture(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     provider, config = ts.load(_ROOT)
     _same_vendor(provider, config)
+    cap.contracts_copy(tmp_path)
     for rel, data in zip(_CONTRACTS, (provider, config), strict=True):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -390,3 +393,22 @@ def test_load_non_mapping_file_names_path(tmp_path: Path) -> None:
     (tmp_path / _CONTRACTS[0]).write_text("- a\n- b\n", encoding="utf-8")
     with pytest.raises(ts.TierSelectionError, match="inference-provider.yaml"):
         ts.load(tmp_path)
+
+
+def test_load_capability_reads_the_project_file_and_refuses_an_unusable_one(tmp_path: Path) -> None:
+    root = cap.contracts_copy(tmp_path)
+    built_in = ts.load_capability(root)
+    members = {**built_in.members, "plan_critic": built_in.members["decision_scout"]}
+    settings = resolve(root, release_root=root).project_file
+    body = yaml.safe_load(settings.read_text(encoding="utf-8"))
+    body.setdefault("project", {})["capability_class"] = {"members": members}
+    settings.write_text(yaml.safe_dump(body), encoding="utf-8")
+    assert ts.load_capability(root) == ts.Capability(members, built_in.classes)
+    assert members != built_in.members
+
+    settings.write_text("schema_version: 1\nproject: {capability_class: {members: []}}\n", encoding="utf-8")
+    with pytest.raises(ts.TierSelectionError, match="cannot read the capability class settings"):
+        ts.load_capability(root)
+    settings.unlink()
+    with pytest.raises(ts.TierSelectionError, match="cannot read the capability class settings"):
+        ts.load_capability(root)

@@ -13,8 +13,8 @@ from scripts.checks.contracts import _glossary_stock as gs
 _NOTE = '> **Update (DATE):** Where "platform" or "product" here names a side, read it through the rows.'
 _DATA: dict[str, Any] = {
     "read_as": {"note": _NOTE, "noted_decisions": [27], "records": ["docs/DECISIONS.md", "docs/plans/"]},
+    "identifiers": ["agent-platform-*"],
     "relative_words": {
-        "identifiers": "agent-platform-*",
         "platform": {"say_instead": "On The Loop"},
         "product": {"say_instead": "adopter product"},
     },
