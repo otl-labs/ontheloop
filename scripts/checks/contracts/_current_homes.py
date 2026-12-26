@@ -64,6 +64,7 @@ def check_homes(
     expected: Mapping[str, str | None],
     items: dict[str, set[str]],
     decs: set[int],
+    grammar: re.Pattern[str],
 ) -> list[str]:
     """expected: each row id's local home path, or None when its local home is not a repository file."""
     out: list[str] = []
@@ -71,7 +72,7 @@ def check_homes(
         entry = homes.get(row.id)
         if entry is None:
             continue
-        if not _resolves(entry.owning_item, items, decs):
+        if not _resolves(entry.owning_item, items, decs, grammar):
             out.append(f"setting {row.id}: current home owning_item {entry.owning_item!r} does not resolve")
         if entry.status != "resolved":
             continue
