@@ -1,0 +1,198 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: verb-contracts-without-history
+intent: >-
+  The shipped text of the DuckLake verb contracts is true for any deployment. A plan label, two dates and the story of one trial leave the
+  rules for the comments beside them, and the shipped-contract check refuses a work label anywhere and a date in a rule, so neither comes
+  back unseen (rec-7130).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-verb-contracts-without-history.yaml
+phase: T4.40 (c32, a review follow-up of rec-6779; closes no criterion, c32 flips when rec-5589's last child closes)
+closes_criteria: []
+cites: [dec:235, dec:275, dec:282, dec:290, dec:294]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/ducklake_writer.yaml
+    action: Modify
+    purpose: >-
+      The table allow-list invariant drops "(slice 2a-2 plan 3)". One terse amendment row.
+  - file: docs/contracts/ducklake_telemetry_writer.yaml
+    action: Modify
+    purpose: >-
+      The size-cap invariant drops "(measured 2026-10-09)". The blob-row invariant drops "from 2026-10-15 on" and the clause about earlier
+      rows; its other sentences stay. The comment above audit_invariants takes both dates and that clause. One terse amendment row. The file
+      stays under its 49152-byte cap (48,729 in the prototype, Decision 275).
+  - file: docs/contracts/ducklake_telemetry_reader.yaml
+    action: Modify
+    purpose: >-
+      The threads-and-spill invariant states the rule (threads=1; a higher count only with measured evidence that the slowest served read ends
+      inside its deadline) and no longer tells the 8-thread trial, which the comment above audit_invariants takes whole. One terse
+      amendment row.
+  - file: scripts/release/shipped_contract.py
+    action: Modify
+    purpose: >-
+      own_names also refuses a work label ("slice 2a-2", "plan 3") in any value or key, as one more _OWN_NAMES row, and an ISO date in a value
+      under audit_invariants, where a date is when this repository measured or changed something. Dates elsewhere stay allowed.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      Three cases join test_a_name_only_this_repository_has_is_found (two labels found, near misses not), and
+      test_a_date_is_found_in_a_rule_and_nowhere_else is new.
+  - file: tests/checks/contracts/test_telemetry_blob_contracts.py
+    action: Modify
+    purpose: The writer contract's test also requires both dates in the comment above audit_invariants.
+  - file: tests/checks/contracts/test_telemetry_production_cutover.py
+    action: Modify
+    purpose: >-
+      reader_contracts_problems takes the telemetry reader's text. It requires "only with measured evidence" in the rule, requires "8-thread",
+      "withdrawn" and "100 s deadline" in the comment above audit_invariants, and refuses "withdrawn" in the rule; five mutations join
+      the red cases.
+    new_imports: [tests.fixtures.contract_comments]
+bundled_recommendations: [rec-7130]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Contract text and one text check change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The shipped forms of ducklake_writer, ducklake_telemetry_writer and ducklake_telemetry_reader hold no plan label, no date in a rule and no account of the 8-thread trial.
+  - Each fact taken out stands in the comment above audit_invariants of its own file, but for the plan label, which is dropped with nothing to keep.
+  - own_names refuses a work label in any value or key and an ISO date under audit_invariants, and accepts a date anywhere else.
+  - Every contract that ships today still ships.
+  - No verb, answer or limit of the three contracts changes, and no rule but one. The threads rule now says what the measured evidence must show, which the trial's own account said before. The needle "withdrawn" moves from the rule to the comment above it, required there and refused in the rule; no other assertion changes but to refuse more.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7130's acceptance.
+    command: test "$(grep -c 'slice 2a-2 plan 3' docs/contracts/ducklake_writer.yaml)" = 0 && test "$(grep -c 'measured 2026-10-09' docs/contracts/ducklake_telemetry_writer.yaml)" = 0
+    expected: exit 0; red before (both phrases stand).
+    fix_if: a phrase is still there, in a rule or in the new comment; reword the comment
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: own_names, run on every shipping contract by validate_release_classification, holds the general rule from now on.
+  - step: 2
+    phase: pre-deploy
+    action: Each contract ships clean; put its old history back and the check refuses it, naming only what was put back.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import yaml
+
+      from scripts.checks.contracts import release_table
+      from scripts.paths import contract
+      from scripts.release import shipped_contract as sc
+
+      table = release_table.load(sc.current().project_root / release_table.CONTRACT_REL)
+      PLANTS = {
+          "ducklake_writer.yaml": ("the telemetry verbs, so", "the telemetry verbs (slice 2a-2 plan 3), so", "a work label"),
+          "ducklake_telemetry_writer.yaml": ("this writer commits has", "this writer commits from 2026-10-15 on has", "a date"),
+          "ducklake_telemetry_reader.yaml": ("are serial; a", "are serial (measured 2026-10-09); a", "a date"),
+      }
+      for name, (now, before, what) in PLANTS.items():
+          text = contract(name).read_text(encoding="utf-8")
+          assert sc.own_names(sc.shipped_form(name, text), table, name=name) == [], name
+          assert text.count(now) == 1, (name, now)
+          found = sc.own_names(sc.shipped_form(name, text.replace(now, before)), table, name=name)
+          assert found and all(f" names {what} (" in f for f in found), (name, found)
+      print("own history refused in", len(PLANTS), "contracts")
+      EOF
+    expected: exit 0 and the literal printed; red before (the first anchor phrase is absent until the label is removed).
+    fix_if: a clean form is refused, or planted history passes; the pattern or the wording is wrong
+    hermetic: true
+    expected_literals: ["own history refused in 3 contracts"]
+    graduation: waive
+    graduation_waiver_reason: The two rules are held by the unit tests of step 3, and every full tier runs the check on the real contracts.
+  - step: 3
+    phase: pre-deploy
+    action: The tests of the check, and of the two contracts whose facts moved to a comment.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_shipped_contract_form.py::test_a_name_only_this_repository_has_is_found
+      tests/release/test_shipped_contract_form.py::test_a_date_is_found_in_a_rule_and_nowhere_else
+      tests/release/test_shipped_contract_form.py::test_a_verb_contract_ships
+      tests/checks/contracts/test_telemetry_blob_contracts.py::test_writer_contract_carries_begin_blobs_and_the_claim_check
+      tests/checks/contracts/test_telemetry_production_cutover.py::test_reader_contract_routes_production_reads_to_the_telemetry_reader
+    expected: every test passes; red before (the date test is not found).
+    fix_if: a test fails; the wording, the comment or the pattern is wrong, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/release/shipped_contract.py
+    behavior: a work label anywhere, or a date in a rule, keeps a contract from shipping, and a date elsewhere does not
+    verification_step: 3
+    test_selector: tests/release/test_shipped_contract_form.py::test_a_date_is_found_in_a_rule_and_nowhere_else
+    red_green_expectation: red before (the test does not exist and own_names returns nothing), green after
+  - source: docs/contracts/ducklake_writer.yaml
+    behavior: the shipped contract names no plan label
+    verification_step: 3
+    test_selector: tests/release/test_shipped_contract_form.py::test_a_verb_contract_ships
+    red_green_expectation: red with the new check on the old text, green after
+  - source: docs/contracts/ducklake_telemetry_writer.yaml
+    behavior: both dates stand in the comment above audit_invariants
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_telemetry_blob_contracts.py::test_writer_contract_carries_begin_blobs_and_the_claim_check
+    red_green_expectation: red before (the comment holds neither date), green after
+  - source: docs/contracts/ducklake_telemetry_reader.yaml
+    behavior: the rule states the thread limit, and the trial stands in the comment above it
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_telemetry_production_cutover.py::test_reader_contract_routes_production_reads_to_the_telemetry_reader
+    red_green_expectation: red before (the rule tells the trial), green after
+constraints:
+  - Nothing is loosened (Decision 235). The one needle that leaves a rule ("withdrawn") is required in the comment above it, and refused in the rule.
+  - Only the text named in scope changes in the three contracts; nothing under src/ changes, so nothing is deployed.
+  - A new amendment row is terse, with date, semantic_break, change_class and a summary of at most 160 characters that names rec-7130 or this plan (Decision 282 cl.4).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The rec names four contracts. ducklake_reader.yaml holds no label, date or trial (read 2026-12-26 in its shipped form), so it is not in scope; rec-7099 owns its own wrong sentence."
+  - "Measured on main 8df82443 with PR 3632 (rec-6781), 35 shipping contracts: the label stands only in ducklake_writer.yaml, and a date under audit_invariants only in ducklake_telemetry_writer.yaml. Legitimate dates elsewhere (exclude_before, amendment-form examples, updated_at) are why the date rule covers rules only."
+  - "Blind consult (Fable, 2026-12-26), all four points adopted: the guard sits in own_names, dates under audit_invariants only, facts go to the comment above audit_invariants, and the test needle moves there. Adapted: the blob-row rule also drops the producer-helper clause, which only explained this repository's older rows; the writer itself checks every row (src/common/ducklake_telemetry_blobs.py verify_blob_rows)."
+  - "Limit: no pattern finds undated history such as the trial; the production-cutover test refuses that one in the rule."
+  - "Prototype: /mnt/project-files/project-config/rec-7130/build-kit/prototype.patch (outside the repo) on 8df82443. Steps 1 to 3 pass on it (run 2026-12-26), and so do 116 tests of the four test files; the full tier was not run."
+  - "Overlap: rec-7147 and rec-7067 (being planned) change other patterns of shipped_contract.py; PRs 3632 and 3634 and rec-6780's held build edit other parts of test_shipped_contract_form.py; PR 3537 edits other lines of ducklake_telemetry_writer.yaml and makes it shorter. Whichever lands second takes main in and reads wc -c again."
+  - "Graduated shards kept as they are, since the nodes they name stay: shared-reader-holds-no-telemetry-grant, shipped-contract-reads-declared-source-roots, telemetry-blob-contracts, telemetry-cutover-contract-text, telemetry-cutover-stale-reference-guard, telemetry-writer-contract-states-production."
+  - "Breadth: selection_budget reads breadth_waived (244 test files, 266 to 956 s predicted), which comes from shipped_contract.py's importers; declared here."
+  - "Not carried: rec-7131 and rec-7163 (two other wordings of the telemetry writer contract), rec-7100 (a comment in shipped_contract.py) and rec-7154 (another assertion of the blob test) are separate fixes."
+  - "Decision-scout round 1 FLAGS_FOUND (WARN on Decision 282: the size fallback named rows that cl.3 keeps; replaced by Decision 275 cl.3's step). CITE 235, 275, 282, 294. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3 (T3.22, T2.54, T4.23). Serves: NS.7 2/5."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:70b59607142a55c6993a1f39a6449393d50b4a4cda0498bbc8d1ffc8a59a813f"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160453101133
+    findings:
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the amendment_log names another plan label; the criterion now says the label is dropped with nothing to keep", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: mechanical, anchor: "test_obligations[0]", subject: "BUILD NOTE: the work-label half of this behaviour is held by test_a_name_only_this_repository_has_is_found, which step 3 runs too; keep its new cases", disposition: build-note}
+      - {id: "7:context", severity: nit, origin: mechanical, anchor: "context", subject: "the scout's Serves line is added", disposition: applied-wording}
+      - {id: "6:constraints[2]", severity: nit, origin: mechanical, anchor: "constraints[2]", subject: "a terse row's summary names the rec or the plan (Decision 282 cl.4)", disposition: applied-wording}
+      - {id: "5c:scope[3]", severity: nit, origin: judgement, anchor: "scope[3]", subject: "BUILD NOTE: the pattern is slice(s) or plan(s), one space, a digit, any case; the cases hold a capital (Plan 3) and near misses (slice-2, floorplan 3); a number in words is not covered", disposition: build-note}
+      - {id: "5d:verification_plan/step-2", severity: nit, origin: mechanical, anchor: "verification_plan/step-2", subject: "the red-before reason now names the absent anchor phrase", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the criterion now names the threads rule's evidence condition as the one rewording", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/release/shipped_contract.py and its tests first; validate_release_classification then names the writer and telemetry writer contracts.
+  - The three contracts, each with its comment and amendment row, then the two contract tests; read wc -c of ducklake_telemetry_writer.yaml. If it is over 49152 after main is merged in, shorten the new comment by naming this plan for the detail (Decision 275 cl.3); never raise the cap.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7130; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
