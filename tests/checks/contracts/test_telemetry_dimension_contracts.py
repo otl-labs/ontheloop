@@ -38,8 +38,9 @@ def test_dimension_contracts_shape() -> None:
             "history=year(created_timestamp), month(created_timestamp), day(created_timestamp); "
             f"current=bucket(8, {partition_key})"
         )
-        assert "rec-4121" in doc["governance_notes"]  # the history MERGE-on-ULID residual is named
-        assert "rec-4024" in doc["governance_notes"] and "Decision 181" in doc["governance_notes"]  # per-invariant coverage
+        owners = comment_above(_text(doc["contract"]["id"]), "governance_notes")
+        assert "Known residual: history MERGE-on-ULID" in doc["governance_notes"] and "rec-4121" in owners
+        assert "rec-4024" in owners and "Decision 181" in doc["governance_notes"]  # per-invariant coverage
         assert any("write_boundary=registration" in line for line in doc["audit_invariants"])
     t_fields, p_fields = tenants["fields"], projects["fields"]
     assert t_fields["tenant_id"]["$ref"].startswith("tenant-id.yaml")
@@ -179,7 +180,7 @@ def test_dimension_write_paths_name_the_telemetry_writer() -> None:
         write_path = " ".join(doc["governance"]["write_path"].split())
         assert (
             verb in write_path
-            and _TELEMETRY_WRITER in write_path
+            and "the telemetry writer Lambda (ducklake_telemetry_writer.yaml, Decision 291)" in write_path
             and "ducklake_writer Lambda, in the telemetry" not in write_path
         )
         assert "write_boundary=registration" in write_path  # the generic-verb refusal sentence is kept

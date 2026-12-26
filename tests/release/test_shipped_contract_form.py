@@ -441,7 +441,20 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
 
 @pytest.mark.parametrize(
     "name",
-    ["telemetry-model-usage", "telemetry_agents", "telemetry_observations", "telemetry_sessions", "telemetry_transcripts"],
+    [
+        "ops_decisions",
+        "ops_entity_counters",
+        "ops_projects",
+        "ops_recommendations",
+        "ops_tenants",
+        "telemetry-model-usage",
+        "telemetry_agents",
+        "telemetry_observations",
+        "telemetry_persona_findings",
+        "telemetry_sessions",
+        "telemetry_transcripts",
+        "verification-registry",
+    ],
 )
 def test_a_table_contract_ships(name: str) -> None:
     shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
