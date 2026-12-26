@@ -480,6 +480,18 @@ def test_contract_population_ships_without_our_rows() -> None:
             sc.shipped_form(name, yaml.safe_dump(back))
 
 
+def test_the_glossary_ships_and_may_only_mention_this_repository() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    form = sc.shipped_contract("glossary.yaml")
+    mentions = sorted(path for _name, path, _what in sc.MENTIONED)
+    assert sorted(n.split()[0] for n in sc.own_names(form, table)) == mentions
+    used = form.replace("the upstream repository", "this repository", 1)
+    assert sc.own_names(form, table, name="glossary.yaml") == [] and used != form
+    assert sc.own_names(used, table, name="glossary.yaml")
+    assert sc.own_names(form.replace("written: this repository", "written: rec-12"), table, name="glossary.yaml")
+    assert sc.own_names(form, table, name="session-id.yaml")
+
+
 @pytest.mark.parametrize(
     ("row", "ships"),
     [
