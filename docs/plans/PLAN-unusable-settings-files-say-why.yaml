@@ -29,7 +29,8 @@ scope:
     action: Modify
     purpose: >-
       _read reports a file that cannot be opened or is not UTF-8 as current_homes.py does, "<name>: cannot be read (<type>)", and takes
-      role as FileRole, so the type ignore goes. _missing says so when a row's applies_when has none of the declared forms. _paths calls
+      role as FileRole, so the type ignore goes. _missing says so when a row's applies_when has none of the declared forms, without
+      repeating what it holds. _paths calls
       roots.current(env=env) and no longer reads the private roots._override. Settings gets a docstring: load() reads the files, the flags
       and the environment, get() reads none of them again.
     new_imports: []
@@ -42,13 +43,15 @@ scope:
     action: Modify
     purpose: >-
       Three new tests: a value that cannot be built is one finding with its place and without the value (five cases), text nested past the
-      limit, and an unusable registry (three cases). No present test changes.
+      limit, and an unusable registry (three cases: a value that cannot be built, not UTF-8, and no keys, which is caught today).
+      SettingsError is imported on a new line or in the test, so no present line changes.
     new_imports: []
   - file: tests/settings/test_loader.py
     action: Modify
     purpose: >-
-      Four new tests: an unusable project or clone file (not UTF-8, an impossible date), a file the system will not open, the environment
-      read once at load (rec-5945's acceptance) and an odd applies_when (rec-5964's acceptance, three cases). No present test changes.
+      Four new tests: an unusable file (four cases: the project and the clone file, each not UTF-8 and with an impossible date), a file the
+      system will not open, the environment read once at load (rec-5945's acceptance) and an odd applies_when (rec-5964's acceptance, three
+      cases: a mapping without a declared key, one with a port alone, and None). No present test changes.
     new_imports: []
   - file: tests/test_paths_roots.py
     action: Modify
@@ -117,17 +120,31 @@ verification_plan:
     graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
   - step: 3
     phase: pre-deploy
-    action: The three modules are fully covered, types hold without the ignore, the users of parse_text and load pass, and no present test line changes.
+    action: Every line the build changes in the three modules runs, types hold without the ignore, the users of parse_text and load pass, and no present test line changes.
     command: |-
-      set -e
-      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/settings/schema.py scripts/settings/loader.py scripts/paths/roots.py
+      set -e; O=$(mktemp -d)
+      bin/venv-python -m pytest -q tests/settings tests/test_paths_roots.py --cov=scripts.settings.schema --cov=scripts.settings.loader --cov=scripts.paths.roots --cov-report=json:"$O/cov.json"
+      bin/venv-python - "$O/cov.json" <<'EOF'
+      import json, re, subprocess, sys
+      from pathlib import Path
+      files = json.loads(Path(sys.argv[1]).read_text())["files"]
+      for name in ("scripts/settings/schema.py", "scripts/settings/loader.py", "scripts/paths/roots.py"):
+          diff = subprocess.run(["git", "diff", "-U0", "origin/main...HEAD", "--", name], capture_output=True, text=True, check=True).stdout
+          hunks = re.findall(r"^@@ .*\+(\d+)(?:,(\d+))? @@", diff, re.M)
+          changed = {n for start, count in hunks for n in range(int(start), int(start) + int(count or 1))}
+          assert changed, f"{name}: not changed"
+          assert not changed & set(files[name]["missing_lines"]), (name, sorted(changed & set(files[name]["missing_lines"])))
+      print("every_changed_line_runs")
+      EOF
       bin/venv-python -m mypy scripts/settings scripts/paths scripts/llm
       test "$(grep -cE 'type: ignore|_override\.get' scripts/settings/loader.py)" = 0
       bin/venv-python -m pytest -q -n 4 tests/settings tests/llm tests/telemetry_capture $(grep -rlE 'scripts\.settings|environment_reads|current_homes|aws_profile|project_region|actions_capacity' --include='test_*.py' tests/checks tests/ci tests/personas)
       test "$(git diff origin/main...HEAD -- tests/settings tests/test_paths_roots.py tests/llm | grep -c '^-[^-]')" = 0
       echo no_test_line_removed
-    expected: the modules at 100%, no failure, and the last line prints. Run it on the committed build.
-    fix_if: a line is not covered, a present test fails, or a present test line changed; then restore it
+    expected: >-
+      every_changed_line_runs and no_test_line_removed print, and nothing fails. Run it on the committed build. scripts.test_coverage_checker
+      has no mapping for scripts/settings and skips it in silence, so it proves nothing here.
+    fix_if: a changed line does not run, a present test fails, or a present test line changed; then add the case or restore the line
     hermetic: false
     graduation: waive
     graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
@@ -142,10 +159,15 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
 test_obligations:
   - source: scripts/settings/schema.py
-    behavior: a value or nesting the parser cannot build is one finding that gives the place and not the value
+    behavior: a value the parser cannot build is one finding that gives the place and not the value
     verification_step: 1
     test_selector: tests/settings/test_schema.py::test_a_value_that_cannot_be_built_is_one_finding
     red_green_expectation: red before (ValueError, KeyError, IndexError or AttributeError leaves parse_text), green after
+  - source: scripts/settings/schema.py
+    behavior: text nested past the recursion limit is one finding
+    verification_step: 1
+    test_selector: tests/settings/test_schema.py::test_text_nested_past_the_recursion_limit_is_one_finding
+    red_green_expectation: red before (RecursionError leaves parse_text), green after
   - source: scripts/settings/loader.py
     behavior: an unusable project or clone file is a SettingsError that names it
     verification_step: 1
@@ -162,12 +184,12 @@ constraints:
   - The conversion sits in the loader and its parser, never in each caller.
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "PERSONA IMAGE: schema.py, loader.py and scripts/paths/ are in build.copy of config/persona_image.yaml. The build can be written at any time; it merges only once the open image pin PR (#3651) is on main, and goes live with the pin after it. It edits no pin."
+  - "PERSONA IMAGE: schema.py, loader.py and scripts/paths/ are in build.copy of config/persona_image.yaml. The build can be written at any time; it merges only once the open image pin PR (#3651) is on main, and goes live with the pin after it. It edits no pin. pr-validate's image conformance step runs on the build's pull request; report it as a CI fact, never as proof that the image carries the change."
   - "Measured on 159438a1 with a sample project: a file with a Latin-1 or UTF-16 byte raises UnicodeDecodeError from load(), 2026-13-45 ValueError, !!int abc ValueError, an empty !!int IndexError, !!bool abc KeyError, !!timestamp abc AttributeError, 3000 nested brackets RecursionError. With the change all are SettingsError, and so were 20 more odd values tried."
   - "Callers: tier_selection, actions_capacity_contract, aws_profile, ops_verbs_transport and validate_project_region catch SettingsError but not these exceptions; keyed_run catches them by hand and stays as it is. A file they could not read now takes each caller's present path for an invalid file: aws_profile falls back to environment credentials only when they are set, and concurrent_job_cap returns None, which validate_actions_capacity already fails on."
   - "parse_text's other users (current_homes, validate_project_configuration, validate_environment_reads, telemetry_capture/ci_pass) gain the same finding with no edit."
   - "Forks settled by a blind consult: one plan for the three recs; conversion in the parser; an env keyword on current() and no public accessor for the override. rec-6939 is not worth a build (its two roots are one value)."
-  - "Out of scope: roots._files lets a project-configuration.yaml that is not UTF-8 through as UnicodeDecodeError; it is a shipped file, and PLAN-resolver-tables-ship (rec-6813, unbuilt) rewrites that function. That plan does not edit current(); the later of the two builds takes main in. PR #3647 (rec-7037) adds tests to test_tier_selection_settings.py: build after it is on main."
+  - "Out of scope: roots._files lets a project-configuration.yaml that is not UTF-8 through as UnicodeDecodeError; it is a shipped file, and PLAN-resolver-tables-ship (rec-6813, unbuilt) rewrites that function. That plan does not edit current(); the later of the two builds takes main in. PR #3647 (rec-7037) adds tests to test_tier_selection_settings.py: build after it is on main. Look at #3651 and #3647 again before the branch and before the merge."
   - "Graduated shards kept as they are: settings-schema-and-loader, capability-classes-through-settings-loader and tracked-ontheloop-root name tests this plan does not change."
   - "Selection on 159438a1: breadth_waived (scripts/paths is imported nearly everywhere), predicted CI test half 261 to 1007 s against 1007 s; the only hermetic step takes about 10 s. red_overlap 2026-12-26: clear."
   - "Decision-scout verdict NO_FLAGS (round 1). CITE: 224 (clause 3's layer order is untouched; clause 2 is why no message holds a value). RELATED: 55, 79, 128, 132, 163, 211, 235, 246, 247, 249, 290, 292, 295, 296, 297, 315. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23, path prefix only). Serves: NS.3 2/5 -- a bad edit of the one settings file is quick to find."
@@ -175,6 +197,21 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:cef1accd84f80935877c0d225b2d359b40e49086669c4a29f0dd8d77d0707d50"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160838148737"
+    findings:
+      - {id: "5d:verification_plan[2]", severity: blocking, origin: mechanical, anchor: "verification_plan[2]", subject: "The coverage checker has no mapping for scripts/settings and prints 100% without measuring it", disposition: fixed}
+      - {id: "5d:verification_plan[2].test-line-grep", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "SettingsError has to be imported without rewriting a present import line", disposition: fixed}
+      - {id: "5d:verification_plan[1].case-split", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "The 20, 18 and 2 counts depend on a case split the plan did not state", disposition: fixed}
+      - {id: "5d:scope[scripts/settings/loader.py]", severity: nit, origin: judgement, anchor: "scope[scripts/settings/loader.py].purpose", subject: "The new text in _missing must not repeat the applies_when mapping", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "The schema obligation named nesting but not its test", disposition: fixed}
+      - {id: "5d:context[persona image]", severity: nit, origin: judgement, anchor: "context", subject: "The image conformance step on the pull request is no proof that the image carries the change", disposition: fixed}
+      - {id: "10:context[open PRs]", severity: nit, origin: judgement, anchor: "context", subject: "Look at the two open pull requests again before the branch and before the merge", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
