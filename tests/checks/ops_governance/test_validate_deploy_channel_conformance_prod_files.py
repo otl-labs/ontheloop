@@ -103,3 +103,42 @@ def test_absent_dispatcher_file_names_only_that_file(fixture_project: Path) -> N
     failed = _run(root)
     assert any("no aws_lambda_function resources found" in f for f in failed)
     assert not any("prod_lambdas.tf" in f for f in failed)
+
+
+_ATTRIBUTE_TF = 'resource "aws_sns_topic" "t" {{\n  stray = "{}"\n}}\n'
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"a.tf": _NAMES_TF, "b.tf": _ATTRIBUTE_TF.format("other")}, _DIFFER),
+        ({"b.tf": _ATTRIBUTE_TF.format(_DISP)}, "'local.stray' is unresolved or ambiguous"),
+        ({"a.tf": 'locals {\n  tags = {\n    stray = "x"\n  }\n}\n'}, "'local.stray' is unresolved or ambiguous"),
+        ({"a.tf": 'locals {\n  stray = "agent-platform-${var.x}"\n}\n'}, "'local.stray' is unresolved or ambiguous"),
+    ],
+    ids=["not-made-ambiguous", "not-satisfied", "not-from-inside-a-local", "not-a-plain-string"],
+)
+def test_local_name_resolves_only_from_locals_blocks(fixture_project: Path, files: dict[str, str], expected: str) -> None:
+    """local.X is a locals entry, never an attribute that happens to be called X (rec-6949)."""
+    root = _tree(fixture_project)
+    for name, text in {"new.tf": _stray("local.stray"), **files}.items():
+        (root / "terraform" / "personal" / name).write_text(text, encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == 1, failed
+    assert expected in failed[0]
+
+
+def test_commented_out_function_block_is_ignored(fixture_project: Path) -> None:
+    """A commented-out function is neither counted as coupled nor compared by name (rec-6950)."""
+    root = _tree(fixture_project)
+    commented = "".join(f"# {line}\n" for line in _COUPLED_STRAY_TF.splitlines())
+    (root / "terraform" / "personal" / "new.tf").write_text(commented, encoding="utf-8")
+    assert _run(root) == []
+
+
+def test_file_that_does_not_lex_is_reported(fixture_project: Path) -> None:
+    root = _tree(fixture_project)
+    (root / "terraform" / "personal" / "new.tf").write_text("locals {\n  x = <<EOT\nEOT\n}\n", encoding="utf-8")
+    failed = _run(root)
+    assert failed
+    assert all("cannot parse new.tf:2 (heredoc)" in failure for failure in failed), failed

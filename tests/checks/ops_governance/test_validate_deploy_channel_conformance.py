@@ -15,14 +15,15 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.checks.ops_governance._deploy_channel_tf import lambda_functions
 from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
     _actual_decoupled_state,
     _doc_state_from_channel_class,
-    _extract_function_blocks,
     _prod_channels_complete,
     _taxonomy_state,
     validate_deploy_channel_conformance,
 )
+from scripts.ci.terraform_hcl_lexer import lex
 from tests.checks.ops_governance._deploy_channel_trees import (
     _BUILD_LAMBDA_COUPLED,
     _BUILD_LAMBDA_DECOUPLED,
@@ -121,6 +122,15 @@ class TestValidateDeployChannelConformance:
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "partial rollout" in failed[0]
+
+    def test_comment_only_ignore_changes_not_counted_as_decoupled(self, tmp_path: Path) -> None:
+        """A comment or a string that names ignore_changes does not decouple the function it sits in (rec-2662)."""
+        for line in ("# TODO: add ignore_changes = [source_code_hash]", 'description = "ignore_changes = [source_code_hash]"'):
+            tf = _TF_COUPLED.replace("  source_code_hash = try", f"  {line}\n  source_code_hash = try")
+            self._write(tmp_path, tf, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+            failed = self._run(tmp_path)
+            assert len(failed) == 2, failed
+            assert all("terraform/personal is actually coupled" in f for f in failed)
 
     # --- prod class (T2.43) ---
 
@@ -274,11 +284,9 @@ class TestDeployChannelBlockExtraction:
         assert "partial rollout" in failed[0]
 
     def test_nested_block_does_not_truncate_the_resource_block(self) -> None:
-        """The extracted block spans to the OUTER closing brace, so text sitting after an
+        """The block spans to the OUTER closing brace, so a lifecycle block sitting after an
         inner block that closes first is still part of it."""
-        blocks = _extract_function_blocks(_TF_NESTED_BLOCK_DECOUPLED)
-        assert sorted(blocks) == ["writer"]
-        assert "ignore_changes = [source_code_hash]" in blocks["writer"]
+        assert [(f.label, f.decoupled) for f in lambda_functions(lex(_TF_NESTED_BLOCK_DECOUPLED))] == [("writer", True)]
 
     def test_nested_block_resource_reads_as_decoupled_end_to_end(self, tmp_path: Path) -> None:
         """End-to-end companion: the nested-block resource still reads as decoupled, so the
@@ -508,6 +516,16 @@ def test_prod_function_names_terraform_two_way(tmp_path: Path, in_terraform: lis
     assert _run_check(tmp_path) == expected
 
 
+@pytest.mark.parametrize("label", ['"ducklake-ninth"', "ducklake_ninth", "ducklake-ninth"])
+def test_a_function_with_a_hyphenated_or_unquoted_label_is_reported(tmp_path: Path, label: str) -> None:
+    """An unlisted function is reported whatever Terraform label it carries (rec-7149)."""
+    _agreeing(tmp_path)
+    _put(tmp_path, _NEW_TF, _new().replace('"extra"', label))
+    failed = _run_check(tmp_path)
+    assert len(failed) == 1, failed
+    assert f"{_X} (ducklake_new.tf) is {_NEITHER}" in failed[0]
+
+
 @pytest.mark.parametrize("name", ["runtime_copies.tf", "scheduled_workflow_dispatch.tf", "ducklake_lambdas.tf"])
 def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypatch, name: str) -> None:
     _agreeing(tmp_path)
@@ -520,3 +538,9 @@ def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(Path, "read_text", read_text)
     assert any("cannot read" in f and name in f for f in _run_check(tmp_path))
+
+
+def test_terraform_that_does_not_lex_is_reported(tmp_path: Path) -> None:
+    _agreeing(tmp_path)
+    _put(tmp_path, _NEW_TF, "locals {\n  x = <<EOT\nEOT\n}\n")
+    assert any("cannot parse ducklake_new.tf:2 (heredoc)" in failure for failure in _run_check(tmp_path))
