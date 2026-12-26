@@ -36,8 +36,8 @@ scope:
       monitor_closes_prefix(probes, source, item) turns one item into the argv tokens it stands for, raising ValueError when it
       names no single probe; starts_with_monitor_closed_probe(cmd, source) is starts_with_registered_probe's narrower sibling
       (one control segment, whole-token prefix) and accepts nothing for a malformed item. registered_probe and
-      starts_with_registered_probe keep their behaviour and share the helpers; acceptance_lint.py is not touched. 90 lines at
-      planning, 116 in the scratch build.
+      starts_with_registered_probe keep their behaviour and share the helpers; acceptance_lint.py is not touched. Measure the
+      line count in the build.
     new_imports: []
   - file: scripts/ops_portal/closure_basis.py
     action: Modify
@@ -64,18 +64,23 @@ scope:
     purpose: >-
       rec-6944's acceptance node test_monitor_cleared_breadth_is_decided: the registry's sources with monitor_closes equal the
       census's MONITOR_SOURCES; every listed item is one that a monitor files, read from rec-7014's drivers, so listing
-      --assert-workflow-green fails; for every registered probe of every source the basis holds exactly when the probe is listed; and
+      --assert-workflow-green fails; for every registered probe of every source the basis holds exactly
+      when a listed item, its argument included, is a prefix of it, so the bare dispatch-integrity probe is refused; and
       for each dispatch-integrity class, built by the monitor's own acceptance_for, only integrity_blind holds. New
       test_monitor_cleared_refuses_a_malformed_list. _PROBE_ROWS, the rows of the existing
       test_monitor_cleared_accepts_a_registered_probe_row, are built from monitor_closes, because the bare dispatch-integrity
       probe is refused now. rec-7014's test_each_monitor_filing_passes_monitor_cleared keeps every
-      assertion; running a driver moves into a helper both nodes use.
+      assertion; running a driver moves into a helper both nodes use. Two of its drivers are tightened (rec-7302): the
+      convergence driver passes a HealthVerdict that trips the real over_threshold (red, unapplied_backlog 1) and stubs nothing,
+      and the cost driver builds its snapshot path (_REPO / "tests/fixtures/cost_reconciliation/snapshot_tripped.json") and its
+      config_path (_REPO / default_config_path()) from the repository root.
+    new_imports: [scripts.convergence_health.assess]
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
       test_monitor_closes_names_a_registered_probe in TestCheckSourceRegistry: two good values pass; an unknown token, an empty
       or non-str item, and an empty, string or null value fail and are named.
-bundled_recommendations: [rec-6944]
+bundled_recommendations: [rec-6944, rec-7302]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -83,6 +88,7 @@ acceptance_criteria:
   - "The three dispatch-integrity breach classes, a ci_rca workflow-green row, and every source without a closing monitor are refused on monitor_cleared."
   - "Every payload a monitor files today still passes (rec-7014's test, unchanged), and a source listed without a closer, a source closed without being listed, or a listed check that no monitor files fails a test."
   - "What a filer may write as a closable acceptance does not change."
+  - "The monitor filing test runs the convergence monitor's own threshold and passes from any working directory (rec-7302)."
   - "The new Decision and the Amended-by line on Decision 316 carry the sidecar's blocks verbatim, approved through its GitHub approval run (Decision 246)."
 verification_plan:
   - step: 1
@@ -117,8 +123,9 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest tests/ops_portal tests/ops_data_portal/test_closure_gate.py
       tests/ops_data_portal/test_closure_verdict.py tests/test_rec_episode.py tests/test_machine_closer_census.py
-      tests/checks/ops_governance/test_check_source_registry.py -q -n 4
-    expected: exit 0
+      tests/checks/ops_governance/test_check_source_registry.py tests/test_ci_rca_gauges.py tests/test_cost_reconciliation.py
+      tests/test_ci_rca_probe_health.py tests/checks/decisions/test_append_only_census_recs.py -q -n 4
+    expected: exit 0, within 10 minutes and with no AWS identity (fixtures and mocks only)
     fix_if: >-
       an existing node fails; fix the code. A refused monitor payload means the list misses what that monitor closes
     hermetic: false
@@ -126,6 +133,19 @@ verification_plan:
     graduation: waive
     graduation_waiver_reason: the full tier runs these suites; the graduated shards already guard the new nodes
   - step: 4
+    phase: pre-deploy
+    action: >-
+      rec-7302: its acceptance, then the monitor filing test from another working directory. hermetic is false because the step
+      leaves the repository root.
+    command: |-
+      grep -q "_REPO / \"tests/fixtures/cost_reconciliation/snapshot_tripped.json\"" tests/ops_portal/test_closure_basis.py && ! grep -q 'escalate.over_threshold' tests/ops_portal/test_closure_basis.py && r=$PWD && cd / && OTL_PROJECT_ROOT=$r PYTHONPATH=$r $r/bin/venv-python -m pytest --rootdir $r "$r/tests/ops_portal/test_closure_basis.py::test_each_monitor_filing_passes_monitor_cleared" -q
+    expected: exit 0; red before (the greps fail on main, and there the test raises FileNotFoundError from another directory)
+    fix_if: the driver still reads a path relative to the working directory; build it from _REPO
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: rec-7302's own acceptance is the closing oracle, and rec-7014's shard keeps running the node
+  - step: 5
     phase: pre-deploy
     action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
@@ -166,13 +186,14 @@ test_obligations:
     test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_monitor_closes_names_a_registered_probe
     red_green_expectation: red before (node absent), green after
 constraints:
-  - "rec-7014's build lands first: its test shows that the narrowing cuts no monitor off."
+  - "rec-7014's test (on main since PR 3683) shows that the narrowing cuts no monitor off; if it is absent, stop."
   - "acceptance_probes and acceptance_lint.py stay as they are: a filer may still write an unlisted probe (Decision 201)."
   - "DECISIONS.md is edited only through the sidecar's blocks, verbatim (Decision 246). The build does not start before the approval run is approved."
   - "The gate runs no probe and reads no write-supplied value (Decision 316 cl.1)."
 context:
   - "Approval: the new Decision is direction class, so the operator approves the sidecar on GitHub before this plan merges."
   - "Blind consult 2026-12-26: /mnt/project-files/ci-red-closure/rec-6944/ADVICE.md (probe grain, one key beside acceptance_probes, a new Decision, rec-7014 first). Scratch build beside it, on top of rec-7014's: PROTOTYPE-6944.diff, a reference outside the repository."
+  - "rec-7302 (Low, from PR 3683's review) is bundled because this build edits the same test file. Its third point, naming the numbers three drivers pass, is dropped as cosmetic: a threshold moved past one leaves that driver with no filing, and the test fails naming the module."
   - "Stored rows: the five open recs of monitored sources (5670, 3699 to 3702) all pass the narrowed basis, read 2026-12-26 with the scratch build; read them again at build time. A row a monitor can no longer close is refused loudly and closed by its acceptance or an attested approval."
   - "rec-6311 (PLAN-source-registry-split, not built) splits the source registry; whichever lands second carries monitor_closes across."
   - "Other unbuilt plans on these files: PLAN-batched-main-validate-vehicle, PLAN-closable-workflow-filings (it adds acceptance_probes no monitor closes, so nothing is listed for them), PLAN-dispatched-loop-liveness-floor and PLAN-resolver-tables-ship; on docs/DECISIONS.md also PLAN-cross-day-transcript-search, PLAN-ducklake-layers-side-by-side, PLAN-history-rewrite-cutover and PLAN-private-values-outside-checkout. Whichever builds second merges main in."
@@ -194,12 +215,12 @@ gate_rounds:
     category_consistency:
       - {entry: 'monitor_cleared accepts only a check that a monitor closes by itself (amends Decision 316 clause 1) (Decided)', verdict: PASS}
     findings:
-      - {id: "5b:plan_obligations.decision_drafts", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", subject: "confirm this plan is on main before the sidecar's blocks land; the Decision names it", disposition: build-note}
-      - {id: "5c:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "step 3 needs no AWS identity; give it a 10 minute limit", disposition: build-note}
-      - {id: "5d:scope[7].purpose", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "the bare dispatch-integrity probe must be asserted refused: a probe counts as listed only when an item, its argument included, is a prefix of it", disposition: build-note}
-      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "measure the line and payload counts again in the build and report those", disposition: build-note}
-      - {id: "9:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "rec-7014's test on main is a hard start condition (PLAN-monitor-filings-pass-their-close); stop if it is absent", disposition: build-note}
-      - {id: "12c:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "before the full tier also run test_ci_rca_gauges, test_cost_reconciliation, test_ci_rca_probe_health and checks/decisions/test_append_only_census_recs", disposition: build-note}
+      - {id: "5b:plan_obligations.decision_drafts", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", subject: "confirm this plan is on main before the sidecar's blocks land; the Decision names it", disposition: fixed}
+      - {id: "5c:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "step 3 needs no AWS identity; give it a 10 minute limit", disposition: fixed}
+      - {id: "5d:scope[7].purpose", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "the bare dispatch-integrity probe must be asserted refused: a probe counts as listed only when an item, its argument included, is a prefix of it", disposition: fixed}
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "measure the line and payload counts again in the build and report those", disposition: fixed}
+      - {id: "9:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "rec-7014's test on main is a hard start condition (PLAN-monitor-filings-pass-their-close); stop if it is absent", disposition: fixed}
+      - {id: "12c:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "before the full tier also run test_ci_rca_gauges, test_cost_reconciliation, test_ci_rca_probe_health and checks/decisions/test_append_only_census_recs", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -207,12 +228,12 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Confirm rec-7014's test is on main and the sidecar's approval run is recorded; run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Confirm rec-7014's test and this plan are on main and the sidecar's approval run is recorded; run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
   - "Read the open recs of every source in the census's MONITOR_SOURCES; report any whose acceptance does not start with a listed check."
-  - "Tests first, then the registry key, registered_probes.py, closure_basis.py and the registry check. Run VP 1 to 3."
+  - "Tests first, then the registry key, registered_probes.py, closure_basis.py and the registry check. Run VP 1 to 4."
   - "DECISIONS.md blocks verbatim from the sidecar, {{N}} and {{DATE}} filled; regenerate the decisions index."
   - "Graduate VP 1 and VP 2 as command_exit_zero shards that carry their full commands."
-  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6944 in the squash body."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6944, rec-7302 in the squash body."
   - "Report: what was implemented and the verification results."
 rollback: >-
   Revert the build PR: the basis accepts any registered probe again and monitor_closes goes. Undo the Decision only through a
