@@ -22,13 +22,15 @@ scope:
     action: Create
     purpose: >-
       The check. It judges the changed files whose release-classification row is one shipping bucket (split, candidate and
-      repository_only rows do not ship; docs/contracts/ is judged by its shipped form). In a Python module it reads the string
+      repository_only rows do not ship; docs/contracts/ is left out, because the release rewrites those files:
+      validate_release_classification fails a contract whose shipped form keeps a citation). In a Python module it reads the string
       constants that are no docstring, f-string pieces included; in another file every line without its # comment (.md and .json whole).
-      A citation is what scripts/decisions/citations.py finds: one it rewrites, or one unread_citations names. The count over the whole
-      diff may not exceed the merge base's count for the same files, both judged with the head's table; no number is stored, and a
-      moved file adds nothing. The message lists each new one with file, line, text and otl form, and says what may stay and what is not
+      A citation is what scripts/decisions/citations.py finds: one it rewrites, or one unread_citations names, which rec-7186's build
+      makes read the word and the prefix in any case ("decision 55", decision-43). The count over the whole diff may not exceed the
+      merge base's count for the same files, both judged with the head's table. The files come from _common.get_status_aware_diff
+      (--no-renames, deleted paths included), so a move pairs its old text with its new and adds nothing; no number is stored. The message lists each new one with file, line, text and otl form, and says what may stay and what is not
       judged. It declares examined() or skipped() (Decision 170): no base is skipped(), an unusable base or a file that does not parse is a failure, a base that did not parse is left out.
-    new_imports: [scripts.checks.contracts.release_table, scripts.decisions.citations, scripts.decisions.ids, scripts.paths]
+    new_imports: [scripts.checks._common, scripts.checks.registry, scripts.checks.contracts.release_table, scripts.decisions.citations, scripts.decisions.ids, scripts.paths]
   - file: scripts/checks/decisions/_manifest.py
     action: Modify
     purpose: One Entry, both tiers, no pre_globs because any file a release ships may be in the diff.
@@ -40,7 +42,8 @@ scope:
     action: Create
     purpose: >-
       Two-commit repositories: a new citation in a message, an id string, an unread spelling, a shell line and a document fails; comments,
-      docstrings, an otl id, a moved file, a reworded line, a swap and a file that never ships pass; parse failures and a missing base (skipped, never a pass).
+      docstrings, an otl id, a moved file, a reworded line, a swap and a file that never ships pass; parse failures and a missing base (skipped, never a pass);
+      the check's own release row is repository_only.
   - file: tests/decisions/test_citations.py
     action: Modify
     purpose: test_citations_give_place_and_otl_form.
@@ -62,8 +65,8 @@ item_outcomes:
   not_pipeline_reason: A check over a diff; nothing takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - A diff that adds "Decision 55", dec-055 or "decision 55" to a message, YAML, shell or document line of a shipping file fails, and the message names the line and the otl form.
-  - A diff that adds one to a comment, a docstring, a contract source, or a file whose row is split, candidate or repository_only passes.
+  - A diff that adds "Decision 55", dec-055 or "decision 55" to a message, YAML, shell or document line of a shipping file fails, and the message names the line and the otl form (for a spelling the rewrite cannot read, that it has none).
+  - A diff that adds one to a comment, a docstring, or a file whose row is split, candidate or repository_only passes this check; so does the source of a docs/contracts file, whose shipped form validate_release_classification judges as it does today.
   - A diff that moves, rewords or removes text without adding a citation passes; no count is stored anywhere.
   - The check runs in the fast and the full tier, adds no CI job and is green on main.
 verification_plan:
@@ -87,7 +90,7 @@ verification_plan:
     fix_if: by_otl_id changes a text it rewrote before; the refactor must not change a reading
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: The test files run in the tiers.
+    graduation_waiver_reason: The three test files run in the full tier and, on a diff that touches them, in the fast tier; step 1's graduated node holds the check's own behavior.
   - step: 3
     phase: pre-deploy
     action: On the live repository a planted citation fails and the clean tree passes.
@@ -149,19 +152,19 @@ test_obligations:
     behavior: every check that judges a diff in the full tier is listed
     verification_step: 4
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-    waiver_reason: validate_full_tier_range fails in the full tier when the row is missing.
+    waiver_reason: validate_range_legs fails in the full tier when a check that judges a diff is in neither per_commit nor union.
   - source: docs/contracts/release-classification.yaml
     behavior: the check does not ship
-    verification_step: 4
-    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-    waiver_reason: The row decides no behavior here; validate_release_classification judges its form.
+    verification_step: 2
+    test_selector: tests/checks/decisions/test_validate_shipped_decision_citations.py::test_the_check_itself_does_not_ship
+    red_green_expectation: red before (without the row the module inherits its directory's shipping bucket), green after
 constraints:
   - >-
     Builds after rec-7186 (PLAN-unread-citation-forms-refused, merged in PR 3639), whose build changes citations.py and its tests; this plan's
     texts assume it.
   - >-
-    The scope of the check (messages now, comments and docstrings by the release build, rec-7272) is the operator's call, asked on 2026-12-26.
-    This plan merges only once they have chosen it; on another answer it is amended first.
+    Judged text is settled here: messages, ids, YAML, shell and documents. Comments and docstrings are not judged; rec-7272 rewrites them at the
+    release build. This plan's PR merges on the operator's answer to exactly that question, so a plan on main carries the answer.
   - Decision 294 is not edited; the check enforces clause 4 on what a release ships and says what it does not judge.
   - release-classification.yaml is merged by one build at a time; the build brings main in before its push.
   - The coordinator sends the notice to the other workspaces before the merge; the build does not.
@@ -177,7 +180,7 @@ context:
     Also not judged until it is edited: a file whose release row starts to ship. rec-7273 owns it, since its test reads the live table.
   - >-
     Measured 2026-12-26 on main 8df82443: 169 citations stand in judged text of 89 shipping files; three of them, the marker
-    decision-43 of the size checks, have no otl form and stay. Replayed over the last 526
+    decision-43 of the size checks, are read once rec-7186 is built (unread_citations, any case), have no otl form and stay. Replayed over the last 526
     merges (8 days), 4 would have failed, each by one or two new citations; 1,055 more stand in comments and docstrings.
   - A value that must equal this repository's own text ("Decision 206 clause 2" in validate_project_configuration.py) stands today; a new one is built from the number.
   - The count is a total over the diff, so a change that turns one citation into its otl form may add another; that is the ratchet of
@@ -186,7 +189,8 @@ context:
   - "Prototype on main 8df82443 plus the rec-7186 prototype: /mnt/project-files/project-config/rec-6735/PROTOTYPE.diff (outside the repo)."
   - >-
     release-classification.yaml is near its byte cap (46,760 of 49,152 after this change, measured in the prototype), and its
-    amendment_log has no row to compact today. If main has grown it past the cap at build time, that is a plan defect; never raise the budget.
+    amendment_log has no row to compact today. Before editing it the build measures main with wc -c. If the two new rows do not fit, the cap's relief order applies: terse
+    amendment rows first, then a split of a second subject, which is a plan amendment; never a raise.
   - >-
     Unbuilt plans that edit the same rows' files, whichever builds second brings main in: aws-profile-literals-use-resolver,
     ci-rca-taxonomy-split (its taxonomy.yaml too),
@@ -207,6 +211,24 @@ gate_rounds:
     round: 2
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:cfe008668c142454731933d9e59ed6cc71920e094d040a5878361a770434bcbe
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160470241538"
+    category_consistency: []
+    findings:
+    - {id: "5d:acceptance_criteria[0]", severity: blocking, origin: mechanical, anchor: "acceptance_criteria[0]", subject: "the scope row says which build makes 'decision 55' read: rec-7186, on main before this one; measured on its prototype", disposition: fixed}
+    - {id: "12c-1:test_obligations[6].waiver_reason", severity: blocking, origin: mechanical, anchor: "test_obligations[6].waiver_reason", subject: "the waiver names validate_range_legs", disposition: fixed}
+    - {id: "5d:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "a contract's source passes here because validate_release_classification judges its shipped form", disposition: fixed}
+    - {id: "10:constraints[1]", severity: blocking, origin: judgement, anchor: "constraints[1]", subject: "the constraint states the scope as settled; the plan's PR merges on the operator's answer, before any build", disposition: fixed}
+    - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the scope row names get_status_aware_diff (--no-renames) and both imports", disposition: fixed}
+    - {id: "5d:context", severity: nit, origin: mechanical, anchor: "context", subject: "the three markers are read once rec-7186 is built; the sentence says so", disposition: fixed}
+    - {id: "5b:execution_steps", severity: nit, origin: mechanical, anchor: "execution_steps", subject: "an execution step writes the registry row", disposition: fixed}
+    - {id: "12o:verification_plan[1].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "the reason names the tiers and step 1's node", disposition: fixed}
+    - {id: "12n:context", severity: nit, origin: mechanical, anchor: "context", subject: "context gives the measure step and the relief order", disposition: fixed}
+    - {id: "12c-1:test_obligations[7].waiver_reason", severity: nit, origin: judgement, anchor: "test_obligations[7].waiver_reason", subject: "a test asserts the row; the waiver is gone", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -218,6 +240,7 @@ execution_steps:
   - Tests first; run steps 1 and 2 and see them fail.
   - scripts/decisions/citations.py, the check, its Entry, then the taxonomy row and the two contract rows.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Write the registry row of step 1, ontheloop/verification_registry/entries/new-shipped-decision-citation-fails.yaml, in the graduation walk.
   - Merge per git-ops.yaml with the Resolves trailer for rec-6735; read it back as closed.
   - 'Report: what was implemented, verification results'
 rollback: Revert the build commit. No stored data changes.
