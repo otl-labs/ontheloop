@@ -1,0 +1,166 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: clone-class-override-is-visible
+intent: >-
+  When one clone's untracked settings file sets the capability classes (which class each persona has, and each class's model,
+  thinking and effort), every reader says so, so a local run that differs from everyone else's is never mistaken for a normal
+  one (rec-7037, Decision 224 cl.3).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-clone-class-override-is-visible.yaml
+phase: T4.40 (follow-on of rec-6306 under c33; closes no criterion)
+closes_criteria: []
+cites: [dec:224, dec:55]
+amends: []
+introduces: []
+scope:
+- file: scripts/llm/tier_selection.py
+  action: Modify
+  purpose: >-
+    load_capability keeps the layer and source the settings loader already returns for each of the two settings, in a new
+    Capability.origins field that takes no part in equality, and logs one warning per setting whose layer is clone_file, naming the
+    key and the file. The --check CLI prints one line per origin before its OK line. The docstring says that only the schema comes
+    from root (rec-7074). Resolution and values do not change.
+- file: .claude/skills/consult/SKILL.md
+  action: Modify
+  purpose: >-
+    The Dispatch section names all three places the consult model can come from, the clone's settings file first, and its one-line
+    command prints the winning layer after the model.
+- file: tests/llm/test_tier_selection_settings.py
+  action: Modify
+  purpose: >-
+    rec-7037's acceptance node (parametrised over members and classes), and a node that runs the consult skill's command in a project
+    whose clone file sets the model. The existing node for that command expects the model and the layer.
+- file: tests/test_llm_tier_selection.py
+  action: Modify
+  purpose: >-
+    New node test_load_capability_names_a_clone_file_that_sets_a_class. It stands here because the coverage gate measures
+    tier_selection.py by this file alone.
+bundled_recommendations: [rec-7037, rec-7074]
+followon_recs: [rec-6931]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    No workflow, trigger or item flow changes. One settings read also reports where its value came from.
+infrastructure_dependencies: []
+acceptance_criteria:
+- "A clone file that sets either setting still wins (Decision 224 cl.3), and load_capability warns with the setting's key and the clone file's path; a clone file that sets neither gives no warning (rec-7037's acceptance)."
+- "The tier selection CLI prints each setting's winning layer and source."
+- "The consult skill's command prints the model and its layer, and prints clone_file when a clone file set the model."
+- "This repository's selections are the merge base's for every persona and role (VP 3)."
+- "No text in tier_selection.py says root is the release that holds the registry (rec-7074's acceptance)."
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: rec-7037's acceptance - an override by a clone file is named, and its absence is silent.
+  command: bin/venv-python -m pytest tests/llm/test_tier_selection_settings.py::test_a_clone_file_class_override_is_refused_or_fingerprinted -q
+  expected: exit 0, two tests passed (members and classes)
+  fix_if: no warning, or a warning for the setting the clone file does not set; fix load_capability, never the assertion
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: clone-class-override-is-visible
+- step: 2
+  phase: pre-deploy
+  action: The changed suites and the suites of every caller pass, and tier_selection.py stays fully covered.
+  command: >-
+    bin/venv-python -m pytest tests/llm/test_tier_selection_settings.py tests/test_llm_tier_selection.py tests/test_llm_litellm_transport.py
+    tests/test_llm_litellm_cold_start.py tests/test_smoke_test_inference_credentials.py tests/test_consult_skill_contract.py
+    tests/personas/test_dual_run.py tests/checks/contracts/test_validate_inference_provider_registry.py -q -n 4
+    && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/llm/tier_selection.py
+  expected: exit 0, no failure or error, and the coverage checker reports no gap
+  fix_if: a caller breaks on the new field; keep origins optional and out of equality
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole suites that the fast and full tiers already select for these files
+- step: 3
+  phase: pre-deploy
+  action: >-
+    On the committed tree, this repository's selections equal the merge base's, and each changed source put back to the merge base
+    turns the node that guards it red.
+  command: |-
+    set -e; git fetch origin main --quiet; R=$(pwd); B=$(git merge-base HEAD origin/main); W=$(mktemp -d)
+    git worktree add --detach "$W" "$B" --quiet
+    (cd "$W" && "$R/bin/venv-python" -m scripts.llm.tier_selection --check) > "$W.base"
+    bin/venv-python -m scripts.llm.tier_selection --check > "$W.head"
+    grep -c 'from built_in_default (registry)' "$W.head"
+    grep -v '^project\.capability_class\.' "$W.head" | cmp "$W.base" - && echo selections_equal
+    git -C "$W" checkout --quiet --detach "$(git rev-parse HEAD)"; set +e
+    while IFS='|' read -r file node; do
+      git -C "$W" checkout --quiet "$B" -- "$file"
+      (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q -o addopts= "$node" > /dev/null 2>&1; echo "red $file rc=$?")
+      git -C "$W" checkout --quiet HEAD -- .
+    done <<PAIRS
+    scripts/llm/tier_selection.py|tests/llm/test_tier_selection_settings.py::test_a_clone_file_class_override_is_refused_or_fingerprinted
+    scripts/llm/tier_selection.py|tests/test_llm_tier_selection.py::test_load_capability_names_a_clone_file_that_sets_a_class
+    .claude/skills/consult/SKILL.md|tests/llm/test_tier_selection_settings.py::test_the_consult_skill_command_names_the_clone_file_layer
+    PAIRS
+    git worktree remove --force "$W"; rm -f "$W.base" "$W.head"
+  expected: the count 2, then selections_equal, then three red lines, each rc=1; the worktree is removed and the checkout is untouched
+  fix_if: cmp differs (a selection changed; fix load_capability); rc 0 (the node does not discriminate, tighten it); rc 2 or 4 (a collection error or renamed node, never a pass)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/llm/tier_selection.py
+  behavior: a setting that a clone file decides is named in a warning and in the CLI's output, and nothing is said when no clone file sets it
+  verification_step: 1
+  test_selector: tests/llm/test_tier_selection_settings.py::test_a_clone_file_class_override_is_refused_or_fingerprinted
+  red_green_expectation: red with the merge base's file, which reports no origin (VP 3), green after
+- source: .claude/skills/consult/SKILL.md
+  behavior: the documented command shows that the clone file decided the consult model
+  verification_step: 2
+  test_selector: tests/llm/test_tier_selection_settings.py::test_the_consult_skill_command_names_the_clone_file_layer
+  red_green_expectation: red with the merge base's file, whose command prints the model alone (VP 3), green after
+- source: tests/llm/test_tier_selection_settings.py
+  behavior: the acceptance node itself
+  verification_step: 1
+  test_selector: tests/llm/test_tier_selection_settings.py::test_a_clone_file_class_override_is_refused_or_fingerprinted
+  waiver_reason: the test file is itself the evidence for the source rows above
+- source: tests/test_llm_tier_selection.py
+  behavior: the warning branch is covered by the file the coverage gate reads
+  verification_step: 2
+  test_selector: tests/test_llm_tier_selection.py::test_load_capability_names_a_clone_file_that_sets_a_class
+  red_green_expectation: red with the merge base's tier_selection.py (VP 3), green after
+constraints:
+- "Record, never refuse. Refusing the clone file narrows Decision 224 cl.3's precedence, which rule (q) of validate_project_configuration allows only with a clause of another Decision, and none covers these rows. Whether to refuse is the operator's and stays with rec-6931. Add no layers key and no refusal here."
+- "scripts/llm/tier_selection.py is an input of the persona image (config/persona_image.yaml build.copy). The build may be written at any time; it merges only when the coordinator says Agents in GitHub's current re-pin is on main. It edits no digest or source_commit line and needs no re-pin of its own: the image holds no clone file, so personas that run from it behave the same."
+- "Edit no file under scripts/personas/ (its tree hash is a dual-run reset source) and not docs/contracts/project-configuration.yaml."
+- "origins stays optional with an empty default and out of equality, so built_in_capability and count.py's read at a commit are untouched."
+- "The consult skill's file stays at or under its 6118-byte entry in config/prose_budgets.yaml; never raise the entry."
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "Who is affected today: the consult skill's command, the tier selection CLI and a direct transport or cold-start call from a checkout. CI and the persona image hold no clone file, and scripts/run_persona.py refuses to run outside a persona host. A run's own record already carries the thinking and effort it used (CallRecord); what is missing is that a clone file chose them."
+- "Consult (claude-fable-5-2, blind, 2026-12-26; brief and answer in /mnt/project-files/project-settings-move/rec-7037/advisor-brief/): refusing by layers is the best mechanism but no Decision clause authorises it, and it takes an option away from adopters, so it is the operator's; recording needs neither. Adopted: record. Its rule (a) point (only the defaults are judged) is rec-6931 item 2."
+- "Fork decided with notice: the warning lives in load_capability, not in scripts/settings/loader.py. A warning there would also fire for settings a clone is meant to override (clouds.aws.profile, Decision 315 cl.1)."
+- "Trial on main 8df82443 (kit: /mnt/project-files/project-settings-move/rec-7037/build-kit/prototype.patch; the build owns every line): the transport, wire, CLI, consult and settings suites pass, tier_selection.py is at 100%, the skill is 6118 bytes, and the new nodes fail on the unchanged sources."
+- "rec-7038, 7039, 7082, 7241 and 7242 are open small follow-ups in the same two files, unplanned; none is closed whole by this change."
+- "docs/plans/PLAN-persona-host-onto-resolver.yaml (rec-5961, unbuilt) edits load() in tier_selection.py, not load_capability; the second build rebases."
+- "Graduated shards capability-classes-through-settings-loader kept and terraform-review-inputs kept: their nodes in the two edited test files are not changed."
+- "Breadth on 2026-12-26: breadth_waived is expected (predicted test half 143.6 to 550.7 s against 551 s). red_overlap 2026-12-26: clear, no reds."
+- "Lambda assessment: no manifest lists a scope file; no deploy owed. Notice-class wording: the consult skill only."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- "Apply the kit's prototype.patch with git apply --3way on current main, or write the same change from the scope rows. Tests first: the three new nodes are red on the unchanged sources."
+- "scripts/llm/tier_selection.py, then the consult skill's Dispatch paragraph and command, within the skill's byte entry."
+- "Add VP 1's registry entry, ontheloop/verification_registry/entries/clone-class-override-is-visible.yaml: primitive_slot test_selector, guard_target scripts/llm/tier_selection.py, guard_symbol load_capability (sanctioned by the graduated_registry_shard row, no scope row)."
+- "Commit, then execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
+- "Open the build PR with Resolves: rec-7037, rec-7074, and merge once the image hold in constraints is lifted."
+- "Report: what was implemented and the verification results."
+rollback: Revert the squash commit. Nothing persisted changes.
+gate_rounds: []
