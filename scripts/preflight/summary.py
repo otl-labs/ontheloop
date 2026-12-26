@@ -15,6 +15,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+_CLOSING_ESCALATIONS = ("ci_rca_probe_health_escalation", "dedup_effectiveness_escalation")
+
+
+def refused_closes(report: dict) -> list[str]:
+    """The report keys of the preflight escalations whose close update_rec's gate refused in this run."""
+    return [key for key in _CLOSING_ESCALATIONS if (report.get(key) or {}).get("action") == "refused"]
+
 
 def print_convergence_rca_gap_alert(alert: dict | None) -> None:
     """Print the convergence-RCA-gap alert (see ci_rca_signals._check_convergence_rca_gap)."""
@@ -178,10 +185,12 @@ def _format_preflight_summary(report: dict, report_path: Path) -> str:
     )
     sensor_liveness = report.get("convergence_sensor_liveness_alert")
     sensor_liveness_suffix = f" convergence_sensor_liveness_alert={sensor_liveness['conclusion']}" if sensor_liveness else ""
+    refused = refused_closes(report)
+    refused_suffix = f" refused_closes={','.join(refused)}" if refused else ""
     return (
         f"Preflight OK -> {report_path}\n"
         f"  venv={report.get('venv_ok')} creds={report.get('creds_status')} "
         f"branch={report.get('branch')} main=({behind} behind, {ahead} ahead)\n"
-        f"  {recs_summary}{recs_status_suffix}{convergence_rca_gap_suffix}{sensor_liveness_suffix}\n"
+        f"  {recs_summary}{recs_status_suffix}{convergence_rca_gap_suffix}{sensor_liveness_suffix}{refused_suffix}\n"
         f"  Read the report file for full constraint detail."
     )

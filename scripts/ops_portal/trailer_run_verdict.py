@@ -22,8 +22,9 @@ from typing import Any, Optional, Protocol
 
 import yaml
 
-from scripts import rec_trailer_acceptance, repo_identity
+from scripts import repo_identity
 from scripts.ci import trailer_range
+from scripts.ops_portal import trailer_rejoin
 from scripts.paths import contract
 
 API = "https://api.github.com"
@@ -192,7 +193,7 @@ def _read(rec_id: str, run_id: int, repo: str, run_url: str, transport: Transpor
             "bin/venv-python -m scripts.ci.trailer_range covering --sha <merge sha>"
         )
         return _refuse(run_url, why, head_sha)
-    records = rec_trailer_acceptance.rejoin(census_doc, verdict_doc, junit_doc)
+    records = trailer_rejoin.rejoin(census_doc, verdict_doc, junit_doc)
     record = records.get(rec_id)
     if record is None:
         return _refuse(run_url, f"no clean verdict record for {rec_id} in run {run_id}", head_sha)

@@ -40,8 +40,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from scripts.ops_portal.closure_gate import FAILS, HOLDS, UNMEASURABLE
-
-SOURCE_JUNIT = "junit"
+from scripts.ops_portal.trailer_rejoin import ROUTE_JUNIT, SOURCE_JUNIT
 
 # --- JUNIT_ARMS: the total outcome vocabulary a report lookup resolves to -------------------
 
@@ -77,7 +76,6 @@ def verdict_for_junit(arm: str) -> str:
 
 # --- GRAMMAR_ARMS: a declared-cell classification of an acceptance command's shape ----------
 
-ROUTE_JUNIT = "junit"
 ROUTE_STATIC = "static"
 ROUTE_REFUSE = "refuse"
 ROUTES: frozenset[str] = frozenset({ROUTE_JUNIT, ROUTE_STATIC, ROUTE_REFUSE})

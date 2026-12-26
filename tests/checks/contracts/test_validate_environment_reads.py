@@ -30,6 +30,28 @@ SETTINGS = {
     ]
 }
 
+DECISION = """## Decision 226: A problem with a list
+
+**Problem:**
+1. Slow.
+
+**Decision:** Make it fast. The limit is
+1500. No more.
+
+## Decision 224: One home per kind of setting
+
+**Decision:**
+1. Kinds.
+2. Homes.
+3. Precedence.
+
+**Options considered:**
+1. One file.
+2. Two files.
+3. Three files.
+4. Four files.
+"""
+
 
 def _contract() -> dict[str, Any]:
     return {
@@ -55,7 +77,6 @@ def _contract() -> dict[str, Any]:
 @pytest.fixture
 def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., str]:
     monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
-    monkeypatch.setattr(module, "_dec_numbers", lambda _root: {224})
 
     def _run(
         source: str = "",
@@ -74,6 +95,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
             "record.yaml": "FLAG, GATE and KEY are set by hand\n",
             ".github/w.yml": "env:\n  T: ${{ secrets.TOKEN }}\n" + workflow,
             "terraform/main.tf": "# sets nothing\n",
+            "docs/DECISIONS.md": DECISION,
             module.CONTRACT_REL: yaml.safe_dump(raw) + text,
             module._SETTINGS_REL: yaml.safe_dump(SETTINGS),
         }
@@ -121,6 +143,15 @@ def test_a_vendor_input_needs_a_row_that_exports_it_and_a_clause(run: Callable[.
         "settings row project.row does not export it" in out
         and "basis otl-9#c1 is no clause (otl-N#cN) of an existing Decision" in out
     )
+
+
+@pytest.mark.parametrize(
+    "basis", ["otl-224#c4", "otl-224", "dec-224#c3", "otl-225#c1", "otl-226#c1", "otl-226#c1500", "Decision 224"]
+)
+def test_a_missing_clause_fails(run: Callable[..., str], basis: str) -> None:
+    rows = {"VENDOR": {"row": "clouds.aws.profile", "basis": basis}}
+    out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
+    assert f"basis {basis} is no clause (otl-N#cN) of an existing Decision" in out and out.count("FAIL") == 1
 
 
 def test_a_supplied_prefix_covers_its_names(run: Callable[..., str]) -> None:
@@ -311,6 +342,37 @@ def test_a_one_run_override_only_shrinks_and_is_set_nowhere(run: Callable[..., s
     assert "one_run_override PENDING is new" in run(edit=edit, base={"pending": {}})
     assert "pending PENDING is new" in run(base={"one_run_override": {"PENDING": "the default"}})
     assert "one_run_override PENDING: .github/w.yml names it" in run(edit=edit, workflow="  PENDING: 1\n")
+
+
+def test_an_override_name_set_in_a_lambda_deploy_config_is_refused(run: Callable[..., str], tmp_path: Path) -> None:
+    def edit(raw: dict[str, Any]) -> None:
+        raw["one_run_override"] = {"PENDING": raw["pending"].pop("PENDING") and "the default"}
+        raw["setter_trees"].append("src/lambdas/*/deploy_config.json")
+
+    assert "tree src/lambdas/*/deploy_config.json holds no file" in run(edit=edit)
+    config = tmp_path / "src/lambdas/reader/deploy_config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text("{}", encoding="utf-8")
+    (config.parent / "handler.py").write_text("NAME = 'PENDING'\n", encoding="utf-8")
+    assert "PASS" in run(edit=edit)
+    config.write_text('{"environment": {"PENDING": "1"}}', encoding="utf-8")
+    assert "one_run_override PENDING: src/lambdas/reader/deploy_config.json names it" in run(edit=edit)
+    config.write_text("{}", encoding="utf-8")
+    (tmp_path / "terraform/env.tf").write_text("PENDING = 1\n", encoding="utf-8")
+    assert "one_run_override PENDING: terraform/env.tf names it" in run(edit=edit)
+
+
+def test_every_file_that_sets_a_deployed_environment_is_under_a_setter_tree() -> None:
+    root = module._common.ROOT
+    trees = yaml.safe_load((root / module.CONTRACT_REL).read_text(encoding="utf-8"))["setter_trees"]
+    setters = [p for p in release_table.tracked_paths() if Path(p).name in ("deploy_config.json", "Dockerfile")]
+    assert setters and [p for p in setters if not any(module._under(t, p) for t in trees)] == []
+
+
+@pytest.mark.parametrize("by", ["./.github/w.yml", "terraform/../.github/w.yml", module.CONTRACT_REL])
+def test_dot_slash_github_setter_path_fails(run: Callable[..., str], by: str) -> None:
+    out = run(edit=lambda c: c["github_gating"].update(GATE=by), workflow="  G: ${{ vars.GATE }}\n")
+    assert f"GATE: {by} proves nothing" in out and out.count("FAIL") == 1
 
 
 @pytest.mark.parametrize("rel", [module.CONTRACT_REL, *(f"scripts/checks/contracts/{n}.py" for n in MODULES)])
