@@ -149,9 +149,16 @@ def _deployed(active: ProjectPaths) -> re.Pattern[str]:
         names = [n for row in listed["frozen_identifiers"]["families"] for n in row["family"].split(", ")]
     except (yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
         raise NotShippable(f"public-identity.yaml: frozen_identifiers.families cannot be read ({exc!r})") from exc
-    open_ended = [re.escape(n.rstrip("*")) + r"[\w/-]*" for n in names if n.endswith(("*", "/"))]
-    exact = [re.escape(n) + r"(?![\w-])" for n in names if not n.endswith(("*", "/"))]
-    return re.compile(r"(?<![\w-])(?:" + "|".join(open_ended + exact) + ")")
+    return re.compile("|".join(map(_family, names)))
+
+
+def _family(name: str) -> str:
+    """The pattern of one frozen name. A path's own slash is where it starts, also in an ARN (parameter/agent-platform/x).
+    Any other name starts a word, and an exact one may go on as a longer name (agent_platform_admin), not as another word
+    (agent_platforms)."""
+    stem = re.escape(name.rstrip("*"))
+    start = "" if name.startswith("/") else r"(?<!\w)(?<!\w-)"
+    return start + stem + (r"[\w/-]*" if name.endswith(("*", "/")) else r"(?:[A-Z\d_-][\w-]*)?(?![\w-])")
 
 
 def _code_ships(name: str, table: release_table.Table) -> bool:
