@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import _rule_ratchet as ratchet
+from scripts.paths import current
 
 _REF = "sibling.yaml#/contract/fields/status"
 _ROW = {
@@ -142,3 +144,55 @@ def test_a_view_is_not_shared_past_the_registry_the_target_names_or_an_unreadabl
 
     monkeypatch.setattr(Path, "read_bytes", unreadable)
     assert not ratchet._same_inputs(*roots, "ops_demo")
+
+
+def _reads(head: Path, table: str, monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """Every file under head that view_of opens or probes for the table, present or not."""
+    seen: set[Path] = set()
+
+    def recording(real: Any) -> Any:
+        return lambda path, *args, **kwargs: seen.add(Path(str(path))) or real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        for owner, name in ((Path, "open"), (Path, "stat"), (builtins, "open")):
+            patch.setattr(owner, name, recording(getattr(owner, name)))
+        ratchet.view_of(head, table)
+    return {path.relative_to(head).as_posix() for path in seen if path.is_relative_to(head) and not path.is_dir()}
+
+
+def _uncompared(head: Path, base: Path, table: str, reads: set[str]) -> set[str]:
+    """The reads that can differ between the two trees while _same_inputs still calls them the same."""
+    for rel in filter(lambda rel: (head / rel).is_file(), {*reads, ratchet.registry_rel()}):
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_bytes((head / rel).read_bytes())
+    assert ratchet._same_inputs(base, head, table), f"{table}: identical trees must share one view"
+    missed: set[str] = set()
+    for rel in reads:
+        copy = base / rel
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        before = copy.read_bytes() if copy.is_file() else b""
+        copy.write_bytes(before + b"# changed\n")
+        if ratchet._same_inputs(base, head, table):
+            missed.add(rel)
+        copy.write_bytes(before)
+    return missed
+
+
+def test_shared_view_compares_every_file_the_view_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_same_inputs lists by hand what view_of reads. A read added to view_of or contract_rules without a matching compare
+    would share a stale merge-base view and hide a loosened rule, so each file read here must also stop the sharing."""
+    root = current().project_root
+    reads = {table: _reads(root, table, monkeypatch) for table in ratchet.in_scope_tables(root)}
+
+    assert {ratchet.registry_rel(), "docs/contracts/source-lineage.yaml"} < set().union(*reads.values())
+    assert {table: missed for table in reads if (missed := _uncompared(root, tmp_path, table, reads[table]))} == {}
+
+
+@pytest.mark.parametrize("extra", ["pyproject.toml", "docs/contracts/absent.yaml"])
+def test_a_new_read_of_the_view_is_seen_as_uncompared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str) -> None:
+    """The guard above can fail: a file view_of starts to read or probe, present or absent, is reported."""
+    root = current().project_root
+    real = ratchet.view_of
+    monkeypatch.setattr(ratchet, "view_of", lambda root, table: ((root / extra).is_file(), real(root, table))[1])
+
+    assert _uncompared(root, tmp_path, "ops_decisions", _reads(root, "ops_decisions", monkeypatch)) == {extra}
