@@ -1,0 +1,215 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reader-answers-name-real-routes
+intent: >-
+  What the DuckLake readers tell a caller is true. The shared reader's 413 answer sends the caller to an export that does not exist (rec-7135), and
+  the registered transcript_content verb says that production serves no transcript text, although the masked content reader does (rec-7268).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-reader-answers-name-real-routes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7135 (Medium) with rec-7268 (Low), both code-review or planning follow-ups. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:79, dec:236, dec:239, dec:272]
+amends: []
+introduces: []
+scope:
+  - file: src/lambdas/ducklake_reader/handler.py
+    action: Modify
+    purpose: >-
+      _guard_response_size answers the hint "use a narrower named verb", the remedy docs/contracts/ducklake_reader.yaml already states; the clause that offers the
+      claim-check export (rec-4237, open and not built) goes. Status, error_type and the other keys stay.
+  - file: src/common/ducklake_event_read_verbs.py
+    action: Modify
+    purpose: >-
+      The last sentence of the transcript_content description becomes "Served by no deployed function (Decision 236 cl.3): the masked content reader serves
+      transcript text, through its own masked verbs." The SQL, params, data and flags stay, so the verb's read_version does not move.
+  - file: tests/test_ducklake_reader_response_cap.py
+    action: Modify
+    purpose: >-
+      The 413 test asserts the exact hint in place of its "rec-4237" needle, which pinned the false offer; a new test holds the hint to the remedy the reader's
+      contract states.
+  - file: tests/common/ducklake_event_reads/test_describe.py
+    action: Modify
+    purpose: A new test requires the description to name the masked content reader and refuses the old claim; the present assertions stay.
+bundled_recommendations: [rec-7135, rec-7268]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One error hint, one description and their tests change; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    No Terraform, IAM, grant, layer or environment change. compute_affected_artifacts names ducklake_reader (handler.py), ducklake_telemetry_reader and
+    ducklake_telemetry_content_reader (ducklake_event_read_verbs.py). The first two ship through deploy-ducklake-lambdas.yml on its own after the next green full
+    tier on main, behind its smoke jobs (step 5). The content reader ships the new text with its next operator-approved deploy (step 6); this merge starts none,
+    because the file is outside its protective set (Decision 272 cl.1).
+acceptance_criteria:
+  - The shared reader's 413 answer carries the hint "use a narrower named verb" and offers no export.
+  - The hint equals the remedy in every response_too_large row of ducklake_reader.yaml that states one, held by a committed test.
+  - The transcript_content description says that no deployed function serves the verb and that the masked content reader serves transcript text.
+  - Neither telemetry writer function's bundled files change.
+  - The production shared reader answers the new hint after the deploy.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two recs' acceptance commands.
+    command: >-
+      test "$(grep -c 'or the claim-check export' src/lambdas/ducklake_reader/handler.py)" = 0 &&
+      test "$(grep -c 'production serves no transcript content' src/common/ducklake_event_read_verbs.py)" = 0
+    expected: exit 0; red before (each count is 1).
+    fix_if: either phrase is still there
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The tests of step 2 hold both texts in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: The hint, the description, and the readers' own tests.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_ducklake_reader_response_cap.py
+      tests/test_ducklake_reader_handler.py
+      tests/common/ducklake_event_reads
+      tests/lambdas/ducklake_telemetry_reader
+    expected: >-
+      every test passes. Red before on test_oversized_response_is_typed_413, test_the_hint_is_the_remedy_the_contract_states and
+      test_transcript_content_names_the_function_that_serves_transcript_text.
+    fix_if: a test fails; the text is wrong, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 3
+    phase: pre-deploy
+    action: The build changes no file that either telemetry writer function bundles, so the channel redeploys those two with the same code from this change.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.lambda_manifest import compute_affected_artifacts
+
+      changed = ["src/lambdas/ducklake_reader/handler.py", "src/common/ducklake_event_read_verbs.py"]
+      affected = sorted(compute_affected_artifacts(changed))
+      print(affected)
+      assert affected == ["ducklake_reader", "ducklake_telemetry_content_reader", "ducklake_telemetry_reader"]
+      EOF
+    expected: exit 0 and the three reader artifacts, with no writer among them.
+    fix_if: a writer is listed; stop and tell the coordinator before the merge
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of which functions this change reaches; the manifest checks guard the lists themselves.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Decision 79 for the shared reader and the telemetry reader. The newest successful channel run with green smoke jobs deployed a commit that contains the
+      build (LAMBDA_ARTIFACT_SHA is the deploy job's env, printed in its log), and the production shared reader then answers the new hint to an unfiltered read of
+      the recommendations table, which it refuses with 413 (13.7 MB on 2026-12-26). The read returns no rows and changes nothing.
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-reader-answers-name-real-routes.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^smoke ' && echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok" || exit 1
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'EOF'
+      from src.common.ducklake_reader_client import ResponseTooLargeError, make_reader
+
+      try:
+          make_reader(profile="agent_platform")._invoke({"action": "read_ops_current", "table": "ops_recommendations"})
+      except ResponseTooLargeError as refused:
+          print("hint:", refused.body["hint"])
+          assert refused.body["hint"] == "use a narrower named verb"
+      else:
+          raise SystemExit("the read was not refused")
+      EOF
+    expected: '"run <id> deployed <sha>", contains, "hint: use a narrower named verb", exit 0. Non-zero before that run exists is a wait, not a failure.'
+    fix_if: >-
+      a telemetry production hold (telemetry-smoke skipped): re-run after it clears; a failed job: read its log and RCA (Decision 55); never deploy by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of this merge's deploy; the channel's own smoke jobs are the standing check.
+    after_merge: true
+    after_merge_reason: The channel deploys only main commits, after the next green full tier.
+    after_merge_due_days: 7
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader, which bundles ducklake_event_read_verbs.py and serves nothing from the changed description: its next deploy the operator
+      approves ships a commit that contains the build. This build never dispatches one. The record job carries LAMBDA_ARTIFACT_SHA as env.
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-reader-answers-name-real-routes.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge (wait and tell the coordinator, never dispatch), or the deploy failed (the content channel's own recovery)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy; a standing check cannot approve a deploy.
+    after_merge: true
+    after_merge_reason: Needs the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: src/lambdas/ducklake_reader/handler.py
+    behavior: the 413 hint names only a remedy that exists and is the one the contract states
+    verification_step: 2
+    test_selector: tests/test_ducklake_reader_response_cap.py::TestReadOpsCurrentResponseCap::test_the_hint_is_the_remedy_the_contract_states
+    red_green_expectation: red before (the present hint is not in the contract's rows), green after
+  - source: src/common/ducklake_event_read_verbs.py
+    behavior: the transcript_content description names the function that serves transcript text
+    verification_step: 2
+    test_selector: tests/common/ducklake_event_reads/test_describe.py::test_transcript_content_names_the_function_that_serves_transcript_text
+    red_green_expectation: red before (the description says production serves none), green after
+constraints:
+  - Nothing is loosened (Decision 235). The replaced assertion required the hint to name rec-4237, the false offer; the new one pins the whole hint.
+  - No contract, manifest, SQL, verb parameter or telemetry writer file changes.
+  - This build dispatches no deploy (Decision 272 cl.1); step 6 reads the next approved one.
+  - docs/plans/proof/reader-answers-name-real-routes.yaml is the proof file; the Resolves trailer rides the proof PR that makes both rows PASS, never the build PR.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Read live 2026-12-26 through the session's route: read_ops_current on ops_recommendations answers 413, bytes 13672322, hint 'use a narrower named verb, or the claim-check export (rec-4237)'. rec-4237 is open."
+  - "The telemetry reader leaves transcript_content out of its describe (SERVED_VERBS) and the content reader lists only its own verbs, so no live answer shows the changed description. Its readers are agents reading the registry."
+  - "rec-7099 (PR 3650) corrected the same claim in ducklake_reader.yaml and ports.yaml; the new description uses that wording."
+  - "The description keeps its one Decision citation, so the count of citations in shipped files does not rise (rec-6735, planned)."
+  - "ducklake_reader.yaml's comment 'rec-4237 owns the claim-check export that response_too_large names' stays true: its rows still say that the export is not built."
+  - "Coverage homes: tests/test_ducklake_reader_handler.py kept and tests/common/test_ducklake_event_read_verbs.py kept; their tests already reach both changed lines."
+  - "Graduated shards kept as they are: friction-signature-registration-and-cli, reader-response-cap-typed-413, telemetry-event-reads-mechanism, telemetry-transcript-content-registry, telemetry-tree-binding-and-row-cap."
+  - "Overlap: PR 3567 (rec-6438) edits other hunks of ducklake_event_read_verbs.py; whichever lands second takes main in. PR 3539 touches none of the four files."
+  - "Decision 272's residual (rec-5333, open): a plan that touches only the content reader's shared modules still owes Decision 79's deploy step, hence step 6."
+  - "Until 2026-12-27 18:11Z the telemetry writer's append path and settings stay as they are, for a reading in progress (rec-6634); a redeploy alone does not disturb it, and step 3 shows that this change is no more than that."
+  - "Prototype: /mnt/project-files/project-config/rec-7135/build-kit/prototype.patch (outside the repo) on c78b1bdc; steps 1 to 3 pass on it, and the full tier was not run. The step 5 command was run against another merged plan: it found the run and stopped on the old hint."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two test files first; the three tests named in step 2 go red on the present text.
+  - src/lambdas/ducklake_reader/handler.py, the hint; src/common/ducklake_event_read_verbs.py, the description's last sentence.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - After the merge, steps 5 and 6 and the proof file, per docs/contracts/post-merge-proof.yaml; an UNPROVEN row carries the open rec that owns its proof.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the channel redeploys the old texts. No stored data changes.
