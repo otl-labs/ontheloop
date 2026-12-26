@@ -1,0 +1,124 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deploy-channel-contract-dates
+intent: >-
+  A contract the deploy-channel check cannot read is a named failure and never a crash, and a DuckLake function's waiting date has the one
+  spelling the contract documents (rec-7053, rec-7069, rec-3115).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deploy-channel-contract-dates.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7053 (Low), a review finding on the build of rec-6907. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      _load_mapping(failed, path) replaces the five copies of the YAML read, _load_contract among them. It also turns a plain ValueError into the "cannot
+      read/parse <path>" failure, since YAML reads 2026-13-01 as a date and raises one. yaml is imported once, at module top. _is_awaiting_entry
+      takes only YYYY-MM-DD, quoted or a plain YAML date, and its message says so.
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      Adds test_impossible_contract_date_is_reported_as_a_failure (rec-7053's acceptance; build-lambda.yaml, environment-taxonomy.yaml, the
+      data-pipeline manifest) and three cases of test_ducklake_function_names_equal_contract - awaiting-compact-date (rec-7069's acceptance)
+      and awaiting-week-date are refused, awaiting-plain-date still passes.
+bundled_recommendations: [rec-7053, rec-7069, rec-3115]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One check reads its contracts through one helper; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - An impossible date in any of the three YAML files the check reads is a failure naming the file, and the check runs to its end (VP 1).
+  - An awaiting entry whose date is not YYYY-MM-DD is refused; a quoted or plain YYYY-MM-DD date still passes (VP 2).
+  - The check passes on this repository's own files, and no present test or assertion changes (VP 2, 3, 4).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: An impossible date is a named failure, which is rec-7053's acceptance.
+    command: bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_impossible_contract_date_is_reported_as_a_failure
+    expected: exit 0; red before (the test does not exist, and on the unchanged check all three cases raise ValueError)
+    fix_if: an exception gets out; correct _load_mapping
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: deploy-channel-impossible-date-is-a-failure
+  - step: 2
+    phase: pre-deploy
+    action: The date shape (rec-7069), one import of yaml (rec-3115), and the check on the real tree.
+    command: >-
+      bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract
+      && ! grep -q "import yaml as _yaml" scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+      && grep -q "^import yaml" scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+      && bin/venv-python -c "from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v; f = []; v(f); print('real tree', len(f))"
+    expected: exit 0; red before (yaml is imported inside five functions)
+    fix_if: a date case or the real tree fails; correct the check, never the case or the contract
+    hermetic: true
+    expected_literals: ["real tree 0"]
+    graduation: waive
+    graduation_waiver_reason: the registry entry deploy-channel-conformance-unit-tests already runs the test file whole, and every full tier runs the check
+  - step: 3
+    phase: pre-deploy
+    action: No test line is removed or edited.
+    command: >-
+      git fetch origin main --quiet;
+      test "$(git diff "$(git merge-base HEAD origin/main)" -- tests/checks/ops_governance | grep -cE '^-[^-]')" = 0 && echo "no test line removed"
+    expected: the last line prints; run it on the committed build
+    fix_if: a line was removed; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 4
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+      timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a contract that YAML cannot read is a failure naming the file
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_impossible_contract_date_is_reported_as_a_failure
+    red_green_expectation: red before (ValueError gets out), green after
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a waiting date is accepted only as YYYY-MM-DD
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract
+    red_green_expectation: red before (20261224 and a week date pass), green after
+constraints:
+  - Nothing is loosened (Decision 235); the date rule refuses more, and a crash becomes a failure.
+  - No contract value changes; build-lambda.yaml already documents YYYY-MM-DD, and its waiting list is empty today.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Last of three plans on this file; builds after PLAN-deploy-channel-failures-name-the-file (rec-6951, merged as a plan in PR 3725), itself after rec-6949's (PR 3719). It depends on neither in substance, so a build that finds them unmerged stops and tells the coordinator only because the file is shared."
+  - "Prototype on top of the other two builds, passing all 119 nodes of the three test files and the real tree: /mnt/project-files/project-config/rec-7053/PROTOTYPE.diff. On the check without this change five cases fail. The prototype leaves the test file at 477 of 500 SLOC and the check at 390."
+  - "Boundaries settled by a blind consult, 2026-12-26: /mnt/project-files/project-config/rec-6949/advisor-brief/ADVICE.md. rec-3115 (style) is here only because the helper removes all five local imports."
+  - "Registry entries kept, their nodes unchanged: deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests, deploy-channel-conformance-guard-passes, and deploy-channel-locals-come-from-locals-blocks and deploy-channel-failures-name-the-file, which the two builds before create."
+  - "The unbuilt PLAN-lambda-runtime-prod-names-one-home (rec-6163, held for the operator) adds legs to the same check and test file; whichever lands second takes main in."
+  - "Selection breadth on this scope: breadth_waived declared (predicted test half 193.5-734.5s), driven by scripts/checks importers, not by the edit. red_overlap 2026-12-26 at f6e81d18: clear."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - 0. Start only when rec-6951's build is on main.
+  - 1. Tests first, as their scope row says; run VP 1 and see it fail.
+  - 2. The check, as its scope row says.
+  - 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+  - 4. Set implementation_declared true in this plan in the build PR.
+  - '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-7053, rec-7069, rec-3115"; read the three back closed after the next main full tier.'
+rollback: Revert the merge commit; one check and its tests, nothing deploys.
