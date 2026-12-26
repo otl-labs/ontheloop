@@ -342,7 +342,7 @@ def _guard_response_size(response: dict[str, Any], payload: dict[str, Any], meta
             "action": action if isinstance(action, str) and action in _ACTIONS else "unknown",
             "bytes": size,
             "cap": MAX_RESPONSE_BYTES,
-            "hint": "use a narrower named verb, or the claim-check export (rec-4237)",
+            "hint": "use a narrower named verb",
         },
     )
 
