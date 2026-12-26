@@ -1,0 +1,131 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: bad-base-archive-is-reported
+intent: >-
+  When the export of the diff base cannot be unpacked, the release import check reports it as a failure of that side, like every other
+  unreadable side, and the checks after it still run (rec-6862).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-bad-base-archive-is-reported.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6862 (Medium), a code-review follow-up of rec-5814. No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/release_import_boundary.py
+    action: Modify
+    purpose: >-
+      In _base_side, one try around the whole temporary-directory block turns tarfile.TarError and OSError into BoundaryError("the tree
+      cannot be unpacked: <type>: <text>"); validate_release_import_boundary already puts the diff base in front. The archive opens with
+      mode "r:", since git archive writes a plain tar, so a bad one gives a one-line text. The data filter stays, no member is skipped
+      and errorlevel is not set. A BoundaryError from read_side passes through with its own text. Nothing else changes.
+    new_imports: []
+  - file: tests/checks/contracts/test_release_import_boundary.py
+    action: Modify
+    purpose: >-
+      One new test, test_a_bad_base_archive_is_reported, with five cases: a base that tracks a link to an absolute path (no mock), an
+      empty export, one cut short, bytes that are no archive, and a disk that is full. Each gives exactly one failure that names the diff
+      base and ends with the reason. No present test changes.
+    new_imports: []
+bundled_recommendations: [rec-6862]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One except clause and one test in a check; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - An export of the diff base that cannot be unpacked gives one failure that names the diff base and the reason, and raises nothing.
+  - No case that failed or crashed before passes now.
+  - An unreadable table, linter file or module at the base keeps the text it has today.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test, which is rec-6862's acceptance.
+    command: bin/venv-python -m pytest -q tests/checks/contracts/test_release_import_boundary.py::test_a_bad_base_archive_is_reported
+    expected: 5 passed; red before (the test is not found).
+    fix_if: a case raises or names another reason; correct _base_side, never the case
+    hermetic: true
+    expected_literals: ["5 passed"]
+    graduation: waive
+    graduation_waiver_reason: The test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: All five cases of the new test fail on the merge base's module, each with the exception that is caught now.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      T=tests/checks/contracts/test_release_import_boundary.py
+      cp "$R/$T" "$W/$T"; cd "$W"
+      if "$R/bin/venv-python" -m pytest -q "$T" -k test_a_bad_base_archive_is_reported > "$O/red"; then echo "not red before"; exit 1; fi
+      test "$(grep -c '^FAILED' "$O/red")" = 5
+      test "$(grep -cE '^E   (tarfile\.(ReadError|AbsoluteLinkError)|OSError)' "$O/red")" = 5
+      echo five_crashes_before
+    expected: exit 0, and the last line prints. Run it on the committed build.
+    fix_if: a case passes on the old module or fails for another reason, then it proves nothing; correct that case
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The whole test file passes, the module is fully covered by it, the check passes on this repository, and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/release_import_boundary.py
+      bin/venv-python -c "from scripts.checks.contracts import release_import_boundary as b; f = []; b.validate_release_import_boundary(f); assert f == [], f"
+      git diff --numstat origin/main...HEAD -- tests/checks/contracts/test_release_import_boundary.py
+      test "$(git diff origin/main...HEAD -- tests/checks/contracts/test_release_import_boundary.py | grep -c '^-[^-]')" = 0
+      echo no_test_line_removed
+    expected: the module at 100%, no failure on this repository, and the last line prints. Run it on the committed build.
+    fix_if: a line is not covered, a present test fails, or a present test line changed; then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: an export of the diff base that cannot be unpacked is one named failure, never an exception
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_bad_base_archive_is_reported
+    red_green_expectation: red before (tarfile.TarError or OSError leaves the check), green after
+constraints:
+  - No present test, assertion, rule or exception is changed or removed (Decision 235). The check stays red in every case; only how it says so changes.
+  - No skipped member, no errorlevel, no except clause wider than the two named types.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on 9e965f23 with a fixture repository: an empty, cut-short or non-tar export raises tarfile.ReadError; a base that tracks a .py link to an absolute path raises AbsoluteLinkError, and one that leads out of the tree LinkOutsideDestinationError. All are TarError. The exception leaves the check, and the dispatcher catches nothing, so the checks after it do not run."
+  - "No .py link is tracked today. A pull request that adds one to an absolute path passes its own run (the head is not unpacked) and the next run then names it; that is as today, with a text in place of a traceback."
+  - "Fork settled by a blind consult: rec-6862 and rec-6909 (a file outside the linter's roots that becomes a package) are different fixes, so each has its own plan. The Lows on this module stay out: rec-6861, 6863, 6876, 6877, 6895, 6896, 6910."
+  - "Order: rec-6909's plan edits unfunded() and Side in the same file, not _base_side. Build one after the other, either first. No other unbuilt plan edits the two files."
+  - "Out of scope: the --list command of this module prints a traceback on an unreadable tree; it is not a gate."
+  - "Graduated shard kept as it is: release-import-boundary-never-grows names other tests of the test file, and none of them changes."
+  - "red_overlap 2026-12-26 on 9e965f23: clear."
+  - "Prototype: /mnt/project-files/project-config/rec-6862/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 3 pass on it; the full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test first; see its five cases fail.
+  - scripts/checks/contracts/release_import_boundary.py, the try in _base_side.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6862; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
