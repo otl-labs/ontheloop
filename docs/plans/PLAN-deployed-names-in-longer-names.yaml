@@ -1,0 +1,210 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deployed-names-in-longer-names
+intent: >-
+  The check on shipping contracts also finds one of our deployed names when it stands inside an ARN or goes on as a longer name, so that no
+  contract ships to an adopter with a name of our own deployment in it (rec-7147).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deployed-names-in-longer-names.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7147 (High), an audit finding on the build of rec-6777 (T4.40 c32). No criterion is claimed.
+closes_criteria: []
+cites: [dec:235, dec:290]
+amends: []
+introduces: []
+scope:
+  - file: scripts/release/shipped_contract.py
+    action: Modify
+    purpose: >-
+      _deployed joins one pattern per frozen name, built by a new helper _family(name). A name that starts with a slash needs nothing
+      before it, so /agent-platform/x is found in an ARN and after the word parameter. Every other name still starts a word, but a hyphen
+      that follows no word character no longer hides it, as in ${NAME:-agent_platform}. An exact name may go on with a hyphen, an
+      underscore, a digit or a capital, and the whole longer name is reported (agent_platform_admin). It does not match when it goes on
+      with a lower-case letter (agent_platforms, PlatformDevice). Open-ended families end as they do today.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      New test_a_deployed_name_inside_an_arn_or_a_longer_name_is_found, placed after test_every_family_of_deployed_names_is_found. It reads
+      the families from public-identity.yaml. It asks each path family in an SSM ARN and after "the parameter", each exact name in four
+      longer names and after ":-", and each exact name in three words that are not ours.
+bundled_recommendations: [rec-7147]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check matches more forms of the names it already looks for; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Each path family of frozen_identifiers.families is found inside an SSM parameter ARN and directly after the word parameter.
+  - Each exact name is found as the start of a longer name, and the finding quotes the whole longer name.
+  - A word that only contains the letters of a name (agent_platforms, PlatformDevice, my-agent-platform-x) is still not reported.
+  - No contract that ships is refused, and protected-actions.yaml, still a split row, is reported for agent_platform_admin.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test, which is rec-7147's acceptance.
+    command: bin/venv-python -m pytest -q tests/release/test_shipped_contract_form.py::test_a_deployed_name_inside_an_arn_or_a_longer_name_is_found
+    expected: exit 0; red before (the test does not exist, and with only the module unchanged it fails on the ARN).
+    fix_if: a form is missed, or a word that is not ours is reported; correct _family, never the list of names
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: deployed-names-found-in-longer-names
+  - step: 2
+    phase: pre-deploy
+    action: Put a wrong pattern in place of _family, five in turn; the new test fails for each and passes for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import re
+
+      import tests.release.test_shipped_contract_form as t
+
+      real = t.sc._family
+      new = t.test_a_deployed_name_inside_an_arn_or_a_longer_name_is_found
+
+
+      def changed(old, put):
+          def family(name):
+              out = real(name)
+              return out.replace(old, put) if old in out else out
+
+          return family
+
+
+      def slash_bounded(name):
+          return (r"(?<![\w-])" if name.startswith("/") else "") + real(name)
+
+
+      START, LONGER = r"(?<!\w)(?<!\w-)", r"(?:[A-Z\d_-][\w-]*)?"
+      wrong = {
+          "a slash needs a boundary": slash_bounded,
+          "any hyphen hides a name": changed(START, r"(?<![\w-])"),
+          "a name starts anywhere": changed(START, ""),
+          "an exact name never goes on": changed(LONGER, ""),
+          "an exact name goes on as any word": changed(LONGER, r"[\w-]*"),
+      }
+
+
+      def fails():
+          try:
+              new()
+          except AssertionError:
+              return True
+          return False
+
+
+      assert not fails()
+      for what, family in wrong.items():
+          assert any(family(n) != real(n) for n in ("/secret/", "agent_platform")), what
+          t.sc._family = family
+          assert fails(), what
+      print("all", len(wrong), "wrong patterns refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (AttributeError, _family does not exist).
+    fix_if: a wrong pattern passes; add the form that tells it from the real one. If _family is spelled otherwise, keep the two parts the step replaces.
+    hermetic: true
+    expected_literals: ["all 5 wrong patterns refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once; a registry entry would be a test of the test.
+  - step: 3
+    phase: pre-deploy
+    action: Every contract that ships still ships, and the split contract the audit named is now reported.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from pathlib import Path
+
+      from scripts.checks.contracts import release_table
+      from scripts.release import shipped_contract as sc
+
+      table = release_table.load()
+      assert sc.unshippable(table, release_table.tracked_paths()) == []
+      name = "protected-actions.yaml"
+      form = sc.shipped_form(name, Path("docs/contracts", name).read_text(encoding="utf-8"))
+      found = [n for n in sc.own_names(form, table, name=name) if "agent_platform_admin" in n]
+      assert any(n.startswith("gate.admin_profiles.0 ") for n in found), found
+      print("shipping contracts clean, admin profile reported")
+      EOF
+    expected: exit 0; red before (admin_profiles is not reported).
+    fix_if: >-
+      a shipping contract is refused; reword it only if this build's own pattern is right about it, and that is a plan defect to report,
+      since no contract is in scope. If admin_profiles has left the contract, the last assertion no longer applies; report it.
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A moment claim; protected-actions.yaml loses the name when it is reworded to ship (rec-6776).
+  - step: 4
+    phase: pre-deploy
+    action: The whole file and the release-classification suite pass, the changed module is fully covered, and no present test line changes.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q --cov=scripts.release.shipped_contract --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_release_classification.py -q
+      test "$(git diff --numstat origin/main...HEAD -- tests/release/test_shipped_contract_form.py | cut -f2)" = 0
+      echo "no test line removed"
+    expected: both runs pass, shipped_contract.py reads 100%, and the last line prints; run it on the committed build.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/release/shipped_contract.py
+    behavior: a deployed name inside an ARN, after a shell default or at the start of a longer name is reported, and a different word is not
+    verification_step: 1
+    test_selector: tests/release/test_shipped_contract_form.py::test_a_deployed_name_inside_an_arn_or_a_longer_name_is_found
+    red_green_expectation: red before (the ARN form gives no finding), green after
+constraints:
+  - The names still come from frozen_identifiers.families in public-identity.yaml alone; no name is added there and none is listed in the code.
+  - No present test, assertion or exception is changed or removed (Decision 235); the check only finds more.
+  - No contract is edited.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: rec-7147, the 2026-12-25 audit of merged code PRs, on PR 3569 (rec-6777, 941dc279)."
+  - "Measured 2026-12-26 on 8df82443 over the parsed values of every docs/contracts/*.yaml (shipped form where it has one): the new pattern adds findings in protected-actions.yaml (split) and in contracts classed repository_only, none in a contract that ships. The contracts PR 3632 and PR 3577 turn plain are clean too."
+  - "Decided with notice: a slash family needs no boundary at all, not only after the word parameter. It could also match prose such as token/secret/key; no contract has such a value, and the finding quotes the words to change."
+  - "Decided with notice: a name with something in front of it stays unreported (my-agent-platform-x, AssumeOrganizationAdmin), because the present test says so and the frozen families are prefixes."
+  - "rec-7067, prefixed paths to code that does not ship, is a different pattern (_code_pattern) and has its own plan; build this one first."
+  - "Overlap: open PR 3632 (rec-6781), and the unbuilt PLAN-content-reader-contract-ships, edit other parts of the test file; whichever lands second takes main in."
+  - "Prototype, two files: /mnt/project-files/project-config/rec-7147/PROTOTYPE.diff (outside the repo; the steps above prove its claims). The full tier was not run on it."
+  - "Graduated shard shipped-contract-reads-declared-source-roots is kept as it is: it names another test of this file, which does not change."
+  - "Selection budget: breadth_waived (238 of 1,650 test modules; the module and its test file are both widely reached). Inherent to the change. red_overlap 2026-12-26: clear."
+  - "Decision-scout round 1 NO_FLAGS. CITE 290, 235. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.7 2/5, this deployment's names stay out of shipped contracts."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:84f5a56e71acc916e491786b02e5383e260ab907f135f853931e0d31cfed754a"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160451837013
+    findings:
+      - {id: "5d:verification_plan[1].command", severity: nit, origin: judgement, anchor: "verification_plan[1].command", subject: "keep _family's two parts spelled as step 2's START and LONGER constants have them (in the prototype); step 2 fails on its own assert otherwise", disposition: build-note}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "a failed fetch is retried; the diff check is never dropped", disposition: build-note}
+      - {id: "12n:scope[1].file", severity: nit, origin: mechanical, anchor: "scope[1].file", subject: "keep the test to one loop over the families; re-measure on main. If the file would pass 500 lines, put only the new test in a new file and report it; no raise of the size cap", disposition: build-note}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "the test's ARN has no 12-digit account part, not even a made-up one (the prototype's has none)", disposition: build-note}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "run step 3's unshippable assertion on the build base before touching _family; if it is not empty, report a plan defect and edit no contract", disposition: build-note}
+      - {id: "10:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "implementation_declared and the graduation shard are the build's own permitted companions; neither goes into scope", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/release/test_shipped_contract_form.py first; see the new test fail on the unchanged module.
+  - scripts/release/shipped_contract.py, then the graduation shard for deployed-names-found-in-longer-names.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7147; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
