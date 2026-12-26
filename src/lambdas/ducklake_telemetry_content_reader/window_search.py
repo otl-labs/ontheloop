@@ -8,12 +8,18 @@ The pattern is never logged and only ever reaches SQL as a bound value.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from src.common import ducklake_event_reads as ev
 from src.common import ducklake_runtime as rt
-from src.common.ducklake_content_read_verbs import CONTENT_READS, WINDOW_HITS_PER_SESSION
+from src.common.ducklake_content_read_verbs import (
+    CONTENT_READS,
+    WINDOW_HITS_PER_SESSION,
+    day_in_read_window,
+    window_search_values,
+)
 from src.lambdas.ducklake_telemetry_content_reader import masked, search
 from src.sensitive_values import fingerprint, mask
 from src.sensitive_values.gate import superset_pattern
@@ -26,6 +32,8 @@ MAX_CONFLICTS = 50
 class GateDefectError(rt.DuckLakeRuntimeError):
     """The gate cleared a row that masking changes, or SQL matched a row whose served text lacks the phrase."""
 
+    error_type = "gate_defect"
+
 
 def run_day(con: Any, day: datetime, values: dict[str, Any]) -> list[dict[str, Any]]:
     """The window statement for the one UTC day starting at *day*, bound with exactly the names it uses."""
@@ -35,6 +43,29 @@ def run_day(con: Any, day: datetime, values: dict[str, Any]) -> list[dict[str, A
     cursor = con.execute(sql, {name: value for name, value in bound.items() if name in used})
     columns = [desc[0] for desc in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def read_window(
+    entry: ev.EventRead,
+    params: Any,
+    meta: dict[str, Any],
+    connect: Callable[[], Callable[[Callable[[Any], Any]], Any]],
+    now: Callable[[], datetime],
+) -> tuple[list[dict[str, Any]], masked.Served] | None:
+    """The verb's read: params and the 90-day limit are checked before *connect*; None means day_from is outside it.
+
+    *connect* returns run(query), which runs one query on the warm connection under the deadline, one statement per day.
+    """
+    started = time.perf_counter()
+    values = window_search_values(ev.bind_values(entry, params), params, now())
+    ev.require_production_pin()
+    if not day_in_read_window(values["part_from"], now()):
+        return None
+    meta["days"] = (values["part_from"].date().isoformat(), (values["part_to"] - timedelta(days=1)).date().isoformat())
+    run = connect()
+    return serve_window_search(
+        lambda day: run(lambda con: run_day(con, day, values)), values, lambda: time.perf_counter() - started
+    )
 
 
 def _order(row: dict[str, Any]) -> tuple[Any, ...]:

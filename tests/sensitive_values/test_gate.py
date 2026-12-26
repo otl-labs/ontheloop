@@ -20,15 +20,13 @@ from src.sensitive_values import profiles as profiles_module
 _DUCKDB_REASON = "env: duckdb is not installed in the fast-tier venv"
 _PROFILE = "read_masked"
 _FRAGMENTS = (
-    (
-        "AKIA ASIA AIDA AROA sk-ant- sk- ghp_ github_pat_ npg_ xoxb- AIza eyJ -----BEGIN PRIVATE KEY----- -----END Bearer Basic "  # pragma: allowlist secret
-        "password passwd pwd passphrase _pass api_key client_secret access_token aws_secret_access_key sessiontoken "
-        "aws_sess\u0130on_token sess\u0131ontoken aws_se\u017fsion_token aws_to\u212aen X-Amz-Sig X-Amz-S\u0131g --password "
-        "= : / @ // https:// ' \" \\ assumed-role/ _information_hub [REDACTED: ] . - _ + \u0130 \u0131 \u017f \u212a \u0661 "
-        "\u00a0 \x1c 0123456789 a Z 9"
-    ).split(" ")
-    + [" ", "\n", "\t"]
-)
+    "AKIA ASIA AIDA AROA sk-ant- sk- ghp_ github_pat_ npg_ xoxb- AIza eyJ -----END Bearer Basic "
+    "-----BEGIN PRIVATE KEY----- "  # pragma: allowlist secret
+    "password passwd pwd passphrase _pass api_key client_secret access_token aws_secret_access_key sessiontoken "
+    "aws_sess\u0130on_token sess\u0131ontoken aws_se\u017fsion_token aws_to\u212aen X-Amz-Sig X-Amz-S\u0131g --password "
+    "= : / @ // https:// ' \" \\ assumed-role/ _information_hub [REDACTED: ] . - _ + \u0130 \u0131 \u017f \u212a \u0661 "
+    "\u00a0 \x1c 0123456789 a Z 9"
+).split(" ") + [" ", "\n", "\t"]
 
 
 def _near_misses() -> list[str]:
@@ -121,11 +119,13 @@ def test_gate_is_derived_for_every_profile_class_and_refuses_an_unknown_node(mon
             row = CLASSES[class_id]
             assert gate_module.class_pattern(row.pattern, row.flags) in pattern, class_id
     assert gate_module.class_pattern("aI[^i]", re.IGNORECASE) == "(?i:\\x{61}[\\x{49}\\x{130}\\x{131}][^\\x{69}])"
-    for unknown in (r"a.b", r"a\w", r"a[\S]", r"(a)\1", r"(?s:a)", r"a*?", r"^a", r"(?>a)"):
+    for unknown in (r"a.b", r"a\w", r"a[\S]", r"a\D", r"(a)\1", r"(?s:a)", r"a*?", r"^a", r"(?>a)"):
         with pytest.raises(gate_module.GateError):
             gate_module.class_pattern(unknown, 0)
     with pytest.raises(gate_module.GateError):
         gate_module.class_pattern("a", re.DOTALL)
+    with pytest.raises(gate_module.GateError):
+        gate_module._class([(gate_module.constants.ANY, None)], False)  # no parsed class yields this
     bad = DetectorClass("BAD", "token", r"a.b", "whole", sensitivity="secret")
     monkeypatch.setitem(CLASSES, "BAD", bad)
     monkeypatch.setitem(profiles_module.PROFILES, "bad", ("BAD",))

@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import timedelta
 from typing import Any, Callable
 
 from src.common import ducklake_event_reads as ev
@@ -24,12 +23,10 @@ from src.common.ducklake_content_read_verbs import (
     CONTENT_READER_SETTINGS,
     CONTENT_READS,
     content_read_version,
-    day_in_read_window,
     in_read_window,
     search_values,
     tree_in_read_window,
     utc_now,
-    window_search_values,
 )
 from src.common.ducklake_metrics import log_invocation
 from src.lambdas.ducklake_telemetry_content_reader import access_log, masked, search, window_search
@@ -163,26 +160,10 @@ def _reads(meta: dict[str, Any], remaining_ms: Callable[[], float] | None) -> Ca
     return run
 
 
-def _window_read(
-    entry: Any, params: Any, meta: dict[str, Any], remaining_ms: Callable[[], float] | None
-) -> tuple[list[dict[str, Any]], masked.Served] | dict[str, Any]:
-    """The window search: its params and 90-day limit are checked before any connection; then one statement per day."""
-    started = time.perf_counter()
-    values = window_search_values(ev.bind_values(entry, params), params, utc_now())
-    ev.require_production_pin()
-    if not day_in_read_window(values["part_from"], utc_now()):
-        return _outside_window(entry.verb)
-    meta["days"] = (values["part_from"].date().isoformat(), (values["part_to"] - timedelta(days=1)).date().isoformat())
-    run = _reads(meta, remaining_ms)
-    return window_search.serve_window_search(
-        lambda day: run(lambda con: window_search.run_day(con, day, values)), values, lambda: time.perf_counter() - started
-    )
-
-
 def _session_read(
     entry: Any, params: Any, meta: dict[str, Any], remaining_ms: Callable[[], float] | None
-) -> tuple[list[dict[str, Any]], masked.Served] | dict[str, Any]:
-    """The four verbs bound by a session id, decided from its time prefix before any connection."""
+) -> tuple[list[dict[str, Any]], masked.Served] | None:
+    """The four verbs bound by a session id, decided from its time prefix before any connection; None is outside the window."""
     verb = entry.verb
     params, include_tool_output = _tool_output_flag(verb, params)
     values = ev.bind_values(entry, params)
@@ -192,13 +173,13 @@ def _session_read(
         params = {**params, "purposes": values["purposes"], "from_row": values["from_row"]}
     ev.require_production_pin()
     if not in_read_window(values["session_id"], utc_now()):
-        return _outside_window(verb)
+        return None
     run = _reads(meta, remaining_ms)
     rows = run(lambda con: ev.execute_entry(con, entry, params))
     if verb == SESSION_VERB:
         started = rows[0].get("tree_started_at") if rows else None
         if started is not None and not tree_in_read_window(started, utc_now()):
-            return _outside_window(verb)
+            return None
         return masked.serve_session(rows, values, include_tool_output, remaining_ms)
     if verb == SLICE_VERB:
         return slicing.serve_slice(rows, values, remaining_ms)
@@ -218,10 +199,14 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
         return _response(400, {"ok": False, "error_type": "bad_request", "error": "unsupported request field"})
     entry = CONTENT_READS[verb]
     try:
-        read = _window_read if verb == WINDOW_VERB else _session_read
-        result = read(entry, payload.get("params") or {}, meta, remaining_ms)
-        if isinstance(result, dict):
-            return result
+        params = payload.get("params") or {}
+        result = (
+            window_search.read_window(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now)
+            if verb == WINDOW_VERB
+            else _session_read(entry, params, meta, remaining_ms)
+        )
+        if result is None:
+            return _outside_window(verb)
         served_rows, served = result
     except ev.EventReadInputError as exc:
         handler_errors.log_named_read_input(exc, function=FUNCTION, verb=exc.verb, request_id=meta.get("request_id"))
@@ -237,10 +222,8 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
         )
     except rt.VersionMismatchError:
         return _response(500, {"ok": False, "error_type": "version_mismatch"})
-    except window_search.GateDefectError:
-        return _response(500, {"ok": False, "error_type": "gate_defect"})
-    except rt.DuckLakeRuntimeError:
-        return _response(500, {"ok": False, "error_type": "runtime"})
+    except rt.DuckLakeRuntimeError as exc:
+        return _response(500, {"ok": False, "error_type": getattr(exc, "error_type", "runtime")})
     meta["served"] = served
     return _response(
         200,
