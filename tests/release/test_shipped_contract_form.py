@@ -341,7 +341,7 @@ def test_a_date_is_found_in_a_rule_and_nowhere_else() -> None:
 
 def test_a_timestamp_in_a_rule_is_found() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
-    text = "audit_invariants: ['since 2026-10-09T11:00:00Z', {2026-10-10 11:00: x, a: {b: 2026-10-11, c: 2026-10-123}}]\n"
+    text = "audit_invariants: ['since 2026-10-09T11:00:00Z', {2026-10-10 11:00:00: x, a: {b: 2026-10-11, c: 2026-10-123}}]\n"
     found = [name.rpartition(" ")[2] for name in sc.own_names(text, table)]
     assert found == ["(2026-10-09)", "(2026-10-10)", "(2026-10-11)"]
 

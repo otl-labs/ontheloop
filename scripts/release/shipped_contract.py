@@ -94,6 +94,7 @@ _OWN_NAMES = (
 )
 # The label is slice(s) or plan(s), one space and a digit, in any case: a number in words, slice-2 and floorplan 3 pass.
 # A rule says what holds, so a date in one is when this repository measured or changed something. Elsewhere a date can be data.
+# _DATE ends on (?!\d), not \b: a time may follow the day directly (2026-10-09T11:00:00Z).
 _RULES, _DATE = "audit_invariants.", re.compile(r"\b20\d\d-\d\d-\d\d(?!\d)")
 _WORD = re.compile(r"(?<![\w./-])\w+")
 # A path may hold wildcards and placeholders, but not end on one of ./- or be nothing else: tests/** is the bare folder.
@@ -177,7 +178,8 @@ def _code_ships(name: str, table: release_table.Table) -> bool:
     """Whether a path or a dotted name (a package, a module or an attribute of one) is classified as shipping."""
     if opened := re.search(_OPEN, name):
         # A wildcard names files that exist, so a row it matches counts too; a placeholder stands for a name still to choose.
-        named = list(filter(_wildcard(name).fullmatch, table.files)) if "*" in name else []
+        pattern = _wildcard(name)
+        named = [path for path in table.files if "*" in name and pattern.fullmatch(path)]
         folder = name[: opened.start()].rstrip("./-") + "/"
         return _is_shipping(table.resolve(folder)) and all(_is_shipping(table.files[path]) for path in named)
     parts = name.split(".")
