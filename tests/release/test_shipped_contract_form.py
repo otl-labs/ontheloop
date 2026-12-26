@@ -477,7 +477,7 @@ def test_the_data_modelling_standard_ships_without_our_arrival_rows() -> None:
         sc.shipped_form("data-modeling-standard.yaml", text)
 
 
-@pytest.mark.parametrize("name", ["reader", "telemetry_reader", "telemetry_writer", "writer"])
+@pytest.mark.parametrize("name", ["reader", "telemetry_content_reader", "telemetry_reader", "telemetry_writer", "writer"])
 def test_a_verb_contract_ships(name: str) -> None:
     name = f"ducklake_{name}"
     shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
