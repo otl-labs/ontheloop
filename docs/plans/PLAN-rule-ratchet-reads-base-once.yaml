@@ -1,0 +1,205 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: rule-ratchet-reads-base-once
+intent: >-
+  The rule-source check reads the merge-base in three git calls and views an unchanged table once, so its ratchet test, about
+  58 s against PR CI's 60 s per-test limit, runs in about 12 s and stops killing its pytest worker on pull requests that did
+  nothing wrong. Every finding stays the same (rec-6704).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-rule-ratchet-reads-base-once.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6704 (Low, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:181, dec:210, dec:64]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/validate_ops_rule_source.py
+    action: Modify
+    new_imports: [scripts.checks.verification._graduation_git]
+    purpose: >-
+      _write_base takes many paths and copies them through one read_blobs_at_ref call (the repository's batched git cat-file
+      reader); a path absent at the merge-base is still left out. _base_snapshot calls it three times: the registry and
+      field_semantics, the contracts that names, the $ref targets those name. Today it starts one git show per file, repeats
+      included, 96 for the snapshot. Each $ref target's path comes from contract_rules.split_ref, as view_of
+      reads it (one contract spells its ref with the folder in front, which the snapshot looks for in the wrong place today). A batch
+      read that git cannot complete, or whose output is not a file, becomes a ValueError, which the check already reports as "ratchet:
+      could not read the rule legs"; today any failed git show reads as an absent file. A path or a commit that git does not find
+      still reads as absent, as today, and _base_has_check still reports such a merge-base as dormant before the snapshot.
+  - file: scripts/checks/contracts/_rule_ratchet.py
+    action: Modify
+    purpose: >-
+      ratchet_errors reuses the head view as the base view when _same_inputs finds the same bytes on both sides for every file
+      view_of reads for that table: its contract, each $ref target it names (by split_ref) and the source registry. A file missing on either
+      side is not the same. The comparisons after it still run. view_of also keeps each parsed $ref target for its later
+      columns' amendment rows, passed to _target_amendments as an optional third argument; the rows, and the empty result for an
+      unreadable target, do not change.
+  - file: scripts/checks/contracts/_manifest.py
+    action: Modify
+    purpose: >-
+      The check's pre_globs gain scripts/checks/verification/_graduation_git.py, its new import, so a change to the reader selects
+      the check. One line; no entry moves or leaves. NEAR_CAP, 494 of 500 lines at planning and 495 after. Measure at build time;
+      if the line would pass 500, stop and send the plan-defect report (rec-6913 makes room there); never raise the budget.
+  - file: tests/checks/contracts/test_validate_ops_rule_source.py
+    action: Modify
+    purpose: >-
+      Adds test_base_snapshot_reads_the_merge_base_in_three_git_calls (git calls counted, never timed; each copy equals the
+      committed bytes) and test_failed_merge_base_read_fails_the_ratchet, and one required glob in
+      test_registered_in_the_contracts_manifest. test_exclude_before_cannot_move_later and every other test stay as they are.
+  - file: tests/checks/contracts/test__rule_ratchet_refs.py
+    action: Modify
+    purpose: >-
+      Adds test_amendment_rows_cost_one_read_per_target, and test_only_an_unchanged_table_shares_one_view with four cases - nothing
+      changed (one view), and the $ref target, the contract or the registry changed (two views and the finding).
+bundled_recommendations: [rec-6704]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: An existing check and its reader reach the same findings with fewer reads; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/checks/contracts/test_validate_ops_rule_source.py::test_exclude_before_cannot_move_later passes with --timeout=20 and its body is unchanged.
+  - The merge-base snapshot costs at most three git processes whatever the number of tables, and each copied file equals the committed one.
+  - A table is viewed once only when its contract, its $ref targets and the source registry are byte-identical on both sides; a change to any one is still read and judged.
+  - A batch read of the merge-base that git cannot complete, or whose output is not a file, fails the check; a path or commit that git does not find reads as absent, as it does on main.
+  - No existing test line is removed or changed, no time limit is raised, and no test is skipped.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The snapshot takes three git calls and copies exactly, a failed batch read fails the check, and the manifest names the reader.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/contracts/test_validate_ops_rule_source.py::test_base_snapshot_reads_the_merge_base_in_three_git_calls"
+      "tests/checks/contracts/test_validate_ops_rule_source.py::test_failed_merge_base_read_fails_the_ratchet"
+      "tests/checks/contracts/test_validate_ops_rule_source.py::test_registered_in_the_contracts_manifest" -q
+    expected: exit 0; red before (the first two nodes are absent on main; against main's modules the snapshot takes 96 git calls)
+    fix_if: the call count grows with the tables, a copy differs, or a failed read passes; fix the code, never the bound
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: rule-ratchet-reads-base-once
+  - step: 2
+    phase: pre-deploy
+    action: An unchanged table is viewed once, a change to any of its inputs is still judged, and view_of's own amendment
+      lookup costs one read per target (the test stubs the two rule reads, which parse targets for themselves).
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/contracts/test__rule_ratchet_refs.py::test_only_an_unchanged_table_shares_one_view"
+      "tests/checks/contracts/test__rule_ratchet_refs.py::test_amendment_rows_cost_one_read_per_target" -q
+    expected: exit 0; red before (both nodes are absent on main; against main's module the unchanged case takes 2 views and the amendment lookup 4 reads for four columns)
+    fix_if: a changed target, contract or registry shares the view, or the reads grow with the columns
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: rule-ratchet-shares-only-unchanged-views
+  - step: 3
+    phase: pre-deploy
+    action: rec-6704's acceptance, the slow test alone under a 20 s limit.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/contracts/test_validate_ops_rule_source.py::test_exclude_before_cannot_move_later" --timeout=20 -q
+    expected: exit 0; about 12 s on the scratch build, about 58 s on main
+    fix_if: it takes longer than 20 s (the limit stops it); stop and send the plan-defect report with a profile, since the next saving is in scripts/contract_rules.py, outside this scope; never raise the limit or thin the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A wall-clock bound that depends on the machine; steps 1 and 2 hold the cause by counting reads, and ops-rule-source-parity already runs this node.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Every test of the check, its ratchet, its grammar and the batched reader passes, the import contracts hold, and no existing
+      test line went. hermetic false because it re-runs whole files this plan edits.
+    command: >-
+      bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test__rule_ratchet_refs.py
+      tests/checks/contracts/test__rule_ratchet.py tests/checks/contracts/test__rule_grammar.py
+      tests/checks/verification/test__graduation_git.py -q -n 4 &&
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')"
+    expected: exit 0, about a minute
+    fix_if: an existing test fails or a test line was removed; fix the code, never an assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/checks/contracts/validate_ops_rule_source.py
+    behavior: the snapshot costs at most three git calls and copies exactly (step 1's second node asserts that a batch read that breaks fails the check)
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_ops_rule_source.py::test_base_snapshot_reads_the_merge_base_in_three_git_calls
+    red_green_expectation: red before (96 git calls), green after
+  - source: scripts/checks/contracts/_rule_ratchet.py
+    behavior: only a table whose inputs are byte-identical on both sides shares one view, and a change to any input is judged
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__rule_ratchet_refs.py::test_only_an_unchanged_table_shares_one_view
+    red_green_expectation: red before (an unchanged table takes two views), green after
+  - source: scripts/checks/contracts/_manifest.py
+    behavior: a change to the batched reader selects the check
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_ops_rule_source.py::test_registered_in_the_contracts_manifest
+    red_green_expectation: red before (the glob is absent), green after
+constraints:
+  - "Never raise a time limit, skip, split or thin test_exclude_before_cannot_move_later, or change rec-6704's acceptance (Decision 181 cl.1); add no CI job."
+  - "No finding, message or scope of the check changes; the one new outcome is a failure where the batch read breaks (it exits non-zero, or answers with something other than a UTF-8 file)."
+  - "No cache outlives one call: tests and sessions edit contracts between calls."
+context:
+  - "Cause, profiled 2026-12-26 on main 6b8f561b: 9 of the test's 11 check runs build a merge-base snapshot, one git show per file, 864 processes and about two thirds of the time; most of the rest is parsing contracts for two views of each table. The git roots the rec suspected cost under 1 s."
+  - "Scratch build, same container: the test 58 s to about 12 s alone, and 22 s with four workers and coverage; the check on the real tree 6.1 s to about 1 s with an identical verdict, rules and views, so every fast tier that selects it gains about 5 s."
+  - "Decided with notice: fix the check, not the test. Splitting the test would leave the check slow and would drop the node id that the rec's acceptance and a graduated record name."
+  - "scripts/contract_rules.py stays out: parsing each $ref target once there would save 3 s more, but selection_budget then reads breach (test half up to 1626 s); without it the scope reads breadth_waived (test half 195 to 742 s)."
+  - "read_blobs_at_ref is reused as it is (precedent for a consumer outside its domain: scripts/checks/_range_legs.py). validate_tier_demotion_markers and validate_schedule_removal_markers keep their own copies; not this plan's."
+  - "tests/checks/contracts/test__rule_ratchet.py kept: its nodes reach ratchet_errors unedited. Graduated shards whose test files this plan extends, kept and unedited: ops-rule-source-parity, ops-row-rules-ratchet."
+  - "Near misses left alone: rec-6251 (the merge-base schema read at HEAD's role path, same function), rec-4376 to 4378, 5281, 5301 and 6604 (ratchet rules)."
+  - "Overlap at planning: no open PR edits these files. Unbuilt PLAN-source-registry-split edits all but the reader, PLAN-resolver-tables-ship and PR 3511's plan (rec-6913) edit _manifest.py; whichever lands second takes main in. The rec-7287 build selects the slow test and waits for this one."
+  - "Decision-scout round 1 NO_FLAGS. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 2/5. CITE: dec:181, dec:210 (the moves the ratchet judges, all still judged), dec:64 (no date moves later, what the slow test pins)."
+  - "Related-work check: red_overlap clear, no open reds. Reference diff outside the repository: /mnt/project-files/fast-tier-non-test-cost/rec-6704/PROTOTYPE.diff."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:fad0609a3b0abb39bf60d175d3747df465cdbf31810639436275d57ba4b7c939"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160608040647
+    findings:
+      - {id: "5c:acceptance_criteria[3]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[3]", subject: "an unreadable merge-base does not fail the check, because the batched reader reports it as missing; the promise is reworded to what the read delivers", disposition: fixed}
+      - {id: "5d:verification_plan[step 2].expected", severity: nit, origin: mechanical, anchor: "verification_plan[step 2].expected", subject: "the read counts hold only inside the amendment lookup; the step now says so", disposition: fixed}
+      - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "both the snapshot and _same_inputs now resolve $ref targets with split_ref", disposition: fixed}
+      - {id: "12n:scope[2]", severity: nit, origin: mechanical, anchor: "scope[2]", subject: "the _manifest.py fallback freed no line; it is now a stop with a plan-defect report", disposition: fixed}
+      - {id: "10:verification_plan[step 3].expected", severity: nit, origin: judgement, anchor: "verification_plan[step 3].expected", subject: "no second lever inside scope; fix_if now names the plan-defect route and where the next saving is", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160612228858
+    findings:
+      - {id: "5d:verification_plan[3].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[3].fix_if", subject: "the trigger now reads as longer than 20 s", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[0].test_selector", subject: "the behaviour text now says which node asserts the failed read", disposition: applied-wording}
+      - {id: "12n:scope[2]", severity: nit, origin: mechanical, anchor: "scope[2]", subject: "measure _manifest.py before adding the glob; rec-6913 is the relief if main has filled it, so stop with a plan-defect report rather than raise the budget", disposition: build-note}
+      - {id: "5d:verification_plan[3].expected", severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "the times come from a scratch build; measure them again at build time and report those", disposition: build-note}
+      - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the overlap list is as of planning; check open PRs on these files again before starting", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Write the four new tests and the manifest test's line; see them fail against main's modules (the three changed-input cases pass there: they pin what is already right)."
+  - "Change _write_base and _base_snapshot, then _rule_ratchet, then the pre_globs line. Run VP 1 to 4."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards that carry their full commands."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6704 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the check reads the merge-base file by file again.
