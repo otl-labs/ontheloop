@@ -160,6 +160,21 @@ def _check_persona_runs(url: str, profile: str | None, region: str, today: str) 
     if _UNREGISTERED_PERSONA in bad.text:
         raise _fail(f"an unregistered persona was echoed status={bad.status_code}")
     _expect_400(bad, "unregistered persona", "named_read_input")
+    _check_persona_tool_calls(url, profile, region, today)
+
+
+def _check_persona_tool_calls(url: str, profile: str | None, region: str, today: str) -> None:
+    """persona_tool_calls_window over today: the declared columns, and no count on a run whose calls were not recorded."""
+    params = {"persona": "all", "day_from": today, "day_to": today}
+    payload = {"action": "named_read", "verb": "persona_tool_calls_window", "params": params}
+    body = _expect_ok(_invoke(url, payload, profile, region), "persona_tool_calls_window")
+    rows = body.get("rows")
+    columns = set(cast(tuple[str, ...], VERB_FIELDS["persona_tool_calls_window"]))
+    if not isinstance(rows, list) or any(set(row) != columns for row in rows):
+        raise _fail("persona_tool_calls_window rows do not carry exactly the declared columns")
+    counts = ("tool_call_count", "tool_error_count", "tool_counts")
+    if any(not row["tool_calls_recorded"] and any(row[name] is not None for name in counts) for row in rows):
+        raise _fail("persona_tool_calls_window counts an unrecorded run")
 
 
 def _check_session_keys(url: str, profile: str | None, region: str, runs: list[dict[str, Any]]) -> None:

@@ -255,3 +255,8 @@ def test_existing_verbs_read_version_unchanged() -> None:
     with pytest.raises(ev.EventReadInputError) as caught:
         ev.bind_values(sliced, {"session_id": _SESSION, "around_event_id": "not-a-ulid"})
     assert "'around_event_id'" in str(caught.value) and "not-a-ulid" not in str(caught.value)
+
+
+def test_render_data_refuses_a_value_that_is_not_data() -> None:
+    with pytest.raises(ValueError, match="bare identifier"):
+        ev.render_data({"key": "not an identifier"})

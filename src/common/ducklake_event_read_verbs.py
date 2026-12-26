@@ -8,11 +8,10 @@ I/O). Imported by the telemetry reader only; the ops registry (NAMED_READS) is u
 
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping
 
 from src.common import ducklake_event_read_sql as sql
-from src.common.ducklake_event_reads import EventRead
+from src.common.ducklake_event_reads import EventRead, render_data  # noqa: F401 -- render_data is re-exported
 
 IDLE_THRESHOLD_SECONDS = 86400
 MAX_WINDOW_DAYS = 7
@@ -162,7 +161,7 @@ _PURPOSE_RANK = (
 _BLOCK_INDEX = "coalesce(try_cast(regexp_extract(t.external_ref, '#([0-9]+)(/|$)', 1) AS BIGINT), -1)"
 _FULL_ROLE = "(t.external_ref LIKE '%/full')"
 _RUN_KEY = "tenant_id, project_id, session_started_at, session_id"
-_PERSONA_RUN_CTES = (
+_PERSONA_PR_CTE = (
     "pr AS (SELECT " + _RUN_KEY + ", agent_run_id, any_value(agent_type) AS persona, min(producer) AS producer, "
     "arg_max(model, struct_pack(t := event_timestamp, o := coalesce(source_ordinal, -1), e := event_id)) "
     "FILTER (WHERE model IS NOT NULL) AS model, "
@@ -172,7 +171,10 @@ _PERSONA_RUN_CTES = (
     + ", min(event_timestamp) FILTER (WHERE event_kind = 'open') AS opened_at, "
     "max(event_timestamp) FILTER (WHERE event_kind = 'close') AS closed_at, "
     "arg_max(outcome, event_timestamp) FILTER (WHERE event_kind = 'close') AS outcome "
-    "FROM a WHERE list_contains($persona_keys, agent_type) GROUP BY " + _RUN_KEY + ", agent_run_id), "
+    "FROM a WHERE list_contains($persona_keys, agent_type) GROUP BY " + _RUN_KEY + ", agent_run_id)"
+)
+_PERSONA_RUN_CTES = (
+    _PERSONA_PR_CTE + ", "
     "mc AS (SELECT session_id, count(*) AS model_call_count, sum(tokens_input) AS tokens_input_total, "
     "sum(tokens_output) AS tokens_output_total, sum(tokens_cache_read) AS tokens_cache_read_total, "
     "sum(tokens_cache_creation) AS tokens_cache_creation_total, "
@@ -203,6 +205,38 @@ PERSONA_RUNS_SQL = sql.compose(
     "ORDER BY tx.session_started_at, tx.root_session_id NULLS LAST, pr.opened_at NULLS LAST, pr.agent_run_id",
 )
 
+# persona_tool_calls_window: persona_runs_window's runs with each run session's tool calls, from metadata only. A producer
+# that did not record tool calls (litellm before parser_version 3) answers NULL counts, never 0.
+_CALL_ROWS = "FROM o WHERE observation_type = 'tool_call' AND session_id IN (SELECT session_id FROM pr) AND event_kind = "
+_PERSONA_TOOL_CTES = (
+    "pt_op AS (SELECT session_id, observation_id, name " + _CALL_ROWS + "'open' QUALIFY row_number() OVER ("
+    "PARTITION BY session_id, observation_id ORDER BY event_timestamp, coalesce(source_ordinal, -1), event_id) = 1), "
+    "pt_oc AS (SELECT session_id, observation_id, outcome " + _CALL_ROWS + "'close' QUALIFY row_number() OVER ("
+    "PARTITION BY session_id, observation_id " + sql._LATEST + ") = 1), "
+    "pt_name AS (SELECT pt_op.session_id AS session_id, pt_op.name AS tool_name, count(*) AS call_count, "
+    "count(*) FILTER (WHERE pt_oc.outcome = 'error') AS error_count FROM pt_op LEFT JOIN pt_oc "
+    "ON (pt_oc.session_id, pt_oc.observation_id) = (pt_op.session_id, pt_op.observation_id) GROUP BY ALL), "
+    "pt_run AS (SELECT session_id, CAST(sum(call_count) AS BIGINT) AS tool_call_count, "
+    "CAST(sum(error_count) AS BIGINT) AS tool_error_count, list(struct_pack(tool_name := tool_name, "
+    "call_count := call_count, error_count := error_count) ORDER BY tool_name) AS tool_counts "
+    "FROM pt_name GROUP BY session_id), "
+    "pt_gen AS (SELECT pr.*, gen.v_star AS parser_version, coalesce(gen.v_star IS NOT NULL AND (pr.producer = 'claude_code' "
+    "OR (pr.producer = 'litellm' AND gen.v_star >= {litellm_tool_calls_from})), FALSE) AS tool_calls_recorded "
+    "FROM pr LEFT JOIN gen ON gen.producer = pr.producer AND gen.session_id = pr.session_id)"
+)
+PERSONA_TOOL_CALLS_SQL = sql.compose(
+    (sql.AGENTS, sql.SESSIONS, sql.OBSERVATIONS),
+    f"{sql._USAGE_TREE}, {_PERSONA_PR_CTE}, {_PERSONA_TOOL_CTES}"
+    " SELECT pr.persona AS persona, pr.producer AS producer, pr.agent_run_id AS agent_run_id, "
+    "pr.session_id AS session_id, pr.parser_version AS parser_version, pr.tool_calls_recorded AS tool_calls_recorded, "
+    "CASE WHEN pr.tool_calls_recorded THEN coalesce(pt_run.tool_call_count, 0) END AS tool_call_count, "
+    "CASE WHEN pr.tool_calls_recorded THEN coalesce(pt_run.tool_error_count, 0) END AS tool_error_count, "
+    "CASE WHEN pr.tool_calls_recorded THEN coalesce(pt_run.tool_counts, []) END AS tool_counts, "
+    f"{sql._TREE_STAMPS} FROM pt_gen pr JOIN tx ON (pr.tenant_id, pr.project_id, pr.session_started_at) = "
+    "(tx.tenant_id, tx.project_id, tx.session_started_at) LEFT JOIN pt_run ON pt_run.session_id = pr.session_id "
+    "ORDER BY tx.session_started_at, tx.root_session_id NULLS LAST, pr.opened_at NULLS LAST, pr.agent_run_id",
+)
+
 SESSION_TRANSCRIPT_KEYS_SQL = sql.compose(
     (sql.TRANSCRIPTS,),
     "SELECT t.session_id AS session_id, t.producer AS producer, t.event_id AS event_id, t.parser_version AS parser_version, "
@@ -216,31 +250,6 @@ SESSION_TRANSCRIPT_KEYS_SQL = sql.compose(
 _PRODUCTION = "Reads the production telemetry catalog through the telemetry reader."
 _IDLE = {"idle_seconds": IDLE_THRESHOLD_SECONDS}
 _ALL = (sql.SESSIONS, sql.OBSERVATIONS, sql.AGENTS, sql.TRANSCRIPTS)
-_NAME = re.compile(r"^[A-Za-z0-9_]+$")
-
-
-def _quote(value: str | None) -> str:
-    return "CAST(NULL AS VARCHAR)" if value is None else "'" + value.replace("'", "''") + "'"
-
-
-def render_data(data: Mapping[str, Any]) -> dict[str, str]:
-    """Template placeholder -> SQL text for a verb's data block (integers, bare identifiers and the rules VALUES list)."""
-    out: dict[str, str] = {}
-    for key, value in data.items():
-        if key == "rules":
-            rows = ", ".join("(" + ", ".join(_quote(v) for v in rule) + ")" for rule in value)
-            out[key] = (
-                f"(VALUES {rows}) AS v(rule_id, observation_type, signature, signature_prefix, disposition, label, class)"
-            )
-        elif isinstance(value, int):
-            out[key] = str(value)
-        elif isinstance(value, str) and _NAME.match(value):
-            out[key] = value
-        else:
-            raise ValueError(f"event verb data {key!r} must be an int, a bare identifier or the rules list")
-    return out
-
-
 _TREE_NOTE = (
     f" (one tree is the rows sharing the root's tenant, project and session_started_at), at most {MAX_WINDOW_DAYS} UTC days."
 )
@@ -405,6 +414,19 @@ EVENT_READS: dict[str, EventRead] = {
                 "projects whose tree started in the window, with the run session's model-call count and token totals "
                 "(per run session) and transcript_row_count, the number of keys session_transcript_keys returns for that "
                 "session; no row carries content" + _TREE_NOTE
+            ),
+        ),
+        EventRead(
+            verb="persona_tool_calls_window",
+            tables=(sql.AGENTS, sql.SESSIONS, sql.OBSERVATIONS),
+            sql=PERSONA_TOOL_CALLS_SQL,
+            params=("persona", "day_from", "day_to"),
+            binding="window",
+            max_window_days=MAX_WINDOW_DAYS,
+            data={"litellm_tool_calls_from": 3},
+            description=_derived_rows_note(
+                "The persona_runs_window runs with each run session's tool calls and error closes per tool name; "
+                "tool_calls_recorded is false, with NULL counts, where the producer did not record tool calls" + _TREE_NOTE
             ),
         ),
         EventRead(
