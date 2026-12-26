@@ -1,0 +1,165 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sdk-boundary-names-unreadable-input
+intent: >-
+  When the vendor SDK boundary check cannot read one of its inputs it fails with an error that names the input. Today a failed git command reads as
+  an absent file or an empty listing, and passes (rec-7342), and a malformed file raises or is reported as something else (rec-5831).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-sdk-boundary-names-unreadable-input.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7342 (Medium, primary) with rec-5831 (Low), both about how one check reads its inputs. No
+  tier_item is claimed.
+closes_criteria: []
+cites: [dec:293]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    action: Modify
+    purpose: >-
+      _read returns None only for an absent file. At the base it asks git ls-tree whether the file is there, then git show for its text; a non-zero
+      exit of either, and a work-tree file that cannot be read or is not UTF-8, raises a private _Unreadable that names file, side and git error.
+      _load turns that into one entry for each file and marks the side present, so an unreadable base is never a first authoring. _leg_packages
+      fails when git ls-files fails. _ports_adapters returns an error beside its map when ports.yaml is absent, does not parse or has no ports
+      list. setup.cfg and pyproject.toml are read through one helper that turns a parse error into an entry. Every other rule and error text stays.
+    new_imports: []
+  - file: tests/checks/deps/test_validate_vendor_sdk_boundary.py
+    action: Modify
+    purpose: >-
+      Four new tests (14 cases): each of the three git commands failing; a base that git does not have, beside a new exception; nine malformed,
+      unreadable or absent inputs, each giving exactly one entry; and a ports.yaml broken at the base. No present test changes.
+    new_imports: []
+bundled_recommendations: [rec-7342, rec-5831]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check's own reading of its inputs; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A failed git ls-files, or a failed git ls-tree or git show at the diff base, fails the check with an entry that names the command and its exit code, and for the base also the file. The ratchet leg is not skipped as a first authoring.
+  - A file that is really absent at the base is still a first authoring, and the ratchet leg is still skipped for it.
+  - A setup.cfg, pyproject.toml, ports.yaml, .importlinter or import-boundary.yaml that cannot be parsed or read, and an absent ports.yaml, gives one entry that names the file, and nothing raises.
+  - On a healthy repository, and for every present test of the check, the result does not change.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance test of rec-7342, and a base that git does not have.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_unreadable_git_listing_or_base_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_a_base_that_git_cannot_find_fails
+    expected: 4 passed, from two tests (3 + 1 cases); red before (the tests are not found).
+    fix_if: a git failure still reads as an absent file or an empty listing; correct _read, _load or _leg_packages
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: The acceptance test of rec-5831, and the same fault at the base.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_malformed_inputs_fail_as_entries
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_broken_ports_at_base_fails
+    expected: 10 passed, from two tests (9 + 1 cases); red before (the tests are not found).
+    fix_if: an input raises, or gives more than one entry; correct _read, _ports_adapters or _shadow_errors
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: The new tests fail on the merge base's check, which passes a new exception when git cannot read the base, and every present test passes there.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp); git fetch -q origin main; unset OTL_PROJECT_ROOT
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      T=tests/checks/deps/test_validate_vendor_sdk_boundary.py
+      cp "$R/$T" "$W/$T"; cd "$W"
+      if "$R/bin/venv-python" -m pytest -q -n 4 "$T" > "$O"; then echo "not red before"; exit 1; fi
+      grep -E "^FAILED" "$O"; grep -c "^E .*assert (0 == 3" "$O"; tail -1 "$O"
+    expected: >-
+      exit 0. The 14 cases of steps 1 and 2 fail and no other. The count is 1: with a new exception in .importlinter and a base that git cannot read,
+      the old check reports nothing. Run it on the committed build.
+    fix_if: a new test passes on the old check, then it tests nothing; or a present test fails, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The check is fully covered by its own test file, this repository passes it with the ratchet examined, its second user still passes, and no
+      present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/deps/validate_vendor_sdk_boundary.py
+      O=$(mktemp -d)
+      cat > "$O/probe.py" <<'EOF'
+      from scripts.checks import registry
+      from scripts.checks.contracts.release_import_boundary import validate_release_import_boundary
+      from scripts.checks.deps.validate_vendor_sdk_boundary import validate_vendor_sdk_boundary
+
+      for check in (validate_vendor_sdk_boundary, validate_release_import_boundary):
+          failed: list[str] = []
+          check(failed)
+          print(failed, registry.pop_declaration())
+      EOF
+      PYTHONPATH="$(pwd)" bin/venv-python "$O/probe.py"
+      bin/venv-python -m pytest -q -n 4 tests/checks/contracts/test_release_import_boundary.py tests/checks/deps/test_package_source_root.py | tail -1
+      test "$(git diff --numstat origin/main...HEAD -- tests | awk '{n += $2} END {print n + 0}')" = 0
+      echo no_test_line_removed
+    expected: >-
+      the first command maps the file and passes at 100%; the probe prints, for each check, an empty list and a declaration of kind examined, and no
+      SKIP line; the two test files pass; the last line prints. Run it on the committed build.
+    fix_if: a line is not covered; the ratchet is skipped on a healthy tree; or a present test changed, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every full tier runs these checks and tests, and the diff exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree. A run that times out or does not finish is blocked, never a pass; start it again.
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: an input that git or the file system cannot give fails the check by name, and never reads as absent or empty
+    verification_step: 1
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_unreadable_git_listing_or_base_fails
+    red_green_expectation: red before (the check reports nothing), green after
+constraints:
+  - No present test, assertion, rule or error text is changed or removed (Decisions 181 and 235). No failure becomes a pass.
+  - release_import_boundary.py is not touched. It imports _modname and _moves, which stay as they are.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "One plan for both recs: the change is one function, _read, and its callers. rec-5831 alone would not be worth a build, since its faults already fail, only with a worse message; here it costs a few lines."
+  - "Why git ls-tree and not git cat-file -e: cat-file exits 128 for an absent path and for an unreadable base alike; ls-tree exits 0 with no output for an absent path (git 2.43.0, measured)."
+  - "The ports.yaml entry ends 'no family_adapters id can be told from a stale entry'. That says which rule was not judged, and it keeps the present test_unparsable_ports_fails, which looks for 'stale entry', true and unchanged."
+  - "What gets stricter: an absent ports.yaml and one with no ports list now stop the check at loading; both failed before too, with one stale-entry error for each adapter. A git failure while reading the base now fails; before, it passed."
+  - "Left out: a row inside ports.yaml with a wrong shape, which validate_ports_contract reports; the unread git show of pyproject.toml in release_import_boundary._base_side, whose failure cannot pass a new import."
+  - "Not carried from the code review of PR 3753 (two Lows): a test that pins git's exit code 128, and a test that calls private helpers. Both ask to rewrite present assertions, neither is this fault, and neither is worth a build."
+  - "Order: none. The unbuilt plans of rec-6862 and rec-6909 edit release_import_boundary.py, not this file. No open pull request touches a file in scope (checked 2026-12-26)."
+  - "Graduated shards kept as they are, each names other tests of the test file: vendor-sdk-exceptions-never-grow, vendor-sdk-new-import-outside-adapter-fails."
+  - "Prototype: /mnt/project-files/project-config/rec-7342/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 4 pass on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see them fail as step 3 says.
+  - scripts/checks/deps/validate_vendor_sdk_boundary.py, _Unreadable, _git_error (moved up) and _read, then _load, _ports_adapters, _leg_packages and the two shadow files.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7342 and rec-5831; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
