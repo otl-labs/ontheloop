@@ -1,4 +1,7 @@
-"""Fixture trees for test_validate_deploy_channel_conformance.py: Terraform, contract and workflow text that agree."""
+"""Fixture trees for test_validate_deploy_channel_conformance.py: Terraform, contract and workflow text that agree.
+
+Only that module uses them, so they sit beside it; a helper that a second module needs goes to tests/fixtures.
+"""
 
 from __future__ import annotations
 
