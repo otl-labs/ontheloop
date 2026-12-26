@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from scripts.personas import telemetry_send_reconcile as base
 from scripts.personas import transcript_ingest_reconcile as tr
+from tests.personas.telemetry_send_fakes import github_runs
 
 T0, T1 = datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 2, tzinfo=UTC)
 
@@ -145,3 +146,23 @@ def test_reconcile_lists_runs_the_status_filter_hides(monkeypatch) -> None:
     logs, newest = tr.sweep_logs("o/r", "t", T0)
     assert newest == datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     assert [p for p in paths if "/runs?" in p] and all("status=" not in p for p in paths)
+
+
+def test_newest_update_past_one_thousand_runs_is_seen(monkeypatch) -> None:
+    rerun = datetime(2026, 12, 2, 5, 0, tzinfo=UTC)
+    rows = [
+        {
+            "id": rid,
+            "status": "completed",
+            "created_at": f"{T1 - timedelta(seconds=72 * rid):%Y-%m-%dT%H:%M:%SZ}",
+            "updated_at": f"{rerun if rid == 1200 else T1:%Y-%m-%dT%H:%M:%SZ}",
+            "head_branch": "main",
+            "path": base.ts.WORKFLOW_PATH,
+            "event": "workflow_run",
+            "repository": {"id": 7},
+            "head_repository": {"id": 7},
+        }
+        for rid in range(1, 1201)
+    ]
+    monkeypatch.setattr(base, "request", github_runs(rows))
+    assert tr.newest_updated("o/r", "t", T0, T1) == rerun

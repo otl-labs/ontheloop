@@ -54,10 +54,8 @@ def sweep_logs(repo: str, token: str, t0: datetime) -> tuple[list[str], datetime
 
 def newest_updated(repo: str, token: str, t0: datetime, t1: datetime) -> datetime | None:
     repo_id = base._get(f"/repos/{repo}", token).get("id")
-    query = f"created={_stamp(t0)}..{_stamp(t1)}"
-    runs = base._collect(f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?{query}", "workflow_runs", token)
     stamps = []
-    for run in runs:
+    for run in base.window_rows(repo, token, t0, t1):
         if run.get("status") != "completed":
             continue
         try:
