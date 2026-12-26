@@ -48,8 +48,7 @@ contract:
     (Decision 84 I-2). Governs the one control-class table in the operator deployment today: a single
     physical table (no history/current SCD2 pair) holding one row per writer-keyspace ops table
     (currently ops_recommendations only), partitioned on counter_name. Writer-internal:
-    read_boundary none, write_boundary writer_internal -- see the file header comment above for
-    the full boundary-refusal wiring and the dq_scope health-binding substitute.
+    read_boundary none, write_boundary writer_internal.
   projects_to:
     artifact_role: field_semantics
     table: ops_entity_counters
@@ -95,11 +94,9 @@ fields:
     semantics: >-
       Serialization point for entity-id allocation (Decision 84 I-2): every file_ops allocation
       and every write_ops caller-keyed advance for the owning table UPDATEs this SAME row, which
-      is the write-write conflict DuckLake's OCC detects. No-op-free (Decision 55, T2.26): a
+      is the write-write conflict DuckLake's OCC detects. No-op-free (Decision 55): a
       write_ops advance whose candidate id does not exceed the stored value issues NO UPDATE at
-      all -- an earlier unconditional GREATEST(...) UPDATE minted a new DuckLake data file on every
-      write regardless of whether the value actually moved, which is the bug this contract's
-      landing fixes (src/common/ducklake_writes.py _advance_entity_counter).
+      all -- an unconditional GREATEST(...) UPDATE would mint a new DuckLake data file on every write whether or not the value moved (src/common/ducklake_writes.py _advance_entity_counter).
     populated_by: >-
       bootstrap_entity_counter seeds it from the owning history table's numeric max (one-time,
       serial, create_ops_tables only -- never the allocation hot path). _allocate_entity_id
@@ -109,6 +106,7 @@ fields:
     dq_intent:
       not_null: true
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6781: own ids and names leave the text; the rule is as it was."}
       - date: "2026-10-05"
         semantic_break: true
         change_class: governance_note_add
@@ -122,13 +120,12 @@ governance:
   partition_by: counter_name
   write_path: >-
     ducklake_writer Lambda create_ops_tables (control branch) -> src/common/ducklake_tables.py
-    create_control_table (one CREATE + one SET PARTITIONED BY, T2.26). In the ops catalog, row-level mutation happens
+    create_control_table (one CREATE + one SET PARTITIONED BY). In the ops catalog, row-level mutation happens
     ONLY inside the SAME transaction as a write_scd2/file_scd2 call on a writer-keyspace table
     (src/common/ducklake_writes.py _allocate_entity_id / _advance_entity_counter) -- there is no
     standalone write path on the ops verbs, and the generic write_ops/file_ops/update_ops verbs refuse this table
     (ducklake_scd2_schema.resolve_table_spec raises a directed error on write_mode=control). Read against Decision 213
-    cl.2: the shared writer stays the sole ops_* write authority in ducklake_ops; the telemetry writer
-    (agent-platform-ducklake-telemetry-writer) writes this table in the telemetry catalog only. Its register_tenant and
+    cl.2: the shared writer stays the sole ops_* write authority in ducklake_ops; the telemetry writer (ducklake_telemetry_writer.yaml) writes this table in the telemetry catalog only. Its register_tenant and
     register_project verbs take a lock-only UPDATE of the ops_tenants / ops_projects row inside the registration
     transaction (Decision 84 I-2, Decision 200 lock arm), and provision_telemetry seeds those two rows (a missing,
     duplicated or below-floor row is rewritten at the maximum of its values and count(*) of the current table, and an
@@ -139,27 +136,27 @@ governance:
   id_allocator: >-
     None -- this table has no writer-owned entity keyspace of its own (it IS the keyspace
     bookkeeping for other tables). entity_id_prefix / id_keyspace are absent from its
-    field_semantics projection (scripts/schema_to_field_semantics.py omits them for the control
-    class).
+    field_semantics projection (the projection omits them for the control class).
   merge_key: counter_name
 
+# The ceiling is src/common/ducklake_maintenance.py CONTROL_LIVE_FILE_CEILING; the governance model is
+# scripts/contracts_schema.py ContractGovernance.
 governance_notes: >-
   control_health runs on production only; the telemetry catalog's counter rows are read by the telemetry writer's probe.
-  dq_scope: exempt. See the file header comment for the full read_boundary/write_boundary/
-  dq_scope/health-binding rationale and health.live_file_ceiling: 200
-  (src/common/ducklake_maintenance.py CONTROL_LIVE_FILE_CEILING) -- reproduced here since
-  ContractGovernance (scripts/contracts_schema.py) has no read_boundary/write_boundary/dq_scope
-  slot and that module is out of this plan's scope. Decision 84 I-2 is PRESERVED by this
+  dq_scope: exempt. health.live_file_ceiling: 200. These are stated here because a contract's governance block has no read_boundary, write_boundary or dq_scope slot. Decision 84 I-2 is PRESERVED by this
   contract: allocation stays writer-owned, inside the write transaction; only the counter
   table's SHAPE, GOVERNANCE and EXPOSURE change.
+# T2.26 built the control class. The counter floor is held by tests/test_ducklake_control_health.py
+# (test_control_health_ulid_floor).
 audit_invariants:
-  - "Never reachable through dq_check, named_read, read_ops_current, or read_ops_history (read_boundary: none) -- registering this table for governance does not grant application read access (T2.26)."
+  - "Never reachable through dq_check, named_read, read_ops_current, or read_ops_history (read_boundary: none) -- registering this table for governance does not grant application read access."
   - "Never reachable through write_ops, file_ops, or update_ops (write_boundary: writer_internal) -- ducklake_scd2_schema.resolve_table_spec raises a directed SchemaGateError on write_mode=control before any of those verbs could fall through into the SCD2 branch against current_table=None."
   - "dq_scope: exempt -- there is no DQ-runner coverage for this table (no reachable read path); the ducklake_maintenance control_health verb (every 6h) is the health binding that substitutes for it, asserting row count, counter floor, and live-file ceiling as failing conditions (Decision 55), never a report."
   - "Row count invariant: exactly one row per writer-keyspace ops table (id_keyspace: writer in field_semantics contract_table_ops) PRESENT in the catalog under check -- a status-live table is always expected, a pre_production table only once its history table exists in that catalog; absent ones are reported in control_health's absent_tables, never silently dropped. Today production expects ops_recommendations only."
-  - "Writer-internal disposition (Decision 210, rec-4158): no caller payload crosses a boundary and every value is computed by the writer; the two not_null rules (nullable false) are enforced by the DDL NOT NULL (Decision 210 cl.5, defence in depth) and the 6-hourly control_health verb, and validate_write_time_enforcement_conformance fails if this control-class contract ever declares more than not_null on a nullable false column."
-  - "Counter floor, per id_scheme: serial -- current_value >= the max allocated numeric id; ulid -- current_value >= the owning current table's row count (tests/test_ducklake_control_health.py::test_control_health_ulid_floor)."
+  - "Writer-internal disposition (Decision 210): no caller payload crosses a boundary and every value is computed by the writer; the two not_null rules (nullable false) are enforced by the DDL NOT NULL (Decision 210 cl.5, defence in depth) and the 6-hourly control_health verb, and validate_write_time_enforcement_conformance fails if this control-class contract ever declares more than not_null on a nullable false column."
+  - "Counter floor, per id_scheme: serial -- current_value >= the max allocated numeric id; ulid -- current_value >= the owning current table's row count."
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6781: own ids and names leave the values, open owners for comments; no field, rule or type changes."}
   - {date: "2026-11-02", semantic_break: false, change_class: prose_improvement, summary: "PLAN-glossary-sweep (rec-4676): relative words replaced by glossary names (Decision 240); no field or rule meaning changes."}
   - date: "2026-10-25"
     semantic_break: false

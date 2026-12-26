@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 _ROOT = Path(__file__).parents[3]
 _CONTRACT_PATH = _ROOT / "docs" / "contracts" / "coordinator.yaml"
 _TEXT = _CONTRACT_PATH.read_text(encoding="utf-8")
@@ -163,10 +165,13 @@ def test_pauses_live_on_named_recs() -> None:
 
 
 def test_pause_tags_name_their_module() -> None:
-    fields = yaml.safe_load((_ROOT / "docs" / "contracts" / "ops_recommendations.yaml").read_text(encoding="utf-8"))["fields"]
+    text = (_ROOT / "docs" / "contracts" / "ops_recommendations.yaml").read_text(encoding="utf-8")
+    fields = yaml.safe_load(text)["fields"]
     tags = _flat(fields["tags"]["semantics"])
-    for phrase in ("paused", "pause-review-YYYY-MM-DD", "pause-raised", "scripts/ops_portal/rec_pause.py", "rec-5713"):
+    for phrase in ("paused", "pause-review-YYYY-MM-DD", "pause-raised", "scripts/ops_portal/rec_pause.py"):
         assert phrase in tags, phrase
+    assert "not checked by the writer" in tags
+    assert "rec-5713 owns the writer check" in comment_above(text, "fields", "tags", "semantics")
     assert "PAUSED line" in _flat(fields["context"]["governance_notes"])
 
 

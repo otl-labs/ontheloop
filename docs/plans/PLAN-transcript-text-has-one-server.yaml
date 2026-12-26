@@ -1,0 +1,152 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transcript-text-has-one-server
+intent: >-
+  The contracts agree on who serves transcript text: the masked content reader, through its own masked verbs, and neither other reader.
+  Two of them still say that production serves none, although the content reader is deployed (rec-7099).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-transcript-text-has-one-server.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7099 (Medium), a code-review follow-up of rec-6779. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235, dec:236, dec:239, dec:270, dec:275, dec:282]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/ducklake_reader.yaml
+    action: Modify
+    purpose: >-
+      The invariant that starts "transcript_content is registered" says that neither reader serves the verb (Decision 236 cl.3), that only the
+      separate masked content reader serves transcript text, through its own masked verbs (Decision 239, ducklake_telemetry_content_reader.yaml),
+      and that the invariants below it are the reference for the registered verb. One new terse amendment_log entry.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      coupling_findings PC-06 says the same in place of "no transcript content is served from production ... and rec-4696 deploys the masked
+      content reader"; the rest of its description, its status and its owning_item stay. One new terse amendment_log entry.
+  - file: tests/checks/contracts/test_telemetry_production_cutover.py
+    action: Modify
+    purpose: >-
+      ports_problems requires the new PC-06 statement and refuses the old claim, with two more mutations; a new test asks the same of the
+      shared reader's invariant, with four red cases. The module docstring follows. No test is renamed.
+bundled_recommendations: [rec-7099]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two contract sentences and their test change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - ducklake_reader.yaml and ports.yaml each name the masked content reader as the server of transcript text, and neither says that production serves none.
+  - Both still say that the shared reader and the telemetry reader do not serve transcript_content.
+  - The shipped form of ducklake_reader.yaml still ships.
+  - The old sentence, put back in either contract, fails a committed test.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7099's acceptance.
+    command: test "$(grep -c 'so no transcript content is served from production' docs/contracts/ducklake_reader.yaml)" = 0
+    expected: exit 0; red before (the sentence stands).
+    fix_if: the sentence is still there
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The test of step 2 refuses the claim in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: The two contracts' statements, their red cases, the ports contract check's own tests, and the shipped form.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_telemetry_production_cutover.py
+      tests/checks/contracts/test_validate_ports_contract.py
+      tests/release/test_shipped_contract_form.py::test_a_verb_contract_ships
+    expected: every test passes; red before (the new test does not exist).
+    fix_if: a test fails; the contract sentence is wrong, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 3
+    phase: pre-deploy
+    action: The claim the contracts now make, read live. The content reader answers a describe, which opens no connection and returns no transcript text, and names its masked verbs only.
+    command: |-
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'EOF'
+      from scripts.telemetry_capture.read_route import content_reader
+
+      reply = content_reader("agent_platform")._invoke({"action": "describe"})
+      verbs = sorted(reply["verbs"])
+      assert reply["ok"] is True and reply["catalog"] == {"meta_schema": "ducklake_telemetry", "data_path_is_smoke": False}, reply
+      assert verbs and all(v.endswith("_masked") for v in verbs), verbs
+      print("the content reader is deployed and serves", len(verbs), "masked verbs")
+      EOF
+    expected: exit 0 and one line naming the count (4 on 2026-12-26). It needs the session's AWS profile, so CI does not replay it.
+    fix_if: the route answers 503 content_reader_not_deployed; the contracts' claim is false, so stop and report a plan defect
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It reads live state through the agent session's credentials, which no check runner holds.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: docs/contracts/ducklake_reader.yaml
+    behavior: the shared reader's contract names the one server of transcript text
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_telemetry_production_cutover.py::test_the_shared_reader_names_the_content_reader_as_the_one_server_of_transcript_text
+    red_green_expectation: red before (the test does not exist, and fails on the old sentence), green after
+  - source: docs/contracts/ports.yaml
+    behavior: PC-06 names the same server and keeps its status and owner
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_telemetry_production_cutover.py::test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server
+    red_green_expectation: red on the old PC-06 text with the new needles, green after
+constraints:
+  - Nothing is loosened (Decision 235). PC-06's two needles pinned the false sentence and its closed owner rec-4696; the new ones require the true statement and refuse the old one.
+  - Nothing under src/ changes, so nothing is deployed.
+  - ducklake_telemetry_content_reader.yaml is not edited here.
+  - A new amendment row is terse, with date, semantic_break, change_class and a summary of at most 160 characters that names rec-7099 or this plan (Decision 282 cl.4).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Settled by a live read, 2026-12-26 04:1xZ: describe on the telemetry/content route answered ok on the production catalog with session_transcript_masked, transcript_row_masked, transcript_search_masked and transcript_slice_masked. rec-4696 and rec-5246 are closed."
+  - "The rec's third statement, go_live unset in ducklake_telemetry_content_reader.yaml, is already reworded in rec-6780's finished build, which waits for its merge turn and the operator's GitHub review. This build edits another file and does not wait for it. The provisional_v0 rationale of that contract, which never ships, also says that the function serves nothing yet; rec-7230 (same file) carries it."
+  - "Blind consult (Fable, 2026-12-26), adopted: the sentence is true for any deployment, and PC-06 belongs here because it makes the same false claim under the same test module. read-engine.yaml already says it right; its amendment_log is history."
+  - "The test name test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server stays: graduated shard telemetry-cutover-contract-text names it."
+  - "Graduated shards kept as they are: shared-reader-holds-no-telemetry-grant, telemetry-cutover-contract-text, telemetry-cutover-stale-reference-guard, telemetry-writer-contract-states-production."
+  - "Not carried: rec-7135 (the 413 hint) and rec-7268 (the same false claim in a verb description) edit Lambda source and redeploy the DuckLake functions, another fix with another risk; they fit one plan together."
+  - "Prototype: /mnt/project-files/project-config/rec-7099/build-kit/prototype.patch (outside the repo) on 8df82443; steps 1 to 3 pass on it, the full tier was not run."
+  - "Overlap: PLAN-verb-contracts-without-history (rec-7130, unbuilt) edits other functions of the same test file; whichever lands second takes main in."
+  - "Decision-scout round 1 NO_FLAGS. CITE 235, 236, 239, 270, 275, 282. Decisions triaged: 266 of 266. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5 (T4.15, T2.54, T4.23, T2.52, T4.33). Serves: NS.5 3/5."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2242c6613c1d3085a21a5ad6cd70a4da1e5549e3b52c04ef7367343971c2314d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160463344538
+    findings:
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "BUILD NOTE: amendment_compact selects no row on the prototype; if validate_contract_drift reports the decay after main moves, run the command it prints and re-read wc -c", disposition: build-note}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "BUILD NOTE: PC-06 says 'served by neither the shared nor the telemetry reader', and ports_problems requires that phrase", disposition: build-note}
+      - {id: "5d:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "BUILD NOTE: keep the three present mutations of the PC-06 test and only add; if a weakening candidate still appears, record it as a planned change", disposition: build-note}
+      - {id: "12k:execution_steps[4]", severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "BUILD NOTE: rec-7099's acceptance does not need rec-6780; if that build is still open at the merge, the closing report names it as the owner of the go_live sentence", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "BUILD NOTE: the new test reads the loaded invariant, never the raw text, and its red cases change that string", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The test file first; its two tests go red on the present text.
+  - >-
+    docs/contracts/ducklake_reader.yaml and docs/contracts/ports.yaml, one sentence and one amendment_log entry each. ports.yaml is near its size cap (46,825 of 49,152 bytes in the prototype): read wc -c after main is merged in, and if it is over, shorten PC-06 by naming this plan (Decision 275 cl.3); never raise the cap.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7099; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
+implementation_declared: true
