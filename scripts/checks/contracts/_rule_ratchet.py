@@ -94,23 +94,24 @@ def _same_inputs(base_root: Path, head_root: Path, table: str) -> bool:
     A missing or unreadable file is not the same, so view_of(base) reports it."""
 
     def same(rel: str) -> bool:
-        try:
-            return (base_root / rel).read_bytes() == (head_root / rel).read_bytes()
-        except OSError:
-            return False
+        sides: list[bytes] = []
+        with suppress(OSError):
+            sides = [(root / rel).read_bytes() for root in (base_root, head_root)]
+        return len(sides) == 2 and sides[0] == sides[1]
 
     contract = f"{CONTRACTS_REL}/{table}.yaml"
-    if not (same(registry_rel()) and same(contract)):
+    if not same(contract):
         return False
     specs = (contract_rules.load_yaml(head_root / contract).get("fields") or {}).values()
     refs = {contract_rules.split_ref(spec["$ref"]) for spec in specs if spec.get("$ref")}
-    if not all(same(f"{CONTRACTS_REL}/{name}") for name, _field in refs):
-        return False
-    if contract_rules.REGISTRY_KEY_REF not in refs:
-        return True
-    lineage = contract_rules.load_yaml(head_root / CONTRACTS_REL / contract_rules.REGISTRY_KEY_REF[0])
-    named = (lineage.get("allowed_values") or {}).get("registry")
-    return not named or same(named)
+    # view_of reads the registry the registry-key target names; the role path is what registry_ids reads.
+    named = {
+        (contract_rules.load_yaml(head_root / CONTRACTS_REL / name).get("allowed_values") or {}).get("registry")
+        for name, field_name in refs
+        if (name, field_name) == contract_rules.REGISTRY_KEY_REF
+    }
+    targets = {f"{CONTRACTS_REL}/{name}" for name, _field in refs}
+    return all(map(same, targets)) and all(map(same, {registry_rel(), *named} - {None}))
 
 
 def _target_amendments(contracts: Path, ref: str | None, targets: dict[str, dict[str, Any]] | None = None) -> list[Any]:
