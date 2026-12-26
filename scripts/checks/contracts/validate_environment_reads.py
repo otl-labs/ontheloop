@@ -6,13 +6,13 @@ Fails closed on a contract or settings file it cannot read: YAML that does not p
 key, a wrong-typed or blank value, no tree, a supplied prefix that is not an upper-case word and an underscore.
 
 Fails on: a name read with no home, or with two; a row that names a variable nothing reads; a deploy_output,
-process_handoff or github_gating row whose file is absent or never names the variable; a vendor_inputs row whose
-settings row does not export the variable, or whose basis is no clause of an existing Decision; a pending owner that
-does not resolve or is a closed roadmap item; a name the base's shrinking lists lack; a one_run_override that a workflow
-or Terraform names; a read whose name does not resolve and whose function has no computed row, or a computed row for a
-function that makes none; a tree with no file to read; a file that does not parse or is not UTF-8. A settings row's
-exports never cover a read (cl.3). An unreachable origin/main skips only the comparison with the base's lists, and says
-so.
+process_handoff or github_gating row whose file is absent, is not spelled as git lists it, is the contract itself or
+never names the variable; a vendor_inputs row whose settings row does not export the variable, or whose basis is no
+clause of an existing Decision; a pending owner that does not resolve or is a closed roadmap item; a name the base's
+shrinking lists lack; a one_run_override that a file under setter_trees names; a read whose name does not resolve and
+whose function has no computed row, or a computed row for a function that makes none; a tree with no file to read; a
+file that does not parse or is not UTF-8. A settings row's exports never cover a read (cl.3). An unreachable origin/main
+skips only the comparison with the base's lists, and says so.
 
 A secret's home is a secret or private row, a deploy_output or workflow_pending; a repository variable's is
 github_gating, deploy_output or workflow_pending, never a row (cl.5). The file named for either is outside .github/, or
@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Callable
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -35,7 +36,9 @@ from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.contracts._environment_read_scan import ModuleReads, scan
 from scripts.checks.contracts._workflow_name_scan import scan as workflow_scan
 from scripts.checks.contracts.release_table import tracked_paths
-from scripts.checks.contracts.validate_ports_contract import _dec_numbers
+from scripts.checks.decisions.consolidation import partition
+from scripts.decisions.ids import BadDecisionId, parse_decision_id
+from scripts.decisions_md import decision_rels, iter_decision_sections
 from scripts.paths import contract_rel, role_rel
 from scripts.platform_roadmap_state import load as load_roadmap
 from scripts.settings.schema import parse_text
@@ -43,7 +46,7 @@ from scripts.settings.schema import parse_text
 CONTRACT_REL = contract_rel("environment-reads.yaml")
 _SETTINGS_REL = contract_rel("project-configuration.yaml")
 _CHECK_LABEL = "Environment reads"
-_CLAUSE = re.compile(r"otl-(\d+)#c\d+")
+_DECISION_SECTION = re.compile(r"^\*\*Decision\b[^\n]*?\*\*.*?(?=^\*\*[A-Z][^\n*]*\*\*|\Z)", re.DOTALL | re.MULTILINE)
 
 
 class _Strict(BaseModel):
@@ -153,10 +156,16 @@ def _check_workflow_names(contract: Contract, read: dict[tuple[str, str], str], 
     return findings
 
 
+def _under(tree: str, path: str) -> bool:
+    return fnmatchcase(path, tree) if "*" in tree else path.startswith(tree)
+
+
 def _check_overrides(contract: Contract, root: Path) -> list[str]:
-    paths = [p for p in tracked_paths(root) if p.startswith(tuple(contract.setter_trees)) and (root / p).is_file()]
+    files = [p for p in tracked_paths(root) if (root / p).is_file()]
+    held = {t: [p for p in files if _under(t, p)] for t in contract.setter_trees}
+    paths = sorted({p for found in held.values() for p in found})
     texts = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in paths}
-    empty = [f"tree {t} holds no file" for t in contract.setter_trees if not any(p.startswith(t) for p in paths)]
+    empty = [f"tree {t} holds no file" for t, found in held.items() if not found]
     return empty + [
         f"one_run_override {name}: {rel} names it, so more than one run can carry it: give it a row or a class"
         for name in contract.one_run_override
@@ -189,20 +198,35 @@ def _open_owners(root: Path) -> set[str]:
     return {i.id for i in items} | {f"{i.id}:{c.id}" for i in items for c in i.exit_criteria if c.status == "open"}
 
 
+def _clause_exists(root: Path, basis: str) -> bool:
+    """basis is an otl clause id and its Decision's own text, not its problem or its options, counts up to that clause."""
+    try:
+        cited = parse_decision_id(basis)
+    except BadDecisionId:
+        return False
+    texts = [(root / rel).read_text(encoding="utf-8") for rel in decision_rels() if (root / rel).is_file()]
+    sections = [section for text in texts for section in iter_decision_sections(text)]
+    blocks = [block for heading, block in sections if int(heading.group(1)) == cited.number]
+    units = {unit for block in blocks for text in _DECISION_SECTION.findall(block) for unit in partition(cited.number, text)}
+    wanted = {f"{cited.number} pt{n}" for n in range(1, (cited.clause or 0) + 1)}
+    return cited.issuer == "otl" and bool(wanted) and wanted <= units
+
+
 def _check_rows(contract: Contract, exports: dict[str, list[str]], root: Path) -> list[str]:
-    findings = []
+    findings, tracked = [], set(tracked_paths(root))
     for name, by in [*contract.deploy_output.items(), *contract.process_handoff.items(), *contract.github_gating.items()]:
         rel, written = (by.file, by.written_as) if isinstance(by, Output) else (by, name)
         path = root / rel
         whole = rf"(?<![A-Za-z0-9_]){re.escape(written)}(?![A-Za-z0-9_])"
         if not path.is_file() or not re.search(whole, path.read_text(encoding="utf-8", errors="replace")):
             findings.append(f"{name}: {rel} is absent or never names {written if written != name else 'it'}")
-    owners, decisions = _open_owners(root), _dec_numbers(root)
+        elif rel not in tracked or rel == CONTRACT_REL:
+            findings.append(f"{name}: {rel} proves nothing: name the file that sets it, spelled as git lists it")
+    owners = _open_owners(root)
     for name, row in contract.vendor_inputs.items():
         if name not in exports.get(row.row, []):
             findings.append(f"vendor_inputs {name}: settings row {row.row} does not export it")
-        clause = _CLAUSE.fullmatch(row.basis)
-        if clause is None or int(clause[1]) not in decisions:
+        if not _clause_exists(root, row.basis):
             findings.append(f"vendor_inputs {name}: basis {row.basis} is no clause (otl-N#cN) of an existing Decision")
     return findings + [
         f"pending {name}: owner {owner} is no rec and no open roadmap item or criterion"
