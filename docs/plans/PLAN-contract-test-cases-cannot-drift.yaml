@@ -1,0 +1,188 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: contract-test-cases-cannot-drift
+intent: >-
+  The tests of the shipped-contract check fail when what they stand for changes: a date rule that starts to judge other dates, a contract still
+  waiting for its class that is counted as shipping, or a citation joiner the module learns without a test case. Today each of those passes
+  unseen (rec-7310, rec-7051, rec-7299).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-contract-test-cases-cannot-drift.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7310 (Low), review findings on the build of PLAN-timestamps-in-shipped-rules-found. No criterion is
+  claimed.
+closes_criteria: []
+cites: [dec:128, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/release/test_shipped_contract_dates.py
+    action: Create
+    purpose: >-
+      Two tests. A date YAML reads itself is not judged outside a rule, as a value, a key or in a list, nor under a nested key that only shares the
+      rule's name. A date with letters straight after it is found in a rule, as planned, so that a time can follow. A new file, because the form
+      test file nears its 500-line limit.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      The helper _ships counts a row only when its kind is bucket or its split parts hold the shipping bucket, so a candidate row no longer counts;
+      test_a_candidate_row_is_not_counted_as_shipping pins it. test_a_timestamp_in_a_rule_is_found compares the whole messages, with the place in the
+      rule, instead of the dates alone.
+  - file: scripts/decisions/citations.py
+    action: Modify
+    purpose: >-
+      The joiners the pattern _JOINED holds become three names, _WORDS, _SIGN and _AFTER_SIGN, from which it is built. The compiled pattern stays the
+      same, character for character.
+  - file: tests/decisions/test_citations.py
+    action: Modify
+    purpose: >-
+      The cases of test_every_joiner_is_refused_and_named_in_full get a name, and test_joiner_cases_cover_the_module_vocabulary fails when the module
+      reads a word or a sign that no case holds. The cases themselves stay the same.
+bundled_recommendations: [rec-7310, rec-7051, rec-7299]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Tests and the spelling of one pattern change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A test fails when a YAML-read date outside audit_invariants is judged, and when the place or the label of a found timestamp changes.
+  - A candidate row that names the shipping bucket is not counted as shipping by the form tests.
+  - A test fails when citations.py learns a joining word or sign that no case holds, and the pattern reads exactly what it read before.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Dates outside a rule stay unjudged, and one with letters after it is found in a rule; the first test is rec-7310's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_shipped_contract_dates.py::test_a_yaml_date_outside_a_rule_is_not_judged
+      tests/release/test_shipped_contract_dates.py::test_a_date_with_letters_straight_after_it_is_found_in_a_rule
+    expected: exit 0; red before only because the tests do not exist, since they pin what the module does today.
+    fix_if: a test fails on the unchanged module; correct the test, not the module
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A record of a plain pytest id only pins the id, and every full tier runs both tests (Decision 244 cl.1).
+  - step: 2
+    phase: pre-deploy
+    action: A candidate row does not count as shipping, which is rec-7051's acceptance, and a timestamp is named with its place in the rule.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_shipped_contract_form.py::test_a_candidate_row_is_not_counted_as_shipping
+      tests/release/test_shipped_contract_form.py::test_a_timestamp_in_a_rule_is_found
+    expected: exit 0; red before (the first test does not exist, and with the old helper it finds b as well).
+    fix_if: b is counted; correct _ships
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The first test guards a test helper, not the module; the second is already a graduated shard.
+  - step: 3
+    phase: pre-deploy
+    action: Every joiner the module reads has a case, which is rec-7299's acceptance.
+    command: bin/venv-python -m pytest tests/decisions/test_citations.py::test_joiner_cases_cover_the_module_vocabulary -q
+    expected: exit 0; red before (the test does not exist).
+    fix_if: a joiner has no case; add the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: citation-joiner-cases-cover-the-module
+  - step: 4
+    phase: pre-deploy
+    action: That test fails for an added word, an added word after a sign and an added sign, and the compiled pattern is the one main has.
+    command: |-
+      set -e; git fetch -q origin main
+      git show origin/main:scripts/decisions/citations.py > "${TMPDIR:-/tmp}/citations_main.py"
+      bin/venv-python - "${TMPDIR:-/tmp}/citations_main.py" <<'EOF'
+      import importlib.util
+      import sys
+
+      from scripts.decisions import citations
+      from tests.decisions import test_citations as tests
+
+      spec = importlib.util.spec_from_file_location("citations_main", sys.argv[1])
+      before = importlib.util.module_from_spec(spec)
+      sys.modules["citations_main"] = before
+      spec.loader.exec_module(before)
+      assert citations._LEFT.pattern == before._LEFT.pattern and citations._LEFT.flags == before._LEFT.flags
+      tests.test_joiner_cases_cover_the_module_vocabulary()
+      added = {"_WORDS": (*citations._WORDS, "besides"), "_AFTER_SIGN": (*citations._AFTER_SIGN, "nor"), "_SIGN": citations._SIGN + "|~"}
+      for name, value in added.items():
+          kept = getattr(citations, name)
+          setattr(citations, name, value)
+          try:
+              tests.test_joiner_cases_cover_the_module_vocabulary()
+          except AssertionError:
+              pass
+          else:
+              raise SystemExit(f"an added joiner in {name} is not noticed")
+          setattr(citations, name, kept)
+      print("same pattern; three added joiners noticed")
+      EOF
+    expected: the last line prints; run it before the merge, since after it main has the new module too.
+    fix_if: the pattern differs; restore it. If the fetch fails, run the step again. If an added joiner is not noticed, correct the test.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with main once; step 3's record is the lasting guard.
+  - step: 5
+    phase: pre-deploy
+    action: The suites of both modules pass.
+    command: bin/venv-python -m pytest tests/release tests/decisions/test_citations.py -q
+    expected: the run passes.
+    fix_if: a test fails; correct what this change broke, never drop a case
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites that every full tier already runs.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 3 carries the durable regression.
+test_obligations:
+  - source: tests/release/test_shipped_contract_dates.py
+    behavior: a date outside a rule stays unjudged however YAML reads it
+    verification_step: 1
+    test_selector: tests/release/test_shipped_contract_dates.py::test_a_yaml_date_outside_a_rule_is_not_judged
+    red_green_expectation: absent before; green after, since it pins present behaviour
+  - source: tests/release/test_shipped_contract_form.py
+    behavior: the form tests do not take a candidate row for one that ships
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_form.py::test_a_candidate_row_is_not_counted_as_shipping
+    red_green_expectation: red before (the helper counts it), green after
+  - source: scripts/decisions/citations.py
+    behavior: every joining word and sign the module reads has a refusal case
+    verification_step: 3
+    test_selector: tests/decisions/test_citations.py::test_joiner_cases_cover_the_module_vocabulary
+    red_green_expectation: absent before; red when a joiner is added without a case, green after
+constraints:
+  - Nothing is loosened (Decision 235). The timestamp test asserts whole messages where it asserted dates; no case is taken out.
+  - The 500-line limits stay (Decision 128); the form test file ends at about 490 lines. If main has grown so that it does not fit, stop and report it.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: CI code reviews of PR 3681 (rec-7310), PR 3554 (rec-7051) and PR 3679 (rec-7299). Last of three plans that clear the open Low findings on this check; a blind consult 2026-12-26 set what to do and what to drop. Brief and answer outside the repo: /mnt/project-files/project-config/contract-test-tidy/advisor-brief/."
+  - "START ONLY WHEN the build of PLAN-wildcard-paths-reach-folders is on main: it builds the wildcard pattern only when used, which is the third part of rec-7310, and both edit the form test file."
+  - "rec-7051 also asks for one home for the shipping bucket name and one table read for a batch build. The name moved to rec-7322, since four other modules spell it too; the read waits until a batch build exists, and unshippable already reads the table once."
+  - "A weakening candidate shows on test_a_timestamp_in_a_rule_is_found (assertion-changed). Its disposition is refactor, kept by the same test, which asserts more than before."
+  - "Graduated shards timestamps-in-shipped-rules-found, every-citation-joiner-is-refused-in-full, unread-decision-citations-are-named, deployed-names-found-in-longer-names, prefixed-code-paths-found-in-shipped-contracts and shipped-contract-reads-declared-source-roots are kept as they are: each still names its test, and still passes."
+  - "Breadth declared: selection_budget 2026-12-26 selects 239 test files, 203 to 770 s, breadth_waived, because release_classification imports the module that reads citations.py. red_overlap 2026-12-26: clear."
+  - "The joiner / has no case of its own between spaces, because there it joins a list and is not refused; the case with # holds it."
+  - "Measured 2026-12-26 with the prototype on the two plans before it: the four release test files (164 tests) and test_citations pass, and step 3's test goes red for each kind of added joiner. The full tier was not run. Prototype, made on top of theirs: /mnt/project-files/project-config/contract-test-tidy/pins/PROTOTYPE.diff (outside the repo)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm tests/release/test_shipped_contract_code_paths.py on main holds the test of rec-7292; if it does not, stop and tell the coordinator.
+  - The new tests, then the helper and the timestamp assertion, then the names in scripts/decisions/citations.py, then the graduation shard of step 3.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable verification failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7310, rec-7051 and rec-7299; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
