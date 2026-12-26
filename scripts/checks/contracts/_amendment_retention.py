@@ -22,6 +22,7 @@ from scripts.paths import contract_rel, role_rel
 _POPULATION_REL = contract_rel("contract-population.yaml")
 _ROWS_ROLE = "contract_population_rows"
 _KEY = "amendment_log_retention"
+_LOG_KEY = "amendment_log"
 _DEFAULT_TERSE_KEYS = ("date", "semantic_break", "change_class", "summary")
 
 
@@ -47,8 +48,20 @@ def load_retention(root: Path | None = None) -> dict[str, Any] | None:
 
 
 def _log(data: object) -> list[Any]:
-    log = data.get("amendment_log") if isinstance(data, dict) else None
+    log = data.get(_LOG_KEY) if isinstance(data, dict) else None
     return list(log) if isinstance(log, list) else []
+
+
+def _mapping(text: str | bytes | None) -> dict[str, Any] | None:
+    try:
+        data = yaml.safe_load(text or "")
+    except (yaml.YAMLError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _stated(row: object) -> bool:
+    return isinstance(row, dict) and bool(row.get("date")) and bool(str(row.get("summary") or "").strip())
 
 
 def is_terse(row: object, cfg: dict[str, Any]) -> bool:
@@ -343,6 +356,22 @@ def rewrite_violation(base_data: object, head_data: object) -> str | None:
     if genuinely_new(base_log, head_log) > 0:
         return None
     return "parsed content changed but the only amendment_log rows offered are rewrites of existing rows, not a new row"
+
+
+def rows_file_messages(name: str, base_text: str | None, head_text: str | bytes) -> list[str]:
+    """The amendment rule for a project's rows file, which is no contract and keeps {date, summary} rows: an old row
+    stays as it was written, and any other change of the content needs a new row that states both. The retention counts
+    do not apply. A base without the file asks for nothing; text that is no mapping is another rule's finding."""
+    base, head = _mapping(base_text), _mapping(head_text)
+    if base is None or head is None:
+        return []
+    old, now = Counter(map(_canon, _log(base))), Counter(map(_canon, _log(head)))
+    if lost := (old - now).total():
+        return [f"{name}: amendment_log lost or changed {lost} row(s); an old row stays as it was written"]
+    new = [row for row in _log(head) if _stated(row) and _canon(row) not in old]
+    if new or {**base, _LOG_KEY: None} == {**head, _LOG_KEY: None}:
+        return []
+    return [f"{name}: content changed but no new amendment_log row with a date and a summary was added"]
 
 
 def pass2_messages(

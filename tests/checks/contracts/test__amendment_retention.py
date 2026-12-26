@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from scripts.checks.contracts import _amendment_retention as ar
 from scripts.checks.contracts import _amendment_terse as terse_tool
 
@@ -365,3 +367,41 @@ def test_retention_reads_the_head_text_selection() -> None:
     text = _text(sorted(head, key=lambda r: r["date"], reverse=True))
     msg = ar.retention_violation("c.yaml", _doc(base), _doc(head, "b"), _CFG, text)
     assert msg is not None and "--rows 2" in msg
+
+
+class TestRowsFile:
+    _OLD = {"date": "2026-12-25", "summary": "moved"}
+    _NEW = {"date": "2026-12-26", "summary": "one more"}
+
+    @staticmethod
+    def _text(log: object, note: str = "a") -> str:
+        return yaml.safe_dump({"amendment_log": log, "note": note})
+
+    def _said(self, head: str | bytes, base: str | None = None) -> list[str]:
+        return ar.rows_file_messages("rows.yaml", self._text([self._OLD]) if base is None else base, head)
+
+    def test_a_new_row_that_states_a_date_and_a_summary_carries_the_change(self) -> None:
+        assert self._said(self._text([self._NEW, self._OLD], "b")) == []
+        for bad in ({"date": "2026-12-26"}, {"summary": "no date"}, {**self._NEW, "summary": " "}, "a string", self._OLD):
+            (error,) = self._said(self._text([bad, self._OLD], "b"))
+            assert error.startswith("rows.yaml: content changed")
+
+    def test_an_old_row_stays_as_it_was_written(self) -> None:
+        for row in ({**self._OLD, "summary": "reworded"}, {**self._OLD, "date": "2026-12-26"}):
+            for note in ("a", "b"):
+                (error,) = self._said(self._text([row], note))
+                assert "lost or changed 1 row(s)" in error
+
+    def test_a_new_row_does_not_hide_a_dropped_one(self) -> None:
+        for head in (self._text([self._NEW], "b"), self._text([self._NEW]), self._text([]), "note: a\n"):
+            (error,) = self._said(head)
+            assert "lost or changed 1 row(s)" in error
+
+    def test_seven_two_key_rows_are_not_held_to_the_retention_counts(self) -> None:
+        log = [{"date": "2026-12-25", "summary": f"row {n}"} for n in range(7)]
+        assert self._said(self._text([self._NEW, *log], "b"), self._text(log)) == []
+
+    def test_nothing_to_compare_says_nothing(self) -> None:
+        assert ar.rows_file_messages("rows.yaml", None, self._text([], "b")) == []
+        for unreadable in ("[unclosed", "- a list\n", "", "a: 2026-13-45\n", b"\xff\xfe\x00"):
+            assert self._said(unreadable) == []

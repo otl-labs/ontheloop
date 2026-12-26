@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _amendment_retention, _evaluator_coverage, _population, _ratchet, _shared
 from scripts.contract_rules import parse_yaml
-from scripts.paths import CONTRACTS_REL, contract, current, role
+from scripts.paths import CONTRACTS_REL, contract, current, role, role_rel
 from scripts.paths import contracts_dir as _contracts_dir
 
 if TYPE_CHECKING:
@@ -439,6 +439,10 @@ def validate_contract_drift(
             for key in pins:
                 pin_errors += _population.check_pin_direction(key, rows, pins[key], base_reader=_base_reader)
         failed.extend(f"Contract drift (ratchet): {err}" for err in pin_errors)
+        if baseline_available and rows is not None and rows.is_file():
+            rows_rel = role_rel(_evaluator_coverage.ROWS_ROLE)
+            log_errors = _amendment_retention.rows_file_messages(rows_rel, _base_reader(rows_rel), rows.read_bytes())
+            failed.extend(f"Contract drift (amendment): {err}" for err in log_errors)
         if not pins and not pin_errors:
             print("  Ratchet: not examined -- no pins are listed for this project.")
 
