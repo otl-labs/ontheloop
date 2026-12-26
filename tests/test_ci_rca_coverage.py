@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from scripts import dependency_graph
+from scripts.checks import _source_roots
 from scripts.ci_rca import coverage
 from tests.fixtures.declared_testpaths import declare_source_roots
 
@@ -107,6 +108,76 @@ def test_undeclared_source_roots_are_a_problem_not_a_shorter_scan(tmp_path: Path
     root = _tree(tmp_path, [{"id": "a", "run": "cat scripts/__init__.py\n"}])
     (root / "pyproject.toml").unlink()
     assert any("source roots: " in p and "[tool.mypy] files is not declared" in p for p in _load(root).check())
+
+
+_UNDECLARED = {
+    "missing": (None, "no pyproject.toml in the project root"),
+    "unparseable": ("[tool.mypy\n", "does not parse"),
+    "empty": ("[tool.mypy]\nfiles = []\n", "must be a non-empty list"),
+}
+
+
+def _undeclare(root: Path, state: str) -> str:
+    text, reason = _UNDECLARED[state]
+    (root / "pyproject.toml").unlink()
+    if text is not None:
+        _w(root, "pyproject.toml", text)
+    return reason
+
+
+@pytest.mark.parametrize("state", sorted(_UNDECLARED))
+def test_undeclared_source_roots_with_a_fixed_folder_path_are_reported_not_raised(tmp_path: Path, state: str) -> None:
+    folders = ("config", "bin", "tests", ".claude", ".github")
+    run = "bash bin/go.sh\n" + "".join(f"cat {f}/a.py\n" for f in folders)
+    rows = {"j::a": {"proven_by": "watchdog_only", "declared_inputs": ["config/b.py"]}}
+    root = _tree(tmp_path, [{"id": "a", "run": run}, {"id": "b", "uses": "./.github/actions/act"}], rows=rows)
+    for rel in (*(f"{f}/a.py" for f in folders), "config/b.py", "tests/c.py", ".claude/d.py"):
+        _w(root, rel)
+    _w(root, "bin/go.sh", "cat tests/c.py\n")
+    _w(root, ".github/actions/act/action.yml", yaml.safe_dump({"runs": {"steps": [{"run": "cat .claude/d.py"}]}}))
+    reason = _undeclare(root, state)
+    cov = _load(root)
+    roots_line, *others = cov.check()
+    assert roots_line.startswith("source roots: ") and reason in roots_line
+    assert others == [f"step j::b: no row in {coverage.table_rel()}"]
+    assert {"tests/c.py", "config/a.py"} <= cov.direct("j::a") and ".claude/d.py" in cov.direct("j::b")
+
+
+def _undeclare_everywhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both names, so that a read of the roots through require_source_roots raises as it does in a real project."""
+    undeclared = _source_roots.SourceRoots("undeclared", (), "nothing is declared")
+    monkeypatch.setattr(_source_roots, "declared_source_roots", lambda _root: undeclared)
+    monkeypatch.setattr(coverage, "declared_source_roots", lambda _root: undeclared)
+
+
+def test_the_real_workflows_with_undeclared_source_roots_are_reported_not_raised(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _undeclare_everywhere(monkeypatch)
+    assert "source roots: nothing is declared" in coverage.load().check()
+    assert coverage.main(["check"]) == 1
+    assert "  - source roots: nothing is declared\n" in capsys.readouterr().out
+
+
+def test_no_input_set_is_given_out_when_the_source_roots_are_not_declared(tmp_path: Path) -> None:
+    root = _smoke_tree(tmp_path)
+    _undeclare(root, "missing")
+    cov = _load(root)
+    for ask in (lambda: cov.workflow_inputs(SMOKE_REL), lambda: cov.closure("j::a"), lambda: cov.inputs("j::a")):
+        with pytest.raises(_source_roots.SourceRootsError, match="no pyproject.toml in the project root"):
+            ask()
+
+
+def test_a_module_is_found_under_the_scanned_projects_own_roots(tmp_path: Path) -> None:
+    root = _tree(tmp_path, [{"id": "a", "run": "python -m scripts.a\n"}])
+    (root / "pyproject.toml").unlink()
+    declare_source_roots(root, "packages/x/scripts")
+    _w(root, "packages/x/scripts/a.py", "import scripts.b\n")
+    _w(root, "packages/x/scripts/b.py")
+    cov = _load(root)
+    assert _errs(cov) == []
+    assert cov.direct("j::a") == {"packages/x/scripts/a.py"}
+    assert "packages/x/scripts/b.py" in cov.closure("j::a")
 
 
 def test_unresolved_path_and_module_fail_closed(tmp_path: Path) -> None:
