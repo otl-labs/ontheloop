@@ -293,8 +293,8 @@ def _basis_fault(decisions: dict[int, str | None], basis: str) -> str | None:
     text = decisions.get(cited.number, "")
     if text is None:
         return (
-            f"{fault} whose text the check can find: that of Decision {cited.number} opens in bold, follows a bold Decision"
-            " inside a sentence, or repeats words of an earlier section"
+            f"{fault}: the check cannot find the text of Decision {cited.number}, because that text opens in bold, follows a"
+            " bold Decision inside a sentence, or repeats words of an earlier section"
         )
     wanted = {f"{cited.number} pt{n}" for n in range(1, cited.clause + 1)}
     return None if wanted <= partition(cited.number, text).keys() else fault

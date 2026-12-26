@@ -173,8 +173,12 @@ def test_a_bold_led_decision_text_is_named_or_kept(run: Callable[..., str], basi
     rows = {"VENDOR": {"row": "clouds.aws.profile", "basis": basis}}
     out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
     assert f"basis {basis} is no clause (otl-N#cN) of an existing Decision" in out and out.count("FAIL") == 1
-    why = f"whose text the check can find: that of Decision {basis[4:7]} opens in bold, follows a bold Decision inside a sen"
-    assert (why in out) != found
+    number = basis.partition("-")[2].partition("#")[0]
+    cause = (
+        f"Decision: the check cannot find the text of Decision {number}, because that text opens in bold, follows a bold"
+        " Decision inside a sentence, or repeats words of an earlier section"
+    )
+    assert (cause in out) if not found else ("cannot find the text" not in out)
 
 
 def test_a_supplied_prefix_covers_its_names(run: Callable[..., str]) -> None:
