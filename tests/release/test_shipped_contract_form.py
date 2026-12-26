@@ -460,6 +460,19 @@ def test_a_rule_contract_with_no_rows_of_our_own_ships(name: str) -> None:
     assert form["amendment_log"] == [] and set(form) - {"contract", "amendment_log"}
 
 
+@pytest.mark.parametrize("name", ["decision-entry", "decision-kind"])
+def test_the_decision_contracts_ship(name: str) -> None:
+    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["contract"]["id"] == name
+
+
+def test_the_residue_block_cannot_come_back_to_decision_entry() -> None:
+    text = _source("decision-entry.yaml").replace(
+        "field_grammar:\n", "field_grammar:\n  projection_residue: {rows: [60]}\n", 1
+    )
+    with pytest.raises(sc.NotShippable, match="own block at field_grammar.projection_residue"):
+        sc.shipped_form("decision-entry.yaml", text)
+
+
 def test_contract_population_ships_without_our_rows() -> None:
     name = "contract-population.yaml"
     shipped, own = (
