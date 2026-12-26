@@ -1,0 +1,188 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: triage-scan-reports-undeclared-roots
+intent: >-
+  When the project does not say where its source folders are, the CI RCA coverage scan says so as one problem in its list. Today it crashes with
+  a traceback, on this repository's own workflows too (rec-7126). The post-merge smoke still runs in that state, never skipped on a short scan.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-triage-scan-reports-undeclared-roots.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7126 (Medium, ws-release-prep), a review finding on PR 3578 (rec-6825). No criterion is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci_rca/coverage.py
+    action: Modify
+    purpose: >-
+      load() reads the source roots once, keeps the result on Coverage (source_roots) and hands the roots to the scan: _path_re, _py_seed and the
+      lookup of a `python -m` module take them as an argument and no longer read them again through a function that raises. That lookup then uses
+      the scanned project's own roots, not this repository's. direct() and check() work in the undeclared state. workflow_inputs() raises
+      SourceRootsError with the recorded reason when the roots are not declared, because the scan then misses paths; smoke.select() already
+      answers any error there with a warning and run=true. closure() raises too, as build_graph does today.
+    new_imports: []
+  - file: tests/test_ci_rca_coverage.py
+    action: Modify
+    purpose: >-
+      Four new tests: fixed-folder paths with the roots missing, unparseable and empty; the real workflows with undeclared roots; no input set
+      in that state; a module below the scanned project's own root. No present test changes.
+  - file: tests/test_ci_rca_smoke.py
+    action: Modify
+    purpose: One new test in TestSelect, undeclared roots run the smoke with a warning. No present test changes.
+bundled_recommendations: [rec-7126]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A static scan of two workflow files; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    With the source roots missing, unparseable or empty, load().check() returns the reason as one line, and raises for no .py path below config/,
+    bin/, tests/, .claude/ or .github/, named in a step, in a script or a local action it calls, or as a declared input.
+  - On this repository's workflows with undeclared roots, the check prints that line and exits 1, with no traceback.
+  - In that state workflow_inputs(), closure() and inputs() raise SourceRootsError, and smoke.select() prints run=true with a warning.
+  - With declared roots, every step's direct inputs, closure and the smoke's input set are the same as before on this repository.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance, in the three states that are not declared.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_ci_rca_coverage.py::test_undeclared_source_roots_with_a_fixed_folder_path_are_reported_not_raised
+    expected: exit 0; red before (the node does not exist, and the scan raises).
+    fix_if: SourceRootsError comes out of load(); a site still reads the roots through require_source_roots
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: triage-scan-reports-undeclared-roots
+  - step: 2
+    phase: pre-deploy
+    action: This repository's own workflows, whose `python -m` steps raise at a second place, and a module below the scanned project's own root.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_ci_rca_coverage.py::test_the_real_workflows_with_undeclared_source_roots_are_reported_not_raised
+      tests/test_ci_rca_coverage.py::test_a_module_is_found_under_the_scanned_projects_own_roots
+    expected: exit 0; red before (the nodes do not exist).
+    fix_if: the first raises, then the module lookup still goes through _module_to_path; the second finds no file, then it reads this repository's roots
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: triage-scan-real-workflows-undeclared-roots
+  - step: 3
+    phase: pre-deploy
+    action: A short scan never decides that the smoke can be skipped.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_ci_rca_coverage.py::test_no_input_set_is_given_out_when_the_source_roots_are_not_declared
+      tests/test_ci_rca_smoke.py::TestSelect::test_undeclared_source_roots_run_with_a_warning
+    expected: exit 0; red before (the nodes do not exist).
+    fix_if: an input set comes back; restore the raise at the top of workflow_inputs
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: ci-rca-smoke-runs-on-undeclared-roots
+  - step: 4
+    phase: pre-deploy
+    action: Take the guard away in memory; a changed file that the smoke must run for is then skipped, so the guard is what holds step 3.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.checks import _source_roots as sr
+      from scripts.ci_rca import coverage, smoke
+
+      real = coverage.load
+      coverage.declared_source_roots = lambda root: sr.SourceRoots("undeclared", (), "nothing is declared")
+      assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
+
+
+      def unguarded():
+          cov = real()
+          cov.source_roots = sr.SourceRoots("declared")
+          return cov
+
+
+      coverage.load = unguarded
+      assert smoke.select("b", "a", ["scripts/ci/claude_p_retry.sh"]) == "run=false"
+      print("without the guard a changed smoke input is skipped")
+      EOF
+    expected: exit 0 and the literal printed; red before (nothing raises on the short set, so the first assertion fails).
+    fix_if: the first assertion fails, then the guard is missing; keep the names source_roots and declared_source_roots
+    hermetic: true
+    expected_literals: ["without the guard a changed smoke input is skipped"]
+    graduation: waive
+    graduation_waiver_reason: It measures the guard once by removing it; step 3 is the standing test.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      The changed module is fully covered by its own test file, the suites of its callers and neighbours pass, and what the scan derives with
+      declared roots is the same as on the merge base.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/ci_rca/coverage.py
+      bin/venv-python -m pytest -q --no-cov -n 4 tests/test_ci_rca_coverage.py tests/test_ci_rca_smoke.py tests/checks/misc/test_validate_ci_rca_coverage.py tests/ci_rca/test_ci_rca_smoke_wiring.py tests/checks/contracts/test_check_domain_triage.py tests/checks/deps/test_package_source_checks.py
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      d() { PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -c "
+      from scripts.ci_rca import coverage, smoke
+      c = coverage.load()
+      for k in sorted(c.steps): print(k, sorted(c.direct(k)), sorted(c.closure(k)))
+      print(sorted(c.workflow_inputs(smoke.SMOKE_WORKFLOW)), c.check())"; }
+      d > "$O/head"; (cd "$W" && d > "$O/base"); git worktree remove --force "$W"
+      test "$(wc -l < "$O/head")" -gt 20; diff "$O/base" "$O/head" && echo same_scan
+    expected: coverage and the suites pass, and the last line prints.
+    fix_if: coverage.py is below 100%, then add the case to tests/test_ci_rca_coverage.py; the scans differ, then a declared root resolves differently
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a comparison with this branch's own merge base.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 to 3 carry the durable regressions.
+test_obligations:
+  - source: scripts/ci_rca/coverage.py
+    behavior: undeclared roots are one reported problem and never a crash, and no input set is given out in that state
+    verification_step: 5
+    test_selector: >-
+      tests/test_ci_rca_coverage.py::test_undeclared_source_roots_with_a_fixed_folder_path_are_reported_not_raised
+      tests/test_ci_rca_coverage.py::test_no_input_set_is_given_out_when_the_source_roots_are_not_declared
+    red_green_expectation: red before (load raises), green after
+constraints:
+  - No present test, assertion or check is changed or removed (Decision 235). The fast-tier check still fails on undeclared roots; only its output changes.
+  - >-
+    The guard in workflow_inputs reads the state of the roots, not whether any error was recorded: a duplicate step key keeps today's answer.
+  - >-
+    _module_to_path in validate_workflow_dependency_install.py and _file_to_module in dependency_graph.py stay as they are; other callers rely on
+    their raise.
+  - smoke.py does not change; its select() already answers an error with run=true.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Selection: breadth_waived (198 to 750 s of tests predicted), declared here."
+  - "Measured on main 42942b7d: a .py path in each of the five fixed folders raises in all three states; on the real workflows load() raises at the `python -m` lookup, which the rec does not name and a temporary folder cannot show, because that lookup reads this repository's roots."
+  - "Why the guard: today the crash is what makes select() run the smoke on undeclared roots. Without it, step 4 shows a changed smoke input skipped."
+  - "Blind consult 2026-12-26 and what was done with each point: /mnt/project-files/ci-red-closure/rec-7126/ADVICE.md (outside the repo). It chose one read in load() over a catch at each site or no scan at all, and the guard's place."
+  - "Graduated shards whose test files this plan extends, all kept and unedited: ci-rca-coverage-derive, ci-rca-smoke-direct-inputs, ci-rca-smoke-verbs."
+  - "Unbuilt plans on the same files (ci-rca-taxonomy-split, built with its flag unset; resolver-tables-ship; source-registry-split) touch other lines; whichever builds second takes main in."
+  - "rec-7128 (Low) stays open: its coverage.py half is nearly done by this change, but it names four more tools."
+  - "Prototype: /mnt/project-files/ci-red-closure/rec-7126/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 5 pass on it; the full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see them fail.
+  - scripts/ci_rca/coverage.py, then the three graduation shards.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7126; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
