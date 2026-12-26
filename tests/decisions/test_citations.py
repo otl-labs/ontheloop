@@ -111,6 +111,15 @@ def test_unread_joiners_and_case_variants_are_named(text: str) -> None:
     assert len(unread_citations(by_otl_id(text))) == 1
 
 
+_WORDS = ("to", "through", "thru", "until", "and/or", "and", "or", "nor", "plus", "as well as", "up to", "versus", "vs", "vs.")
+_SIGNS = ("&", "+", ";", ",", "-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "..", "...")
+
+
+@pytest.mark.parametrize("joiner", [*(f" {word} " for word in (*_WORDS, *_SIGNS, ", and", ", or", "; to")), " / #", " (and "])
+def test_every_joiner_is_refused_and_named_in_full(joiner: str) -> None:
+    assert unread_citations(by_otl_id(f"see Decision 84{joiner}86 there")) == [f"otl-084{joiner}86"]
+
+
 def test_a_clause_of_an_unnamed_document_is_never_read_as_a_decision() -> None:
     text = "Decision 97's rule (95 cl.1/cl.2, 96 cl.4) and ISO 9001 cl.5"
     assert by_otl_id(text) == text.replace("Decision 97", "otl-097")

@@ -40,7 +40,7 @@ _SHARED_READER_DEADLINE = re.compile(r"deadline_ms|\b504\b|read_deadline_exceede
 _SMOKE_DEFERRAL = re.compile(r"smoke catalog only|until slice 2c")
 _SHARED_READER_BLOB = re.compile(r"TelemetryBlobRead|telemetry-blobs/")
 _CONTENT_SERVER = ("masked content reader serves transcript text", "Decision 239")
-_NOT_SERVED = re.compile(r"no transcript content is served|served by no deployed function|rec-4696", re.IGNORECASE)
+_NOT_SERVED = re.compile(r"no transcript content is served|served by no (?:deployed )?function|rec-4696", re.IGNORECASE)
 _PC06_BEFORE = (
     "transcript_content is served by no deployed function: no transcript content is served from production, and rec-4696 "
     "deploys the masked content reader (Decision 239)."
@@ -298,7 +298,7 @@ def ports_problems(doc: dict) -> list[str]:
     return problems
 
 
-def test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server() -> None:
+def test_pc01_names_the_telemetry_reader_and_pc06_the_content_reader() -> None:
     doc, _ = _load("ports.yaml")
     assert ports_problems(doc) == []
     pc06 = next(f["description"] for f in doc["coupling_findings"] if f.get("id") == "PC-06")
@@ -339,6 +339,20 @@ def test_the_shared_reader_names_the_content_reader_as_the_one_server_of_transcr
         bad = copy.deepcopy(doc)
         bad["audit_invariants"][at] = bad_rule
         assert shared_transcript_problems(bad), bad_rule
+
+
+def test_the_not_served_pattern_refuses_served_by_no_function() -> None:
+    ports, shared = _load("ports.yaml")[0], _load("ducklake_reader.yaml")[0]
+    pc06 = next(f for f in ports["coupling_findings"] if f.get("id") == "PC-06")
+    at = next(i for i, s in enumerate(shared["audit_invariants"]) if s.startswith("transcript_content is registered"))
+    pc06_text, rule = pc06["description"], shared["audit_invariants"][at]
+    for claim in ("served by no function", "Served by no deployed function"):
+        pc06["description"] = f"{pc06_text} {claim}."
+        shared["audit_invariants"][at] = f"{rule} {claim}."
+        assert ports_problems(ports) == ["PC-06 must not say that no transcript content is served"], claim
+        assert shared_transcript_problems(shared) == [
+            "the shared reader's transcript_content rule must not say that no transcript content is served"
+        ], claim
 
 
 def shared_reader_blob_grant_hits(files: dict[str, str]) -> list[str]:
