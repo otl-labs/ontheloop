@@ -1,0 +1,258 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: contract-reads-by-name-counted
+intent: >-
+  Code that ships reads contracts that do not, and a read by bare file name (contract("north-star.yaml")) escapes the counter that keeps such
+  reads from growing. The counter now sees them, and six modules whose only subject is one such contract stop shipping, as it does (rec-7289).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-contract-reads-by-name-counted.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7289 (Medium), the code half of rec-6993. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/hygiene/_repo_paths.py
+    action: Modify
+    purpose: >-
+      Index.site hands a string that is no repository path to a new Index._contract, which counts it when it is exactly the name of a tracked file
+      under docs/contracts/ (a subfolder included). Such a site has the full path and its own form, which says whether the contract's row, or a part of a
+      split row, ships as code, a profile or a schema default. It is never gated. A new _counted adds the reads of contracts that do not ship
+      to the gated paths; the diff total (_ratchet) and the package's zero (_package_findings) hold that sum. gated_counter, which the zero lock
+      reads, keeps to the gated paths. A name in a constant counts as one in a call does; messages, docstrings and pre_globs stay out, as for
+      paths. REMEDY gains one clause. The base side is counted by the same rule, so nothing that is there today fails.
+    new_imports: [scripts.paths]
+  - file: tests/checks/hygiene/test__repo_paths.py
+    action: Modify
+    purpose: >-
+      Four new tests: a new read by name fails the check while one that replaces a quoted path does not; five spellings and what each is judged
+      to be; three strings that are no read; and a folder that only reads by name stays locked at zero quoted paths. The fixture table and tree
+      gain three contracts. No present test changes.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      Six modules turn repository_only, each with its reason on the row: validate_marker_grammar_exports, validate_mechanical_conflicts,
+      validate_north_star, validate_fast_tier, validate_presubmit_tool_pin_escalation and scripts/session/coordinator_copy.py. One new terse
+      amendment_log entry.
+  - file: config/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The rows of the five checks leave the part that ships; validate_ci_rca_taxonomy puts each row where its module's release row says.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The same five rows join this repository's part, with the category they had.
+bundled_recommendations: [rec-7289]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing counter reads one more spelling of what it counts; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A change that adds a read by name of a contract that does not ship, to a module that ships, fails validate_file_location_roots.
+  - A read by name of a contract that ships, and a change from a quoted path to the name, add nothing to the count.
+  - A name in a message, a docstring or an f-string, and a name that is no tracked contract, is not counted.
+  - The six modules are repository_only, no module that ships imports one of them, and all six still run in this repository.
+  - Every present test, counter and excuse of the check stays as it is.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance, on two-commit repositories of its own.
+    command: bin/venv-python -m pytest -q tests/checks/hygiene/test__repo_paths.py::test_a_read_of_a_contract_by_name_is_counted
+    expected: exit 0; red before (the test does not exist, and the name has no slash, so nothing is counted).
+    fix_if: a new read passes, or a read that only changed its spelling fails; correct Index._contract
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: contract-reads-by-name-counted
+  - step: 2
+    phase: pre-deploy
+    action: Each spelling is judged by whether its contract ships, and a string that is no read is not counted.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/hygiene/test__repo_paths.py::test_a_contract_name_counts_unless_the_contract_ships
+      tests/checks/hygiene/test__repo_paths.py::test_a_name_that_is_no_contract_or_only_told_is_not_counted
+      tests/checks/hygiene/test__repo_paths.py::test_a_read_by_name_leaves_the_zero_lock_on_paths_as_it_is
+    expected: exit 0; red before (the tests do not exist).
+    fix_if: a contract that ships is counted; correct _CONTRACT_SHIPS. The lock lets a path in; gated_counter must use _gated, not _counted
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Step 1 is the durable claim; these cases run in every full tier and in the fast tier of any change to the counter.
+  - step: 3
+    phase: pre-deploy
+    action: On the live table, the six modules do not ship, no module that ships imports one, and the counter sees the reads that remain.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import ast
+      from pathlib import Path
+
+      from scripts.checks.contracts import release_table
+      from scripts.checks.hygiene import _repo_paths as rp
+
+      table, root = release_table.load(), Path.cwd()
+      gone = {
+          "scripts/checks/contracts/validate_marker_grammar_exports.py",
+          "scripts/checks/contracts/validate_mechanical_conflicts.py",
+          "scripts/checks/contracts/validate_north_star.py",
+          "scripts/checks/deps/validate_fast_tier.py",
+          "scripts/checks/deps/validate_presubmit_tool_pin_escalation.py",
+          "scripts/session/coordinator_copy.py",
+      }
+      assert {table.resolve(m).bucket for m in gone} == {"repository_only"}
+      names = {m.removesuffix(".py").replace("/", ".") for m in gone}
+      for module in sorted(release_table.tracked_paths()):
+          if rp._shipping_module(table, module):
+              for node in ast.walk(ast.parse((root / module).read_text(encoding="utf-8"))):
+                  said = {a.name for a in node.names} if isinstance(node, ast.Import) else set()
+                  if isinstance(node, ast.ImportFrom):
+                      said = {node.module, *(f"{node.module}.{a.name}" for a in node.names)}
+                  assert not said & names, (module, node.lineno)
+      reads = [(m, s.literal) for m, s, _ in rp._all_sites(root) if s.form == rp.UNSHIPPED_CONTRACT]
+      assert len(reads) > 10 and not {m for m, _ in reads} & gone
+      print(len(reads), "reads by name of a contract that does not ship")
+      EOF
+    expected: exit 0, and the last line counts the reads (28 on the prototype, 35 before the six rows); red before (no such form).
+    fix_if: a module that ships imports one of the six; that is a plan defect, never a reason to add an exception
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A moment claim about today's table; the counter and the release import boundary check hold both rules from here on.
+  - step: 4
+    phase: pre-deploy
+    action: Put a wrong rule in place of the real one, five in turn; the new tests fail for each and pass for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import tempfile
+      from pathlib import Path
+      from unittest import mock
+
+      import tests.checks.hygiene.test__repo_paths as t
+
+      rp = t.rp
+      cases = t.test_a_contract_name_counts_unless_the_contract_ships
+
+
+      def fails():
+          with tempfile.TemporaryDirectory() as tmp:
+              try:
+                  t.test_a_read_of_a_contract_by_name_is_counted(Path(tmp))
+                  for case in cases.pytestmark[0].args[1]:
+                      cases(*case)
+                  t.test_a_name_that_is_no_contract_or_only_told_is_not_counted()
+              except (AssertionError, ValueError):
+                  return True
+          return False
+
+
+      real = rp.Index._contract
+
+
+      def flat(self, line, name, manifest):
+          return None if "/" in name else real(self, line, name, manifest)
+
+
+      def any_yaml(self, line, name, manifest):
+          found = real(self, line, name, manifest)
+          return found or (rp.Site(line, name, rp.UNSHIPPED_CONTRACT, "", False) if name.endswith(".yaml") else None)
+
+
+      wrong = {
+          "no name is read": (rp.Index, "_contract", lambda self, line, name, manifest: None),
+          "a subfolder is not read": (rp.Index, "_contract", flat),
+          "any file name counts": (rp.Index, "_contract", any_yaml),
+          "only code ships": (rp, "_CONTRACT_SHIPS", rp.SHIP),
+          "every contract ships": (rp, "_CONTRACT_SHIPS", rp._CONTRACT_SHIPS | {"repository_only"}),
+      }
+      assert not fails()
+      for what, (holder, attr, value) in wrong.items():
+          with mock.patch.object(holder, attr, value):
+              assert fails(), what
+      assert not fails()
+      print("all", len(wrong), "wrong rules refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the tests do not exist).
+    fix_if: a wrong rule passes; add the case that tells it from the real one. Keep the names Index._contract and _CONTRACT_SHIPS.
+    hermetic: true
+    expected_literals: ["all 5 wrong rules refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new tests once; a registry entry would be a test of the tests.
+  - step: 5
+    phase: pre-deploy
+    action: The suites of what changes pass, the counter is fully covered, no present test line goes, and the live check passes on the committed build.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/hygiene/_repo_paths.py
+      bin/venv-python -m pytest tests/checks/hygiene/test__repo_paths.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_import_boundary.py tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py tests/checks/ci_guards/test_validate_ci_rca_taxonomy_accounting.py -q
+      test "$(git diff --numstat origin/main...HEAD -- tests/checks/hygiene/test__repo_paths.py | cut -f2)" = 0
+      bin/venv-python -c "from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; f = []; v(f); assert not f, f"
+      echo "no test line removed"
+    expected: every command passes, with no file below 100%, and the last line prints.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/hygiene/_repo_paths.py
+    behavior: a read by name of a contract that does not ship is counted against the base
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_a_read_of_a_contract_by_name_is_counted
+    red_green_expectation: red before (nothing is counted), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the six modules do not ship and no module that ships imports one
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    red_green_expectation: green before and after; step 3 is red before for the six rows
+  - source: config/ci_rca/taxonomy.yaml
+    behavior: no row of a check that does not ship is left in the part that does
+    verification_step: 5
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py
+    red_green_expectation: red with the six table rows and the old taxonomy (measured on the prototype), green after
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: every registered check still has a category
+    verification_step: 5
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy_accounting.py
+    red_green_expectation: red with the rows gone from one part and not in the other, green after
+constraints:
+  - No present test, assertion, counter or excuse is changed or removed (Decision 235). The six checks stay registered and run here as before; only the release leaves them out.
+  - What ships is read from release-classification.yaml at check time; no list of contracts or modules is added to code.
+  - No reader is made to cope with a missing contract here; rec-7291 owns the reads that remain.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: rec-6993, split once on 2026-12-26 after a blind consult whose test for a module is used here: one that is about a single contract shares its fate; a contract that many modules read is a schema to split; else the reader copes. Advice and measurements: /mnt/project-files/project-config/rec-6993/advisor-brief/ (outside the repo)."
+  - "Wider than the rec's words: it asks for the first argument of contract(), contract_rel() and contract_schema(). On main 5da1015d that is 23 reads; 12 more pass the name through a constant or a join, and would be the way round the counter. An exact file name is never prose, so counting the string itself covers all 35."
+  - "Why the reads are summed with the paths and not gated themselves: turning a quoted path into a name must stay free, as open work does it; and nine present tests and the zero lock hold whole folders at zero quoted paths. Those stay as strict as they are (measured on the prototype: gating the names broke six of them, and counting them in gated_counter would have switched the lock off for those folders)."
+  - "Weighed and left shipping: validate_post_merge_proof (the readers of proof files ship, and an adopter's plans can owe a proof too), validate_placement, validate_prose_allowlist and plan_fork_lines (their rule is general, their list is ours). rec-7291 has them."
+  - "Importers of the six, read 2026-12-26: only the check manifests, which name a module as text, as they do for every repository_only check. rec-6718 owns imports of modules that do not ship; none is added or removed."
+  - "Open pull requests, measured 2026-12-26 over the 36 open ones: only PR 3494 adds such reads (three, each in place of a quoted path), and its total falls from 23 to 4. None would fail."
+  - "Unbuilt work on the same file: PLAN-shipped-contracts-name-shipped-ones (rec-7287), PLAN-read-engine-contract-ships and PRs 3653, 3548 and 2731 edit other rows of release-classification.yaml, and PLAN-resolver-tables-ship other lines of _repo_paths.py. Whichever builds second takes main in; the order does not matter."
+  - "Size: release-classification.yaml is at 47,528 of 49,152 bytes with this change on the prototype. If main has moved it to the cap, compact its oldest amendment rows (scripts.checks.contracts.amendment_compact), never the cap."
+  - "Graduated shard unmediated-repo-paths is kept as it is: the nodes it names stay."
+  - "Selection: breadth_waived (243 test files; 384 s of tests measured on the prototype against 798 allowed), declared here. red_overlap 2026-12-26: clear."
+  - "Prototype: /mnt/project-files/project-config/rec-7289/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 5 and validate --pre pass on it; the full tier was not run."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests and their fixture rows first; see them fail.
+  - scripts/checks/hygiene/_repo_paths.py, then the six rows with the amendment row, then the graduation shard.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7289; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
