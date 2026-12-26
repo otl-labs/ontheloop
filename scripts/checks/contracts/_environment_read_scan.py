@@ -34,7 +34,7 @@ _Function = ast.FunctionDef | ast.AsyncFunctionDef
 @dataclass
 class ModuleReads:
     names: dict[str, int] = field(default_factory=dict)
-    computed: dict[str, int] = field(default_factory=dict)
+    computed: dict[str, set[ast.expr]] = field(default_factory=dict)
 
 
 def module_name(rel: str) -> str:
@@ -269,7 +269,7 @@ class _Reader:
     def _record(self, real: bool, key: ast.expr | None, node: ast.expr) -> None:
         name = self._key(key) if key is not None else None
         if name is None:
-            self.found.computed.setdefault(self._site(node), node.lineno)
+            self.found.computed.setdefault(self._site(node), set()).add(node)
         elif real or _VARIABLE.match(name):
             self.found.names.setdefault(name, node.lineno)
 
