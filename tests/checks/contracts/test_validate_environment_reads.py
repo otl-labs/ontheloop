@@ -14,6 +14,8 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import _manifest, release_table
 from scripts.checks.contracts import validate_environment_reads as module
+from scripts.decisions_md import decision_rels
+from scripts.paths import role_rel
 
 READS = """import os
 A = os.environ.get('SUPPLIED')
@@ -22,6 +24,8 @@ C = os.getenv('PENDING')
 D = os.environ.get('OTL_ROW')
 """
 MODULES = ("validate_environment_reads", "_environment_read_scan", "_workflow_name_scan")
+DESCRIBED = """trees supplied_prefixes supplied_fact deploy_output process_handoff vendor_inputs pending one_run_override
+workflow_trees setter_trees github_gating workflow_pending computed computed_reads not_seen"""
 SETTINGS = {
     "settings": [
         {"id": "project.row", "kind": "project", "variable": "OTL_ROW", "exports": []},
@@ -38,12 +42,37 @@ DECISION = """## Decision 226: A problem with a list
 **Decision:** Make it fast. The limit is
 1500. No more.
 
+## Decision 227: Two that name another one first
+
+**Problem:** It is as **Decision 7:** says.
+1. Slow.
+
+**Decision:** Make it fast.
+
+## Decision 228: The same with no colon
+
+**Problem:** It is as **Decision 7** says.
+
+**Options considered:**
+1. Fast.
+
+**Decision:** Make it fast.
+
+## Decision 229: One with no text of its own
+
+**Decision:**
+**Options considered:** One.
+1. Fast.
+
 ## Decision 224: One home per kind of setting
 
 **Decision:**
 1. Kinds.
 2. Homes.
 3. Precedence.
+
+---
+4. A note after the Decision's text.
 
 **Options considered:**
 1. One file.
@@ -57,9 +86,7 @@ def _contract() -> dict[str, Any]:
     return {
         "contract": {"id": "environment-reads"},
         "amendment_log": [],
-        "semantics": dict.fromkeys(
-            {*module.Contract.model_fields, "not_seen"} - {"contract", "amendment_log", "semantics"}, "x"
-        ),
+        "semantics": dict.fromkeys(DESCRIBED.split(), "x"),
         "trees": ["src/"],
         "supplied_prefixes": {"GITHUB_": "GitHub Actions"},
         "supplied_fact": {"SUPPLIED": "the operating system"},
@@ -78,8 +105,18 @@ def _contract() -> dict[str, Any]:
 
 
 @pytest.fixture
-def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., str]:
-    monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
+def real_roadmap(tmp_path: Path) -> Path:
+    path = tmp_path / role_rel("roadmap")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.fixture
+def run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], request: pytest.FixtureRequest
+) -> Callable[..., str]:
+    if "real_roadmap" not in request.fixturenames:
+        monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
 
     def _run(
         source: str = "",
@@ -150,7 +187,20 @@ def test_a_vendor_input_needs_a_row_that_exports_it_and_a_clause(run: Callable[.
 
 
 @pytest.mark.parametrize(
-    "basis", ["otl-224#c4", "otl-224", "dec-224#c3", "otl-225#c1", "otl-226#c1", "otl-226#c1500", "Decision 224"]
+    "basis",
+    [
+        "otl-224#c4",
+        "otl-224#c5",
+        "otl-224",
+        "dec-224#c3",
+        "otl-225#c1",
+        "otl-226#c1",
+        "otl-227#c1",
+        "otl-228#c1",
+        "otl-229#c1",
+        "otl-226#c1500",
+        "Decision 224",
+    ],
 )
 def test_a_missing_clause_fails(run: Callable[..., str], basis: str) -> None:
     rows = {"VENDOR": {"row": "clouds.aws.profile", "basis": basis}}
@@ -277,8 +327,85 @@ def test_an_unreadable_roadmap_is_named(run: Callable[..., str], monkeypatch: py
     assert out.count("FAIL") == 1
 
 
+@pytest.mark.parametrize("body", [None, "", "[]", "tier_items: [\n", "tier_items: [x]\n"])
+def test_a_bad_roadmap_file_is_named_and_vendor_rows_still_judged(
+    run: Callable[..., str], real_roadmap: Path, body: str | None
+) -> None:
+    if body is not None:
+        real_roadmap.write_text(body, encoding="utf-8")
+    rows = {"VENDOR": {"row": "project.row", "basis": "otl-9#c1"}}
+    out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
+    assert "ROADMAP-PLATFORM.yaml is not readable, so no pending owner can be checked: " in out
+    assert "settings row project.row does not export it" in out and "basis otl-9#c1 is no clause" in out
+    assert out.count("FAIL") == 3
+
+
 @pytest.mark.parametrize(
-    ("base", "why"), [("pending: [\n", ": cannot parse"), ("", " is not readable"), ("[]", " is not readable")]
+    "rel",
+    [
+        "src/a.py",
+        ".github/w.yml",
+        "terraform/main.tf",
+        "ci.yml",
+        "docs/DECISIONS.md",
+        module.CONTRACT_REL,
+        module._SETTINGS_REL,
+    ],
+)
+def test_every_unreadable_input_is_named_not_raised(
+    run: Callable[..., str], monkeypatch: pytest.MonkeyPatch, rel: str
+) -> None:
+    read = Path.read_text
+
+    def refuse(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path.as_posix().endswith(rel):
+            raise PermissionError(13, "Permission denied")
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    rows = {"VENDOR": {"row": "project.row", "basis": "otl-224#c3"}}
+    out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
+    assert [rel in line for line in out.splitlines() if "is not readable" in line] == [True]
+    judged = rel not in (module.CONTRACT_REL, module._SETTINGS_REL)
+    assert ("settings row project.row does not export it" in out) == judged
+
+
+def test_a_decision_file_that_is_not_utf8_is_named(run: Callable[..., str], tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / decision_rels()[1]).write_bytes(b"\xff")
+    out = run()
+    assert f"{decision_rels()[1]} is not UTF-8" in out and out.count("FAIL") == 1
+
+
+def test_an_unreadable_file_list_is_named_and_nothing_is_judged(
+    run: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_root: Path) -> list[str]:
+        raise ValueError("git ls-files failed")
+
+    monkeypatch.setattr(module, "tracked_paths", refuse)
+    out = run()
+    assert "the list of tracked files is not readable: git ls-files failed" in out and out.count("FAIL") == 1
+
+
+def test_a_base_that_cannot_be_fetched_is_named(run: Callable[..., str], tmp_path: Path) -> None:
+    def refuse(_rel: str) -> str:
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    run()
+    findings, _count, _unlisted = module.findings_for(tmp_path, refuse)
+    assert [f for f in findings if f.startswith(f"origin/main's {module.CONTRACT_REL} is not readable")] == findings
+
+
+@pytest.mark.parametrize(
+    ("base", "why"),
+    [
+        ("pending: [\n", ": cannot parse"),
+        ("", " is not readable"),
+        ("[]", " is not readable"),
+        ("pending: [PENDING]", " is not readable"),
+        ("workflow_pending: 1", " is not readable"),
+    ],
 )
 def test_an_unreadable_base_is_named(run: Callable[..., str], base: str, why: str) -> None:
     out = run(base=base)
@@ -407,6 +534,7 @@ def test_workflow_pending_only_shrinks_and_names_an_owner(run: Callable[..., str
     assert "PASS" in run(edit=edit("rec-1"), workflow=read, base={"pending": pending})
     base = {"pending": pending, "workflow_pending": {}}
     assert "workflow_pending LATER is new" in run(edit=edit("rec-1"), workflow=read, base=base)
+    assert "PASS" in run(edit=edit("rec-1"), workflow=read, base={"pending": pending, "workflow_pending": {"LATER": "rec-2"}})
     assert "owner T9.9 is no rec" in run(edit=edit("T9.9"), workflow=read)
 
 
