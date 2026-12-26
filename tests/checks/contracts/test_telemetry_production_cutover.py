@@ -6,7 +6,8 @@ measure; and no live text in .github/workflows/, .github/actions/, scripts/ or d
 heavy --lambda-telemetry flag (each contract's amendment_log and previous_versions blocks are history, so they are
 skipped). After the cleanup PR the shared reader's contract routes the event verbs to the telemetry reader and keeps no
 deadline row, the telemetry reader's contract carries the moved deadline and threads invariants, read-engine and PC-01 name
-the telemetry reader, PC-06 names no content server, and no live code keeps the smoke-pin read surface. After the narrow
+the telemetry reader, PC-06 and the shared reader's contract name the masked content reader as the one server
+of transcript text, and no live code keeps the smoke-pin read surface. After the narrow
 PR no live ducklake_reader.yaml or read-engine.yaml text says the shared reader reads telemetry-blobs/. After the bookkeeping
 PR no live contract (history skipped), src/, scripts/, terraform/ or .github/ text names the closed rec-4292,
 and after the content reader build none names the closed rec-4481. Each predicate has red cases on synthetic input.
@@ -36,6 +37,12 @@ _RETIRED_READ_SURFACE = ("require_smoke_pin", "_SMOKE_ONLY", "until slice 2c")
 _SHARED_READER_DEADLINE = re.compile(r"deadline_ms|\b504\b|read_deadline_exceeded|TELEMETRY_META_SCHEMA")
 _SMOKE_DEFERRAL = re.compile(r"smoke catalog only|until slice 2c")
 _SHARED_READER_BLOB = re.compile(r"TelemetryBlobRead|telemetry-blobs/")
+_CONTENT_SERVER = ("masked content reader serves transcript text", "Decision 239")
+_NOT_SERVED = re.compile(r"no transcript content is served|served by no deployed function|rec-4696", re.IGNORECASE)
+_PC06_BEFORE = (
+    "transcript_content is served by no deployed function: no transcript content is served from production, and rec-4696 "
+    "deploys the masked content reader (Decision 239)."
+)
 _REC_4292 = re.compile(r"\brec-4292\b")
 _REC_4481 = re.compile(r"\brec-4481\b(?! plan [123]\b)")
 
@@ -266,8 +273,10 @@ def ports_problems(doc: dict) -> list[str]:
     problems = []
     if "to the telemetry reader's own Function URL only" not in pc01 or "to the shared reader on the smoke catalog" in pc01:
         problems.append("PC-01 must route event reads to the telemetry reader only")
-    if "served by no deployed function" not in pc06_text or "rec-4696" not in pc06_text:
-        problems.append("PC-06 must say no deployed function serves transcript content, owner rec-4696")
+    if not all(s in pc06_text for s in ("neither the shared nor the telemetry reader", *_CONTENT_SERVER)):
+        problems.append("PC-06 must say that the masked content reader, and neither other reader, serves transcript text")
+    if _NOT_SERVED.search(pc06_text):
+        problems.append("PC-06 must not say that no transcript content is served")
     if pc06.get("status") != "open" or pc06.get("owning_item") != "T4.23:c7":
         problems.append("PC-06 stays open under T4.23:c7")
     return problems
@@ -276,16 +285,44 @@ def ports_problems(doc: dict) -> list[str]:
 def test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server() -> None:
     doc, _ = _load("ports.yaml")
     assert ports_problems(doc) == []
+    pc06 = next(f["description"] for f in doc["coupling_findings"] if f.get("id") == "PC-06")
     at = {f["id"]: i for i, f in enumerate(doc["coupling_findings"]) if f.get("id") in ("PC-01", "PC-06")}
     mutations = [
         lambda d: d["coupling_findings"][at["PC-01"]].update(description="routes to the shared reader on the smoke catalog"),
         lambda d: d["coupling_findings"][at["PC-06"]].update(description="The reader's transcript_content verb serves it."),
         lambda d: d["coupling_findings"][at["PC-06"]].update(status="accepted"),
+        lambda d: d["coupling_findings"][at["PC-06"]].update(description=_PC06_BEFORE),
+        lambda d: d["coupling_findings"][at["PC-06"]].update(description=pc06 + " No transcript content is served."),
     ]
     for mutate in mutations:
         bad = copy.deepcopy(doc)
         mutate(bad)
         assert ports_problems(bad), mutate
+
+
+def shared_transcript_problems(doc: dict) -> list[str]:
+    rule = _invariant(doc, "transcript_content is registered")
+    said = ("served by neither reader", "served only by the separate masked content reader", "Decision 239")
+    problems = [f"the shared reader's transcript_content rule must say {s!r}" for s in said if s not in rule]
+    if _NOT_SERVED.search(rule):
+        problems.append("the shared reader's transcript_content rule must not say that no transcript content is served")
+    return problems
+
+
+def test_the_shared_reader_names_the_content_reader_as_the_one_server_of_transcript_text() -> None:
+    doc, _ = _load("ducklake_reader.yaml")
+    assert shared_transcript_problems(doc) == []
+    at = next(i for i, s in enumerate(doc["audit_invariants"]) if s.startswith("transcript_content is registered"))
+    rule = doc["audit_invariants"][at]
+    for bad_rule in (
+        rule.replace("served by neither reader", "served by no deployed function"),
+        rule.replace("served only by the separate masked content reader", "served by no function"),
+        rule + " So no transcript content is served from production.",
+        "",
+    ):
+        bad = copy.deepcopy(doc)
+        bad["audit_invariants"][at] = bad_rule
+        assert shared_transcript_problems(bad), bad_rule
 
 
 def shared_reader_blob_grant_hits(files: dict[str, str]) -> list[str]:
