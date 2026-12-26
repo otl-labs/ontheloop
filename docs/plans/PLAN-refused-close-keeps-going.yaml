@@ -1,0 +1,263 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: refused-close-keeps-going
+intent: >-
+  When update_rec refuses to close one monitor's rec, the monitors after it still run, the run names the refused rec and it
+  still ends red. Today the first refusal ends the whole pass, so the backlog, Actions capacity and cost monitors and a
+  session's preflight skip everything that comes after it (rec-7048, rec-7015).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-refused-close-keeps-going.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7048 (Medium, ws-release-prep) with rec-7015 (Low), the same defect in the
+  cost monitor. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:55, dec:103, dec:201, dec:298, dec:308, dec:316]
+scope:
+  - file: scripts/rec_episode.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      Adds past_refused_closes(), a context manager that yields step(label), itself a context manager around one episode.
+      step catches AcceptanceVerdictRefused only: it prints "REFUSED CLOSE {label}: {message}" on stderr, keeps the text, and
+      the code after the step runs. When the outer block ends normally and something was refused, it raises one
+      AcceptanceVerdictRefused, "{n} refused close(s): {label}: {message}; ...". Any other exception leaves at once, from a
+      step or from the outer block. run_episode does not change: it still returns held on AwaitingProofRefused and raises on
+      any other refusal, so a caller that does not use the helper stays red. closure_gate is imported inside the function,
+      like the module's other imports of it. 225 of 500 lines at planning, 245 in the scratch build.
+  - file: scripts/backlog_health/escalate.py
+    action: Modify
+    purpose: >-
+      run_all_episodes wraps its loop in past_refused_closes, with one step(source) per class, so a refused close no longer
+      skips the classes after it. A new optional argument, results, is filled in place, so the caller can report the classes
+      that ran when the function raises at the end. The dry-run branch does not change.
+  - file: scripts/backlog_health/__main__.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      cmd_escalate prints the line of every class that ran, also when a close was refused (a results dict passed down and
+      printed in a finally). main reports AcceptanceVerdictRefused as it reports RuntimeError: a "[backlog_health] FAIL"
+      line and exit 1, where today it is a traceback and exit 1.
+  - file: scripts/ci/actions_capacity_alarm.py
+    action: Modify
+    purpose: >-
+      act runs both classes inside past_refused_closes, the capacity_breach episode in a step, so a refused capacity_breach
+      close no longer skips gauge_blind. The raise at the end reaches actions_capacity_gauge.py, which does not change: it
+      already prints the message, reports alarm=write_failed and exits 1.
+  - file: scripts/cost_reconciliation.py
+    action: Modify
+    purpose: >-
+      The body of reconcile's live loop moves to _apply_condition(cond, month, profile), which returns the action row, or None
+      when there is nothing to do; each call runs in a step. reconcile writes the report file and prints the public summary
+      before the first write, and prints each action line when it happens, so main no longer prints them and a red run still
+      shows what it did. main's "[cost_reconciliation] ERROR" line then names every refused rec, and it exits 1. The public
+      summary's text does not change. NEAR_CAP, 450 of 500 lines at planning and 454 in the scratch build. Measure first; if
+      main has grown so that the edit would pass 500, move assert_clear and _previous_month to a new
+      scripts/cost_reconciliation_cli.py and import them back by name, never raise the budget.
+  - file: scripts/session/preflight.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      The two calls to ci_rca_gauges._escalate_ci_rca_probe_health and _escalate_dedup_effectiveness go through a small helper
+      that catches AcceptanceVerdictRefused only, names it on stderr and returns {"action": "refused", "reason": message}. The
+      report is then written with that outcome under the two keys it already has, and main exits 1 (it exits 1 with a
+      traceback and no report today). Every other error still aborts, and the wrappers in ci_rca_gauges.py do not change.
+      399 of 500 lines at planning, 408 in the scratch build.
+  - file: scripts/preflight/summary.py
+    action: Modify
+    purpose: >-
+      refused_closes(report) returns which of the two escalation keys were refused; the exit code reads it, and the stdout
+      summary gains " refused_closes=<keys>" when there is one. With none, the summary is byte for byte what it is today.
+  - file: tests/test_rec_episode.py
+    action: Modify
+    purpose: >-
+      Adds rec-7048's acceptance node, test_refused_close_does_not_skip_later_classes (run_all_episodes with the first and third
+      of four closes refused), and test_past_refused_closes_passes_only_a_refused_close. The two nodes that pin run_episode's
+      raise stay as they are.
+  - file: tests/test_backlog_health___main__.py
+    action: Modify
+    purpose: The CLI exits 1, names the refused rec and prints the other three classes.
+  - file: tests/ci/test_actions_capacity_alarm.py
+    action: Modify
+    purpose: A refused capacity_breach close is followed by the gauge_blind close, and act raises.
+  - file: tests/test_cost_reconciliation.py
+    action: Modify
+    purpose: >-
+      Adds rec-7015's acceptance node, test_refused_close_does_not_stop_other_triggers, driven through main - two of the five
+      closes are refused, all five are asked for, the report file and the summary are there, both refused recs are named, exit 1.
+  - file: tests/session/preflight/test_main_branches.py
+    action: Modify
+    purpose: >-
+      A refusal in either leg leaves the other leg run, the report written, the key named in the summary and exit 1; held and
+      None exit 0 with no new text; a ValueError still aborts.
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: >-
+      One driver per basis-bound closer reaches a close that update_rec refuses, and a parametrized node asserts that each run
+      ends red (a raise or exit 1) and names the rec. The driver table's keys must equal the basis_bound rows of CLOSERS, so a
+      new monitor cannot join without one. The drivers patch the closers' own modules and import no other test module. It passes on main too: it holds every monitor to staying red, these and later ones.
+bundled_recommendations: [rec-7048, rec-7015]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A refused close of one class or trigger does not stop the later ones in the backlog, Actions capacity and cost monitors, nor the rest of a session preflight."
+  - "Every run with a refused close still ends red (exit 1) and names each refused rec; none of the eleven basis-bound closers can end green on a refusal."
+  - "A close held for a post-merge proof stays green and reads held; any error other than AcceptanceVerdictRefused still stops the run at once."
+  - "With no refused close, exit codes, written recs and the text of every existing line are what they are on main; only the cost monitor's order moves, its report and summary now coming before its writes."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A refused close no longer stops the later work, and the run ends red. The first two nodes are the acceptances of rec-7048 and rec-7015.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/test_rec_episode.py::test_refused_close_does_not_skip_later_classes"
+      "tests/test_cost_reconciliation.py::test_refused_close_does_not_stop_other_triggers"
+      "tests/test_rec_episode.py::test_past_refused_closes_passes_only_a_refused_close"
+      "tests/ci/test_actions_capacity_alarm.py::test_refused_breach_close_does_not_skip_the_blind_class"
+      "tests/test_backlog_health___main__.py::TestCmdEscalate::test_refused_close_prints_the_other_classes_and_exits_one" -q
+    expected: exit 0; red before (the nodes are absent on main, and against main's modules all five fail)
+    fix_if: a node fails; fix the code, never the expected refusal
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: refused-close-keeps-going
+  - step: 2
+    phase: pre-deploy
+    action: Each basis-bound closer ends red and names the rec when its close is refused, and the table covers all of them.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/test_machine_closer_census.py::test_refused_close_drivers_cover_every_basis_bound_closer"
+      "tests/test_machine_closer_census.py::test_a_refused_close_ends_red_and_named" -q
+    expected: exit 0; red before (the nodes are absent on main)
+    fix_if: a driver ends green or never reaches a close; fix the closer or the driver, never the red rule
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: refused-close-ends-red
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      A preflight with a refused close finishes, writes its report and exits 1. hermetic: false because the file skips itself
+      without boto3, which the replay environment may lack.
+    command: >-
+      bin/venv-python -c "import boto3" && bin/venv-python -m pytest
+      "tests/session/preflight/test_main_branches.py::TestRefusedClose" -q
+    expected: exit 0 with no skipped node; red before (the class is absent on main)
+    fix_if: a node fails; fix the code, never the exit code it expects
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: needs boto3, which the replay environment may lack; the full tier runs the file
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Every existing node about these closers still passes and the import contracts hold. hermetic: false because the step needs
+      whole files, to guard every node in them.
+    command: >-
+      bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -m pytest tests/test_rec_episode.py tests/test_cost_reconciliation.py tests/ci/test_actions_capacity_alarm.py
+      tests/ci/test_actions_capacity_gauge.py tests/test_backlog_health___main__.py tests/test_backlog_health_escalate.py
+      tests/test_session_preflight_decomposition.py tests/test_machine_closer_census.py tests/test_ci_rca_gauges.py tests/test_ci_rca_probe_health.py tests/session/preflight
+      tests/convergence_health -q -n 4
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs these suites; steps 1 and 2 guard the new nodes
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/rec_episode.py
+    behavior: only a refused close is passed over, and the block still raises at its end
+    verification_step: 1
+    test_selector: tests/test_rec_episode.py::test_past_refused_closes_passes_only_a_refused_close
+    red_green_expectation: red before (no such helper), green after
+  - source: scripts/backlog_health/escalate.py
+    behavior: all four classes run when the first and third closes are refused
+    verification_step: 1
+    test_selector: tests/test_rec_episode.py::test_refused_close_does_not_skip_later_classes
+    red_green_expectation: red before (only the first class is asked for), green after
+  - source: scripts/backlog_health/__main__.py
+    behavior: the CLI prints the classes that ran, names the refused rec and exits 1
+    verification_step: 1
+    test_selector: tests/test_backlog_health___main__.py::TestCmdEscalate::test_refused_close_prints_the_other_classes_and_exits_one
+    red_green_expectation: red before (a traceback, and no class line), green after
+  - source: scripts/ci/actions_capacity_alarm.py
+    behavior: gauge_blind is still handled after a refused capacity_breach close
+    verification_step: 1
+    test_selector: tests/ci/test_actions_capacity_alarm.py::test_refused_breach_close_does_not_skip_the_blind_class
+    red_green_expectation: red before, green after
+  - source: scripts/cost_reconciliation.py
+    behavior: every trigger is handled, the report is written and the run exits 1
+    verification_step: 1
+    test_selector: tests/test_cost_reconciliation.py::test_refused_close_does_not_stop_other_triggers
+    red_green_expectation: red before (only the first trigger is asked for), green after
+  - source: scripts/session/preflight.py
+    behavior: a refused close in either leg leaves a finished report and exit 1; other errors still abort
+    verification_step: 3
+    test_selector: tests/session/preflight/test_main_branches.py::TestRefusedClose::test_a_refused_close_is_named_and_the_run_finishes_red
+    red_green_expectation: red before (main raises), green after
+  - source: scripts/preflight/summary.py
+    behavior: the summary names the refused escalation and is unchanged without one
+    verification_step: 3
+    test_selector: tests/session/preflight/test_main_branches.py::TestRefusedClose::test_a_refused_close_is_named_and_the_run_finishes_red
+    red_green_expectation: red before, green after
+constraints:
+  - "Loosen nothing. The close gate (closure_gate.py, closure_basis.py), run_episode's raise and the preflight wrappers' re-raise stay as they are (Decisions 55, 201, 316; graduated record gauge-escalation-reraises-non-transient). Every run that is red today on a refused close is red after this plan."
+  - "Only AcceptanceVerdictRefused is passed over: the gate refused before any write, and the refusal is about one rec. ClosureArtifactRequired, reader, writer and validation errors still end the run at once."
+  - "The shape follows scripts/ci_rca/inactivity_sweep.py and append_only_census_recs.py, which already finish their pass, list what was refused and exit 1 (Decision 308 cl.2; Decision 298: a refused item is red). Neither changes."
+  - "No workflow file changes. The cost workflow's upload step is skipped after a red run, as today; the run's log has the public summary, and a rerun for the same month after the rec is repaired uploads the report."
+context:
+  - "Two consults, 2026-12-26, digest kept outside the repository: run_episode keeps raising and one shared helper collects refusals; a returned refused outcome would be green by default for every caller that ignores it."
+  - "Closers with one episode per run (convergence_health escalate, code_drift, dispatch_integrity) need no edit: nothing of theirs follows the close, each workflow step runs under !cancelled(), and the new table holds them red. dispatch_integrity's closing class, integrity_blind, is the last it runs."
+  - "Nothing is refused today: at planning no open monitor rec carries an acceptance its registered probe does not match. PR 3655 (rec-6732) added one more refusal, which every monitor already reads as held."
+  - "Scratch build on main c78b1bdc: the five step 1 nodes and the preflight red node fail against main's modules and pass with the change; 628 existing preflight and gauge nodes pass. Its diff is a reference outside the repository: /mnt/project-files/ci-red-closure/rec-7048/PROTOTYPE.diff."
+  - "Breadth: selection_budget reads breadth_waived (85 modules, test half 102 to 391 s), because rec_episode.py and closure_gate's importers are widely used; it does not breach."
+  - "tests/test_backlog_health_escalate.py kept: its nodes reach run_all_episodes unedited. No preflight report key is added, so tests/test_session_preflight_decomposition.py stays as it is."
+  - "Graduated shards whose test files this plan extends, all kept and unedited: actions-capacity-budgets-and-episodes, backlog-health-assert-clear, backlog-health-handoff-fields, backlog-health-package-suite, close-waits-for-proof-reconcile, closure-basis-gate-and-census, cost-reconciliation-assert-clear, every-close-carries-a-record-gate, every-close-carries-a-record, preflight-ci-rca-liveness-rendered, producer-rec-templates-clear-glossary, rec-episode-missing-key-raises, rec-pause-and-blockers, recs-consumers-read-live-rows, rule-grammar-advisory-leg, settings-job-cap-and-transport-units."
+  - "Overlap at planning: open PR 2897 (PLAN-batched-main-validate-vehicle) edits one title line in actions_capacity_alarm.py, and its test and the closer census; whichever lands second takes main in; open PR 3633 edits convergence_health/escalate.py, which this plan leaves alone. rec-7282 (print held in the dedup gauge) is near but not the same defect."
+  - "Decision-scout round 1 FLAGS_FOUND: one WARN, contradict:298 (no item_outcomes block), folded as item_outcomes below. Decisions triaged: 266 of 266. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5. CITE: dec:55, dec:201, dec:308, dec:316, beside the plan's own dec:103 and dec:298."
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    Each monitor evaluates a fixed set of its own alarm classes and holds at most one open rec for each; none takes items from
+    a source. What the plan changes is only that the later classes still run after a refused close. Which recs are filed or
+    closed does not change, and neither does each ending: closed green, held for a proof green, refused red.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cf98b8e5c89a98af4bc4b0d82d0b96afde651500c4975a56c126f866757d500d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160572126312
+    findings:
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "measure the line and node counts again at build time and report those; the plan's figures come from a scratch build", disposition: build-note}
+      - {id: "12n:scripts/cost_reconciliation.py", severity: nit, origin: judgement, anchor: "scope[scripts/cost_reconciliation.py].purpose", subject: "if the edit would pass 500 lines, stop and send a plan-defect report: scripts/cost_reconciliation_cli.py needs a scope row first", disposition: build-note}
+      - {id: "12c:verification_plan.step3", severity: nit, origin: mechanical, anchor: "verification_plan[3]", subject: "step 3 exits 1 where boto3 is absent; run it where boto3 is installed, and say in the report that the full tier also runs the class", disposition: build-note}
+      - {id: "11:acceptance_criteria", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "ends red means a raise from a library function or exit 1 from a command; the census node accepts either", disposition: build-note}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations[6]", subject: "in TestRefusedClose also assert that the summary without a refusal equals today's text exactly", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Measure the lines of scripts/cost_reconciliation.py."
+  - "Write the nodes of VP 1 to 3 and see the five of VP 1 and the preflight red node fail against main's modules. VP 2's nodes pass at once: they pin what is already right."
+  - "Add past_refused_closes, then the backlog, capacity, cost and preflight edits. Run VP 1 to 4."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards that carry their full commands."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7048, rec-7015 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; a refused close stops its run at once again.

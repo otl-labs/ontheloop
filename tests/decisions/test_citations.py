@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from scripts.decisions.citations import by_otl_id, unread_citations
+from scripts.decisions.ids import DecisionId
 
 
 @pytest.mark.parametrize(
@@ -25,7 +28,6 @@ from scripts.decisions.citations import by_otl_id, unread_citations
         ("Decisions 95/96/97, Decision 44/73", "otl-095/otl-096/otl-097, otl-044/otl-073"),
         ("Decisions 164-166", "otl-164 to otl-166"),
         ("Decision 271, 311 cl.2; T4.32 c4", "otl-271, otl-311#c2; T4.32 c4"),
-        ("rule (95 cl.1/cl.2, 96 cl.4)", "rule (otl-095#c1/cl.2, otl-096#c4)"),
         ("Decision 122/CD.28, Decision 244, 2026-11-03", "otl-122/CD.28, otl-244, 2026-11-03"),
         ("Decision-70-current-state", "otl-070-current-state"),
         ("otl-202#c4 and otl-292 cl.5", "otl-202#c4 and otl-292 cl.5"),
@@ -45,6 +47,9 @@ def test_a_citation_becomes_its_otl_id(text: str, cited: str) -> None:
         "decision-entry.yaml",
         "Decisions merge",
         "rec-84, 12 cl of wine",
+        "rec-84 cl.2, T4.32 cl.3",
+        "Dec 84",
+        "decision-172-owner-half, decision_172_review",
     ],
 )
 def test_what_is_no_citation_is_left(text: str) -> None:
@@ -60,7 +65,59 @@ def test_what_is_no_citation_is_left(text: str) -> None:
         ("Decision #84", "Decision #84"),
         ("Decision 2nd", "Decision 2nd"),
         ("Decision 0", "Decision 0"),
+        ("Decision 2026-09-29", "Decision 2026-09-29"),
     ],
 )
 def test_what_has_no_otl_form_is_named(text: str, left: str) -> None:
     assert unread_citations(by_otl_id(text)) == [left]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("Decision 84-86", "Decision 84 - 86", "Decision 84\u201386", "Decision 84 \u2212 86", "Decision 84..86"),
+        *("Decision 84 to 86", "Decisions 84 to 86", "Decision 84 through 86", "Decision 84 or 86", "Decision 84, or 86"),
+        *(
+            "Decision 84 and/or 86",
+            "Decision 84; 86",
+            "Decision 84 and #86",
+            "Decision 84 (and 86)",
+            "Decision 84 as well as 86",
+            "Decision 84 up to 86",
+            "Decision 84 vs 86",
+            "Decision 84 vs. 86",
+            "DECISION-84",
+            "decision-84 cl.2",
+            "decision_84, 85",
+        ),
+        *("Decision 84 cl.3 to 5", "Decision 84 cl.3 or 5", "Decision 84 clause 2(a) or 86", "Decision 84 clauses 1-3; 86"),
+        *(
+            "decision 84",
+            "decisions 84 and 85",
+            "DECISION 84",
+            "Decision84",
+            "Decision_84",
+            "Decision\u201184",
+            "DEC-084",
+            "Dec:84",
+            "dec_084",
+        ),
+        *("Decisions: 84", "Decision No. 84", "Decision Nos. 84", "Decision number 84", "Decision (84)", "Decision [84]"),
+        *("otl-84", "OTL-084", "otl:84", "otl 084", "otl84"),
+        *("rule (95 cl.1/cl.2)", "95 clause 2", "95 Clause 2", "95cl.2", "95 pt 5", "95 section 3", "ISO 9001 cl.5"),
+    ],
+)
+def test_unread_joiners_and_case_variants_are_named(text: str) -> None:
+    assert len(unread_citations(by_otl_id(text))) == 1
+
+
+def test_a_clause_of_an_unnamed_document_is_never_read_as_a_decision() -> None:
+    text = "Decision 97's rule (95 cl.1/cl.2, 96 cl.4) and ISO 9001 cl.5"
+    assert by_otl_id(text) == text.replace("Decision 97", "otl-097")
+    assert unread_citations(by_otl_id(text)) == ["95 cl.1", "96 cl.4", "9001 cl.5"]
+
+
+def test_the_otl_id_comes_from_the_id_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DecisionId, "__str__", lambda self: f"{self.issuer}_{self.number}")
+    grammar = re.compile(r"(?P<issuer>otl)_(?P<number>\d+)(?P<clause>)")
+    assert by_otl_id("per Decision 84", grammar=grammar) == "per otl_84"

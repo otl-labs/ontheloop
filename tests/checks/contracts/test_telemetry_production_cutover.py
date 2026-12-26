@@ -6,7 +6,8 @@ measure; and no live text in .github/workflows/, .github/actions/, scripts/ or d
 heavy --lambda-telemetry flag (each contract's amendment_log and previous_versions blocks are history, so they are
 skipped). After the cleanup PR the shared reader's contract routes the event verbs to the telemetry reader and keeps no
 deadline row, the telemetry reader's contract carries the moved deadline and threads invariants, read-engine and PC-01 name
-the telemetry reader, PC-06 names no content server, and no live code keeps the smoke-pin read surface. After the narrow
+the telemetry reader, PC-06 and the shared reader's contract name the masked content reader as the one server
+of transcript text, and no live code keeps the smoke-pin read surface. After the narrow
 PR no live ducklake_reader.yaml or read-engine.yaml text says the shared reader reads telemetry-blobs/. After the bookkeeping
 PR no live contract (history skipped), src/, scripts/, terraform/ or .github/ text names the closed rec-4292,
 and after the content reader build none names the closed rec-4481. Each predicate has red cases on synthetic input.
@@ -20,6 +21,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import yaml
+
+from tests.fixtures.contract_comments import comment_above
 
 _ROOT = Path(__file__).resolve().parents[3]
 _CONTRACT = _ROOT / "docs" / "contracts" / "ducklake_telemetry_writer.yaml"
@@ -36,6 +39,12 @@ _RETIRED_READ_SURFACE = ("require_smoke_pin", "_SMOKE_ONLY", "until slice 2c")
 _SHARED_READER_DEADLINE = re.compile(r"deadline_ms|\b504\b|read_deadline_exceeded|TELEMETRY_META_SCHEMA")
 _SMOKE_DEFERRAL = re.compile(r"smoke catalog only|until slice 2c")
 _SHARED_READER_BLOB = re.compile(r"TelemetryBlobRead|telemetry-blobs/")
+_CONTENT_SERVER = ("masked content reader serves transcript text", "Decision 239")
+_NOT_SERVED = re.compile(r"no transcript content is served|served by no deployed function|rec-4696", re.IGNORECASE)
+_PC06_BEFORE = (
+    "transcript_content is served by no deployed function: no transcript content is served from production, and rec-4696 "
+    "deploys the masked content reader (Decision 239)."
+)
 _REC_4292 = re.compile(r"\brec-4292\b")
 _REC_4481 = re.compile(r"\brec-4481\b(?! plan [123]\b)")
 
@@ -175,7 +184,7 @@ def _invariant(doc: dict, prefix: str) -> str:
     return found[0] if len(found) == 1 else ""
 
 
-def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict) -> list[str]:
+def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict, telemetry_text: str) -> list[str]:
     problems = []
     for prefix in ("Event-journal verbs", "Verification verbs"):
         if _SERVED_ELSEWHERE not in _invariant(shared, prefix):
@@ -194,8 +203,11 @@ def reader_contracts_problems(shared: dict, shared_text: str, telemetry: dict) -
     ):
         problems.append("the telemetry reader must carry the moved deadline invariant with its one catalog probe")
     threads = _invariant(telemetry, "Threads and spill")
-    if not all(s in threads for s in ("threads=1", "withdrawn", "/tmp/telemetry-spill")):
+    if not all(s in threads for s in ("threads=1", "only with measured evidence", "/tmp/telemetry-spill")):
         problems.append("the telemetry reader must carry the moved threads-and-spill invariant at threads=1")
+    trial = comment_above(telemetry_text, "audit_invariants")
+    if "withdrawn" in threads or not all(s in trial for s in ("8-thread", "withdrawn", "100 s deadline")):
+        problems.append("the withdrawn 8-thread trial must stand in the comment above audit_invariants, not in the rule")
     return problems
 
 
@@ -206,8 +218,8 @@ def _load(name: str) -> tuple[dict, str]:
 
 def test_reader_contract_routes_production_reads_to_the_telemetry_reader() -> None:
     shared, shared_text = _load("ducklake_reader.yaml")
-    telemetry, _ = _load("ducklake_telemetry_reader.yaml")
-    assert reader_contracts_problems(shared, shared_text, telemetry) == []
+    telemetry, telemetry_text = _load("ducklake_telemetry_reader.yaml")
+    assert reader_contracts_problems(shared, shared_text, telemetry, telemetry_text) == []
     named = shared["verbs"]["named_read"]
     assert 504 not in named["response_codes"] and "read_deadline_exceeded" not in named["typed_errors"]
     at = {
@@ -228,17 +240,21 @@ def test_reader_contract_routes_production_reads_to_the_telemetry_reader() -> No
         lambda s, t: s["audit_invariants"].append("Telemetry slot threads and spill (rec-4474): threads=1."),
         lambda s, t: swap(t, "Event read deadline", "one catalog probe", "a probe"),
         lambda s, t: swap(t, "Threads and spill", "threads=1", "threads=8"),
+        lambda s, t: swap(t, "Threads and spill", "only with measured evidence", "at will"),
+        lambda s, t: swap(t, "Threads and spill", "are serial", "are serial (8 threads withdrawn)"),
         lambda s, t: t.update(audit_invariants=[i for i in t["audit_invariants"] if not i.startswith("Threads and spill")]),
     ]
     for mutate in mutations:
         bad_shared, bad_telemetry = copy.deepcopy(shared), copy.deepcopy(telemetry)
         mutate(bad_shared, bad_telemetry)
-        assert reader_contracts_problems(bad_shared, shared_text, bad_telemetry), mutate
+        assert reader_contracts_problems(bad_shared, shared_text, bad_telemetry, telemetry_text), mutate
+    for word in ("8-thread", "withdrawn", "100 s deadline"):
+        assert reader_contracts_problems(shared, shared_text, telemetry, telemetry_text.replace(word, "x")), word
     for line in ("      504: x", "      event envelope {action: named_read, deadline_ms?}", "  - TELEMETRY_META_SCHEMA pin"):
         live = shared_text.replace("amendment_log:\n", line + "\namendment_log:\n", 1)
-        assert reader_contracts_problems(shared, live, telemetry), line
+        assert reader_contracts_problems(shared, live, telemetry, telemetry_text), line
     history = shared_text.replace("amendment_log:\n", "amendment_log:\n  - summary: dropped deadline_ms and 504\n", 1)
-    assert reader_contracts_problems(shared, history, telemetry) == []
+    assert reader_contracts_problems(shared, history, telemetry, telemetry_text) == []
 
 
 def read_engine_problems(doc: dict, text: str) -> list[str]:
@@ -266,8 +282,10 @@ def ports_problems(doc: dict) -> list[str]:
     problems = []
     if "to the telemetry reader's own Function URL only" not in pc01 or "to the shared reader on the smoke catalog" in pc01:
         problems.append("PC-01 must route event reads to the telemetry reader only")
-    if "served by no deployed function" not in pc06_text or "rec-4696" not in pc06_text:
-        problems.append("PC-06 must say no deployed function serves transcript content, owner rec-4696")
+    if not all(s in pc06_text for s in ("neither the shared nor the telemetry reader", *_CONTENT_SERVER)):
+        problems.append("PC-06 must say that the masked content reader, and neither other reader, serves transcript text")
+    if _NOT_SERVED.search(pc06_text):
+        problems.append("PC-06 must not say that no transcript content is served")
     if pc06.get("status") != "open" or pc06.get("owning_item") != "T4.23:c7":
         problems.append("PC-06 stays open under T4.23:c7")
     return problems
@@ -276,16 +294,44 @@ def ports_problems(doc: dict) -> list[str]:
 def test_pc01_and_pc06_name_the_telemetry_reader_and_no_content_server() -> None:
     doc, _ = _load("ports.yaml")
     assert ports_problems(doc) == []
+    pc06 = next(f["description"] for f in doc["coupling_findings"] if f.get("id") == "PC-06")
     at = {f["id"]: i for i, f in enumerate(doc["coupling_findings"]) if f.get("id") in ("PC-01", "PC-06")}
     mutations = [
         lambda d: d["coupling_findings"][at["PC-01"]].update(description="routes to the shared reader on the smoke catalog"),
         lambda d: d["coupling_findings"][at["PC-06"]].update(description="The reader's transcript_content verb serves it."),
         lambda d: d["coupling_findings"][at["PC-06"]].update(status="accepted"),
+        lambda d: d["coupling_findings"][at["PC-06"]].update(description=_PC06_BEFORE),
+        lambda d: d["coupling_findings"][at["PC-06"]].update(description=pc06 + " No transcript content is served."),
     ]
     for mutate in mutations:
         bad = copy.deepcopy(doc)
         mutate(bad)
         assert ports_problems(bad), mutate
+
+
+def shared_transcript_problems(doc: dict) -> list[str]:
+    rule = _invariant(doc, "transcript_content is registered")
+    said = ("served by neither reader", "served only by the separate masked content reader", "Decision 239")
+    problems = [f"the shared reader's transcript_content rule must say {s!r}" for s in said if s not in rule]
+    if _NOT_SERVED.search(rule):
+        problems.append("the shared reader's transcript_content rule must not say that no transcript content is served")
+    return problems
+
+
+def test_the_shared_reader_names_the_content_reader_as_the_one_server_of_transcript_text() -> None:
+    doc, _ = _load("ducklake_reader.yaml")
+    assert shared_transcript_problems(doc) == []
+    at = next(i for i, s in enumerate(doc["audit_invariants"]) if s.startswith("transcript_content is registered"))
+    rule = doc["audit_invariants"][at]
+    for bad_rule in (
+        rule.replace("served by neither reader", "served by no deployed function"),
+        rule.replace("served only by the separate masked content reader", "served by no function"),
+        rule + " So no transcript content is served from production.",
+        "",
+    ):
+        bad = copy.deepcopy(doc)
+        bad["audit_invariants"][at] = bad_rule
+        assert shared_transcript_problems(bad), bad_rule
 
 
 def shared_reader_blob_grant_hits(files: dict[str, str]) -> list[str]:

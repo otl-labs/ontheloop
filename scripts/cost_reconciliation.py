@@ -471,6 +471,7 @@ def reconcile(
     else:
         from scripts.ops_data_portal import file_rec, update_rec  # noqa: PLC0415
         from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
 
         for cond in conditions:
             existing_id = find_open_cost_rec_for(cond.key)
@@ -483,16 +484,20 @@ def reconcile(
                     new_id = file_rec(fields, profile=profile)
                     result["actions"].append({"trigger": cond.key, "action": "file", "rec_id": new_id})
             elif existing_id:
-                update_rec(
-                    existing_id,
-                    {
-                        "status": "closed",
-                        "resolution": f"Trigger {cond.key} cleared on the {month} cost-reconciliation run.",
-                    },
-                    profile=profile,
-                    acceptance_verdict=basis_record_for(existing_id, MONITOR_CLEARED),
-                )
-                result["actions"].append({"trigger": cond.key, "action": "close", "rec_id": existing_id})
+                action = "close"
+                try:
+                    update_rec(
+                        existing_id,
+                        {
+                            "status": "closed",
+                            "resolution": f"Trigger {cond.key} cleared on the {month} cost-reconciliation run.",
+                        },
+                        profile=profile,
+                        acceptance_verdict=basis_record_for(existing_id, MONITOR_CLEARED),
+                    )
+                except AwaitingProofRefused:
+                    action = "held"
+                result["actions"].append({"trigger": cond.key, "action": action, "rec_id": existing_id})
 
     if report_out:
         Path(report_out).write_text(full_report, encoding="utf-8")
