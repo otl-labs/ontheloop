@@ -46,6 +46,7 @@ CLOSERS: dict[str, str] = {
     "scripts/ops_portal/ci_rca_runtime.py": NON_CLOSING,
     "scripts/ci_rca/class_tally.py": NON_CLOSING,
     "scripts/ops_portal/rec_pause.py": NON_CLOSING,
+    "scripts/ops_portal/awaiting_proof_tag.py": NON_CLOSING,
     "scripts/telemetry_verify/alarms.py": NON_CLOSING,
     _MAINTENANCE: NON_CLOSING,
 }

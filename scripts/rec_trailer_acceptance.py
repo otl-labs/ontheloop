@@ -367,13 +367,16 @@ def cmd_junit_verdict(args: argparse.Namespace) -> int:
 def cmd_close(args: argparse.Namespace) -> int:
     import os  # noqa: PLC0415
 
+    from scripts.ops_portal import awaiting_proof_tag  # noqa: PLC0415
     from scripts.ops_portal.ci_rca_lifecycle import close_recs_from_trailer  # noqa: PLC0415
 
+    # Before the no-trailer return, so every push reconciles, and before the closes, so a proof merge clears its tags first.
+    reconciled = awaiting_proof_tag.reconcile(ROOT)
     census_doc = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
     ids = census_doc.get("ids") or []
     if not ids:
         print("[rec_trailer_acceptance close] no Resolves trailer found -- no-op")
-        return 0
+        return reconciled
 
     verdict_doc = _read_json(args.artifact_dir / _VERDICT_ARTIFACT)
     junit_doc = None
@@ -393,7 +396,7 @@ def cmd_close(args: argparse.Namespace) -> int:
         if found:
             recs_cache[rec_id] = dict(found[0])
 
-    code = 0
+    code = reconciled
     for closing_sha, group_ids in trailer_range.close_groups(census_doc, commit_sha):
         code = max(
             code,

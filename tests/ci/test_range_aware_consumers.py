@@ -16,11 +16,15 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+import scripts.ops_portal.awaiting_proof_tag as proof_tag
 import scripts.ops_portal.ci_rca_lifecycle as lifecycle
 import scripts.rec_trailer_acceptance as rta
 from scripts.ci import trailer_range as tr
 from scripts.ci.deploy_gate import FULL_TIER_JOB, FULL_TIER_STEP, GateError
+from scripts.ops_portal.closure_basis import attested_record_for
+from scripts.ops_portal.closure_gate import AWAITING_PROOF_TAG, assert_closure_basis
 from scripts.rec_trailer_acceptance_junit import junit_verdict
+from tests.fixtures import proof_repos
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _NODE_FILES = {
@@ -118,6 +122,7 @@ def _setup(
     monkeypatch.setenv("GITHUB_REPOSITORY", "org/repo")
     monkeypatch.setenv("GITHUB_RUN_ID", "9")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root: 0)
     return shas, api
 
 
@@ -264,7 +269,70 @@ def test_static_recs_close_when_main_validate_failed(tmp_path: Path, monkeypatch
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     reader = FakeReader({"rec-11": {"id": "rec-11"}, "rec-14": {"id": "rec-14"}})
     monkeypatch.setattr(rta, "_make_reader", lambda profile=None: reader)
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root: 0)
     seen: list[tuple[list[str], str]] = []
     with patch.object(lifecycle, "close_recs_from_trailer", lambda ids, sha, *a, **k: seen.append((ids, sha)) or 0):
         assert rta.cmd_close(argparse.Namespace(artifact_dir=art, junit_verdict=None)) == 0
     assert seen == [(["rec-14"], "head")]
+
+
+def _close_doc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]) -> argparse.Namespace:
+    art = tmp_path / "art"
+    entries = [{"rec_id": i, "route": "static", "closing_sha": "head", "acceptance_sha256": "a"} for i in ids]
+    rta._write_json(art / rta._CENSUS_ARTIFACT, {"ids": ids, "sha": "head", "covers": False, "entries": entries})
+    rta._write_json(art / rta._VERDICT_ARTIFACT, {"records": []})
+    monkeypatch.setenv("GITHUB_SHA", "head")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(rta, "_make_reader", lambda profile=None: FakeReader({i: {"id": i} for i in ids}))
+    return argparse.Namespace(artifact_dir=art, junit_verdict=None)
+
+
+@pytest.mark.parametrize("ids", [[], ["rec-11"]])
+def test_close_reconciles_first_also_without_a_trailer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]
+) -> None:
+    order: list[str] = []
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root: order.append("reconcile") or 0)
+    args = _close_doc(tmp_path, monkeypatch, ids)
+    with patch.object(lifecycle, "close_recs_from_trailer", lambda *a, **k: order.append("close") or 0):
+        assert rta.cmd_close(args) == 0
+    assert order == ["reconcile", "close"][: 1 + bool(ids)]
+
+
+@pytest.mark.parametrize("ids", [[], ["rec-11"]])
+def test_failed_reconcile_still_closes_and_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]) -> None:
+    closed: list[list[str]] = []
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root: 1)
+    args = _close_doc(tmp_path, monkeypatch, ids)
+    with patch.object(lifecycle, "close_recs_from_trailer", lambda got, *a, **k: closed.append(got) or 0):
+        assert rta.cmd_close(args) == 1
+    assert closed == ([ids] if ids else [])
+
+
+def test_proof_merge_clears_the_tag_then_closes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, build = proof_repos.make_built_repo(tmp_path, monkeypatch)
+    proof_repos.write_proof(repo, build, [proof_repos.row(sha=build)])
+    proof_repos.commit(repo, "proof")
+    proof_repos.fx.push_main(repo)
+    row = {"id": "rec-1", "status": "open", "tags": [AWAITING_PROOF_TAG]}
+
+    class Rows:
+        def named(self, verb: str, **kw: Any) -> list[dict[str, Any]]:
+            if verb == "recs_by_tag":
+                return [{**row, "total": 1}] if AWAITING_PROOF_TAG in row["tags"] else []
+            return [dict(row)]
+
+    def update_rec(rec_id: str, updates: dict[str, Any], **kw: Any) -> bool:
+        assert_closure_basis(dict(row), {**row, **updates}, rec_id, None, kw.get("record"))
+        row.update(updates)
+        return True
+
+    record = attested_record_for("rec-1", "ok-1", "satisfied")
+    monkeypatch.setattr(rta, "ROOT", repo)
+    monkeypatch.setattr(proof_tag, "make_reader", Rows)
+    monkeypatch.setattr("scripts.ops_data_portal.update_rec", update_rec)
+    args = _close_doc(tmp_path, monkeypatch, ["rec-1"])
+    close = lambda *a, **k: 0 if update_rec("rec-1", {"status": "closed"}, record=record) else 1  # noqa: E731
+    with patch.object(lifecycle, "close_recs_from_trailer", close):
+        assert rta.cmd_close(args) == 0
+    assert row == {"id": "rec-1", "status": "closed", "tags": []}
