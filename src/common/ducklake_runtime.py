@@ -96,6 +96,7 @@ from src.common.ducklake_tables import (  # noqa: F401 -- re-exported facade sur
     create_scd2_tables,
     reconcile_table_columns,
 )
+from src.common.ducklake_version import attach_format_option, expected_engine_version
 from src.common.ducklake_version import pinned_duckdb_version as _pinned_duckdb_version
 from src.common.ducklake_write_rules import (
     RowRuleViolationError,  # noqa: F401 -- re-exported for the writer handler's 422 row_rule
@@ -189,10 +190,10 @@ def assert_duckdb_version(duckdb_module: Any = None) -> str:
     """
     duckdb_module = duckdb_module if duckdb_module is not None else ducklake_spike._require_duckdb()
     actual = getattr(duckdb_module, "__version__", None)
-    target = _pinned_duckdb_version()
+    target = expected_engine_version()
     if actual != target:
         raise VersionMismatchError(
-            f"DuckDB version mismatch: runtime has {actual!r}, pinned {target!r}. "
+            f"DuckDB version mismatch: runtime has {actual!r}, expected {target!r}. "
             "DuckLake v1.0 is lockstep with the version in config/lambda/ducklake/version.yaml (OQ.12). "
             "Follow the clone-rehearsal version-bump policy in docs/runbooks/ducklake-catalog-operations.md."
         )
@@ -288,7 +289,7 @@ def open_connection(
     DIRECT endpoint over TLS (sslmode=require, enforced by libpq_conninfo).
     """
     duckdb = ducklake_spike._require_duckdb()
-    assert_duckdb_version(duckdb)
+    engine_version = assert_duckdb_version(duckdb)
     con = duckdb.connect()
     # Limit DuckDB's internal thread pool to 1. The churn gate runs 8 Python threads, each with its
     # own connection; DuckDB's background parallelism compounds vCPU starvation on constrained Lambda
@@ -330,7 +331,7 @@ def open_connection(
     read_only_option = ", READ_ONLY" if read_only else ""
     con.execute(
         f"ATTACH 'ducklake:postgres:{conninfo}' AS {alias} "
-        f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option})"
+        f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option}{attach_format_option(engine_version)})"
     )
     return con
 

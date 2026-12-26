@@ -156,7 +156,7 @@ def action_partition_probe(event: dict[str, Any], con: Any) -> dict[str, Any]:
         rt.write_scd2(con, {"rec_id": rec_id, "payload": "p"}, identity=identity)
 
     # Compaction pass: proves the calendar-day boundary survives merge, not just initial write.
-    con.execute(f"CALL ducklake_merge_adjacent_files('{rt.CATALOG_ALIAS}')")
+    con.execute(f"CALL ducklake_merge_adjacent_files('{rt.CATALOG_ALIAS}')").fetchall()
 
     history = _partition_layout(con, rt.CATALOG_ALIAS, rt.SMOKE_HISTORY_TABLE)
     current = _partition_layout(con, rt.CATALOG_ALIAS, rt.SMOKE_CURRENT_TABLE)

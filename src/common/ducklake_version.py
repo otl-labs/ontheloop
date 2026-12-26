@@ -7,6 +7,9 @@ call if the config is missing or malformed (Decision 55 / AGENTS.md no-import-ra
 
 Env override: DUCKLAKE_VERSION_CONFIG -- set to a custom version.yaml path to
 override the default (mirrors the DUCKLAKE_FIELD_SEMANTICS_PATH pattern).
+
+DUCKLAKE_ENGINE_VERSION names the engine a deployed function's layers carry. Layers and environment change in one
+AWS call and code in another, so a function that states its engine never sees a pin that disagrees with its layer.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 _VERSION_CONFIG_ENV = "DUCKLAKE_VERSION_CONFIG"
+_ENGINE_VERSION_ENV = "DUCKLAKE_ENGINE_VERSION"
 _DEFAULT_VERSION_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "lambda" / "ducklake" / "version.yaml"
 
 
@@ -49,6 +53,20 @@ def pinned_duckdb_version(path: str | Path | None = None) -> str:
     return _load_version_config(path)["duckdb_version"]
 
 
+def expected_engine_version(path: str | Path | None = None) -> str:
+    """Return the engine this process must run: the function's own setting when present, else the pin.
+
+    A setting that is empty or names an engine outside verified_engine_versions raises ValueError.
+    """
+    stated = os.environ.get(_ENGINE_VERSION_ENV)
+    if stated is None:
+        return pinned_duckdb_version(path)
+    verified = _load_version_config(path).get("verified_engine_versions") or []
+    if not isinstance(verified, list) or stated not in verified:
+        raise ValueError(f"{_ENGINE_VERSION_ENV}={stated!r} is not in verified_engine_versions {verified}")
+    return stated
+
+
 def ducklake_format(path: str | Path | None = None) -> str:
     """Return the DuckLake catalog format version from the SSOT (e.g. 'v1.0')."""
     return _load_version_config(path).get("ducklake_format", "v1.0")
@@ -57,3 +75,13 @@ def ducklake_format(path: str | Path | None = None) -> str:
 def extension_platform(path: str | Path | None = None) -> str:
     """Return the extension platform string from the SSOT (e.g. 'linux_amd64')."""
     return _load_version_config(path).get("extension_platform", "linux_amd64")
+
+
+def attach_format_option(engine_version: str, path: str | Path | None = None) -> str:
+    """ATTACH option holding a catalog at the declared format, or '' on a 1.x engine.
+
+    A 2.x engine creates format 1.1 catalogs unless told otherwise; 1.5.4 cannot open those, and rejects the option.
+    """
+    if int(engine_version.split(".", 1)[0]) < 2:
+        return ""
+    return f", DUCKLAKE_VERSION '{ducklake_format(path).removeprefix('v')}'"

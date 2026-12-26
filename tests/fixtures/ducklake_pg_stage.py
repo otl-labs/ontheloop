@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from src.common import ducklake_runtime as rt
+from src.common.ducklake_version import ducklake_format, pinned_duckdb_version
 from src.lambdas.ducklake_maintenance import catalog_actions as ca
 from src.lambdas.ducklake_maintenance import catalog_logins as cl
 from src.lambdas.ducklake_maintenance import login_actions as la
@@ -70,12 +71,10 @@ def pg(params: dict[str, str], user: str | None, db: str, sql: str) -> list[tupl
 
 def build_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, read_all: bool, bare: bool = False) -> SimpleNamespace:
     import duckdb  # noqa: PLC0415
-    import yaml  # noqa: PLC0415
 
     params = admin_params()
-    pinned = yaml.safe_load((ROOT / "config" / "lambda" / "ducklake" / "version.yaml").read_text(encoding="utf-8"))
-    if duckdb.__version__ != str(pinned["duckdb_version"]):
-        pytest.fail(f"duckdb {duckdb.__version__} differs from the pinned {pinned['duckdb_version']} (Decision 99)")
+    if duckdb.__version__ != pinned_duckdb_version():
+        pytest.fail(f"duckdb {duckdb.__version__} differs from the pinned {pinned_duckdb_version()} (Decision 99)")
     host, port = params.get("host", "127.0.0.1"), params.get("port", "5432")
 
     def admin(sql: str, user: str | None = None, db: str = "postgres") -> list[tuple[Any, ...]]:
@@ -155,6 +154,10 @@ def build_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, read_all: bo
         adopt(TELEMETRY)
         for name in ("ducklake_telemetry_writer", "ducklake_telemetry_writer_prod", "ducklake_telemetry_reader"):
             stage.responses[name] = login(name)
+        for schema in (SMOKE, TELEMETRY):
+            formats = [row[0] for row in stage.sql(f"SELECT value FROM {schema}.ducklake_metadata WHERE key = 'version'")]
+            if formats != [ducklake_format().removeprefix("v")]:
+                pytest.fail(f"catalog {schema} was created in format {formats}, not the declared {ducklake_format()}")
         stage.owner = smoke_owner
         stage.scoped = lambda: duck("ducklake_telemetry_writer", SMOKE)
         stage.shared_owner = lambda schema=SMOKE: duck(OWNER, schema)

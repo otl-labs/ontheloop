@@ -64,7 +64,7 @@ _PREDICATES: dict[str, str] = {
     "min_length": "{col} IS NOT NULL AND LENGTH(regexp_replace({col}, '^[{ws}]+|[{ws}]+$', '', 'g')) < ?",
     "pattern": "{col} IS NOT NULL AND NOT regexp_full_match({col}, ?)",
     "array_element_format": (
-        "{col} IS NOT NULL AND len(list_filter({col}, x -> x IS NULL OR NOT regexp_full_match(x, ?))) > 0"
+        "{col} IS NOT NULL AND len(list_filter({col}, lambda x: x IS NULL OR NOT regexp_full_match(x, ?))) > 0"
     ),
     "not_before": "{col} IS NOT NULL AND {other} IS NOT NULL AND {col} < {other}",
     "min_value": "{col} IS NOT NULL AND {col} < ?",
