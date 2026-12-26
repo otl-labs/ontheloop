@@ -15,7 +15,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6732 (Medium, ws-release-prep), split from rec-6403, whose build is on
   main. No tier_item is targeted and no exit criterion closes.
 closes_criteria: []
-cites: [dec:55, dec:128, dec:181, dec:186, dec:201, dec:210, dec:235, dec:282, dec:298, dec:308, dec:316]
+cites: [dec:55, dec:124, dec:128, dec:181, dec:186, dec:201, dec:210, dec:235, dec:282, dec:298, dec:308, dec:316]
 scope:
   - file: scripts/ops_portal/closure_gate.py
     action: Modify
@@ -31,30 +31,50 @@ scope:
       lines at planning. This module is the one home of the tag's name; rec-5864's readers use awaits_proof.
   - file: scripts/ops_portal/awaiting_proof_tag.py
     action: Create
-    new_imports: [scripts.ops_portal.closure_gate, scripts.checks.verification.proof_file, scripts.contract_rules, scripts.paths, src.common.ducklake_reader_client, scripts.ops_data_portal]
+    new_imports: [scripts.ops_portal.closure_gate, scripts.checks.verification.proof_file, scripts.paths, src.common.ducklake_reader_client]
     purpose: >-
       The one writer of the tag. awaiting_recs(root, sha) returns rec id -> plan slugs and unproven steps, for every plan at
       that commit that reads implementation_declared true, is proof-gated (proof_file.is_proof_gated) and whose proof file
       is not all PASS (proof_file.load_at, all_pass; an unreadable proof counts as not passed); a git error or an
       unparseable matched plan raises. It finds plans with one git grep over the plans role's folder for both needles, as
-      scripts/preflight/awaiting_proof.py does, and parses with contract_rules.parse_yaml. reconcile(root) fetches
-      origin main, resolves FETCH_HEAD to a sha, derives the set there (so the answer does not depend on the caller's
+      scripts/preflight/awaiting_proof.py does, and parses with yaml.safe_load, as proof_file.py does: the module ships,
+      and a shipped module may not import scripts.contract_rules (validate_release_import_boundary).
+      reconcile(root, update_rec) takes the portal's writer from its caller and fetches origin main, resolves FETCH_HEAD to a sha, derives the set there (so the answer does not depend on the caller's
       checkout), reads the holders with recs_by_tag (status open,failed; raise when total exceeds the rows returned) and the
       derived recs by id, and writes only the differences, each through update_rec(id, {"tags": [...]}) on a row read again
       just before that write. It never writes a rec in a bound status (closure_gate.bound_statuses). It never raises: a
       failed fetch, derivation or read prints one FAIL line and returns 1 with nothing written; a derived id with no row, or
       a failed write, is named, the others go on, and it returns 1. It prints one line per change and one summary line
       with the sha and the counts (awaiting, stamped, cleared, unchanged, failed). CLI verbs: list (each awaiting rec,
-      its plans and steps; git only), check (prints what reconcile would change, writes nothing, exits 1 on any difference)
-      and reconcile. Imports ops_data_portal inside functions, as rec_pause.py does.
+      its plans and steps; git only) and check (prints what reconcile would change, writes nothing, exits 1 on any
+      difference). There is no reconcile verb: only cmd_close writes. The module never imports scripts.ops_data_portal, in a
+      function neither: .importlinter keeps scripts.ops_portal below it, so the writer is handed in, as cli.py does for
+      rec_pause.py. The parameter keeps the name update_rec, which the closer census reads.
+  - file: scripts/ops_portal/trailer_rejoin.py
+    action: Create
+    new_imports: [scripts.ops_portal.closure_gate]
+    purpose: >-
+      Takes rejoin and its helper _clean_records out of scripts/rec_trailer_acceptance.py, moved unchanged, and
+      ROUTE_JUNIT and SOURCE_JUNIT out of scripts/rec_trailer_acceptance_junit.py. It imports closure_gate only: it ships, and
+      neither trailer module does. It is what both closers and scripts/session/merge_step.py share, and it sits below the import boundary, so
+      trailer_run_verdict.py no longer reaches the trailer CLI, which now imports the portal.
+  - file: scripts/rec_trailer_acceptance_junit.py
+    action: Modify
+    new_imports: [scripts.ops_portal.trailer_rejoin]
+    purpose: Imports ROUTE_JUNIT and SOURCE_JUNIT by name from trailer_rejoin.py instead of defining them; its importers keep theirs. No behaviour changes.
+  - file: scripts/ops_portal/trailer_run_verdict.py
+    action: Modify
+    new_imports: [scripts.ops_portal.trailer_rejoin]
+    purpose: Calls trailer_rejoin.rejoin and drops its import of scripts.rec_trailer_acceptance, whose rejoin was all it used. No behaviour changes.
   - file: scripts/rec_trailer_acceptance.py
     action: Modify
-    new_imports: [scripts.ops_portal.awaiting_proof_tag]
+    new_imports: [scripts.ops_portal.awaiting_proof_tag, scripts.ops_portal.trailer_rejoin, scripts.ops_data_portal]
     purpose: >-
-      cmd_close runs awaiting_proof_tag.reconcile(ROOT) first, before it reads the census artifact and before its no-trailer
+      rejoin and SOURCE_JUNIT move to trailer_rejoin.py; rejoin is imported back by name, so its callers and tests keep their import.
+      cmd_close imports update_rec from ops_data_portal and runs awaiting_proof_tag.reconcile(ROOT, update_rec) first, before it reads the census artifact and before its no-trailer
       return, so every push to main reconciles, and the first all-PASS proof merge clears its recs' tags before the trailer
-      closes them. The closes are attempted whatever reconcile returned; the exit code is the larger of the two. The import
-      stays inside the function, like its neighbours. No workflow file changes: ci.yml's trailer-closure job already runs
+      closes them. The closes are attempted whatever reconcile returned; the exit code is the larger of the two. Both imports
+      stay inside the function, like their neighbours. No workflow file changes: ci.yml's trailer-closure job already runs
       this verb on every push with full history, the writer's address and a 10-minute limit.
   - file: scripts/rec_episode.py
     action: Modify
@@ -91,7 +111,12 @@ scope:
     action: Create
     purpose: >-
       The mirrored tests of awaiting_proof_tag.py over real git repos (tests/fixtures/proof_repos.py, its make_built_repo and
-      write_proof), a fake reader and a recorded update_rec. They cover the whole module, since per-file coverage counts only this file.
+      write_proof), a fake reader and a recorded update_rec passed to reconcile. They cover the whole module, since per-file coverage counts only this file.
+  - file: tests/ops_portal/test_trailer_rejoin.py
+    action: Create
+    purpose: >-
+      One node: rec_trailer_acceptance.rejoin and the one trailer_run_verdict calls are the same function,
+      trailer_run_verdict no longer holds rec_trailer_acceptance, and rec_trailer_acceptance_junit's two names are the leaf's. TestRejoin and test_trailer_run_verdict.py keep guarding its behaviour, unedited.
   - file: tests/test_rec_trailer_acceptance.py
     action: Modify
     purpose: >-
@@ -133,8 +158,9 @@ scope:
     action: Modify
     purpose: >-
       tags.semantics names awaiting-proof, its one writer (scripts/ops_portal/awaiting_proof_tag.py), that update_rec's
-      gate reads it and that the DuckLake writer does not check it yet (rec-6733, Decision 210 cl.1); one field amendment_log row (prose_improvement). No column, rule or projection changes. Rebase over
-      PR 3632, which edits this file, and re-measure its size with plan_obligations; relief is amendment_compact, never a raise.
+      gate reads it and that the DuckLake writer does not check it yet (deferred, Decision 210 cl.1). No rec id goes in that text:
+      the contract ships since PR 3632 (693b753f), so the comment above the field, which names rec-5713, names rec-6733 too. One field amendment_log row (prose_improvement). No column, rule or projection changes. Keep PR 3632's
+      text otherwise, and re-measure the size with plan_obligations; relief is amendment_compact, never a raise.
 bundled_recommendations: [rec-6732]
 followon_recs: [rec-7270]
 infrastructure_dependencies: []
@@ -172,6 +198,7 @@ verification_plan:
       "tests/ops_portal/test_awaiting_proof_tag.py::test_unreadable_input_writes_nothing_and_exits_1"
       "tests/ops_portal/test_awaiting_proof_tag.py::test_one_failed_write_does_not_stop_the_others"
       "tests/ops_portal/test_awaiting_proof_tag.py::test_check_writes_nothing"
+      "tests/ops_portal/test_trailer_rejoin.py::test_both_closers_use_the_one_rejoin"
       "tests/ci/test_range_aware_consumers.py::test_close_reconciles_first_also_without_a_trailer"
       "tests/ci/test_range_aware_consumers.py::test_failed_reconcile_still_closes_and_exits_1"
       "tests/ci/test_range_aware_consumers.py::test_proof_merge_clears_the_tag_then_closes"
@@ -189,18 +216,22 @@ verification_plan:
   - step: 3
     phase: pre-deploy
     action: >-
-      Every existing suite that closes a rec or reads a proof still passes. hermetic: false under rule (v): the step needs the
+      The import contracts hold with .importlinter as it is on main, no shipped module gains an import of code that does not ship, and every existing suite that closes a rec or reads a
+      proof still passes. hermetic: false under rule (v): the step needs the
       whole files, because it guards every existing node in them.
     command: >-
+      git diff --quiet origin/main...HEAD -- .importlinter && bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -c "from scripts.checks.contracts.release_import_boundary import validate_release_import_boundary as v; f = []; v(f); raise SystemExit(bool(f))" &&
       bin/venv-python -m pytest tests/ops_data_portal tests/ops_portal tests/ci_rca/test_close_recs_from_trailer.py
       tests/ci_rca/test_trailer_refusal_next_step.py tests/test_rec_trailer_acceptance.py
       tests/ci/test_range_aware_consumers.py tests/test_ci_rca_inactivity_sweep.py tests/test_rec_episode.py
       tests/test_ci_rca_probe_health.py tests/test_ci_rca_gauges.py tests/session/preflight/test_ci_rca_gauges.py
       tests/test_cost_reconciliation.py tests/checks/decisions/test_append_only_census_recs.py tests/convergence_health
       tests/test_backlog_health_escalate.py tests/ci/test_actions_capacity_alarm.py tests/test_machine_closer_census.py
-      tests/checks/verification tests/checks/ci_guards/test_rec_autoclose_merge_leg.py -q -n 4
+      tests/checks/verification tests/checks/ci_guards/test_rec_autoclose_merge_leg.py
+      tests/release/test_shipped_contract_form.py::test_a_table_contract_ships -q -n 4
     expected: exit 0
-    fix_if: an existing node fails; fix the code, or stub the reconcile where a test calls cmd_close, never an assertion
+    fix_if: a contract or the release boundary breaks; fix the import, never .importlinter or the check. An existing node fails; fix the code, or stub the reconcile where a test calls cmd_close, never an assertion
     hermetic: false
     expected_literals: []
     graduation: waive
@@ -283,6 +314,21 @@ test_obligations:
     verification_step: 2
     test_selector: tests/ops_portal/test_awaiting_proof_tag.py::test_reconcile_writes_only_the_differences
     red_green_expectation: red before (module absent), green after
+  - source: scripts/ops_portal/trailer_rejoin.py
+    behavior: one rejoin serves both closers from below the import boundary
+    verification_step: 2
+    test_selector: tests/ops_portal/test_trailer_rejoin.py::test_both_closers_use_the_one_rejoin
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/ops_portal/trailer_run_verdict.py
+    behavior: the on-main closer calls the shared rejoin and does not import the trailer CLI
+    verification_step: 2
+    test_selector: tests/ops_portal/test_trailer_rejoin.py::test_both_closers_use_the_one_rejoin
+    red_green_expectation: red before (it imports rec_trailer_acceptance), green after
+  - source: scripts/rec_trailer_acceptance_junit.py
+    behavior: the junit route and source names have one home, on the shipping side
+    verification_step: 2
+    test_selector: tests/ops_portal/test_trailer_rejoin.py::test_both_closers_use_the_one_rejoin
+    red_green_expectation: red before (trailer_rejoin absent), green after
   - source: scripts/rec_trailer_acceptance.py
     behavior: the close verb reconciles first on every push, a push with no trailer included
     verification_step: 2
@@ -348,6 +394,7 @@ item_outcomes:
   denominator: open or failed recs bundled by the plans in preflight's awaiting_proof bucket on the run's head commit (plan and proof files in git, read by code this plan does not change)
   reconcile_step: 7
 constraints:
+  - ".importlinter is not edited: no ignore_imports line is added, and no chain from scripts.ops_portal to scripts.ops_data_portal beyond the ones main already lists."
   - "No new column, table, named read, job or workflow edit; a column would need an operator's admin step and a hold on DuckLake deploys."
   - "The gate reads the stored row only (Decision 210 cl.1), so it can later move into the writer (rec-6733)."
   - "There is no bypass flag, for an operator approval either: post-merge-proof.yaml closer.remedies already says a hand close is never sanctioned for a PROOF-GATED refusal."
@@ -361,14 +408,19 @@ context:
   - "Live reads 2026-12-26 at 36434ae1: 33 recs are bundled by 29 awaiting plans, 25 of them open (23 owned by other workspaces, rec-6327 and rec-6782 by this one), none sourced from a monitor or ci_rca. A dry run of the portal's rules accepts the added tag on all 25. No rec carries the tag."
   - "rec-7191, rec-7206 and rec-7211 are not bundled by an awaiting plan, so the rule does not touch their closes."
   - "This plan is proof-gated by step 7: the build PR carries no Resolves trailer, and rec-6732 closes on the proof PR's merge, which is also the first live clear-then-close."
-  - "Open PRs on the same files 2026-12-26: 3632 (ops_recommendations.yaml). PR 3548 edits ops_data_portal.py, which this plan does not."
-  - "selection_budget 2026-12-26: 163 test files, test half 165-628 s against 628 s, outcome breadth_waived, the declared breadth."
+  - "Amendment 2026-12-26 (plan defect found by the build): the first text had awaiting_proof_tag.py import ops_data_portal, which the layers contract refuses, and rec_pause.py was wrongly named as doing so. Passing the writer in from cmd_close alone still broke it, through trailer_run_verdict -> rec_trailer_acceptance -> ops_data_portal; moving rejoin cuts that chain. Tried on the build's code merged with 693b753f, VP 2, 3 and 5 included: 15 contracts kept, 0 broken, and broken again with the old import put back; shipped-to-unshipped imports fall from 155 to 154."
+  - "Decision 124 lets a portal submodule call the facade by a function-local import, listed in .importlinter. Handing the writer in is the stricter form: no listed exception, and cmd_close still resolves update_rec at call time. tests/test_rec_trailer_acceptance_junit.py kept: it reads both moved names through the module."
+  - "PR 3632 (ops_recommendations.yaml) merged 2026-12-26 as 693b753f. PR 3548 edits ops_data_portal.py, which this plan does not."
+  - "selection_budget 2026-12-26: 164 test files, test half 165-628 s against 628 s, outcome breadth_waived, the declared breadth."
   - "Graduated shards, their files unedited because every node they name survives: ci-rca-abstention-gauge-widened-truthfully kept, ci-rca-dedup-effectiveness-gauge-duplicate-detection kept, closure-basis-gate-and-census kept, cost-reconciliation-assert-clear kept, decision-census-merge-probe kept, dedup-gauge-own-row kept, every-close-carries-a-record-gate kept, every-close-carries-a-record kept, gauge-assert-clear-exit-codes kept, gauge-escalation-reraises-non-transient kept, rec-episode-missing-key-raises kept, rec-pause-and-blockers kept, rec-trailer-acceptance-close-requires-verdict kept, recs-consumers-read-live-rows kept, rule-grammar-advisory-leg kept, sensor-acceptance-lint-clean kept, trailer-acceptance-route-is-statically-partitioned kept, trailer-acceptance-vocabulary-total-and-axis-distinct kept, trailer-census-executes-decidability-ratchet kept, trailer-range-ci-yml-shape kept, trailer-range-neutral-when-parent-covered kept, trailer-range-non-covering-run-binds-nothing kept, trailer-range-three-merge-batch kept."
-  - "Unbuilt plans that share a file (whichever builds second rebases): batched-main-validate-vehicle (closer census), ci-rca-taxonomy-split and source-registry-split (census recs test), rec-guidance-from-contract, table-contracts-ship and writer-refuses-unclosable-acceptance (ops_recommendations.yaml)."
+  - "Unbuilt plans that share a file (whichever builds second rebases): batched-main-validate-vehicle (closer census), ci-rca-taxonomy-split and source-registry-split (census recs test), rec-guidance-from-contract and writer-refuses-unclosable-acceptance (ops_recommendations.yaml)."
   - "red_overlap 2026-12-26: clear, reds []."
   - "Decision-scout round 1 FLAGS_FOUND, all folded: Decision 298 (WARN: the refused-close row now names rec-6073, which owns overdue proofs), Decision 210 (NOTE: tags.semantics names rec-6733), Decision 299 (NOTE: a constraint on the held outcomes), Decision 308 cl.2 (the sweep is exempt in the acceptance criteria). CITE 128 181 186 201 210 235 282 298 308 316. Decisions triaged: 266 of 266. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Decision-scout round 2 (the amendment) FLAGS_FOUND, both folded: Decision 292 (WARN: trailer_rejoin.py ships and must not import rec_trailer_acceptance_junit.py, so the two names move with rejoin; VP 3 runs the release-boundary check), Decision 124 (NOTE: now cited). Round 3 NO_FLAGS. CITE 124 128 181 186 201 210 235 282 298 308 316. Decisions triaged: 266 of 266. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:508eda2acb19621a182991f903ad62468582992ca3b811f07a84381e86ca808b"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5530b21d7231d8b5f6b907d90e31cbb3f2bb97969059064577b866879c7f1d4c"}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:3e5382967690905c7e4d95745bc7ac6a75dcdfa63a93d532f9f397b62194119c"}
   - gate: plan-critique
     round: 1
     verdict: PROCEED
@@ -382,15 +434,30 @@ gate_rounds:
       - {id: "5d:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "a KeyError in step 7 means preflight_bucket() returned an error or a plan lists no recs: print it, clear that cause and repeat; not a build defect", disposition: build-note}
       - {id: "5d:scope[scripts/ops_portal/closure_gate.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_gate.py].purpose", subject: "the docstring says AwaitingProofRefused comes before the record kinds but after update_rec's Decision 186 obligation; the held branches catch it only", disposition: build-note}
       - {id: "5d:verification_plan[step=4].action", severity: nit, origin: judgement, anchor: "verification_plan[step=4].action", subject: "list fetches and derives at the same main commit as check and reconcile, through the same function", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160489837400
+    findings:
+      - {id: "5d:scope[scripts/rec_trailer_acceptance.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/rec_trailer_acceptance.py].purpose", subject: "word rec-7270's untagged window as: until the first push whose trailer-closure job reaches its close step; a failed census or evaluate stage skips the reconcile", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/decisions/append_only_census_recs.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/decisions/append_only_census_recs.py].purpose", subject: "put held= after ledger= in the census summary line, so the existing exact assertion still matches", disposition: build-note}
+      - {id: "5d:scope[tests/ci/test_range_aware_consumers.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/ci/test_range_aware_consumers.py].purpose", subject: "the file gains three nodes; the third is test_proof_merge_clears_the_tag_then_closes, which VP 2 selects", disposition: build-note}
+      - {id: "5d:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "as in round 1: a KeyError in step 7 is a bucket error or a plan with no recs; print it, clear that cause and repeat", disposition: build-note}
+      - {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "exit 1 of check also covers a failed read: read the output and treat any FAIL line as a failed step", disposition: build-note}
+      - {id: "5d:scope[scripts/ops_portal/closure_gate.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_gate.py].purpose", subject: "read it as: the awaiting-proof check adds no git, network or subprocess call; the module's one git diff-tree stays", disposition: build-note}
+      - {id: "12n:scope[docs/contracts/ops_recommendations.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ops_recommendations.yaml].purpose", subject: "as in round 1: stay inside the tags.semantics scalar, the existing comment line and one amendment_log line; if it crosses, cite post-merge-proof.yaml", disposition: build-note}
+      - {id: "12n:scope[tests/test_rec_trailer_acceptance.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/test_rec_trailer_acceptance.py].purpose", subject: "as in round 1: measure first; compact the _range_seams fixture's own lines rather than cross 500", disposition: build-note}
 pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "Bring in origin/main, run session preflight, then scripts.ci_rca.red_overlap and tests/test_machine_closer_census.py; a closer added since planning gets the same held branch if it closes outside run_episode."
-  - "Tests first: the two new test files and the new nodes. Then closure_gate.py and awaiting_proof_tag.py; run VP 1 and the module's nodes of VP 2."
+  - "Tests first: the two new test files and the new nodes. Then closure_gate.py, the move of rejoin to trailer_rejoin.py, and awaiting_proof_tag.py; run VP 1 and the module's nodes of VP 2."
   - "rec_trailer_acceptance.py with its two test files' stubs, then the five closers. Run VP 2 and VP 3."
   - "The two contracts, each with its amendment_log row, then scripts.checks.contracts.amendment_compact --write on them (Decision 282 cl.1); VP 5."
-  - "VP 4 live. Never run the reconcile verb by hand: the first write is the job's."
+  - "VP 4 live. Never call reconcile by hand: the first write is the job's."
   - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands. VP 6."
   - "CLOSURE (git-ops.yaml; post-merge-proof.yaml): implementation_declared true in the build PR, no Resolves trailer; merge with scripts.session.merge_pr once every required check, code review included, is green on the head. After the merge run VP 7 and open the proof PR (docs/plans/proof/close-waits-for-proof.yaml) with Resolves: rec-6732; read back that the rec closed."
   - "Report: what was implemented, verification results, the counts of the first run and the recs it stamped."
