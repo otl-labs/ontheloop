@@ -518,8 +518,8 @@ def test_an_identity_contract_ships(name: str) -> None:
 
 
 RULE_CONTRACTS = (
-    "_joins", "check-manifest", "item-outcomes", "recommendation-relevance", "telemetry-lexicon", "telemetry-metadata-keys",
-    "vp-red-before",
+    "_joins", "check-manifest", "item-outcomes", "read-engine", "recommendation-relevance", "telemetry-lexicon",
+    "telemetry-metadata-keys", "vp-red-before",
 )  # fmt: skip
 
 
