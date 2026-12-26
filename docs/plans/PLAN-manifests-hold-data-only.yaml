@@ -19,10 +19,14 @@ scope:
   - file: scripts/checks/_manifest_globs.py
     action: Modify
     purpose: >-
-      New manifest_shape_violations(tree): one message per place where a manifest holds more than a docstring, unaliased imports (from
-      scripts.checks._schema, of _schema from scripts.checks, from __future__) and one ENTRIES tuple that holds every Entry call. It is a list of allowed node types, so a
-      new way to write code is refused without being named. schema_bindings proves no splat, bare or through _schema, in a file with
-      other code; its own search for stored attributes goes, since the new rule covers it. The docstring says what the proof leaves out.
+      One private helper, _code_in(tree), names each line with a statement other than a docstring, an unaliased import (from
+      scripts.checks._schema, of _schema from scripts.checks, from __future__) or an assignment to a plain name, and each line with a
+      node outside a list of allowed types. It walks every node of the file, so a call or an operator in any keyword of an Entry, owner
+      included, is refused too; the only call allowed is Entry's own. New manifest_shape_violations(tree) reports those lines and
+      also requires the one assignment to be a single ENTRIES tuple that holds every Entry call. schema_bindings proves no splat, bare or
+      through _schema, when _code_in finds a line; it does not ask for the ENTRIES tuple, so the present tests' `E = Entry(...)` still
+      proves its splats. Its own search for stored attributes goes, since _code_in covers it. The docstring says what the proof
+      leaves out.
     new_imports: []
   - file: scripts/checks/verification/validate_tier_demotion_markers.py
     action: Modify
@@ -43,16 +47,16 @@ scope:
   - file: tests/checks/test__manifest_globs.py
     action: Modify
     purpose: >-
-      Three new tests: test_setattr_on_schema_unproves_splat (ten ways to rewrite a shared tuple, both splat forms),
+      Three new tests: test_setattr_on_schema_unproves_splat (ten ways to rewrite a shared tuple, and a setattr inside an Entry keyword, both splat forms),
       test_type_parameter_shadow_is_unresolvable, test_manifest_shape_violations_name_each_breach. No present test changes.
   - file: tests/checks/verification/test_validate_tier_demotion_markers_splats.py
     action: Modify
     purpose: >-
-      Two new tests: test_manifest_that_runs_code_fails (the manifest splats nothing itself) and
-      test_deleted_manifest_is_not_judged_for_its_shape. No present test changes.
+      Three new tests: test_manifest_that_runs_code_fails (the manifest splats nothing itself), test_code_inside_an_entry_fails (a setattr
+      in owner=, which no field rule reads) and test_deleted_manifest_is_not_judged_for_its_shape. No present test changes.
   - file: tests/checks/deps/test_validate_check_manifests.py
     action: Modify
-    purpose: One new test, TestManifestIsData.test_code_beside_the_entries_fails. No present test changes.
+    purpose: Two new tests, TestManifestIsData.test_code_beside_the_entries_fails and test_code_inside_an_entry_fails. No present test changes.
 bundled_recommendations: [rec-5841, rec-5840]
 followon_recs: []
 item_outcomes:
@@ -61,6 +65,7 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - A manifest that calls setattr, touches __dict__, stores an attribute of _schema or writes through globals() fails both checks, also when it splats nothing itself.
+  - A call or an operator inside any keyword of an Entry call, owner= included, fails both checks.
   - A manifest whose ENTRIES is sliced, bound twice or leaves out an Entry call of the file fails both checks.
   - A def, class or type statement whose type parameter has the name of a shared tuple leaves the splat unproven.
   - All manifests on main pass unchanged, and no manifest file is edited.
@@ -75,9 +80,11 @@ verification_plan:
       tests/checks/test__manifest_globs.py::test_type_parameter_shadow_is_unresolvable
       tests/checks/test__manifest_globs.py::test_manifest_shape_violations_name_each_breach
       tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_manifest_that_runs_code_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_code_inside_an_entry_fails
       tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_deleted_manifest_is_not_judged_for_its_shape
       tests/checks/deps/test_validate_check_manifests.py::TestManifestIsData::test_code_beside_the_entries_fails
-    expected: 6 passed; red before (none is found).
+      tests/checks/deps/test_validate_check_manifests.py::TestManifestIsData::test_code_inside_an_entry_fails
+    expected: 8 passed; red before (none is found).
     fix_if: a listed form still resolves, then the rule names forms instead of listing what is allowed; go back to the allowed node types
     hermetic: true
     expected_literals: []
@@ -86,8 +93,8 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: >-
-      The two real checks on a worktree of this commit whose deps manifest rewrites a shared tuple, in five ways; then on the untouched
-      worktree. The project root of each run is the worktree W, never this checkout.
+      The two real checks on a worktree of this commit whose deps manifest rewrites a shared tuple, in five ways beside the
+      entries and once inside an Entry's owner=; then on the untouched worktree. The project root of each run is the worktree W, never this checkout.
     command: |-
       set -e
       R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
@@ -114,8 +121,11 @@ verification_plan:
         sed -i "0,/^$I/s//from scripts.checks import _schema\n$line\n&/" "$M"
         test "$(p)" = "RESULT True True"; git checkout -q -- "$M"
       done
+      sed -i -e "0,/^$I/s//from scripts.checks import _schema\n&/" \
+        -e '0,/^    Entry(/s//    Entry(owner=setattr(_schema, "CHECKS_TREE_GLOBS", ("zzz",)),/' "$M"
+      grep -q 'owner=setattr' "$M"; test "$(p)" = "RESULT True True"; git checkout -q -- "$M"
       test "$(p)" = "RESULT False False"
-      echo five_rewrites_fail_live_tree_passes
+      echo six_rewrites_fail_live_tree_passes
     expected: exit 0 and the last line. Run it on the committed build. On main the first loop pass prints RESULT False False.
     fix_if: a rewrite passes, then the rule misses it in the live file; the untouched tree fails, then the rule is narrower than the live shape
     hermetic: false
@@ -152,10 +162,20 @@ test_obligations:
     test_selector: tests/checks/test__manifest_globs.py::test_setattr_on_schema_unproves_splat
     red_green_expectation: red before (the bare form resolves), green after
   - source: scripts/checks/verification/validate_tier_demotion_markers.py
-    behavior: a head manifest with code beside its entries fails the gate, and a deleted one is not judged for its shape
+    behavior: a head manifest with code beside its entries fails the gate
     verification_step: 1
     test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_manifest_that_runs_code_fails
     red_green_expectation: red before (the gate passes), green after
+  - source: scripts/checks/verification/validate_tier_demotion_markers.py
+    behavior: a head manifest with code inside an Entry keyword fails the gate
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_code_inside_an_entry_fails
+    red_green_expectation: red before (the gate passes), green after
+  - source: scripts/checks/verification/validate_tier_demotion_markers.py
+    behavior: a deleted manifest is not judged for its shape
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_deleted_manifest_is_not_judged_for_its_shape
+    red_green_expectation: green before and after; red when the new report runs on a deleted manifest too (seen on the prototype)
   - source: scripts/checks/deps/validate_check_manifests.py
     behavior: the grammar check names the manifest, the line and the breach
     verification_step: 1
@@ -166,7 +186,7 @@ test_obligations:
     verification_step: 4
     command: bin/venv-python -m scripts.validate
     waiver_reason: >-
-      Text only, no code reads the two new keys; the rule they state is tested by the three rows above, and validate_contract_drift
+      Text only, no code reads the two new keys; the rule they state is tested by the rows above, and validate_contract_drift
       checks the file's form.
 constraints:
   - Both checks only get stricter; no present test, assertion, rule or message is removed (Decision 235).
@@ -188,6 +208,17 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:284c11145f2a76e54c4717c7c9c768f12440d391164d512d834d498569ccb23e"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160839350331"
+    findings:
+      - {id: "5c:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "The plan did not say that code inside an Entry keyword such as owner= is refused; the rule walks every node, and it now says so, with a test for each check and a live case in step 2.", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "What counts as other code for schema_bindings is now stated, and that the present fixture E = Entry(...) still proves its splats.", disposition: fixed}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: mechanical, anchor: "test_obligations[1]", subject: "One obligation row per behaviour, each with its own test.", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
