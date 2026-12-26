@@ -33,8 +33,8 @@ _OPERATOR_LINES = ("Operator writes:", "Integrity repair:")
 _BARE_FLAG = re.compile(r"--lambda-telemetry(?![-\w])")
 _HISTORY_KEY = re.compile(r"^(\s*)(amendment_log|previous_versions):")
 _CONTRACTS = _ROOT / "docs" / "contracts"
-_TELEMETRY_READER = "agent-platform-ducklake-telemetry-reader"
 _SERVED_ELSEWHERE = "served by the telemetry reader"
+_READ_BY = f"for the telemetry event journals, {_SERVED_ELSEWHERE} (ducklake_telemetry_reader.yaml)"
 _RETIRED_READ_SURFACE = ("require_smoke_pin", "_SMOKE_ONLY", "until slice 2c")
 _SHARED_READER_DEADLINE = re.compile(r"deadline_ms|\b504\b|read_deadline_exceeded|TELEMETRY_META_SCHEMA")
 _SMOKE_DEFERRAL = re.compile(r"smoke catalog only|until slice 2c")
@@ -258,8 +258,8 @@ def test_reader_contract_routes_production_reads_to_the_telemetry_reader() -> No
 
 
 def read_engine_problems(doc: dict, text: str) -> list[str]:
-    mechanism = str(((doc.get("read_surface") or {}).get("named_verbs") or {}).get("mechanism") or "")
-    problems = [] if _TELEMETRY_READER in mechanism else [f"named_verbs.mechanism must name {_TELEMETRY_READER}"]
+    mechanism = " ".join(str(((doc.get("read_surface") or {}).get("named_verbs") or {}).get("mechanism") or "").split())
+    problems = [] if _READ_BY in mechanism else [f"named_verbs.mechanism must say {_READ_BY}"]
     hits = [n for n, line in live_lines(text, skip_history=True) if _SMOKE_DEFERRAL.search(line)]
     return problems + ([f"live smoke-only deferral at lines {hits}"] if hits else [])
 
@@ -272,6 +272,13 @@ def test_read_engine_names_the_telemetry_reader_for_event_verbs() -> None:
     bad["read_surface"]["named_verbs"]["mechanism"] = "served from a second warm connection of the shared reader"
     assert read_engine_problems(bad, text)
     assert read_engine_problems(doc, text + "notes: event verbs read the smoke catalog only\n")
+    said = " ".join(doc["read_surface"]["named_verbs"]["mechanism"].split())
+    for old, new in (
+        ("journals, served by the telemetry", "journals, served by the shared"),
+        (" (ducklake_telemetry_reader.yaml)", ""),
+    ):
+        bad["read_surface"]["named_verbs"]["mechanism"] = said.replace(old, new)
+        assert read_engine_problems(bad, text), new
 
 
 def ports_problems(doc: dict) -> list[str]:
