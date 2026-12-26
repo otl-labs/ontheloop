@@ -54,11 +54,14 @@ from tests.fixtures.ducklake_artifact_fakes import (
 # ---------------------------------------------------------------------------
 
 
-def test_push_byte_identical_passes_and_dual_writes(tmp_path: Path) -> None:
+def test_push_byte_identical_passes_and_dual_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     names = ["ducklake-writer.zip", "ducklake-reader.zip"]
-    packages_dir = _write_packages(tmp_path, names, content=b"same-bytes")
+    content = _zip_bytes({"a.py": b"same"})
+    packages_dir = _write_packages(tmp_path, names, content=content)
     sha = "artifactsha123"
-    client = _FakeS3Client(objects={f"lambda-packages/{sha}/{n}": b"same-bytes" for n in names})
+    client = _FakeS3Client(objects={f"lambda-packages/pr/{sha}/{n}": content for n in names})
+    _git_init(tmp_path)
+    monkeypatch.chdir(tmp_path)
 
     assert_and_upload(names, sha, "push", "my-bucket", packages_dir=packages_dir, s3_client=client)
 
@@ -66,6 +69,7 @@ def test_push_byte_identical_passes_and_dual_writes(tmp_path: Path) -> None:
     for name in names:
         assert (str(packages_dir / name), "my-bucket", f"lambda-packages/{name}") in client.uploads
         assert (str(packages_dir / name), "my-bucket", f"lambda-packages/{sha}/{name}") in client.uploads
+    assert set(json.loads(client.objects[f"lambda-packages/{sha}/inputs.json"])["artifacts"]) == set(names)
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +81,7 @@ def test_push_byte_mismatch_fails_closed(tmp_path: Path) -> None:
     names = ["ducklake-writer.zip"]
     packages_dir = _write_packages(tmp_path, names, content=b"local-bytes")
     sha = "artifactsha123"
-    client = _FakeS3Client(objects={f"lambda-packages/{sha}/ducklake-writer.zip": b"different-remote-bytes"})
+    client = _FakeS3Client(objects={f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"different-remote-bytes"})
 
     with pytest.raises(DucklakeArtifactError, match="DUCKLAKE_ZIP_MISMATCH"):
         assert_and_upload(names, sha, "push", "my-bucket", packages_dir=packages_dir, s3_client=client)
@@ -105,8 +109,8 @@ def test_push_mismatch_stops_at_first_bad_name_not_partial_upload(tmp_path: Path
     sha = "sha1"
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"local-bytes",  # matches
-            f"lambda-packages/{sha}/ducklake-reader.zip": b"MISMATCHED",  # fails here
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"local-bytes",  # matches
+            f"lambda-packages/pr/{sha}/ducklake-reader.zip": b"MISMATCHED",  # fails here
             # ducklake-maintenance.zip never checked -- mismatch on #2 stops the loop
         }
     )
@@ -140,7 +144,7 @@ def test_non_push_event_names_skip_assert_and_upload_directly(tmp_path: Path, ev
 
 
 # ---------------------------------------------------------------------------
-# Dual-write targets BOTH keys for every artifact (full 7-artifact roster)
+# Dual-write targets BOTH keys for every artifact (full roster)
 # ---------------------------------------------------------------------------
 
 
@@ -156,7 +160,6 @@ def test_dual_write_targets_both_fixed_and_per_sha_keys_for_all_artifacts(tmp_pa
     per_sha_keys = {key for (_, _, key) in client.uploads if key.startswith(f"lambda-packages/{sha}/")}
     assert fixed_keys == {f"lambda-packages/{n}" for n in names}
     assert per_sha_keys == {f"lambda-packages/{sha}/{n}" for n in names}
-    assert len(names) == 7  # sanity: the roster is genuinely the full seven artifacts
 
 
 # ---------------------------------------------------------------------------
@@ -455,7 +458,7 @@ def test_deps_layer_rebuild_is_byte_identical(tmp_path: Path, monkeypatch: pytes
 def _mismatch_message(tmp_path: Path, local: bytes, remote: bytes) -> str:
     tmp_path.mkdir(parents=True, exist_ok=True)
     packages_dir = _write_packages(tmp_path, ["ducklake-deps-layer.zip"], content=local)
-    client = _FakeS3Client(objects={"lambda-packages/sha/ducklake-deps-layer.zip": remote})
+    client = _FakeS3Client(objects={"lambda-packages/pr/sha/ducklake-deps-layer.zip": remote})
     with pytest.raises(DucklakeArtifactError) as excinfo:
         assert_and_upload(["ducklake-deps-layer.zip"], "sha", "push", "b", packages_dir=packages_dir, s3_client=client)
     assert client.uploads == []
@@ -502,7 +505,7 @@ def test_push_byte_mismatch_diff_error_cannot_mask_mismatch(tmp_path: Path) -> N
     names = ["ducklake-writer.zip"]
     packages_dir = _write_packages(tmp_path, names, content=b"local-bytes")
     sha = "shadiag"
-    client = _FakeS3Client(objects={f"lambda-packages/{sha}/ducklake-writer.zip": b"different-remote-bytes"})
+    client = _FakeS3Client(objects={f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"different-remote-bytes"})
 
     with patch("scripts.ci.ducklake_artifacts.zipfile.ZipFile", side_effect=RuntimeError("boom, not a BadZipFile")):
         with pytest.raises(DucklakeArtifactError) as excinfo:
@@ -549,8 +552,8 @@ def test_prmerge_concurrent_same_file_zip_identity(tmp_path: Path, monkeypatch: 
 
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{pr_sha}/ducklake-writer.zip": pr_zip_bytes,
-            f"lambda-packages/{pr_sha}/inputs.json": json.dumps(reference_record).encode(),
+            f"lambda-packages/pr/{pr_sha}/ducklake-writer.zip": pr_zip_bytes,
+            f"lambda-packages/pr/{pr_sha}/inputs.json": json.dumps(reference_record).encode(),
         }
     )
     monkeypatch.chdir(repo)
@@ -590,8 +593,8 @@ def test_prmerge_identical_rebuild_fails_closed_without_merge_sha(tmp_path: Path
     sha = "samemergesha"
     client = _FakeS3Client(
         objects={
-            f"lambda-packages/{sha}/ducklake-writer.zip": b"remote-bytes",
-            f"lambda-packages/{sha}/inputs.json": b"{}",
+            f"lambda-packages/pr/{sha}/ducklake-writer.zip": b"remote-bytes",
+            f"lambda-packages/pr/{sha}/inputs.json": b"{}",
         }
     )
     monkeypatch.delenv("GITHUB_SHA", raising=False)
