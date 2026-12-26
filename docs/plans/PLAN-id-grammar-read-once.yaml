@@ -1,0 +1,216 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: id-grammar-read-once
+intent: >-
+  The checks of the ports contract and the project configuration contract read the decision id grammar once per run, not once per id,
+  so each finishes in about a third of its time with the same findings (rec-7187).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-id-grammar-read-once.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7187 (Medium), a speed follow-up of rec-5823. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:294]
+amends: []
+introduces: []
+scope:
+  - file: scripts/decisions/ids.py
+    action: Modify
+    purpose: >-
+      decision_number takes an optional keyword grammar and hands it to parse_decision_id, which already has one. Without it, nothing
+      changes. No cache is added; the module still reads the grammar when asked.
+    new_imports: []
+  - file: scripts/checks/contracts/validate_ports_contract.py
+    action: Modify
+    purpose: >-
+      _rule_findings loads the grammar once and passes it to _check_refs and _sibling_findings. _resolves takes it as a required argument,
+      so no later caller can go back to one read per id. The rules and messages stay as they are.
+    new_imports: []
+  - file: scripts/checks/contracts/_structural_assumptions.py
+    action: Modify
+    purpose: check_structural_assumptions takes the loaded grammar for its location rule, optional so that its own tests stay as they are.
+    new_imports: []
+  - file: scripts/checks/contracts/_current_homes.py
+    action: Modify
+    purpose: check_homes takes the loaded grammar and passes it to _resolves.
+    new_imports: []
+  - file: scripts/checks/contracts/validate_project_configuration.py
+    action: Modify
+    purpose: >-
+      _rule_findings loads the grammar once and passes it to _check_readers and check_homes. Rule (q) keeps its own load, because it reads
+      a project's file and not the release's.
+    new_imports: []
+  - file: tests/checks/contracts/test_validate_ports_contract.py
+    action: Modify
+    purpose: One new test, test_the_id_grammar_is_read_once_per_run, counts the opened grammar files over a whole run. No present test changes.
+  - file: tests/checks/contracts/test_validate_project_configuration.py
+    action: Modify
+    purpose: One new test, test_the_release_id_grammar_is_read_once_per_run, does the same for that check. No present test changes.
+  - file: tests/decisions/test_ids.py
+    action: Modify
+    purpose: One new test, test_a_number_is_read_with_the_grammar_the_caller_loaded. No present test changes.
+bundled_recommendations: [rec-7187]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One loaded value is passed down inside two checks; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - One run of either check opens the release's id grammar once, however many ids it reads.
+  - Both checks print the same lines as at the merge base, on the live files and with a broken id in each of the four files they read.
+  - decision_number without a grammar behaves as today, and with one it reads no file.
+  - ids.py holds no cache, so a changed grammar is seen by the next run and by tests that swap it.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The three new tests; the first is rec-7187's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_ports_contract.py::test_the_id_grammar_is_read_once_per_run
+      tests/checks/contracts/test_validate_project_configuration.py::test_the_release_id_grammar_is_read_once_per_run
+      tests/decisions/test_ids.py::test_a_number_is_read_with_the_grammar_the_caller_loaded
+    expected: 3 passed; red before (none is found).
+    fix_if: more than one read is counted, then a caller still reads per id; pass it the loaded grammar, never raise the count
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: Merge base against build, on the live files and with four broken ids; the same output, and one read where there were many. The project root of each run is the worktree W, never this checkout.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      cat > "$O/probe.py" <<'EOF'
+      import sys
+      from pathlib import Path
+
+      from scripts.checks.contracts.validate_ports_contract import validate_ports_contract
+      from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
+      from scripts.decisions import ids
+
+      real, opened = ids.contract_schema, []
+      ids.contract_schema = lambda name: opened.append(name) or real(name)
+      for check in (validate_ports_contract, validate_project_configuration):
+          opened.clear()
+          check([])
+          print(check.__name__, opened.count(ids.GRAMMAR_CONTRACT), file=sys.stderr)
+      EOF
+      p() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" "$O/probe.py" > "$O/$1.out" 2> "$O/$1.reads"; }
+      cd "$W"; p clean_base
+      sed -i -E 's/owning_item: dec-(084|229)/owning_item: dec-99999/; s/location: dec-184/location: dec-99998/' docs/contracts/ports.yaml docs/contracts/structural-assumptions.yaml
+      sed -i -E '0,/owning_item: [^,}]+/s//owning_item: dec-99997/' ontheloop/settings/current_homes.yaml
+      sed -i -E '0,/readers: \[/s//&dec-99996, /' docs/contracts/project-configuration.yaml
+      p broken_base
+      git checkout -q "$(git -C "$R" rev-parse HEAD)" -- scripts/checks/contracts scripts/decisions
+      p broken_head
+      diff "$O/broken_base.out" "$O/broken_head.out"
+      for n in 99999 99998 99997 99996; do grep -q "dec-$n" "$O/broken_head.out"; done
+      git checkout -q HEAD -- docs ontheloop; p clean_head; diff "$O/clean_base.out" "$O/clean_head.out"
+      test "$(awk '$2 != 1' "$O/clean_head.reads" "$O/broken_head.reads")" = ""
+      awk '$2 < 5 {exit 1}' "$O/clean_base.reads"; cat "$O/clean_base.reads" "$O/clean_head.reads"
+      echo same_findings_one_read
+    expected: exit 0; the reads per check at the merge base and in the build, then the last line. Run it on the committed build.
+    fix_if: the output differs, then an id is read by another grammar or a rule changed; restore the rule
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The changed modules are covered, the neighbouring suites pass, and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/decisions/ids.py scripts/checks/contracts/validate_ports_contract.py scripts/checks/contracts/_structural_assumptions.py scripts/checks/contracts/_current_homes.py scripts/checks/contracts/validate_project_configuration.py
+      bin/venv-python -m pytest -q -n 4 tests/decisions tests/checks/contracts/test_validate_ports_contract.py tests/checks/contracts/test_validate_project_configuration.py tests/checks/contracts/test__structural_assumptions.py tests/checks/contracts/test__current_homes.py
+      test -z "$(git diff --numstat origin/main...HEAD -- tests | awk '$2 != 0')"
+      echo no_test_line_removed
+    expected: both commands pass and the last line prints. Run it on the committed build.
+    fix_if: a changed line is not covered, or a present test fails or changed, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/decisions/ids.py
+    behavior: decision_number reads with the grammar it is given and opens no file
+    verification_step: 1
+    test_selector: tests/decisions/test_ids.py::test_a_number_is_read_with_the_grammar_the_caller_loaded
+    red_green_expectation: red before (TypeError on the keyword), green after
+  - source: scripts/checks/contracts/validate_ports_contract.py
+    behavior: one run opens the grammar once and still resolves every kind of id
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_ports_contract.py::test_the_id_grammar_is_read_once_per_run
+    red_green_expectation: red before (many reads), green after
+  - source: scripts/checks/contracts/_structural_assumptions.py
+    behavior: the location rule reads a decision id with the grammar it is given
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_ports_contract.py::test_the_id_grammar_is_read_once_per_run
+    red_green_expectation: red before (many reads), green after
+  - source: scripts/checks/contracts/_current_homes.py
+    behavior: owning items resolve with the grammar the check loaded
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_the_release_id_grammar_is_read_once_per_run
+    red_green_expectation: red before (many reads), green after
+  - source: scripts/checks/contracts/validate_project_configuration.py
+    behavior: one run opens the release's grammar once and still resolves readers and homes
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_the_release_id_grammar_is_read_once_per_run
+    red_green_expectation: red before (many reads), green after
+constraints:
+  - No present test, assertion, rule or message is changed or removed (Decision 235).
+  - The tests count opened files, never time, so a slow machine cannot fail them.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on 9e965f23 (one run each, dev container): ports 86 reads, 1.8 s of 2.2 s; project configuration 36 reads, 0.7 s of 1.8 s. With the build: one read each, 0.4 s and 0.6 s. The other callers of ids.py read it once or twice a run."
+  - "Fork, settled by a blind consult: pass a loaded grammar, as Decision id parsing already allows, rather than cache the file in ids.py. A cache would live as long as the process, and tests swap the grammar file."
+  - "Same consult: the project configuration check has the same cause in the same helper (_resolves), so one plan carries both; rec-7187 names only the first."
+  - "The new tests patch ids.contract_schema, where the file is opened. A patch of ids.load_id_grammar would count nothing, because the checks bind that name at import."
+  - "An unreadable grammar still fails both checks: IdGrammarError is a ValueError, which both catch. It is now one finding of the whole contract, no longer also one of its sibling."
+  - "Prototype: /mnt/project-files/project-config/rec-7187/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 3 pass on it; the full tier was not run on it."
+  - "Graduated shards kept as they are: decision-id-parser-reads-grammar, ports-contract-rejects-undeclared-port-coupling, project-configuration-ambient-trigger, project-configuration-secret-never-tracked."
+  - "Coverage homes: tests/checks/contracts/test__structural_assumptions.py kept and tests/checks/contracts/test__current_homes.py kept; their present tests reach every changed line of the two helpers (100%, step 3)."
+  - "Fast-tier breadth: breadth_waived (selection_budget 2026-12-26: test half 231 to 880 s), because ids.py and the ports check are imported widely; the scope is kept."
+  - "Order: the unbuilt PLAN-resolver-tables-ship edits validate_project_configuration.py and _current_homes.py in other lines; either order works, the later build rebases."
+  - "red_overlap 2026-12-26 on 490b4b4f: clear."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 294 (cl.7, one parser built on id_grammar; the change keeps it). Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.1 2/5 -- the check that guards the port registry gets cheaper to run."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:bcaef2874beba0279002dc2d3ab9041b461f173893891c6e2401f4e6147425dc"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160778211281"
+    findings:
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "step 2 breaks ids in three of the four files; run it once more with location dec-205 of structural-assumptions.yaml broken too, and see the same output on both sides", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/contracts/validate_ports_contract.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_ports_contract.py]", subject: "the required argument of _resolves makes a caller pass a grammar, but None would still read one per id; the count tests, not the signature, are the guard", disposition: build-note}
+      - {id: "12c-1:test_obligations[scripts/checks/contracts/validate_project_configuration.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/contracts/validate_project_configuration.py]", subject: "both count tests also assert that the check fails nothing on a tree whose ids resolve, so each covers both halves; the prototype's do", disposition: build-note}
+      - {id: "12n:scope[scripts/checks/contracts/validate_project_configuration.py]", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/contracts/validate_project_configuration.py]", subject: "validate_project_configuration.py has 59 lines of room and its test file 75; the prototype adds 2 and about 10, so keep the new test that short", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see them fail.
+  - scripts/decisions/ids.py, the optional keyword.
+  - validate_ports_contract.py and _structural_assumptions.py, then validate_project_configuration.py and _current_homes.py.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7187; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
