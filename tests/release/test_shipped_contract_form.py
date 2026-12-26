@@ -414,6 +414,13 @@ def test_the_nearest_row_says_whether_code_ships(name: str, ships: bool) -> None
     assert found == ([] if ships else [f"a names code that does not ship ({name})"])
 
 
+def test_a_prefixed_code_path_is_found() -> None:
+    table = release_table.loads("directories: {bin/: repository_only, scripts/: core_engine}\nfiles: {}\n")
+    for root in ("./", "$ROOT/", '"${ROOT:-.}/', "$(git rev-parse --show-toplevel)/"):
+        text = yaml.safe_dump({"a": f"run {root}bin/run, then {root}scripts/x.py"})
+        assert sc.own_names(text, table) == ["a names code that does not ship (bin/run)"], root
+
+
 def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
     project, _ = _project(tmp_path, {"a.yaml": SHIPS}, {})
     declare_source_roots(project.project_root, "lib", "packages/kit/src/kit")
