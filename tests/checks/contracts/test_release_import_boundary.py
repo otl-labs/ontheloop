@@ -170,6 +170,14 @@ def test_moved_importer_and_target_carry_their_edge(repo: Repo) -> None:
     assert repo.check() == []
 
 
+def test_move_detection_failure_is_reported(repo: Repo) -> None:
+    repo.move("scripts/legacy.py", "scripts/renamed.py")
+    assert repo.check() == []
+    repo.git("init", "-q", "nested")
+    (error,) = repo.check()
+    assert "move detection failed: git add exited 128 (" in error and "ships but imports" not in error
+
+
 def test_copy_that_keeps_the_old_importer_fails(repo: Repo) -> None:
     repo.write("scripts/copied.py", (repo.path / "scripts/legacy.py").read_text(encoding="utf-8"))
     _one(repo.check(), "scripts.copied", "scripts.own.tool")

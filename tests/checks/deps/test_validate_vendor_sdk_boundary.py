@@ -500,3 +500,65 @@ def test_adapter_outside_root_packages_exempts_nothing(repo: Repo, monkeypatch: 
 
 def test_families_leg_needs_a_parsed_config() -> None:
     assert vsb._leg_families(REPO, vsb._Snap()) == []
+
+
+def _break_load(repo: Repo) -> None:
+    repo.write(".importlinter", "not an ini file\n")
+
+
+def _break_graph(repo: Repo) -> None:
+    repo.write("src/core.py", "def (:\n")
+
+
+def _break_families(repo: Repo) -> None:
+    repo.boundary(vendor_families={**_BOUNDARY["vendor_families"], "aws": ["boto3"]})
+
+
+@pytest.mark.parametrize(
+    ("break_it", "reason"),
+    [
+        (_break_load, "the boundary files did not load"),
+        (_break_graph, "the import graph could not be built"),
+        (_break_families, "an earlier leg failed"),
+    ],
+)
+def test_ratchet_reported_skipped_when_earlier_leg_fails(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], break_it: Any, reason: str
+) -> None:
+    break_it(repo)
+    registry.pop_declaration()
+    assert _check(repo, monkeypatch)
+    declared = registry.pop_declaration()
+    assert declared is not None and (declared.kind, declared.reason) == ("skipped", f"{reason}; the ratchet leg did not run")
+    assert f"  SKIP: {reason}; the ratchet leg did not run (ratchet leg)\n" in capsys.readouterr().out
+
+
+def _move_an_importer(repo: Repo) -> None:
+    (repo.path / "scripts/legacy.py").rename(repo.path / "scripts/moved.py")
+    repo.linter({**_EDGES, "aws": ["src.store.adapter -> botocore", "scripts.moved -> boto3"]})
+
+
+def test_move_detection_failure_is_reported(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _move_an_importer(repo)
+    assert _check(repo, monkeypatch) == []
+    repo.git("init", "-q", "nested")
+    (error,) = _check(repo, monkeypatch)
+    assert "move detection failed: git add exited 128 (" in error and "ratchets were not evaluated" in error
+
+
+@pytest.mark.parametrize("command", ["rev-parse", "add", "diff"])
+def test_every_git_call_of_move_detection_is_checked(repo: Repo, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    _move_an_importer(repo)
+    repo.linter(
+        {"aws": ["src.store.adapter -> botocore", "scripts.moved -> boto3"], "llm": []}, fams={"aws": ["boto3", "botocore"]}
+    )
+    real = vsb._run
+
+    def run(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 3, "", "") if args[0] == command else real(root, *args, env=env)
+
+    monkeypatch.setattr(vsb, "_run", run)
+    errors = vsb._leg_ratchet(repo.path, repo.base, vsb._load(repo.path, None), vsb._load(repo.path, repo.base), ["."])
+    assert any("contract vendor-sdk-freeze-llm was removed" in e for e in errors), "removals need no move detection"
+    assert f"move detection failed: git {command} exited 3 (no message); the adapter-location" in errors[-1]
+    assert not any("gained exception" in e for e in errors)
