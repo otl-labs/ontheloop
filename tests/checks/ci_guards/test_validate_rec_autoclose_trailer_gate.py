@@ -149,8 +149,8 @@ class TestAcceptanceGateAssertions:
     def test_evaluator_job_fails_when_it_gains_a_secret_reference(self) -> None:
         sources = _real_sources()
         sources[_CI_WORKFLOW_PATH] = sources[_CI_WORKFLOW_PATH].replace(
-            "requirements.txt -r requirements-fast.txt\n\n      - name: Download census artifact",
-            "requirements.txt -r requirements-fast.txt\n          echo ${{ secrets.DUCKLAKE_WRITER_URL }}\n\n"
+            '-e "packages/ontheloop-py[aws,github]"\n\n      - name: Download census artifact',
+            '-e "packages/ontheloop-py[aws,github]"\n          echo ${{ secrets.DUCKLAKE_WRITER_URL }}\n\n'
             "      - name: Download census artifact",
         )
         failed = _run(sources)

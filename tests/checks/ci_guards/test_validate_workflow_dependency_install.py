@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.checks import registry
+from scripts.checks.ci_guards import _manifest
 from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     _blank_shell_comments,
     _module_needs_third_party,
@@ -25,6 +26,7 @@ from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     check_workflow_dependency_installs,
     validate_workflow_dependency_install,
 )
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 _MODULE = "scripts.checks.ci_guards.validate_workflow_dependency_install"
 _NEEDS_INSTALL = "scripts.checks.misc.validate_ghas_probe"
@@ -262,7 +264,9 @@ class TestAccountingDeclaration:
         assert failed
 
     def test_pass_branch_prints_a_distinct_message_and_declares_examined(self, tmp_path: Path, capsys) -> None:
-        steps = _step("Install deps", "pip install pyyaml") + _step("Run probe", f"python -m {_NEEDS_INSTALL}")
+        steps = _step("Install deps", "pip install pyyaml -e packages/ontheloop-py") + _step(
+            "Run probe", f"python -m {_NEEDS_INSTALL}"
+        )
         _write_workflow(tmp_path, "w.yml", _workflow(steps))
         with patch(f"{_MODULE}._workflow_shell_bodies._common.ROOT", tmp_path):
             with registry.outcome_scope("validate_workflow_dependency_install"):
@@ -290,3 +294,29 @@ class TestAccountingDeclaration:
         out = capsys.readouterr().out
         assert "no script-invoking job found" in out
         assert "dependency-install guard: enforced over" not in out
+
+
+def test_a_job_that_imports_the_package_without_installing_it_fails(fixture_project: Path) -> None:  # noqa: F811
+    """rec-6815: the registered check itself refuses the job, and passes once the install names the package."""
+    run = _step("run", f"python -m {_NEEDS_INSTALL}")
+    results = {}
+    for install in ("pip install pyyaml", "pip install pyyaml -e packages/ontheloop-py"):
+        _write_workflow(fixture_project, "w.yml", _workflow(_step("install", install) + run))
+        failed: list[str] = []
+        validate_workflow_dependency_install(failed)
+        results[install] = failed
+
+    assert "imports the ontheloop package" in results["pip install pyyaml"][0]
+    assert results["pip install pyyaml -e packages/ontheloop-py"] == []
+
+
+def test_every_live_job_that_runs_moving_code_installs_the_package() -> None:
+    failed: list[str] = []
+    validate_workflow_dependency_install(failed)
+    assert failed == []
+
+
+def test_every_pull_request_runs_the_check() -> None:
+    """It follows imports through all of scripts/, so any script's new import can make a job need the package."""
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_workflow_dependency_install")
+    assert entry.pre and entry.pre_globs is None

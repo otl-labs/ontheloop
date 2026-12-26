@@ -57,7 +57,7 @@ from pathlib import Path
 from scripts import dependency_graph
 from scripts.checks import registry
 from scripts.checks._source_roots import require_source_roots, resolve_module
-from scripts.checks.ci_guards import _workflow_shell_bodies
+from scripts.checks.ci_guards import _package_install, _workflow_shell_bodies
 from scripts.paths import release_root
 
 _INVOCATION_MARKERS: tuple[str, ...] = (
@@ -269,14 +269,16 @@ def validate_workflow_dependency_install(failed: list[str]) -> None:
     the same job. See module docstring."""
     print("\n=== workflow dependency-install guard ===")
     violations, examined_jobs = check_workflow_dependency_installs()
-    for violation in violations:
+    package_violations, package_jobs = _package_install.check_package_installs(_blank_shell_comments)
+    for violation in [*violations, *package_violations]:
         print(f"  FAIL: {violation}")
         failed.append(violation)
     if examined_jobs == 0:
         print("  dependency-install guard: no script-invoking job found in .github/workflows/")
         registry.examined(0, unit="jobs")
         return
-    if not violations:
+    if not violations and not package_violations:
         print(f"  PASS: every third-party-needing invocation has a preceding same-job install ({examined_jobs} job(s))")
     print(f"  dependency-install guard: enforced over {examined_jobs} job(s)")
+    print(f"  ontheloop package install: enforced over {package_jobs} job(s)")
     registry.examined(examined_jobs, unit="jobs")

@@ -1,6 +1,7 @@
 """The one entry point the verdict workflow calls, as `python3 -I <main>/scripts/personas/run.py <verb>`.
 
-The main checkout's root is derived from this file's own path, never the cwd, and goes first on sys.path; any sys.path
+The main checkout's root is derived from this file's own path, never the cwd, and goes first on sys.path, with that
+checkout's ontheloop package right after it (-I ignores PYTHONPATH, and the verdict jobs install no package); any sys.path
 entry that resolves inside $PERSONA_SNAPSHOT (the untrusted head tree) refuses the run before any other import.
 Stdlib only at import. main() also pins OTL_PROJECT_ROOT to that root before the verb import, so every verb that
 reaches scripts.checks._common.ROOT resolves the main checkout, never the job's working directory or an inherited
@@ -61,7 +62,8 @@ def main(argv: Sequence[str]) -> int:
         print(f"usage: run.py {{{'|'.join(VERBS)}}}", file=sys.stderr)
         return 2
     root = str(ROOT)
-    sys.path[:] = [root] + [entry for entry in sys.path if entry != root]
+    own = [root, str(ROOT / "packages/ontheloop-py/src")]
+    sys.path[:] = own + [entry for entry in sys.path if entry not in own]
     offender = snapshot_on_path(sys.path, os.environ.get("PERSONA_SNAPSHOT"))
     if offender is not None:
         print(f"PERSONA_SNAPSHOT_ON_PATH {offender}", file=sys.stderr)

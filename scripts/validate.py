@@ -33,6 +33,12 @@ _REPO_ROOT = _Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+# Ahead of the imports below: once scripts.checks moves into the package, they are what fails without it.
+if __name__ == "__main__":
+    from scripts.checks.deps.package_install import require_package
+
+    require_package()
+
 from scripts.checks import _common, registry, validation_result  # noqa: E402
 
 # Not a facade re-export: the pure (env-only, no-I/O) budget-record builder the fast-tier budget

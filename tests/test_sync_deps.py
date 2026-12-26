@@ -369,6 +369,56 @@ class TestHermeticInstall:
         assert fp_file.read_text(encoding="utf-8") == _expected_fingerprint(repo)
 
 
+class TestOntheloopPackage:
+    """The editable install of packages/ontheloop-py (rec-6815)."""
+
+    _INSTALL = "pip install --python .venv/bin/python -q --no-deps -e packages/ontheloop-py[aws,github]"
+
+    def _repo(self, tmp_path: Path, exit_code: int = 0) -> tuple[Path, Path, dict[str, str]]:
+        repo = _make_fake_repo(tmp_path)
+        package = repo / "packages" / "ontheloop-py"
+        package.mkdir(parents=True)
+        (package / "pyproject.toml").write_text("[project]\nname = 'ontheloop'\n", encoding="utf-8")
+        stub_dir = tmp_path / "stub"
+        stub_dir.mkdir()
+        uv_log = tmp_path / "uv.log"
+        stub = _write_stub_uv(stub_dir, uv_log)
+        site = repo / ".venv" / "lib" / "python3.12" / "site-packages"
+        site.mkdir(parents=True)
+        writes = f"touch '{site}/__editable__.ontheloop-0.0.0.pth'" if exit_code == 0 else f"exit {exit_code}"
+        stub.write_text(
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{uv_log}"\ncase "$*" in *ontheloop-py*) {writes} ;; esac\n',
+            encoding="utf-8",
+        )
+        _write_stub_python(repo / ".venv" / "bin")
+        return repo, uv_log, {"PATH": f"{stub_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    def test_the_package_is_installed_once_and_again_when_it_is_missing_or_changed(self, tmp_path: Path) -> None:
+        repo, uv_log, env = self._repo(tmp_path)
+
+        assert "sync complete" in _run_sync(repo, env=env).stdout
+        assert uv_log.read_text(encoding="utf-8").splitlines().count(self._INSTALL) == 1
+        assert _run_sync(repo, ["--check"], env=env).returncode == 0
+
+        next((repo / ".venv" / "lib").rglob("*.pth")).unlink()
+        assert _run_sync(repo, ["--check"], env=env).returncode == 1
+        _run_sync(repo, env=env)
+        assert _run_sync(repo, ["--check"], env=env).returncode == 0
+
+        (repo / "packages" / "ontheloop-py" / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+        assert _run_sync(repo, ["--check"], env=env).returncode == 1
+
+    def test_a_failed_package_install_names_the_command_and_is_retried(self, tmp_path: Path) -> None:
+        repo, _, env = self._repo(tmp_path, exit_code=1)
+
+        result = _run_sync(repo, env=env)
+
+        assert result.returncode == 0
+        assert "the ontheloop package is not installed" in result.stdout
+        assert "bash bin/sync-deps.sh" in result.stdout
+        assert not (repo / ".venv" / ".requirements-fingerprint").exists()
+
+
 @pytest.mark.parametrize("declared", ["3.99", "3.99.1"])
 def test_venv_interpreter_named_by_python_version_file(tmp_path: Path, declared: str) -> None:
     repo = _make_fake_repo(tmp_path)

@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from scripts.checks.deps.package_install import EXTRAS, PACKAGE
 from scripts.paths import role_rel
 
 REQUIREMENT_ROLES = ("requirements_fast", "requirements_dev")
@@ -18,6 +19,11 @@ REQUIREMENT_ROLES = ("requirements_fast", "requirements_dev")
 
 def requirement_rels() -> tuple[str, ...]:
     return tuple(role_rel(role) for role in REQUIREMENT_ROLES)
+
+
+def package_args(repo_root: Path) -> list[str]:
+    """The editable install of this repository's own package, as the CI jobs do it; none where it is not built from source."""
+    return ["-e", f"{repo_root / PACKAGE}{EXTRAS}"] if (repo_root / PACKAGE / "pyproject.toml").is_file() else []
 
 
 class HarnessError(RuntimeError):
@@ -59,6 +65,10 @@ def environment_fingerprint(repo_root: Path) -> str:
         digest.update(b"\0")
         digest.update(_required_file(repo_root / name))
         digest.update(b"\0")
+    if package_args(repo_root):
+        # An editable install names one checkout, so the cached environment belongs to that checkout.
+        digest.update(f"{repo_root.resolve()}\0".encode())
+        digest.update(_required_file(repo_root / PACKAGE / "pyproject.toml"))
     return digest.hexdigest()
 
 
@@ -96,6 +106,7 @@ def ensure_fast_environment(repo_root: Path, cache_root: Path) -> tuple[Path, st
                 "pip",
                 "install",
                 *(arg for name in requirement_rels() for arg in ("-r", str(repo_root / name))),
+                *package_args(repo_root),
             ],
             repo_root,
         )
