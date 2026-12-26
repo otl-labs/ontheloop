@@ -102,7 +102,9 @@ def _limit_findings(raw: dict[str, Any], ids: list[str]) -> list[str]:
     return findings
 
 
-def check_structural_assumptions(root: Path, resolves: Callable[[str], bool]) -> list[str]:
+def check_structural_assumptions(
+    root: Path, resolves: Callable[[str], bool], grammar: re.Pattern[str] | None = None
+) -> list[str]:
     """Return findings for the sibling contract; load and schema errors propagate to the caller."""
     raw = _load_raw(root)
     body = SiblingBody.model_validate(raw)
@@ -115,7 +117,7 @@ def check_structural_assumptions(root: Path, resolves: Callable[[str], bool]) ->
         if not resolves(row.owning_item):
             findings.append(f"structural assumption {row.id}: owning_item {row.owning_item!r} does not resolve")
         loc = row.location
-        if not (root / loc).exists() and not (decision_number(loc) is not None and resolves(loc)):
+        if not (root / loc).exists() and not (decision_number(loc, grammar=grammar) is not None and resolves(loc)):
             findings.append(
                 f"structural assumption {row.id}: location {loc!r} is neither an existing path nor a resolvable dec id"
             )
