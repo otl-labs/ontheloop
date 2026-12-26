@@ -1,0 +1,200 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: path-reads-in-call-keywords
+intent: >-
+  A repository path escapes the check when it is a keyword value of a call named like a message (log.error(msg, path=...)), or when Path or
+  os.path was imported under another name. Both forms are counted from now on; no count of the present tree changes (rec-5946).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-path-reads-in-call-keywords.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5946 (Medium), a code-review follow-up of rec-5573. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/hygiene/_repo_paths.py
+    action: Modify
+    purpose: >-
+      A new parse(text) returns a module's tree in which a call of pathlib's Path or PurePath, or of os.path's join, has its plain name, read
+      from the module's own imports; path_sites uses it. For a call named in _SINKS, visit goes on into the keyword values, as ordinary code.
+      Positional arguments, raise and assert stay unread.
+  - file: scripts/checks/hygiene/_config_role_reads.py
+    action: Modify
+    purpose: >-
+      module_sites parses with _repo_paths.parse, and _join_sites visits the keyword values of a sink call, so the fourth counter follows both
+      rules.
+  - file: scripts/checks/hygiene/validate_file_location_roots.py
+    action: Modify
+    purpose: Docstring only. The blind spots of the third and fourth counters say what is still unread.
+  - file: tests/checks/hygiene/test__repo_paths.py
+    action: Modify
+    purpose: >-
+      Three new tests: a path in a keyword of a sink call counts and one in a positional argument does not; eight import spellings of a join
+      count; an alias of another module's name does not, while a bare Path stays counted wherever it
+      comes from, as today. No present line changes.
+  - file: tests/checks/hygiene/test__config_role_reads.py
+    action: Modify
+    purpose: One new test, a folder-role join in a keyword and under another import name. No present line changes.
+bundled_recommendations: [rec-5946]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two counters of an existing check read two more spellings; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A repository path in a keyword value of a call named print, warning, error, info, debug, exception or critical is counted, by the third and the fourth counter.
+  - A join is counted whatever name its module gave pathlib, Path, PurePath, os, os.path or join on import.
+  - A path in a positional argument of such a call, in a raise or in an assert is still not counted.
+  - No count of the present tree changes, and every present test line stays as it is.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5946's acceptance; a path in a keyword of a sink call counts, one in a positional argument does not.
+    command: bin/venv-python -m pytest -q tests/checks/hygiene/test__repo_paths.py::test_sink_call_keyword_argument_path_is_counted
+    expected: exit 0; red before (the test does not exist, and the call is skipped whole).
+    fix_if: a third site is found; positional arguments must stay unread
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: path-in-sink-keyword-is-counted
+  - step: 2
+    phase: pre-deploy
+    action: A join counts however its name is imported, and a name of another module that only looks like one does not.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/hygiene/test__repo_paths.py::test_a_join_counts_however_its_name_is_imported
+      tests/checks/hygiene/test__repo_paths.py::test_a_name_that_only_looks_like_a_path_join_is_not_one
+    expected: exit 0; red before (the tests do not exist; the eight spellings each find nothing).
+    fix_if: one spelling is not counted; correct the name table in parse, not the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: aliased-path-join-is-counted
+  - step: 3
+    phase: pre-deploy
+    action: The fourth counter follows both rules.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/hygiene/test__config_role_reads.py::test_a_folder_role_join_counts_in_a_keyword_and_under_another_import_name
+    expected: exit 0; red before (the test does not exist; neither site is found).
+    fix_if: one of the two sites is missing; module_sites must parse with _repo_paths.parse
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Steps 1 and 2 hold the shared rules; this case runs in every full tier and in the fast tier of any change to the counter.
+  - step: 4
+    phase: pre-deploy
+    action: The census is the same with the change and without it, so no shipping module uses either form.
+    command: |-
+      set -e; git fetch -q origin main; new=$(mktemp); old=$(mktemp); tree=$(mktemp -d)
+      git diff --quiet HEAD
+      bin/venv-python -c "from pathlib import Path; from scripts.checks.hygiene import _repo_paths as r; print(*r.census_lines(Path.cwd()), sep='\n')" > "$new"
+      git archive "$(git merge-base origin/main HEAD)" scripts src | tar -x -C "$tree"
+      (here=$PWD; cd "$tree"; "$here/bin/venv-python" -c "import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from scripts.checks.hygiene import _repo_paths as r; assert r.__file__.startswith(sys.argv[1]); print(*r.census_lines(Path(sys.argv[2])), sep='\n')" "$tree" "$here") > "$old"
+      diff "$old" "$new" && grep -q 'gated=' "$new" && echo "census unchanged"
+    expected: the last line prints; run it on the committed build.
+    fix_if: a count rose since this plan; read the new site. If it is a real path, stop and report it, since its module may sit in a directory held to zero
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A moment claim about this branch against its base.
+  - step: 5
+    phase: pre-deploy
+    action: The suites that use the counters pass, no present test line goes, the changed modules are fully covered, and the live check passes.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest -q -n 4 $(grep -rlE "_repo_paths|_config_role_reads|validate_file_location_roots|_zero_lock" tests --include=*.py)
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/hygiene/_repo_paths.py scripts/checks/hygiene/_config_role_reads.py scripts/checks/hygiene/validate_file_location_roots.py
+      test "$(git diff --numstat origin/main...HEAD -- tests/checks/hygiene | awk '{n += $2} END {print n + 0}')" = 0
+      bin/venv-python -c "from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; f = []; v(f); assert not f, f"
+      echo "no test line removed"
+    expected: every command passes, with no file below 100%, and the last line prints.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regression.
+test_obligations:
+  - source: scripts/checks/hygiene/_repo_paths.py
+    behavior: a path in a keyword of a sink call, and a join under any import name, are counted
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_a_join_counts_however_its_name_is_imported
+    red_green_expectation: red before (no site), green after
+  - source: scripts/checks/hygiene/_config_role_reads.py
+    behavior: a folder-role join in a keyword of a sink call, or under another import name, is counted
+    verification_step: 3
+    test_selector: tests/checks/hygiene/test__config_role_reads.py::test_a_folder_role_join_counts_in_a_keyword_and_under_another_import_name
+    red_green_expectation: red before (no finding), green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: docstring only; the function's behaviour is held by its present suite
+    verification_step: 5
+    test_selector: tests/checks/hygiene/test_validate_file_location_roots.py
+    red_green_expectation: green before and after
+  - source: tests/checks/hygiene/test__repo_paths.py
+    behavior: a path in a keyword of a sink call counts, one in a positional argument does not
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_sink_call_keyword_argument_path_is_counted
+    red_green_expectation: red before (no site), green after
+  - source: tests/checks/hygiene/test__config_role_reads.py
+    behavior: the fourth counter sees both forms in one module
+    verification_step: 3
+    test_selector: tests/checks/hygiene/test__config_role_reads.py::test_a_folder_role_join_counts_in_a_keyword_and_under_another_import_name
+    red_green_expectation: red before (no finding), green after
+constraints:
+  - No present test, assertion, counter or excuse is changed or removed (Decision 235). The counters only gain sites; parse makes an alias plain and never takes a plain name away, so a bare Path or PurePath counts wherever it was imported from.
+  - _call_name, _operands and _SINKS keep their meaning; the names are made plain once, in parse.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: head-review findings on the build of rec-5573 (PLAN-unmediated-repo-paths), which chose to skip a sink call whole."
+  - "Rule for sinks, settled by a blind consult on 2026-12-26: keywords are read, positional arguments are not. A message and what it formats are positional; a keyword hands the call a value to use, as in print(x, file=open(...)). Advice: /mnt/project-files/project-config/zero-reads-lock/advisor-brief/ADVICE.md (outside the repo)."
+  - "Left to rec-5928 (open), which owns the indirect forms: a read nested in a positional argument of a sink call, raise or assert. The docstring says so. An import name bound twice in one module follows the last import; also listed there."
+  - "Measured on 2026-12-26: no shipping module has either form, so the census does not move and no directory leaves zero."
+  - "BUILD AFTER PLAN-unreadable-input-is-a-finding (rec-6024, rec-5942; plan merged #3698), itself after PLAN-package-zero-counts-named-reads (#3690): it edits path_sites' callers and the same docstring."
+  - "Graduated shards resolver-migration-seam, unmediated-repo-paths, contract-reads-by-name-counted, package-zero-counts-named-reads and unmade-gated-count-is-a-finding are kept as they are; the nodes they name stay."
+  - "PLAN-persona-entry-egress-onto-resolver and PLAN-resolver-tables-ship (both unbuilt) scope files of this plan; whichever builds second rebases."
+  - "Selection: breadth_waived (206 to 781 s of tests predicted against 781 allowed), declared here. red_overlap 2026-12-26: clear."
+  - "Prototype: /mnt/project-files/project-config/zero-reads-lock/PROTOTYPE-C.diff (outside the repo; applies on the second plan's)."
+  - "Decision-scout round 1 NO_FLAGS. CITE 235. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5."
+  - "With the three prototypes applied test__repo_paths.py is at 434 of 500 lines and _repo_paths.py at 413."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:3c67419abb2bf36a6670ce538ca2c7ac988fe8685f895ac2b8c5c0a9fa9c91c2"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160706868801"
+    findings:
+      - {id: "5d:verification_plan[step=2].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected", subject: "the eight spellings are aliased or from-imports, plus the plain pathlib.Path; os.path.join itself counts today and is not one of them", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/hygiene/_repo_paths.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_repo_paths.py].purpose", subject: "parse writes a join as os.path.join or posixpath.join, never as a bare join, and a constructor as Path or PurePath", disposition: build-note}
+      - {id: "12c-1:test_obligations[scripts/checks/hygiene/_repo_paths.py]", severity: nit, origin: mechanical, anchor: "test_obligations[scripts/checks/hygiene/_repo_paths.py]", subject: "the first obligation holds the import names; the keyword half is step 1's test", disposition: build-note}
+      - {id: "12c:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "also compare the output of validate_file_location_roots --census, which has the fourth counter; it was the same with the prototype and without it", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/hygiene/validate_file_location_roots.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py].purpose", subject: "the docstring also names a join from a star import of os.path and one through an assigned name; imports inside a function are read", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/hygiene/_config_role_reads.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_config_role_reads.py].purpose", subject: "parse returns None for text that does not parse, and both callers return None on it, as today", disposition: build-note}
+      - {id: "5d:verification_plan[step=5].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "below 100% coverage, add the missing case to the module's own test file", disposition: build-note}
+      - {id: "5d:verification_plan[step=3].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=3].fix_if", subject: "a missing keyword site is _join_sites, which must visit keyword values; a missing alias is module_sites, which must use parse", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main, and main holds the build of PLAN-unreadable-input-is-a-finding
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see them fail.
+  - _repo_paths.py, then _config_role_reads.py, then the docstring, then the graduation shards of steps 1 and 2.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable verification failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-5946; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
