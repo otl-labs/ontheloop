@@ -215,6 +215,8 @@ def _fill(value: Any, schema: dict[str, Any], keys: set[str]) -> Any:
         assert len(value) == 1  # count-coupling-ok: the template shows one example item per list
         return [_fill(value[0], schema["items"], keys)]
     if "enum" in schema:
+        if schema["enum"] == [value]:
+            return value
         choice = _CHOICE.match(value)
         assert choice and set(choice.group(1).split("|")) == set(schema["enum"]), (value, schema["enum"])
         return schema["enum"][0]

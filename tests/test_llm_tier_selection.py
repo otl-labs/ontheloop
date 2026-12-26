@@ -71,6 +71,23 @@ def test_settings_come_from_capability_class(real) -> None:
     assert _resolve(real, "decision_scout", "primary").effort == "high"
 
 
+def test_only_the_terraform_plan_reviewer_starts_on_the_claude_role(real) -> None:
+    provider, _ = real
+    block = provider["model_id_formats"]["litellm_persona_selection"]
+    got = {persona: ts.first_role(persona, provider) for persona in block["personas"]}
+    assert got.pop("terraform_plan_reviewer") == "warm_fetched_escape_hatch" and set(got.values()) == {"primary"}
+    with pytest.raises(ts.TierSelectionError, match="unknown_persona"):
+        ts.first_role("ghost", provider)
+    block["first_role"]["terraform_plan_reviewer"] = "tier_9"
+    with pytest.raises(ts.TierSelectionError, match="unknown_role"):
+        ts.first_role("terraform_plan_reviewer", provider)
+    block["first_role"] = "warm_fetched_escape_hatch"
+    with pytest.raises(ts.TierSelectionError, match="malformed_map"):
+        ts.first_role("terraform_plan_reviewer", provider)
+    del block["first_role"]
+    assert ts.first_role("terraform_plan_reviewer", provider) == "primary"
+
+
 def test_real_tree_resolves_every_persona_and_role(real) -> None:
     provider, config = real
     selections = ts.resolve_all(inference_provider=provider, project_configuration=config)
