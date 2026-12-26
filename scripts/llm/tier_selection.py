@@ -107,6 +107,20 @@ def _persona_names(inference_provider: dict[str, Any]) -> list[str]:
     return list(names) if isinstance(names, list) else []
 
 
+def first_role(persona: str, inference_provider: dict[str, Any]) -> str:
+    """The role a persona's first route uses: litellm_persona_selection.first_role, else primary."""
+    if persona not in _persona_names(inference_provider):
+        raise _refuse(persona, "first", "unknown_persona", f"known personas are {_persona_names(inference_provider)}")
+    block = _mapping(_mapping(inference_provider.get("model_id_formats")).get("litellm_persona_selection"))
+    named = block.get("first_role", {})
+    if not isinstance(named, dict):
+        raise _refuse(persona, "first", "malformed_map", "litellm_persona_selection.first_role must be a mapping")
+    role = named.get(persona, _ROLES[0])
+    if role not in _ROLES:
+        raise _refuse(persona, "first", "unknown_role", f"first_role {role!r} is not one of {list(_ROLES)}")
+    return str(role)
+
+
 def _default_local(project_configuration: dict[str, Any], row_id: str) -> Any:
     rows = project_configuration.get("settings")
     for row in rows if isinstance(rows, list) else []:
