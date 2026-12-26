@@ -18,6 +18,7 @@ import yaml
 
 import scripts.checks._common as _common
 import scripts.checks.registry as registry
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 ROOT = Path(__file__).parent.parent.parent.parent
 
@@ -435,6 +436,7 @@ class TestMockInterceptionPreservation:
     def test_patching_common_root_intercepts_moved_check(self, tmp_path: Path) -> None:
         """validate_subprocess_encoding scans _common.ROOT; patching _common.ROOT redirects it."""
         (tmp_path / "src").mkdir()
+        declare_source_roots(tmp_path)
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             registry.resolve("validate_subprocess_encoding")(failed)

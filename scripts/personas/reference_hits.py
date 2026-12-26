@@ -1,8 +1,9 @@
 """The code_reviewer reference_hits provider: every file and line that names what the change touches (rec-5724).
 
 Pure and read-only: the head snapshot is walked and read as bytes, never imported, executed or installed. Terms are each
-changed path, the dotted module name of a changed .py under scripts/ or src/, and each top-level or class-level def or
-class name in a changed .py that the change edits or removes. One whole-tree pass matches the escaped terms as whole words.
+changed path, the import name of a changed .py under one of the caller's source roots (main's list, never the head's), and
+each top-level or class-level def or class name in a changed .py that the change edits or removes. One whole-tree pass
+matches the escaped terms as whole words.
 """
 
 from __future__ import annotations
@@ -16,24 +17,26 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from scripts.checks._source_roots import SourceRoot, path_to_module, prefixes
+
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_HITS_PER_TERM = 50
 MAX_TERMS = 150
 MIN_NAME = 5
 PER_FILE_KEPT = 3
-PRIORITY = ("scripts/", "src/", "tests/", ".github/")
+AFTER_SOURCE = ("tests/", ".github/")
 PLANS = "docs/plans/"
 BUNDLE_HEADER = re.compile(r"^=== (.+) ===$", re.MULTILINE)
 WORD = r"A-Za-z0-9_"
 
 
-def _priority(path: str) -> int:
+def _priority(path: str, folders: tuple[str, ...]) -> int:
     if path.startswith(PLANS):
-        return len(PRIORITY) + 1
-    for rank, prefix in enumerate(PRIORITY):
+        return len(folders) + 1
+    for rank, prefix in enumerate(folders):
         if path.startswith(prefix):
             return rank
-    return len(PRIORITY)
+    return len(folders)
 
 
 def _defs(tree: ast.AST) -> list[tuple[str, int, int]]:
@@ -75,15 +78,6 @@ def _changed_head_lines(old: str | None, new: str) -> set[int]:
     return lines
 
 
-def _module_name(path: str) -> str | None:
-    if not path.endswith(".py") or not path.startswith(("scripts/", "src/")):
-        return None
-    parts = path[:-3].split("/")
-    if parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts) if parts else None
-
-
 def _read_text(path: Path) -> str | None:
     try:
         info = os.lstat(path)
@@ -99,7 +93,9 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _terms(root: Path, files: list[dict[str, Any]], merge_base_texts: dict[str, Any]) -> list[tuple[str, str, str]]:
+def _terms(
+    root: Path, files: list[dict[str, Any]], merge_base_texts: dict[str, Any], roots: tuple[SourceRoot, ...]
+) -> list[tuple[str, str, str]]:
     terms: dict[str, tuple[str, str]] = {}
 
     def add(term: str, kind: str, source: str) -> None:
@@ -111,7 +107,7 @@ def _terms(root: Path, files: list[dict[str, Any]], merge_base_texts: dict[str, 
         add(path, "path", path)
         if item.get("previous_filename"):
             add(str(item["previous_filename"]), "path", str(item["previous_filename"]))
-        module = _module_name(path)
+        module = path_to_module(path, roots)
         if module:
             add(module, "module", path)
     for item in files:
@@ -139,8 +135,8 @@ def _name_ok(name: str) -> bool:
     return len(name) >= MIN_NAME and not (name.startswith("__") and name.endswith("__"))
 
 
-def _rank(per_file: dict[str, list[int]]) -> list[tuple[str, int]]:
-    ordered = sorted(per_file, key=lambda p: (_priority(p), p))
+def _rank(per_file: dict[str, list[int]], folders: tuple[str, ...]) -> list[tuple[str, int]]:
+    ordered = sorted(per_file, key=lambda p: (_priority(p, folders), p))
     out: list[tuple[str, int]] = []
     for depth in range(PER_FILE_KEPT):
         for path in ordered:
@@ -154,9 +150,11 @@ def reference_hits(
     files: list[dict[str, Any]],
     merge_base_texts: dict[str, Any],
     review_scope_files: str,
+    roots: tuple[SourceRoot, ...],
     plan_path: str | None = None,
 ) -> str:
-    terms = _terms(root, files, merge_base_texts)
+    terms = _terms(root, files, merge_base_texts, roots)
+    folders = (*prefixes(roots), *AFTER_SOURCE)
     in_bundle = set(BUNDLE_HEADER.findall(review_scope_files))
     found: dict[str, dict[str, list[int]]] = {t: {} for t, _, _ in terms}
     totals: dict[str, int] = dict.fromkeys(found, 0)
@@ -187,7 +185,7 @@ def reference_hits(
                             lines.append(number)
     out_terms = []
     for term, kind, source in terms:
-        ranked = _rank(found[term])
+        ranked = _rank(found[term], folders)
         shown = ranked[:MAX_HITS_PER_TERM]
         out_terms.append(
             {

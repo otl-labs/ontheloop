@@ -206,7 +206,7 @@ class _Writer:
     def __init__(self, portal_caller: Optional[PortalCaller], profile: Optional[str], dry_run: bool) -> None:
         self.portal_caller, self.profile, self.dry_run = portal_caller, profile, dry_run
         self.failed: list[str] = []
-        self.counts = {"filed": 0, "updated": 0, "unchanged": 0, "closed": 0}
+        self.counts = {"filed": 0, "updated": 0, "unchanged": 0, "closed": 0, "held": 0}
 
     def _call(self, verb: str, payload: dict[str, Any]) -> Any:
         if self.portal_caller is not None:
@@ -223,25 +223,32 @@ class _Writer:
         ops_data_portal.update_rec(rec_id, updates, profile=self.profile, acceptance_verdict=record)
         return rec_id
 
-    def act(self, verb: str, label: str, payload: Optional[dict[str, Any]], rec: Optional[dict[str, Any]]) -> None:
+    def act(self, verb: str, label: str, payload: Optional[dict[str, Any]], rec: Optional[dict[str, Any]]) -> str:
         shown = "" if rec is None else f" rec={rec['id']}"
         if verb == "unchanged":
             self.counts["unchanged"] += 1
             print(f"unchanged {label}{shown}")
-            return
+            return "unchanged"
         past = {"file": "filed", "update": "updated", "close": "closed"}[verb]
         if self.dry_run:
             self.counts[past] += 1
             print(f"would-{verb} {label}{shown}")
-            return
+            return past
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
+
         try:
             result = self._call("file" if verb == "file" else "update", payload or {})
+        except AwaitingProofRefused:
+            self.counts["held"] += 1
+            print(f"held {label}{shown}")
+            return "held"
         except Exception as exc:  # noqa: BLE001 -- every write is attempted; the failure is named and exits 1
             self.failed.append(f"{verb} {label}: {type(exc).__name__}: {_clean(str(exc))}")
-            return
+            return "failed"
         self.counts[past] += 1
         rec_id = result if verb == "file" else rec["id"]  # type: ignore[index]
         print(f"{past} {label} rec={rec_id}")
+        return past
 
 
 def _episode(
@@ -263,8 +270,8 @@ def _episode(
         writer.act("update", label, {"id": existing["id"], **changed}, existing)
         return "updated"
     if existing is not None and close_ok:
-        writer.act("close", label, {"id": existing["id"], "status": "closed", "resolution": _resolution(what)}, existing)
-        return "closed"
+        payload = {"id": existing["id"], "status": "closed", "resolution": _resolution(what)}
+        return "held" if writer.act("close", label, payload, existing) == "held" else "closed"
     return "none"
 
 
@@ -300,7 +307,7 @@ def run(
     c = writer.counts
     summary = (
         f"[decision_census] summary open_merges={len(open_merges)} filed={c['filed']} updated={c['updated']} "
-        f"unchanged={c['unchanged']} closed={c['closed']} ledger={ledger}"
+        f"unchanged={c['unchanged']} closed={c['closed']} ledger={ledger} held={c['held']}"
     )
     for failure in writer.failed:
         print(f"FAILED {failure}")

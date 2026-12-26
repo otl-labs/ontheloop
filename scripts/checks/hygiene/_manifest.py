@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -54,7 +54,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.hygiene.validate_sys_executable",
         attr="validate_sys_executable",
         pre=True,
-        pre_globs=("scripts/**",),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -147,6 +147,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "scripts/**",
+            *PACKAGE_GLOBS,
             "src/common/**",
         ),
         full_segment="full_after_lint",

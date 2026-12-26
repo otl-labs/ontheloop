@@ -123,6 +123,14 @@ def import_env(project_root: Path, roots: Iterable[SourceRoot], variable: str) -
     return env
 
 
+def source_dirs(project_root: Path, skip: tuple[str, ...] = ()) -> tuple[str, ...]:
+    return tuple(r.directory for r in require_source_roots(project_root) if r.directory not in skip)
+
+
+def python_files(project_root: Path, skip: tuple[str, ...] = ()) -> list[Path]:
+    return [p for d in source_dirs(project_root, skip) for p in sorted((project_root / d).glob("**/*.py"))]
+
+
 def resolve_module(dotted: str, project_root: Path, roots: Iterable[SourceRoot]) -> Path | None:
     """The module file, else the package __init__.py, that a dotted name names on disk."""
     stem = module_stem(dotted, roots)

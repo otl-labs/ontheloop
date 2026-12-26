@@ -27,8 +27,8 @@
 # that omits the reserved name gains no convergence-write eligibility.
 #
 # Capability union (plan + drift, unconditioned except ConvergenceRecordWrite):
-#   from github_ci_plan  -- DucklakeBuildInputsRead, DucklakeLambdaPackagesWrite (the saved-plan write moved to the
-#                            trusted plan role, Decision 238).
+#   from github_ci_plan  -- DucklakeBuildInputsRead (the saved-plan write moved to the trusted plan role,
+#                            Decision 238; the package upload to github_ci_pr, rec-6599).
 #   from github_ci_drift -- TfstateNativeLockFile, DuckLakeWriterInvoke (writer-only, Decision
 #                            84 closed boundary), ConvergenceRecordWrite (now FAIL-CLOSED,
 #                            aws:userid-conditioned -- see validate_convergence_writer_isolation
@@ -122,14 +122,6 @@ data "aws_iam_policy_document" "github_ci_planner" {
       "${aws_s3_bucket.data_lake.arn}/ducklake-pgclient/*",
       "${aws_s3_bucket.data_lake.arn}/ducklake-extensions/*"
     ]
-  }
-
-  statement {
-    # From github_ci_plan: upload the rebuilt DuckLake zips (rec-2512). No DeleteObject.
-    sid       = "DucklakeLambdaPackagesWrite"
-    effect    = "Allow"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.data_lake.arn}/lambda-packages/*"]
   }
 
   statement {

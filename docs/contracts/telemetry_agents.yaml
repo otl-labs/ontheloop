@@ -108,7 +108,7 @@ fields:
       entity_ref with domain tag 'telemetry_agents:agent_run_id'), per
       telemetry-event-envelope.yaml's identity spec. Both the open and close row of a run share
       this SAME value. Table-local entity key (not a cross-system Class C key).
-    populated_by: the write boundary (rec-4024's append_events verb), derived from entity_ref.
+    populated_by: the write boundary (the telemetry writer), derived from entity_ref.
     write_time_validation: PK-required; ULID format and value are generator-guaranteed at the boundary.
     dq_intent: {not_null: true}
   agent_type:
@@ -123,7 +123,7 @@ fields:
       persona's runs share one key on every backend and the lineage join meets the recs filed
       under that key; on any other run it is the producer's or the agent's own key (run_shapes).
       A reader tells a persona run by agent_type being one of those registry_key values. The
-      claude_code producer writes a persona's key from parser_version 11 (rec-4433, envelope rules PI-1..PI-4); every
+      claude_code producer writes a persona's key from parser_version 11 (envelope rules PI-1..PI-4); every
       sub-agent row it wrote before carries claude-code-subagent.
     joins:
       - lineage_join_source_to_agent_type
@@ -159,10 +159,12 @@ fields:
     iceberg_type: string
     nullable: true
     description: "The inference provider: copilot_sdk | github_models | anthropic_max."
-    semantics: Dimension attribute. The set is open; a closed set would be declared here when ratified (Decision 210 cl.3), and the vocabulary stays rec-4135's.
-    populated_by: "retired: rec-4711 (never written; dropped at the table's next column change)"
+    # rec-4135 owns the vocabulary.
+    semantics: Dimension attribute. The set is open; a closed set would be declared here when ratified (Decision 210 cl.3).
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded populated_by wording to the open event; field meaning unchanged."}
       - {date: "2026-10-05", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-lifecycle-friction-amendment (fork 2 (a)): replaced 'enforcement deferred to the Phase 4 telemetry DQ config' with the open-set wording; vocabulary stays rec-4135's. Meaning unchanged."}
   version:
@@ -202,7 +204,7 @@ fields:
       required_when: {event_kind: [close]}
       accepted_values: {values: [success, failed, timeout, throttled]}
     governance_notes_local: >-
-      claude_code parser_version 4 (rec-4358): a background run's close rows are one per completion notice, outcome per its status (completed -> success, timeout -> timeout, any other token -> failed with error notice_status:<token>, a malformed or absent tag -> failed with notice_status:malformed or notice_status:absent); a root background run whose root resumed before any notice has no close row (it reads running then abandoned). "Stored once, on the close row" holds per notice: a run with several notices has several close rows and the reader takes the latest.
+      claude_code parser_version 4: a background run's close rows are one per completion notice, outcome per its status (completed -> success, timeout -> timeout, any other token -> failed with error notice_status:<token>, a malformed or absent tag -> failed with notice_status:malformed or notice_status:absent); a root background run whose root resumed before any notice has no close row (it reads running then abandoned). "Stored once, on the close row" holds per notice: a run with several notices has several close rows and the reader takes the latest.
     amendment_log:
       - {date: "2026-10-17", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-capture-producer-fixes (rec-4358): claude_code background close outcome follows the notice status, one close row per notice; stored-once qualified for runs with several notices."}
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to name this row as the close event and added dq_intent.required_when; accepted values unchanged."}
@@ -212,7 +214,7 @@ fields:
     nullable: true
     description: Total input tokens consumed across the agent run. DERIVED at read via the child session's own model_call observations -- replaces the contract_version 1 stored tokens_input.
     semantics: "A read-time aggregate over telemetry_observations rows sharing this run's session_id; no physical column. Uncached prompt tokens only (telemetry_observations.yaml tokens_input); disjoint from tokens_cache_read_total and tokens_cache_creation_total."
-    populated_by: a named reader verb (rec-4024), bounded to this run's calendar-day partition.
+    populated_by: a named reader verb, bounded to this run's calendar-day partition.
     dq_intent: {}
     derivation: {timing: read, derived_by: "reader_verb:agent_run_token_rollup", formula: "sum(tokens_input) over telemetry_observations WHERE session_id = this.session_id AND observation_type = 'model_call'", inputs: [telemetry_observations.session_id, telemetry_observations.observation_type, telemetry_observations.tokens_input], realized: false}
     amendment_log:
@@ -231,7 +233,7 @@ fields:
     nullable: true
     description: Total output tokens produced across the agent run. DERIVED at read, same mechanism as tokens_input_total -- replaces the contract_version 1 stored tokens_output.
     semantics: A read-time aggregate over telemetry_observations rows sharing this run's session_id; no physical column.
-    populated_by: a named reader verb (rec-4024), bounded to this run's calendar-day partition.
+    populated_by: a named reader verb, bounded to this run's calendar-day partition.
     dq_intent: {}
     derivation: {timing: read, derived_by: "reader_verb:agent_run_token_rollup", formula: "sum(tokens_output) over telemetry_observations WHERE session_id = this.session_id AND observation_type = 'model_call'", inputs: [telemetry_observations.session_id, telemetry_observations.observation_type, telemetry_observations.tokens_output], realized: false}
     amendment_log:
@@ -271,12 +273,12 @@ fields:
     nullable: true
     description: Wall-clock agent-run duration in seconds. DERIVED at read by pairing this run's open and close rows; NULL while the run has no close row yet.
     semantics: >-
-      close.event_timestamp minus open.event_timestamp for this agent_run_id, truncated toward zero to whole seconds (rec-4405). The agent-run pair is also the state of the sub-agent's session
-      (telemetry_sessions.state): running while open, abandoned past the same idle threshold, and at close success -> success, failed, timeout or throttled -> failed.
-    populated_by: a named reader verb (rec-4024).
+      close.event_timestamp minus open.event_timestamp for this agent_run_id, truncated toward zero to whole seconds. The agent-run pair is also the state of the sub-agent's session (telemetry_sessions.state): running while open, abandoned past the same idle threshold, and at close success -> success, failed, timeout or throttled -> failed.
+    populated_by: a named reader verb.
     dq_intent: {}
     derivation: {timing: read, derived_by: "reader_verb:agent_run_state_and_duration", formula: "truncate toward zero to whole seconds (close.event_timestamp - open.event_timestamp), paired on agent_run_id", inputs: [event_timestamp, event_kind, agent_run_id], realized: false}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-09-24", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded from a stored open/close-pair column to a read-derived field paired by agent_run_id; field meaning (wall-clock run duration) unchanged."}
       - {date: "2026-10-18", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-read-side-session-end (rec-4405): the duration is truncated toward zero to whole seconds, as the verbs already compute it."}
       - {date: "2026-10-05", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-lifecycle-friction-amendment (C9): the agent-run pair is also the sub-agent session's state (telemetry_sessions.state), with the outcome mapping success -> success and failed, timeout or throttled -> failed."}
@@ -286,7 +288,7 @@ fields:
     nullable: true
     description: Number of findings the agent produced in the run. Stored once, on the close row.
     semantics: Agent-run WORK metric (a scheduled-agent output), observed once at close -- not a roll-up over child rows, so it keeps its plain name (no *_total).
-    populated_by: "retired: rec-4711 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to name the close-event row this field is stored on; field meaning unchanged."}
@@ -296,7 +298,7 @@ fields:
     nullable: true
     description: Number of recommendations the agent filed in the run. Stored once, on the close row.
     semantics: Agent-run WORK metric; cross-references ops_recommendations rows filed with this agent's source, joined tenant-locally.
-    populated_by: "unproduced: rec-5484 (no producer writes it)"
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to name tenant-local joining and the close-event row this field is stored on; field meaning unchanged."}
@@ -306,7 +308,7 @@ fields:
     nullable: true
     description: Number of priority-queue entries the agent wrote in the run. Stored once, on the close row.
     semantics: Agent-run WORK metric (rec-curator-style producers).
-    populated_by: "unproduced: rec-5484 (no producer writes it)"
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to name the close-event row this field is stored on; field meaning unchanged."}
@@ -326,7 +328,7 @@ fields:
     nullable: true
     description: AWS Lambda request id of the invocation, when the agent ran as a Lambda. NULL otherwise.
     semantics: Run provenance (CloudWatch correlation). Null for non-Lambda runs.
-    populated_by: "retired: rec-4711 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
   workflow_run_id:
     type: str
@@ -345,26 +347,17 @@ fields:
     nullable: true
     description: "SHA-256 of the persona definition text a persona run loaded as its instructions, 64 lower-case hex characters; NULL on a run that is not a persona run."
     semantics: >-
-      One meaning on every producer: the definition the run was given, never its inputs, its host or its run
-      configuration. claude_code: the persona's gate-skill definition text the harness injected into the run's own stream,
-      derived by envelope rules PI-1..PI-4 (telemetry-event-envelope.yaml PARSER_VERSION 11;
-      rec-4433), so one definition hashes the same on every host. A run_persona producer: the rendered system
-      prompt it sends, which equals the persona contract's rendered_prompt_sha256 (Decision 206 cl.7). The two
-      producers hash different texts, so one persona's hashes are not expected to match across backends; within one
-      producer a changed definition is a changed hash. Run configuration (model, thinking, effort;
-      docs/contracts/inference-provider.yaml) and run inputs are outside the hash, so a reader that needs a
-      configuration change reads it from its own column or contract (rec-5072). Written on the run's open and close rows (Decision 199 cl.1).
+      One meaning on every producer: the definition the run was given, never its inputs, its host or its run configuration. claude_code: the persona's gate-skill definition text the harness injected into the run's own stream, derived by envelope rules PI-1..PI-4 (telemetry-event-envelope.yaml PARSER_VERSION 11), so one definition hashes the same on every host. A run_persona producer: the rendered system prompt it sends, which equals the persona contract's rendered_prompt_sha256 (Decision 206 cl.7). The two producers hash different texts, so one persona's hashes are not expected to match across backends; within one producer a changed definition is a changed hash. Run configuration (model, thinking, effort; docs/contracts/inference-provider.yaml) and run inputs are outside the hash, so a reader that needs a configuration change reads it from its own column or contract. Written on the run's open and close rows (Decision 199 cl.1).
     populated_by: "the claude_code and litellm producers. claude_code from parser_version 11, on a verdict persona's sub-agent run (open and close rows; src/turn_capture/persona_identity.py), NULL on its other runs; litellm on its top-level run (open and close), from the events header's rendered_prompt_sha256."
     dq_intent:
       required_when: {agent_type: [implement-agent, planning, code-review, decision-scout, plan-critique, canary-persona, terraform-plan-review]}
       pattern: "^[0-9a-f]{64}$"
+    # rec-5096 owns the wider NULL check, rec-5226 the claude_cli (T4.27) hash source. The test is
+    # tests/telemetry/test_definition_sha256_required.py.
     governance_notes_local: >-
-      required_when names every persona registry key, so a persona run's rows are refused at write without a hash
-      (operator, 2026-11-12); the column stays nullable because every other run carries none, and rec-5096 owns the wider
-      NULL check. It is undated: required_when is not a dateable rule kind.
-      tests/telemetry/test_definition_sha256_required.py keeps the list equal to the personas rows' registry_key set. A claude_cli persona run (T4.27)
-      has no hash source yet, so its rows would be refused until it has one (rec-5226).
+      required_when names every persona registry key, so a persona run's rows are refused at write without a hash; the column stays nullable because every other run carries none, and no wider NULL check stands, a declared residual. It is undated: required_when is not a dateable rule kind. A test keeps the list equal to the personas rows' registry_key set. A claude_cli persona run has no hash source yet, so its rows would be refused until it has one.
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-12-22", semantic_break: true, change_class: not_null_tighten, summary: "PLAN-terraform-plan-reviewer-contract (rec-6527): required_when gains terraform-plan-review.", migration_story: "census: 0 violators (2026-12-22): as the 2026-11-24 row, no stored row carries the new key."}
       - {date: "2026-11-24", semantic_break: true, change_class: not_null_tighten, summary: "PLAN-persona-canary-register (rec-5553): required_when gains canary-persona; semantics defers the claude_code derivation prose to its owning plan.", migration_story: "census: 0 violators (2026-11-24): agent_type is registry-validated at write, so no stored row carries canary-persona (precedent: 2026-11-16 row)."}
       - {date: "2026-11-16", semantic_break: true, change_class: not_null_tighten, summary: "PLAN-persona-run-identity-producer (rec-4433): definition_sha256 is required when agent_type is a persona registry key (write-enforced required_when, undated, every personas row's key), and semantics names envelope rules PI-1 and PI-2.", migration_story: "census: 0 violators (2026-11-16): no stored telemetry_agents row carries a persona key before claude_code parser_version 11, since claude_code wrote claude-code-subagent on every sub-agent row and the host-run sidecar's agent on a top-level row (no capture.yaml agent is a persona key), and the deploy smoke vector writes manual; from parser_version 11 every persona row carries its hash (rule PI-3). The production column add (2026-11-16, Decision 230 cl.4) precedes this rule (Decision 222 cl.1)."}
@@ -402,8 +395,8 @@ fields:
       - {date: "2026-10-29", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): one generic nullable host_run_ref column with a four-prefix pattern (gha, ecs, lambda, local), NULL on a sub-agent run.", migration_story: "Additive nullable column; no stored row changes. Production add owed (provision_telemetry_catalog, Decision 230 cl.4); until then it is pending_reconcile and the governed deploy holds the production telemetry writer and reader."}
 realization:
   produced: {write_boundary: [event_id, created_timestamp, tenant_id, project_id, session_id, observation_id, agent_run_id], claude_code: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, agent_type, agent_name, model, version, trigger, outcome, error, workflow_run_id, host_run_ref, definition_sha256], litellm: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, agent_type, model, version, trigger, outcome, error, workflow_run_id, host_run_ref, definition_sha256]}
-  unproduced: {rec-5484: [recs_created, queue_entries_written]}
-  retired: {rec-4711: [provider, findings_count, lambda_request_id]}
+  unproduced: [recs_created, queue_entries_written]
+  retired: [provider, findings_count, lambda_request_id]
 run_shapes:
   sub_agent:
     session_id: child
@@ -413,7 +406,7 @@ run_shapes:
     agent_type: "the persona's registry_key on a persona run (executor-personas.yaml personas rows), else the producer's registry key (claude-code-subagent for claude_code)"
     triggers: [subagent_sync, subagent_background]
     host_run_ref: "null"
-    rows: "one open row per spawn; one close row per completion notice (rec-4358)"
+    rows: "one open row per spawn; one close row per completion notice"
   top_level:
     session_id: root
     observation_id: "null"
@@ -429,38 +422,36 @@ governance:
   table_class: event
   partition_by: "history=year(session_started_at), month(session_started_at), day(session_started_at)"
   write_path: >-
-    Provisioned in the production telemetry catalog (Decision 230); production writes begin at PLAN-telemetry-production-flip; the writer is rec-4024's append verb, the rooted agent writer
-    (carrying session_id) on the append_events boundary. Append-only; no SCD2 merge, no in-place mutation.
+    Provisioned in the production telemetry catalog (Decision 230); written by the telemetry writer alone, each row
+    carrying session_id. Append-only; no SCD2 merge, no in-place mutation.
+# rec-5071 owns the two missing personas rows, rec-5227 the disagreeing-rows finding. The projection is
+# scripts/field_semantics_event_projection.py (_is_not_null).
 governance_notes: >-
   PERSONA RUN: a run whose instructions are a registered persona's definition (the personas rows of
   docs/contracts/executor-personas.yaml) carries that persona's registry_key in agent_type and the definition's hash in
   definition_sha256, on its open and close rows and on either run shape; outcome-parity reads group by (agent_type,
   persona_backend) (telemetry_observations.yaml persona_backend). Declared residuals: a custom named sub-agent is not a
   persona run (its definition is not in the transcript), and the judgment personas ci-rca and the advice consult have no
-  personas row yet, so their runs carry their agent's or the producer's key and a NULL definition_sha256 (rec-5071).
+  personas row yet, so their runs carry their agent's or the producer's key and a NULL definition_sha256.
   From parser_version 11 the claude_code producer writes a verdict persona's sub-agent run (envelope rules PI-1..PI-4):
   the persona is the first Skill call within the run's open bound that names a verdict persona's skill and has a
   readable injected definition, and every close row repeats its run's open row's agent_type and definition_sha256.
-  Rows of one run that still disagree are a data-quality finding (rec-5227), not a write rule: the rows arrive in
+  Rows of one run that still disagree are a data-quality finding, not a write rule: the rows arrive in
   different passes and batches, so the writer cannot see the run (Decision 210 cl.2).
   TOP-LEVEL RUN: a CI job running claude -p, a Fargate task, a Lambda or a local unattended run is its root session plus one open/close
   pair here (run_shapes.top_level: session_id the root, observation_id NULL, entity_ref '<root session entity_ref>/run', host_run_ref
   required); telemetry_sessions.surface tells the five run surfaces apart at read. From parser_version 8 the claude_code producer writes these rows for a
   claude -p run in GitHub Actions: ci-pass writes a host-run sidecar beside the root transcript (project_ref, agent as the source_registry key, content
   policy and host facts), rule P-5 lets the sidecar pin the project when the hook pin is absent (a disagreement defers the pass), the open row carries
-  agent_type, trigger (the host event name), workflow_run_id and host_run_ref, and the close rows mirror the root's session close rows. EVENT JOURNAL: telemetry_agents replaces the ROOTLESS telemetry_agent_invocations -- the
-  canonical addition is session_id (+ optional observation_id), rooting every agent row to its
-  session, now shaped as an open+close row pair keyed by the DERIVED agent_run_id (Decision 199,
-  amending Decision 95 clause 4, Decision 96 clauses 1 and 3, and Decision 97 clauses 1-4). Token
+  agent_type, trigger (the host event name), workflow_run_id and host_run_ref, and the close rows mirror the root's session close rows. EVENT JOURNAL (Decision 199): session_id (+ optional observation_id) roots every agent row to its session, and a run is an open+close row pair keyed by the DERIVED agent_run_id. Token
   totals and duration are DERIVED at read (tokens_input_total, tokens_output_total, tokens_cache_read_total and tokens_cache_creation_total via the child
-  session's own model_call observations; duration_seconds by pairing open/close rows) -- replacing
-  the contract_version 1 stored tokens_input/tokens_output/duration_seconds. findings_count/
+  session's own model_call observations; duration_seconds by pairing open/close rows). findings_count/
   recs_created/queue_entries_written stay STORED (observed once, at close, not aggregates over
   child rows). Identity (agent_run_id, session_id, observation_id) is derived at the write boundary
   per telemetry-event-envelope.yaml's normative hash spec. NULLABILITY AXES: a column is NOT NULL at write when `nullable` is false or dq_intent declares not_null, unless the field
-  carries `required_when`, which then governs (scripts/field_semantics_event_projection.py _is_not_null); every declared rule is write-enforced (Decision 210); a staged rule is spelled with exclude_before or an owned exemption. Provisioned in the production telemetry catalog (Decision 230). KNOWN GAP: rec-2173 (preflight telemetry health) and
-  the broader Phase 4 re-provisioning (rec-4024) are CODE follow-ons, not this contract.
+  carries `required_when`, which then governs; every declared rule is write-enforced (Decision 210); a staged rule is spelled with exclude_before or an owned exemption.
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the values; field_owners.yaml says who owns each unwritten column."}
   - {date: "2026-11-16", semantic_break: false, change_class: governance_note_add, summary: "PLAN-persona-run-identity-producer (rec-4433): PERSONA RUN note names the claude_code rule (parser_version 11, PI-1..PI-4) and owner rec-5227."}
   - {date: "2026-11-12", semantic_break: false, change_class: field_add, summary: "PLAN-persona-run-identity-contract (rec-4433): PERSONA RUN note, definition_sha256, persona-aware agent_type text, definition_sha256 unproduced under rec-4433."}
   - {date: "2026-10-30", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-claude-p-capture-adapter (rec-4424): top-level run rows from parser_version 8; realization moves two columns."}

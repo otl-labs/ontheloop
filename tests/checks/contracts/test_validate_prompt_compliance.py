@@ -4,6 +4,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from scripts.checks.contracts.validate_prompt_compliance import validate_prompt_compliance
+from tests.fixtures.declared_outcome import declared
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 class TestValidatePromptCompliance:
@@ -67,3 +69,32 @@ class TestValidatePromptCompliance:
             validate_prompt_compliance(failed)
 
         assert failed == []
+
+
+def test_declares_what_it_could_judge(fixture_project: Path) -> None:
+    """Without a session state no rule can judge a prompt, so files read are not files examined."""
+    for name in ("a", "b"):
+        (fixture_project / name).write_text("", encoding="utf-8")
+    compliance = MagicMock()
+    compliance.get_behavioural_invariant_sources.return_value = ["a", "b"]
+    compliance.parse_invariants.side_effect = lambda path: {"retro_lite_per_step": True} if path.name == "a" else {}
+    compliance.check_retro_lite_compliance.return_value = []
+    loader = "scripts.checks.contracts.validate_prompt_compliance._load_prompt_compliance"
+    with patch(loader, return_value=compliance):
+        compliance.parse_execution_state.return_value = {"total_steps": 0}
+        assert declared(validate_prompt_compliance) == ("examined", 1)
+        compliance.parse_execution_state.return_value = None
+        assert declared(validate_prompt_compliance)[0] == "skipped"
+    with patch(loader, return_value=None):
+        assert declared(validate_prompt_compliance)[0] == "skipped"
+
+
+def test_judges_prompts_without_the_log_store(fixture_project: Path) -> None:
+    compliance = MagicMock()
+    compliance.get_behavioural_invariant_sources.return_value = []
+    compliance.parse_execution_state.return_value = None
+    loader = "scripts.checks.contracts.validate_prompt_compliance._load_prompt_compliance"
+    with patch(loader, return_value=compliance), patch.dict("sys.modules", {"scripts.s3_log_store": None}):
+        failed: list[str] = []
+        validate_prompt_compliance(failed)
+    assert failed == []

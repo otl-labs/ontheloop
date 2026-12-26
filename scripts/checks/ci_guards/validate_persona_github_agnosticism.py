@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import require_source_roots, resolve_module
 from src.persona_hosts.image_pin import ImagePin, load_pin
 
 _PREFIX = "persona-github-agnosticism"
@@ -23,7 +24,6 @@ _CLIENTS = {"github", "ghapi", "githubkit", "github3", "octokit"}
 _LOCK_CLIENTS = {"pygithub", "ghapi", "githubkit", "github3.py"}
 _GH_STRING = re.compile(r"(^|[\s;&|`(])gh\s")
 _TOKEN = re.compile(r"\b(GITHUB_TOKEN|GH_TOKEN)\b")
-_FIRST_PARTY = ("scripts", "src")
 
 
 def _persona_files(root: Path, pin: ImagePin) -> list[Path]:
@@ -80,14 +80,11 @@ def _violations(path: Path, rel: str) -> list[str]:
 
 
 def _module_file(root: Path, module: str) -> Path | None:
-    base = root / module.replace(".", "/")
-    if base.with_suffix(".py").is_file():
-        return base.with_suffix(".py")
-    init = base / "__init__.py"
-    return init if init.is_file() else None
+    return resolve_module(module, root, require_source_roots(root))
 
 
 def _closure(root: Path) -> set[str]:
+    names = {r.name for r in require_source_roots(root)}
     seen: set[str] = set()
 
     def walk(path: Path) -> None:
@@ -106,7 +103,7 @@ def _closure(root: Path) -> set[str]:
             elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
                 mods = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
             for mod in mods:
-                if mod.split(".")[0] not in _FIRST_PARTY:
+                if mod.split(".")[0] not in names:
                     continue
                 parts = mod.split(".")
                 for i in range(1, len(parts) + 1):

@@ -2,8 +2,9 @@
 
 Pure: no network and no token. The GitHub-shaped inputs come from one shell-prepared file, prepared/review-context.json,
 written by review_context.py's fetch verb; everything else is read from the head snapshot as data (never imported,
-executed or installed) or, for rule text and the verdict App id, from base_root, the trusted main checkout. Lives in the
-shell package outside the persona image's build.copy, so persona code stays GitHub-agnostic (Decision 205 cl.2).
+executed or installed) or, for rule text, the source roots and the verdict App id, from base_root, the trusted main
+checkout. Lives in the shell package outside the persona image's build.copy, so persona code stays GitHub-agnostic
+(Decision 205 cl.2).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks._source_roots import PYPROJECT_REL, SourceRoot, SourceRootsError, require_source_roots
 from scripts.checks.verification import directory_moves
 from scripts.checks.verification import validate_weakening_candidates as weakening
 from scripts.personas import materialise, reference_hits, route, snapshot
@@ -91,6 +93,13 @@ def _base_yaml(base: Path, rel: str) -> Any:
         return yaml.safe_load(_base_read(base, rel))
     except yaml.YAMLError as exc:
         raise Unusable("input_unusable", f"{rel} does not parse at the base") from exc
+
+
+def _source_roots(base: Path) -> tuple[SourceRoot, ...]:
+    try:
+        return require_source_roots(base)
+    except SourceRootsError as exc:
+        raise Unusable("input_unusable", f"the source roots are unreadable at the base: {exc}") from exc
 
 
 def _section(text: str, prefix: str) -> str:
@@ -251,10 +260,13 @@ def _changed_pairs(files: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return pairs
 
 
-def _weakening(root: Path, ctx: dict[str, Any]) -> str:
+def _weakening(root: Path, ctx: dict[str, Any], base: Path) -> str:
     texts = {k: v for k, v in ctx["merge_base_texts"].items() if isinstance(v, str)}
+    texts[PYPROJECT_REL] = _base_read(base, PYPROJECT_REL)
 
     def read_head(rel: str) -> str | None:
+        if rel == PYPROJECT_REL:
+            return texts[rel]
         return _read(root, rel)[0] if _clean(rel) else None
 
     try:
@@ -355,11 +367,13 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
         "diff": review["diff"],
         "review_scope": json.dumps({"files": entries, "plan": plan_rel}, sort_keys=True),
         "review_scope_files": scope_files,
-        "reference_hits": reference_hits.reference_hits(root, files, review["merge_base_texts"], scope_files, plan_rel),
+        "reference_hits": reference_hits.reference_hits(
+            root, files, review["merge_base_texts"], scope_files, _source_roots(base), plan_rel
+        ),
         "project_context": context_doc,
         "review_exemptions": _section(_base_read(base, ARCHIVE), EXEMPTIONS_HEADER),
         "review_dispositions": _dispositions(base),
-        "weakening_candidates": _weakening(root, {**review, "files": files}),
+        "weakening_candidates": _weakening(root, {**review, "files": files}, base),
         "ci_results": _ci_results(base, review["check_runs"]),
         "change_evidence": _evidence(resolution, review),
         "review_guidance": _guidance(base),

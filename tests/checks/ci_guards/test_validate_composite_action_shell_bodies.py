@@ -19,6 +19,7 @@ from scripts.checks.ci_guards.validate_composite_action_shell_bodies import (
     scan_repository,
     validate_composite_action_shell_bodies,
 )
+from tests.fixtures.declared_outcome import declared
 
 _MODULE = "scripts.checks.ci_guards.validate_composite_action_shell_bodies"
 
@@ -575,3 +576,9 @@ class TestKnownViolatorBaselineRegistration:
             failed: list[str] = []
             validate_composite_action_shell_bodies(failed)
         assert any("missing from" in f and known in f for f in failed)
+
+
+def test_declares_the_composite_bodies_it_scanned() -> None:
+    scan = scan_repository()
+    assert declared(validate_composite_action_shell_bodies) == ("examined", sum(map(len, scan.values())))
+    assert sum(map(len, scan.values())) > len(scan["r3_bodies"]) > 0

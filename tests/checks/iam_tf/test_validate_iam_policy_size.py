@@ -16,6 +16,7 @@ import pytest
 
 from scripts.checks.iam_tf import validate_iam_policy_size as policy_size
 from scripts.checks.iam_tf.validate_iam_policy_size import POLICY_SIZE_LIMITS, validate_iam_policy_size
+from tests.fixtures.declared_outcome import declared
 
 _INLINE_LIMIT = POLICY_SIZE_LIMITS["aws_iam_role_policy"]
 _MANAGED_LIMIT = POLICY_SIZE_LIMITS["aws_iam_policy"]
@@ -372,3 +373,8 @@ def test_condition_expressions_skips_a_precondition_block_it_cannot_extract(monk
 
     monkeypatch.setattr(policy_size, "_extract_block", fake_extract)
     assert policy_size._condition_expressions(_WELL_FORMED_LIFECYCLE) == []
+
+
+def test_declares_the_policies_it_judged() -> None:
+    kind, count = declared(validate_iam_policy_size)
+    assert kind == "examined" and count

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -229,11 +230,13 @@ def test_dormant_refusal_is_recorded_with_its_owners() -> None:
     )
     assert "row rules live in a class a table contract docs/contracts/ops_execution_plans.yaml" in flat
     assert "dormant refusal on ops_execution_plans lifts only once those rules project into field_semantics.yaml" in flat
-    writer = yaml.safe_load((_CONTRACTS / "ducklake_writer.yaml").read_text(encoding="utf-8"))
+    text = (_CONTRACTS / "ducklake_writer.yaml").read_text(encoding="utf-8")
+    writer = yaml.safe_load(text)
     invariant = next(line for line in writer["audit_invariants"] if line.startswith("Dormant refusal"))
     for anchor in ("write_ops, update_ops and file_ops REFUSE", "ops_priority_queue", "ops_execution_plans", "naming dormant"):
         assert anchor in invariant, anchor
-    assert "create_ops_tables still provisions them" in invariant and "T4.3 c6" in invariant and "T4.5 c2" in invariant
+    assert "create_ops_tables still provisions them" in invariant
+    assert "T4.3 c6 and T4.5 c2 the two dormant tables" in comment_above(text, "audit_invariants")
     assert any(e["semantic_break"] is True and "dormant refusal" in e["summary"] for e in writer["amendment_log"])
     substrate = _norm((_CONTRACTS / "storage-substrate.yaml").read_text(encoding="utf-8"))
     assert "dormant: write_ops, file_ops and update_ops refuse this table" in substrate

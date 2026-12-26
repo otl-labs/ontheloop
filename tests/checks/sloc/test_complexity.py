@@ -4,8 +4,17 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import registry
+from scripts.checks._source_roots import source_dirs
 from scripts.checks.sloc.complexity import validate_complexity
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestValidateComplexity:
@@ -224,7 +233,7 @@ def _declared(root: Path) -> tuple[list[str], registry._Declaration | None]:
 def _measured_py(root: Path) -> int:
     return sum(
         1
-        for top in ("src", "scripts")
+        for top in source_dirs(root)
         for p in (root / top).glob("**/*.py")
         if p.name not in _EXCLUDED_NAMES and not _EXCLUDED_DIRS.intersection(p.parts)
     )

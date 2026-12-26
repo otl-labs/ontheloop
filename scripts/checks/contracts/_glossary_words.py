@@ -1,7 +1,7 @@
 """The relative-word matcher shared by validate_glossary and the rec portal's glossary_lint rule (Decision 240).
 
 Owner-concern: decide, for one text, which tokens are unqualified uses of "platform" or "product". Pure functions over
-text and the contract's identifiers; no file reads, so the check and the portal never disagree.
+text and the project's identifiers; no file reads, so the check and the portal never disagree.
 """
 
 from __future__ import annotations
@@ -23,16 +23,11 @@ _MAX_SPAN_WORDS = 6
 _BARE = frozenset({"platform", "platforms", "product", "products"})
 
 
-def identifiers(contract: dict[str, Any]) -> tuple[str, ...]:
-    """Every identifier token the contract's relative_words.identifiers text lists."""
-    text = str(contract.get("relative_words", {}).get("identifiers", ""))
-    found: list[str] = []
-    for raw in text.split():
-        token = raw.rstrip(",.")
-        lowered = token.lower()
-        if ("platform" in lowered or "product" in lowered) and lowered not in _BARE:
-            found.append(token)
-    return tuple(found)
+def identifiers(rows: dict[str, Any]) -> tuple[str, ...]:
+    """The names the file of role glossary_read_as lists, less any entry with no relative word inside a longer name."""
+    listed = rows.get("identifiers")
+    names = [n for n in listed if isinstance(n, str)] if isinstance(listed, list) else []
+    return tuple(n for n in names if ("platform" in n.lower() or "product" in n.lower()) and n.lower() not in _BARE)
 
 
 def say_instead(word: str, contract: dict[str, Any]) -> str:

@@ -24,6 +24,12 @@ from scripts.checks.hygiene.validate_episode_lookup_projection import (
     scan_paths,
     validate_episode_lookup_projection,
 )
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 def _write(tmp_path: Path, name: str, source: str) -> Path:

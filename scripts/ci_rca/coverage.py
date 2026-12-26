@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 
 from scripts import dependency_graph
+from scripts.checks._source_roots import declared_source_roots
 from scripts.checks.ci_guards._workflow_shell_bodies import _step_identity
 from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     _MODULE_AFTER_RE,
@@ -46,7 +47,7 @@ _ACTION_PREFIX_RE = re.compile(
     r"|\$GITHUB_ACTION_PATH|\$\{\{ github\.action_path \}\})/([\w./-]+)"
 )
 _OTHER_PREFIX_RE = re.compile(r"(?:\$\{\{ [\w.]+ \}\}|\$\{\w+\}|\$\w+)/")
-_PATH_RE = re.compile(r"(?<![\w./$}-])((?:scripts|src|config|bin|tests|\.claude|\.github)/[\w./-]+)")
+_OTHER_DIRS = ("config", "bin", "tests", ".claude", ".github")
 _JSON_SUFFIX = ".json"
 
 
@@ -300,6 +301,12 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
+def _path_re(root: Path) -> re.Pattern[str]:
+    """A project path in shell text: one that starts at a source root's first directory or at a fixed other one."""
+    tops = dict.fromkeys([*(r.directory.split("/")[0] for r in declared_source_roots(root).roots), *_OTHER_DIRS])
+    return re.compile(rf"(?<![\w./$}}-])((?:{'|'.join(map(re.escape, tops))})/[\w./-]+)")
+
+
 def _scan_text(text: str, base_dir: str, root: Path, known: list[str], scan: _Scan, where: str) -> None:
     text = _normalize(_blank_shell_comments(text), base_dir)
     scan.texts.append(text)
@@ -318,7 +325,7 @@ def _scan_text(text: str, base_dir: str, root: Path, known: list[str], scan: _Sc
                 scan.seeds.append((module + ".__main__", True))
             else:
                 scan.errors.append(f"{where}: package {module} has no __main__.py")
-    tokens = [m.group(1).rstrip(".,") for m in _PATH_RE.finditer(text)]
+    tokens = [m.group(1).rstrip(".,") for m in _path_re(root).finditer(text)]
     for name in known:
         if re.search(rf"(?<![\w./$}}-]){re.escape(name)}(?![\w-])", text):
             tokens.append(name)
@@ -383,7 +390,8 @@ def load(workflow: str | Path = WORKFLOW_REL, table: str | Path | None = None, r
     tbl = data if isinstance(data, dict) else {}
     known = [str(n) for n in tbl.get("known_top_level") or []]
     wf = yaml.safe_load(wf_path.read_text(encoding="utf-8")) or {}
-    errors: list[str] = []
+    declared = declared_source_roots(base)
+    errors = [] if declared.state == "declared" else [f"source roots: {declared.reason}"]
     steps = _scan_workflow(wf, base, known, errors)
     smoke_rel = tbl.get("smoke_workflow")
     smoke_wf: dict[str, Any] = {}

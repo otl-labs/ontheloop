@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 
 
 @registry.register("validate_decisions_local_writes", owner="platform")
@@ -50,7 +51,7 @@ def validate_decisions_local_writes(failed: list[str]) -> None:
     errors: list[str] = []
     scanned = 0
 
-    search_dirs = [scripts_dir]
+    search_dirs = [_common.ROOT / d for d in source_dirs(_common.ROOT, skip=("src",))]
     if personal_dir.exists():
         search_dirs.append(personal_dir)
 

@@ -1,0 +1,177 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: read-engine-contract-ships
+intent: >-
+  The read-engine contract ships whole. It names the telemetry reader by its contract file alone and no longer by the name of the function
+  deployed here, the last thing of ours in it, so its release row turns from split to plain (rec-6793, last part of rec-6775; T4.40 c32).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-read-engine-contract-ships.yaml
+phase: T4.40 (c32, a part of rec-6740; closes no criterion, c32 flips when rec-5589's last child closes)
+closes_criteria: []
+cites: [dec:235, dec:236, dec:282, dec:284, dec:290]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: >-
+      read_surface.named_verbs.mechanism says "served by the telemetry reader (ducklake_telemetry_reader.yaml)"; the deployed function's name
+      before the file name goes. No other value changes, single_backend.escape_hatch least of all. One terse amendment_log entry.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: The row of read-engine.yaml becomes release_schema_defaults, pins.split_max falls by one from its value on main, and one terse amendment_log entry says so.
+  - file: tests/checks/contracts/test_telemetry_production_cutover.py
+    action: Modify
+    purpose: >-
+      read_engine_problems requires the whole phrase "served by the telemetry reader (ducklake_telemetry_reader.yaml)" in the mechanism, whitespace
+      joined, where it asked for the function's name. _TELEMETRY_READER, which nothing else uses, goes. The node
+      test_read_engine_names_the_telemetry_reader_for_event_verbs keeps its name and its red case and gains two - the shared reader named as
+      the server, and the phrase without the contract file.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      RULE_CONTRACTS gains read-engine, so test_a_rule_contract_with_no_rows_of_our_own_ships builds its shipped form. The names are rewrapped on the
+      same number of lines, since the file stands at 486 of 500.
+bundled_recommendations: [rec-6793]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One sentence of a contract and one release row change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - shipped_contract returns a shipped form of read-engine.yaml, and no split row is left for it, which is rec-6793's acceptance command (VP 1).
+  - The mechanism must say who serves the event verbs and name that reader's contract; the shared reader in its place, or no contract file, is refused (VP 2).
+  - Every value of read-engine.yaml is as on main but the mechanism, which differs by the function's name alone (VP 3).
+  - split_max is one lower than on main (VP 3) and equals the number of split rows (validate_release_classification, VP 4).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6793's acceptance command and the node for the contract pass.
+    command: >-
+      test "$(grep -cE '^  docs/contracts/read-engine[.]yaml.*split:' docs/contracts/release-classification.yaml)" = 0 &&
+      bin/venv-python -m pytest -q "tests/release/test_shipped_contract_form.py::test_a_rule_contract_with_no_rows_of_our_own_ships[read-engine]"
+    expected: exit 0, one passed; red before (the row is split and the node does not exist).
+    fix_if: the contract still names something of ours; take the name out of the value, never add an exception
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: validate_release_classification asks the same of every contract with a plain row in every fast-tier and full-tier run.
+  - step: 2
+    phase: pre-deploy
+    action: The contract says who serves the event verbs, and the three wrong mechanisms are refused.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_telemetry_production_cutover.py::test_read_engine_names_the_telemetry_reader_for_event_verbs
+    expected: exit 0, one passed. The new assertion fails on main's sentence, which has the function's name inside the brackets.
+    fix_if: a wrong mechanism passes; tighten read_engine_problems, never drop a red case
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The graduated record telemetry-cutover-contract-text already runs this node.
+  - step: 3
+    phase: pre-deploy
+    action: On the committed build, against the merge base, only the function's name left read-engine.yaml and the pin fell by one.
+    command: |-
+      set -e; git fetch origin main --quiet
+      bin/venv-python - "$(git merge-base HEAD origin/main)" <<'PY'
+      import subprocess, sys, yaml
+      from pathlib import Path
+
+
+      def both(name):
+          path = f"docs/contracts/{name}.yaml"
+          old = subprocess.run(["git", "show", f"{sys.argv[1]}:{path}"], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+          return yaml.safe_load(old), yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+
+      def mechanism(doc):
+          return " ".join(doc["read_surface"]["named_verbs"].pop("mechanism").split())
+
+
+      old, new = both("read-engine")
+      assert len(new.pop("amendment_log")) == len(old.pop("amendment_log")) + 1
+      assert mechanism(new) == mechanism(old).replace("agent-platform-ducklake-telemetry-reader, ", "", 1)
+      assert new == old
+      old, new = both("release-classification")
+      assert new["pins"]["split_max"] == old["pins"]["split_max"] - 1
+      row = "docs/contracts/read-engine.yaml"
+      assert new["files"].pop(row) == "release_schema_defaults" and "split" in old["files"].pop(row)
+      assert new["files"] == old["files"]
+      print("only the name left")
+      PY
+    expected: exit 0 and the line printed.
+    fix_if: another value differs (restore it); the pin differs (main moved; merge it and subtract one from its value)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff, vacuous once merged.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: docs/contracts/read-engine.yaml
+    behavior: the mechanism names the telemetry reader as the server of the event verbs, by its contract file
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_telemetry_production_cutover.py::test_read_engine_names_the_telemetry_reader_for_event_verbs
+    red_green_expectation: red with the new assertion and main's sentence, green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the row is the plain bucket, so the build ships the contract
+    verification_step: 1
+    test_selector: "tests/release/test_shipped_contract_form.py::test_a_rule_contract_with_no_rows_of_our_own_ships[read-engine]"
+    red_green_expectation: red before (a split row is refused), green after
+constraints:
+  - >-
+    Decision 235: nothing is loosened. The new phrase is longer than the name it replaces, says who serves the verbs and where that reader is
+    described, and two more wrong mechanisms are refused. The row was split, so the shipping check never read the contract; now it does.
+  - Decision 284 delegates single_backend.escape_hatch alone to the operator, and rec-6775 settled it. That key stays byte for byte, so no approval is needed.
+  - "Decision 290 cl.7: the text stops quoting a deployed function's name; nothing is renamed."
+  - Each new amendment row is terse (Decision 282 cl.4) and carries the build day's date; no older row is edited by hand.
+  - No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+  - "Where an agent here still finds the function's name: the first comment lines of docs/contracts/ducklake_telemetry_reader.yaml, which the mechanism points to, and docs/contracts/build-lambda.yaml. A third copy in a comment here would be one more to keep in step."
+  - "Dependencies rec-6775 (#3623) and rec-6779 (#3579) are on main."
+  - "Graduated records that run the edited test files and are kept as they are, since their nodes keep their names: deployed-names-found-in-longer-names, prefixed-code-paths-found-in-shipped-contracts, shared-reader-holds-no-telemetry-grant, shipped-contract-reads-declared-source-roots, telemetry-cutover-contract-text, telemetry-cutover-stale-reference-guard, telemetry-writer-contract-states-production."
+  - "Nothing deploys: no changed path is in the ducklake deploy channel's pathspecs (scripts.ci.deploy_gate, read 2026-12-26), and no Lambda manifest names the contract."
+  - "Files shared with other work, whichever lands second takes main in: release-classification.yaml and its split_max (PR 3653, PLAN-shipped-contracts-name-shipped-ones, PLAN-plan-obligations-ship, PRs 3548 and 2731); test_shipped_contract_form.py (PR 3653, PLAN-timestamps-in-shipped-rules-found); test_telemetry_production_cutover.py, other functions (PLAN-contract-text-guards-can-fail); read-engine.yaml, its verb list and amendment_log (PLAN-persona-tool-filter in PR 3567, PLAN-cross-day-transcript-search in PR 3631)."
+  - "PLAN-shipped-contracts-name-shipped-ones (rec-7287) will judge the contract files that a shipping contract names. read-engine names two: ducklake_telemetry_reader.yaml ships, and ducklake_telemetry_content_reader.yaml is split today, which that rule lets pass, and ships whole with PR 3653."
+  - "Prototype on c7848864: /mnt/project-files/project-config/rec-6793/PROTOTYPE.diff (outside the repo). Steps 1 to 3 pass on it, and so do the fast tier's checks and tests; the full tier was not run. validate_weakening_candidates lists nothing on it. Selection: 42.6 to 161.7 s of tests against 180 allowed; red_overlap 2026-12-26: clear."
+  - "Decision-scout round 1: NO_FLAGS. CITE 235, 236, 282, 284, 290. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T4.23, T2.54). Serves: NS.1 2/5 -- The released contract describes the telemetry reader by its contract rather than by this deployment's AWS function name, so shipped text presumes no vendor resource. It is one sentence of one contract, and no port or adapter changes."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ff26f8b76a123fd4bf395e8b5a15f7d98dadfc02bf6727dcb5c5fb31ae1213d8"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160587369548"
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan/step-1", severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: "BUILD NOTE: VP 1's grep is rec-6793's acceptance word for word (read back 2026-12-26); both dependencies read closed", disposition: build-note}
+      - {id: "5d:scope-row-test-telemetry-production-cutover", severity: nit, origin: mechanical, anchor: "scope[tests/checks/contracts/test_telemetry_production_cutover.py]", subject: "BUILD NOTE: leave the node's present asserts as they are and add the two red cases after them, as in PROTOTYPE.diff; validate_weakening_candidates then lists nothing", disposition: build-note}
+      - {id: "5d:scope-row-read-engine", severity: nit, origin: judgement, anchor: "scope[docs/contracts/read-engine.yaml]", subject: "BUILD NOTE: _READ_BY starts with 'for the telemetry event journals, ', so the phrase is bound to the event clause; PROTOTYPE.diff holds it", disposition: build-note}
+      - {id: "12n:scope-row-test-shipped-contract-form", severity: nit, origin: mechanical, anchor: "scope[tests/release/test_shipped_contract_form.py]", subject: "BUILD NOTE: keep the tuple on its present number of lines and read plan_obligations' count after the edit", disposition: build-note}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "BUILD NOTE: closes_criteria stays empty; T4.40 c32 flips when rec-5589's last child closes", disposition: build-note}
+      - {id: "12o:verification_plan/step-4", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "BUILD NOTE: the rule is vp-red-before.yaml recursion_refusal; run step 4 as written", disposition: build-note}
+      - {id: "9:context", severity: nit, origin: judgement, anchor: "context", subject: "BUILD NOTE: no phase dependency; nothing to do", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two test files first; both nodes go red.
+  - docs/contracts/read-engine.yaml, then the row, split_max and the amendment entry of release-classification.yaml, on a branch that holds current main.
+  - Commit, then execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6793; read it back as closed. rec-6740 and rec-5589 stay open.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

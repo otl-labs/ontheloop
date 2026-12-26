@@ -70,6 +70,9 @@ def test_files_on_disk(tmp_path: Path) -> None:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("", encoding="utf-8")
     assert sr.require_source_roots(tmp_path) == ROOTS
+    assert sr.source_dirs(tmp_path) == ("scripts", NESTED) and sr.source_dirs(tmp_path, skip=("scripts",)) == (NESTED,)
+    names = [p.relative_to(tmp_path).as_posix() for p in sr.python_files(tmp_path)]
+    assert names == ["scripts/a.py", f"{NESTED}/__init__.py", f"{NESTED}/b.py"]
     assert sr.resolve_module("pkg", tmp_path, ROOTS) == tmp_path / NESTED / "__init__.py"
     assert sr.resolve_module("pkg.b", tmp_path, ROOTS) == tmp_path / NESTED / "b.py"
     assert sr.resolve_module("pkg.gone", tmp_path, ROOTS) is None

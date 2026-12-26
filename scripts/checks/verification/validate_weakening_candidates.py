@@ -26,6 +26,7 @@ from typing import Callable
 
 from scripts.checks import _common, registry
 from scripts.checks import _weakening_ast as wa
+from scripts.checks._source_roots import PYPROJECT_REL, prefixes, source_roots_from_pyproject_text
 from scripts.checks.verification._plan_amendment_candidates import plan_step_candidates
 from scripts.paths import contract_rel
 
@@ -49,8 +50,15 @@ def _is_test_path(path: str) -> bool:
     return path.startswith("tests/") and path.endswith(".py")
 
 
-def _is_source_path(path: str) -> bool:
-    return path.startswith(("scripts/", "src/")) and path.endswith(".py") and not _is_test_path(path)
+def _governed_prefixes(read_base: ReadFn, read_head: ReadFn) -> tuple[str, ...]:
+    """The source roots either side declares; every path when neither side declares any, so nothing goes unread."""
+    texts = [text for text in (read_base(PYPROJECT_REL), read_head(PYPROJECT_REL)) if text]
+    roots = [r for text in texts for r in source_roots_from_pyproject_text(text).roots]
+    return prefixes(roots) or ("",)
+
+
+def _is_source_path(path: str, governed: tuple[str, ...]) -> bool:
+    return path.startswith(governed) and path.endswith(".py") and not _is_test_path(path)
 
 
 def _bare_name(key: str) -> str:
@@ -236,7 +244,8 @@ def find_candidates(changed: list[tuple[str, str]], read_base: ReadFn, read_head
     test_m = sorted({p for s, p in changed if s == "M" and _is_test_path(p)})
     test_d = sorted({p for s, p in changed if s == "D" and _is_test_path(p)})
     test_added = sorted({p for s, p in changed if s in {"A", "??"} and _is_test_path(p)})
-    source_m = sorted({p for s, p in changed if s == "M" and _is_source_path(p)})
+    governed = _governed_prefixes(read_base, read_head)
+    source_m = sorted({p for s, p in changed if s == "M" and _is_source_path(p, governed)})
 
     all_test_paths = sorted(set(test_m) | set(test_d) | set(test_added))
 

@@ -155,10 +155,7 @@ def _arch_text(*, retired: str = "paths:\n    - .claude/skills/old/SKILL.md\n") 
 
 
 def _population_text() -> str:
-    return (
-        "ratchet:\n  grandfathered_max: 2\n  status_active_max: 0\n"
-        f"evaluator_coverage:\n  cd-alpha.yaml: {{triggers: ['{_TRIGGER}']}}\n"
-    )
+    return f"evaluator_coverage:\n  cd-alpha.yaml: {{triggers: ['{_TRIGGER}']}}\n"
 
 
 def _gate_tree(
@@ -222,7 +219,7 @@ def test_gate_fails_agent_surface_without_coverage_row(
         write_contract,
         class_d_yaml,
         surface="LIVE.md",
-        population="ratchet:\n  grandfathered_max: 2\n  status_active_max: 0\n",
+        population="evaluator_coverage: {}\n",
     )
     failed: list[str] = []
     validate_contract_drift(failed, contracts_dir=contracts)
@@ -255,7 +252,7 @@ def test_gate_fails_closed_on_malformed_table(
         write_contract,
         class_d_yaml,
         surface=None,
-        population="ratchet:\n  grandfathered_max: 2\n  status_active_max: 0\n",
+        population="evaluator_coverage: {}\n",
         arch="retired_surfaces:\n  paths: a-string\n",
     )
     failed: list[str] = []
@@ -275,7 +272,7 @@ def test_gate_fails_closed_on_malformed_coverage_table_and_unknown_row(
         write_contract,
         class_d_yaml,
         surface=None,
-        population="ratchet:\n  grandfathered_max: 2\n  status_active_max: 0\nevaluator_coverage: nope\n",
+        population="evaluator_coverage: nope\n",
     )
     failed: list[str] = []
     validate_contract_drift(failed, contracts_dir=contracts)
@@ -284,7 +281,7 @@ def test_gate_fails_closed_on_malformed_coverage_table_and_unknown_row(
     write_contract(
         contracts,
         "contract-population.yaml",
-        "ratchet:\n  grandfathered_max: 2\n  status_active_max: 0\nevaluator_coverage:\n  ghost.yaml: {triggers: [x]}\n",
+        "evaluator_coverage:\n  ghost.yaml: {triggers: [x]}\n",
     )
     failed = []
     validate_contract_drift(failed, contracts_dir=contracts)

@@ -10,6 +10,13 @@ from scripts.checks import _common, registry
 from scripts.checks.ops_governance import _manifest
 from scripts.checks.ops_governance import validate_recs_read_topology as topology
 from scripts.ci_rca.taxonomy import load_taxonomy
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 CLEAN_CLIENT = """from typing import Protocol
 

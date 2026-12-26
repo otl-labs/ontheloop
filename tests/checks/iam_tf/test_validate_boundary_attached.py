@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.checks.iam_tf.validate_boundary_attached import _resolve_name, validate_boundary_attached
+from tests.fixtures.declared_outcome import declared
 
 _BOUNDARY_ARN = '"arn:aws:iam::1234567890:policy/agent-platform-github-ci-apply-boundary"'
 
@@ -88,3 +89,8 @@ def test_no_tf_files_fails_loud(tmp_path: Path) -> None:
     with patch("scripts.checks._common.ROOT", tmp_path):
         validate_boundary_attached(failed)
     assert any("no .tf files" in f for f in failed)
+
+
+def test_declares_the_roles_it_judged() -> None:
+    kind, count = declared(validate_boundary_attached)
+    assert kind == "examined" and count

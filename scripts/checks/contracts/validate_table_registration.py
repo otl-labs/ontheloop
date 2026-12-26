@@ -1,6 +1,6 @@
 """Table-registration admission control (Decision 170).
 
-A CREATE TABLE under src/ that targets the shared ops_catalog namespace must resolve to a table
+A CREATE TABLE under src/ or the package folder that targets the shared ops_catalog namespace must resolve to a table
 name present in the live registry (ops_table_names() union control_table_names()). Landed
 alongside the control-table-class-and-counter-conformance plan (T2.26) because its own root cause
 was exactly this admission gap: ensure_entity_counters_table's `CREATE TABLE IF NOT EXISTS
@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import module_stem, require_source_roots, source_dirs
 
 _CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s*\{(\w+)\}\.\{(\w+)\}", re.IGNORECASE)
 
@@ -55,7 +56,7 @@ def _collect_import_sources(tree: ast.Module) -> dict[str, tuple[str, str]]:
 
 
 def _module_dotted_to_path(root: Path, dotted: str) -> Path | None:
-    candidate = root.joinpath(*dotted.split(".")).with_suffix(".py")
+    candidate = root / f"{module_stem(dotted, require_source_roots(root))}.py"
     return candidate if candidate.is_file() else None
 
 
@@ -114,13 +115,13 @@ def validate_table_registration(
     """Fail when a CREATE TABLE under src/ resolves to an unregistered ops_catalog table name.
 
     `src_dir` / `known_tables` / `catalog_alias` / `import_root` are test-isolation overrides;
-    production always scans ROOT/src against the live registry (ops_table_names() union
+    production always scans every declared source root but scripts against the live registry (ops_table_names() union
     control_table_names()), the live CATALOG_ALIAS value, and follows `from X import Y` one-hop
     imports rooted at ROOT (dotted paths like `src.common.ducklake_scd2_schema` are ROOT-relative).
     """
     print("\n=== Table registration admission control (Decision 170) ===")
     root = _common.ROOT
-    target_dir = src_dir if src_dir is not None else root / "src"
+    target_dirs = [src_dir] if src_dir is not None else [root / d for d in source_dirs(root, skip=("scripts",))]
     resolve_root = import_root if import_root is not None else root
 
     if known_tables is None or catalog_alias is None:
@@ -136,7 +137,7 @@ def validate_table_registration(
     violations: list[str] = []
     examined_count = 0
 
-    for path in sorted(target_dir.rglob("*.py")):
+    for path in sorted(p for d in target_dirs for p in d.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         matches = list(_CREATE_TABLE_RE.finditer(text))
         if not matches:

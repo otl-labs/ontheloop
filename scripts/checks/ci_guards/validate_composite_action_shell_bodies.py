@@ -262,6 +262,7 @@ def _r2_test_covers(script_name: str) -> bool:
 def validate_composite_action_shell_bodies(failed: list[str]) -> None:
     """Enforce R1 (thin-adapter output producers), R2 (literal-argv test coverage), and R3
     (ratcheted inline-body line-count baseline) across every .github/actions/**/action.yml.
+    The declared count is composite action bodies; workflow bodies are judged too, and not counted.
     """
     print(f"\n=== {_R3_SPEC.label} ===")
     scan = scan_repository()
@@ -348,6 +349,7 @@ def validate_composite_action_shell_bodies(failed: list[str]) -> None:
             )
 
     violations.extend(_workflow_shell_bodies.check_workflow_bodies(bodies))
+    registry.examined(sum(len(found) for found in scan.values()), unit="composite_action_shell_bodies")
 
     if violations:
         for v in violations:

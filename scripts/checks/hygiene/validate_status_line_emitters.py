@@ -8,6 +8,7 @@ from typing import Any, NamedTuple
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 from scripts.paths import role_rel
 
 
@@ -15,7 +16,7 @@ def roster_rel() -> str:
     return role_rel("status_sources")
 
 
-SCAN_ROOTS = ("scripts", "src", ".claude/hooks")
+HOOKS = ".claude/hooks"
 FORMATTER_HOMES = frozenset({"src/turn_capture/markers.py", "scripts/telemetry_capture/status_line.py"})
 _EMITTER = "emit_status"
 _FORMATTER = "format_" + "status_marker"
@@ -137,7 +138,7 @@ def emitter_errors(roster: Mapping[str, Any], modules: Mapping[str, ParsedModule
 
 def _load_modules(failed: list[str]) -> dict[str, ParsedModule]:
     modules: dict[str, ParsedModule] = {}
-    for root in SCAN_ROOTS:
+    for root in (*source_dirs(_common.ROOT), HOOKS):
         for path in sorted((_common.ROOT / root).glob("**/*.py")):
             rel = path.relative_to(_common.ROOT).as_posix()
             text = path.read_text(encoding="utf-8", errors="replace")

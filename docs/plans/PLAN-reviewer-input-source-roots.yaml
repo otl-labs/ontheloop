@@ -1,0 +1,192 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-input-source-roots
+implementation_declared: true
+intent: >-
+  The files that prepare the code reviewer's input read the declared list of source roots instead of keeping their own src and scripts
+  pair, so a changed file in packages/ontheloop-py/src/ontheloop reaches the reviewer with its old text and its import name, before the
+  first module moves there (rec-6820). The list always comes from main's checkout, never from the change under review.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-input-source-roots.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6820, a prerequisite of rec-5593 part 6 under T4.40 c36; closes no criterion)
+closes_criteria: []
+cites: [dec:205, dec:211, dec:235, dec:292, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/review_context.py
+    action: Modify
+    purpose: >-
+      BASE_PREFIXES goes. _base_paths keeps tests/ and adds prefixes(require_source_roots(route_mod.ROOT)), so the merge-base text of a
+      changed package file is fetched. route_mod.ROOT is main's checkout. An undeclared or invalid list raises inside fetch, which main()
+      already turns into the input_incomplete failure file. The module docstring says which files get a base text.
+    new_imports: [scripts.checks._source_roots]
+  - file: scripts/personas/reference_hits.py
+    action: Modify
+    purpose: >-
+      _module_name goes; path_to_module names a changed file. PRIORITY becomes AFTER_SOURCE (tests/, .github/), ranked after the roots
+      in their declared order, so scripts/ and src/ stay first and second and the package folder comes third. reference_hits takes the
+      roots as a required argument before plan_path and stays pure: it never reads a list itself.
+    new_imports: [scripts.checks._source_roots]
+  - file: scripts/personas/review_input.py
+    action: Modify
+    purpose: >-
+      build() reads the roots from base, the trusted main checkout, and passes them to reference_hits; an undeclared or invalid list is
+      Unusable input_unusable, like every other unreadable rule file at the base. _weakening takes base too, and answers both sides' read
+      of pyproject.toml with main's text, because rec-6827's find_candidates takes its folder list from those two reads and here the
+      head side is the change's own file.
+    new_imports: [scripts.checks._source_roots]
+  - file: scripts/checks/hygiene/validate_first_party_packages.py
+    action: Modify
+    purpose: The two PARTIAL_LIST_EXEMPT rows that carry rec-6820's id go; nothing else in the check changes.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: SA-29 also names review_context.py and review_input.py and says what they do without the list; one amendment_log row.
+  - file: tests/personas/test_reference_hits.py
+    action: Modify
+    purpose: >-
+      _run passes the three live roots. New test_a_package_file_is_named_by_its_import_name (module and __init__) and
+      test_callers_rank_in_the_declared_order_with_the_package_after_src, which also holds the live list to that order.
+  - file: tests/personas/test_review_context.py
+    action: Modify
+    purpose: >-
+      New test_base_text_is_read_for_a_package_file (a package file outside the declared folder is not fetched) and
+      test_undeclared_source_roots_fail_the_fetch.
+  - file: tests/personas/test_review_input.py
+    action: Modify
+    purpose: >-
+      The base fixture declares source roots. New test_source_roots_come_from_main_never_from_the_change (undeclared case included) and
+      test_a_change_cannot_hide_its_own_weakening.
+bundled_recommendations: [rec-6820]
+followon_recs: [rec-7158]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Three input-preparing modules read their folder list from the declared one; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A changed file under packages/ontheloop-py/src/ontheloop gets its merge-base text and the module term ontheloop.x, never packages.ontheloop-py.src.ontheloop.x.
+  - A change that edits [tool.mypy] files in its own pyproject.toml changes neither the module terms, nor the caller order, nor the weakening candidates the reviewer is shown.
+  - Callers under scripts/ rank before those under src/, as today; the package folder comes next, before tests/ and .github/.
+  - Without a declared list the reviewer's input is refused with the reason; it is never built from a guessed list.
+  - PARTIAL_LIST_EXEMPT holds no row with rec-6820's id, and no input of the persona image changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A package file gets its base text and its import name, callers keep their order, and an undeclared list fails the fetch.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_reference_hits.py::test_a_package_file_is_named_by_its_import_name
+      tests/personas/test_reference_hits.py::test_callers_rank_in_the_declared_order_with_the_package_after_src
+      tests/personas/test_review_context.py::test_base_text_is_read_for_a_package_file
+      tests/personas/test_review_context.py::test_undeclared_source_roots_fail_the_fetch -q
+    expected: exit 0; red before (no node exists; with only the modules unchanged, all four fail).
+    fix_if: a package file has no base text or a packages. module name, the order moved, or a missing list yields a context file
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-input-reads-declared-source-roots
+  - step: 2
+    phase: pre-deploy
+    action: The list is main's, whatever the change's own pyproject.toml says.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_review_input.py::test_source_roots_come_from_main_never_from_the_change
+      tests/personas/test_review_input.py::test_a_change_cannot_hide_its_own_weakening -q
+    expected: exit 0; red before (neither node exists; with only the modules unchanged, both fail).
+    fix_if: a folder only the change declares is named, or a constant changed under scripts/ is missing from the candidates
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-input-source-roots-from-main
+  - step: 3
+    phase: pre-deploy
+    action: The persona and guard suites pass, no assertion is removed, and the persona image check reads that no image input changed.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/personas tests/persona_contracts tests/checks/hygiene/test_validate_first_party_packages.py tests/checks/contracts/test__structural_assumptions.py tests/checks/contracts/test_validate_ports_contract.py -q
+      bin/venv-python -m scripts.ci.persona_image_changed --base "$(git merge-base origin/main HEAD)" | grep "run=false"
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-.*assert')" && echo no_assertion_removed
+    expected: the suites pass, the image line reads run=false, and no_assertion_removed prints
+    fix_if: a suite fails, an exempt row outlived its reason, or a changed file is in config/persona_image.yaml build.copy (then stop and tell the coordinator)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites that every full tier already runs, plus two claims about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
+test_obligations:
+  - source: scripts/personas/review_context.py
+    behavior: a changed package file's merge-base text is fetched
+    verification_step: 1
+    test_selector: tests/personas/test_review_context.py::test_base_text_is_read_for_a_package_file
+    red_green_expectation: red before (only scripts/ texts are fetched), green after
+  - source: scripts/personas/reference_hits.py
+    behavior: a package file is named by its import name, and callers rank in the declared order
+    verification_step: 1
+    test_selector: tests/personas/test_reference_hits.py::test_a_package_file_is_named_by_its_import_name
+    red_green_expectation: red before (reference_hits takes no roots and names no package module), green after
+  - source: scripts/personas/review_input.py
+    behavior: the roots come from main's checkout, and an undeclared list there refuses the input
+    verification_step: 2
+    test_selector: tests/personas/test_review_input.py::test_source_roots_come_from_main_never_from_the_change
+    red_green_expectation: red before (kit.a is not named), green after; red again if build() passes the head snapshot
+  - source: scripts/personas/review_input.py
+    behavior: a change that redeclares the source roots still shows its own weakening candidates
+    verification_step: 2
+    test_selector: tests/personas/test_review_input.py::test_a_change_cannot_hide_its_own_weakening
+    red_green_expectation: red before on a main that holds rec-6827's build (the input says there are no candidates), green after
+  - source: scripts/checks/hygiene/validate_first_party_packages.py
+    behavior: no exemption outlives its reason
+    verification_step: 3
+    test_selector: tests/checks/hygiene/test_validate_first_party_packages.py::test_every_exempt_row_still_needs_its_exemption
+    red_green_expectation: green before; red once the modules change while the two rows stay; green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: SA-29 names the reviewer's input files within the row's byte limit
+    verification_step: 3
+    test_selector: tests/checks/contracts/test__structural_assumptions.py::test_real_sibling_has_no_findings
+    waiver_reason: An edit to a registry row's text; the ports check and its live-tree test already hold the row's shape and size, and no code reads the sentence.
+constraints:
+  - The list of source roots is read from main's checkout only, never from the head snapshot (Agents in GitHub's term, on rec-6820).
+  - The order of scripts/ and src/ among the callers does not change.
+  - No persona prompt, contract, image input or workflow file is edited.
+  - No row is added to PARTIAL_LIST_EXEMPT (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Order: build before rec-6817. rec-6827 rewrites the neighbouring rows of PARTIAL_LIST_EXEMPT and makes find_candidates read pyproject.toml through its two readers. It is on main as f6402111 (PR 3583); step 2's second node is red before only there. PLAN-persona-chain-onto-resolver (rec-5960, unbuilt) edits reference_hits.py and review_input.py on other lines; whichever builds second rebases."
+  - "Why review_input.py is in scope beside the two files the rec names: it is the one caller of reference_hits and the one place that holds main's checkout (base_root). Its _weakening edit keeps the agreed term true after rec-6827: without it a change that redeclares its source roots reads as having no weakening candidates. The CI check of the same name reads main's side with git and is not affected."
+  - "Where it runs: persona-verdict.yml's prepare job, from main's checkout under python -I, with pyyaml and pydantic installed and OTL_PROJECT_ROOT pinned to that checkout. _source_roots needs only yaml (through scripts.paths), which tests/personas/test_run.py's import table already allows."
+  - "Prototype on PR 3583's head 33704402, tested: 4,677 tests across personas, persona_contracts, verification, ci_guards, release and the guard's file; review_context.py and review_input.py 100% covered, reference_hits.py misses one line that main misses too. validate_first_party_packages, environment_reads, import_contracts, release_import_boundary, contract_drift, test_count_coupling and sloc_limits are clean. The full tier was not run on it. Patch: /mnt/project-files/installable-package/rec-6820/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Real changes compared, old module against new: 59c7cb51 (31 files) and 722f2873 (12 files) give identical output; 7047852c and 3124ae24, which touch the package, gain only ontheloop module terms and lose none."
+  - "Graduated shards that name the edited test files are kept unchanged: after-merge-review-rules-units, code-reviewer-add-units, review-input-moved-entry-summary."
+  - "red_overlap 2026-12-25: clear, no open red. Selection budget: breadth_waived (246 of 1,642 test modules; the persona modules and the contract row are widely reached). Inherent to the change."
+  - "tests/ stays a literal in both files, as today; the tools that will read the declared test roots instead are rec-6830, after rec-6135."
+  - "rec-7158 (follow-on, not a deferred half): the bundle's import following in review_input._imports does not find ontheloop.x. It widens what the reviewer is given, so it needs its own word from Agents in GitHub."
+  - "Decision-scout round 1 NO_FLAGS. CITE 205, 211, 235, 292, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4 (T4.32, T2.54, T4.23, T2.53). Serves: NS.7 3/5 -- the reviewer reads whatever source folders a project declares instead of assuming src/ and scripts/."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:835d49f98c94da1a97febd1d2f69963700c9cfbe083a29ca3b6a5e5916411f1e"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 5, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160031466361", findings: [{id: "5d:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "The constraint means the persona contracts under docs/contracts/personas/ and every input in config/persona_image.yaml build.copy; the SA-29 edit in structural-assumptions.yaml is planned.", disposition: build-note}, {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "The ranking half of this row is held by step 1's second node, test_callers_rank_in_the_declared_order_with_the_package_after_src; see it fail before the change too.", disposition: build-note}, {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "Step 4 is the only evidence for the full tier; the prototype's figures and the red_overlap line are as of 2026-12-25 and prove nothing about the build.", disposition: build-note}, {id: "6:context[8]", severity: nit, origin: judgement, anchor: "context[8]", subject: "The tests/ and .github/ literals stay; rec-6830 owns moving tests/ onto the declared test roots. Say so in the PR body if the reviewer asks.", disposition: build-note}, {id: "10:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "Do execution step 1's open-PR check before touching the three modules, and rebase if rec-5960 or another scripts/personas change has landed.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Check that main holds f6402111 (rec-6827's build) and that no open PR edits the three persona modules or their tests; if one does, stop and tell the coordinator.
+  - The three test files first; see the six new nodes fail on the unchanged modules.
+  - reference_hits.py, review_context.py and review_input.py, then the two exemption rows, SA-29 and the two graduation shards.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - After the merge, read the prepare job of the next code pull request's persona-verdict run on the new main; its review-context line must read files=N, not failed. If it failed, revert.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

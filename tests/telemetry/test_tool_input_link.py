@@ -14,14 +14,14 @@ from scripts.paths import role
 from scripts.telemetry_verify.joins import load_telemetry_joins
 from src.turn_capture import refs
 from tests.fixtures import turn_capture_corpus as corpus
+from tests.fixtures.contract_comments import comment_above
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "docs" / "contracts"
 LINK_ID = "tool_call_open_to_tool_input"
 OPEN_SUFFIX = "/tool_call_open"
 _ENTRY_FIELDS = {
-    "from", "to", "key", "cardinality", "grammar_owner", "producers", "holds_from_parser_version", "pinned_by",
-    "description",
+    "from", "to", "key", "cardinality", "grammar_owner", "producers", "holds_from_parser_version", "description",
 }  # fmt: skip
 
 
@@ -58,7 +58,10 @@ class TestToolInputLink:
     def test_entry_declares_every_field(self) -> None:
         entry = _load("_joins.yaml")["ref_links"][LINK_ID]
         assert set(entry) == _ENTRY_FIELDS
-        assert entry["pinned_by"] == "tests/telemetry/test_tool_input_link.py"
+        raw = (CONTRACTS / "_joins.yaml").read_text(encoding="utf-8")
+        assert "Pinned by tests/telemetry/test_tool_input_link.py." in comment_above(
+            raw, "ref_links", LINK_ID, "grammar_owner"
+        )
         assert entry["producers"] == ["claude_code"]
         assert (ROOT / entry["grammar_owner"].split(" ")[0]).is_file()
 

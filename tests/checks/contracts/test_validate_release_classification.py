@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import _structural_assumptions
 from scripts.checks.contracts import validate_release_classification as mod
 
 RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
@@ -287,6 +288,15 @@ def test_live_table_classifies_every_tracked_file() -> None:
     assert failed == []
     declaration = registry.pop_declaration()
     assert declaration is not None and declaration.kind == "examined" and declaration.count > 0
+
+
+def test_session_probes_do_not_ship() -> None:
+    probes = ["scripts/session/deployment_approval_probe.py", "scripts/session/workflow_dispatcher_probe.py"]
+    table = mod.release_table.load()
+    assert [table.resolve(p).bucket for p in probes] == [RO, RO]
+    assert table.resolve("scripts/session/merge_step.py").bucket == CE
+    excused = [row["location"] for row in _structural_assumptions.load_structural_assumptions()]
+    assert excused and not set(probes) & set(excused)
 
 
 def test_live_table_fails_on_new_unclassified_contract() -> None:

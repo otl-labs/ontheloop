@@ -175,6 +175,19 @@ class TestLoad:
         (target / "contract-population.yaml").write_text("amendment_log_retention: {keep_full: 3}\n", encoding="utf-8")
         assert ar.load_retention(tmp_path) == {"keep_full": 3}
 
+    def test_the_exemption_is_the_projects_own_and_unreadable_means_none(self, tmp_path: Path) -> None:
+        contract, own = tmp_path / "docs" / "contracts", tmp_path / "ontheloop" / "contracts"
+        contract.mkdir(parents=True)
+        own.mkdir(parents=True)
+        (contract / "contract-population.yaml").write_text(
+            "amendment_log_retention: {keep_full: 3, exempt_files: [old.yaml]}\n", encoding="utf-8"
+        )
+        for text in ("[unclosed\n", "amendment_log_retention: {exempt_files: x.yaml}\n", "other: 1\n"):
+            (own / "population.yaml").write_text(text, encoding="utf-8")
+            assert ar.load_retention(tmp_path) == {"keep_full": 3}, text
+        (own / "population.yaml").write_text("amendment_log_retention: {exempt_files: [x.yaml]}\n", encoding="utf-8")
+        assert ar.load_retention(tmp_path) == {"keep_full": 3, "exempt_files": ["x.yaml"]}
+
 
 def test_adding_a_row_past_keep_full_without_compacting_fails() -> None:
     base = [_full(n) for n in range(5)]

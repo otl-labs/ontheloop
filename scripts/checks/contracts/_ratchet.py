@@ -1,4 +1,4 @@
-"""Class D population ratchet: the two `contract-population.yaml` `ratchet:` pins
+"""Class D population ratchet: the two `ratchet:` pins of path role contract_population_rows
 (grandfathered_max, status_active_max), their direction checks, and the pin-vs-census equality
 binding (migration-step-3-grandfathering).
 
@@ -14,6 +14,9 @@ to lower the matching debt pin in the same PR.
 No import of scripts.checks.contracts._population here (that module re-imports THIS one) -- the
 pin-vs-census binding below takes plain {pin_key: live_value} dicts, never the Census dataclass,
 to keep this a one-directional dependency.
+
+The pins stood in contract-population.yaml before rec-6773. The base of a pin is still read there when the base has none in
+the rows file, so a change that moves the pins is held to the values it moves.
 """
 
 from __future__ import annotations
@@ -24,9 +27,10 @@ from typing import Callable
 import yaml
 
 from scripts.checks import _marker_guard
-from scripts.paths import contract_rel
+from scripts.paths import contract_rel, role_rel
 
-_RATCHET_REL_PATH = contract_rel("contract-population.yaml")
+_ROWS_ROLE = "contract_population_rows"
+_FORMER_REL_PATH = contract_rel("contract-population.yaml")
 _RATCHET_TOKEN = "raise-approved"
 
 GRANDFATHERED_MAX_KEY = "grandfathered_max"
@@ -37,7 +41,7 @@ PIN_KEYS: tuple[str, ...] = (GRANDFATHERED_MAX_KEY, STATUS_ACTIVE_MAX_KEY)
 
 def _make_pin_spec(label: str) -> _marker_guard.RegistrySpec:
     return _marker_guard.RegistrySpec(
-        rel_path=_RATCHET_REL_PATH,
+        rel_path=role_rel(_ROWS_ROLE),
         token=_RATCHET_TOKEN,
         gated_direction="up",
         extractor=_marker_guard.make_flat_extractor(_RATCHET_TOKEN, value_type=int),
@@ -62,75 +66,94 @@ _SPEC_BY_KEY: dict[str, Callable[[], _marker_guard.RegistrySpec]] = {
 }
 
 
-def validate_ratchet_pins(contracts_dir: Path) -> tuple[dict[str, int], list[str]]:
-    """Strict type/shape check of both ratchet pins from the PARSED (not regex) YAML, read
-    from the injected `contracts_dir` -- never _common.ROOT. Each pin: int, not bool,
-    non-negative. Returns (pins, errors): `pins` carries only the pins that parsed cleanly (never
-    a sentinel 0 for a missing/malformed one); a missing file or non-mapping document returns
-    ({}, []) or ({}, [error]) respectively -- mirrors the pre-split single-pin function's
-    (None, []) "nothing to check" contract, but empty-dict-shaped since callers now iterate.
-    """
-    path = contracts_dir / "contract-population.yaml"
-    if not path.exists():
-        return {}, []
+def _ratchet_block(path: Path) -> tuple[dict[str, object] | None, str | None]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        return {}, [f"contract-population.yaml: could not parse for ratchet check: {exc}"]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        return None, f"{path.name}: could not parse for ratchet check: {exc}"
     if not isinstance(data, dict):
-        return {}, ["contract-population.yaml: not a YAML mapping"]
+        return None, f"{path.name}: not a YAML mapping"
     ratchet = data.get("ratchet")
     if not isinstance(ratchet, dict):
-        return {}, ["contract-population.yaml: ratchet block is missing"]
+        return None, f"{path.name}: ratchet block is missing"
+    return ratchet, None
+
+
+def validate_ratchet_pins(rows_path: Path | None) -> tuple[dict[str, int], list[str]]:
+    """Strict type/shape check of both ratchet pins from the PARSED (not regex) YAML, read from the given rows
+    file -- never _common.ROOT. Each pin: int, not bool, non-negative. Returns (pins, errors): `pins` carries only the
+    pins that parsed cleanly (never a sentinel 0 for a missing/malformed one); no file means nothing to check here
+    (pins_lost answers for a file that went away)."""
+    if rows_path is None or not rows_path.exists():
+        return {}, []
+    ratchet, error = _ratchet_block(rows_path)
+    if ratchet is None:
+        return {}, [str(error)]
 
     pins: dict[str, int] = {}
     errors: list[str] = []
     for key in PIN_KEYS:
         if key not in ratchet:
-            errors.append(f"contract-population.yaml: ratchet.{key} is missing")
+            errors.append(f"{rows_path.name}: ratchet.{key} is missing")
             continue
         value = ratchet[key]
         if isinstance(value, bool) or not isinstance(value, int):
-            errors.append(f"contract-population.yaml: ratchet.{key} must be a non-bool int, got {value!r}")
+            errors.append(f"{rows_path.name}: ratchet.{key} must be a non-bool int, got {value!r}")
             continue
         if value < 0:
-            errors.append(f"contract-population.yaml: ratchet.{key} must be non-negative, got {value!r}")
+            errors.append(f"{rows_path.name}: ratchet.{key} must be non-negative, got {value!r}")
             continue
         pins[key] = value
     return pins, errors
 
 
+def pins_in_contract(contract_path: Path) -> list[str]:
+    """A pin in the contract itself, which no check would bind to the census."""
+    ratchet = _ratchet_block(contract_path)[0] if contract_path.exists() else None
+    return [
+        f"{contract_path.name}: ratchet.{key} belongs in the file of path role {_ROWS_ROLE}"
+        for key in PIN_KEYS
+        if key in (ratchet or {})
+    ]
+
+
+def _base_entry(entry_key: str, reader: Callable[[str], str | None]) -> _marker_guard.MarkerEntry | None:
+    spec = _SPEC_BY_KEY[entry_key]()
+    for rel_path in (spec.rel_path, _FORMER_REL_PATH):
+        entry = spec.extractor(reader(rel_path) or "").get(entry_key)
+        if entry is not None:
+            return entry
+    return None
+
+
+def pins_lost(rows_path: Path, base_reader: Callable[[str], str | None]) -> list[str]:
+    """Every pin the base has when the change leaves no rows file at all; a missing key is validate_ratchet_pins's finding."""
+    if rows_path.exists():
+        return []
+    return [
+        f"{key}: the base has this pin and the change has no {_ROWS_ROLE} file."
+        for key in PIN_KEYS
+        if _base_entry(key, base_reader) is not None
+    ]
+
+
 def check_pin_direction(
     entry_key: str,
-    contracts_dir: Path,
+    rows_path: Path,
     current_value: int,
     *,
     base_reader: Callable[[str], str | None] | None = None,
 ) -> list[str]:
-    """Diff-guard over one pin's value (mirrors the pre-split single-pin
-    `check_ratchet_direction`, generalized to either of the two PIN_KEYS), reusing
-    scripts.checks._marker_guard's shared extractor/authorization primitives -- but reading
-    CURRENT text from the injected `contracts_dir` (never _common.ROOT), which is what lets this
-    obey a tmp_path fixture. A base file that does not exist (this plan's own landing PR) or that
-    carries no entry for `entry_key` (a brand-new pin -- both new pins added by this plan) skips
-    the direction comparison entirely -- a brand-new pin key is never gated on its own addition."""
+    """Diff-guard over one pin's value, reusing scripts.checks._marker_guard's shared extractor/authorization
+    primitives -- but reading CURRENT text from the given rows file (never _common.ROOT), which is what lets this
+    obey a tmp_path fixture. A base with no entry for `entry_key` in either home (a brand-new pin) skips the direction
+    comparison -- a brand-new pin key is never gated on its own addition."""
     spec = _SPEC_BY_KEY[entry_key]()
-    reader = base_reader or _marker_guard.default_base_reader
-    base_text = reader(spec.rel_path)
-    if base_text is None:
+    base_entry = _base_entry(entry_key, base_reader or _marker_guard.default_base_reader)
+    if base_entry is None or current_value <= base_entry.value:
         return []
 
-    base_entries = spec.extractor(base_text)
-    base_entry = base_entries.get(entry_key)
-    if base_entry is None:
-        return []
-    if current_value <= base_entry.value:
-        return []
-
-    current_path = contracts_dir / "contract-population.yaml"
-    current_text = current_path.read_text(encoding="utf-8")
-    current_entries = spec.extractor(current_text)
-    entry = current_entries.get(entry_key)
+    entry = spec.extractor(rows_path.read_text(encoding="utf-8")).get(entry_key)
     marker = entry.marker if entry is not None else None
     if marker is None:
         return [
@@ -147,18 +170,18 @@ def check_pin_direction(
 
 
 def check_ratchet_direction(
-    contracts_dir: Path,
+    rows_path: Path,
     current_value: int,
     *,
     base_reader: Callable[[str], str | None] | None = None,
 ) -> list[str]:
     """Back-compat single-pin (grandfathered_max) wrapper around check_pin_direction."""
-    return check_pin_direction(GRANDFATHERED_MAX_KEY, contracts_dir, current_value, base_reader=base_reader)
+    return check_pin_direction(GRANDFATHERED_MAX_KEY, rows_path, current_value, base_reader=base_reader)
 
 
-def validate_ratchet_pin(contracts_dir: Path) -> tuple[int | None, list[str]]:
+def validate_ratchet_pin(rows_path: Path | None) -> tuple[int | None, list[str]]:
     """Back-compat single-pin (grandfathered_max) wrapper around validate_ratchet_pins."""
-    pins, errors = validate_ratchet_pins(contracts_dir)
+    pins, errors = validate_ratchet_pins(rows_path)
     if errors:
         return None, errors
     if GRANDFATHERED_MAX_KEY not in pins:

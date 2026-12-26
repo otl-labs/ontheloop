@@ -62,3 +62,4 @@ def validate_hermeticity_flags(failed: list[str], _cmd: list[str] | None = None)
         failed.append("hermeticity-flags: '--disable-socket' missing from pyproject.toml addopts")
     if not any(opt.startswith("--allow-hosts") for opt in addopts):
         failed.append("hermeticity-flags: '--allow-hosts' missing from pyproject.toml addopts")
+    registry.examined(len(_UNIT_TEST_HERMETICITY_FLAGS) + 3, unit="hermeticity_flags")
