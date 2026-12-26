@@ -332,18 +332,32 @@ def _leg_classification(snap: _Snap, external: dict[str, list[str]]) -> list[str
     return errs
 
 
-def _moves(root: Path, base: str) -> list[tuple[str, str]]:
-    idx = _run(root, "rev-parse", "--git-path", "index").stdout.strip()
+def _git_error(proc: subprocess.CompletedProcess[str], what: str) -> str | None:
+    if proc.returncode == 0:
+        return None
+    lines = proc.stderr.strip().splitlines() or ["no message"]
+    return f"git {what} exited {proc.returncode} ({lines[-1]})"
+
+
+def _moves(root: Path, base: str) -> tuple[list[tuple[str, str]], str | None]:
+    """The renames and copies since base, and why they could not be read (then the list is empty)."""
+    located = _run(root, "rev-parse", "--git-path", "index")
+    if error := _git_error(located, "rev-parse"):
+        return [], error
+    idx = located.stdout.strip()
     idx_path = Path(idx) if os.path.isabs(idx) else root / idx
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir) / "index"
         if idx_path.exists():
             shutil.copy(idx_path, tmp)
         env = {**os.environ, "GIT_INDEX_FILE": str(tmp)}
-        _run(root, "add", "-A", env=env)
-        out = _run(root, "diff", "--cached", "-M", "-C", "--name-status", base, env=env).stdout
-    rows = [line.split("\t") for line in out.splitlines()]
-    return [(r[1], r[2]) for r in rows if len(r) == 3 and r[0][:1] in ("R", "C")]
+        if error := _git_error(_run(root, "add", "-A", env=env), "add"):
+            return [], error
+        diff = _run(root, "diff", "--cached", "-M", "-C", "--name-status", base, env=env)
+    if error := _git_error(diff, "diff"):
+        return [], error
+    rows = [line.split("\t") for line in diff.stdout.splitlines()]
+    return [(r[1], r[2]) for r in rows if len(r) == 3 and r[0][:1] in ("R", "C")], None
 
 
 def _kind_kept(old: str, new: str) -> bool:
@@ -422,12 +436,11 @@ def _ratchet_edges(base_snap: _Snap, head: _Snap, moves: list[tuple[str, str]], 
 
 
 def _leg_ratchet(root: Path, base: str, head: _Snap, base_snap: _Snap, parents: list[str]) -> list[str]:
-    moves = _moves(root, base)
-    return (
-        _ratchet_removals(base_snap, head)
-        + _ratchet_adapters(base_snap, head, moves)
-        + _ratchet_edges(base_snap, head, moves, parents)
-    )
+    errs = _ratchet_removals(base_snap, head)
+    moves, error = _moves(root, base)
+    if error:
+        return [*errs, f"move detection failed: {error}; the adapter-location and exception ratchets were not evaluated"]
+    return errs + _ratchet_adapters(base_snap, head, moves) + _ratchet_edges(base_snap, head, moves, parents)
 
 
 @registry.register("validate_vendor_sdk_boundary", owner="platform")
@@ -440,6 +453,7 @@ def validate_vendor_sdk_boundary(failed: list[str], root: Path | None = None) ->
     if head.boundary is None and head.present is False:
         errs.append(f"{_BOUNDARY} is absent")
     parents: list[str] = ["."]
+    unread = "the boundary files did not load" if errs else None
     if not errs:
         graph, gerrs = _graph(root, head.roots)
         errs += gerrs
@@ -450,11 +464,22 @@ def validate_vendor_sdk_boundary(failed: list[str], root: Path | None = None) ->
             pkg_errs, dir_count = _leg_packages(root, graph["dirs"])
             errs += pkg_errs + _leg_families(root, head) + _leg_classification(head, graph["external"])
             registry.examined(dir_count + len(graph["external"]), unit="directories and import names")
-            if not errs:
+            if errs:
+                unread = "an earlier leg failed"
+            else:
                 errs += _ratchet_phase(root, head, parents)
+        else:
+            unread = "the import graph could not be built"
+    if unread:
+        _skip_ratchet(f"{unread}; the ratchet leg did not run")
     for err in errs:
         print(f"  FAIL: {err}")
         failed.append(f"Vendor SDK boundary: {err}")
+
+
+def _skip_ratchet(reason: str) -> None:
+    registry.skipped(reason)
+    print(f"  SKIP: {reason} (ratchet leg)")
 
 
 def _ratchet_phase(root: Path, head: _Snap, parents: list[str]) -> list[str]:
@@ -463,13 +488,11 @@ def _ratchet_phase(root: Path, head: _Snap, parents: list[str]) -> list[str]:
     except RuntimeError as exc:
         return [f"diff base could not be resolved: {exc}"]
     if base is None:
-        registry.skipped("no diff base resolves; the ratchet leg needs one")
-        print("  SKIP: no diff base resolves (ratchet leg)")
+        _skip_ratchet("no diff base resolves; the ratchet leg needs one")
         return []
     base_snap = _load(root, base)
     if not base_snap.present:
-        registry.skipped("first authoring: no boundary at base")
-        print("  SKIP: first authoring: no boundary at base (ratchet leg)")
+        _skip_ratchet("first authoring: no boundary at base")
         return []
     if base_snap.errs:
         return base_snap.errs

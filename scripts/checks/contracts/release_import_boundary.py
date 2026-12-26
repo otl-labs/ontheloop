@@ -226,7 +226,11 @@ def validate_release_import_boundary(failed: list[str], root: Path | None = None
     except BoundaryError as exc:
         failed.append(f"{name}: diff base {base}: {exc}")
         return
-    new = unfunded(head, before, _moves(root, base)) if head.edges - before.edges else []
+    moves, error = _moves(root, base) if head.edges - before.edges else ([], None)
+    if error:
+        failed.append(f"{name}: move detection failed: {error}; a new import cannot be told from a moved one")
+        return
+    new = unfunded(head, before, moves)
     for importer, target in new:
         failed.append(f"{name}: {importer} ships but imports {target}, which is repository_only; {FIX}")
         print(f"  FAIL: {importer} -> {target}")
