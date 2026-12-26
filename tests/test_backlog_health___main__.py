@@ -14,6 +14,7 @@ from scripts.backlog_health import __main__ as cli
 from scripts.backlog_health import census as census_mod
 from scripts.backlog_health import escalate as escalate_mod
 from scripts.backlog_health import probe as probe_mod
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
 
 
 class TestBuildParser:
@@ -211,6 +212,31 @@ class TestCmdEscalate:
             escalate_mod.SOURCE_PREMISE_DEAD,
         ):
             assert f"{source}: 1 findings" in out
+
+    def test_refused_close_prints_the_other_classes_and_exits_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        handoff = {"probe_payload": [{"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"}]}
+        (tmp_path / cli._CENSUS_ARTIFACT).write_text(json.dumps(handoff))
+        (tmp_path / cli._PROBE_ARTIFACT).write_text(json.dumps({"main_sha": "x", "isolation_available": True, "verdicts": {}}))
+        first, *rest = escalate_mod.ALL_SOURCES
+        rows = [{"id": f"rec-{s}", "source": s, "status": "open"} for s in escalate_mod.ALL_SOURCES]
+        monkeypatch.setattr(census_mod, "read_open_recs", lambda **kwargs: rows)
+        monkeypatch.setattr(census_mod, "collect_recent_commits", lambda **kwargs: [])
+        monkeypatch.setattr(escalate_mod, "build_findings", lambda *a, **k: {s: [] for s in escalate_mod.ALL_SOURCES})
+
+        def update_rec(rec_id: str, fields: dict[str, Any], **kwargs: Any) -> bool:
+            if rec_id == f"rec-{first}":
+                raise AcceptanceVerdictRefused(f"{rec_id}: acceptance is no registered probe")
+            return True
+
+        monkeypatch.setattr("scripts.ops_data_portal.update_rec", update_rec)
+        assert cli.main(["escalate", "--artifact-dir", str(tmp_path)]) == 1
+        out, err = capsys.readouterr()
+        assert f"[backlog_health] FAIL: 1 refused close(s): {first}: rec-{first}: acceptance is no registered probe" in err
+        assert [line for line in out.splitlines() if "action=close" in line] == [
+            f"{s}: 0 findings (action=close, rec_id=rec-{s})" for s in rest
+        ]
 
     def test_missing_probe_artifact_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (tmp_path / cli._CENSUS_ARTIFACT).write_text(json.dumps({"probe_payload": []}))

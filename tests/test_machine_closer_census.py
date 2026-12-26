@@ -9,7 +9,10 @@ left with rec-6403.
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Callable
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -198,3 +201,143 @@ def test_monitor_sources_have_a_registered_probe() -> None:
         assert CLOSERS[module] == BASIS_BOUND, module
         for source in sources:
             assert _registered_probes(source), f"{module}: source {source!r} has no registered probe"
+
+
+def _refused_row(source: str, context: str = "c", title: str = "t") -> dict[str, Any]:
+    return {"id": "rec-77", "source": source, "status": "open", "context": context, "title": title, "file": "f"}
+
+
+def _backlog() -> Any:
+    from scripts.backlog_health import escalate
+
+    with patch.object(escalate, "build_findings", return_value={s: [] for s in escalate.ALL_SOURCES}):
+        return escalate.run_all_episodes({}, {}, [_refused_row(escalate.ALL_SOURCES[0])])
+
+
+def _capacity() -> Any:
+    from scripts.ci import actions_capacity_alarm as mod
+
+    contract = MagicMock(trigger_response="r")
+    contract.validity.min_evaluated_hours_24h = 0
+    row = _refused_row(mod.ALARM_SOURCE, context="class=capacity_breach breaching_hours=x")
+    with patch.object(mod, "breaching_hours", return_value=[]), patch.object(mod, "class_clear", return_value=True):
+        return mod.act(MagicMock(verdict="green"), [], contract, datetime.now(timezone.utc), "u", rows=[row])
+
+
+def _convergence() -> Any:
+    from scripts.convergence_health.escalate import escalate
+
+    with patch("scripts.convergence_health.escalate.over_threshold", return_value=False):
+        return escalate(MagicMock(), open_recs=[_refused_row("tf_convergence_stale")])
+
+
+def _code_drift() -> Any:
+    from scripts.convergence_health import code_drift
+
+    with (
+        patch.object(code_drift, "ducklake_stale_functions", return_value=([], "sha", "")),
+        patch.object(code_drift, "prod_stale_functions", return_value=([], "sha", "")),
+    ):
+        with pytest.raises(AcceptanceVerdictRefused, match="rec-77"):
+            code_drift.detect_ducklake_code_drift(open_recs=[_refused_row("ducklake_code_drift")])
+        return code_drift.detect_prod_code_drift(open_recs=[_refused_row("prod_code_drift")])
+
+
+def _dispatch() -> Any:
+    from scripts.convergence_health import dispatch_integrity as mod
+
+    row = _refused_row(mod.SOURCE, title=mod._TITLES[mod.BLIND], context=f"class={mod.BLIND}")
+    row["acceptance"] = mod.acceptance_for(mod.BLIND)
+    with patch.object(mod, "_class_matches", return_value=lambda rec: True):
+        return mod._episode(mod.BLIND, False, [], None, [row])
+
+
+def _cost() -> Any:
+    from scripts import cost_reconciliation as mod
+
+    with patch.object(mod, "find_open_cost_rec_for", return_value="rec-77"):
+        return mod.main(["--invoice", "tests/fixtures/cost_reconciliation/snapshot_clean.json", "--month", "2026-06"])
+
+
+def _probe_health() -> Any:
+    from scripts.ci_rca import probe_health as mod
+
+    with patch.object(mod, "find_open_probe_health_rec", return_value={"id": "rec-77"}):
+        return mod.escalate(0, 100, 0.0, [])
+
+
+def _dedup_gauge() -> Any:
+    from scripts.preflight import ci_rca_gauges as mod
+
+    with patch.object(mod, "find_open_dedup_effectiveness_rec", return_value={"id": "rec-77"}):
+        return mod._escalate_dedup_effectiveness("ok", [], {"total_fingerprinted": 0, "effectiveness": 1.0})
+
+
+def _sweep() -> Any:
+    from scripts.ci_rca import inactivity_sweep as mod
+
+    with (
+        patch.object(mod, "list_open_ci_rca_recs", return_value=[]),
+        patch.object(mod, "find_inactive_recs", return_value=[{"id": "rec-77"}]),
+    ):
+        return mod.main([])
+
+
+def _decision_census() -> Any:
+    from scripts.checks.decisions import append_only_census_recs as mod
+
+    merge = "a" * 40
+    row = {**_refused_row(mod.SOURCE, title=f"merge={merge}", context=f"merge={merge}"), "acceptance": f"merge={merge}"}
+    result = {"open": [], "replayed": [merge], "ledger_defects": []}
+    with patch.object(mod, "load_result", return_value=result):
+        return mod.main(["--file", "x"], rows=[row])
+
+
+def _episode() -> Any:
+    from scripts.rec_episode import run_episode
+
+    close = {"status": "closed", "resolution": "r"}
+    return run_episode(
+        source="x",
+        over_threshold=False,
+        build_fields=dict,
+        build_update=lambda e: None,
+        build_close=lambda e: close,
+        rows=[_refused_row("x")],
+    )
+
+
+# One driver per basis-bound closer: it reaches a close of rec-77 that update_rec's gate refuses.
+REFUSED_CLOSE_DRIVERS: dict[str, Callable[[], Any]] = {
+    "scripts/ci_rca/inactivity_sweep.py": _sweep,
+    "scripts/ci_rca/probe_health.py": _probe_health,
+    "scripts/preflight/ci_rca_gauges.py": _dedup_gauge,
+    "scripts/cost_reconciliation.py": _cost,
+    "scripts/rec_episode.py": _episode,
+    "scripts/checks/decisions/append_only_census_recs.py": _decision_census,
+    "scripts/backlog_health/escalate.py": _backlog,
+    "scripts/ci/actions_capacity_alarm.py": _capacity,
+    "scripts/convergence_health/code_drift.py": _code_drift,
+    "scripts/convergence_health/dispatch_integrity.py": _dispatch,
+    "scripts/convergence_health/escalate.py": _convergence,
+}
+
+
+def test_refused_close_drivers_cover_every_basis_bound_closer() -> None:
+    assert set(REFUSED_CLOSE_DRIVERS) == {rel for rel, kind in CLOSERS.items() if kind == BASIS_BOUND}
+
+
+@pytest.mark.parametrize("module", sorted(REFUSED_CLOSE_DRIVERS))
+def test_a_refused_close_ends_red_and_named(
+    module: str, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    raised = ""
+    with patch("scripts.ops_data_portal.update_rec", side_effect=AcceptanceVerdictRefused("rec-77: refused")) as update:
+        try:
+            code = REFUSED_CLOSE_DRIVERS[module]()
+        except AcceptanceVerdictRefused as exc:
+            code, raised = 1, str(exc)
+    assert update.called, f"{module}: the driver never reached a close"
+    assert code == 1, f"{module}: a refused close ended green ({code!r})"
+    out, err = capsys.readouterr()
+    assert "rec-77" in raised + out + err + caplog.text
