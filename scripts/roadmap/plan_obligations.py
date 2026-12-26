@@ -33,7 +33,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 import yaml
 
@@ -41,13 +41,20 @@ from scripts.checks import _common
 from scripts.paths import contract, contract_rel
 from scripts.roadmap import plan_decision_drafts, plan_lint, plan_rule_triggers
 
+ROOT: Path
+_CONTRACT_PATH: Path
 
-def __getattr__(name: str) -> Path:
+
+def _lazy_attr(name: str) -> Path:
     if name == "ROOT":
         return _common.ROOT
     if name == "_CONTRACT_PATH":
         return contract("plan-obligations.yaml")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 def _root() -> Path:
