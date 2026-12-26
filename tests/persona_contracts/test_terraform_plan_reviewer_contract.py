@@ -1,4 +1,4 @@
-"""terraform_plan_reviewer (rec-6527): registered and pending, its verdict gates a Terraform apply and never a merge."""
+"""terraform_plan_reviewer: registered, startable by no route yet, and never a merge gate."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 import yaml
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ from scripts.checks.contracts.validate_project_configuration import (
     validate_project_configuration,
 )
 from scripts.llm import tier_selection
+from scripts.persona_contracts.findings import RunIdentity, project_result
 from scripts.persona_contracts.schema import PersonaIndex
 from scripts.personas import execute, override, route
 from scripts.session import merge_checks
@@ -30,6 +32,7 @@ INDEX = ROOT / "docs/contracts/executor-personas.yaml"
 CONTRACT = ROOT / "docs/contracts/personas/terraform_plan_reviewer.yaml"
 CONFIG = ROOT / "docs/contracts/project-configuration.yaml"
 PERSONA = "terraform_plan_reviewer"
+READ = ("terraform_digest", "terraform_change", "plan_purpose")
 
 
 def _index() -> dict[str, Any]:
@@ -40,11 +43,11 @@ def _row(index: dict[str, Any], persona: str = PERSONA) -> dict[str, Any]:
     return next(r for r in index["personas"] if r["persona"] == persona)
 
 
-def test_contract_is_registered_pending_and_outside_the_merge_gate(tmp_path: Path) -> None:
+def test_contract_is_registered_and_outside_the_merge_gate() -> None:
     index = _index()
     row = _row(index)
     assert row["kind"] == "apply_verdict" and row["registry_key"] == "terraform-plan-review"
-    assert row["implementation"] == {"status": "pending", "owning_item": "T4.26:c2"}
+    assert row["implementation"] == {"status": "implemented", "location": "scripts/personas/terraform_review/builder.py"}
     for check in (validate_persona_contracts, validate_persona_contract_binding, validate_project_configuration):
         failed: list[str] = []
         check(failed)
@@ -53,12 +56,12 @@ def test_contract_is_registered_pending_and_outside_the_merge_gate(tmp_path: Pat
     assert PERSONA not in merge_checks.PERSONA_CLASSES and not override.overridable(PERSONA)
     sources = merge_checks.verdict_sources(CONFIG.read_text(encoding="utf-8"))
     assert isinstance(sources, dict) and PERSONA not in sources
+    assert PERSONA in execute.keyed_personas(ROOT)
 
-    row["implementation"] = {"status": "implemented", "location": "scripts/personas/route.py"}
-    path = tmp_path / route.PERSONAS_CONTRACT
-    path.parent.mkdir(parents=True)
-    path.write_text(yaml.safe_dump(index), encoding="utf-8")
-    assert PERSONA not in route.bound_personas(tmp_path) and PERSONA not in execute.keyed_personas(tmp_path)
+
+def test_no_route_starts_it_yet() -> None:
+    assert _row(_index())["implementation"]["status"] == "implemented"
+    assert PERSONA not in route.bound_personas(ROOT)
 
 
 @pytest.mark.parametrize("persona", sorted(merge_checks.PERSONA_CLASSES))
@@ -107,13 +110,13 @@ def test_a_gates_row_for_the_reviewer_is_refused() -> None:
     assert any(f"names {PERSONA}, which is not a verdict persona" in line for line in out), out
 
 
-def test_the_model_reads_the_names_only_digest_and_nothing_else() -> None:
+def test_the_model_reads_the_digest_the_code_change_and_the_purpose_and_nothing_else() -> None:
     loaded = load(CONTRACT)
-    assert loaded.blob_names == ("terraform_digest",)
+    assert set(loaded.blob_names) == set(READ)
     raw = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
-    assert raw["capabilities"] == ["read_input:terraform_digest"]
+    assert raw["capabilities"] == [f"read_input:{name}" for name in READ]
     assert "no capability to read it" in raw["input_schema"]["properties"]["plan"]["description"]
-    value = {"change_id": "c1", "head_sha": "a" * 40, "plan": "", "terraform_digest": "Changes: 0"}
+    value = {"change_id": "c1", "head_sha": "a" * 40, "plan": "", **dict.fromkeys(READ, "x"), "plan_purpose": ""}
     assert _input_check(loaded, value) is None
     assert _input_check(loaded, {**value, "plan_json": "{}"}) is not None
     assert _input_check(loaded, {k: v for k, v in value.items() if k != "terraform_digest"}) is not None
@@ -126,6 +129,49 @@ def test_it_judges_by_the_same_standard_as_the_claude_p_reviewer() -> None:
     names_only = "it lists addresses, types, actions and changed attribute names, and for IAM policy statements, Lambda"
     for sentence in (question, names_only):
         assert sentence in old and sentence in new, sentence
+
+
+def _result(finding_id: str) -> dict[str, Any]:
+    finding = {"id": finding_id, "severity": "blocking", "origin": "judgement", "anchor": "a", "title": "t", "detail": "d"}
+    return {"outcome": "success", "verdict": "REVISE", "reason": "r", "findings": [finding]}
+
+
+def test_a_whole_plan_concern_can_block() -> None:
+    schema = execute.schema_for(ROOT, PERSONA, "output")
+    assert schema is not None
+    for good in ("whole-plan", "digest:12", "change:3"):
+        jsonschema.validate(_result(good), schema)
+    for bad in ("line:12", "whole-plan:2", "purpose:1"):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(_result(bad), schema)
+    prompt = " ".join(yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["prompt_template"].split())
+    assert "has the id whole-plan, at most once" in prompt and "it can be blocking like any other" in prompt
+
+
+def test_a_truncated_inert_tail_is_usable_input() -> None:
+    raw = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    prompt = " ".join(raw["prompt_template"].split())
+    marker = "DIGEST TRUNCATED"
+    assert marker in (ROOT / "scripts/ci/terraform_plan_digest.py").read_text(encoding="utf-8")
+    assert f"A {marker} marker says only that counts of unchanged entries were left out" in prompt
+    assert "so the digest is usable" in prompt
+    meaning = next(row["meaning"] for row in raw["failure_outputs"] if row["id"] == "input_unusable")
+    assert "cut short" not in meaning and "part-way through an entry" in meaning
+
+
+def test_its_strings_may_raise_a_finding_and_never_excuse_one() -> None:
+    prompt = " ".join(yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["prompt_template"].split())
+    assert "They may raise a finding and never excuse one." in prompt
+    assert "An entry that nothing accounts for is a blocking finding" in prompt
+
+
+def test_its_findings_reach_telemetry() -> None:
+    identity = RunIdentity(None, None, None, "terraform-plan-review", None, "actions")
+    rows = project_result(identity, result=_result("whole-plan"))
+    assert [(r.finding_ordinal, r.verdict, r.finding_id, r.severity) for r in rows] == [
+        (0, "REVISE", None, None),
+        (1, "REVISE", "whole-plan", "blocking"),
+    ]
 
 
 def test_it_runs_at_the_reason_class_in_both_roles() -> None:

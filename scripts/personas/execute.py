@@ -9,8 +9,10 @@ registry_key is the second whole-index read: it answers any personas row's regis
 
 from __future__ import annotations
 
+import importlib
 import re
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import yaml
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 INDEX = "docs/contracts/executor-personas.yaml"
 CONTRACTS = "docs/contracts/personas"
 AGENT_KEY = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+LOCATION = re.compile(r"scripts/personas/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.py")
 KINDS = {"input": "input_schema", "output": "output_schema"}
 
 
@@ -47,7 +50,7 @@ def registry_key(root: Path, persona: str) -> str | None:
 
 
 def keyed_personas(root: Path) -> list[str]:
-    """The fixture_kind personas plus every verdict row whose implementation status is implemented."""
+    """The fixture_kind personas plus every verdict or apply_verdict row whose implementation status is implemented."""
     names = list(fixture_personas(root))
     doc = _load(root / INDEX)
     rows = doc.get("personas") if isinstance(doc, dict) else None
@@ -55,13 +58,29 @@ def keyed_personas(root: Path) -> list[str]:
         impl = row.get("implementation") if isinstance(row, dict) else None
         if (
             isinstance(row, dict)
-            and row.get("kind") == "verdict"
+            and row.get("kind") in ("verdict", "apply_verdict")
             and isinstance(impl, dict)
             and impl.get("status") == "implemented"
             and str(row.get("persona")) not in names
         ):
             names.append(str(row["persona"]))
     return names
+
+
+def bound_module(root: Path, persona: str) -> str | None:
+    """The module an implemented verdict or apply_verdict row names as its location; None for any other row or place."""
+    doc = _load(root / INDEX)
+    rows = doc.get("personas") if isinstance(doc, dict) else None
+    if persona in fixture_personas(root) or persona not in keyed_personas(root):
+        return None
+    location = next(str(r["implementation"].get("location")) for r in rows or [] if r.get("persona") == persona)
+    return location.removesuffix(".py").replace("/", ".") if LOCATION.fullmatch(location) else None
+
+
+def load_bound(root: Path, persona: str) -> ModuleType | None:
+    """That module, imported: how a shipped module reaches a persona's code that does not ship. None when none is bound."""
+    module = bound_module(root, persona)
+    return importlib.import_module(module) if module is not None else None
 
 
 def _contract(root: Path, route_id: str) -> dict[str, Any] | None:
