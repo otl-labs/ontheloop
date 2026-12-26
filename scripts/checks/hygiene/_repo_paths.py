@@ -4,7 +4,9 @@ validate_file_location_roots.
 A shipping module is a tracked .py file under TREES whose own release-classification row is a core_engine or
 optional_profile bucket (or a candidate row naming either). Its quoted repository paths are classified by target and
 gated unless the target ships as code; a structural-assumptions row's ``paths`` may excuse a literal at a location an
-adopter cannot reconfigure (EXTERNAL_PATHS). Pure AST: no regex over source text.
+adopter cannot reconfigure (EXTERNAL_PATHS). A string that is a contract's bare file name, as contract() and its
+siblings take it, is a site of its own form; one of a contract that does not ship counts with the gated paths, so a
+module may turn a quoted path into a name but not gain a read. Pure AST: no regex over source text.
 """
 
 from __future__ import annotations
@@ -19,11 +21,14 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.contracts import _structural_assumptions, release_table
+from scripts.paths import CONTRACTS_REL
 
 TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
 PACKAGE_DIR = "packages/ontheloop-py/src/ontheloop/"
 SHIP = frozenset({"core_engine", "optional_profile"})
+UNSHIPPED_CONTRACT = "unshipped-contract"
+_CONTRACT_SHIPS = SHIP | {"release_schema_defaults"}
 EXTERNAL_PATHS = (
     ".github/",
     ".claude/",
@@ -41,7 +46,7 @@ REMEDY = (
     "name it through scripts.paths.role and add the role to docs/contracts/path-roles.yaml; for a location an adopter "
     "cannot reconfigure, a structural-assumptions.yaml row whose paths names it; a release_schema_defaults target is a "
     "release role; a core_engine or optional_profile non-code target is package data read through importlib.resources "
-    "(Decision 292 cl.7)"
+    "(Decision 292 cl.7); a contract that does not ship is not read by code that does"
 )
 
 
@@ -112,10 +117,18 @@ class Index:
             return None
         return s, False
 
+    def _contract(self, line: int, name: str, manifest: bool) -> Site | None:
+        path = f"{CONTRACTS_REL}/{name}"
+        if path not in self.files:
+            return None
+        row = self.table.resolve(path)
+        ships = row is not None and bool({row.bucket, *row.parts} & _CONTRACT_SHIPS)
+        return Site(line, path, "manifest" if manifest else "contract" if ships else UNSHIPPED_CONTRACT, _bucket(row), False)
+
     def site(self, line: int, literal: str, chained: bool, manifest: bool) -> Site | None:
         found = self.admit(literal, chained)
         if found is None:
-            return None
+            return self._contract(line, literal, manifest)
         s, glob = found
         if glob:
             wild = min(i for i, c in enumerate(s) if c in "*?[")
@@ -251,6 +264,11 @@ def _gated(module: str, sites: list[Site], rows: Sequence[AssumptionRow]) -> lis
     return [s for s in sites if s.gated and not excused(module, s, rows)]
 
 
+def _counted(module: str, sites: list[Site], rows: Sequence[AssumptionRow]) -> list[Site]:
+    """What the diff total holds: the gated paths, and the reads by name of a contract that does not ship."""
+    return _gated(module, sites, rows) + [s for s in sites if s.form == UNSHIPPED_CONTRACT]
+
+
 def _shown(module: str, sites: Iterable[Site]) -> list[str]:
     return [f"{module}:{s.line} {s.literal} ({s.bucket})" for s in sites]
 
@@ -288,7 +306,7 @@ def _package_findings(root: Path, index: Index, rows: Sequence[AssumptionRow], f
         if not _shipping_module(index.table, module):
             continue
         scanned += 1
-        found = _gated(module, path_sites(_read(root, module), index, index.table) or [], rows)
+        found = _counted(module, path_sites(_read(root, module), index, index.table) or [], rows)
         if found:
             failed.append(
                 "repository paths: the ontheloop package must hold no gated repository path: "
@@ -349,7 +367,7 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
             parsed = path_sites(_read(root, new), head, head.table)
             if parsed is None:
                 continue
-            head_sites = _gated(new, parsed, rows)
+            head_sites = _counted(new, parsed, rows)
             scanned += 1
         if old is not None and _shipping_module(head.table, old):
             shown = _git(root, "show", f"{base}:{old}")
@@ -359,7 +377,7 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
             parsed = path_sites(_text(shown.stdout), old_index, head.table)
             if parsed is None:
                 continue
-            base_sites = _gated(old, parsed, rows)
+            base_sites = _counted(old, parsed, rows)
         head_total += len(head_sites)
         base_total += len(base_sites)
         where += _shown(new or "", head_sites)
@@ -372,7 +390,7 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
 
 
 def gated_counter(root: Path, base: str) -> Callable[[str, str, str], list[tuple[int, str]] | None]:
-    """The per-module gated count the diff total uses: gated_of(module, text, side) -> [(line, literal)].
+    """The per-module gated path count, which the zero lock holds: gated_of(module, text, side) -> [(line, literal)].
 
     side is "base" or "head" (each with its own tracked set; head's table and rows); [] for a module that does not ship
     or when nothing classifies; None when the text does not parse.
