@@ -1,0 +1,245 @@
+"""transcript_window_search_masked serving (no duckdb): masking work, the gate defect, budgets, caps and handler edges."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+
+import src.lambdas.ducklake_telemetry_content_reader.handler as h
+from src.common import ducklake_event_reads as ev
+from src.common import ducklake_runtime as rt
+from src.lambdas.ducklake_telemetry_content_reader import window_search
+from src.sensitive_values import mask
+
+pytestmark = pytest.mark.unit
+
+_TOKEN = "ghp_" + "w" * 40
+_VERB = "transcript_window_search_masked"
+_SIDS = tuple(f"01ARZ3NDEKTSV4RRFFQ69G5F{n:02d}" for n in range(9))
+
+
+def _row(
+    text: str | None, session_id: str | None = _SIDS[1], at: int = 0, flagged: bool = False, clean: int = 0, **over: Any
+) -> dict[str, Any]:
+    return {
+        "unsearched_objects": 0,
+        "conflicted_grain_keys": [],
+        "session_id": session_id,
+        "producer": "claude_code",
+        "event_id": f"E{at}",
+        "parser_version": 1,
+        "event_timestamp": datetime(2026, 12, 20, 0, 0, at, tzinfo=timezone.utc),
+        "source_ordinal": at,
+        "purpose": "response",
+        "flagged": flagged,
+        "clean_matches": clean,
+        "content": text,
+        **over,
+    }
+
+
+def _values(pattern: str = "needle", days: int = 1, **over: Any) -> dict[str, Any]:
+    first = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    return {
+        "pattern": pattern,
+        "fold": False,
+        "max_sessions": 50,
+        "snippet_bytes": 100,
+        "part_from": first,
+        "part_to": first + timedelta(days=days),
+        **over,
+    }
+
+
+def _serve(rows: list[dict[str, Any]], values: dict[str, Any], elapsed: Any = lambda: 0.0) -> dict[str, Any]:
+    (envelope,), _ = window_search.serve_window_search(lambda day: rows, values, elapsed)
+    return envelope
+
+
+def _counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    seen: list[str] = []
+
+    def counting(text: str, profile: str) -> Any:
+        seen.append(text)
+        return mask(text, profile)
+
+    monkeypatch.setattr(window_search, "mask", counting)
+    return seen
+
+
+def test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [_row(f"use {_TOKEN}", at=0, flagged=True), _row(f"again {_TOKEN}", _SIDS[2], 1, flagged=True)]
+    seen = _counted(monkeypatch)
+    outcomes = []
+    for phrase, max_sessions in ((_TOKEN[:20], 50), ("zq9zq9zq9", 50), (_TOKEN[:20], 1), ("zq9zq9zq9", 1)):
+        del seen[:]
+        envelope = _serve(rows, _values(phrase, max_sessions=max_sessions))
+        outcomes.append(sorted(seen))
+        assert envelope["sessions"] == [] and envelope["sessions_matched"] == 0 and envelope["complete"] is True
+    assert outcomes == [sorted(r["content"] for r in rows)] * 4
+
+
+def test_changed_unflagged_row_fails_the_call_closed() -> None:
+    for text in (f"needle {_TOKEN}", "no phrase here"):
+        with pytest.raises(window_search.GateDefectError) as refused:
+            _serve([_row(text, clean=1)], _values())
+        assert _TOKEN not in str(refused.value) and "needle " not in str(refused.value)
+
+
+def test_day_budget_stops_before_a_new_day_and_names_the_next() -> None:
+    days: list[str] = []
+
+    def run(day: datetime) -> list[dict[str, Any]]:
+        days.append(day.date().isoformat())
+        return [_row(None, session_id=None)]
+
+    (envelope,), _ = window_search.serve_window_search(run, _values(days=3), lambda: window_search.DAY_BUDGET_S)
+    assert days == ["2026-12-22"] and envelope["days_searched"] == 1
+    assert envelope["next_day_to"] == "2026-12-21" and envelope["complete"] is False and envelope["truncated"] is False
+    del days[:]
+    (envelope,), _ = window_search.serve_window_search(run, _values(days=3), lambda: 0.0)
+    assert days == ["2026-12-22", "2026-12-21", "2026-12-20"]
+    assert envelope["next_day_to"] is None and envelope["complete"] is True and envelope["days_searched"] == 3
+
+
+def test_three_hits_per_session_and_max_sessions_truncate() -> None:
+    rows = [_row(f"needle {n}", at=n, clean=5) for n in (2, 0, 1)]
+    rows += [_row(f"needle {_TOKEN}", at=4, flagged=True, clean=5)]
+    rows += [_row("needle", _SIDS[2], 6, clean=1), _row("needle", _SIDS[3], 7, clean=1)]
+    envelope = _serve(rows, _values())
+    assert [s["session_id"] for s in envelope["sessions"]] == [_SIDS[3], _SIDS[2], _SIDS[1]]
+    last = envelope["sessions"][-1]
+    assert [x["event_id"] for x in last["hits"]] == ["E0", "E1", "E2"] and last["more"] == 3
+    assert envelope["truncated"] is False and envelope["complete"] is True
+    capped = _serve(rows, _values(max_sessions=2))
+    assert [s["session_id"] for s in capped["sessions"]] == [_SIDS[3], _SIDS[2]]
+    assert capped["sessions_matched"] == 3 and capped["truncated"] is True and capped["complete"] is False
+
+
+def test_skipped_object_rows_make_the_answer_incomplete() -> None:
+    envelope = _serve([_row(None, session_id=None, unsearched_objects=2)], _values())
+    assert envelope["unsearched_objects"] == 2 and envelope["complete"] is False and envelope["sessions"] == []
+
+
+@pytest.fixture
+def wired(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+    rt.reset_warm_connection()
+    ev._INTERRUPTED_SLOTS.clear()
+    state: dict[str, Any] = {"rows": [], "opened": 0, "bound": []}
+    monkeypatch.setenv("TELEMETRY_META_SCHEMA", rt.TELEMETRY_PROD_META_SCHEMA)
+    monkeypatch.setenv("TELEMETRY_DATA_PATH", rt.TELEMETRY_PROD_DATA_PATH)
+    monkeypatch.setenv("TELEMETRY_DSN_PARAMETER", "reader-secret")
+
+    class Con:
+        description: list[tuple[str]] = []
+        result: list[tuple[Any, ...]] = []
+
+        def execute(self, sql: str, params: Any = None) -> Con:
+            if sql.lstrip().startswith("WITH"):
+                state["bound"].append(params)
+                names = list(_row(None))
+                self.description = [(n,) for n in names]
+                self.result = [tuple(r[n] for n in names) for r in state["rows"]]
+            else:
+                self.description, self.result = [("x",)], [(1,)]
+            return self
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return self.result
+
+        def close(self) -> None:
+            pass
+
+    def open_connection(**_: Any) -> Con:
+        state["opened"] += 1
+        return Con()
+
+    monkeypatch.setattr(rt, "open_connection", open_connection)
+    monkeypatch.setattr(rt, "fetch_dsn", lambda *a, **k: {})
+    yield state
+    rt.reset_warm_connection()
+
+
+def _call(**params: Any) -> tuple[int, dict[str, Any]]:
+    account = "".join(["1234", "5678", "9012"])
+    arn = f"arn:aws:sts::{account}:assumed-role/PlatformDev/someone"
+    event = {
+        "body": json.dumps({"action": "named_read", "verb": _VERB, "params": params}),
+        "requestContext": {"authorizer": {"iam": {"accountId": account, "userArn": arn}}},
+    }
+    response = h.handler(event, None)
+    return response["statusCode"], json.loads(response["body"])
+
+
+def _day(ago: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=ago)).date().isoformat()
+
+
+def _lines(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
+    return [json.loads(ln) for ln in capsys.readouterr().out.splitlines() if '"telemetry_content_read"' in ln]
+
+
+def test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash(
+    wired: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    hit = _row(f"a needlephrase {_TOKEN}", at=0, flagged=True)
+    other = _row("flagged and unmatched " + _TOKEN, _SIDS[2], 1, flagged=True)
+    answers = []
+    for rows in ([hit], [hit, other]):
+        wired["rows"] = rows
+        status, body = _call(day_from=_day(1), day_to=_day(1), pattern="needlephrase")
+        assert status == 200
+        (line,) = _lines(capsys)
+        answers.append((body, {k: v for k, v in line.items() if k != "request_id"}))
+    assert answers[0] == answers[1]
+    body, line = answers[0]
+    text = json.dumps(body)
+    for name in ("content_sha256", "flagged", "clean_matches", "content_uri", _TOKEN):
+        assert name not in text.replace("masked_sha256", "") and name not in json.dumps(line)
+    assert "needlephrase" not in json.dumps(line) and line["session_id"] is None
+    assert (line["day_from"], line["day_to"], line["rows"]) == (_day(1), _day(1), 1)
+    assert line["mask_counts"] == {"GITHUB_TOKEN": 1} and line["masked_bytes"] > 0
+    assert wired["bound"][0]["phrase"] == "needlephrase" and "needlephrase" not in wired["bound"][0]["gate"]
+    wired["rows"] = [_row(f"needlephrase {_TOKEN}", clean=1)]
+    status, body = _call(day_from=_day(1), day_to=_day(1), pattern="needlephrase")
+    assert (status, body) == (500, {"ok": False, "error_type": "gate_defect"})
+
+
+def test_window_param_errors_are_400_without_echo(wired: dict[str, Any]) -> None:
+    good = {"day_from": _day(2), "day_to": _day(1), "pattern": "needle"}
+    cases = [
+        ("day_from", "not-a-day-zzz"),
+        ("day_to", _day(-2)),
+        ("day_to", _day(3)),
+        ("pattern", "zq"),
+        ("case_insensitive", "yes-zzz"),
+        ("purposes", ["zzz-purpose"]),
+        ("producers", []),
+        ("producers", ["zzz", "zzz"]),
+        ("producers", [f"zzz{n}" for n in range(11)]),
+        ("producers", ["zzz\x00"]),
+        ("max_sessions", 0),
+        ("max_sessions", 201),
+        ("snippet_bytes", 1001),
+        ("session_id", _SIDS[1]),
+    ]
+    for name, value in cases:
+        status, body = _call(**{**good, name: value})
+        assert status == 400 and body["error_type"] == "named_read_input" and body["verb"] == _VERB, (name, value)
+        assert "zzz" not in body["error"] and (name in body["error"] or name == "session_id"), (name, body["error"])
+    status, body = _call(**{**good, "day_from": _day(9)})  # eight days: the span is refused on day_to
+    assert status == 400 and "'day_to'" in body["error"]
+    assert wired["opened"] == 0
+
+
+def test_day_outside_the_read_window_is_404_before_any_connection(wired: dict[str, Any]) -> None:
+    status, body = _call(day_from=_day(91), day_to=_day(90), pattern="needle")
+    assert (status, body["error_type"]) == (404, "outside_read_window") and wired["opened"] == 0
+    wired["rows"] = [_row(None, session_id=None)]
+    status, body = _call(day_from=_day(89), day_to=_day(83), pattern="needle")
+    assert status == 200 and wired["opened"] == 1 and body["rows"][0]["days_searched"] == 7
+    assert len(wired["bound"]) == 7

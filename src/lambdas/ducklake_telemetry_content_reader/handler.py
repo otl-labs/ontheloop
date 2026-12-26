@@ -1,6 +1,7 @@
 """ducklake_telemetry_content_reader Lambda entrypoint (Decision 239).
 
-Serves production transcript text masked, through closed verbs only (one row, one session tree, one slice of a session),
+Serves production transcript text masked, through closed verbs only (one row, one session tree, one slice of a session,
+search of a session or of up to seven days),
 on the telemetry reader's SELECT-only catalog login attached READ_ONLY. Env-pinned to the production telemetry catalog.
 Every served byte is masked here, every named_read writes exactly one value-free access-log line, and reads cover the last
 90 days. Actions: describe and named_read. A stub package until rec-4696 builds, locks and deploys it.
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from datetime import timedelta
 from typing import Any, Callable
 
 from src.common import ducklake_event_reads as ev
@@ -22,13 +24,15 @@ from src.common.ducklake_content_read_verbs import (
     CONTENT_READER_SETTINGS,
     CONTENT_READS,
     content_read_version,
+    day_in_read_window,
     in_read_window,
     search_values,
     tree_in_read_window,
     utc_now,
+    window_search_values,
 )
 from src.common.ducklake_metrics import log_invocation
-from src.lambdas.ducklake_telemetry_content_reader import access_log, masked, search
+from src.lambdas.ducklake_telemetry_content_reader import access_log, masked, search, window_search
 from src.lambdas.ducklake_telemetry_content_reader import slice as slicing
 
 FUNCTION = "telemetry_content_reader"
@@ -37,6 +41,7 @@ SERVED_VERBS = frozenset(CONTENT_READS)
 SESSION_VERB = "session_transcript_masked"
 SLICE_VERB = "transcript_slice_masked"
 SEARCH_VERB = "transcript_search_masked"
+WINDOW_VERB = window_search.VERB
 MAX_RESPONSE_BYTES = 6_000_000
 _REFUSED_KEYS = ("deadline_ms", "window", "window_days", "limit")
 
@@ -57,8 +62,10 @@ def _describe() -> dict[str, Any]:
         params_schema = ev._described_params(entry)
         if name == SESSION_VERB:
             params_schema["properties"]["include_tool_output"] = {"type": "boolean"}
-        if name == SEARCH_VERB:
+        if name in (SEARCH_VERB, WINDOW_VERB):
             params_schema["properties"]["case_insensitive"] = {"type": "boolean"}
+        if name == WINDOW_VERB:
+            params_schema["properties"]["producers"] = {"type": "array", "items": {"type": "string"}}
         verbs[name] = {
             "table": entry.tables[0],
             "description": entry.description,
@@ -123,6 +130,83 @@ def _tool_output_flag(entry_verb: str, params: Any) -> tuple[Any, bool]:
     return rest, flag
 
 
+def _outside_window(verb: str) -> dict[str, Any]:
+    return _response(404, {"ok": False, "error_type": "outside_read_window", "verb": verb})
+
+
+def _reads(meta: dict[str, Any], remaining_ms: Callable[[], float] | None) -> Callable[[Callable[[Any], Any]], Any]:
+    """A run(query) over the warm READ_ONLY connection, under the deadline, reopened once for a dead connection."""
+    meta_schema, data_path = ev.telemetry_pin()
+    acquire = ev.telemetry_acquirer(
+        meta_schema,
+        data_path,
+        EXTENSION_DIRECTORY,
+        dsn_parameter=_dsn_parameter(),
+        read_only=True,
+        memory_limit=CONTENT_MEMORY_LIMIT,
+        settings=CONTENT_READER_SETTINGS,
+    )
+    under_deadline = deadline.runner(remaining_ms, None, lambda: ev._INTERRUPTED_SLOTS.add(ev.TELEMETRY_SLOT))
+
+    def run(query: Callable[[Any], Any]) -> Any:
+        con, conn_meta = acquire()
+        meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"])
+        try:
+            return under_deadline(con, lambda: query(con))
+        except Exception as exc:  # noqa: BLE001 -- narrowed immediately to the dead-connection case
+            if not rt.is_dead_connection_error(exc):
+                raise
+            con, conn_meta = acquire(force_reopen=True)
+            meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"], reopened=True)
+            return under_deadline(con, lambda: query(con))
+
+    return run
+
+
+def _window_read(
+    entry: Any, params: Any, meta: dict[str, Any], remaining_ms: Callable[[], float] | None
+) -> tuple[list[dict[str, Any]], masked.Served] | dict[str, Any]:
+    """The window search: its params and 90-day limit are checked before any connection; then one statement per day."""
+    started = time.perf_counter()
+    values = window_search_values(ev.bind_values(entry, params), params, utc_now())
+    ev.require_production_pin()
+    if not day_in_read_window(values["part_from"], utc_now()):
+        return _outside_window(entry.verb)
+    meta["days"] = (values["part_from"].date().isoformat(), (values["part_to"] - timedelta(days=1)).date().isoformat())
+    run = _reads(meta, remaining_ms)
+    return window_search.serve_window_search(
+        lambda day: run(lambda con: window_search.run_day(con, day, values)), values, lambda: time.perf_counter() - started
+    )
+
+
+def _session_read(
+    entry: Any, params: Any, meta: dict[str, Any], remaining_ms: Callable[[], float] | None
+) -> tuple[list[dict[str, Any]], masked.Served] | dict[str, Any]:
+    """The four verbs bound by a session id, decided from its time prefix before any connection."""
+    verb = entry.verb
+    params, include_tool_output = _tool_output_flag(verb, params)
+    values = ev.bind_values(entry, params)
+    meta["session_id"] = values["session_id"]
+    if verb == SEARCH_VERB:
+        values = search_values(values, params)
+        params = {**params, "purposes": values["purposes"], "from_row": values["from_row"]}
+    ev.require_production_pin()
+    if not in_read_window(values["session_id"], utc_now()):
+        return _outside_window(verb)
+    run = _reads(meta, remaining_ms)
+    rows = run(lambda con: ev.execute_entry(con, entry, params))
+    if verb == SESSION_VERB:
+        started = rows[0].get("tree_started_at") if rows else None
+        if started is not None and not tree_in_read_window(started, utc_now()):
+            return _outside_window(verb)
+        return masked.serve_session(rows, values, include_tool_output, remaining_ms)
+    if verb == SLICE_VERB:
+        return slicing.serve_slice(rows, values, remaining_ms)
+    if verb == SEARCH_VERB:
+        return search.serve_search(rows, values, remaining_ms)
+    return masked.serve_row(rows, values)
+
+
 def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Callable[[], float] | None) -> dict[str, Any]:
     if not meta.get("caller_present"):
         return _response(403, {"ok": False, "error_type": "missing_caller_identity", "action": "named_read"})
@@ -134,47 +218,11 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
         return _response(400, {"ok": False, "error_type": "bad_request", "error": "unsupported request field"})
     entry = CONTENT_READS[verb]
     try:
-        params, include_tool_output = _tool_output_flag(verb, payload.get("params") or {})
-        values = ev.bind_values(entry, params)
-        meta["session_id"] = values["session_id"]
-        if verb == SEARCH_VERB:
-            values = search_values(values, params)
-            params = {**params, "purposes": values["purposes"], "from_row": values["from_row"]}
-        ev.require_production_pin()
-        if not in_read_window(values["session_id"], utc_now()):
-            return _response(404, {"ok": False, "error_type": "outside_read_window", "verb": verb})
-        meta_schema, data_path = ev.telemetry_pin()
-        acquire = ev.telemetry_acquirer(
-            meta_schema,
-            data_path,
-            EXTENSION_DIRECTORY,
-            dsn_parameter=_dsn_parameter(),
-            read_only=True,
-            memory_limit=CONTENT_MEMORY_LIMIT,
-            settings=CONTENT_READER_SETTINGS,
-        )
-        under_deadline = deadline.runner(remaining_ms, None, lambda: ev._INTERRUPTED_SLOTS.add(ev.TELEMETRY_SLOT))
-        con, conn_meta = acquire()
-        meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"])
-        try:
-            rows = under_deadline(con, lambda: ev.execute_entry(con, entry, params))
-        except Exception as exc:  # noqa: BLE001 -- narrowed immediately to the dead-connection case
-            if not rt.is_dead_connection_error(exc):
-                raise
-            con, conn_meta = acquire(force_reopen=True)
-            meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"], reopened=True)
-            rows = under_deadline(con, lambda: ev.execute_entry(con, entry, params))
-        if verb == SESSION_VERB:
-            started = rows[0].get("tree_started_at") if rows else None
-            if started is not None and not tree_in_read_window(started, utc_now()):
-                return _response(404, {"ok": False, "error_type": "outside_read_window", "verb": verb})
-            served_rows, served = masked.serve_session(rows, values, include_tool_output, remaining_ms)
-        elif verb == SLICE_VERB:
-            served_rows, served = slicing.serve_slice(rows, values, remaining_ms)
-        elif verb == SEARCH_VERB:
-            served_rows, served = search.serve_search(rows, values, remaining_ms)
-        else:
-            served_rows, served = masked.serve_row(rows, values)
+        read = _window_read if verb == WINDOW_VERB else _session_read
+        result = read(entry, payload.get("params") or {}, meta, remaining_ms)
+        if isinstance(result, dict):
+            return result
+        served_rows, served = result
     except ev.EventReadInputError as exc:
         handler_errors.log_named_read_input(exc, function=FUNCTION, verb=exc.verb, request_id=meta.get("request_id"))
         return _response(
@@ -189,6 +237,8 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
         )
     except rt.VersionMismatchError:
         return _response(500, {"ok": False, "error_type": "version_mismatch"})
+    except window_search.GateDefectError:
+        return _response(500, {"ok": False, "error_type": "gate_defect"})
     except rt.DuckLakeRuntimeError:
         return _response(500, {"ok": False, "error_type": "runtime"})
     meta["served"] = served
@@ -235,6 +285,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "request_id": handler_errors.request_id(context),
         "verb": "unknown",
         "session_id": None,
+        "days": (None, None),
         "served": masked.Served(0, 0, {}),
         "caller_present": access_log.caller_fields(event) is not None,
     }
@@ -278,6 +329,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
                 served.mask_counts,
                 meta["request_id"],
                 meta["session_id"],
+                *meta["days"],
             )
         log_invocation(
             FUNCTION,

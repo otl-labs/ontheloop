@@ -1,7 +1,7 @@
 """One value-free access-log line per content read (Decision 239 cl.4).
 
-The line carries the assumed-role name (masked), verb, status, session, counts and request id; never an ARN, an account id, a
-session name, text or any param beyond a validated session_id.
+The line carries the assumed-role name (masked), verb, status, session or (window search) first and last day, counts and
+request id; never an ARN, an account id, a session name, text or any param beyond a validated session_id and those days.
 """
 
 from __future__ import annotations
@@ -69,6 +69,8 @@ def write(
     mask_counts: dict[str, int],
     request_id: str | None,
     session_id: str | None,
+    day_from: str | None = None,
+    day_to: str | None = None,
 ) -> None:
     """Print the line; never raises (it runs in the entrypoint's finally and must not replace the typed answer)."""
     try:
@@ -78,6 +80,8 @@ def write(
             "verb": verb,
             "status": status,
             "session_id": session_id,
+            "day_from": day_from,
+            "day_to": day_to,
             "rows": rows,
             "masked_bytes": masked_bytes,
             "mask_counts": mask_counts,

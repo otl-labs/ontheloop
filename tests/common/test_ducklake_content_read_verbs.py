@@ -29,6 +29,7 @@ def test_registries_are_disjoint_and_hold_exactly_the_served_verbs() -> None:
         "session_transcript_masked",
         "transcript_slice_masked",
         "transcript_search_masked",
+        "transcript_window_search_masked",
     }
     assert set(cv.CONTENT_READS).isdisjoint(EVENT_READS)
     assert all("response" not in e.data for e in cv.CONTENT_READS.values())
@@ -89,6 +90,10 @@ def test_rendered_sql_has_no_placeholder_and_binds_only_known_names() -> None:
             "purposes",
             "max_row_bytes",
             "from_row",
+            "gate",
+            "phrase",
+            "fold",
+            "producers",
         }
     search_sql = ev.render_sql(cv.CONTENT_READS["transcript_search_masked"])
     assert set(re.findall(r"\$([a-z_]+)", search_sql)) == {"session_id", "part_from", "part_to", "purposes", "from_row"}
@@ -154,7 +159,7 @@ def test_session_transcript_orders_by_the_declared_keys_in_order() -> None:
 
 def test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known() -> None:
     late = [name for name, entry in cv.CONTENT_READS.items() if "x.* EXCLUDE (content)" in entry.sql]
-    assert late == ["session_transcript_masked"]
+    assert late == ["session_transcript_masked", "transcript_window_search_masked"]
     assert not any("EXCLUDE (content)" in entry.sql for entry in EVENT_READS.values())
     before_page, after_page = cv.SESSION_TRANSCRIPT_SQL.split("), txt AS (", 1)
     assert "content," not in before_page.replace("EXCLUDE (content)", "").split("page AS (", 1)[1]
@@ -216,3 +221,38 @@ def test_search_values_defaults_and_refusals() -> None:
         with pytest.raises(ev.EventReadInputError) as caught:
             cv.search_values(ev.bind_values(entry, params), params)
         assert caught.value.param == next(iter(bad)) and str(next(iter(bad.values()))) not in str(caught.value)
+
+
+def test_window_search_values_defaults_and_refusals() -> None:
+    entry = cv.CONTENT_READS["transcript_window_search_masked"]
+    now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+    base = {"day_from": "2026-12-16", "day_to": "2026-12-22", "pattern": "AbC"}
+
+    def values_of(params: dict) -> dict:
+        return cv.window_search_values(ev.bind_values(entry, params), params, now)
+
+    values = values_of(base)
+    assert (values["pattern"], values["phrase"], values["fold"]) == ("AbC", "AbC", False)
+    assert (values["max_sessions"], values["snippet_bytes"], values["producers"]) == (50, 200, None)
+    assert values["purposes"] == list(cv.DEFAULT_PURPOSES)
+    assert values["part_from"].day == 16 and values["part_to"].day == 23
+    folded = values_of({**base, "case_insensitive": True, "pattern": "AbC\u00c9", "producers": None})
+    assert (folded["phrase"], folded["fold"]) == ("abc\u00c9", True)
+    assert values_of({**base, "producers": ["litellm"], "max_sessions": 200})["producers"] == ["litellm"]
+    for bad in (
+        {"day_from": "2026-12-15"},
+        {"day_to": "2026-12-23", "day_from": "2026-12-22"},
+        {"day_from": "20261216"},
+        {"pattern": "qz"},
+        {"case_insensitive": "yes-please"},
+        {"producers": "litellm"},
+        {"producers": ["p" * 201]},
+        {"purposes": ["nope"]},
+        {"max_sessions": 201},
+        {"snippet_bytes": 1001},
+        {"extra": 1},
+    ):
+        with pytest.raises(ev.EventReadInputError) as caught:
+            values_of({**base, **bad})
+        assert caught.value.verb == "transcript_window_search_masked" and "yes-please" not in str(caught.value)
+    assert cv.day_in_read_window(now - timedelta(days=90), now) and not cv.day_in_read_window(now - timedelta(days=91), now)
