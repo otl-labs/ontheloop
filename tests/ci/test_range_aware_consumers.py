@@ -122,7 +122,7 @@ def _setup(
     monkeypatch.setenv("GITHUB_REPOSITORY", "org/repo")
     monkeypatch.setenv("GITHUB_RUN_ID", "9")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    monkeypatch.setattr(proof_tag, "reconcile", lambda root: 0)
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root, update_rec: 0)
     return shas, api
 
 
@@ -269,7 +269,7 @@ def test_static_recs_close_when_main_validate_failed(tmp_path: Path, monkeypatch
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     reader = FakeReader({"rec-11": {"id": "rec-11"}, "rec-14": {"id": "rec-14"}})
     monkeypatch.setattr(rta, "_make_reader", lambda profile=None: reader)
-    monkeypatch.setattr(proof_tag, "reconcile", lambda root: 0)
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root, update_rec: 0)
     seen: list[tuple[list[str], str]] = []
     with patch.object(lifecycle, "close_recs_from_trailer", lambda ids, sha, *a, **k: seen.append((ids, sha)) or 0):
         assert rta.cmd_close(argparse.Namespace(artifact_dir=art, junit_verdict=None)) == 0
@@ -292,7 +292,7 @@ def test_close_reconciles_first_also_without_a_trailer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]
 ) -> None:
     order: list[str] = []
-    monkeypatch.setattr(proof_tag, "reconcile", lambda root: order.append("reconcile") or 0)
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root, update_rec: order.append("reconcile") or 0)
     args = _close_doc(tmp_path, monkeypatch, ids)
     with patch.object(lifecycle, "close_recs_from_trailer", lambda *a, **k: order.append("close") or 0):
         assert rta.cmd_close(args) == 0
@@ -302,7 +302,7 @@ def test_close_reconciles_first_also_without_a_trailer(
 @pytest.mark.parametrize("ids", [[], ["rec-11"]])
 def test_failed_reconcile_still_closes_and_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]) -> None:
     closed: list[list[str]] = []
-    monkeypatch.setattr(proof_tag, "reconcile", lambda root: 1)
+    monkeypatch.setattr(proof_tag, "reconcile", lambda root, update_rec: 1)
     args = _close_doc(tmp_path, monkeypatch, ids)
     with patch.object(lifecycle, "close_recs_from_trailer", lambda got, *a, **k: closed.append(got) or 0):
         assert rta.cmd_close(args) == 1

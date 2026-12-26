@@ -50,7 +50,6 @@ def _rec(rec_id: str, status: str = "open", tags: list[str] | None = None) -> tu
 def _store(monkeypatch: pytest.MonkeyPatch, *rows: tuple[str, dict[str, Any]]) -> Store:
     store = Store(dict(rows))
     monkeypatch.setattr(tag, "make_reader", lambda: store)
-    monkeypatch.setattr("scripts.ops_data_portal.update_rec", store.update_rec)
     return store
 
 
@@ -97,7 +96,7 @@ def test_reconcile_reads_main_not_the_checkout(tmp_path: Path, monkeypatch: pyte
     pr.write_plan(repo, declared=False)
     pr.commit(repo, "local only")
     store = _store(monkeypatch, _rec("rec-1"))
-    assert tag.reconcile(repo) == 0
+    assert tag.reconcile(repo, store.update_rec) == 0
     assert store.writes == [("rec-1", {"tags": [_TAG]})]
 
 
@@ -109,20 +108,20 @@ def test_reconcile_writes_only_the_differences(
     store = _store(
         monkeypatch, _rec("rec-1", tags=["keep"]), _rec("rec-2", "failed", [_TAG, "keep"]), _rec("rec-3", tags=[_TAG])
     )
-    assert tag.reconcile(repo) == 0
+    assert tag.reconcile(repo, store.update_rec) == 0
     assert store.writes == [("rec-1", {"tags": ["keep", _TAG]}), ("rec-2", {"tags": ["keep"]})]
     assert store.tag_reads[0]["status"] == "open,failed"
     out = capsys.readouterr().out
     assert "awaiting=2 stamped=1 cleared=1 unchanged=1 failed=0" in out
     store.writes.clear()
-    assert tag.reconcile(repo) == 0 and store.writes == []
+    assert tag.reconcile(repo, store.update_rec) == 0 and store.writes == []
 
 
 def test_reconcile_never_writes_a_closed_rec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo, _build = pr.make_built_repo(tmp_path, monkeypatch)
     for status in ("closed", "declined", "superseded"):
         store = _store(monkeypatch, _rec("rec-1", status))
-        assert tag.reconcile(repo) == 0
+        assert tag.reconcile(repo, store.update_rec) == 0
         assert store.writes == []
 
 
@@ -132,22 +131,22 @@ def test_unreadable_input_writes_nothing_and_exits_1(
     repo, _build = pr.make_built_repo(tmp_path, monkeypatch)
     store = _store(monkeypatch, _rec("rec-1"))
     store.read_error = RuntimeError("reader down")
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     store.read_error, store.total_extra = None, 1
     store.rows["rec-1"]["tags"] = [_TAG]
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     store.total_extra = 0
     store.rows["rec-1"]["tags"] = None
     fx.write(repo, fx.plan_rel("bad"), "after_merge_due_days: [\nimplementation_declared: true\n")
     pr.commit(repo, "bad plan")
     fx.push_main(repo)
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     fx.write(repo, fx.plan_rel("bad"), "- after_merge_due_days\n- 'implementation_declared: true'\n")
     pr.commit(repo, "list plan")
     fx.push_main(repo)
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     fx.git(repo, "remote", "set-url", "origin", str(tmp_path / "gone"))
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     assert store.writes == []
     assert capsys.readouterr().err.count("FAIL awaiting-proof: nothing written") == 5
 
@@ -159,7 +158,7 @@ def test_one_failed_write_does_not_stop_the_others(
     _second_plan(repo, "other", ["rec-2", "rec-9"])
     store = _store(monkeypatch, _rec("rec-1"), _rec("rec-2"))
     store.fail = {"rec-1"}
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     assert store.writes == [("rec-2", {"tags": [_TAG]})]
     captured = capsys.readouterr()
     assert "rec-1: RuntimeError: writer down" in captured.err and "rec-9: a plan bundles it" in captured.err
@@ -185,7 +184,7 @@ def test_a_row_is_read_again_before_its_write(
         return real(verb, **kw)
 
     store.named = named  # type: ignore[method-assign]
-    assert tag.reconcile(repo) == 1
+    assert tag.reconcile(repo, store.update_rec) == 1
     assert store.writes == [] and calls == ["rec-1", "rec-2"]
     assert "rec-2: RuntimeError: the reader returns no row" in capsys.readouterr().err
 

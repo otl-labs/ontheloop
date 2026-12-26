@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -135,11 +135,9 @@ def _plan_changes(root: Path) -> tuple[str, dict[str, list[tuple[str, list[int]]
     return sha, awaiting, reader, changes, missing, unchanged
 
 
-def reconcile(root: Path) -> int:
+def reconcile(root: Path, update_rec: Callable[..., Any]) -> int:
     """Make the tag agree with main's plans and proof files. Never raises; 1 when anything could not be read or written."""
     try:
-        from scripts.ops_data_portal import update_rec  # noqa: PLC0415
-
         sha, awaiting, reader, changes, missing, unchanged = _plan_changes(root)
     except Exception as exc:  # noqa: BLE001 -- named and exit 1; the trailer closes still run
         return _fail(f"nothing written: {type(exc).__name__}: {exc}")
@@ -199,9 +197,9 @@ def list_awaiting(root: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.ops_portal.awaiting_proof_tag")
-    parser.add_argument("verb", choices=("list", "check", "reconcile"))
+    parser.add_argument("verb", choices=("list", "check"))
     args = parser.parse_args(argv)
-    handler = {"list": list_awaiting, "check": check, "reconcile": reconcile}[args.verb]
+    handler = {"list": list_awaiting, "check": check}[args.verb]
     return handler(paths.current().project_root)
 
 
