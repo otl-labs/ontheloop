@@ -7,7 +7,10 @@ files a rec via scripts.ops_data_portal --file-rec --acceptance.
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -246,3 +249,53 @@ def test_drift_workflow_handle_drift_record_read_fails_loud() -> None:
     error = body.index("::error::Convergence record read failed (non-NoSuchKey)", capture)
     assert body.index("exit 1", error) < body.index("--skip-on-prior-red")
     assert capture < body.index("aws s3 cp - ")
+
+
+def _drift_step(key: str, prefix: str) -> dict[str, object]:
+    steps = yaml.safe_load(DRIFT_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["drift-detect"]["steps"]
+    return next(s for s in steps if str(s.get(key, "")).startswith(prefix))
+
+
+@pytest.mark.parametrize(
+    ("code", "stderr", "plan_ec", "checked"),
+    [
+        (0, "", "0", True),
+        (2, "", "2", True),
+        (1, "Error acquiring the state lock", "lock_skip", False),
+        (1, "boom", "1", False),
+    ],
+)
+def test_drift_workflow_renders_and_checks_the_plan_on_every_clean_exit(
+    code: int, stderr: str, plan_ec: str, checked: bool, tmp_path: Path
+) -> None:
+    """Exits 0 and 2 render the plan and run both alert steps; a held lock and a failed plan do neither."""
+    wrapper, stub = tmp_path / "scripts" / "ci" / "neon_api_key.sh", tmp_path / "bin" / "terraform"
+    for path, text in (
+        (wrapper, 'shift 2; exec "$@"\n'),
+        (stub, f'#!/usr/bin/env bash\n[ "$1" = show ] && echo rendered && exit\necho "{stderr}" >&2\nexit {code}\n'),
+    ):
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755)
+    env = {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(tmp_path)}
+    env["GITHUB_OUTPUT"] = str(tmp_path / "out")
+    done = subprocess.run(["bash", "-e", "-c", str(_drift_step("id", "plan")["run"])], cwd=tmp_path, env=env, timeout=30)
+    assert (done.returncode, (tmp_path / "tfplan.json").exists()) == (int(plan_ec == "1"), checked)
+    assert (tmp_path / "out").read_text(encoding="utf-8").splitlines()[-1] == f"plan_ec={plan_ec}"
+    alert, credentials = _drift_step("id", "unexpected_drift"), _drift_step("name", "Configure AWS credentials for the alert")
+    assert alert["run"] == "python3 -m scripts.ci.unexpected_drift terraform/personal/tfplan.json"
+    assert (credentials["with"]["aws-profile"], credentials["with"]["output-env-credentials"]) == ("drift-alert", False)
+    for step in (alert, credentials):
+        assert "!cancelled() && steps.plan.outcome == 'success'" in str(step["if"])
+        assert (f"plan_ec == '{plan_ec}'" in str(step["if"])) is checked
+
+
+def test_drift_workflow_classifies_a_plan_larger_than_one_env_string(tmp_path: Path) -> None:
+    """The Handle drift step's own VERDICT= line works on a plan over Linux's 128 KiB cap on one environment string."""
+    line = next(ln.strip() for ln in str(_drift_step("name", "Handle drift")["run"]).splitlines() if "VERDICT=$(" in ln)
+    plan = tmp_path / "terraform" / "personal" / "tfplan.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(json.dumps({"resource_changes": [{"address": "a" * 200_000}]}), encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(Path.cwd())}
+    done = subprocess.run(["bash", "-c", f'{line}\necho "$VERDICT"'], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert (done.returncode, done.stdout.strip()) == (0, "pending_codification"), done.stderr
