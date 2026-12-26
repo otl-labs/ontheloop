@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -203,35 +204,55 @@ print(json.dumps([str(current().project_root), out]))
 """
 
 
+@functools.cache
 def _evaluators() -> list[str]:
+    # parse_yaml is the same safe load through libyaml, about six times as fast.
     checks = {(parse_yaml(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
     return sorted(c for c in checks if c)
 
 
+# Six keeps the two slowest evaluators in different shares; read the setup times again when that changes.
 SHARES = 6
+# These judge what a diff adds or changes, and the shipped tree has no diff.
+NOT_ENFORCED = frozenset({"validate_data_model_standard", "validate_plan_item_outcomes", "validate_vp_replay"})
 
 
-@pytest.mark.parametrize("share", range(SHARES))
-def test_every_shipped_contract_passes_its_own_evaluator(share: int, shipped_tree: Path) -> None:
-    """Run by the tree's own code, since some checks compare a module's path with the project root; in shares, so that no
-    test comes near the per-test time limit."""
+@functools.cache
+def _run_share(share: int, tree: Path) -> dict[str, list[Any]]:
     evaluators = _evaluators()
-    assert set(STRICT) <= set(evaluators) and len(evaluators) >= SHARES
+    assert {*STRICT, *NOT_ENFORCED} <= set(evaluators)
+    assert len(evaluators) >= SHARES
     names = evaluators[share::SHARES]
     done = subprocess.run(
         [sys.executable, "-c", _RUN_CHECKS, *names],
-        cwd=shipped_tree,
-        env={**os.environ, ENV_VAR: str(shipped_tree)},
+        cwd=tree,
+        env={**os.environ, ENV_VAR: str(tree)},
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    judged, outcomes = json.loads(done.stdout)
-    assert Path(judged) == shipped_tree.resolve()
-    assert outcomes.keys() == set(names)
+    judged, found = json.loads(done.stdout)
+    assert Path(judged) == tree.resolve()
+    assert found.keys() == set(names)
+    return found
+
+
+@pytest.fixture(params=range(SHARES))
+def outcomes(request: pytest.FixtureRequest, shipped_tree: Path) -> dict[str, list[Any]]:
+    """The status and failures of one share of the evaluators, run by the tree's own code, since some checks compare a
+    module's path with the project root; in shares, so that no test comes near the per-test time limit. Not module-scoped:
+    the run would then start before tests/conftest.py strips the AWS and push variables from the environment."""
+    return _run_share(request.param, shipped_tree)
+
+
+def test_every_shipped_contract_passes_its_own_evaluator(outcomes: dict[str, list[Any]]) -> None:
     assert {name: failed for name, (_status, failed) in outcomes.items() if failed} == {}
-    assert {name: outcomes[name][0] for name in STRICT if name in names and outcomes[name][0] != "enforced"} == {}
+
+
+def test_only_the_expected_evaluators_skip(outcomes: dict[str, list[Any]]) -> None:
+    assert NOT_ENFORCED.isdisjoint(STRICT)
+    assert {name for name, (status, _failed) in outcomes.items() if status != "enforced"} == NOT_ENFORCED & outcomes.keys()
 
 
 @pytest.mark.parametrize(
@@ -437,6 +458,19 @@ RULE_CONTRACTS = (
 def test_a_rule_contract_with_no_rows_of_our_own_ships(name: str) -> None:
     form = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
     assert form["amendment_log"] == [] and set(form) - {"contract", "amendment_log"}
+
+
+@pytest.mark.parametrize("name", ["decision-entry", "decision-kind"])
+def test_the_decision_contracts_ship(name: str) -> None:
+    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["contract"]["id"] == name
+
+
+def test_the_residue_block_cannot_come_back_to_decision_entry() -> None:
+    text = _source("decision-entry.yaml").replace(
+        "field_grammar:\n", "field_grammar:\n  projection_residue: {rows: [60]}\n", 1
+    )
+    with pytest.raises(sc.NotShippable, match="own block at field_grammar.projection_residue"):
+        sc.shipped_form("decision-entry.yaml", text)
 
 
 def test_contract_population_ships_without_our_rows() -> None:

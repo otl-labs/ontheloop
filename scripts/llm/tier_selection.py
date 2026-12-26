@@ -1,7 +1,8 @@
 """Resolve each verdict persona and tier role to one model selection (T4.32 c1, plan 1 of 2).
 
-Pure over two loaded mappings: docs/contracts/inference-provider.yaml and
-docs/contracts/project-configuration.yaml. No AWS, no environment reads, no network, no model call.
+resolve and resolve_all are pure over docs/contracts/inference-provider.yaml, docs/contracts/project-configuration.yaml
+and the capability class settings load_capability reads through scripts.settings (rec-6306). No AWS, no network, no
+model call.
 Refusals follow Decision 173 clause 2(a), 2(b), 2(d) and clause 4, and Decision 206 clause 3.
 
 An end_user resolution reads this repository's own tier rows only until the project settings file
@@ -19,6 +20,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from scripts.paths import ProjectRootNotFound
+from scripts.settings import SettingsError
+from scripts.settings import load as load_settings
+from scripts.settings.schema import load_schema
 
 _ROOT = Path(__file__).resolve().parents[2]
 _INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
@@ -44,6 +50,14 @@ class Selection:
     billing_shape: str
     cold_start_assertion: str
     env_name: str
+
+
+@dataclass(frozen=True)
+class Capability:
+    """The two project.capability_class settings as the settings loader resolves them."""
+
+    members: Any
+    classes: Any
 
 
 def _refuse(persona: str, role: str, rule: str, detail: str) -> TierSelectionError:
@@ -101,9 +115,13 @@ def _default_local(project_configuration: dict[str, Any], row_id: str) -> Any:
     return None
 
 
-def _class_settings(persona: str, role: str, project_configuration: dict[str, Any]) -> dict[str, Any]:
-    members = _default_local(project_configuration, _MEMBERS_ROW)
-    classes = _default_local(project_configuration, _CLASSES_ROW)
+def built_in_capability(project_configuration: dict[str, Any]) -> Capability:
+    """The rows' built-in defaults, for a caller that holds only the two contracts (a read at an old commit)."""
+    return Capability(_default_local(project_configuration, _MEMBERS_ROW), _default_local(project_configuration, _CLASSES_ROW))
+
+
+def _class_settings(persona: str, role: str, capability: Capability) -> dict[str, Any]:
+    members, classes = capability.members, capability.classes
     if not isinstance(members, dict) or not isinstance(classes, dict):
         raise _refuse(persona, role, "capability_class", f"rows {_MEMBERS_ROW} and {_CLASSES_ROW} must be mappings")
     name = members.get(persona)
@@ -216,8 +234,10 @@ def resolve(
     *,
     inference_provider: dict[str, Any],
     project_configuration: dict[str, Any],
+    capability: Capability | None = None,
     credential_holder: str = "on_the_loop",
 ) -> Selection:
+    """capability is load_capability's result; None reads the rows' built-in defaults."""
     if role not in _ROLES:
         raise _refuse(persona, role, "unknown_role", f"known roles are {list(_ROLES)}")
     model_formats = _mapping(inference_provider.get("model_id_formats"))
@@ -277,7 +297,7 @@ def resolve(
 
     selection_block = _mapping(model_formats.get("litellm_persona_selection"))
     vocabulary = _mapping(selection_block.get("vocabulary"))
-    settings = _class_settings(persona, role, project_configuration)
+    settings = _class_settings(persona, role, capability or built_in_capability(project_configuration))
     for key in ("thinking", "effort"):
         allowed = vocabulary.get(key)
         if settings.get(key) not in (allowed if isinstance(allowed, list) else []):
@@ -310,6 +330,7 @@ def resolve_all(
     *,
     inference_provider: dict[str, Any],
     project_configuration: dict[str, Any],
+    capability: Capability | None = None,
     credential_holder: str = "on_the_loop",
 ) -> list[Selection]:
     personas = _persona_names(inference_provider)
@@ -320,6 +341,7 @@ def resolve_all(
             role,
             inference_provider=inference_provider,
             project_configuration=project_configuration,
+            capability=capability,
             credential_holder=credential_holder,
         )
         for persona in personas
@@ -342,6 +364,16 @@ def load(root: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     return _load_one(base / _INFERENCE_PROVIDER), _load_one(base / _PROJECT_CONFIGURATION)
 
 
+def load_capability(root: Path | None = None) -> Capability:
+    """Both settings through the loader, with root as the project and the release that holds the registry."""
+    base = root if root is not None else _ROOT
+    try:
+        settings = load_settings(base, schema=load_schema(base))
+        return Capability(settings.get(_MEMBERS_ROW).value, settings.get(_CLASSES_ROW).value)
+    except (SettingsError, ProjectRootNotFound) as exc:
+        raise TierSelectionError(f"cannot read the capability class settings: {exc}") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Resolve verdict persona model selections")
     parser.add_argument("--check", action="store_true", required=True)
@@ -349,7 +381,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         provider, config = load(args.root)
-        selections = resolve_all(inference_provider=provider, project_configuration=config)
+        capability = load_capability(args.root)
+        selections = resolve_all(inference_provider=provider, project_configuration=config, capability=capability)
     except TierSelectionError as exc:
         print(exc)
         return 1

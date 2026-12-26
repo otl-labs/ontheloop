@@ -44,6 +44,7 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
         "amendment_log_retention.exempt_files_reason",
     ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
+    "decision-entry.yaml": ("field_grammar.projection_residue",),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
 # When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
