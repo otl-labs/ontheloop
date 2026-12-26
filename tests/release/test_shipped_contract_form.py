@@ -369,6 +369,22 @@ def test_every_family_of_deployed_names_is_found() -> None:
     assert sc.own_names("a: the PlatformDevice, my-agent-platform-x and agent_platforms", table) == []
 
 
+def test_a_deployed_name_inside_an_arn_or_a_longer_name_is_found() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    families = yaml.safe_load(_source("public-identity.yaml"))["frozen_identifiers"]["families"]
+    names = [n.rstrip("*") for row in families for n in row["family"].split(", ")]
+    paths = [f"{n}some-thing" for n in names if n.startswith("/")]
+    exact = [n for n in names if not n.endswith(("-", "/"))]
+    assert len(paths) >= 2 and "agent_platform" in exact
+    uses = [(f"{before}{p}", p) for p in paths for before in ("arn:aws:ssm:region:account:parameter", "the parameter")]
+    uses += [(longer, longer) for n in exact for longer in (f"{n}_admin", f"{n}-write", f"{n}Role", f"{n}2")]
+    uses += [(f"${{NAME:-{n}}}", n) for n in (*exact, "agent-platform-lake")]
+    for used, name in uses:
+        assert sc.own_names(yaml.safe_dump({"a": f"run by {used}."}), table) == [f"a names a deployed resource ({name})"], used
+    for other in [f"{n}s" for n in exact] + [f"my-{n}" for n in exact] + [f"my{n}" for n in exact]:
+        assert sc.own_names(yaml.safe_dump({"a": f"run by {other}."}), table) == [], other
+
+
 @pytest.mark.parametrize(
     ("name", "ships"),
     [
