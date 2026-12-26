@@ -1,0 +1,174 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: environment-check-gives-true-reasons
+intent: >-
+  When validate_environment_reads refuses something, its message gives the true cause: a Decision whose own text the check cannot find, a contract named
+  as its own proof, an unreadable settings file on origin/main and an unreadable file outside the trees are each named as that (rec-7330, rec-7331, rec-7307).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-environment-check-gives-true-reasons.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7330 (Medium), a code-review finding on the build of rec-7319, with rec-7331 (Low) and rec-7307 (Low). No criterion is claimed.
+closes_criteria: []
+cites: [dec:134, dec:224, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/validate_environment_reads.py
+    action: Modify
+    purpose: >-
+      _decision_texts keeps a Decision whose own text it cannot tell from another section's, as None, where it drops it today. _basis_fault replaces
+      _clause_exists and returns the finding: today's words, and for such a Decision also that the check cannot find its text and the three
+      shapes that cause it. A setter row that names the contract is told so. An OSError of the second base read names the settings file.
+      _check_computed_names returns the finding of a file it cannot read. The decision files are parsed only when a vendor_inputs row exists (they
+      are still read), and the tracked files are looked up in a set. What passes and what fails does not change.
+  - file: tests/checks/contracts/test_validate_environment_reads.py
+    action: Modify
+    purpose: >-
+      Four new tests. The text of the fixture's decision file moves out, which keeps the file near 463 of its 500 lines. The run fixture always stubs the roadmap, and the one test that reads a real roadmap
+      file puts the real function back itself. A docstring says which files the live-tree setter test looks for. No assertion or test is removed or renamed.
+  - file: tests/fixtures/environment_reads_decisions.py
+    action: Create
+    purpose: >-
+      DECISION, the decision file the check's tests read, moved here word for word, with three new Decisions: 230 opens in bold, 231 repeats a line of its
+      problem, 232 has no text of its own.
+bundled_recommendations: [rec-7330, rec-7331, rec-7307]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check words its findings better; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A basis that cites a Decision whose own text opens in bold, follows a bold Decision inside a sentence or repeats words of an earlier section is refused as today, and the finding says the check cannot find that Decision's text and names those three causes.
+  - A basis that cites a Decision that does not exist, has no text of its own, or has text the check can find but no such clause gives today's finding, word for word.
+  - A process_handoff, deploy_output or github_gating row that names docs/contracts/environment-reads.yaml is refused with a finding that says it is this contract.
+  - An OSError while the check asks whether origin/main is reachable names the settings file, not the contract, and no SKIP line is printed.
+  - A file of a computed row that cannot be read is named, also when it lies outside the trees.
+  - Every otl clause id, on every live Decision, is accepted or refused exactly as on main.
+  - This repository's own list passes, and docs/contracts/environment-reads.yaml does not change.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each refusal names its true cause; the acceptance tests of rec-7330, rec-7331 and rec-7307 are the first, second and fourth.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_environment_reads.py::test_a_bold_led_decision_text_is_named_or_kept
+      tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_settings_probe_names_the_settings_file
+      tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_file_of_a_computed_row_outside_the_trees_is_named
+      tests/checks/contracts/test_validate_environment_reads.py::test_a_row_naming_the_contract_says_so
+    expected: >-
+      exit 0. The first test cites ten ids and asserts one finding for each, with the added cause for five of them and without it for the other five. Red before (none of the four
+      tests exists, and with them the unchanged check fails eight cases).
+    fix_if: a cause is missing, or it is given for a Decision whose text the check does find
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: environment-refusal-names-its-cause
+  - step: 2
+    phase: pre-deploy
+    action: On every live Decision the new lookup accepts and refuses the same clause ids as main's.
+    command: |-
+      set -e; git fetch -q origin main; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+      git show origin/main:scripts/checks/contracts/validate_environment_reads.py > "$d/old_check.py"
+      PYTHONPATH="$d:." bin/venv-python - <<'EOF'
+      from functools import lru_cache
+      from pathlib import Path
+
+      from scripts.decisions import ids
+
+      ids.load_id_grammar = lru_cache(None)(ids.load_id_grammar)
+      import old_check as old
+
+      from scripts.checks.contracts import validate_environment_reads as new
+
+      was, now, accepted = old._decision_texts(Path.cwd()), new._decision_texts(Path.cwd()), 0
+      for n in now:
+          for c in range(31):
+              basis = f"otl-{n}#c{c}" if c else f"otl-{n}"
+              ok = old._clause_exists(was, basis)
+              assert ok == (new._basis_fault(now, basis) is None), basis
+              accepted += ok
+      assert len(now) > 250 and accepted > 500
+      print(f"{len(now)} Decisions, {accepted} clauses accepted by both")
+      EOF
+    expected: exit 0 and a line with the two counts (293 and 891 when the plan was written); run it before the merge, while main still has the old lookup.
+    fix_if: an id is accepted by one and refused by the other
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It compares this change with the code it replaces, which main no longer holds once it merges.
+  - step: 3
+    phase: pre-deploy
+    action: Both test files pass, this repository's own list among them, the check is fully covered, the contract is unchanged and no assertion is removed.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py tests/checks/contracts/test__environment_read_scan.py -q --cov=scripts.checks.contracts.validate_environment_reads --cov-report=term-missing --cov-fail-under=100
+      git diff --exit-code origin/main...HEAD -- docs/contracts/environment-reads.yaml
+      ! git diff origin/main...HEAD -- tests/checks/contracts/ | grep -E '^-.*(assert|def test_)'
+    expected: exit 0 and the module reads 100%; run it on the committed build.
+    fix_if: a test fails, a line is uncovered, the contract changed, or an assertion was removed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A suite every full tier already runs, plus claims about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a basis whose Decision text the check cannot find is refused with that cause, and no other basis gets it
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_bold_led_decision_text_is_named_or_kept
+    red_green_expectation: red before for the five ids whose text is not found, green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: an OSError of the second base read names the settings file
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_settings_probe_names_the_settings_file
+    red_green_expectation: red before (the contract is named), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a computed row's file that cannot be read is named when no tree holds it
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_file_of_a_computed_row_outside_the_trees_is_named
+    red_green_expectation: red before (only 'never names' is printed), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a setter row that names the contract is told so
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_row_naming_the_contract_says_so
+    red_green_expectation: red before (the finding asks for git's spelling), green after
+constraints:
+  - The check refuses all it refuses today and accepts nothing new; no assertion, test, class row or exemption is loosened or removed (Decision 235).
+  - scripts/decisions_md.py is imported, not edited, and no private name of it is used (Decision 134 cl.3).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why three recs in one plan: each part is a finding of the same function family that names a wrong cause or drops the true one (rec-7330; rec-7331 items 1, 4 and 6; rec-7307's message). The rest of both Low recs is a line each in the same two files."
+  - "rec-7330 is answered by naming, not by keeping the clause: to keep it would accept a basis the check refuses today. That belongs to rec-7325, which mends the shared parser. No live Decision has a text the check cannot find."
+  - "rec-7331 item by item: 1, 3, 4, 5 and 6 done; 2 done in part (no parse without a vendor_inputs row; the files are still read strictly first, since parse_decisions_md takes paths and replaces bad bytes). 7 not done: PLAN-environment-aliases-followed is built, nothing re-runs its step 3, and a built plan stays as the record of what ran."
+  - "rec-7307 item by item: the message and the test's docstring here; the clause lookup and the file scan were already tidied by the build of rec-7319 (PR 3711)."
+  - "Not covered: a file refused as a setter or in a computed row also gives the follow-on finding its missing text causes, as today."
+  - "Measured on 8499126b: old and new lookup give the same answer for 144,000 clause ids on random entries (two seeds) and for ids c1 to c30 of all 293 live Decisions."
+  - "Not in this plan: rec-7133 and rec-7320 (both accept what the check refuses today, so they wait for the operator). They edit the check and its test file too, so their build goes after this one or merges main in. No open PR or unbuilt plan edits either file."
+  - "Kept as they are: the ten graduated shards that name this test file (ontheloop/verification_registry/entries): environment-bad-roadmap-hides-no-row, environment-computed-names-occur-in-file, environment-computed-read-count-pinned, environment-overrides-set-in-no-deploy-config, environment-reads-undeclared-read-rejected, environment-setter-file-spelled-as-tracked, environment-settings-duplicate-key-refused, environment-unreadable-input-named, environment-vendor-basis-clause-exists, workflow-names-undeclared-read-rejected. Every test they name stays, with its assertions."
+  - "Selection: breadth_waived expected, declared here (test half 196 to 744 s). red_overlap: clear."
+  - "Mutation check on the prototype: 12 of 13 ways of breaking the new lines fail a test; the one that passes drops the skipped parse, which only saves time."
+  - "Prototype: /mnt/project-files/project-config/rec-7330/PROTOTYPE.diff, to apply on 8499126b (outside the repo; the steps above prove its claims). The full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Move DECISION to the fixture module, then add the tests; see the new ones fail on the unchanged check.
+  - validate_environment_reads.py, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7330, rec-7331 and rec-7307; read all three back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
