@@ -7,6 +7,23 @@ import pytest
 from scripts.checks.contracts._environment_read_scan import scan
 
 LIB = "NAME = 'FROM_LIB'\nONE, TWO = 'FIRST', 'SECOND'\ndef take(env):\n    return env['TAKEN']\n"
+LIB += """
+TWICE = 'FIRST_VALUE'
+if ONE:
+    TWICE = input()
+SET_LATER = 'FIRST_VALUE'
+def set_later():
+    global SET_LATER
+    SET_LATER = input()
+REPLACED = 'FIRST_VALUE'
+from src.other import REPLACED
+KEPT = 'KEPT_VALUE'
+class Holder:
+    KEPT = 'NOT_THE_CONSTANT'
+def local():
+    KEPT = 'NOT_THE_CONSTANT'
+pick = lambda: (KEPT := 'NOT_THE_CONSTANT')
+"""
 
 
 def _scan(body: str) -> tuple[set[str], set[str]]:
@@ -118,9 +135,32 @@ def test_a_name_that_does_not_resolve_is_a_computed_read(body: str, site: str) -
         ("import os\ndef f(names):\n    return map(os.getenv, names)", (set(), {"f"})),
         ("from os import getenv\ndef f(names):\n    return map(getenv, names)", (set(), {"f"})),
         ("import os\nclass C:\n    def f(self):\n        self.get = os.getenv", (set(), {"C.f"})),
+        ("import os\nif True:\n    g = os.getenv\nh = g\nh('X')", ({"X"}, set())),
+        ("import os\nif True:\n    g = os.environ.get\ndef f(get=g):\n    return get('X')", ({"X"}, set())),
+        ("def f(env):\n    get = env.get\n    return get('X')", ({"X"}, set())),
+        ("import os\n(g := os.getenv)('X')", ({"X"}, set())),
+        ("import os\ndef f(names):\n    return map((g := os.getenv), names)", (set(), {"f"})),
     ],
 )
 def test_an_aliased_getenv_is_never_silent(body: str, reads: tuple[set[str], set[str]]) -> None:
+    assert _scan(body) == reads
+
+
+@pytest.mark.parametrize(
+    ("body", "reads"),
+    [
+        ("import os\nif True:\n    a = os.environ\nb = a\nb['X']", ({"X"}, set())),
+        ("import os\nif True:\n    if True:\n        a = os.environ\n    b = a\nc = b\nc['X']", ({"X"}, set())),
+        ("import os\nif True:\n    a = os.environ\nb = a\ndef f(key):\n    return b[key]", (set(), {"f"})),
+        ("import os\n(a := os.environ)['X']", ({"X"}, set())),
+        ("import os\nfrom src.lib import TWICE\nos.environ.get(TWICE)", (set(), {"<module>"})),
+        ("import os\nfrom src import lib\nos.environ.get(lib.TWICE)", (set(), {"<module>"})),
+        ("import os\nfrom src.lib import SET_LATER\nos.environ.get(SET_LATER)", (set(), {"<module>"})),
+        ("import os\nfrom src.lib import REPLACED\nos.environ.get(REPLACED)", (set(), {"<module>"})),
+        ("import os\nfrom src.lib import KEPT\nos.environ.get(KEPT)", ({"KEPT_VALUE"}, set())),
+    ],
+)
+def test_second_hop_aliases_and_rebound_imports_are_seen(body: str, reads: tuple[set[str], set[str]]) -> None:
     assert _scan(body) == reads
 
 
