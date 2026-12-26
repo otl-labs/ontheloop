@@ -30,12 +30,36 @@ SETTINGS = {
     ]
 }
 
+DECISION = """## Decision 226: A problem with a list
+
+**Problem:**
+1. Slow.
+
+**Decision:** Make it fast. The limit is
+1500. No more.
+
+## Decision 224: One home per kind of setting
+
+**Decision:**
+1. Kinds.
+2. Homes.
+3. Precedence.
+
+**Options considered:**
+1. One file.
+2. Two files.
+3. Three files.
+4. Four files.
+"""
+
 
 def _contract() -> dict[str, Any]:
     return {
         "contract": {"id": "environment-reads"},
         "amendment_log": [],
-        "semantics": {},
+        "semantics": dict.fromkeys(
+            {*module.Contract.model_fields, "not_seen"} - {"contract", "amendment_log", "semantics"}, "x"
+        ),
         "trees": ["src/"],
         "supplied_prefixes": {"GITHUB_": "GitHub Actions"},
         "supplied_fact": {"SUPPLIED": "the operating system"},
@@ -44,6 +68,7 @@ def _contract() -> dict[str, Any]:
         "vendor_inputs": {},
         "pending": {"PENDING": "rec-1"},
         "computed": {},
+        "computed_reads": {},
         "one_run_override": {},
         "workflow_trees": [".github/"],
         "setter_trees": [".github/", "terraform/"],
@@ -55,15 +80,15 @@ def _contract() -> dict[str, Any]:
 @pytest.fixture
 def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., str]:
     monkeypatch.setattr(module, "_open_owners", lambda _root: {"T1.1", "T1.1:c1"})
-    monkeypatch.setattr(module, "_dec_numbers", lambda _root: {224})
 
     def _run(
         source: str = "",
         edit: Callable[[dict[str, Any]], None] | None = None,
-        base: dict[str, Any] | None = None,
+        base: dict[str, Any] | str | None = None,
         text: str = "",
         reachable: bool = True,
         workflow: str = "",
+        settings: str = yaml.safe_dump(SETTINGS),
     ) -> str:
         raw = _contract()
         if edit:
@@ -74,8 +99,9 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
             "record.yaml": "FLAG, GATE and KEY are set by hand\n",
             ".github/w.yml": "env:\n  T: ${{ secrets.TOKEN }}\n" + workflow,
             "terraform/main.tf": "# sets nothing\n",
+            "docs/DECISIONS.md": DECISION,
             module.CONTRACT_REL: yaml.safe_dump(raw) + text,
-            module._SETTINGS_REL: yaml.safe_dump(SETTINGS),
+            module._SETTINGS_REL: settings,
         }
         for rel, body in files.items():
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -84,7 +110,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureF
 
         def read_base(rel: str) -> str | None:
             if rel == module.CONTRACT_REL:
-                return yaml.safe_dump(base) if base is not None else None
+                return base if base is None or isinstance(base, str) else yaml.safe_dump(base)
             return "settings: []" if reachable else None
 
         failed: list[str] = []
@@ -121,6 +147,15 @@ def test_a_vendor_input_needs_a_row_that_exports_it_and_a_clause(run: Callable[.
         "settings row project.row does not export it" in out
         and "basis otl-9#c1 is no clause (otl-N#cN) of an existing Decision" in out
     )
+
+
+@pytest.mark.parametrize(
+    "basis", ["otl-224#c4", "otl-224", "dec-224#c3", "otl-225#c1", "otl-226#c1", "otl-226#c1500", "Decision 224"]
+)
+def test_a_missing_clause_fails(run: Callable[..., str], basis: str) -> None:
+    rows = {"VENDOR": {"row": "clouds.aws.profile", "basis": basis}}
+    out = run("E = os.environ.get('VENDOR')\n", lambda c: c.update(vendor_inputs=rows))
+    assert f"basis {basis} is no clause (otl-N#cN) of an existing Decision" in out and out.count("FAIL") == 1
 
 
 def test_a_supplied_prefix_covers_its_names(run: Callable[..., str]) -> None:
@@ -168,6 +203,14 @@ def test_a_closed_roadmap_item_or_a_met_criterion_owns_nothing(tmp_path: Path, m
     assert module._open_owners(tmp_path) == {"T1.1", "T1.1:c1"}
 
 
+def test_a_deferred_item_owns_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    criteria = [SimpleNamespace(id="c1", status="open")]
+    states = ("not_started", "deferred_post_mvp", "reserved")
+    items = [SimpleNamespace(id=f"T1.{n}", status=s, exit_criteria=criteria) for n, s in enumerate(states)]
+    monkeypatch.setattr(module, "load_roadmap", lambda _path: SimpleNamespace(tier_items=items))
+    assert module._open_owners(tmp_path) == {"T1.0", "T1.0:c1"}
+
+
 def test_an_unreachable_base_says_so_and_a_new_file_does_not(run: Callable[..., str]) -> None:
     assert "SKIP (pending only shrinks): origin/main unreachable" in run(reachable=False)
     assert "SKIP" not in run()
@@ -181,6 +224,65 @@ def test_a_computed_read_needs_a_row_and_its_names_need_homes(run: Callable[...,
     assert "PASS" in out and "1 computed rows list no name" in out
     out = run(source, lambda c: c["computed"].update({"src/a.py::pick": ["OTHER"], "src/a.py::gone": "x"}))
     assert "reads OTHER, which has no home" in out and "computed row src/a.py::gone has no such read" in out
+
+
+def test_a_new_unresolved_read_in_a_listed_function_fails(run: Callable[..., str]) -> None:
+    source = "def pick(key):\n    return os.environ.get(key)\n"
+    more = source.replace("(key)\n", "(key) or os.environ.get(key + 'S') or os.getenv(key)\n")
+
+    def row(reads: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+        return lambda c: c.update(computed={"src/a.py::pick": "The caller names it."}, computed_reads=reads)
+
+    assert "PASS" in run(source, row({}))
+    assert "src/a.py::pick makes 3 reads the check cannot resolve and its row covers 1" in run(more, row({}))
+    assert "PASS" in run(more, row({"src/a.py::pick": 3}))
+    assert "makes 1 reads the check cannot resolve and its row covers 3" in run(source, row({"src/a.py::pick": 3}))
+    assert "computed_reads src/a.py::gone is no computed row" in run(source, row({"src/a.py::gone": 2}))
+    assert "is not readable" in run(source, row({"src/a.py::pick": 1}))
+
+
+def test_a_listed_name_the_file_never_writes_fails(run: Callable[..., str]) -> None:
+    source = "def pick(key):\n    return os.environ.get(key)\n"
+    listed = {"src/a.py::pick": ["SUPPLIED", "GITHUB_SHA"]}
+    out = run(source, lambda c: c.update(computed=listed))
+    assert "computed row src/a.py::pick lists GITHUB_SHA, which its file never names" in out and out.count("FAIL") == 1
+    assert "PASS" in run(source + "    # one of GITHUB_SHA\n", lambda c: c.update(computed=listed))
+
+
+def test_a_duplicate_settings_key_fails_closed(run: Callable[..., str]) -> None:
+    out = run(settings=yaml.safe_dump(SETTINGS) + "settings: []\n")
+    assert f"FAIL: {module._SETTINGS_REL}: cannot parse" in out and "duplicate key 'settings'" in out
+
+
+@pytest.mark.parametrize("settings", ["", "[]", "settings: []", "settings: [x]", "settings: [{id: a}]", "settings: {a: b}"])
+def test_a_malformed_settings_file_fails_closed_and_is_named(run: Callable[..., str], settings: str) -> None:
+    out = run(settings=settings)
+    assert f"FAIL: {module._SETTINGS_REL} is not readable" in out and out.count("FAIL") == 1
+
+
+def test_missing_files_fail_closed_and_are_both_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    failed: list[str] = []
+    module.validate_environment_reads(failed, tmp_path, lambda _rel: None)
+    out = capsys.readouterr().out
+    assert failed and all(f"FAIL: {rel} is not readable" in out for rel in (module.CONTRACT_REL, module._SETTINGS_REL))
+
+
+def test_an_unreadable_roadmap_is_named(run: Callable[..., str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreadable(_root: Path) -> set[str]:
+        raise ValueError("bad item")
+
+    monkeypatch.setattr(module, "_open_owners", unreadable)
+    out = run()
+    assert "ROADMAP-PLATFORM.yaml is not readable, so no pending owner can be checked: bad item" in out
+    assert out.count("FAIL") == 1
+
+
+@pytest.mark.parametrize(
+    ("base", "why"), [("pending: [\n", ": cannot parse"), ("", " is not readable"), ("[]", " is not readable")]
+)
+def test_an_unreadable_base_is_named(run: Callable[..., str], base: str, why: str) -> None:
+    out = run(base=base)
+    assert f"FAIL: origin/main's {module.CONTRACT_REL}{why}" in out and out.count("FAIL") == 1
 
 
 def test_rejects_an_empty_tree_and_a_file_that_does_not_parse(run: Callable[..., str]) -> None:
@@ -203,6 +305,8 @@ def test_a_source_that_is_not_utf8_is_named(run: Callable[..., str], tmp_path: P
     "change",
     [
         {"notes": "x"},
+        {"contract": {"id": "environment-reads", "owner": "x"}},
+        {"semantics": {"trees": "x"}},
         {"trees": []},
         {"trees": "src/"},
         {"supplied_prefixes": {"": "anything"}},
@@ -216,6 +320,10 @@ def test_a_source_that_is_not_utf8_is_named(run: Callable[..., str], tmp_path: P
 )
 def test_a_malformed_contract_fails_closed(run: Callable[..., str], change: dict[str, Any]) -> None:
     assert "is not readable" in run(edit=lambda c: c.update(change))
+
+
+def test_semantics_describes_no_other_key(run: Callable[..., str]) -> None:
+    assert "semantics describes every key and no other: old_key" in run(edit=lambda c: c["semantics"].update(old_key="x"))
 
 
 def test_a_missing_key_or_bad_yaml_fails_closed(run: Callable[..., str]) -> None:
@@ -311,6 +419,37 @@ def test_a_one_run_override_only_shrinks_and_is_set_nowhere(run: Callable[..., s
     assert "one_run_override PENDING is new" in run(edit=edit, base={"pending": {}})
     assert "pending PENDING is new" in run(base={"one_run_override": {"PENDING": "the default"}})
     assert "one_run_override PENDING: .github/w.yml names it" in run(edit=edit, workflow="  PENDING: 1\n")
+
+
+def test_an_override_name_set_in_a_lambda_deploy_config_is_refused(run: Callable[..., str], tmp_path: Path) -> None:
+    def edit(raw: dict[str, Any]) -> None:
+        raw["one_run_override"] = {"PENDING": raw["pending"].pop("PENDING") and "the default"}
+        raw["setter_trees"].append("src/lambdas/*/deploy_config.json")
+
+    assert "tree src/lambdas/*/deploy_config.json holds no file" in run(edit=edit)
+    config = tmp_path / "src/lambdas/reader/deploy_config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text("{}", encoding="utf-8")
+    (config.parent / "handler.py").write_text("NAME = 'PENDING'\n", encoding="utf-8")
+    assert "PASS" in run(edit=edit)
+    config.write_text('{"environment": {"PENDING": "1"}}', encoding="utf-8")
+    assert "one_run_override PENDING: src/lambdas/reader/deploy_config.json names it" in run(edit=edit)
+    config.write_text("{}", encoding="utf-8")
+    (tmp_path / "terraform/env.tf").write_text("PENDING = 1\n", encoding="utf-8")
+    assert "one_run_override PENDING: terraform/env.tf names it" in run(edit=edit)
+
+
+def test_every_file_that_sets_a_deployed_environment_is_under_a_setter_tree() -> None:
+    root = module._common.ROOT
+    trees = yaml.safe_load((root / module.CONTRACT_REL).read_text(encoding="utf-8"))["setter_trees"]
+    setters = [p for p in release_table.tracked_paths() if Path(p).name in ("deploy_config.json", "Dockerfile")]
+    assert setters and [p for p in setters if not any(module._under(t, p) for t in trees)] == []
+
+
+@pytest.mark.parametrize("by", ["./.github/w.yml", "terraform/../.github/w.yml", module.CONTRACT_REL])
+def test_dot_slash_github_setter_path_fails(run: Callable[..., str], by: str) -> None:
+    out = run(edit=lambda c: c["github_gating"].update(GATE=by), workflow="  G: ${{ vars.GATE }}\n")
+    assert f"GATE: {by} proves nothing" in out and out.count("FAIL") == 1
 
 
 @pytest.mark.parametrize("rel", [module.CONTRACT_REL, *(f"scripts/checks/contracts/{n}.py" for n in MODULES)])

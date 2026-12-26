@@ -28,6 +28,9 @@ files:
   docs/split_all.md: {split: [release_schema_defaults, repository_only], rec: rec-1}
   docs/split_prof.md: {split: [release_schema_defaults, optional_profile, repository_only], rec: rec-1}
   docs/contracts/s.yaml: {split: [optional_profile, repository_only], rec: rec-1}
+  docs/contracts/foo.yaml: repository_only
+  docs/contracts/ships.yaml: release_schema_defaults
+  docs/contracts/personas/t.txt: repository_only
   config/core.yaml: core_engine
 exact_only: [docs/contracts/]
 """
@@ -46,6 +49,8 @@ TRACKED = {
     "docs/split_prof.md": "x\n",
     "docs/contracts/foo.yaml": "x: 1\n",
     "docs/contracts/s.yaml": "x: 1\n",
+    "docs/contracts/ships.yaml": "x: 1\n",
+    "docs/contracts/personas/t.txt": "x\n",
     "config/defaults.yaml": "x: 1\n",
     "config/core.yaml": "x: 1\n",
     "scripts/engine.py": "x = 1\n",
@@ -137,6 +142,45 @@ def test_planted_quoted_contract_path_in_core_module_fails(tmp_path: Path) -> No
     root = _repo(tmp_path, {}, {"scripts/core.py": 'X = "docs/contracts/foo.yaml"\n'})
     joined = "\n".join(_run(root))
     assert "scripts/core.py:1 docs/contracts/foo.yaml" in joined and "scripts.paths.role" in joined
+
+
+def test_a_read_of_a_contract_by_name_is_counted(tmp_path: Path) -> None:
+    read = "N = 'foo.yaml'\nX = contract(N)\n"
+    grown = _mine(_run(_repo(tmp_path / "new", {}, {"scripts/core.py": read})))
+    assert len(grown) == 1 and "from 0 to 1 (scripts/core.py:1 docs/contracts/foo.yaml (repository_only))" in grown[0]
+    assert "reads by name of a contract that does not ship" in grown[0]
+    by_path = {"scripts/core.py": 'X = "docs/contracts/foo.yaml"\n'}
+    assert _mine(_run(_repo(tmp_path / "same", by_path, {"scripts/core.py": read}))) == []
+    assert _mine(_run(_repo(tmp_path / "ships", {}, {"scripts/core.py": 'X = contract_schema("ships.yaml")\n'}))) == []
+
+
+def test_a_read_by_name_leaves_the_zero_lock_on_paths_as_it_is(tmp_path: Path) -> None:
+    held = {"scripts/checks/held.py": "X = contract('foo.yaml')\n"}
+    root = _repo(tmp_path, held, {"scripts/checks/held.py": 'X = "docs/contracts/foo.yaml"\n'})
+    assert any(f.startswith("zero lock:") for f in _run(root))
+
+
+@pytest.mark.parametrize(
+    ("text", "literal", "counted"),
+    [
+        ('X = contract("foo.yaml")\n', "foo.yaml", True),
+        ('X = contract_rel("personas/t.txt")\n', "personas/t.txt", True),
+        ('X = contracts_dir() / "personas" / "t.txt"\n', "personas/t.txt", True),
+        ('X = contract("ships.yaml")\n', "ships.yaml", False),
+        ('X = contract("s.yaml")\n', "s.yaml", False),
+    ],
+)
+def test_a_contract_name_counts_unless_the_contract_ships(text: str, literal: str, counted: bool) -> None:
+    (site,) = _sites(text)
+    assert (site.literal, site.gated) == (f"docs/contracts/{literal}", False)
+    assert rp._counted("scripts/core.py", [site], []) == ([site] if counted else [])
+
+
+def test_a_name_that_is_no_contract_or_only_told_is_not_counted() -> None:
+    assert _sites('X = contract("gone.yaml")\nprint("foo.yaml")\nY = "see foo.yaml"\n') == []
+    assert _sites('N = "foo"\nX = contract(f"{N}.yaml")\n') == []
+    (site,) = _sites('E = Entry(pre_globs=("foo.yaml",))\n')
+    assert rp._counted("scripts/core.py", [site], []) == []
 
 
 def test_join_chain_counts_once() -> None:
@@ -291,6 +335,14 @@ def test_package_module_must_hold_zero(tmp_path: Path) -> None:
     pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
     root = _repo(tmp_path, {pkg: 'X = "docs/a.md"\n'}, {"README.md": "y\n"})
     assert any("ontheloop package must hold no gated" in f and pkg in f for f in _run(root))
+
+
+@pytest.mark.parametrize(("name", "held"), [("foo.yaml", 1), ("ships.yaml", 0)])
+def test_the_package_zero_counts_a_contract_read_by_name(tmp_path: Path, name: str, held: int) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
+    root = _repo(tmp_path, {pkg: f"X = contract({name!r})\n"}, {"README.md": "y\n"})
+    found = _mine(_run(root))
+    assert len(found) == held and all(f"{pkg}:1 docs/contracts/{name}" in f and "by name" in f for f in found)
 
 
 def test_package_zero_runs_without_a_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

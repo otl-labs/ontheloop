@@ -24,13 +24,15 @@ sys.modules lookups, patch.multiple and patch.dict do not count; a file that doe
 resolver's own contract test (PATCH_EXEMPT) is exempt.
 
 Third counter (rec-5573, scripts/checks/hygiene/_repo_paths.py): repository-path literals in shipping modules, gated
-unless the target ships as code, never rising across the diff and zero inside the ontheloop package. Blind spots, owned
-by rec-5928: paths passed through variables or built by f-strings or format, constants concatenated with +, a literal in
-a message sink, a target reclassified without a .py change, a module reclassified to non-shipping in the same diff
-dropping out of both totals, a non-code file inside a directory that also holds shipping .py (gated as a file literal,
-reported as a directory join), split module rows such as scripts/validate.py never scanned, a wildcard spelling of a
-single file reported as a glob, and a tracked-set-only change (a new docs file matching an existing literal) not
-selecting the check under --pre, so the package and stale-row findings can first fire on the full tier.
+unless the target ships as code, plus reads by name (a string that is just the file name of a contract, as contract()
+takes it) of a contract that does not ship (rec-7289). Their sum never rises across the diff and is zero inside the
+ontheloop package; the zero lock below holds the paths alone. Blind spots, owned by rec-5928: paths passed through
+variables or built by f-strings or format, constants concatenated with +, a literal in a message sink, a target
+reclassified without a .py change, a module reclassified to non-shipping in the same diff dropping out of both totals, a
+non-code file inside a directory that also holds shipping .py (gated as a file literal, reported as a directory join),
+split module rows such as scripts/validate.py never scanned, a wildcard spelling of a single file reported as a glob,
+and a tracked-set-only change (a new docs file matching an existing literal) not selecting the check under --pre, so the
+package and stale-row findings can first fire on the full tier.
 
 Zero lock (rec-5941, scripts/checks/hygiene/_zero_lock.py): a directory (the parent of a core-tree .py file, non-recursive)
 whose modules hold zero module-location roots (or zero gated repository paths) at the base must hold zero of that kind at

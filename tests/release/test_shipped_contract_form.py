@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import pytest
 import yaml
 
 from scripts import contracts as contract_loader
+from scripts.checks import registry
 from scripts.checks.contracts import release_table
 from scripts.contract_rules import parse_yaml
 from scripts.decisions.ids import load_id_grammar, parse_decision_id
@@ -203,35 +205,71 @@ print(json.dumps([str(current().project_root), out]))
 """
 
 
+@functools.cache
 def _evaluators() -> list[str]:
+    # parse_yaml is the same safe load through libyaml, about six times as fast.
     checks = {(parse_yaml(_source(n))["contract"].get("evaluator") or {}).get("check") for n in _names()}
     return sorted(c for c in checks if c)
 
 
+# Six keeps the two slowest evaluators in different shares; read the setup times again when that changes.
 SHARES = 6
+# These judge what a diff adds or changes, and the shipped tree has no diff.
+NOT_ENFORCED = frozenset({"validate_data_model_standard", "validate_plan_item_outcomes", "validate_vp_replay"})
 
 
-@pytest.mark.parametrize("share", range(SHARES))
-def test_every_shipped_contract_passes_its_own_evaluator(share: int, shipped_tree: Path) -> None:
-    """Run by the tree's own code, since some checks compare a module's path with the project root; in shares, so that no
-    test comes near the per-test time limit."""
+@functools.cache
+def _run_share(share: int, tree: Path) -> dict[str, list[Any]]:
     evaluators = _evaluators()
-    assert set(STRICT) <= set(evaluators) and len(evaluators) >= SHARES
+    assert {*STRICT, *NOT_ENFORCED} <= set(evaluators)
+    assert len(evaluators) >= SHARES
     names = evaluators[share::SHARES]
     done = subprocess.run(
         [sys.executable, "-c", _RUN_CHECKS, *names],
-        cwd=shipped_tree,
-        env={**os.environ, ENV_VAR: str(shipped_tree)},
+        cwd=tree,
+        env={**os.environ, ENV_VAR: str(tree)},
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    judged, outcomes = json.loads(done.stdout)
-    assert Path(judged) == shipped_tree.resolve()
-    assert outcomes.keys() == set(names)
+    judged, found = json.loads(done.stdout)
+    assert Path(judged) == tree.resolve()
+    assert found.keys() == set(names)
+    return found
+
+
+@pytest.fixture(params=range(SHARES))
+def outcomes(request: pytest.FixtureRequest, shipped_tree: Path) -> dict[str, list[Any]]:
+    """The status and failures of one share of the evaluators, run by the tree's own code, since some checks compare a
+    module's path with the project root; in shares, so that no test comes near the per-test time limit. Not module-scoped:
+    the run would then start before tests/conftest.py strips the AWS and push variables from the environment."""
+    return _run_share(request.param, shipped_tree)
+
+
+def test_every_shipped_contract_passes_its_own_evaluator(outcomes: dict[str, list[Any]]) -> None:
     assert {name: failed for name, (_status, failed) in outcomes.items() if failed} == {}
-    assert {name: outcomes[name][0] for name in STRICT if name in names and outcomes[name][0] != "enforced"} == {}
+
+
+def test_only_the_expected_evaluators_skip(outcomes: dict[str, list[Any]]) -> None:
+    assert NOT_ENFORCED.isdisjoint(STRICT)
+    assert {name for name, (status, _failed) in outcomes.items() if status != "enforced"} == NOT_ENFORCED & outcomes.keys()
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        *({"validate_other": status} for status in sorted(registry.STATUS_VOCABULARY - {"enforced"})),
+        *({name: "enforced"} for name in sorted(NOT_ENFORCED)),
+        {"validate_other": "skipped", min(NOT_ENFORCED): "enforced"},
+    ],
+)
+def test_the_skip_comparison_refuses_planted_changes(changed: dict[str, str]) -> None:
+    statuses = {"validate_other": "enforced", **dict.fromkeys(NOT_ENFORCED, "skipped")}
+    test_only_the_expected_evaluators_skip({name: [status, []] for name, status in statuses.items()})
+    test_only_the_expected_evaluators_skip({"validate_other": ["enforced", []]})
+    with pytest.raises(AssertionError):
+        test_only_the_expected_evaluators_skip({name: [status, []] for name, status in {**statuses, **changed}.items()})
 
 
 @pytest.mark.parametrize(
@@ -267,6 +305,9 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
         ("retired at T-1.9", "a roadmap item (T-1.9)"),
         ("per CD.25", "a candidate decision (CD.25)"),
         ("code in This repository", "this repository (This repository)"),
+        ("only the telemetry verbs (slice 2a-2)", "a work label (slice 2a-2)"),
+        ("built by Plan 3 part 1", "a work label (Plan 3)"),
+        ("a slice of rows, the plan, slice-2 and floorplan 3", None),
         ("retried by scripts/validate.py", "code that does not ship (scripts/validate.py)"),
         ("tests/release/test_x.py::test_y holds it", "code that does not ship (tests/release/test_x.py)"),
         ("scripts.rec_relevance.probe decides", "code that does not ship (scripts.rec_relevance.probe)"),
@@ -290,6 +331,19 @@ def test_a_name_only_this_repository_has_is_found(value: str, found: str | None)
     text = yaml.safe_dump({"a": [{"b": value}], value: 1})
     expected = [f"a.0.b names {found}", f"{value} names {found}"] if found else []
     assert sc.own_names(text, table) == expected
+
+
+def test_a_date_is_found_in_a_rule_and_nowhere_else() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    text = yaml.safe_dump({"audit_invariants": ["holds from 2026-10-15 on", "at 11:39"], "fields": {"a": "since 2026-10-15"}})
+    assert sc.own_names(text, table) == ["audit_invariants.0 names a date (2026-10-15)"]
+
+
+def test_a_timestamp_in_a_rule_is_found() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    text = "audit_invariants: ['since 2026-10-09T11:00:00Z', {2026-10-10 11:00:00: x, a: {b: 2026-10-11, c: 2026-10-123}}]\n"
+    found = [name.rpartition(" ")[2] for name in sc.own_names(text, table)]
+    assert found == ["(2026-10-09)", "(2026-10-10)", "(2026-10-11)"]
 
 
 def test_a_name_split_over_two_lines_is_found() -> None:
@@ -331,6 +385,22 @@ def test_every_family_of_deployed_names_is_found() -> None:
     assert sc.own_names("a: the PlatformDevice, my-agent-platform-x and agent_platforms", table) == []
 
 
+def test_a_deployed_name_inside_an_arn_or_a_longer_name_is_found() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    families = yaml.safe_load(_source("public-identity.yaml"))["frozen_identifiers"]["families"]
+    names = [n.rstrip("*") for row in families for n in row["family"].split(", ")]
+    paths = [f"{n}some-thing" for n in names if n.startswith("/")]
+    exact = [n for n in names if not n.endswith(("-", "/"))]
+    assert len(paths) >= 2 and "agent_platform" in exact
+    uses = [(f"{before}{p}", p) for p in paths for before in ("arn:aws:ssm:region:account:parameter", "the parameter")]
+    uses += [(longer, longer) for n in exact for longer in (f"{n}_admin", f"{n}-write", f"{n}Role", f"{n}2")]
+    uses += [(f"${{NAME:-{n}}}", n) for n in (*exact, "agent-platform-lake")]
+    for used, name in uses:
+        assert sc.own_names(yaml.safe_dump({"a": f"run by {used}."}), table) == [f"a names a deployed resource ({name})"], used
+    for other in [f"{n}s" for n in exact] + [f"my-{n}" for n in exact] + [f"my{n}" for n in exact]:
+        assert sc.own_names(yaml.safe_dump({"a": f"run by {other}."}), table) == [], other
+
+
 @pytest.mark.parametrize(
     ("name", "ships"),
     [
@@ -349,6 +419,13 @@ def test_the_nearest_row_says_whether_code_ships(name: str, ships: bool) -> None
     text += "files: {scripts/pkg/ours.py: repository_only, scripts/one.py: core_engine}\n"
     found = sc.own_names(f"a: {name}\n", release_table.loads(text))
     assert found == ([] if ships else [f"a names code that does not ship ({name})"])
+
+
+def test_a_prefixed_code_path_is_found() -> None:
+    table = release_table.loads("directories: {bin/: repository_only, scripts/: core_engine}\nfiles: {}\n")
+    for root in ("./", "$ROOT/", '"${ROOT:-.}/', "$(git rev-parse --show-toplevel)/"):
+        text = yaml.safe_dump({"a": f"run {root}bin/run, then {root}scripts/x.py"})
+        assert sc.own_names(text, table) == ["a names code that does not ship (bin/run)"], root
 
 
 def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
@@ -387,7 +464,20 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
 
 @pytest.mark.parametrize(
     "name",
-    ["telemetry-model-usage", "telemetry_agents", "telemetry_observations", "telemetry_sessions", "telemetry_transcripts"],
+    [
+        "ops_decisions",
+        "ops_entity_counters",
+        "ops_projects",
+        "ops_recommendations",
+        "ops_tenants",
+        "telemetry-model-usage",
+        "telemetry_agents",
+        "telemetry_observations",
+        "telemetry_persona_findings",
+        "telemetry_sessions",
+        "telemetry_transcripts",
+        "verification-registry",
+    ],
 )
 def test_a_table_contract_ships(name: str) -> None:
     shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
@@ -428,8 +518,8 @@ def test_an_identity_contract_ships(name: str) -> None:
 
 
 RULE_CONTRACTS = (
-    "_joins", "check-manifest", "item-outcomes", "recommendation-relevance", "telemetry-lexicon", "telemetry-metadata-keys",
-    "vp-red-before",
+    "_joins", "check-manifest", "item-outcomes", "read-engine", "recommendation-relevance", "telemetry-lexicon",
+    "telemetry-metadata-keys", "vp-red-before",
 )  # fmt: skip
 
 
@@ -437,6 +527,19 @@ RULE_CONTRACTS = (
 def test_a_rule_contract_with_no_rows_of_our_own_ships(name: str) -> None:
     form = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))
     assert form["amendment_log"] == [] and set(form) - {"contract", "amendment_log"}
+
+
+@pytest.mark.parametrize("name", ["decision-entry", "decision-kind"])
+def test_the_decision_contracts_ship(name: str) -> None:
+    assert yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))["contract"]["id"] == name
+
+
+def test_the_residue_block_cannot_come_back_to_decision_entry() -> None:
+    text = _source("decision-entry.yaml").replace(
+        "field_grammar:\n", "field_grammar:\n  projection_residue: {rows: [60]}\n", 1
+    )
+    with pytest.raises(sc.NotShippable, match="own block at field_grammar.projection_residue"):
+        sc.shipped_form("decision-entry.yaml", text)
 
 
 def test_contract_population_ships_without_our_rows() -> None:

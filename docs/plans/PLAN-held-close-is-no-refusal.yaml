@@ -1,0 +1,174 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: held-close-is-no-refusal
+intent: >-
+  The two wrappers that let a run go on past a refused close report a close held for a post-merge proof as held, never as
+  refused, and a run with two refused closes is shown to name both. Today that rests on every caller handling the held case
+  first (rec-7296), the helper is missing from its module's list (rec-7297), and no test refuses both preflight closes (rec-7298).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-held-close-is-no-refusal.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7296 (Low, ws-release-prep) with rec-7297 and rec-7298 (Low), the three review
+  findings on PR 3676 (rec-7048). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:201, dec:298, dec:299, dec:316, dec:55]
+scope:
+  - file: scripts/rec_episode.py
+    action: Modify
+    purpose: >-
+      past_refused_closes' step catches AwaitingProofRefused ahead of its parent class AcceptanceVerdictRefused, prints
+      "held: <label>: <message>" on stderr and does not keep it, so the code after the step runs and the outer block raises only
+      for real refusals. Its docstring says so, and the module docstring's list of primitives gains past_refused_closes()
+      (rec-7297). run_episode does not change. 245 of 500 source lines at planning, 250 in the scratch build.
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: >-
+      _past_refused_close, the same wrapper around the two preflight escalations, does the same - "held: <message>" on stderr
+      and {"action": "held", "reason": message} in the report. Only "refused" makes main exit 1, so a held close leaves the exit
+      code alone. 408 of 500 source lines at planning, 412 in the scratch build.
+  - file: tests/test_rec_episode.py
+    action: Modify
+    purpose: >-
+      Adds rec-7296's acceptance node, test_past_refused_closes_does_not_collect_a_held_close - after a held step the next step
+      runs, nothing is raised, stderr names the held close and has no REFUSED CLOSE line; with a held and a refused step the
+      block raises "1 refused close(s)" naming only the refused one.
+  - file: tests/session/preflight/test_main_branches.py
+    action: Modify
+    purpose: >-
+      Adds rec-7298's acceptance node, TestRefusedClose::test_both_refused_closes_are_named (two different recs, exit 1, both
+      report keys, both names in the summary, both lines on stderr), and
+      test_a_held_close_that_reaches_the_wrapper_is_not_a_refusal (exit 0, action held, the second leg still called).
+bundled_recommendations: [rec-7296, rec-7297, rec-7298]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A held close that reaches past_refused_closes' step or preflight's _past_refused_close is printed as held, is not counted as a refusal, and the work after it runs."
+  - "A refused close is still named and still ends the run red, also when another close in the same run was held."
+  - "A preflight in which both escalation closes are refused writes both report entries, names both keys in the summary, prints both refusals and exits 1."
+  - "The rec_episode module docstring names past_refused_closes."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The helper does not collect a held close and still raises for a refused one beside it. The node is rec-7296's acceptance.
+    command: >-
+      bin/venv-python -m pytest "tests/test_rec_episode.py::test_past_refused_closes_does_not_collect_a_held_close" -q
+    expected: exit 0; red before (the node is absent on main, and against main's rec_episode.py it fails)
+    fix_if: the node fails; fix the code, never the expected refusal
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: held-close-is-no-refusal
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      A preflight with both closes refused names both and exits 1; one held close leaves it green. hermetic: false because the
+      file skips itself without boto3, which the replay environment may lack. rec-7298's node passes against main's preflight
+      too, because it adds a missing case and mends nothing.
+    command: >-
+      bin/venv-python -c "import boto3" && bin/venv-python -m pytest
+      "tests/session/preflight/test_main_branches.py::TestRefusedClose" -q
+    expected: exit 0 with no skipped node
+    fix_if: a node fails; fix the code, never the exit code it expects
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: needs boto3, which the replay environment may lack; the full tier runs the file
+  - step: 3
+    phase: pre-deploy
+    action: The module docstring lists the helper (rec-7297's acceptance).
+    command: grep -qE '^  past_refused_closes' scripts/rec_episode.py
+    expected: exit 0; red before (main's docstring does not name it)
+    fix_if: the line is missing or not indented like its neighbours
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a docstring line's presence guards no behaviour
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Every monitor that uses the helper, and every closer that must end red on a refusal, behaves as before. hermetic: false
+      because the step re-runs whole test files this plan changes.
+    command: >-
+      bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -m pytest tests/test_rec_episode.py tests/test_cost_reconciliation.py tests/ci/test_actions_capacity_alarm.py
+      tests/test_backlog_health___main__.py tests/test_machine_closer_census.py tests/session/preflight/test_main_branches.py -q -n 4
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the graduated records refused-close-keeps-going and refused-close-ends-red already guard these nodes, and the full tier runs the files
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/rec_episode.py
+    behavior: a held close is not collected as a refusal, and a refused close beside it still raises
+    verification_step: 1
+    test_selector: tests/test_rec_episode.py::test_past_refused_closes_does_not_collect_a_held_close
+    red_green_expectation: red before (the block raises for the held close), green after
+  - source: scripts/session/preflight.py
+    behavior: a held close that reaches the wrapper leaves the run green and reads held
+    verification_step: 2
+    test_selector: tests/session/preflight/test_main_branches.py::TestRefusedClose::test_a_held_close_that_reaches_the_wrapper_is_not_a_refusal
+    red_green_expectation: red before (action refused and exit 1), green after
+constraints:
+  - "Nothing that can happen today changes colour. Every caller of both wrappers already turns a held close into the action held before the wrapper sees it, and those runs already end green; the wrappers now follow the same rule themselves. So no outcome moves from red to not red (Decision 299, Decision 235 cl.1): PLAN-refused-close-keeps-going already states held as green and refused as red."
+  - "Every AcceptanceVerdictRefused that is not an AwaitingProofRefused is still named and still ends the run red (Decisions 201, 316), and any other exception still leaves at once (Decision 55). No existing assertion changes."
+  - "The close gate, run_episode and the monitors do not change, and no workflow file changes."
+context:
+  - "Blind consult 2026-12-26 (digest outside the repository): these three recs form one plan, because all concern the two wrappers PR 3676 added; the preflight wrapper changes with the helper, or one exception would be green in one and red in the other. rec-6408 and rec-7282 have their own plans; neither shares a file with this one."
+  - "Rule already on main: a held close ends green and reads held (scripts/ops_portal/closure_gate.py AwaitingProofRefused; docs/plans/PLAN-refused-close-keeps-going.yaml acceptance criterion 3)."
+  - "Scratch build on main 42942b7d: 173 nodes pass across VP 4's six files, and the two new nodes about held closes fail against main's modules. Its diff is a reference outside the repository: /mnt/project-files/ci-red-closure/rec-7296/PROTOTYPE.diff. The full tier was not run on it."
+  - "Breadth: selection_budget reads breadth_waived (90 test files, test half 241 to 939 s), because preflight.py and rec_episode.py are widely imported; declared here."
+  - "Graduated shards whose test files this plan extends, all kept and unedited: close-waits-for-proof-reconcile, every-close-carries-a-record-gate, preflight-ci-rca-liveness-rendered, rec-episode-missing-key-raises, refused-close-keeps-going."
+  - "No preflight report key is added or removed, so FROZEN_REPORT_KEYS in tests/test_session_preflight_decomposition.py stays as it is."
+  - "No file is shared with PLAN-hand-close-names-the-run (rec-6408) and PLAN-monitor-cleared-needs-a-closer (rec-6944), both unbuilt."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Decision-scout round 1 FLAGS_FOUND, both folded: Decision 298 (WARN: item_outcomes says why this is no pipeline), Decision 299 (NOTE: named in the first constraint and cited). Round 2 NO_FLAGS. CITE 201 298 299 316 55. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 2/5 -- The monitors' run results stay truthful, because held and refused closes are told apart and the double refusal gets a test."
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    Each monitor evaluates a fixed set of its own alarm classes and holds at most one open rec for each; none takes items from a
+    source. Which recs are filed, held or closed does not change, and neither does each ending: closed green, held for a proof
+    green, refused red. The loss that a held close can carry, a proof that never comes, is already recorded in
+    PLAN-close-waits-for-proof.yaml and accepted by rec-6073.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0988e22d1c480869b3211d00b6cc7380c69e3328a95d4f0844e337251493ed67"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:54760c2cf3b80fec878cc3a676b829d8b2152b52ca205584571abf031d62e8b8"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160695158576
+    findings:
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "measure the four files' source lines and VP 4's node count again at build start and report those; the plan's figures come from a scratch build", disposition: build-note}
+      - {id: "12o:verification_plan.step2", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "step 2 exits 1 where boto3 is absent; run it where boto3 is installed, and say in the report that the full tier also runs the class", disposition: build-note}
+      - {id: "12o:verification_plan.step3", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "say in the report that the docstring line rests on a one-time grep and has no standing guard", disposition: build-note}
+      - {id: "5b:plan_obligations.unbuilt_same_file", severity: nit, origin: judgement, anchor: "context", subject: "run plan_obligations at build start; if an unbuilt plan shares a scope file, bring main in and name the overlap in the report", disposition: build-note}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "say in the report that the preflight held branch is defensive, since both real escalations already return held; the node is the wrapper's contract test", disposition: build-note}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "ends red means a raised AcceptanceVerdictRefused for rec_episode and exit 1 for preflight; say which each node pins", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "tests/test_rec_episode.py and tests/session/preflight/test_main_branches.py -- write the three nodes and see the two about held closes fail against main's modules."
+  - "scripts/rec_episode.py, then scripts/session/preflight.py -- add the held branch ahead of the refusal branch, and the docstring lines. Run VP 1 to 4."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7296, rec-7297, rec-7298 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the wrappers rely on their callers for the held case again.

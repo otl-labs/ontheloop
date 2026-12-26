@@ -31,7 +31,6 @@ build_report prints its advisory ones.
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 from typing import Any, Iterator
@@ -40,7 +39,7 @@ import yaml
 
 from scripts.checks import _common
 from scripts.paths import contract, contract_rel
-from scripts.roadmap import plan_decision_drafts, plan_lint
+from scripts.roadmap import plan_decision_drafts, plan_lint, plan_rule_triggers
 
 
 def __getattr__(name: str) -> Path:
@@ -132,42 +131,26 @@ def _requirement_options(requirement: dict[str, Any], groups: dict[str, str]) ->
 
 
 def _derive_findings(scope: list[dict[str, str]], rules: list[dict[str, Any]]) -> list[str]:
-    """Pure derivation: which rule-declared companion paths are absent from `scope`.
+    """Which rule-declared companion paths are absent from `scope`.
 
-    Each rule names a `trigger.file_pattern` (matched against a scope row's `file`, optionally
-    gated by `trigger.action`) and a `requires` list of `path_template` strings formatted with
-    the trigger's regex capture groups. A required path missing from the scope's file set is one
-    finding, naming the missing path and the triggering row. `rule.reason` (falling back to "a
-    new check module" for a rule that omits it) is formatted into the finding message so a
-    non-check-module trigger (e.g. new_workflow_file) reads correctly -- purely a message
-    parameter over rule-structural fields, never file-content inspection.
+    Each rule names a `trigger` (plan_rule_triggers matches it, reading any listing in this checkout, as the rules are)
+    and a `requires` list of `path_template` strings formatted with the trigger's regex capture groups. A required path
+    missing from the scope's file set is one finding, naming the missing path and the triggering row. `rule.reason`
+    (falling back to "a new check module" for a rule that omits it) is formatted into the finding message so a
+    non-check-module trigger (e.g. new_workflow_file) reads correctly. A listing that cannot be read is a finding too.
     """
     scope_files = {row["file"] for row in scope}
     findings: list[str] = []
     for rule in rules:
-        trigger = rule.get("trigger")
-        if not isinstance(trigger, dict):
-            continue
-        pattern = trigger.get("file_pattern")
-        required_action = trigger.get("action")
-        if not isinstance(pattern, str) or not pattern:
-            continue
-        try:
-            compiled = re.compile(pattern)
-        except re.error:
-            continue
         requirements = rule.get("requires")
         if not isinstance(requirements, list):
             continue
         reason = rule.get("reason")
         if not isinstance(reason, str) or not reason:
             reason = "a new check module"
-        for row in scope:
-            if required_action and row.get("action") != required_action:
-                continue
-            match = compiled.match(row["file"])
-            if not match:
-                continue
+        hits, problems = plan_rule_triggers.hits(rule, scope, _root())
+        findings.extend(f"the rule for {reason} was not evaluated: {problem}" for problem in problems)
+        for row, match in hits:
             groups = match.groupdict()
             for requirement in requirements:
                 if not isinstance(requirement, dict):
@@ -291,9 +274,10 @@ def validate_obligation_grammar(contract_path: Path | None = None) -> list[str]:
     """Validate docs/contracts/plan-obligations.yaml's own grammar -- never raises; a malformed
     contract yields findings, never an exception.
 
-    Two shapes are checked (delegated to helpers to keep this function's own branch count low):
+    Three shapes are checked (delegated to helpers to keep this function's own branch count low):
       - every `requires` entry carries a non-empty `path_template` (it names a derivable
         companion path) -- `_requires_grammar_findings`;
+      - a trigger's `uncovered_by`, when it has one -- `plan_rule_triggers.uncovered_by_problems`;
       - every `enforced_elsewhere` entry is admissible only when all FIVE guards hold: G1 it
         carries NO `path_template` (a derivable companion path makes it a requires row instead);
         G2 `enforced_by` names a check that resolves in `registry.all_checks()`; G3 `enforced_by`
@@ -331,6 +315,7 @@ def validate_obligation_grammar(contract_path: Path | None = None) -> list[str]:
             findings.append(f"{rule_name}: rule is not a mapping")
             continue
         findings.extend(_requires_grammar_findings(rule_name, rule))
+        findings.extend(f"{rule_name}: {p}" for p in plan_rule_triggers.uncovered_by_problems(rule.get("trigger")))
 
     all_checks = registry.all_checks()
     sequenced_names = {step.name for step in registry.pre_sequence()} | {step.name for step in registry.full_sequence()}
@@ -344,32 +329,17 @@ def validate_obligation_grammar(contract_path: Path | None = None) -> list[str]:
 
 
 def _derive_enforced_elsewhere_pointers(scope: list[dict[str, str]], rules: dict[str, Any]) -> list[str]:
-    """Pure derivation: for every scope row whose trigger fires, name the rule's declared
+    """For every scope row whose trigger fires, name the rule's declared
     `enforced_elsewhere` pointers -- report-only, NEVER a `failed` finding (the obligation is file
     content inside the triggering row's own file, so no scope row could ever satisfy it)."""
     pointers: list[str] = []
     for rule_name, rule in rules.items():
         if not isinstance(rule, dict):
             continue
-        trigger = rule.get("trigger")
-        if not isinstance(trigger, dict):
-            continue
-        pattern = trigger.get("file_pattern")
-        required_action = trigger.get("action")
-        if not isinstance(pattern, str) or not pattern:
-            continue
-        try:
-            compiled = re.compile(pattern)
-        except re.error:
-            continue
         entries = rule.get("enforced_elsewhere")
         if not isinstance(entries, list) or not entries:
             continue
-        for row in scope:
-            if required_action and row.get("action") != required_action:
-                continue
-            if not compiled.match(row["file"]):
-                continue
+        for row, _match in plan_rule_triggers.hits(rule, scope, _root())[0]:
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue
