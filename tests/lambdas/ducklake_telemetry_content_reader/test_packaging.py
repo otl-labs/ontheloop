@@ -28,6 +28,8 @@ _PRESENT = (
     "src/sensitive_values/engine.py",
     f"{_PKG}/masked.py",
     f"{_PKG}/access_log.py",
+    f"{_PKG}/window_search.py",
+    "src/sensitive_values/gate.py",
     f"{_PKG}/handler.py",
 )
 
@@ -94,6 +96,7 @@ def test_staged_import_closure_is_complete(tmp_path: Path) -> None:
     assert "session_transcript_masked" in done.stdout
     assert "transcript_slice_masked" in done.stdout
     assert "transcript_search_masked" in done.stdout
+    assert "transcript_window_search_masked" in done.stdout
 
 
 def test_contract_names_the_served_verbs() -> None:

@@ -6,6 +6,8 @@
         --around EVENT_ID [--radius N]) [--purposes p,q] [--max-row-bytes N] [--max-bytes N]
     bin/venv-python -m scripts.telemetry_content search <session_id> <pattern> [--ignore-case] [--purposes p,q]
         [--max-hits N] [--snippet-bytes N] [--counts] [--from-row N]
+    bin/venv-python -m scripts.telemetry_content search-days --from D --to D [--ignore-case] [--purposes p,q]
+        [--producers a,b] [--max-sessions N] [--max-calls N] -- PATTERN
     bin/venv-python -m scripts.telemetry_content persona KEY|all --from DAY --to DAY [--producer litellm|claude_code]
         [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]]
     bin/venv-python -m scripts.telemetry_content persona KEY --pr N [--from DAY --to DAY] [--producer litellm]
@@ -56,6 +58,7 @@ import sys
 from datetime import date
 from typing import Any, TextIO
 
+from scripts.telemetry_capture import content_days
 from scripts.telemetry_capture.read_route import content_reader, make_routed_reader
 from scripts.telemetry_reads.persona_listing import (
     PrLookupFailed,
@@ -392,6 +395,8 @@ def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None, 
         return _run_slice(args, reader, out)
     if args.command == "search":
         return _run_search(args, reader, out)
+    if args.command == "search-days":
+        return content_days.run_search_days(args, reader, out, _framed)
     nonce = secrets.token_hex(8)
     if args.command == "session":
         rows, last = fetch_session(reader, args.session_id, args.include_tool_output)
@@ -481,6 +486,7 @@ def _parser() -> argparse.ArgumentParser:
     _search_flags(search)
     search.add_argument("--from-row", dest="from_row", type=_bounded(0, None), default=None)
     search.add_argument("--counts", action="store_true")
+    content_days.add_flags(sub.add_parser("search-days", help=content_days.HELP, description=content_days.HELP))
     row = sub.add_parser("row")
     row.add_argument("session_id")
     row.add_argument("producer")
