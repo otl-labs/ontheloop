@@ -1,0 +1,253 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: drift-tests-share-one-real-run
+intent: >-
+  The contract-drift gate's tests run the gate over the real contracts twice per process instead of seven times, because six of
+  the seven share one run, so the coverage measurement of the gate, one process with a 300 s limit that it has already hit under
+  load, takes about 80 to 95 s instead of about 126 s, with every check it makes today still made (rec-6149).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-drift-tests-share-one-real-run.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6149 (Medium, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:181, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/contracts/validate_contract_drift/conftest.py
+    action: Modify
+    new_imports: [scripts.checks.contracts, scripts.paths]
+    purpose: >-
+      Adds the frozen dataclass RealTreeRun, the module list _REAL_TREE_RUNS, shared_real_tree_run() and the function-scoped
+      fixture real_tree_run over it. The first call runs the gate as production does (validate_contract_drift(failed), no overrides,
+      real git) with its output captured and with spies that pass through to parse_yaml and check_module_index, and keeps the
+      contracts folder and rows file the resolver gives, the failures as a tuple, the output and both call counts; later calls
+      return the same object. A gate that raises stores nothing, so every test that asks fails. The fixture is function-scoped
+      because the environment and subprocess guards of tests/conftest.py are. The docstring sentence that says the suite has no
+      memoization now says that none of the gate's inputs is cached and names this one result.
+  - file: tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py
+    action: Create
+    purpose: >-
+      rec-6149's acceptance file. It counts runs, never seconds, and never runs the real gate. A syntax scan of the package finds
+      every function that calls the gate with no contracts_dir, or with one built from a module-level name, and requires that set to
+      equal a list with a reason for each - shared_real_tree_run, and test_real_live_contracts_pass (fake git, baseline unreachable);
+      the scan has its own accept and refuse cases. A test that asks for the shared run may take no other fixture, and its file may
+      hold no autouse fixture, so no patch can reach the kept result. With a stand-in gate, two asks make one run, and a gate that raises raises
+      for each; both of these tests rebind _REAL_TREE_RUNS to an empty list, and the gate's name, through monkeypatch.setattr, so
+      teardown puts the kept real run back and later files do not run the gate again.
+  - file: tests/checks/contracts/validate_contract_drift/test_real_population.py
+    action: Modify
+    purpose: >-
+      The three tests that run the gate read real_tree_run instead; the census test drops capsys and reads the census line from
+      the shared run's captured output, because a test that asks for the shared run takes no other fixture. Adds test_the_shared_run_read_this_repository_and_its_pins - the
+      run read this repository's docs/contracts and ontheloop/contracts/population.yaml, the two paths these tests pass by hand
+      today, and compared the pins (its output lacks "Ratchet: not examined"). The seeded-contract test builds the check index
+      once and passes index.get as check_module_resolver, equivalent to the gate's own lookup in its cached index, instead of rescanning scripts/checks for each of its 20 files.
+  - file: tests/checks/contracts/validate_contract_drift/test_parse_loader.py
+    action: Modify
+    purpose: Reads the parse count and the failures from real_tree_run; both assertions keep their bounds.
+  - file: tests/checks/contracts/validate_contract_drift/test_declared_subtree.py
+    action: Modify
+    purpose: test_real_tree_passes reads real_tree_run, which makes the same call without overrides.
+  - file: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py
+    action: Modify
+    purpose: test_gate_builds_the_index_once reads the index build count, still exactly one, from real_tree_run.
+  - file: tests/checks/contracts/validate_contract_drift/test_amendment_retention_wiring.py
+    action: Modify
+    new_imports: [scripts.contract_rules]
+    purpose: >-
+      _held_contracts and test_real_contracts_can_meet_the_ratchet parse with scripts.contract_rules.parse_yaml, the safe loader
+      through libyaml that the gate itself feeds pass2_messages from, instead of the pure-Python yaml.safe_load. No assertion changes.
+bundled_recommendations: [rec-6149]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Tests share one run of an existing check; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6149's acceptance passes - the five tests of tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py, in a few seconds.
+  - In one process the package runs the gate over the real tree twice - the shared production run, and test_real_live_contracts_pass, which needs a baseline that git cannot reach - and a new direct run fails a test that names the function.
+  - Every test the package has today keeps its name and its claim; the shared run is shown to have read the same contracts folder and rows file, and to have compared the pins.
+  - scripts/checks/contracts/validate_contract_drift.py is still measured at 100% line coverage, and COVERAGE_TIMEOUT_SECONDS, the per-test limits and the CI jobs are unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The budget tests pass - one shared run, only listed functions run the gate over the real tree, and no patch can reach the shared run.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_only_listed_functions_run_the_gate_over_the_real_tree"
+      "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_the_scan_tells_a_real_tree_call_from_a_fixture_call"
+      "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_a_test_that_asks_for_the_shared_run_patches_nothing"
+      "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_the_gate_runs_once_however_many_tests_ask"
+      "tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_a_gate_that_raises_fails_every_test_that_asks" -q
+    expected: exit 0 within a few seconds; red before (the file is absent on main; put beside main's package, the scan finds the seven functions that run the gate over the real tree there - test_real_live_contracts_pass, which is listed and stays, and six unlisted ones, which this plan converts - and no shared_real_tree_run)
+    fix_if: a function outside the list runs the gate over the real tree; give it the fixture, and list it only if it needs a condition the shared run cannot show
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: drift-tests-share-one-real-run
+  - step: 2
+    phase: pre-deploy
+    action: The shared run read this repository and compared its pins, and every test that reads it passes.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression"
+      "tests/checks/contracts/validate_contract_drift/test_real_population.py::TestContractPopulationSelfHosting"
+      "tests/checks/contracts/validate_contract_drift/test_parse_loader.py::test_contract_parses_go_through_parse_yaml_and_live_tree_passes"
+      "tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes"
+      "tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py::TestIndexBuiltOncePerGateCall::test_gate_builds_the_index_once"
+      "tests/checks/contracts/validate_contract_drift/test_provisional_and_clean.py::TestReRatificationTriggerWellFormedness::test_real_live_contracts_pass" -q
+    expected: exit 0, about 15 s
+    fix_if: the run read another folder or rows file, or did not examine the pins; fix the shared call, never the assertion
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: These nodes run in every full tier and whenever a contract or the gate changes; a standing replay would repeat the costly run this plan stops repeating. Step 1 carries the lasting guard.
+  - step: 3
+    phase: pre-deploy
+    action: The repository's own coverage measurement of the gate, in at most half its 300 s limit.
+    command: time timeout 150 bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/validate_contract_drift.py
+    expected: exit 0 at 100%, 80 to 95 s on an idle four-core container (126 s before); report the measured time
+    fix_if: it passes 150 s on an idle container or a line is no longer covered; stop and send the plan-defect report with the slowest tests, never raise the limit
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A wall-clock bound that depends on the machine; step 1 holds the cause by counting runs.
+  - step: 4
+    phase: pre-deploy
+    action: No test name of the package is gone and no skip or xfail, as a mark or a call, was added.
+    command: >-
+      test -z "$(comm -23
+      <(git grep -hoE 'def test_\w+' origin/main -- tests/checks/contracts/validate_contract_drift | sort)
+      <(git grep -hoE 'def test_\w+' HEAD -- tests/checks/contracts/validate_contract_drift | sort))" &&
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^\+.*(mark\.(skip|xfail)|\b(skip|xfail|importorskip|skipTest)\()')"
+    expected: exit 0 (run in bash on the committed build)
+    fix_if: a name is missing, restore that test; a skip or xfail was added, take it out (if the line found is only text that looks like one, reword the text)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: tests/checks/contracts/validate_contract_drift/conftest.py
+    behavior: however many tests ask, the gate runs once with no overrides, and its failures and output reach each of them
+    verification_step: 1
+    test_selector: tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_the_gate_runs_once_however_many_tests_ask
+    red_green_expectation: red before (no shared run on main), green after
+  - source: tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py
+    behavior: a function that runs the gate over the real tree without being listed fails the package
+    verification_step: 1
+    test_selector: tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py::test_only_listed_functions_run_the_gate_over_the_real_tree
+    red_green_expectation: red against main's package (seven functions, six of them unlisted), green after
+  - source: tests/checks/contracts/validate_contract_drift/test_real_population.py
+    behavior: the shared run read this repository's contracts and rows file and compared the pins
+    verification_step: 2
+    test_selector: tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_the_shared_run_read_this_repository_and_its_pins
+    red_green_expectation: red before (the test does not exist), green after
+  - source: tests/checks/contracts/validate_contract_drift/test_parse_loader.py
+    behavior: the gate parses at least every contract through parse_yaml, and the real tree passes
+    verification_step: 2
+    test_selector: tests/checks/contracts/validate_contract_drift/test_parse_loader.py::test_contract_parses_go_through_parse_yaml_and_live_tree_passes
+    red_green_expectation: green before and after; the same bounds, read from the shared run
+  - source: tests/checks/contracts/validate_contract_drift/test_declared_subtree.py
+    behavior: the production call of the gate passes on the real tree
+    verification_step: 2
+    test_selector: tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes
+    red_green_expectation: green before and after; the same call, made once
+  - source: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py
+    behavior: one gate call builds the check index exactly once
+    verification_step: 2
+    test_selector: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py::TestIndexBuiltOncePerGateCall::test_gate_builds_the_index_once
+    red_green_expectation: green before and after; the same count, read from the shared run
+  - source: tests/checks/contracts/validate_contract_drift/test_amendment_retention_wiring.py
+    behavior: every contract at its full-row limit can still take a new row, judged on the data the gate would parse (TestRealTree::test_real_contracts_can_meet_the_ratchet, which step 3's whole-package run includes)
+    verification_step: 3
+    command: time timeout 150 bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/validate_contract_drift.py
+    red_green_expectation: green before and after; only the loader changes
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes"
+    disposition: refactor
+    cite: "tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes"
+  - candidate: "[assertion-changed] tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py::TestIndexBuiltOncePerGateCall::test_gate_builds_the_index_once"
+    disposition: refactor
+    cite: "tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py::test_gate_builds_the_index_once"
+  - candidate: "[assertion-changed] tests/checks/contracts/validate_contract_drift/test_parse_loader.py::test_contract_parses_go_through_parse_yaml_and_live_tree_passes"
+    disposition: refactor
+    cite: "tests/checks/contracts/validate_contract_drift/test_parse_loader.py::test_contract_parses_go_through_parse_yaml_and_live_tree_passes"
+  - candidate: "[assertion-changed] tests/checks/contracts/validate_contract_drift/test_real_population.py::TestContractPopulationSelfHosting::test_contract_population_yaml_passes_the_gate_it_defines"
+    disposition: refactor
+    cite: "tests/checks/contracts/validate_contract_drift/test_real_population.py::test_contract_population_yaml_passes_the_gate_it_defines"
+  - candidate: "[assertion-changed] tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_census_counts_are_derived_and_nonzero"
+    disposition: refactor
+    cite: "tests/checks/contracts/validate_contract_drift/test_real_population.py::test_real_population_census_counts_are_derived_and_nonzero"
+  - candidate: "[assertion-changed] tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled"
+    disposition: refactor
+    cite: "tests/checks/contracts/validate_contract_drift/test_real_population.py::test_real_population_passes_with_baseline_legs_enabled"
+constraints:
+  - Tests only, apart from the sanctioned registry shard ontheloop/verification_registry/entries/drift-tests-share-one-real-run.yaml that step 1's graduation owes. No file under scripts/, docs/contracts/ or .github/ changes, no time limit is raised, no test is skipped or removed, and no CI job is added.
+  - Never add a function to the scan's list, or drop a test's claim, to obtain green (Decision 235).
+context:
+  - "The rec still applies on main 9e965f23. Its figure (206 s) fell to 126 s when PR 2893 gave the gate one check index per call; that PR also added the sixth test that runs the gate on the real tree with real git (test_real_live_contracts_pass, on fake git, is the seventh)."
+  - "Measured 2026-12-26, idle four-core container, the coverage measurement's own settings: 126 s before, 79 s with the prototype (93 s through VP 3's command, beside other work), and in every file of scripts/checks/contracts the same lines covered. These are predictions for the build, which measures again at VP 3 and reports its own figure. Not run: the full tier on the prototype."
+  - "What the shared run saves is in the single-process coverage measurement. Under xdist each worker that gets such a test makes its own run, so the full tier saves less."
+  - "Decided with notice after a blind consult: six tests share the call without overrides, plus the test that it read the same two files; test_real_live_contracts_pass keeps its own run, the only real-tree look at the branch without a baseline; no wall-clock test; speed-ups of non-test code stay out."
+  - "Not adopted from the consult: keeping a raised exception (a second ask runs again and raises again), and a run-time refusal under patches (the scan refuses such a test before it runs)."
+  - "Left out: rec-7340 (libyaml in amendment_compact.py, about 45 of the 79 s that remain) and rec-7226 (the default rows lookup against a fixture project; the new test covers the real tree only)."
+  - "rec-6149's acceptance named the whole file, which the closing job cannot decide; it now names that file's five tests, the same five it would have run."
+  - "The 94 contracts parsed to equal data with both loaders on 9e965f23 (each docs/contracts/*.yaml through yaml.safe_load and parse_yaml, compared); the build repeats that comparison once. The phrase \"Ratchet: not examined\" is pinned by test_ratchet.py::test_an_override_without_rows_never_reads_the_real_rows."
+  - "Graduated records contracts-evaluator-must-read-its-contract and evaluator-coverage-live-surfaces name nodes of test_evaluator_resolution.py that this plan leaves as they are."
+  - "selection_budget: within_budget (test half 33 to 122 s against 180 s). No open pull request edits these files; PLAN-live-tree-gates-single-pass reads as unbuilt, but its build is PR 2893."
+  - "Prototype (outside the repository): /mnt/project-files/project-config/rec-6149/PROTOTYPE.diff."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Decision-scout rounds 1 and 2 NO_FLAGS (round 2 because the intent was reworded). Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 2/5. CITE: dec:181 (no assertion weakened for green), dec:235 (loosening needs the operator)."
+  - "Related-work check 2026-12-26: red_overlap clear, no open reds."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1e401c2766951867167eac7c824b914a2f82265f475777166fe413b5df44e993"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160756740812
+    findings:
+      - {id: "5d:verification_plan[0].expected", severity: blocking, origin: mechanical, anchor: "verification_plan[0].expected", subject: "seven functions run the gate over the real tree on main, six of them unlisted; step 1, the obligation, the intent and the context now say so", disposition: fixed}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "the pattern now matches skip and xfail marks and calls, not the word inside counts[skipped]", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the stand-in tests rebind the kept list through monkeypatch, so teardown restores it", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the census test drops capsys and reads the shared run's output", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the timings are named as predictions the build measures again, and the loader comparison is a build step", disposition: fixed}
+      - {id: "12c-1:test_obligations[6]", severity: nit, origin: mechanical, anchor: "test_obligations[6]", subject: "the behaviour names the node; a selector beside a command is refused by the schema, and step 2 stays at 15 s without it", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:af27a9c85a6f55a59bbf29adbb4a4302de4ed1de8a7e8e4b8ffc6c6460c882d5"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160764354041
+    findings:
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "says the resolver is equivalent to the gate's own lookup in its cached index", disposition: applied-wording}
+      - {id: "5d:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "names the registry shard that step 1's graduation owes", disposition: applied-wording}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "make the scan also fail on an import of the gate under another name in this package, with one refuse case; calls through a helper stay out of its reach, and its docstring says so", disposition: build-note}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "report the measured time of step 1; under 10 s on an idle container is the figure to compare with", disposition: build-note}
+      - {id: "5d:verification_plan[2].expected", severity: nit, origin: mechanical, anchor: "verification_plan[2].expected", subject: "report the measured time of step 3, and compare both loaders over docs/contracts/*.yaml before editing test_amendment_retention_wiring.py", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Write test_package_runtime_budget.py and see it fail against main's package; compare both loaders over docs/contracts/*.yaml; then the conftest, then the five test files. Run VP 1 and 2."
+  - "Commit, then run VP 3 and 4, and graduate VP 1."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6149 in the squash body."
+  - "Report: what was implemented, the measured time of VP 3 and the verification results."
+rollback: Revert the build PR; each test runs the gate for itself again.
