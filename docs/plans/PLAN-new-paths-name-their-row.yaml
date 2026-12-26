@@ -20,7 +20,8 @@ scope:
     action: Create
     purpose: >-
       hits(rule, scope, root) returns the scope rows that set a registration rule off, with their matches, and a list of what kept its listing
-      from being read; it never raises. It takes over the pattern and action matching that plan_obligations.py has twice, and reads the new optional trigger key
+      from being read; it never raises. It reads the listing only once a row matches the pattern and the action, so a scope with no such row
+      never needs the file; a malformed key is a problem in that list, never a rule passed over. It takes over the pattern and action matching that plan_obligations.py has twice, and reads the new optional trigger key
       uncovered_by {listing, entries, exact_only}: a row then counts only when no entry of the listing covers its path. uncovered_by_problems
       judges the key's shape. The module names no file of this repository.
     new_imports: []
@@ -32,7 +33,7 @@ scope:
     new_imports: [scripts.roadmap.plan_rule_triggers]
   - file: scripts/checks/verification/_manifest.py
     action: Modify
-    purpose: The pre_globs of validate_admin_root_premerge_gate name plan_rule_triggers.py, which that check now imports.
+    purpose: The pre_globs of validate_admin_root_premerge_gate name plan_rule_triggers.py, which its import closure now reaches.
   - file: docs/contracts/plan-obligations.yaml
     action: Modify
     purpose: >-
@@ -101,8 +102,8 @@ verification_plan:
       reads no other), and a plan that sets off both old rules gets the same report as on the merge base.
     command: |-
       set -e; git fetch -q origin main
-      bin/venv-python -m pytest tests/roadmap/test_plan_rule_triggers.py -q --cov=scripts.roadmap.plan_rule_triggers --cov-report=term-missing --cov-fail-under=100
-      bin/venv-python -m pytest tests/test_plan_obligations.py -q --cov=scripts.roadmap.plan_obligations --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/roadmap/plan_rule_triggers.py scripts/roadmap/plan_obligations.py
+      bin/venv-python -m pytest tests/roadmap/test_plan_rule_triggers.py tests/test_plan_obligations.py -q
       bin/venv-python -m pytest tests/roadmap/plan_obligations tests/roadmap/plan_lint tests/checks/roadmap/test_validate_plan_scope_closure.py -q
       bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f = []; v(f); assert not f"
       R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
@@ -111,7 +112,7 @@ verification_plan:
       r > "$O/head"; (cd "$W" && r > "$O/base"); git worktree remove --force "$W"
       grep -q 'validate_probe.py is a new check module' "$O/head"; grep -q 'probe.yml is a new CI workflow' "$O/head"; grep -q 'enforced elsewhere by' "$O/head"
       diff "$O/base" "$O/head" && echo same_report
-    expected: all three runs pass, both modules read 100%, and the last line prints. Run it on the committed build.
+    expected: all four commands before the comparison pass, the first with no file below 100%, and the last line prints. Run it on the committed build.
     fix_if: a test fails; plan_obligations.py is below 100%, then keep the finding on one line with no branch of its own; or the reports differ, then restore the old behaviour in hits
     hermetic: false
     graduation: waive
@@ -195,7 +196,9 @@ test_obligations:
     behavior: a rule whose listing cannot be read is a finding of the plan, and the grammar check refuses a malformed uncovered_by;
       tests/test_plan_obligations.py kept, it reaches every changed line
     verification_step: 4
-    test_selector: tests/roadmap/test_plan_rule_triggers.py
+    test_selector: >-
+      tests/roadmap/test_plan_rule_triggers.py::test_a_rule_whose_listing_cannot_be_read_is_a_finding_of_the_plan
+      tests/roadmap/test_plan_rule_triggers.py::test_the_grammar_refuses_a_malformed_uncovered_by
     red_green_expectation: red before (the key is not read), green after
   - source: scripts/checks/verification/_manifest.py
     behavior: a change of plan_rule_triggers.py runs the check that imports it before the merge
@@ -219,7 +222,7 @@ constraints:
     plan's own tree can be sparse or behind.
   - >-
     If PR 3577 (rec-6798) is on main when this build starts, registration_surfaces has moved to ontheloop/roadmap/plan_obligations.yaml. Then
-    stop and report a plan defect; the planner re-points the scope row.
+    stop and report a plan defect; the planner re-points the contract's scope row, its test_obligations row to that file.
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Selection: breadth_waived (249 to 950 s of tests predicted), declared here. red_overlap 2026-12-26: clear."
@@ -235,6 +238,20 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:c9dbfd60a695b0fac38b36d40d4131251b537a78249db5309181d30d6abcdc0e"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160572818383"
+    findings:
+      - {id: "5d:verification_plan[4].command", severity: blocking, origin: judgement, anchor: "verification_plan[4].command", subject: "step 4 uses the gate's own coverage command; the premise did not hold, both dotted runs read 100% on the prototype", disposition: fixed}
+      - {id: "5d:scope[scripts/roadmap/plan_rule_triggers.py]", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_rule_triggers.py].purpose", subject: "the listing is read only once a row matches the pattern and the action", disposition: fixed}
+      - {id: "5c:scope[docs/contracts/plan-obligations.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/plan-obligations.yaml].purpose", subject: "a malformed key is a problem of the rule, never a rule passed over; said on the module's row", disposition: fixed}
+      - {id: "12c-1:test_obligations[scripts/roadmap/plan_obligations.py]", severity: nit, origin: mechanical, anchor: "test_obligations[source=scripts/roadmap/plan_obligations.py].test_selector", subject: "the selector names one test for each behaviour", disposition: fixed}
+      - {id: "10:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "the constraint names what a re-point would change", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: mechanical, anchor: "verification_plan[4].expected", subject: "the expected line counts four commands", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/verification/_manifest.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/_manifest.py].purpose", subject: "the check's import closure reaches the module", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
