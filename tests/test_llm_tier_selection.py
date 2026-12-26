@@ -429,3 +429,19 @@ def test_load_capability_reads_the_project_file_and_refuses_an_unusable_one(tmp_
     settings.unlink()
     with pytest.raises(ts.TierSelectionError, match="cannot read the capability class settings"):
         ts.load_capability(root)
+
+
+def test_load_capability_names_a_clone_file_that_sets_a_class(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    root = cap.contracts_copy(tmp_path)
+    built_in = ts.load_capability(root)
+    assert [o.split(" from ")[1] for o in built_in.origins] == ["built_in_default (registry)"] * 2
+    assert not caplog.records
+    clone = resolve(root, release_root=root).runtime_root / "config.yaml"
+    clone.parent.mkdir(parents=True)
+    members = {**built_in.members, "plan_critic": built_in.members["decision_scout"]}
+    body = {"schema_version": 1, "project": {"capability_class": {"members": members}}}
+    clone.write_text(yaml.safe_dump(body), encoding="utf-8")
+    loaded = ts.load_capability(root)
+    assert loaded.members == members
+    assert loaded.origins[0] == f"project.capability_class.members from clone_file ({clone})"
+    assert [r.levelname for r in caplog.records] == ["WARNING"] and str(clone) in caplog.text

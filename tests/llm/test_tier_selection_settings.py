@@ -17,6 +17,8 @@ import yaml
 from scripts.llm import litellm_cold_start, litellm_transport, tier_selection
 from scripts.paths import resolve
 from scripts.personas.dual_run import count, registration
+from scripts.settings import load as load_settings
+from scripts.settings.schema import load_schema
 from tests.fixtures import litellm_capture as cap
 from tests.persona_hosts import docker_shim
 
@@ -104,10 +106,60 @@ def test_a_read_at_a_commit_still_resolves_the_built_in_defaults() -> None:
     assert count.selection_at(git, "HEAD", "plan_critic") == f"{chosen.thinking}/{chosen.effort}"
 
 
-def test_the_consult_skill_command_prints_the_loaded_model() -> None:
+def _consult_command() -> str:
     text = (ROOT / ".claude/skills/consult/SKILL.md").read_text(encoding="utf-8")
-    command = next(c for c in re.findall(r"`(bin/venv-python -c [^`]+)`", text) if CLASSES in c)
+    return next(c for c in re.findall(r"`(bin/venv-python -c [^`]+)`", text) if CLASSES in c)
+
+
+def test_the_consult_skill_command_prints_the_loaded_model() -> None:
+    command = _consult_command()
     assert "scripts.settings" in command
     done = subprocess.run(["bash", "-c", command], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == tier_selection.load_capability(ROOT).classes["consult"]["claude_code_model"]
+    model = tier_selection.load_capability(ROOT).classes["consult"]["claude_code_model"]
+    assert done.stdout.split() == [model, load_settings(ROOT, schema=load_schema(ROOT)).get(CLASSES).layer]
+
+
+def _clone_file(root: Path, body: dict[str, Any]) -> Path:
+    path = resolve(root, release_root=root).runtime_root / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"schema_version": 1, **body}, sort_keys=False), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("name", ["members", "classes"])
+def test_a_clone_file_class_override_is_refused_or_fingerprinted(
+    tmp_path: Path, name: str, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = cap.contracts_copy(tmp_path)
+    clone = _clone_file(root, {})
+    built_in = tier_selection.load_capability(root)
+    assert tier_selection.main(["--check", "--root", str(root)]) == 0
+    assert f"project.capability_class.{name} from built_in_default (registry)\n" in capsys.readouterr().out
+    assert not caplog.records
+
+    value = copy.deepcopy(dict(getattr(built_in, name)))
+    if name == "classes":
+        value[built_in.members[cap.PERSONA]]["primary"]["effort"] = "low"
+    else:
+        value[cap.PERSONA] = built_in.members["decision_scout"]
+    _clone_file(root, {"project": {"capability_class": {name: value}}})
+    assert cap.selection(root=root).effort == "low" != built_in.classes[built_in.members[cap.PERSONA]]["primary"]["effort"]
+    assert f"project.capability_class.{name} comes from this clone's {clone}" in caplog.text
+    other = {"members": "classes", "classes": "members"}[name]
+    assert f"project.capability_class.{other} comes from" not in caplog.text
+    assert tier_selection.main(["--check", "--root", str(root)]) == 0
+    assert f"project.capability_class.{name} from clone_file ({clone})\n" in capsys.readouterr().out
+
+
+def test_the_consult_skill_command_names_the_clone_file_layer(tmp_path: Path) -> None:
+    root = cap.contracts_copy(tmp_path)
+    classes = copy.deepcopy(dict(tier_selection.load_capability(root).classes))
+    classes["consult"]["claude_code_model"] = "haiku"
+    _clone_file(root, {"project": {"capability_class": {"classes": classes}}})
+    env = {**os.environ, "OTL_PROJECT_ROOT": str(root)}
+    done = subprocess.run(
+        ["bash", "-c", _consult_command()], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["haiku", "clone_file"]

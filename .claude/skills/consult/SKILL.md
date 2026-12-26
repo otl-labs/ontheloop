@@ -9,9 +9,9 @@ The advice consult. One home for the protocol and every trigger; it recommends a
 
 ## Dispatch (caller)
 Dispatch a fresh-context subagent (`Agent`, `model:` the consult class's model, agent type `consult`, or `ontheloop:consult`).
-The consult class's model is setting `project.capability_class.classes`, key `consult.claude_code_model`, read through the
-settings loader (the project's settings file, else the shipped default); read it, never inherit the parent's:
-`bin/venv-python -c "from scripts.settings import load;print(load().get('project.capability_class.classes').value['consult']['claude_code_model'])"`.
+That model is key `consult.claude_code_model` of `project.capability_class.classes`: this clone's settings file, else the
+project's, else the shipped default. Read it, never inherit the parent's; prints it and its layer:
+`bin/venv-python -c "from scripts.settings import load;r=load().get('project.capability_class.classes');print(r.value['consult']['claude_code_model'],r.layer)"`.
 Its brief names the question and the facts. Its first action is to invoke this skill (persona attribution reads that first Skill call).
 
 ## Protocol (consult)
