@@ -20,9 +20,10 @@ scope:
   - file: scripts/checks/contracts/_amendment_retention.py
     action: Modify
     purpose: >-
-      A new pure function rows_file_messages(name, base_text, head_text) returns the findings for a rows file. A dropped row is one finding.
-      A change of any key other than amendment_log with no new row that has a date and a summary is one; rows_dropped and genuinely_new
-      decide both, as they do for contracts. A base without the file, or text that is no mapping, gives none.
+      A new pure function rows_file_messages(name, base_text, head_text) returns the findings for a rows file. It compares the two logs
+      as multisets of whole rows. An old row that the head no longer has as it was (dropped, reworded or re-dated) is one finding, whatever new
+      rows stand beside it. A change of any key other than amendment_log, with no row that only the head has and that states a date and a
+      summary, is one. A base without the file, or text that is no mapping, gives none; an amendment_log that is no list counts as empty.
     new_imports: []
   - file: scripts/checks/contracts/validate_contract_drift.py
     action: Modify
@@ -34,7 +35,8 @@ scope:
     action: Modify
     purpose: >-
       A new key change_detection.rows_file states the rule; ratchet.pins gains the sentence that starts "A rows file without both pins
-      fails" (rec-7185); one terse amendment_log row (Decision 282 cl.4) names both recs. No other text changes.
+      fails" (rec-7185); one terse amendment_log row (four keys, summary of 160 characters or fewer, Decision 282 cl.4) names both recs. The
+      contract ships, so the new prose names no rec, plan or tier item. No other text changes.
   - file: tests/checks/contracts/validate_contract_drift/test_ratchet.py
     action: Modify
     purpose: >-
@@ -43,8 +45,8 @@ scope:
   - file: tests/checks/contracts/test__amendment_retention.py
     action: Modify
     purpose: >-
-      A new class TestRowsFile covers the function alone: an incomplete, reworded or re-dated row is not new, a dropped row, more than five
-      two-key rows, and nothing to compare. It imports yaml. No present test changes.
+      A new class TestRowsFile covers the function alone: five tests: an incomplete row is not new; an old row stays as it was written; a new
+      row does not hide a dropped one; more than five two-key rows; nothing to compare. It imports yaml. No present test changes.
 bundled_recommendations: [rec-7214, rec-7185]
 followon_recs: [rec-7338]
 item_outcomes:
@@ -53,8 +55,8 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - A changed coverage row, exemption or pin in the rows file, with no new amendment_log row there, fails validate_contract_drift.
-  - The same change passes with a new row that has a date and a summary; a reworded or re-dated old row, or one that lacks either, does not carry it.
-  - A dropped amendment_log row fails, whatever else changes.
+  - The same change passes with a new row that has a date and a summary; one that lacks either does not carry it.
+  - A dropped, reworded or re-dated amendment_log row fails, whatever else changes and whatever new rows are added.
   - A comment or layout edit passes, as does a rows file that the merge base lacks. The counts of full rows and the four-key row form are not asked of it.
   - contract-population.yaml states the rule and says that a rows file without both pins fails.
 verification_plan:
@@ -65,7 +67,7 @@ verification_plan:
       bin/venv-python -m pytest -q
       tests/checks/contracts/validate_contract_drift/test_ratchet.py::test_a_rows_file_change_needs_an_amendment_row
       tests/checks/contracts/test__amendment_retention.py::TestRowsFile
-    expected: 6 passed; red before (neither is found).
+    expected: 6 passed (one gate test, five in TestRowsFile); red before (neither is found).
     fix_if: a case fails; correct rows_file_messages or its call, never the test's inputs
     hermetic: true
     expected_literals: []
@@ -73,7 +75,7 @@ verification_plan:
     graduation_waiver_reason: The tests already run in every full tier, and a standing entry already runs all of test__amendment_retention.py.
   - step: 2
     phase: pre-deploy
-    action: On the real files, a changed exemption passes the gate at the merge base; here it fails without a row and passes with one.
+    action: On the real files, a changed exemption passes the gate at the merge base; here it fails without a row and passes with one. The project root of each run is the worktree W, never this checkout.
     command: |-
       set -e
       R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
@@ -87,7 +89,7 @@ verification_plan:
       print("GATE", *(failed or ["clean"]), sep="\n")
       EOF
       F=ontheloop/contracts/population.yaml
-      gate() { PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" "$O/gate.py" | sed -n '/^GATE$/,$p' | tail -n +2; }
+      gate() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" "$O/gate.py" | sed -n '/^GATE$/,$p' | tail -n +2; }
       exempt() { sed -i 's|^  exempt_files: \[|&docs/contracts/ports.yaml, |' $F; }
       said='no new amendment_log row with a date and a summary'
       cd "$W"; exempt; if git diff --quiet -- $F; then exit 1; fi; test "$(gate)" = clean; git checkout -q -- $F
@@ -136,7 +138,7 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
 test_obligations:
   - source: scripts/checks/contracts/_amendment_retention.py
-    behavior: only a genuinely new row with a date and a summary carries a change of the rows file, and no row is dropped
+    behavior: only a new row with a date and a summary carries a change of the rows file, and every old row stays as it was written
     verification_step: 1
     test_selector: tests/checks/contracts/test__amendment_retention.py::TestRowsFile
     red_green_expectation: red before (rows_file_messages does not exist), green after
@@ -156,7 +158,7 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Cause: until rec-6773 the coverage rows, pins and exemption stood in contract-population.yaml, where a change of them needed a new row. The file they moved to is no contract, so the pass over docs/contracts/ never sees it, and its log can go stale unnoticed."
-  - "Fork, settled by a blind consult: which rule. A genuinely new row and no dropped row, as for contracts. Not the counts of full rows, nor the four-key terse form: the file's rows have two keys, {date, summary}. The rule that an old row changes only by a lossless compaction (Decision 282 cl.3) is not carried over either: a reworded old row alone is not reported, and the contract says so."
+  - "Fork, settled by a blind consult: which rule. A genuinely new row and no lost row, not the counts of full rows nor the four-key terse form: the file's rows have two keys, {date, summary}. A two-key row cannot be compacted, so an old row may not change at all, as for a terse row of a contract (Decision 282 cl.3)."
   - "Fork, same consult: pins need a row too. They did before the move. The raise marker stays a separate rule (_population.check_pin_direction)."
   - "Unreadable or deleted rows file: other rules of the same check already fail it, so this one adds nothing. A rename of the file is not followed; its path is a role, and one that moves gives an absent base."
   - "ontheloop/glossary/read_as.yaml has the same gap and is rec-7338, not carried: it is validate_glossary's file. The function takes texts, not paths, so that rec only has to call it. No other file under ontheloop/ or config/ has a top-level amendment_log."
@@ -166,9 +168,23 @@ context:
   - "Order: the unbuilt plans PLAN-live-tree-gates-single-pass (validate_contract_drift.py) and PLAN-shipped-contracts-name-shipped-ones (contract-population.yaml) share one file each with this one; any order works, the later build rebases."
   - "red_overlap 2026-12-26 on 9e965f23: clear."
   - "Decision-scout round 1 NO_FLAGS. CITE: 275, 282. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.4 2/5 -- the log beside the rows can be trusted by an agent reading that file."
+  - "Critique round 1 REVISE: a new row could hide a dropped one, because the first draft compared row counts (fixed: whole rows are compared, with a test); step 2 did not clear OTL_PROJECT_ROOT (fixed)."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:e17df6feae1e82171d21c53f2a5e7274711545b4a9d825816a54142f95961a34"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 3
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160756929624"
+    findings:
+      - {id: "5d:acceptance_criteria[3]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[3]", subject: "the drop rule compared row counts, so a new row could hide a dropped one; whole rows are now compared", disposition: fixed}
+      - {id: "5c:verification_plan[step=2]", severity: blocking, origin: judgement, anchor: "verification_plan[step=2]", subject: "step 2 did not clear OTL_PROJECT_ROOT; now it does, and names its project root", disposition: fixed}
+      - {id: "5d:verification_plan[step=1].expected", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].expected", subject: "6 passed is now derivable: one gate test and five in TestRowsFile", disposition: fixed}
+      - {id: "10:scope[docs/contracts/contract-population.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/contract-population.yaml]", subject: "the contract ships, so its prose names no rec, plan or tier item; now stated", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/contract-population.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/contract-population.yaml]", subject: "the new log row must be terse, 160 characters or fewer; now stated", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
