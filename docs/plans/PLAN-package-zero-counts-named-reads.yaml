@@ -1,0 +1,183 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: package-zero-counts-named-reads
+intent: >-
+  The ontheloop package may read no contract that does not ship, by path or by bare file name, but no test says so for the name, and the check's
+  own words speak of paths only. A test now fails if the package's zero goes back to paths, and the words name both (rec-7316, rec-7317).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-package-zero-counts-named-reads.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7316 (Medium), a code-review follow-up of rec-7289. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/hygiene/test__repo_paths.py
+    action: Modify
+    purpose: >-
+      rec-7316. New test_the_package_zero_counts_a_contract_read_by_name, parametrized over a contract that does not ship (one finding, which
+      names the module, the line, the contract and "by name") and one that ships (none), in a package module the diff does not touch.
+      test_a_read_of_a_contract_by_name_is_counted gains one line for the words of the diff-total message. No present line changes.
+  - file: scripts/checks/hygiene/_repo_paths.py
+    action: Modify
+    purpose: >-
+      rec-7317. Two messages say what is counted: "the diff's gated repository paths, and reads by name of a contract that does not ship, in
+      shipping modules rose from N to M" and "the ontheloop package must hold no gated repository path, and no read by name of a contract that
+      does not ship". Text only; what is counted stays.
+  - file: scripts/checks/hygiene/validate_file_location_roots.py
+    action: Modify
+    purpose: >-
+      rec-7317. The docstring's third-counter paragraph names the reads by name (rec-7289), says that the sum is what never rises and what the
+      package holds at zero, and that the zero lock holds the paths alone. Docstring only.
+bundled_recommendations: [rec-7316, rec-7317]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test, two messages and one docstring change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A package module that reads a contract that does not ship by its file name fails validate_file_location_roots, and a test fails if that zero goes back to paths alone.
+  - A read by name of a contract that ships stays allowed in the package, and the same test says so.
+  - The check's docstring and both messages of the third counter name the reads by name.
+  - What is counted, and every present test line, stays as it is.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7316's acceptance, on two-commit repositories of its own.
+    command: bin/venv-python -m pytest -q tests/checks/hygiene/test__repo_paths.py::test_the_package_zero_counts_a_contract_read_by_name
+    expected: exit 0; red before (the test does not exist).
+    fix_if: no finding for the contract that does not ship; _package_findings must read _counted. A finding for the one that ships; the fixture table is wrong
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: package-zero-counts-named-reads
+  - step: 2
+    phase: pre-deploy
+    action: rec-7317's acceptance, and the test that reads the diff-total message.
+    command: >-
+      grep -q 'by name' scripts/checks/hygiene/validate_file_location_roots.py && ! grep -q 'gated repository-path literals in shipping modules
+      rose' scripts/checks/hygiene/_repo_paths.py && bin/venv-python -m pytest -q
+      tests/checks/hygiene/test__repo_paths.py::test_a_read_of_a_contract_by_name_is_counted
+    expected: exit 0; red before (the docstring has no such words and the message has the old ones).
+    fix_if: a present test that reads a message fails; keep "rose from N to M" and "ontheloop package must hold no gated repository path" as they are
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Wording; the graduated check contract-reads-by-name-counted runs the test that reads the message.
+  - step: 3
+    phase: pre-deploy
+    action: Put the paths-only count back in the package's zero; the new test fails, and passes again on the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import tempfile
+      from pathlib import Path
+      from unittest import mock
+
+      import tests.checks.hygiene.test__repo_paths as t
+
+
+      def fails():
+          with tempfile.TemporaryDirectory() as tmp:
+              try:
+                  t.test_the_package_zero_counts_a_contract_read_by_name(Path(tmp), "foo.yaml", 1)
+              except AssertionError:
+                  return True
+          return False
+
+
+      assert not fails()
+      with mock.patch.object(t.rp, "_counted", t.rp._gated):
+          assert fails()
+      assert not fails()
+      print("the paths-only count is refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the test does not exist).
+    fix_if: the paths-only count passes; the test must use a bare file name, which _gated never holds. Keep the test's parameters in this order
+    hermetic: true
+    expected_literals: ["the paths-only count is refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once; a registry entry would be a test of the test.
+  - step: 4
+    phase: pre-deploy
+    action: The three suites of the check pass, no present test line goes, and the live check passes on the committed build.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest -q -n 4 tests/checks/hygiene/test__repo_paths.py tests/checks/hygiene/test__zero_lock.py tests/checks/hygiene/test_validate_file_location_roots.py
+      test "$(git diff --numstat origin/main...HEAD -- tests/checks/hygiene/test__repo_paths.py | cut -f2)" = 0
+      bin/venv-python -c "from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; f = []; v(f); assert not f, f"
+      echo "no test line removed"
+    expected: every command passes and the last line prints.
+    fix_if: a test fails, or a present test line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: tests/checks/hygiene/test__repo_paths.py
+    behavior: the package's zero counts a contract read by name
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_the_package_zero_counts_a_contract_read_by_name
+    red_green_expectation: red before (the test does not exist), green after; step 3 shows it red for the paths-only count
+  - source: scripts/checks/hygiene/_repo_paths.py
+    behavior: the diff-total message names the reads by name
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_a_read_of_a_contract_by_name_is_counted
+    red_green_expectation: red with the new test line and the old message, green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: docstring only
+    verification_step: 2
+    command: grep -q 'by name' scripts/checks/hygiene/validate_file_location_roots.py
+    waiver_reason: The docstring has no behaviour; its words are rec-7317's own acceptance, which step 2 runs.
+constraints:
+  - No present test, assertion, counter or excuse is changed or removed (Decision 235); the two messages keep the words that present tests read.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: the CI code review of PR 3685 (rec-7289). One outcome, the count by name is tested where the package holds it and described as it is."
+  - "Grouping: a blind consult on 2026-12-26 put the five open recs on this check in three plans, built in this order: this one, then rec-6024 with rec-5942 (a failed read is a finding or a defined skip), then rec-5946 (a wider counter). Advice: /mnt/project-files/project-config/zero-reads-lock/advisor-brief/ADVICE.md (outside the repo)."
+  - "Build this one first: the next plan edits the read in _package_findings, which this test then guards."
+  - "The behaviour of step 1 is there already (42942b7d); step 3 is what shows that the test can fail."
+  - "Unbuilt work on the same files: PLAN-resolver-tables-ship (rec-6813) edits REMEDY in _repo_paths.py and another paragraph of the docstring; PLAN-persona-entry-egress-onto-resolver names the docstring's module too. No open pull request edits any of the three files (read 2026-12-26). Whichever builds second takes main in."
+  - "Graduated shards unmediated-repo-paths, resolver-migration-seam and contract-reads-by-name-counted are kept as they are; the nodes they name stay."
+  - "Selection: breadth_waived (239 test files; 206 to 781 s of tests predicted against 781 allowed), declared here. red_overlap 2026-12-26: clear."
+  - "Prototype: /mnt/project-files/project-config/zero-reads-lock/PROTOTYPE-A.diff (outside the repo). Steps 1 to 3 pass on it and the three suites of step 4 pass; the full tier was not run."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE 235. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5. Its one WARN (Decision 189: the draft declared itself implemented) is taken: the build sets implementation_declared, not this plan."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7c4025431e439ff5946aba4a3cda01e7062042bb1a90165ec3787eba263f37b2"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160677388421"
+    findings:
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "run step 3 with GITHUB_EVENT_NAME, GITHUB_EVENT_BEFORE, FULL_TIER_PREV and FULL_TIER_LAST_GREEN unset, since it calls the test without the module's fixture", disposition: build-note}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the new test's signature is (tmp_path, name, expected), with the cases (foo.yaml, 1) and (ships.yaml, 0), as step 3 calls it", disposition: build-note}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "say in the PR that the diff of _repo_paths.py is the two messages and that of validate_file_location_roots.py the third-counter paragraph", disposition: build-note}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "the words by name go into the third-counter paragraph, not only somewhere in the file", disposition: build-note}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "run plan_obligations again at build start, on the main of that moment", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test and the added test line first; see the message assertion fail.
+  - The two messages, then the docstring paragraph, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable verification failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7316 and rec-7317; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
