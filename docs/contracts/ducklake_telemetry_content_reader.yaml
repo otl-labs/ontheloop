@@ -8,6 +8,7 @@ contract:
   class: B
   contract_version: 1
   status: provisional_v0
+  # rec-4697 owns the function for byte-exact reads.
   description: >-
     Telemetry-scoped, read-only DuckLake runtime Lambda invoked only through the telemetry/content route on the signed DuckLake REST API, with no Function URL (Decisions 213, 255 and 270).
     Env-pinned to the production telemetry catalog (ducklake_telemetry) on the telemetry reader's SELECT-only scoped login,
@@ -15,12 +16,12 @@ contract:
     (src/common/ducklake_content_read_verbs.py): transcript_row_masked (one transcript row by grain key),
     session_transcript_masked (one session tree reassembled in order), transcript_slice_masked (a few model-call steps of
     one session under a byte budget) and transcript_search_masked (a literal search of one session's masked text). Masked
-    bytes only; byte-exact reads are a separate
-    function (Decision 239 cl.3, rec-4697).
+    bytes only; it serves no byte-exact read (Decision 239 cl.3).
   governance:
+    # The deploy role is telemetry-content-deploy; principal_classes names the caller.
     auth_type: >-
-      SigV4-signed POST on the DuckLake API's telemetry/content route as agent-platform-session; the deploy role
-      telemetry-content-deploy alone changes the function (Decision 270). Read-only IAM role (S3 GetObject and List on the production telemetry
+      SigV4-signed POST on the DuckLake API's telemetry/content route by the agent session's identity; one gated
+      deploy role alone changes the function (Decision 270). Read-only IAM role (S3 GetObject and List on the production telemetry
       data prefix, GetObject on the production blob root, the shared telemetry reader login). No verb accepts a principal,
       tenant, catalog, deadline or window parameter.
     principal_classes:
@@ -100,17 +101,20 @@ verbs:
       runtime: "the production pin refused or DuckLakeRuntimeError (500)"
       version_mismatch: "DuckDB or extension version mismatch (500)"
       unmapped: "an exception no row maps: 500 {error_class, request_id, action}, never the message"
+# go_live was the first approved deploy that read back (rec-5246, closed); the header names the channel. rec-6603
+# set the memory limits.
 audit_invariants:
-  - "Deploy channel (Decision 272): .github/workflows/deploy-telemetry-content.yml deploys the reader with the handler, layers and environment pinned in src/lambdas/ducklake_telemetry_content_reader/deploy_config.json, asking the operator only when the protective set changes or on a deliberate dispatch. go_live: unset until the first approved deploy reads back (rec-5246 VP 9); the route answers 503 content_reader_not_deployed before it."
+  - "Deploy channel (Decision 272): one operator-approved channel deploys the reader with the handler, layers and environment pinned in src/lambdas/ducklake_telemetry_content_reader/deploy_config.json, asking the operator only when the protective set changes or on a deliberate dispatch. Before the first approved deploy the route answers 503 content_reader_not_deployed."
   - "Masked bytes only (Decision 239 cl.2): every served byte is masked inside the function with the read_masked profile over the whole payload before paging; masking done by a caller is never a control."
   - "No caller SQL and no other event verb cross this boundary (Decision 84 I-3); no caller deadline_ms or window."
   - "Each named_read writes exactly one telemetry_content_read line with the closed field set {event, role, verb, status, session_id, rows, masked_bytes, mask_counts, request_id}: the assumed-role name masked, never an ARN, account id, session name or text."
   - "Reads cover sessions started in the last 90 days, decided from the session id before any connection."
-  - "Memory (rec-6603): DuckDB runs at threads=1 with memory_limit 500MB, a 300MB spill and its file cache and Parquet prefetch off (CONTENT_MEMORY_LIMIT, CONTENT_READER_SETTINGS), measured to read a UTC day holding 1,200 MB of text inside the function's 1,024 MB; the structured telemetry reader keeps 300MB. session_transcript_masked orders and pages rows without their text, then reads the page's text only."
+  - "Memory: DuckDB runs at threads=1 with memory_limit 500MB, a 300MB spill and its file cache and Parquet prefetch off (CONTENT_MEMORY_LIMIT, CONTENT_READER_SETTINGS), measured to read a UTC day holding 1,200 MB of text inside the function's 1,024 MB; the structured telemetry reader keeps 300MB. session_transcript_masked orders and pages rows without their text, then reads the page's text only."
   - "A DuckDB OutOfMemoryException answers 500 unmapped and closes the warm connection, so the next read opens a new one, at one ATTACH per out-of-memory read; the failed read is not retried, and every other unmapped error keeps the connection (Decision 88 cl.1(i))."
-  - "The function is invoked URL-only (Decision 213); the lock is Decision 270's and the gated deploy is deploy-telemetry-content.yml (Decision 272)."
+  - "The function is reached only through its named API route and has no Function URL (Decisions 270 and 291); the lock is Decision 270's and the gated deploy Decision 272's."
   - "The catalog attach is READ_ONLY on the shared telemetry reader login (Decision 230 cl.3 as amended by Decision 239)."
 amendment_log:
+  - {date: "2026-12-26", semantic_break: false, change_class: prose_improvement, summary: "rec-6780: own ids and names leave the values for the comments beside them; no verb, answer or rule changes."}
   - {date: "2026-12-23", semantic_break: false, change_class: governance_note_add, summary: "PLAN-transcript-reader-memory (rec-6603, rec-6463, rec-6557): the reader's own memory limit, and a new connection after an out-of-memory read."}
   - {date: "2026-12-22", semantic_break: false, change_class: field_add, summary: "PLAN-transcript-search-verb (rec-6272): the function also serves transcript_search_masked; the verbs it already served are unchanged."}
   - {date: "2026-12-22", semantic_break: false, change_class: prose_improvement, summary: "PLAN-transcript-search-verb (rec-6272): the description names the search verb."}
