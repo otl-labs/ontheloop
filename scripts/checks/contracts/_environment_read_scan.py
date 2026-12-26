@@ -4,17 +4,20 @@ The environment is os.environ, a copy of it, a local or parameter default bound 
 env or environ. Every use of it is one of: a read (get, setdefault, a pop whose value is used, a subscript load, an in test,
 os.getenv), a write, a copy, a binding, a return, or a hand-over to a parameter called env or environ. Any other use of
 os.environ or of a name bound to it is a computed read, and so is a loop over any environment, so a form not listed here
-fails instead of passing. A read's key resolves from a literal, a module string constant, or one imported from another
-scanned module; one that does not resolve is a computed read of its enclosing function. On a mapping that is only named env,
-a key that is no variable name is no read. Not seen: an environment a function returns, or a parameter called env passes on,
-that is then read under another name; reflection (getattr, vars, a renamed os attribute); os.environb and os.getenvb; a
-third-party library's reads.
+fails instead of passing. Bindings are followed until no new alias appears, so an alias of an alias counts whatever order the
+module binds them in. A read's key resolves from a literal, or from a string constant its module, or the scanned module it is
+imported from, binds once; one that does not resolve is a computed read of its enclosing function. On a mapping that is only
+named env, a key that is no variable name is no read, unless the mapping's get was first bound to a name. Not seen: an
+environment a function returns, a parameter called env passes on, or another module binds under a name of its own, that is
+then read under another name; a constant another module rebinds by attribute; os under a second name that is not an import's;
+reflection (getattr, vars, a renamed os attribute); os.environb and os.getenvb; a third-party library's reads.
 """
 
 from __future__ import annotations
 
 import ast
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 
@@ -24,6 +27,7 @@ _MENTION = re.compile(r"environ|getenv|\b_?env\b")
 _LOOKUPS = frozenset({"get", "setdefault", "pop"})
 _VIEWS = frozenset({"items", "keys", "values"})
 _QUIET = frozenset({"update", "copy", "clear"})
+_LOAD = ast.Load()
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
@@ -50,7 +54,24 @@ def _targets(node: ast.AST) -> tuple[list[ast.expr], ast.expr | None]:
     return ([node.target], node.value) if isinstance(node, (ast.AnnAssign, ast.NamedExpr)) else ([], None)
 
 
+def _rebound(tree: ast.Module) -> set[str]:
+    """The names a module binds more than once in its own scope, or that a function of it declares global."""
+    bound = Counter[str]()
+    todo: list[ast.AST] = [*tree.body]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound[node.id] += 1
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update(alias.asname or alias.name for alias in node.names)
+        if not isinstance(node, (_Function, ast.Lambda, ast.ClassDef)):
+            todo.extend(ast.iter_child_nodes(node))
+    declared = {name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names}
+    return declared | {name for name, n in bound.items() if n > 1}
+
+
 def string_constants(tree: ast.Module) -> dict[str, str]:
+    """The names a module binds once, at its top level, to a string."""
     out: dict[str, str] = {}
     for node in tree.body:
         targets, value = _targets(node)
@@ -61,7 +82,8 @@ def string_constants(tree: ast.Module) -> dict[str, str]:
             for name, item in pairs:
                 if isinstance(name, ast.Name) and isinstance(item, ast.Constant) and isinstance(item.value, str):
                     out[name.id] = item.value
-    return out
+    rebound = _rebound(tree) if out else set[str]()
+    return {name: value for name, value in out.items() if name not in rebound}
 
 
 def _named(node: ast.AST) -> bool:
@@ -113,8 +135,10 @@ class _Reader:
         self.bound: dict[ast.AST, set[str]] = {tree: imported}
         self.stored = self._stored(nodes)
         self.rebound = {name for node in nodes if isinstance(node, ast.Global) for name in node.names}
-        for node in nodes:
-            self._bind(node)
+        known = -1
+        while known != (known := len(self.getenv_names) + sum(map(len, self.bound.values()))):
+            for node in nodes:
+                self._bind(node)
         for node in nodes:
             self._visit(node)
 
@@ -144,7 +168,7 @@ class _Reader:
             self.getenv_names.update(names)
         elif value is not None and self._whole(value):
             self.bound.setdefault(self._scope(node), set()).update(names)
-        elif isinstance(value, ast.Attribute) and value.attr == "get" and self._whole(value.value):
+        elif isinstance(value, ast.Attribute) and value.attr == "get" and (self._whole(value.value) or _named(value.value)):
             self.getenv_names.update(names)
         elif isinstance(node, ast.arguments):
             taken = {name for name, default in _defaults(node) if self._whole(default)}
@@ -173,7 +197,9 @@ class _Reader:
         return None if rebound else self.local.get(node.id)
 
     def _getter(self, node: ast.AST) -> bool:
-        """os.getenv, or a name already bound to it or to os.environ.get."""
+        """os.getenv, or a name already bound to it or to an environment's get."""
+        if isinstance(node, ast.NamedExpr):
+            return self._getter(node.value)
         return self._os_attr(node, "getenv") or (isinstance(node, ast.Name) and node.id in self.getenv_names)
 
     def _getter_kept(self, node: ast.AST) -> bool:
@@ -221,6 +247,8 @@ class _Reader:
             copied = isinstance(node.func, ast.Name) and node.func.id == "dict" and len(node.args) == 1
             taken = isinstance(node.func, ast.Attribute) and node.func.attr == "copy" and self._whole(node.func.value)
             return taken or (copied and self._whole(node.args[0]))
+        if isinstance(node, ast.NamedExpr):
+            return self._whole(node.value)
         if isinstance(node, ast.IfExp):
             return self._whole(node.body) or self._whole(node.orelse)
         if isinstance(node, ast.BoolOp):
@@ -250,7 +278,7 @@ class _Reader:
             func = node.func
             if self._getter(func):
                 self._record(True, node.args[0] if node.args else None, node)
-        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+        if isinstance(node, (ast.Name, ast.Attribute, ast.NamedExpr)) and isinstance(getattr(node, "ctx", _LOAD), ast.Load):
             if self._getter(node) and not self._getter_kept(node):
                 self._record(True, None, node)
         if isinstance(node, ast.expr) and not isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
