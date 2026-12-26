@@ -11,14 +11,15 @@ contract:
   contract_version: 1
   status: active
   description: >-
-    Class D mechanism-contract envelope for this file (migration-step-3-grandfathering, T2.56
-    migration step 3). The engine-choice/read-surface body itself is unchanged by this envelope.
+    The storage engine of the operational tables and the closed read and write surface in front of it: the named verbs,
+    the structural reads, the data-quality check kinds and the write rules.
   subject: read-engine
   evaluator:
     check: validate_read_engine_verbs
 
 amendment_log:
   - {date: "2026-12-26", semantic_break: false, change_class: field_add, summary: "PLAN-cross-day-transcript-search (rec-6276): transcript_window_search_masked joins read_surface.named_verbs under telemetry_transcripts."}
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "PLAN-decision-and-read-contracts-ship (rec-6775): work ids, an alarm's name and dated history leave the values; no rule changes."}
   - {date: "2026-12-23", semantic_break: false, change_class: field_add, summary: "PLAN-open-recs-page-read (rec-6594): open_recs_page verb."}
   - {date: "2026-12-23", semantic_break: false, change_class: field_add, summary: "PLAN-persona-listing-row-counts (rec-6537): session_transcript_keys joins read_surface.named_verbs under telemetry_transcripts."}
   - {date: "2026-12-22", semantic_break: false, change_class: field_add, summary: "PLAN-transcript-search-verb (rec-6272): transcript_search_masked joins read_surface.named_verbs under telemetry_transcripts."}
@@ -97,10 +98,9 @@ single_backend:
     ducklake_reader / ducklake_writer Function-URL boundary (AWS_IAM, SigV4).
   tables_on_boundary: [ops_recommendations, ops_decisions, ops_priority_queue]
   tables_pending: [ops_execution_plans]   # T2.26 disposition
-  rollback_flag: RETIRED (OPS_STORAGE_BACKEND deleted; the legacy frozen copy stopped being a
-    coherent rollback target the day writes moved to DuckLake)
-  escape_hatch: NONE -- the closed ducklake_reader boundary is the only ops read path (CD.15
-    scope is empty for ops)
+  # OPS_STORAGE_BACKEND and the legacy frozen copy are deleted.
+  rollback_flag: NONE -- one backend, and no flag selects another
+  escape_hatch: NONE -- the closed ducklake_reader boundary is the only ops read path
 
 read_surface:
   named_verbs:
@@ -111,9 +111,9 @@ read_surface:
       reader, and src/common/ducklake_event_read_verbs.py EVENT_READS for the telemetry event journals, served by the
       telemetry reader (agent-platform-ducklake-telemetry-reader, ducklake_telemetry_reader.yaml) on the production
       telemetry catalog, never by the shared reader (Decision 236 cl.2), and src/common/ducklake_content_read_verbs.py
-      CONTENT_READS for masked transcript content, served by the telemetry content reader once rec-4696 deploys it
-      (Decision 239, ducklake_telemetry_content_reader.yaml). transcript_content is registered but served by no deployed
-      function (Decision 236 cl.3; owner pointer rec-4696). The verbs listed under a telemetry table are grouped by their
+      CONTENT_READS for masked transcript content, served by the telemetry content reader
+      (Decision 239, ducklake_telemetry_content_reader.yaml). transcript_content is registered but served by no
+      production reader (Decision 236 cl.3). The verbs listed under a telemetry table are grouped by their
       first table. No caller SQL crosses the boundary on this path. Responses carry registry_version (the registry-format stamp) and the served verb's
       read_version, the per-verb compatibility stamp (opaque, compared by equality only, no ordering).
     verbs:
@@ -130,30 +130,30 @@ read_surface:
       telemetry_agents: [agent_run_state_and_duration, persona_runs_window]
       telemetry_transcripts: [session_transcript_masked, transcript_content, transcript_row_masked, transcript_slice_masked,
         transcript_search_masked, session_transcript_keys, transcript_window_search_masked]
+    # rec-4240 owns the removal of all three.
     deprecated_verbs:
       rec_by_id: >-
-        Deprecated in favour of recs_by_ids (Decision 215 cl.7); removal is rec-4240 once the v4
-        registry deploy is verified. recs_by_ids takes one id or a comma-joined list.
+        Deprecated in favour of recs_by_ids (Decision 215 cl.7). recs_by_ids takes one id or a comma-joined list.
       recs_for_files: >-
-        Deprecated in favour of recs_related (reached through scripts.recs_related); removal is rec-4240.
+        Deprecated in favour of recs_related (reached through scripts.recs_related).
       open_recs: >-
-        Deprecated in favour of open_recs_tally and preflight_signal_rows; removal is rec-4240.
+        Deprecated in favour of open_recs_tally and preflight_signal_rows.
     recs_cache: >-
       None. The full local recommendations cache is retired (Decision 215); completeness reads are
       the bounded verbs open_recs_tally and preflight_signal_rows, the relevance read is recs_related
       (through scripts.recs_related) and lookups by id are recs_by_ids.
+    # rec-4279 re-anchors directory anchors; rec-4237 owns bulk export.
     related_recs_read: >-
       recs_related output semantics (named so it is not confused with Decision 103's relevance lifecycle
       verdict). direct = exact anchor equality only: a directory, empty or NULL anchor is never direct, and
-      directory anchors are scope reached only as interim client-side near paths until rec-4279 re-anchors them.
+      directory anchors are scope reached only as client-side near paths.
       score = near weight + term score; matched_terms = the admitting and re-ranking terms that hit;
       snippet = the first 200 characters of context; total and direct_total are counted AFTER the exclude_ids
       filter. Bounds: a 100-row page cap, exclude_ids over 200 raises, and a term whose document frequency
-      exceeds 5% of open recs only re-ranks and never admits a row alone. A relevance lookup, not a bulk path --
-      bulk export is rec-4237.
+      exceeds 5% of open recs only re-ranks and never admits a row alone. A relevance lookup, not a bulk path.
   structural_reads:
     read_ops_current: full current projection, or a structural {column, value} equality filter
-      validated server-side against the field-semantics contract (rec-2170 root fix -- the
+      validated server-side against the field-semantics contract (the
       column travels with the value; never a SQL fragment).
     read_ops_history: append-history rows (optional merge-key filter).
   dq_check:
@@ -170,12 +170,12 @@ write_surface:
     CREATE with writer-owned id allocation (Decision 84 I-2): the entity counter row is
     updated inside the same catalog transaction as the MERGEs -- the shared-row write-write
     conflict is the serialization point; allocation re-runs inside the OCC retry loop. The
-    counter NEVER self-seeds on the hot path (the concurrent-seed race mints duplicate ids;
-    observed live 2026-06-11); create_ops_tables owns the serial bootstrap/repair
+    counter NEVER self-seeds on the hot path (the concurrent-seed race mints duplicate
+    ids); create_ops_tables owns the serial bootstrap/repair
     (bootstrap_entity_counter). Client idempotency ULID makes response-lost retries return
     the original allocation. Scope: tables declaring entity_id_prefix (ops_recommendations).
   write_ops: caller-keyed upsert -- DECISIONS.md backfill (dec-NNN), test-/probe prefixes.
-  update_ops: in-transaction referential existence check (CD.33 cl.8); absent key -> 409.
+  update_ops: in-transaction referential existence check (Decision 210 cl.2); absent key -> 409.
   destructive_guards: create_ops_tables(force_recreate) requires confirm_force_recreate=<table>;
     maintenance catalog_reinit requires explicit meta_schema + confirm (no production default).
 
@@ -202,11 +202,10 @@ failure_semantics:
     No offline outbox for boundary tables. A failed write raises at the call site; transient
     5xx (Neon cold-resume) is retried only when idempotent (file_ops ULID / update_ops).
     Reader failures surface as degraded signals (recs_read_status), never silent zeros.
-    Writer Lambda errors alarm via CloudWatch (ducklake-writer-errors).
+    Writer errors raise an alarm.
 
 reader_client:
   class: DuckLakeReader (src/common/ducklake_reader_client.py)
   status: >
-    The sole in-repo reader client. make_reader() returns it; it speaks only to the closed
-    ducklake_reader Function URL. The legacy direct-file reader half was deleted with the
-    retired query-engine estate.
+    The sole reader client. make_reader() returns it; it speaks only to the closed
+    ducklake_reader Function URL.

@@ -111,7 +111,7 @@ acceptance_criteria:
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Run the acceptance test, its red cases and the restated tests (all red on origin/main).
+    action: Run the acceptance test, its red cases and the restated tests (the real-tree tests are red on origin/main; the red cases prove each mutation is caught).
     command: >-
       bin/venv-python -m pytest
       tests/checks/iam_tf/test_planner_has_no_pr_trust.py::test_planner_trusts_only_the_main_drift_session
@@ -159,7 +159,7 @@ verification_plan:
     graduation_waiver_reason: A one-time sweep of wording; step 1's record holds the statement's absence for good.
   - step: 4
     phase: pre-deploy
-    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 281), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
     command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
     fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
@@ -169,14 +169,15 @@ verification_plan:
     phase: pre-deploy
     action: >-
       On the build PR's final head, prove the PR's own package build used the pull request role and wrote its ten packages
-      (PLAN-artifact-job-role-switch step 5's read), and read the trusted plan before the block, which must hold exactly the three
-      expected rows.
+      (PLAN-pull-request-package-prefix step 5's read: since rec-6662 a pull request uploads to lambda-packages/pr/), and read
+      the trusted plan before the block, which must hold exactly the three expected rows.
     command: |-
       N=<build PR number>; A=repos/otl-labs/ontheloop; H=$(gh api "$A/pulls/$N" --jq .head.sha); D=$(mktemp -d)
       R=$(gh api "$A/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$H&event=pull_request&per_page=5" --jq '.workflow_runs[0].id')
       J=$(gh api "$A/actions/runs/$R/jobs" --jq '.jobs[] | select(.name == "ducklake-artifacts") | select(any(.steps[]; (.name | startswith("Build DuckLake lambda packages")) and .conclusion == "success")) | .id')
       test -n "$J" && gh api "$A/actions/jobs/$J/logs" > "$D/log" && grep -qE "role-to-assume: .*:role/agent-platform-github-ci-pr\s*$" "$D/log" &&
-      grep -oE "to s3://agent-platform-data-lake/lambda-packages/$H/ducklake-[a-z-]+\.zip" "$D/log" | sort -u | grep -c . | grep -qx 10 && echo "ARTIFACTS_UNDER_PR_ROLE run=$R"
+      grep -qE "Authenticated as assumedRoleId .*:ducklake-artifacts-pr\s*$" "$D/log" &&
+      grep -qF "DUCKLAKE_PR_UPLOAD_OK: 10 packages and inputs.json at lambda-packages/pr/$H/" "$D/log" && echo "ARTIFACTS_UNDER_PR_ROLE run=$R"
       gh api "$A/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . > "$D/plan"
       printf '%s\n' '| aws_iam_role.github_ci_planner | update | assume_role_policy, description |' '| aws_iam_role.github_ci_trusted_plan | update | assume_role_policy |' '| aws_iam_role_policy.github_ci_planner | update | policy |' > "$D/want"
       grep -qF "0 to import, 0 to add, 3 to change, 0 to destroy (0 replaced)." "$D/plan" && grep '^| aws_' "$D/plan" | LC_ALL=C sort | cmp - "$D/want" && echo THREE_ROWS
@@ -249,8 +250,9 @@ verification_plan:
     fix_if: >-
       WRONG_MINUTE: paste again inside the window. CLI_HISTORY_ON or a setup marker: nothing changed; fix and paste again.
       SCREEN_REFUSED: nothing ran; main moved under terraform/, so update the branch, redo steps 5 and 6 and re-post. RECORD_NOT_CLEAR:
-      nothing ran; wait for the pending or red state to clear by its own path. APPLY_SKIPPED: nothing applied; report the printed plan to
-      the plan owner. APPLY_FAILED, or trust lines other than expected: do not merge; the operator pastes the undo form, and the
+      nothing ran; wait for the pending or red state to clear by its own path. PLAN_FAILED: nothing applied; the operator reads the
+      error file in CloudShell, and if the state lock is held (a slow drift run), waits for that run to end and pastes again inside the
+      window; any other cause goes to the plan owner. APPLY_SKIPPED: nothing applied; report the printed plan to the plan owner. APPLY_FAILED, or trust lines other than expected: do not merge; the operator pastes the undo form, and the
       plan owner is told.
     hermetic: false
     graduation: not-applicable
@@ -402,6 +404,7 @@ constraints:
 context:
   - "Operator approval: Benjamin, 2026-12-22 23:40Z, \"Write all four plans\" (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyG5UuhfEH8Adfmg1yUu4Bey): this plan, its merge on green after the first critique PROCEED, and closing rec-4619, rec-4627 and rec-4629 once step 11 passes."
   - "Decision-scout r1: FLAGS_FOUND. Decisions triaged: 265 of 265. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5. CITE: 143, 223, 235, 237, 238, 244, 247, 256, 265, 277, 283. Flag 277 WARN (the window's drift reading was overstated) -> infrastructure_dependencies and step 8 corrected; 265 -> step 9 and the card; 283 -> the card shows the planned rows."
+  - "Decision-scout r2 (amendment 1, step 5's upload folder): NO_FLAGS. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5. CITE: unchanged."
   - "Closed after step 11, not bundled, because their own acceptance names other fixes: rec-4627 and rec-4629 concern the session step 10 shows is gone; rec-4619's remaining ask was settled by Decision 238 cl.4. The operator approved closing them on the same card."
   - "Dependencies met: rec-6598 live, rec-6599 merged 7c736225 and proven, rec-4230 live 454a045b."
   - "Decided with notice: the role description is corrected in the same two-role apply (it names a job the role lost)."
@@ -409,7 +412,7 @@ context:
   - "Step 1's record pins the five statements as an exact set on purpose (Decision 244 cl.4): the set is the role's intended limit, and a sixth statement is a decision, not growth."
   - "Where the retired claims are held: planner-role-dual-sub-session-partition's planner, main-subject and session-name legs by step 1's exact trust comparison; its pull request leg is re-decided by Decision 238 cl.6. terraform-github-plan-planner-state-grant's exact grant now sits on the trusted github plan role, held by TestPlannerStateGrant and test_trusted_github_plan_identity.py."
   - "Graduated records whose test files are edited, kept unchanged and still passing: github-org-transfer-evaluator-tests, github-org-transfer-terraform-github-root-row, secret-parameters-expand, terraform-github-plan-report-classifier, terraform-github-plan-trusted, trusted-plan-identity, trusted-plan-sids-no-github-state."
-  - "Overlaps: rec-6662 (being planned) may remove DucklakeLambdaPackagesWrite first, and either order works. PLAN-ci-branch-role-main-only (rec-4480, unbuilt) edits other hunks of oidc.tf, oidc_ci_roles.tf and terraform-personal-cd.yaml, and its gated apply must not be waiting when step 7 runs. The second to land takes main in by update-branch."
+  - "Overlaps: rec-6662 landed first (20c7239c): DucklakeLambdaPackagesWrite is already gone, and step 5 reads its new upload folder. PLAN-ci-branch-role-main-only (rec-4480, unbuilt) edits other hunks of oidc.tf, oidc_ci_roles.tf and terraform-personal-cd.yaml, and its gated apply must not be waiting when step 7 runs. The second to land takes main in by update-branch."
   - "Measured breadth, declared: selection_budget predicts breadth_waived (253 test files, test half 214-813 s of an 813 s allowance), because validate_github_org_transfer.py is imported by the check registry; the other files alone are within budget."
   - "Prototype: 6186 tests of the touched suites pass on main 4d057fda; on 376201d2 it applies, its own six test files pass and the screen prints PASS, tests/test_terraform_github_pr_plan.py shrinks by 19 lines, and step 7's block passed 13 stand-in runs (apply, undo and each refusal)."
 gate_rounds:
@@ -444,6 +447,36 @@ gate_rounds:
       - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "the count of nine is the prototype's; if the build prints a line that fits no test_obligations row, stop and ask the plan owner for an amendment", disposition: build-note}
       - {id: "5c:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "step 5 reads the role, not the session name; also check the log for Authenticated as assumedRoleId ending in ducklake-artifacts-pr, as PLAN-artifact-job-role-switch step 5 does", disposition: build-note}
       - {id: "12o:verification_plan[step=4].graduation", severity: nit, origin: judgement, anchor: "verification_plan[step=4].graduation", subject: "the full tier is hand-off evidence, not a graduated check; no change", disposition: build-note}
+  - gate: decision-scout
+    round: 2
+    verdict: NO_FLAGS
+    scout_input_fingerprint: v1:90bf231eb61f4c853260f7ec06ac1bd239daa43f3322d66f1741c2f964e4c1ba
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160392821127
+    findings:
+      - {id: "5d:rollback", severity: blocking, origin: judgement, anchor: "rollback", subject: "the rollback re-runs the trusted plan on the revert PR after the block and merges only on the one policy row", disposition: fixed}
+      - {id: "5d:verification_plan[step=1].action", severity: nit, origin: judgement, anchor: "verification_plan[step=1].action", subject: "says which tests are red on origin/main", disposition: fixed}
+      - {id: "5c:verification_plan[step=7].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=7].fix_if", subject: "fix_if covers PLAN_FAILED and a held state lock", disposition: fixed}
+      - {id: "5d:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "T0 is exactly the commit time of 7c736225, rec-6599's merge (2026-12-24T15:49:24Z)", disposition: disputed}
+      - {id: "8:intent", severity: nit, origin: judgement, anchor: "intent", subject: "the intent's second sentence already names the shared trusted-plan role's trust", disposition: disputed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160400737894
+    findings:
+      - {id: "5d:infrastructure_dependencies[2]", severity: nit, origin: judgement, anchor: "infrastructure_dependencies[2]", subject: "since rec-6662 two statements are left to remove, not three; the lower count is not drift", disposition: build-note}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[0].test_selector", subject: "the grants half is held by test_planner_policy_is_the_drift_set_alone, which step 1 runs", disposition: build-note}
+      - {id: "5b:scope", severity: nit, origin: mechanical, anchor: "scope (graduated shard)", subject: "write step 1's registry record in the build PR; it needs no scope row (graduated_registry_shard sanction)", disposition: build-note}
+      - {id: "8:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "keep the header edit in the build PR, leave its rec-4538 half as is, and sweep no other file", disposition: build-note}
+      - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "a weakening line from test_terraform_github_plan_trusted.py cites test_obligations[4]", disposition: build-note}
+      - {id: "5d:verification_plan[step=11].command", severity: nit, origin: judgement, anchor: "verification_plan[step=11].command", subject: "if that drift run logged a skip because the state lock was held, read the next hourly run instead", disposition: build-note}
+      - {id: "5c:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "the screen does not count statement or condition blocks; the two-role target and the exact rows bound the apply, so never widen them", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -459,5 +492,7 @@ execution_steps:
   - "Report: what was implemented, verification results"
 rollback: >-
   Before the merge: step 7's block again with SRC set to the main sha it printed and WANT=2, which puts both trusts and the
-  description back. After the merge: a revert PR, and before that PR merges the same block with SRC set to its head and WANT=2, on the
-  operator's words; its merge restores the policy.
+  description back. After the merge, in this order: a revert PR with green checks; step 6; the same block with SRC set to that PR's
+  head and WANT=2, on the operator's words; then step 8's command on the revert PR, because the block makes its saved plan stale and
+  a push apply never plans again. Merge the revert only when the new comment shows the planner's policy as the one row, with guard
+  PASS; its merge restores the policy.
