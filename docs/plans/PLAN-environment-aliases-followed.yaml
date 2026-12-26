@@ -1,0 +1,183 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: environment-aliases-followed
+intent: >-
+  The check that every environment variable our Python reads has a home also sees a read made through an alias of an alias, and stops
+  trusting a constant that its own module assigns again, so that no setting is read without a declared home (rec-6999, rec-6902).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-environment-aliases-followed.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6999 and rec-6902 (Medium), review findings on the build of rec-6725. No criterion is claimed.
+closes_criteria: []
+cites: [dec:224, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/_environment_read_scan.py
+    action: Modify
+    purpose: >-
+      _Reader repeats its binding pass until neither the environment names nor the getter names grow, so the order of the bindings no longer
+      matters. _whole and _getter follow an assignment expression (:=) to its value, and _visit judges one used as a getter. _bind also
+      takes the get of a mapping named env as a getter, whose every key then counts as a variable (a false finding at worst, never a miss). string_constants drops a name that its module binds twice in its own scope (an
+      import counts) or that a function of it declares global, through a new helper _rebound; a class attribute or a function's local of the
+      same name does not count. The docstring says all of this, and its Not seen list gains an environment that another module binds under a name of
+      its own, a constant another module rebinds by attribute, and os under a second name that is not an import's.
+  - file: tests/checks/contracts/test__environment_read_scan.py
+    action: Modify
+    purpose: >-
+      New test_second_hop_aliases_and_rebound_imports_are_seen, nine rows; five more rows in test_an_aliased_getenv_is_never_silent; the
+      library module the rows import from gains the rebound constants. Lines are only added.
+bundled_recommendations: [rec-6999, rec-6902]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing scanner reads more spellings of the reads it already looks for; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A read through b, where b = a and a = os.environ is bound deeper in the module, is recorded under its variable; so is one through a chain of three, and through os.getenv or an environment's get bound the same way.
+  - A constant imported from a module that assigns it twice, imports over it or rebinds it through global makes the read a computed read; a constant whose name is also a class attribute or a function's local there still resolves.
+  - (a := os.environ)['X'], (g := os.getenv)('X') and get = env.get; get('X') record X.
+  - The docstring's Not seen list names the three forms that stay unseen.
+  - Every read the scanner finds in this repository today is still found, and the contract needs no new row.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Aliases of aliases and rebound imported constants, which is rec-6999's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test__environment_read_scan.py::test_second_hop_aliases_and_rebound_imports_are_seen
+    expected: exit 0; red before (the test does not exist, and with only the module unchanged eight of its nine rows fail).
+    fix_if: a row records nothing, or a rebound constant resolves; correct the binding pass or _rebound, never the expected column
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: environment-reads-second-hop-alias-seen
+  - step: 2
+    phase: pre-deploy
+    action: Aliased getters, which is rec-6902's acceptance with five new rows.
+    command: bin/venv-python -m pytest -q tests/checks/contracts/test__environment_read_scan.py::test_an_aliased_getenv_is_never_silent
+    expected: exit 0 with eleven rows; before the change the node passes on its six old rows, and four of the five new ones fail on the unchanged module.
+    fix_if: a row records nothing; correct _getter, _bind or _visit
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The node exists and passes on main today, so it cannot be red before; it runs in every full tier, and step 1 graduates the rule.
+  - step: 3
+    phase: pre-deploy
+    action: On the live tree, every name and every computed site that main's scanner finds is still found.
+    command: |-
+      set -e; git fetch -q origin main; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+      git show origin/main:scripts/checks/contracts/_environment_read_scan.py > "$d/old_scan.py"
+      PYTHONPATH="$d" bin/venv-python - <<'EOF'
+      from pathlib import Path
+
+      import old_scan
+      import yaml
+
+      from scripts.checks.contracts import _environment_read_scan as new
+      from scripts.checks.contracts.validate_environment_reads import CONTRACT_REL, _texts
+
+      trees = yaml.safe_load(Path(CONTRACT_REL).read_text(encoding="utf-8"))["trees"]
+      texts, _ = _texts(Path.cwd(), trees, (".py",), "Python file")
+      was, now = (
+          {(rel, kind, n) for rel, r in scan(texts)[0].items() for kind in ("names", "computed") for n in getattr(r, kind)}
+          for scan in (old_scan.scan, new.scan)
+      )
+      print(len(was), "reads before, gained:", sorted(now - was))
+      assert len(was) > 100 and not was - now, sorted(was - now)
+      EOF
+    expected: exit 0; gained is empty on today's main.
+    fix_if: a read is lost; correct the scanner. A gained read on a newer main is a read nothing declared; give it its home by the contract's class text.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with origin/main, which is the same file once this merges.
+  - step: 4
+    phase: pre-deploy
+    action: Both test files pass, this repository's own list among them, the scanner is fully covered, and no present test line changes.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/checks/contracts/test__environment_read_scan.py tests/checks/contracts/test_validate_environment_reads.py -q --cov=scripts.checks.contracts._environment_read_scan --cov-report=term-missing --cov-fail-under=100
+      test "$(git diff --numstat origin/main...HEAD -- tests/checks/contracts/test__environment_read_scan.py | cut -f2)" = 0
+      echo "no test line removed"
+    expected: exit 0, _environment_read_scan.py reads 100%, and the last line prints; run it on the committed build.
+    fix_if: a test fails, a line is uncovered, or a present test line changed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: The registered check rejects an undeclared read planted behind two aliases in the real tree, then accepts the clean tree.
+    command: |-
+      p=scripts/planted_environment_read.py; trap 'rm -f "$p"' EXIT
+      printf 'import os\n\nif True:\n    first = os.environ\nsecond = first\nX = second["PLANTED_SWITCH"]\n' > "$p"
+      run() { bin/venv-python -c 'import sys; from scripts.checks.contracts.validate_environment_reads import validate_environment_reads as v; f = []; v(f); sys.exit(bool(f))'; }
+      if run | tee /dev/stderr | grep -q "planted_environment_read.py:6 reads PLANTED_SWITCH"; then rm -f "$p"; run; else exit 1; fi
+    expected: exit 0; the first run names the planted read, the second prints PASS. Before the change the first run prints PASS and the step exits 1.
+    fix_if: the planted read is not named, or the clean tree fails
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/contracts/_environment_read_scan.py
+    behavior: a read through an alias of an alias, or keyed by a constant its module rebinds, is never silent and never resolved to a stale name
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__environment_read_scan.py::test_second_hop_aliases_and_rebound_imports_are_seen
+    red_green_expectation: red before (eight of nine rows fail on the unchanged module), green after
+  - source: scripts/checks/contracts/_environment_read_scan.py
+    behavior: a getter kept under a second name, in an assignment expression or taken from a mapping named env is seen
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__environment_read_scan.py::test_an_aliased_getenv_is_never_silent
+    red_green_expectation: red before for the new rows, green after
+constraints:
+  - No present test, assertion, contract row or exemption is changed, added or removed (Decision 235); the check only sees more.
+  - Following a value through calls stays out, as environment-reads.yaml semantics.not_seen says.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Selection: breadth_waived (200 to 760 s of tests predicted), declared here. red_overlap: clear."
+  - "Origin: rec-6902 and rec-6999, code reviews of rec-6725's build (PR 3489). One fix: both miss a name bound to an environment or getter already bound under another name."
+  - "rec-6902 as filed was mostly fixed before PR 3489 merged (76e6b874): its three examples and the two-homes case pass on c78b1bdc. What was left of its class is a getter alias bound out of order, a := getter and get = env.get; this plan closes them."
+  - "Fork decided with notice: an alias of the environment that crosses modules is documented, not followed. rec-6999 asks for that, environment-reads.yaml semantics.not_seen rules it, and no module under trees binds one at its top level (scan of c78b1bdc, 1,025 files). Reversible: the docstring is its only carrier."
+  - "Measured with the prototype on c78b1bdc: the same names and computed sites in the live tree as before; scan time 4.0 to 4.3 s against 3.7 s."
+  - "Overlap: no open PR edits either scope file (2026-12-26). PR 3539 adds rows to environment-reads.yaml, which this plan does not edit. rec-6853, 6916, 6966, 7000, 7133 and 7150 are about validate_environment_reads.py and stay open."
+  - "Decision-scout round 1 NO_FLAGS. CITE 224, 235. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.3 2/5."
+  - "Prototype: /mnt/project-files/project-config/rec-6999/PROTOTYPE.diff (outside the repo; the steps above prove its claims). The full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:b80c404c1ecfaa5e875b686df7459dbcb5e41094dfd717d538a8acd7389b73c2"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160567576440
+    findings:
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: judgement, anchor: "verification_plan[0].expected", subject: "the counts were measured with the prototype's rows (eight of nine fail on the unchanged module, only the class-attribute row passes); with other rows, read the count off the run", disposition: build-note}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "a name that step 3 reports lost and that is gained as a computed site was reclassified, not lost: stop and report a plan defect, since it needs a contract row", disposition: build-note}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "run step 3 on the current main with the change in place before anything else; a lost or gained read there means a contract row, so stop and report a plan defect", disposition: build-note}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the LIB line stays as it is; the rebound constants go in new lines below it (LIB += ...), as in the prototype", disposition: build-note}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "four of five and 100% were measured with the prototype; a shortfall is covered by a new row, never by changing a present line", disposition: build-note}
+      - {id: "12o:verification_plan[4].graduation", severity: nit, origin: judgement, anchor: "verification_plan[4].graduation", subject: "step 5 stays not-applicable because it writes and removes a file in the work tree", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The test file first; see the new rows fail on the unchanged module.
+  - scripts/checks/contracts/_environment_read_scan.py, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6999 and rec-6902; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
