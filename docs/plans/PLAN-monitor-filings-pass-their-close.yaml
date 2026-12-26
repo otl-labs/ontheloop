@@ -1,0 +1,142 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: monitor-filings-pass-their-close
+intent: >-
+  A test proves that every rec a monitor files can later be closed by that monitor, using the rec the monitor itself
+  builds. Today the test builds its rows from the registry text the close gate reads, so a change to how a monitor writes
+  its acceptance could pass every test while the gate refuses each of that monitor's closes (rec-7014).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-monitor-filings-pass-their-close.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7014 (Medium, ws-release-prep). No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: a test over existing monitors; no code that takes items from a source and acts on them is added or changed.
+cites: [dec:201, dec:308, dec:316]
+scope:
+  - file: tests/ops_portal/test_closure_basis.py
+    action: Modify
+    purpose: >-
+      Adds rec-7014's acceptance node, test_each_monitor_filing_passes_monitor_cleared, and one driver per monitor module.
+      A driver patches only a monitor's inputs (its reading, findings or context text) and runs its real file path; the node
+      patches scripts.ops_data_portal.file_rec, takes every filed payload and asserts that basis_refusal(monitor_cleared) is
+      None for it. The payloads are never edited and never built from registry text. The driver table's keys must equal the
+      census's MONITOR_SOURCES keys, and the sources each driver files must equal the sources the census lists for that
+      module, so a new monitor or source cannot join without a driver. MONITOR_SOURCES is read with the file's
+      _census_monitor_sources, since a test module never imports another one. dispatch_integrity is driven through its
+      integrity_blind class, the only one it closes; the cost monitor through the tripped fixture snapshot. The existing
+      registry-text node, test_monitor_cleared_accepts_a_registered_probe_row, stays. 173 of 500 lines at planning, 238 in
+      the scratch build.
+bundled_recommendations: [rec-7014]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "For each of the nine monitor modules the census lists, every payload its file path hands file_rec passes the monitor_cleared basis unchanged."
+  - "A monitor that starts to file an acceptance outside its registered probe, or a ci_rca gauge row without its marker file, fails the test."
+  - "A monitor module or source added to the census without a driver fails the test."
+  - "No existing test, source file or gate changes."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each monitor's own filing passes the close basis. This is rec-7014's acceptance.
+    command: bin/venv-python -m pytest "tests/ops_portal/test_closure_basis.py::test_each_monitor_filing_passes_monitor_cleared" -q
+    expected: exit 0; red before (the node is absent on main)
+    fix_if: >-
+      a monitor's payload is refused; that is a live defect of that monitor. Report it to the coordinator, and never edit the
+      payload or the basis to pass
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: monitor-filings-pass-their-close
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The node can fail. With registered_probe replaced by a stub that returns a grep, every payload of every driver is refused.
+      Nothing is written to the tree. hermetic: false because it loads the test file by path to reach its driver table.
+    command: |-
+      PYTHONPATH=. bin/venv-python -c "
+      import importlib.util as u
+      from unittest.mock import patch
+      s = u.spec_from_file_location('t', 'tests/ops_portal/test_closure_basis.py'); t = u.module_from_spec(s); s.loader.exec_module(t)
+      bad = []
+      for name, run in t._FILERS.items():
+          with patch('scripts.ops_data_portal.file_rec', return_value='rec-1') as f, patch('scripts.ops_portal.acceptance_lint.registered_probe', return_value='grep -q x y'):
+              run()
+          rows = [c.args[0] for c in f.call_args_list]
+          if not rows or any(t.basis_refusal(t.MONITOR_CLEARED, r, {}) is None for r in rows):
+              bad.append(name)
+      print('accepted after the mutation:', bad)
+      raise SystemExit(bool(bad))"
+    expected: exit 0 and an empty list (measured in the scratch build, 16 payloads from nine modules, all refused)
+    fix_if: a module is listed; its driver does not reach the monitor's own composer. Fix the driver
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a one-time mutation check of the new node; the node itself is the standing guard
+  - step: 3
+    phase: pre-deploy
+    action: Every other node of the file still passes. Not hermetic, because the step needs the whole file.
+    command: bin/venv-python -m pytest tests/ops_portal/test_closure_basis.py tests/test_machine_closer_census.py -q -n 2
+    expected: exit 0
+    fix_if: an existing node fails; fix the new code in the file, never an existing assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs both files
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: tests/ops_portal/test_closure_basis.py
+    behavior: every payload a monitor files passes the monitor_cleared basis, and every census monitor has a driver
+    verification_step: 1
+    test_selector: tests/ops_portal/test_closure_basis.py::test_each_monitor_filing_passes_monitor_cleared
+    red_green_expectation: red before (node absent), green after
+constraints:
+  - "Tests only: closure_basis.py, registered_probes.py, the source registry and the monitors stay as they are (Decisions 201, 316)."
+  - "The gate check is basis_refusal on the payload, not update_rec on a stored row: update_rec's own path is covered by test_each_record_kind_closes_through_update_rec and test_rec_episode.py's test_close_lands_through_the_real_gate, and an accepted payload is stored as filed."
+context:
+  - "Origin: PR 3541 code review. A blind consult on 2026-12-26 put this ahead of rec-6944, which narrows what monitor_cleared accepts and needs this test to show that no monitor is cut off. rec-6944 is planned on its own, because it changes Decision 316 clause 1."
+  - "Scratch build on main c78b1bdc: 51 nodes of the file pass in 1.6 s, and the new node also passes with boto3, duckdb, pandas and pyarrow absent. Its diff is a reference outside the repository: /mnt/project-files/ci-red-closure/rec-6944/PROTOTYPE-7014.diff."
+  - "Not covered, and unchanged: a stored acceptance rewritten after filing (rec-7048 keeps such a refusal from stopping other monitors), and the inactivity sweep, which files nothing."
+  - "Graduated shards attested-builder-scan, closure-record-kinds, closure-record-refusals and every-close-carries-a-record-gate are kept: they name nodes of the same test file that this plan leaves alone."
+  - "Decision-scout round 1: NO_FLAGS. CITE 201, 308, 316. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 2/5. red_overlap 2026-12-26: clear, reds []."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:6ac25531d6319d4c466783184436be3ffc41c28b549f14b91451b402992e5bf4"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160584855832
+    findings:
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "51 nodes is main's 50 plus the new one; report the measured count (pytest --collect-only)", disposition: build-note}
+      - {id: "5d:verification_plan[step=2].expected", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", subject: "report the payload count step 2 measures; 16 comes from the scratch build", disposition: build-note}
+      - {id: "5d:context[1].prototype", severity: nit, origin: judgement, anchor: "context[1]", subject: "measure the line count and the run without boto3, duckdb, pandas and pyarrow again in the build", disposition: build-note}
+      - {id: "6:verification_plan[step=1].graduation", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation", subject: "keep the census parity in the graduated node; name the precedent, shard every-close-carries-a-record-gate, in the build PR body", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "assert the driver keys and the per-module sources inside test_each_monitor_filing_passes_monitor_cleared, not in a second node", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Read the census's MONITOR_SOURCES again; if main has gained a monitor or a source, add its driver too."
+  - "Add the drivers and the node. Run VP 1 to 3."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7014 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; only a test goes away.
