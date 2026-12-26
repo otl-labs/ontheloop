@@ -353,3 +353,25 @@ def test_past_refused_closes_passes_only_a_refused_close() -> None:
                     raise error
                 after.append("b")
         assert after == []
+
+
+def test_past_refused_closes_does_not_collect_a_held_close(capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.rec_episode import past_refused_closes
+
+    ran: list[str] = []
+    with past_refused_closes() as step:
+        with step("a"):
+            raise AwaitingProofRefused("rec-1: PROOF-GATED")
+        with step("b"):
+            ran.append("b")
+    err = capsys.readouterr().err
+    assert ran == ["b"]
+    assert "held: a: rec-1: PROOF-GATED" in err and "REFUSED CLOSE" not in err
+
+    with pytest.raises(AcceptanceVerdictRefused) as raised:
+        with past_refused_closes() as step:
+            with step("a"):
+                raise AwaitingProofRefused("rec-1: PROOF-GATED")
+            with step("b"):
+                raise AcceptanceVerdictRefused("rec-2: no record")
+    assert str(raised.value) == "1 refused close(s): b: rec-2: no record"
