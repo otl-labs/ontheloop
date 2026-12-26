@@ -24,13 +24,14 @@ scope:
       file list is read once, and a failure there is the one finding, since nothing can be judged. origin/main's copy goes through _load into a
       small model, BaseLists, so a list where a mapping belongs is a finding, and so is an error of the reader. _check_rows splits into
       _check_setters, _check_vendor_inputs and _check_owners, so an unreadable roadmap no longer hides a vendor_inputs finding.
-      _DECISION_SECTION goes: the text of a Decision is the decision_text that parse_decisions_md of scripts/decisions_md.py returns. The model
-      Settings becomes SettingsFile. The same finding is printed once. The docstring says so.
+      _DECISION_SECTION goes: a new helper _decision_texts takes the text of a Decision from the decision_text that parse_decisions_md of
+      scripts/decisions_md.py returns, and drops one the parser did not start at a **Decision marker that opens a line, or that starts with the
+      next bold marker. The decision files are read as strict UTF-8 first, as today, so a bad byte is a finding. The model Settings becomes SettingsFile. The same finding is printed once. The docstring says so.
   - file: tests/checks/contracts/test_validate_environment_reads.py
     action: Modify
     purpose: >-
       New tests, among them those of verification steps 1 and 2. The fixture's semantics are written out instead of taken from the model, its
-      Decision 224 gains a numbered line after a --- rule, and a fixture lets a test read a real roadmap file. No assertion or test is removed.
+      Decision 224 gains a numbered line after a --- rule and three small Decisions are new (227 to 229), and a fixture lets a test read a real roadmap file. No assertion or test is removed.
 bundled_recommendations: [rec-7319, rec-7306, rec-7321]
 followon_recs: []
 item_outcomes:
@@ -41,7 +42,8 @@ acceptance_criteria:
   - A source file, a workflow, a file under a setter tree, a setter file, a decision file, the contract or the settings file that cannot be read gives one finding saying it is not readable, with its path, and nothing raises.
   - A git that cannot list files, a base reader that raises, and a copy on origin/main whose pending, one_run_override or workflow_pending is no mapping each give a finding, and nothing raises.
   - A roadmap file that is missing, empty, a list, unparseable or malformed is named, and the vendor_inputs rows are still judged.
-  - A numbered line that follows a --- rule after a Decision's text is no clause of it.
+  - A decision file with a byte that is not UTF-8 is named.
+  - A numbered line that follows a --- rule after a Decision's text is no clause of it, nor is one of another section that names a Decision in bold or that follows an empty Decision.
   - This repository's own list passes, and docs/contracts/environment-reads.yaml does not change.
 verification_plan:
   - step: 1
@@ -50,12 +52,13 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest -q
       tests/checks/contracts/test_validate_environment_reads.py::test_every_unreadable_input_is_named_not_raised
+      tests/checks/contracts/test_validate_environment_reads.py::test_a_decision_file_that_is_not_utf8_is_named
       tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_file_list_is_named_and_nothing_is_judged
       tests/checks/contracts/test_validate_environment_reads.py::test_a_base_that_cannot_be_fetched_is_named
       tests/checks/contracts/test_validate_environment_reads.py::test_an_unreadable_base_is_named
     expected: >-
       exit 0. The first test refuses the read of each of seven files in turn, asserts exactly one not-readable finding, with that path, and that a
-      wrong vendor_inputs row is still reported unless the file was the contract or the settings file. Red before (the first three do not exist, and the unchanged check raises).
+      wrong vendor_inputs row is still reported unless the file was the contract or the settings file. Red before (the first four do not exist, and the unchanged check raises).
     fix_if: an error escapes the check, a path is missing from its finding, or a later check is skipped
     hermetic: true
     expected_literals: []
@@ -79,7 +82,7 @@ verification_plan:
     command: >-
       test "$(grep -c '_DECISION_SECTION' scripts/checks/contracts/validate_environment_reads.py)" = 0 &&
       bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py::test_a_missing_clause_fails -q
-    expected: exit 0, with otl-224#c4 refused though a line numbered 4 follows the --- rule; red before (the name is in the file twice, and the unchanged check accepts otl-224#c4 on the new fixture).
+    expected: exit 0, with otl-224#c4 refused though a line numbered 4 follows the --- rule, and otl-227#c1, otl-228#c1 and otl-229#c1 refused as today; red before (the name is in the file twice, and the unchanged check accepts otl-224#c4 on the new fixture).
     fix_if: the row passes, or otl-224#c3 of test_a_vendor_input_needs_a_row_that_exports_it_and_a_clause fails
     hermetic: true
     expected_literals: []
@@ -151,6 +154,11 @@ test_obligations:
     verification_step: 3
     test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_missing_clause_fails
     red_green_expectation: red before for otl-224#c4 on the new fixture, green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a decision file that is not UTF-8 is named, not read with replacements
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_a_decision_file_that_is_not_utf8_is_named
+    red_green_expectation: red before (the check reads no decision file until a row cites one, then UnicodeDecodeError escapes), green after
 constraints:
   - The check refuses all it refuses today; no assertion, test, class row or exemption is loosened or removed (Decision 235).
   - scripts/decisions_md.py is imported, not edited, and no private name of it is used (Decision 134 cl.3).
@@ -158,16 +166,20 @@ constraints:
 context:
   - "Builds on main as it is (78c3d6b6): the builds of rec-6999, rec-7150 and rec-6853 are merged. Nothing else has to land first."
   - "Why three recs in one plan (settled by consult): the missing error handling of the clause lookup (rec-7319) and its own grammar (rec-7306) are fixed by one parse_decisions_md call; rec-7321's early return is the same error path. Its fixture and naming parts are a few lines in the same two files."
-  - "Measured on 78c3d6b6: over all 293 decision sections both grammars find the same numbered clauses, so no live row changes; the one vendor_inputs row, otl-315#c2, passes. parse_decisions_md takes 0.14 s for both files, skips a missing one and raises only OSError. git ls-files runs once instead of four times (0.12 s each)."
-  - "Behaviour that moves with the shared parser: a decision file with bytes that are not UTF-8 is read with replacements instead of raising, and of two entries with one number the first counts. Other checks own both faults."
+  - "Measured on 78c3d6b6: over all 293 decision sections both grammars find the same numbered clauses, so no live row changes; the one vendor_inputs row, otl-315#c2, passes. parse_decisions_md takes 0.14 s for both files. git ls-files runs once instead of four times (0.12 s each)."
+  - "Why _decision_texts guards the shared parser: it takes a bold Decision inside a sentence for the marker, and an empty Decision section for the next one. Without the guard the check would accept a clause it refuses today. On 40,000 random entries the new lookup accepted nothing the old one refused. rec-7325 is about the parser itself, which this plan leaves alone because its text also feeds the warehouse."
+  - "Of two entries with one number only the first counts now, which refuses more. A finding for a file that is not UTF-8 ends in 'so nothing in it is judged', since it now covers decision files too."
   - "Not covered: a file refused under a tree or as a setter also gives the follow-on finding its missing text causes (nothing reads a name, or never names it), as a file that is not UTF-8 does today. A YAML document nested past Python's recursion limit still raises."
   - "Left alone on purpose: test_an_unreadable_roadmap_is_named keeps its stub, since it alone asserts that a bad roadmap is the only finding on a clean tree; the new test reads real files."
   - "Not in this plan: rec-7307 (what is left of it is one message, one test name and a 0.05 s pass), rec-7320 and rec-7133 (both accept what the check refuses today, so they wait for the operator), rec-7294 and rec-7295 (scanner only)."
   - "Overlap: a build of rec-7133 or rec-7320 edits the same check and test file; whichever lands second merges main in. No open PR or unbuilt plan edits either file."
   - "Kept as they are: the graduated shards that name this test file: environment-reads-undeclared-read-rejected, workflow-names-undeclared-read-rejected, environment-overrides-set-in-no-deploy-config, environment-vendor-basis-clause-exists, environment-setter-file-spelled-as-tracked, environment-computed-read-count-pinned, environment-settings-duplicate-key-refused, environment-computed-names-occur-in-file. tests/checks/contracts/test__environment_read_scan.py kept: the scanner does not change."
+  - "Decision-scout round 1 FLAGS_FOUND (WARN on Decision 235: the first draft accepted a decision file that is not UTF-8 and a clause from another section, both refused today; fixed by the strict read and the guard in _decision_texts, with tests). CITE 134, 224, 235. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 2/5."
   - "Selection: breadth_waived expected, declared here (233 modules, test half 196 to 744 s). red_overlap: clear."
   - "Prototype: /mnt/project-files/project-config/rec-7319/PROTOTYPE.diff, to apply on 78c3d6b6 (outside the repo; the steps above prove its claims). The full tier was not run on it."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ef30bd5c15538ee5f25078b055298fd3e9d4ac4d97dd17d143b61884797bd1f4"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
