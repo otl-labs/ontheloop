@@ -22,6 +22,9 @@ _scope_from_plan = _MOD._scope_from_plan
 _file_is_in_scope = _MOD._file_is_in_scope
 main = _MOD.main
 
+# The key each edit tool sends its target under. A tool added to EDIT_TOOLS needs a row here.
+_PATH_KEY = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -515,3 +518,16 @@ class TestEditToolsHome:
         assert call({"tool_name": "Read", "tool_input": outside}) == 2
         assert call({"tool_name": "Bash", "tool_input": {"command": "ls"}}) == 0
         assert no_plan == 0
+
+
+class TestEveryEditToolIsGatedByItsOwnPathKey:
+    def test_each_edit_tool_is_judged_by_the_key_it_sends(self, tmp_path: Path) -> None:
+        """Every edit tool, called with only its own path key: outside the scope is denied by name, inside is allowed."""
+        assert set(_PATH_KEY) == protected_action_match.EDIT_TOOLS
+        plan = tmp_path / "PLAN.yaml"
+        plan.write_text("scope:\n  - file: notebooks/in.ipynb\n", encoding="utf-8")
+        for tool, key in _PATH_KEY.items():
+            code, stderr = _run_main({"tool_name": tool, "tool_input": {key: "notebooks/out.ipynb"}}, env_plan=str(plan))
+            assert (code, "'notebooks/out.ipynb' is outside" in stderr) == (2, True), tool
+            code, stderr = _run_main({"tool_name": tool, "tool_input": {key: "notebooks/in.ipynb"}}, env_plan=str(plan))
+            assert (code, stderr) == (0, ""), tool
