@@ -1,8 +1,11 @@
 """On The Loop's decisions, cited in prose, as otl ids (rec-6783; otl-294#c4).
 
-by_otl_id rewrites every citation of a decision; unread_citations names what is left that looks like one. An id is only ever
-read or written through scripts.decisions.ids; the patterns here find where a citation stands, not what an id is. One plain
-clause becomes the id's own; a list or range of clauses, a sub-clause and a point have no id form and stay as words after it.
+by_otl_id rewrites the forms this repository writes: "Decision 84", "Decisions 84, 85 and 86", "dec-084", "dec:84". It guesses
+at no other: unread_citations names what is left that looks like a citation (another case, a range by word or dash, a bare
+number after an id, a clause of an unnamed document), and its reader refuses the text, because a wrong id ships silently and
+a refusal costs one rewording. An id is only ever read or written through scripts.decisions.ids; the patterns here find where a
+citation stands, not what an id is. One plain clause becomes the id's own; a list or range of clauses, a sub-clause and a
+point have no id form and stay as words after it.
 """
 
 from __future__ import annotations
@@ -10,16 +13,33 @@ from __future__ import annotations
 import re
 
 from scripts import decisions_md
-from scripts.decisions.ids import load_id_grammar, parse_decision_id
+from scripts.decisions.ids import DecisionId, load_id_grammar, parse_decision_id
 
 _QUALIFIER = decisions_md._CLAUSE_QUALIFIER
-_SEED = re.compile(r"\b(?:(?P<many>Decisions)[\s-]+|Decision[\s-]+|dec[-:])(?=\d)|(?<![\w.#/-])(?=\d+\s+cl\.\s*\d)")
+_SEED = re.compile(r"\b(?:(?P<many>Decisions)[\s-]+|Decision[\s-]+|dec[-:])(?=\d)")
 _NUMBER = re.compile(r"(0*[1-9]\d*)(?!\w|\.\d|-\d\d-\d\d)")
 _ONE_CLAUSE = re.compile(r"\s+(?:clause|cl\.)\s*([1-9]\d*)(?![\w(]|\s*[-/]\s*\d)", re.IGNORECASE)
 _CLAUSES = re.compile(r"\s+" + _QUALIFIER, re.IGNORECASE)
 _NEXT = re.compile(r"(\s*,\s*and\s+|\s*,\s*|\s+and\s+|\s*[/&+]\s*|-)(?=\d+(?P<own>\s+" + _QUALIFIER + r")?)", re.IGNORECASE)
+_NO_DATE = r"(?!\d{4}-\d\d-\d\d)"
+_WORDS = r"to|through|thru|until|and/or|and|n?or|plus|as well as|up to|versus|vs\.?"
+_JOINED = rf"(?:[/&+;,\u2010-\u2015\u2212-]|\.\.+)\s*(?:(?:and|or|to)\s+)?|(?:{_WORDS})\s+"
 _LEFT = re.compile(
-    r"\b(?:Decisions?[\s-]+#?|dec[-:])\d[\w.-]*|\botl-\d+(?:#c\d+)?(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*[/&+]\s*)\d+\b(?!-\d)"
+    "|".join(
+        (
+            # the word or the prefix, in any spelling; "Dec 84" and the slug decision-84-notes are no citation
+            r"\bDecisions?[\s_\u2010-\u2015-]+#?\d[\w.-]*",
+            rf"(?i:\bdecisions?\s*[:(\[#]?\s*(?:(?:nos?|numbers?)\b[.:]?\s*)?#?){_NO_DATE}\d[\w.-]*",
+            r"\bDECISIONS?[-_]+\d[\w.-]*|\bdecisions?[-_]\d+(?![\w-])",
+            r"(?i:\bdec[-:_])\d[\w.-]*",
+            # an otl id in another spelling
+            r"\botl-\d{1,2}\b|\bOTL-\d+|(?i:\botl[\s:_]?)\s*\d+",
+            # a bare number joined to an id or to the clauses after it
+            rf"\botl-\d+(?:#c\d+)?(?>(?i:\s+{_QUALIFIER})?)\s*\(?(?:{_JOINED})#?{_NO_DATE}\d+\b",
+            # a clause of a document that is not named
+            rf"(?<![\w.#/-])\d+(?i:\s*{_QUALIFIER})",
+        )
+    )
 )
 
 
@@ -28,8 +48,8 @@ def _run(text: str, at: int, many: bool, grammar: re.Pattern[str]) -> tuple[str,
     out = ""
     while found := _NUMBER.match(text, at):
         clause = _ONE_CLAUSE.match(text, found.end())
-        spelled = f"otl-{int(found[1]):03d}" + (f"#c{int(clause[1])}" if clause else "")
-        out += str(parse_decision_id(spelled, grammar=grammar))
+        cited = DecisionId("otl", int(found[1]), int(clause[1]) if clause else None)
+        out += str(parse_decision_id(str(cited), grammar=grammar))
         at = clause.end() if clause else found.end()
         words = None if clause else _CLAUSES.match(text, at)
         if words:
