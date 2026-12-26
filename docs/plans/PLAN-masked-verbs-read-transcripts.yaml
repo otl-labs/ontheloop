@@ -1,0 +1,167 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: masked-verbs-read-transcripts
+intent: >-
+  A committed test holds the claim that a verb description makes, that the masked content reader serves transcript text through its own
+  masked verbs, so that a verb which stops reading transcripts fails a test instead of leaving the description wrong (rec-7293).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-masked-verbs-read-transcripts.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7293 (Low), a code-review follow-up of rec-7135. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:239]
+amends: []
+introduces: []
+scope:
+  - file: tests/common/ducklake_event_reads/test_describe.py
+    action: Modify
+    purpose: >-
+      One new test, test_a_masked_content_verb_reads_transcripts, right after the test of the description, and the import of re. The
+      registry CONTENT_READS is not empty, and each of its verbs declares the transcripts table alone, reads from it in its rendered SQL
+      and reads a content column. That a verb also reads session keys from the other telemetry tables is allowed, as three do today. No present
+      test changes.
+    new_imports: []
+bundled_recommendations: [rec-7293]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test is added to one file; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A committed test fails when a masked content verb does not declare the transcripts table alone, does not read from it, or reads no text, and when there is no such verb.
+  - Each wrong registry of verification step 2 fails the new test, and the real one passes.
+  - No line of the file's present tests changes, and no file under src/ changes, so nothing is deployed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test, which is rec-7293's acceptance.
+    command: bin/venv-python -m pytest -q tests/common/ducklake_event_reads/test_describe.py::test_a_masked_content_verb_reads_transcripts
+    expected: 1 passed; red before (the test is not found).
+    fix_if: a verb is refused; read its SQL first, since the description may then be wrong. Never loosen the test to pass it
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: Put wrong registries in place of the real one, five in turn; the new test fails for each and passes for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import dataclasses
+
+      import tests.common.ducklake_event_reads.test_describe as t
+
+      real = t.CONTENT_READS
+      new = t.test_a_masked_content_verb_reads_transcripts
+      last = list(real)[-1]
+      entry = real[last]
+
+
+      def fails(reads):
+          t.CONTENT_READS = reads
+          try:
+              new()
+          except AssertionError:
+              return True
+          finally:
+              t.CONTENT_READS = real
+          return False
+
+
+      def one(**changes):
+          return {**real, last: dataclasses.replace(entry, **changes)}
+
+
+      wrong = {
+          "no verb": {},
+          "another table declared": one(tables=(t.SESSIONS,)),
+          "transcripts not read": one(sql=entry.sql.replace("{transcripts}", "{sessions}")),
+          "no text read": one(sql="SELECT count(*) FROM {transcripts} WHERE {scope}"),
+          "only the hash read": one(sql="SELECT x.content_sha256 FROM {transcripts} x WHERE {scope}"),
+      }
+      assert not fails(real)
+      for what, reads in wrong.items():
+          assert fails(reads), what
+      print("all", len(wrong), "wrong registries refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (AttributeError, the new test does not exist).
+    fix_if: a wrong registry passes; add the assertion that tells it from the real one
+    hermetic: true
+    expected_literals: ["all 5 wrong registries refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once; a registry entry would be a test of the test.
+  - step: 3
+    phase: pre-deploy
+    action: The whole file and the content registry's own test file pass, and the diff touches one test file and only adds lines to it.
+    command: |-
+      set -e
+      bin/venv-python -m pytest tests/common/ducklake_event_reads/test_describe.py tests/common/test_ducklake_content_read_verbs.py -q
+      test "$(git diff --numstat origin/main...HEAD -- tests/common/ducklake_event_reads/test_describe.py | cut -f2)" = 0
+      test -z "$(git diff --name-only origin/main...HEAD -- src)"
+      echo "only a test is added"
+    expected: every test passes and the last line prints; run it on the committed build.
+    fix_if: a test fails, a present line changed or a source file is in the diff; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: tests/common/ducklake_event_reads/test_describe.py
+    behavior: every masked content verb reads transcript text from the transcripts table
+    verification_step: 1
+    test_selector: tests/common/ducklake_event_reads/test_describe.py::test_a_masked_content_verb_reads_transcripts
+    red_green_expectation: red before (the test does not exist), green after
+constraints:
+  - No test, assertion or description that exists is changed (Decision 235); the build only adds one test and one import.
+  - No file under src/ changes, so no Lambda is redeployed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: a Low finding of the CI code review of PR 3674 (rec-7135, rec-7268). The present test asserts only that each name in CONTENT_READS ends in _masked."
+  - "The rec asks that a content verb reads transcripts; the test asks it of every one. That is the registry's own rule: its module docstring says 'masked-content verbs over the telemetry transcripts table', and content_read_version hashes the transcripts columns for every entry, and Decision 239 cl.1 gives the reader masked verbs only. A test of any single verb would pass while three of the four stopped."
+  - "The SQL is read as text, so the test needs no DuckDB and runs in the fast tier. That the verbs return masked text is tested in tests/lambdas/ducklake_telemetry_content_reader/ and is not repeated."
+  - "Overlap: none on this file. PR 3631 adds a fifth content verb in src/common/ducklake_content_read_verbs.py; the new test passes on its head too (tried 2026-12-26). PR 3567 edits other files of the same test folder."
+  - "Graduated shards kept as they are, each names another test of this file or all of it: friction-signature-registration-and-cli, telemetry-event-reads-mechanism, telemetry-transcript-content-registry, telemetry-tree-binding-and-row-cap."
+  - "Prototype: /mnt/project-files/project-config/rec-7293/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 3 pass on it; the full tier was not run on it."
+  - "Decision-scout verdict NO_FLAGS; CITE: Decision 239. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.5 2/5 -- the test keeps one self-describing verb description true to what the content verbs read."
+  - "red_overlap 2026-12-26 on 5534b67a: clear."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:327ab79c81bcdbd4ee4b8307a8430d7e306ffc1797e952ab893537d417a0005b"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160685721144"
+    findings:
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "run the new test once on PR 3631's current head, or on main if it has merged; if its content verb fails the test, stop and tell the coordinator before merging", disposition: build-note}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "if the full tier reports a graduated shard mismatch for this test file, stop and report it as a plan defect", disposition: build-note}
+      - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the red_overlap line is a dated run record; run red_overlap again at build start", disposition: build-note}
+      - {id: "5d:context[8]", severity: nit, origin: judgement, anchor: "context[8]", subject: "the sign-off line is the planning session's record; nothing to build", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "keep all three assertions of the prototype (the declared table, the FROM clause, the content column); the five wrong registries of step 2 are the bar", disposition: build-note}
+      - {id: "12o:verification_plan[1].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "the new test runs in every full tier and is the standing cover; no graduation row is added", disposition: build-note}
+      - {id: "8:scope[0].file", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "keep the test in test_describe.py, beside the description sentence it keeps true", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/common/ducklake_event_reads/test_describe.py, the new test and its import only.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7293; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
