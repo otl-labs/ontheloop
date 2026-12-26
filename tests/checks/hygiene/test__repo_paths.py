@@ -371,6 +371,39 @@ def test_examined_counts_scanned_modules(tmp_path: Path) -> None:
     assert decl is not None and decl.count == 3
 
 
+def test_tracked_but_deleted_module_is_skipped(tmp_path: Path) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/gone.py"
+    root = _repo(tmp_path, {pkg: "X = 1\n", SA_PATH: _row("scripts/", [".gitignore"])}, {"scripts/m.py": 'X = ".gitignore"\n'})
+    assert _run(root) == []
+    (root / pkg).unlink()
+    (root / "scripts/engine.py").unlink()
+    assert _run(root) == [] and rp.census_lines(root)[-1] == "repository paths gated=0 excused=1"
+
+
+def test_an_uncommitted_deletion_counts_as_a_committed_one(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/m.py": 'X = "docs/a.md"\nY = "docs/old.md"\n'}, {"README.md": "y\n"})
+    (root / "docs/a.md").unlink()
+    before = rp.census(root)
+    _commit(root, "deleted")
+    assert before == rp.census(root) == {("path", "repository_only"): 1}
+
+
+def test_a_link_that_leads_nowhere_is_no_module(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/m.py": "X = 1\n"}, {"scripts/m.py": "X = 2\n"})
+    (root / "packages/ontheloop-py/src/ontheloop/link.py").symlink_to("nowhere.py")
+    failed: list[str] = []
+    assert rp.check_repo_paths(root, "origin/main", failed) == 2 and failed == []
+
+
+def test_a_module_a_sparse_checkout_left_out_is_a_finding(tmp_path: Path) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
+    root = _repo(tmp_path, {pkg: "X = 1\n"}, {"scripts/m.py": "X = 2\n"})
+    _git(root, "update-index", "--skip-worktree", pkg)
+    (root / pkg).unlink()
+    (finding,) = _run(root)
+    assert finding.startswith("file-location roots: the check stopped") and pkg in finding
+
+
 def test_malformed_classification_is_one_finding(tmp_path: Path) -> None:
     root = _repo(tmp_path, {}, {CLS_PATH: "directories: [unclosed\n", "scripts/m.py": 'X = "docs/a.md"\n'})
     assert len(_mine(_run(root))) == 1
@@ -476,6 +509,24 @@ def test_copy_status_is_read_as_an_added_module(tmp_path: Path, monkeypatch: pyt
     failed: list[str] = []
     rp.check_repo_paths(root, "origin/main", failed)
     assert any("rose from 0 to 1" in f for f in failed)
+
+
+def test_a_failed_deletion_listing_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {}, {"scripts/c.py": "X = 1\n"})
+    real = rp._git
+    monkeypatch.setattr(rp, "_git", lambda cwd, *a: _Done(1) if "--deleted" in a else real(cwd, *a))
+    failed: list[str] = []
+    assert rp.check_repo_paths(root, "origin/main", failed) == 0
+    assert failed == ["repository paths: git ls-files --deleted failed: boom"]
+
+
+def test_a_gated_count_that_cannot_be_made_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {}, {"scripts/c.py": "X = 1\n"})
+    _fake_git(monkeypatch, {"ls-tree": _Done(1)})
+    with pytest.raises(ValueError, match="git ls-tree origin/main failed: boom"):
+        rp.gated_counter(root, "origin/main")
+    (root / CLS_PATH).unlink()
+    assert rp.gated_counter(root, "origin/main") is rp.none_gated
 
 
 @pytest.mark.parametrize("failing", ["diff", "ls-files", "ls-tree"])

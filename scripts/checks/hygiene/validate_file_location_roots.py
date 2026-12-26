@@ -352,6 +352,14 @@ def _check_patch_sites(root: Path, base: str, changes: list[tuple[str | None, st
 @registry.register("validate_file_location_roots", owner="platform")
 def validate_file_location_roots(failed: list[str], root: Path | None = None) -> None:
     """Fail when a changed core file's module-location roots, or the diff's test ROOT patch targets, rise over the base."""
+    try:
+        _scan(failed, root)
+    except OSError as exc:
+        failed.append(f"file-location roots: the check stopped at a file it cannot read: {exc}")
+        registry.examined(0, unit="source_files")
+
+
+def _scan(failed: list[str], root: Path | None) -> None:
     tree = Path(root) if root is not None else _common.ROOT
     base: str | None = None
     unusable = False
@@ -386,13 +394,18 @@ def validate_file_location_roots(failed: list[str], root: Path | None = None) ->
         if head > base_count:
             lines = ", ".join(str(n) for n in root_sites(_decode((tree / new).read_bytes()))[0])
             failed.append(f"{new}: module-location roots rose from {base_count} to {head} (lines {lines}); {_fix(new)}")
+    try:
+        gated_of = _repo_paths.gated_counter(tree, base)
+    except _repo_paths.LOAD_ERRORS as exc:
+        failed.append(f"zero lock: gated repository paths cannot be counted, so no directory is held to zero of them: {exc}")
+        gated_of = _repo_paths.none_gated
     _zero_lock.check_zero_dirs(
         tree,
         base,
         pairs,
         failed,
         roots_of=lambda text: root_sites(text)[0],
-        gated_of=_repo_paths.gated_counter(tree, base),
+        gated_of=gated_of,
         trees=TREES,
         exempt=EXEMPT,
     )
