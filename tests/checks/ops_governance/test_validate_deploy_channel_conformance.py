@@ -538,3 +538,9 @@ def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(Path, "read_text", read_text)
     assert any("cannot read" in f and name in f for f in _run_check(tmp_path))
+
+
+def test_terraform_that_does_not_lex_is_reported(tmp_path: Path) -> None:
+    _agreeing(tmp_path)
+    _put(tmp_path, _NEW_TF, "locals {\n  x = <<EOT\nEOT\n}\n")
+    assert any("cannot parse ducklake_new.tf:2 (heredoc)" in failure for failure in _run_check(tmp_path))
