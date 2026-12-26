@@ -1,0 +1,194 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: manifests-hold-data-only
+intent: >-
+  A check manifest that runs any code of its own fails, so no manifest can narrow what a check watches in a way the tier-demotion gate
+  does not see (rec-5841, rec-5840).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-manifests-hold-data-only.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5841 (Medium), a code-review follow-up of rec-5836. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:187, dec:235, dec:169]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_manifest_globs.py
+    action: Modify
+    purpose: >-
+      New manifest_shape_violations(tree): one message per place where a manifest holds more than a docstring, unaliased imports from
+      scripts.checks._schema and __future__, and one ENTRIES tuple that holds every Entry call. It is a list of allowed node types, so a
+      new way to write code is refused without being named. schema_bindings proves no splat, bare or through _schema, in a file with
+      other code; its own search for stored attributes goes, since the new rule covers it. The docstring says what the proof leaves out.
+    new_imports: []
+  - file: scripts/checks/verification/validate_tier_demotion_markers.py
+    action: Modify
+    purpose: >-
+      The head pass reports the shape violations of each manifest that exists, with no marker escape. A deleted manifest is judged by the
+      removal rule alone, as today.
+    new_imports: []
+  - file: scripts/checks/deps/validate_check_manifests.py
+    action: Modify
+    purpose: The grammar check reports the same violations, once per manifest, before its loop over the Entry calls.
+    new_imports: []
+  - file: docs/contracts/check-manifest.yaml
+    action: Modify
+    purpose: >-
+      entry_grammar gains manifest_shape_rule and evaluator_obligations gains manifest_shape_check, because the contract says its evaluator
+      enforces every rule it declares; one amendment_log row.
+  - file: tests/checks/test__manifest_globs.py
+    action: Modify
+    purpose: >-
+      Three new tests: test_setattr_on_schema_unproves_splat (ten ways to rewrite a shared tuple, both splat forms),
+      test_type_parameter_shadow_is_unresolvable, test_manifest_shape_violations_name_each_breach. No present test changes.
+  - file: tests/checks/verification/test_validate_tier_demotion_markers_splats.py
+    action: Modify
+    purpose: >-
+      Two new tests: test_manifest_that_runs_code_fails (the manifest splats nothing itself) and
+      test_deleted_manifest_is_not_judged_for_its_shape. No present test changes.
+  - file: tests/checks/deps/test_validate_check_manifests.py
+    action: Modify
+    purpose: One new test, TestManifestIsData.test_code_beside_the_entries_fails. No present test changes.
+bundled_recommendations: [rec-5841, rec-5840]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two static checks read source files and report; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A manifest that calls setattr, touches __dict__, stores an attribute of _schema or writes through globals() fails both checks, also when it splats nothing itself.
+  - A manifest whose ENTRIES is sliced, bound twice or leaves out an Entry call of the file fails both checks.
+  - A def, class or type statement whose type parameter has the name of a shared tuple leaves the splat unproven.
+  - All manifests on main pass unchanged, and no manifest file is edited.
+  - Deleting a manifest whose entries are all unsequenced still passes the tier-demotion gate.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new tests; the first two are the acceptance of rec-5841 and rec-5840.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/test__manifest_globs.py::test_setattr_on_schema_unproves_splat
+      tests/checks/test__manifest_globs.py::test_type_parameter_shadow_is_unresolvable
+      tests/checks/test__manifest_globs.py::test_manifest_shape_violations_name_each_breach
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_manifest_that_runs_code_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_deleted_manifest_is_not_judged_for_its_shape
+      tests/checks/deps/test_validate_check_manifests.py::TestManifestIsData::test_code_beside_the_entries_fails
+    expected: 6 passed; red before (none is found).
+    fix_if: a listed form still resolves, then the rule names forms instead of listing what is allowed; go back to the allowed node types
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The two real checks on a worktree of this commit whose deps manifest rewrites a shared tuple, in five ways; then on the untouched
+      worktree. The project root of each run is the worktree W, never this checkout.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet
+      cat > "$O/probe.py" <<'EOF'
+      import sys
+
+      from scripts.checks import _common
+      from scripts.checks.deps.validate_check_manifests import validate_check_manifests
+      from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers
+
+      assert str(_common.ROOT) == sys.argv[1], _common.ROOT
+      gate, grammar = [], []
+      validate_tier_demotion_markers(gate)
+      validate_check_manifests(grammar)
+      print("RESULT", bool(gate), bool(grammar))
+      EOF
+      p() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" "$O/probe.py" "$(pwd -P)" | grep '^RESULT'; }
+      cd "$W"; M=scripts/checks/deps/_manifest.py; I='from scripts.checks._schema import CHECKS_TREE_GLOBS'
+      grep -q "^$I" "$M"
+      for line in 'setattr(_schema, "CHECKS_TREE_GLOBS", ("zzz",))' '_schema.__dict__["CHECKS_TREE_GLOBS"] = ("zzz",)' \
+        '_schema.CHECKS_TREE_GLOBS = ("zzz",)' 'vars(_schema).update(CHECKS_TREE_GLOBS=("zzz",))' 'globals()["X"] = 1'; do
+        sed -i "0,/^$I/s//from scripts.checks import _schema\n$line\n&/" "$M"
+        test "$(p)" = "RESULT True True"; git checkout -q -- "$M"
+      done
+      test "$(p)" = "RESULT False False"
+      echo five_rewrites_fail_live_tree_passes
+    expected: exit 0 and the last line. Run it on the committed build. On main the first loop pass prints RESULT False False.
+    fix_if: a rewrite passes, then the rule misses it in the live file; the untouched tree fails, then the rule is narrower than the live shape
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It edits a worktree of the build's own commit; the tests of step 1 keep the same cases.
+  - step: 3
+    phase: pre-deploy
+    action: The changed modules are covered, the neighbouring suites pass, no manifest is edited and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/_manifest_globs.py scripts/checks/verification/validate_tier_demotion_markers.py scripts/checks/deps/validate_check_manifests.py
+      bin/venv-python -m pytest -q -n 4 tests/checks/test__manifest_globs.py tests/checks/verification/test_validate_tier_demotion_markers.py tests/checks/verification/test_validate_tier_demotion_markers_splats.py tests/checks/deps/test_validate_check_manifests.py tests/checks/deps/validate_pre_glob_closure
+      test -z "$(git diff --name-only origin/main...HEAD -- 'scripts/checks/*/_manifest.py')"
+      test -z "$(git diff --numstat origin/main...HEAD -- tests | awk '$2 != 0')"
+      echo no_manifest_edited_no_test_line_removed
+    expected: both commands pass and the last line prints. Run it on the committed build.
+    fix_if: a changed line is not covered, or a present test fails or changed, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/_manifest_globs.py
+    behavior: code that can rewrite a shared tuple unproves both splat forms, whatever names it goes through
+    verification_step: 1
+    test_selector: tests/checks/test__manifest_globs.py::test_setattr_on_schema_unproves_splat
+    red_green_expectation: red before (the bare form resolves), green after
+  - source: scripts/checks/verification/validate_tier_demotion_markers.py
+    behavior: a head manifest with code beside its entries fails the gate, and a deleted one is not judged for its shape
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_manifest_that_runs_code_fails
+    red_green_expectation: red before (the gate passes), green after
+  - source: scripts/checks/deps/validate_check_manifests.py
+    behavior: the grammar check names the manifest, the line and the breach
+    verification_step: 1
+    test_selector: tests/checks/deps/test_validate_check_manifests.py::TestManifestIsData::test_code_beside_the_entries_fails
+    red_green_expectation: red before (no failure is reported), green after
+constraints:
+  - Both checks only get stricter; no present test, assertion, rule or message is removed (Decision 235).
+  - No manifest is edited and no check is added, so the full manifests keep their room.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on 159438a1: setattr, __dict__, a plain attribute store and globals() in the deps manifest each narrow live entries, and both checks pass. Only tests/checks/test__manifest_globs.py::test_runtime_entries_match_ast_view fails. It stays, and it is what catches code outside the manifest (a domain __init__.py, _schema.py itself, registry.py)."
+  - "That test is in the PR selection for each of _schema.py, registry.py, a domain __init__.py and a manifest (derive_affected_tests, 2026-12-26), so the part this plan leaves out is not open until after the merge."
+  - "Fork, settled by a blind consult: a shape for the whole file rather than a list of forbidden calls. A list misses globals(), sys.modules and a comprehension target, and a manifest that splats nothing can still narrow another manifest's entries."
+  - "rec-5840: its second half, an assert, is already gone from the file; the new rule refuses every def, class and type statement in a manifest, so _binding_counts needs no change."
+  - "All 16 manifests have the shape today: docstring, __future__ import, one _schema import, one annotated ENTRIES tuple. A manifest that later needs another statement changes manifest_shape_rule first."
+  - "Order: PLAN-check-manifests-drop-attr (rec-6913, PR 3511, not merged) moves the module/attr loop of validate_check_manifests.py and edits other keys of check-manifest.yaml; either order works, the later build rebases. PLAN-resolver-tables-ship names the same check files in other lines."
+  - "Prototype: /mnt/project-files/project-config/rec-5841/PROTOTYPE.diff (outside the repo; the steps above prove its claims). The full tier was not run on it."
+  - "Graduated shards kept as they are: check-manifest-contract-read-error-distinct, check-manifest-contract-yaml-error-distinct, check-manifest-scan-summary-reports-violations, manifest-entries-are-bare-string-literals and the four tier-demotion-guard-* entries; no node they name is edited."
+  - "Coverage home: tests/checks/verification/test_validate_tier_demotion_markers.py kept (near its size cap); the splats file beside it is its declared split and holds the new gate tests."
+  - "Fast-tier breadth: breadth_waived (selection_budget 2026-12-26: test half 190 to 719 s), because the registry imports the manifests' reader widely; the scope is kept."
+  - "red_overlap 2026-12-26 on 159438a1: clear."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see them fail.
+  - scripts/checks/_manifest_globs.py, then the two checks that call it.
+  - docs/contracts/check-manifest.yaml, the rule, the obligation and the amendment row.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-5841 and rec-5840; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
