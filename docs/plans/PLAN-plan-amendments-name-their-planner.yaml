@@ -21,18 +21,22 @@ scope:
   - file: scripts/checks/roadmap/validate_plan_amendment_provenance.py
     action: Create
     purpose: >-
-      The check, on a pull request only; after the merge it records a skip. It judges each docs/plans/PLAN-*.yaml the diff modifies that is
-      not declared implemented at the base. Amendment leg (implementation_declared does not flip): when the change goes beyond
-      permitted_field_edits, every session named by the branch's commits on that plan has to be the plan's creator or the author of an earlier
-      plans-only commit to it; a plans-only pull request by another session passes when it adds a context line that starts with "Amendment hand-over:",
-      has a reason of 20 characters or more and holds no session or message id; beside other files no line helps. Build leg (the flag flips): no session
-      of the branch may have amended the plan in an earlier plans-only commit beyond permitted_field_edits, unless it created the plan. A commit
-      with no trailer is ignored; a change or a creating commit with none is noted and not judged. A shallow clone or an unreachable base is a recorded skip; a
-      failed git read is a failure. An uncommitted change counts as the running session's.
+      The check. It judges each plan (_common.PLAN_PATH_RE) that a pull request's diff modifies and that is not declared implemented at the
+      base; an added or a deleted plan is not judged. Amendment leg (implementation_declared does not flip): when the change goes beyond
+      permitted_field_edits (scripts.personas.route.is_revision, which counts a plan it cannot parse as changed), every session named by the
+      branch's commits on that plan has to be the plan's creator or the author of an earlier plans-only commit to it. A plans-only pull request
+      by another session passes when it adds a context line that starts with "Amendment hand-over: ". Of the lines it adds, none may hold a
+      session or message id (session_, cse_ or cmsg_ and eight or more word characters) and one has to give a reason of 20 characters or more; whether the reason is true is the critic's
+      judgement. Beside other files no line helps. Build leg (the flag flips): no session of the branch may have amended the plan beyond
+      permitted_field_edits in an earlier plans-only commit of the plan's history on main, unless it created the plan. A commit with no
+      trailer is ignored; a change or a creating commit with none is noted and not judged. An uncommitted change counts as the running
+      session's. It declares examined(n, unit="plans") when it judges and skipped(reason) after the merge (push_context_base is not None),
+      in a shallow clone and with no reachable base (status_diff_base is None). A failed git read, or a hand-over
+      line sought in a plan that does not parse, is a failure.
     new_imports: [scripts.personas.route, scripts.session.merge_checks, scripts.session.session_trailer]
   - file: tests/checks/roadmap/test_validate_plan_amendment_provenance.py
     action: Create
-    purpose: Both legs, the hand-over line's rules and every case that is not judged, each on real git history in a scratch repository; the contract's key names the check, the line and both residual recs.
+    purpose: Both legs, the hand-over line's rules and every case that is not judged, each on real git history in a scratch repository; the Entry runs in both tiers without a gate; the contract's key names the check, the line and the three residual recs.
   - file: scripts/checks/roadmap/_manifest.py
     action: Modify
     purpose: One Entry, both tiers, no pre_globs (it reads the diff first and ends at once when no merged, unbuilt plan is in it).
@@ -47,7 +51,8 @@ scope:
     purpose: >-
       sanction_rows.implementing_plan_bookkeeping gains amendment_provenance: the check, the start of the hand-over line, the rule, and
       not_enforced, which names what the check cannot see (Decision 181 cl.2): a missing or wrong trailer (rec-6050), a plan moved to a new
-      name (rec-6264), a hand-over line a session wrote without the coordinator's routing, and the recorded skips. The rule says that the line
+      name (rec-6264), a build's edit beside the flag of a field neither permitted nor prohibited (rec-3360), a hand-over line written without the
+      coordinator's routing (the plan critic's and the coordinator's judgement), and when the check records a skip. The rule says that the line
       records a hand-over the coordinator already routed (deviation_trigger.escalation) and grants nothing itself (Decision 229 cl.2). The
       amendment_log gains a row. invariants and deviation_trigger, the two keys whose wording needs approval, do not change.
 bundled_recommendations: [rec-6349]
@@ -60,9 +65,9 @@ acceptance_criteria:
   - A plan pull request that changes a merged, unbuilt plan beyond permitted_field_edits fails when its session neither created nor earlier amended the plan and it adds no hand-over line.
   - The same pull request passes when it adds a hand-over line with a reason, and fails when the line gives no reason, names an id, or was already on the base.
   - A build pull request fails when one of its sessions amended the plan earlier without having created it, with a hand-over line or without one.
-  - The plan's creator, an earlier amender, a build that changes only permitted fields, and a build by a session that never amended the plan all pass.
-  - On this repository's history the check fails the pull request that prompted the rec (3065) and the one build since December that amended its own plan, amendment and build, and passes that plan's proper amendment and build.
-  - The contract key names what the check does not see, with rec-6050 and rec-6264, and says that a hand-over line grants no authority.
+  - The check passes an amendment pull request by the plan's creator or by an earlier amender, a change to permitted fields only, a build by the plan's creator, and a build by a session that never amended the plan.
+  - On this repository's history the check fails three changes (PR 3065, a build's own amendment, closed unmerged; PR 2890, a build's own amendment; PR 2896, that build) and passes two (PR 3091, a planner's amendment; PR 3090, the build that followed it).
+  - The contract key names what the check does not see, with rec-6050, rec-6264 and rec-3360, and says that a hand-over line grants no authority.
   - No session or message id is written to a file; a commit without a trailer fails nothing.
 verification_plan:
   - step: 1
@@ -72,6 +77,7 @@ verification_plan:
       bin/venv-python -m pytest -q tests/checks/roadmap/test_validate_plan_amendment_provenance.py::TestAmendment
       tests/checks/roadmap/test_validate_plan_amendment_provenance.py::TestBuild
       tests/checks/roadmap/test_validate_plan_amendment_provenance.py::TestNotJudged
+      tests/checks/roadmap/test_validate_plan_amendment_provenance.py::test_the_check_runs_in_both_tiers_whatever_the_diff_holds
       tests/checks/roadmap/test_validate_plan_amendment_provenance.py::test_the_contract_states_the_line_the_check_reads
       && grep -q 'validate_plan_amendment_provenance' scripts/checks/roadmap/_manifest.py
     expected: exit 0, every test passes; red before (neither file nor row exists).
@@ -101,8 +107,8 @@ verification_plan:
       judge dafa3a98 dafa3a98~1 0
       echo history_judged
     expected: >-
-      exit 0; the last line prints. In order, a build's own amendment that was closed unmerged, a build's own amendment that merged, that
-      build, a planner's amendment, and the build that followed it.
+      exit 0; verdicts 1, 1, 1, 0, 0 and the last line print. In order: PR 3065 (its head), PR 2890, PR 2896, PR 3091, PR 3090 (their commits
+      on main).
     fix_if: a verdict differs; correct the check, not the expected number
     hermetic: false
     graduation: waive
@@ -114,10 +120,12 @@ verification_plan:
       set -e
       bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/roadmap/validate_plan_amendment_provenance.py
       bin/venv-python -m pytest -q -n 4 tests/test_scope_boundary_contract.py tests/checks/roadmap/test__manifest.py tests/checks/registry tests/personas/test_route.py tests/checks/verification/validate_scope_boundary
-      bin/venv-python -c "import sys; from scripts.checks import registry; f = []; [registry.resolve(n)(f) for n in ('validate_range_legs', 'validate_ci_rca_taxonomy', 'validate_release_import_boundary', 'validate_contract_drift', 'validate_structural_size_limits', 'validate_plan_amendment_provenance')]; sys.exit('; '.join(f) or 0)"
+      bin/venv-python -c "import sys; from scripts.checks import registry; f = []; [registry.resolve(n)(f) for n in ('validate_range_legs', 'validate_ci_rca_taxonomy', 'validate_release_import_boundary', 'validate_contract_drift', 'validate_structural_size_limits', 'validate_file_location_roots', 'validate_plan_amendment_provenance')]; sys.exit('; '.join(f) or 0)"
       echo neighbours_hold
     expected: every command passes and the last line prints. Run it on the committed build.
-    fix_if: a changed line is not covered, then add its case; a neighbour fails, then correct the registration it names
+    fix_if: >-
+      a changed line is not covered, then add its case; a neighbour fails, then correct the registration it names; the contract passes its
+      line cap (tests/test_scope_boundary_contract.py), then compact amendment_log rows (Decision 275), never raise the cap
     hermetic: false
     graduation: waive
     graduation_waiver_reason: Suites and checks that every full tier already runs.
@@ -144,19 +152,19 @@ test_obligations:
   - source: scripts/checks/roadmap/_manifest.py
     behavior: the check runs in both tiers
     verification_step: 1
-    command: grep -q 'validate_plan_amendment_provenance' scripts/checks/roadmap/_manifest.py
-    red_green_expectation: red before, green after
+    test_selector: tests/checks/roadmap/test_validate_plan_amendment_provenance.py::test_the_check_runs_in_both_tiers_whatever_the_diff_holds
+    red_green_expectation: red before (no such Entry) and with pre=False, green after
   - source: config/ci_rca/taxonomy.yaml
     behavior: the check's failures have a category
     verification_step: 3
     command: >-
-      bin/venv-python -c "import sys; from scripts.checks import registry; f = []; [registry.resolve(n)(f) for n in ('validate_range_legs', 'validate_ci_rca_taxonomy', 'validate_release_import_boundary', 'validate_contract_drift', 'validate_structural_size_limits', 'validate_plan_amendment_provenance')]; sys.exit('; '.join(f) or 0)"
+      bin/venv-python -c "import sys; from scripts.checks import registry; f = []; [registry.resolve(n)(f) for n in ('validate_range_legs', 'validate_ci_rca_taxonomy', 'validate_release_import_boundary', 'validate_contract_drift', 'validate_structural_size_limits', 'validate_file_location_roots', 'validate_plan_amendment_provenance')]; sys.exit('; '.join(f) or 0)"
     red_green_expectation: red once the check is registered without its row, green after
   - source: docs/contracts/full-tier-range.yaml
     behavior: a check that reads declared plans is judged per commit
     verification_step: 3
     command: >-
-      bin/venv-python -c "import sys; from scripts.checks import registry; f = []; [registry.resolve(n)(f) for n in ('validate_range_legs', 'validate_ci_rca_taxonomy', 'validate_release_import_boundary', 'validate_contract_drift', 'validate_structural_size_limits', 'validate_plan_amendment_provenance')]; sys.exit('; '.join(f) or 0)"
+      bin/venv-python -c "import sys; from scripts.checks import registry; f = []; [registry.resolve(n)(f) for n in ('validate_range_legs', 'validate_ci_rca_taxonomy', 'validate_release_import_boundary', 'validate_contract_drift', 'validate_structural_size_limits', 'validate_file_location_roots', 'validate_plan_amendment_provenance')]; sys.exit('; '.join(f) or 0)"
     red_green_expectation: red once the check is registered without its row, green after
   - source: docs/contracts/implement-scope-boundary.yaml
     behavior: the contract states the hand-over line's start as the check reads it
@@ -175,8 +183,8 @@ context:
   - "What a replacement planner sees: the failure names the line to add. The planning skill's Amendment mode paragraph is gated wording and stays as it is; the contract key carries the rule."
   - "Related, not in scope: rec-3360 (a build pull request that flips the flag may still edit fields that are neither permitted nor prohibited) and rec-6348 (the in-session edit hook)."
   - "is_revision and permitted_fields of scripts.personas.route decide what counts as an amendment, the same rule that routes a pull request to the plan critic. merge_checks.pr_class decides plans-only: scripts.ci.push_scope, which it uses, does not ship, and validate_release_import_boundary refuses a direct import from a shipped check."
-  - "Sizes on the prototype: implement-scope-boundary.yaml 472 of 500 effective lines (459 on main). If main has grown so that the key does not fit, compact amendment_log rows with the compaction tool (Decision 275), never raise the limit."
-  - "The manifest edit does not wait for rec-6913 or rec-6914: roadmap/_manifest.py has room (271 lines, 278 after). If rec-6913 is built first, the Entry leaves out attr as the others then do."
+  - "Sizes on the prototype: implement-scope-boundary.yaml 473 of 500 effective lines (459 on main). If main has grown so that the key does not fit, compact amendment_log rows with the compaction tool (Decision 275), never raise the limit."
+  - "The manifest edit does not wait for rec-6913 or rec-6914: roadmap/_manifest.py has room (271 lines, 278 after). If rec-6913 is built first, the Entry leaves out attr as the others then do. Three unbuilt plans add rows to the same registration files (batched-main-validate-vehicle and ducklake-layers-side-by-side to full-tier-range.yaml, ci-rca-taxonomy-split to taxonomy.yaml): whichever builds second merges main in."
   - "Fast tier: selection_budget on the scope reads breadth_waived (242 of 1662 test files; the manifest and contract edits select them); expected, no escalation to all files."
   - "Prototype: /mnt/project-files/project-config/rec-6349/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Read trailers through branch_keys or a separator Python counts as white space: with %x00 after the message the trailer pattern takes the separator into the id."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
@@ -184,6 +192,25 @@ context:
   - "red_overlap 2026-12-27: verdict clear, no reds."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:13a2751b416a1d53baf116e229fdb498be849b2df6f9d236f432b05547dc4c10"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160969162027"
+    blocking: 1
+    nits: 10
+    category_consistency: []
+    findings:
+      - {id: "12c-1:test_obligations[2]", severity: blocking, origin: mechanical, anchor: "test_obligations[2]", subject: "The manifest obligation proved only that the name appears; a node now asserts pre, no pre_globs and the full segment", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Added, deleted and unparseable plans, several hand-over lines, the id pattern: one outcome each, stated", disposition: fixed}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "The purpose names push_context_base for the merged path; step 2 was run again, 1 1 1 0 0", disposition: fixed}
+      - {id: "5d-2:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "The build leg reads the plan's history on main, now said", disposition: fixed}
+      - {id: "5d-3:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "The edit beside the flag (rec-3360) is named in not_enforced", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "An earlier amender's amendment pull request passes, not its build", disposition: fixed}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "The five changes are named by pull request and verdict", disposition: fixed}
+      - {id: "6:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "The unrouted line is marked as the critic's and the coordinator's judgement; a skip is a recorded non-judgement", disposition: fixed}
+      - {id: "5d-4:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "examined and skipped are stated per path", disposition: fixed}
+      - {id: "12n:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "Step 3 already runs the line-cap test; its fix_if now holds the relief", disposition: fixed}
+      - {id: "5d-5:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "The purpose names PLAN_PATH_RE and route; step 3 runs validate_file_location_roots", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
