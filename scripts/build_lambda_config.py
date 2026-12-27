@@ -20,6 +20,7 @@ LAMBDA_SIZE_LIMIT_BYTES = 262144000  # 262 MB
 LAMBDA_SIZE_WARN_BYTES = 250 * 1024 * 1024  # early warning before the hard ceiling
 
 # DuckLake lockstep pin (OQ.12): derived from the SSOT (config/lambda/ducklake/version.yaml).
+from scripts.aws_profile import resolve_aws_profile  # noqa: E402, I001
 from src.common.ducklake_version import (  # noqa: E402, I001
     extension_platform as _extension_platform,
     pinned_duckdb_version as _pinned_duckdb_version,
@@ -206,6 +207,13 @@ def _get_lambda_file_patterns() -> list[str]:
 
 # Derived at import time from the union of active manifests.
 LAMBDA_FILE_PATTERNS: list[str] = _get_lambda_file_patterns()
+
+
+def _resolve_profile(profile: str | None) -> str:
+    """A given name as is; None becomes the resolved name, or "" (no --profile) when none resolves."""
+    if profile is not None:
+        return profile
+    return resolve_aws_profile() or ""
 
 
 def _aws_profile_args(profile: str) -> list[str]:
