@@ -5,7 +5,7 @@ handoff_policy:
 slug: transcript-file-compression
 intent: >-
   Reading one session's transcript downloads much less of its day. The scheduled telemetry merge writes the transcripts table
-  with stronger compression (zstd) in files of about 64 MB, so single-session reads take about 40% less time locally and the
+  with stronger compression (zstd) in files of about 64 MB, so part-session reads take about 40% less time locally and the
   table about 40% less storage, while day-wide listings keep today's speed within about 0.2 s (rec-7439, NS.6).
 plan_type: IMPLEMENTATION
 verification_tier: V3
@@ -13,61 +13,253 @@ plan_path: docs/plans/PLAN-transcript-file-compression.yaml
 phase: >-
   T2.36 (telemetry on DuckLake): rec-7439, the layout of the files the scheduled merge writes; closes no criterion.
 closes_criteria: []
-cites: [dec:191, dec:236, dec:284, dec:79, dec:88]
+cites: [dec:191, dec:236, dec:275, dec:284, dec:79, dec:88]
 amends: []
 introduces: []
 scope:
   - file: src/lambdas/ducklake_maintenance/bounded_merge.py
     action: Modify
     purpose: >-
-      BOUNDED_TABLES sets telemetry_transcripts to 64MB, FINISHED_FILE_BYTES becomes 40_000_000, and merge_table sets the table's
-      parquet_compression option to zstd beside target_file_size, before the first merge call. Nothing else in the loop changes.
+      BOUNDED_TABLES sets telemetry_transcripts to 64MB; FINISHED_FILE_BYTES becomes 40_000_000; a new BOUNDED_COMPRESSION = "zstd"
+      is set by merge_table through the same table-scoped set_option call as target_file_size (option parquet_compression), before the
+      first merge call. A comment says that a code revert leaves the option in the catalog. Nothing else in the loop changes.
   - file: docs/contracts/ducklake_maintenance.yaml
     action: Modify
-    purpose: merge_ops's sentence on the bounded table names zstd and about 64 MB; one terse amendment_log row, paid for by an older row.
+    purpose: >-
+      merge_ops's payload sentence on the bounded table says one zstd file of about 64 MB per call, and one terse amendment_log row
+      goes at the head. Paid for by cutting three clauses of that payload text that restate the scheduling and the enumeration;
+      ends within the 50,463-byte cap, no raise.
   - file: tests/lambdas/ducklake_maintenance/test_bounded_merge.py
     action: Modify
-    purpose: The options and the finished size are asserted before the first merge call.
+    purpose: >-
+      Two new nodes: the codec is set before the first merge, and the finished size stays under the target. The two nodes that name
+      the old sizes follow the new values.
   - file: tests/lambdas/ducklake_maintenance/test_bounded_merge_engine.py
     action: Modify
     purpose: >-
-      Merged files are zstd with every row kept, an idle second pass rewrites nothing, and the maintenance login may set both
-      options on the local Neon-shaped stage with no snapshot for either.
+      A new node: merged files are zstd with every row kept, and an idle second pass rewrites nothing. The login node also expects the
+      codec option on the local Neon-shaped stage, with one snapshot for the merge and none for the options.
 bundled_recommendations: [rec-7439]
-followon_recs: []
+followon_recs: [rec-7494]
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
-    The change sets the codec and size of the files an existing merge writes; which tables a pass takes, its schedule, its budget
-    and its failure handling are untouched.
+    The change sets the codec and size of the files an existing merge writes; which tables a pass takes, its schedule, its time and
+    file budgets and its failure handling are untouched, so the drain arithmetic of PLAN-telemetry-merge-memory stands. The
+    ducklake-telemetry-files-after-merge alarm (MergeOpsFilesAfterTotal, about 360 now) stays the backstop; a busy day adds one or two files.
 infrastructure_dependencies: []
 acceptance_criteria:
   - A merged transcripts file is zstd-compressed and about 64 MB, with every row kept.
   - An idle pass rewrites nothing, and a file of 40 MB or more is left alone.
   - Every other table merges exactly as before.
-  - In production, scheduled telemetry merges keep finishing and a single-session read of a day written after the deploy is faster than one of a comparable day before it.
+  - In production, scheduled telemetry merges keep finishing with no table failing.
+  - In production, the median part-session read of a day written after the deploy takes at most 80% of the time of a day of similar size written before it, and that day's three listings take at most 2 s more in total.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The merge sets the codec, target and finished size before its first call.
-    command: bin/venv-python -m pytest tests/lambdas/ducklake_maintenance/test_bounded_merge.py -q
-    expected: exit 0; red before
-    fix_if: an option is set after the merge or on another table
+    action: The merge sets the codec, the target and the memory bounds before its first call, and a full file counts as finished.
+    command: >-
+      bin/venv-python -m pytest
+      tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_a_bounded_table_is_written_as_zstd_from_the_first_merge
+      tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_a_full_file_counts_as_finished
+      tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_memory_is_bounded_and_the_target_set_before_the_first_merge
+      tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_a_bounded_table_is_merged_one_file_per_call_until_nothing_is_left
+      -q
+    expected: exit 0 with every test passing; red before (the first two nodes are absent)
+    fix_if: the codec or the target is set after the merge or on another table, or the finished size reaches the target
     hermetic: true
     expected_literals: [" passed"]
     graduation: graduate
     graduation_check_id: transcripts-merge-writes-zstd-files
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      On the real engine and a Neon-shaped local Postgres the merge writes zstd files, keeps every row, leaves finished files alone, and
+      its login may set both options. Needs root, the postgres OS user and PostgreSQL 16, all in the cloud image; if one is missing,
+      tell the planner.
+    command: |
+      d=$(mktemp -d) && chown postgres "$d" && pg=/usr/lib/postgresql/16/bin
+      su postgres -c "$pg/initdb -D $d/data -U postgres -A trust >/dev/null && cd $d/data && openssl req -new -x509 -days 2 -nodes -subj /CN=localhost -keyout server.key -out server.crt 2>/dev/null && chmod 600 server.key && $pg/pg_ctl -w -D $d/data -o '-p 5544 -c ssl=on -c unix_socket_directories=$d' -l $d/log start" || exit 1
+      out=$(DUCKLAKE_TEST_PG_ADMIN_DSN="host=127.0.0.1 port=5544 user=postgres dbname=postgres" bin/venv-python -m pytest tests/lambdas/ducklake_maintenance/test_bounded_merge_engine.py -q -rs --no-cov); rc=$?
+      su postgres -c "$pg/pg_ctl -D $d/data stop -m fast" >/dev/null; rm -rf "$d"; echo "$out"
+      test "$rc" = 0 && echo "$out" | grep -q "5 passed" && ! echo "$out" | grep -q SKIPPED
+    expected: exit 0, five tests passing, none skipped; red before (four tests, and the login node reads one option)
+    fix_if: >-
+      a merged file is not zstd, a row is lost, an idle pass rewrites a file, or the login is refused an option. A binder error on a
+      named argument means the extension's interface moved, not a bug here
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Installs the ducklake extension over the network and needs a local Postgres, so the module is marked integration and no CI
+      tier runs it (rec-4071 owns that gap). Step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 4
+    phase: post-deploy
+    action: One governed run deployed the maintenance function with the build, and its smoke gate passed.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-transcript-file-compression.yaml) && test -n "$build" || exit 1
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build"); ok=
+      for id in $(for page in 1 2 3 4 5 6; do gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?per_page=100&page=$page" --jq ".workflow_runs[] | select(.created_at >= \"$since\" and (.conclusion == \"success\" or .conclusion == \"failure\")) | .id"; done); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        job=$(echo "$jobs" | sed -n 's/^deploy-maintenance //p'); test -n "$job" || continue
+        echo "$jobs" | grep -q "^maintenance-smoke " || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure.
+    fix_if: >-
+      the deploy or maintenance-smoke failed on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: Every telemetry merge since the deploy finished, with no table failing. Run at least 4 hours after step 4's deploy.
+    command: |
+      stat() { aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace DuckLakeMaintenance --metric-name "$1" --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "$(date -u -d '-3 hours' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 10800 --statistics "$2" --output json | jq "[.Datapoints[].$2] | add // 0"; }
+      started=$(stat MergeOpsGateTriggered SampleCount); passes=$(stat MergeOpsTablesCount SampleCount); failed=$(stat MergeOpsPassFailed Sum); longest=$(stat MergeOpsDurationMs Maximum)
+      echo "started $started passes $passes failed $failed longest_ms $longest"
+      jq -en "$passes >= 3 and $failed == 0 and $started <= $passes + 1"
+    expected: >-
+      "started <n> passes <n> failed 0 longest_ms <n>", then true, exit 0. A killed pass emits MergeOpsGateTriggered and never
+      MergeOpsTablesCount, so started above passes + 1 is a crash (one pass may be running). A guard, green today; the longest pass of
+      the 24 h to 2026-12-27 19:06Z took 73 s.
+    fix_if: >-
+      failed above 0: read the pass's error in the function's log (the login refused an option, or the memory limit was hit). started
+      above passes + 1: the function was killed or timed out. RCA (Decision 55); never invoke the function by hand
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed function (step 4) and its next scheduled merges.
+    after_merge_due_days: 4
+  - step: 6
+    phase: post-deploy
+    action: >-
+      The live figure, fixed before the build: six part-session reads each of the first closed day after the deploy and of the day
+      closest to it in tool calls among the five before the deploy, alternating, medians compared; plus each day's three listings. Prompt
+      rows only, so the read downloads the text and masks almost none of it. It takes about two minutes; run it in the background.
+    command: |
+      test -n "$DEPLOYED" || { echo "export DEPLOYED=<UTC date of step 4's deploy, YYYY-MM-DD> first"; exit 1; }
+      bin/venv-python - <<'PY'
+      import datetime as D, os, statistics, sys, time
+      from scripts.preflight._common import _make_event_reader
+      from scripts.telemetry_capture.read_route import content_reader
+      lists, text = _make_event_reader(), content_reader()
+      deployed, today = D.date.fromisoformat(os.environ["DEPLOYED"]), D.datetime.now(D.timezone.utc).date()
+      span = lambda day: {"day_from": str(day), "day_to": str(day)}
+      calls = lambda day: sum(r["call_count"] for r in lists.named("tool_use_rollup", **span(day)))
+      old = {day: calls(day) for day in (deployed - D.timedelta(days=n) for n in range(1, 6))}
+      for n in range(1, 6):
+          after = deployed + D.timedelta(days=n)
+          if after >= today:
+              sys.exit("WAIT: no closed day after the deploy matches a day before it yet")
+          want = calls(after)
+          before = min(old, key=lambda day: abs(old[day] - want))
+          if abs(old[before] - want) <= want / 4:
+              break
+      else:
+          sys.exit("NO MATCH in five days: tell the planner")
+      def seconds(call):
+          start = time.monotonic()
+          return call(), time.monotonic() - start
+      listing, slices = {}, {before: [], after: []}
+      runs = {}
+      for day in (before, after):
+          found, listing[day] = seconds(lambda: lists.named("persona_runs_window", persona="all", **span(day)))
+          for verb, more in (("telemetry_root_sessions", {}), ("sessions_window", {"as_of": f"{day + D.timedelta(days=1)}T00:00:00+00:00"})):
+              listing[day] += seconds(lambda: lists.named(verb, **span(day), **more))[1]
+          ids = sorted(r["session_id"] for r in found if r["transcript_row_count"])
+          runs[day] = [ids[(2 * i + 1) * len(ids) // 12] for i in range(6)]
+      for pair in zip(runs[before], runs[after]):
+          for day, session in zip((before, after), pair):
+              slices[day].append(seconds(lambda: text.named("transcript_slice_masked", session_id=session, from_step=0, purposes=["prompt"], max_row_bytes=256, max_bytes=65536))[1])
+      old_read, new_read = (statistics.median(slices[day]) for day in (before, after))
+      print(f"before {before} calls {old[before]} slice_median_s {old_read:.2f} listings_s {listing[before]:.1f}")
+      print(f"after {after} calls {want} slice_median_s {new_read:.2f} listings_s {listing[after]:.1f} ratio {new_read / old_read:.2f}")
+      if new_read <= 0.8 * old_read and listing[after] <= listing[before] + 2:
+          print("SLICES_FASTER_LISTINGS_KEPT")
+      else:
+          sys.exit(1)
+      PY
+    expected: >-
+      one before line, one after line with a ratio of 0.80 or less, then SLICES_FASTER_LISTINGS_KEPT, exit 0. Control run on 2026-12-27 with DEPLOYED=2026-12-25, no change deployed: 24 against 26 December, 35,910 and 35,944 calls, medians 3.76 and 4.11 s, listings 10.6 and 8.7 s, ratio 1.09, exit 1.
+    fix_if: >-
+      WAIT is a wait. A 5xx is the one-call-at-a-time reader being busy: run it again later. A ratio over 0.80 with step 5 green: run it
+      once more on the next closed day, then record FAIL with a new rec that owns it and tell the planner; never move the threshold.
+      Listings over the limit: read the reader's log for a cold start in the pair before anything else
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Compares a whole day written by the deployed function with one written before it.
+    after_merge_due_days: 9
+test_obligations:
+  - source: src/lambdas/ducklake_maintenance/bounded_merge.py
+    behavior: the transcripts table is written as zstd from the first merge of a pass
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_a_bounded_table_is_written_as_zstd_from_the_first_merge
+    red_green_expectation: red before (no compression option is set), green after
+  - source: docs/contracts/ducklake_maintenance.yaml
+    behavior: merge_ops's payload text says how a bounded table is merged
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_a_bounded_table_is_written_as_zstd_from_the_first_merge
+    waiver_reason: Descriptive text and an amendment row; the behaviour it describes is asserted by the row above.
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_a_bounded_table_is_merged_one_file_per_call_until_nothing_is_left", disposition: planned-change, cite: "acceptance_criteria[1]"}
+  - {candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/test_bounded_merge.py::test_memory_is_bounded_and_the_target_set_before_the_first_merge", disposition: planned-change, cite: "acceptance_criteria[0]"}
+  - {candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/test_bounded_merge_engine.py::test_the_maintenance_login_may_set_the_option_on_the_telemetry_catalog", disposition: planned-change, cite: "acceptance_criteria[0]"}
+  - {candidate: "[constant-changed] src/lambdas/ducklake_maintenance/bounded_merge.py::FINISHED_FILE_BYTES", disposition: planned-change, cite: "acceptance_criteria[1]"}
 constraints:
-  - No agent invokes the deployed function or runs maintenance on a real catalog (Decision 284 cl.4).
-  - The build lands after rec-6630, rec-6670, rec-6438 and rec-6276 are live.
+  - No agent invokes the deployed function or runs maintenance on a real catalog (Decision 284 cl.4); the scheduled passes apply and prove the change. Step 2's local stage is a test.
+  - "The build merges only after rec-6630 (PR 3537), rec-6670 (PR 3539), rec-6438 (PR 3567) and rec-6276 (PR 3631) are live, and after the operator approves the build."
+  - No change to the transcripts table's columns, its writer or the content reader's settings deploys between this deploy and step 6's PASS (rec-7494, the tool-results column plan, rec-6638, rec-7444) without telling this plan's owner; a content reader deploy alone is harmless, since step 6 reads both days with the same reader.
+  - The function's memory, timeout and schedule, the backlog gate and all Terraform stay as they are.
   - This repository is public; no transcript text in tests, logs, evidence or comments.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Draft for the decision scout; completed after sign-off. Measurements and scripts: /mnt/project-files/transcript-clustering-rec-7439/."
-  - "Registry shard telemetry-merge-is-memory-bounded is kept: its selectors keep their names, and its assertions follow the new values."
+  - "Evidence and scripts: /mnt/project-files/transcript-clustering-rec-7439/ (MEASUREMENTS.md; prototype.patch applies to main ca42ddbd: step 1 and the handler nodes 12 passed, step 2 5 passed, 2026-12-27)."
+  - "Why it works: a merged file is one row group, so reading any row of it downloads the file's whole text column. Local, made-up busy day (365 MB of text, 0.58 CPU, cold), today against this change: a part-session read 3.5 to 3.6 s against 1.9 to 2.2; a whole session 6.8 against 5.1 (about 25%); session, run and tool listings 1.8, 1.5 and 2.2 against 2.05, 1.7 and 2.4; 195 against 115 MB stored."
+  - "Rejected: sorting or clustering by session (no gain at one row group per file; with small row groups listings, about 4,800 reads a day against 7 to 262 for text, get 1.6 to 3 times slower); zstd at 128 MB (the blind consult's pick; a day of repetitive text ran out of memory under the 900 MB limit, peak 1,071 MB on ordinary text against 583 here); snappy at 64 MB (listings slower, no storage gain)."
+  - "The finished size: at 40 MB a lived day of merges rewrites 534 MB against 1,258 today and 608 at 50 MB. Merge peak on the repetitive day 1,002 MB of the function's 1,536 against 1,056 today."
+  - "The codec option also applies to the writer's inserts, with no deploy: 22.4 ms of CPU a flush against 19.9 locally. rec-6634 read a warm append p95 of 1,786 ms against its 2,000 ms on 2026-12-27; ducklake-telemetry-writer-commit-latency is the backstop. UNPROVEN live."
+  - "Files already of 40 MB or more keep their layout, so older days stay as they are until they age out."
+  - "DuckDB 2.0.1 reads and appends to the new layout and keeps the option (rec-6670, rec-4253). UNPROVEN in production, read by step 5: the maintenance login may set the second option (proven on the Neon-shaped local stage, step 2)."
+  - "Catalog egress (Decision 88): two small option writes a pass where there was one, no snapshot for either."
+  - "Decision 79: only ducklake-maintenance bundles these files; no manifest row changes, and no other function is redeployed. The governed DuckLake channel deploys it."
+  - "Registry shard telemetry-merge-is-memory-bounded is kept: its selectors keep their names and its assertions follow the new values."
+  - "Near cap: ducklake_maintenance.yaml ends at exactly 50,463 of 50,463 bytes on the prototype (Decision 275; its amendment_log is under the row limit, so prose pays). If main has moved, cut more prose, never raise."
+  - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes; the options set the files' codec and size only."
+  - "Approach chosen by the operator 2026-12-27 19:03Z: compress now, then keep files in the reader's memory (rec-7494, depends on this). Storing tool results in a column of their own is planned separately, by the operator's word."
+  - "Decision-scout r1: FLAGS_FOUND, no contradiction; CITE 191, 236, 275, 284, 79, 88. Decisions triaged: 266 of 266. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5. Flags folded: step 1 names absent nodes (189), the row is paid by prose (282), step 6's metric is fixed here (NS.6), the whole-session gain is stated apart."
+  - "red_overlap 2026-12-27 19:1xZ: clear (rec-7469 disjoint)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b3f258398cab5cfe2026526f32ed06a24f15ee9571973c760deec5228e0d47cb"}
 pre_implementation_checklist:
   - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
 execution_steps:
-  - The two test files, then bounded_merge.py, then the contract.
+  - The two test files -- add and update the nodes; see steps 1 and 2 fail.
+  - src/lambdas/ducklake_maintenance/bounded_merge.py -- the two sizes, BOUNDED_COMPRESSION, and the option loop.
+  - docs/contracts/ducklake_maintenance.yaml -- merge_ops's sentence, the prose cuts, the amendment row.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 4 to 6 and the proof PR.
   - 'Report: what was implemented, verification results'
+rollback: >-
+  Not a plain revert: the catalog keeps both options, so a reverted function would go on writing zstd. Set BOUNDED_COMPRESSION to "snappy"
+  and the sizes back to 128MB and 100_000_000; the next governed deploy and merge restore today's layout. Files already written stay
+  readable either way. No data or schema change.
