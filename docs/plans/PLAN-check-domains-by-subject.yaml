@@ -1,0 +1,171 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: check-domains-by-subject
+intent: >-
+  A new check goes to the check domain whose subject it guards, by a table and a rule in the check-manifest contract, so the full
+  contracts manifest stops collecting every check that reads a contract (rec-6914). The grammar check also reads placement from disk:
+  a manifest or an entry written where no reader looks for it fails instead of going unseen.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-check-domains-by-subject.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6914, where new
+  checks go
+cites:
+- dec:128
+- dec:169
+- dec:187
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: docs/contracts/check-manifest.yaml
+  action: Modify
+  purpose: >-
+    Two new top-level keys, domain_choice (the rule) and domains (one subject for each of the sixteen domains), and the evaluator
+    obligation placement_check; one amendment_log row, change_class field_add. domain_choice and the description say that
+    fitting a domain to a subject is judgement, held by plan critique and code review, and that the check proves only the package, the
+    name's one home and the table's match with the packages. No other key changes. The text names no rec and
+    nothing that only this repository has, since the file ships.
+- file: scripts/checks/deps/validate_check_manifests.py
+  action: Modify
+  purpose: >-
+    New failures, each in its own helper: an Entry whose module is not in its manifest's package, a name in two manifests, a file under
+    scripts/checks/ other than <domain>/_manifest.py that builds an Entry or imports Entry under another name, and a domains table whose
+    keys differ from the packages with a manifest or whose subject is empty. A module in the colon form keeps its one failure.
+- file: tests/checks/deps/test_validate_check_manifests.py
+  action: Modify
+  purpose: TestPlacement plants each fault and asserts the one message it gives; the fixture contract gains a domains table.
+- file: tests/checks/deps/test_validate_check_manifests_accounting.py
+  action: Modify
+  purpose: The fixture contract's domains table names the domains each case writes. No assertion changes.
+- file: tests/checks/registry/test_manifest_contracts.py
+  action: Modify
+  purpose: >-
+    test_no_duplicate_names_across_manifests reads the manifests from disk instead of a hand list of sixteen imports, and
+    test_every_manifest_on_disk_is_dispatched compares them with the registry and both tiers' sequences.
+bundled_recommendations:
+- rec-6914
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- check-manifest.yaml gives each of the sixteen domains a subject and says how a new check's domain is chosen and when a new domain is made.
+- validate_check_manifests fails each misplaced form that TestPlacement plants, and reports nothing on the real tree.
+- Every Entry on disk is in the registry, and in the sequence of each tier it declares.
+- No Entry moves, and no check, tier, pre_globs value or size limit changes.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: An Entry built outside a domain's manifest fails and its file is named.
+  command: bin/venv-python -m pytest tests/checks/deps/test_validate_check_manifests.py::TestPlacement::test_a_manifest_outside_the_pattern_fails -q
+  expected: exit 0; red before (today such a file goes unseen)
+  expected_literals:
+  - 1 passed
+  fix_if: the stray file is accepted; fix the check, never the assertion
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: graduate
+  graduation_check_id: check-manifest-stray-entry-rejected
+- step: 2
+  phase: pre-deploy
+  action: rec-6914's acceptance, the rest of the grammar check's tests and the registry's tests pass.
+  command: >-
+    bin/venv-python -m pytest tests/checks/deps/test_validate_check_manifests.py tests/checks/deps/test_validate_check_manifests_accounting.py
+    tests/checks/registry tests/checks/test__schema.py -q
+  expected: exit 0, no failed node
+  fix_if: a node names the rule or reader that broke
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: Ordinary fast-tier tests, selected when their sources change; step 1 graduates the rule that no other reader covers.
+- step: 3
+  phase: pre-deploy
+  action: The disk comparison is not vacuous; with one manifest left out of the registry it fails, and with the registry restored it passes.
+  command: >-
+    set -e; t=$(mktemp -d); py=$PWD/bin/venv-python; git worktree add -q --detach "$t" HEAD; trap 'git worktree remove --force "$t"' EXIT;
+    cd "$t"; n=tests/checks/registry/test_manifest_contracts.py::TestBijection::test_every_manifest_on_disk_is_dispatched;
+    sed -i '/\*_TYPING_ENTRIES,/d' scripts/checks/registry.py; if PYTHONPATH=. "$py" -m pytest "$n" -q; then exit 1; fi;
+    git checkout -q scripts/checks/registry.py; PYTHONPATH=. "$py" -m pytest "$n" -q
+  expected: exit 0; the first run shows one failed node and the second one passed node
+  fix_if: the first run passes, so the test does not see a manifest that is never dispatched
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/checks/deps/validate_check_manifests.py
+  behavior: an Entry built where no reader looks fails
+  verification_step: 1
+  test_selector: tests/checks/deps/test_validate_check_manifests.py::TestPlacement::test_a_manifest_outside_the_pattern_fails
+  red_green_expectation: red before (seen on the prototype), green after
+- source: docs/contracts/check-manifest.yaml
+  behavior: the domains table names exactly the packages that have a manifest, each with a subject
+  verification_step: 2
+  test_selector: tests/checks/deps/test_validate_check_manifests.py::TestPlacement::test_a_domain_table_that_differs_from_disk_fails
+  red_green_expectation: red before (seen on the prototype), green after
+constraints:
+- "The build starts only when rec-6913's build is on main: both change the same three keys' neighbours in check-manifest.yaml and the same loop in validate_check_manifests.py."
+- No size limit is raised (Decision 128), no Entry moves to another file (Decision 187 cl.5), and no domain is made without a check.
+- scripts/checks/registry.py, _PRUNED_EDGES, scripts/CLAUDE.md and scripts/AGENTS.md are not edited. rec-6959 lets a new domain's manifest be left out of the glob audit by rule; the change that makes the first new domain waits for it.
+- No rescue agents or workaround loops (Decision 55)
+context:
+- "Approach: a blind consult (rec-6914's planning files, ADVICE.md) chose a rule over one new domain, because the twelve small manifests have about 4,900 free lines and one new domain would be full in half a year."
+- "Prototype on rec-6913's prototype, main c9137d03, 2026-12-27: /mnt/project-files/project-config/rec-6914/prototype.patch. 14,161 tests in tests/checks, tests/roadmap, tests/release and tests/validate pass. Eight placement cases are red on the old check; the real tree reports nothing."
+- "manifests-hold-data-only (PR 3762) has merged and covers a manifest's own text: code in it, an import alias included, fails there. The placement rules add what it can't see: files that are no manifest, a wrong package, a name in two manifests and the domains table."
+- "Why the check reads the whole of scripts/checks/: the tier gate, the affected-test graph and the plan lint read only scripts/checks/*/_manifest.py, so an Entry in another file could run with nobody guarding its tiers. Reading the import, not the word Entry, keeps other classes of that name out."
+- "validate_weakening_candidates lists nothing for this change; test_no_duplicate_names_across_manifests keeps its assertion and only reads more."
+- "Selection budget 2026-12-27: 231 modules, predicted CI test half 191-725 s, breadth_waived; declared here (Decision 208)."
+- "The contract ships whole (rec-6770), so the new text names nothing of ours outside the amendment_log. Checks already planned for contracts, such as validate_vocabulary_blocks, keep the domain their merged plan gives them."
+- "Graduated records that run edited tests keep their node ids and are kept, not edited: affected-set-retains-driver-tests-under-synthetic-diff, check-manifest-contract-read-error-distinct, check-manifest-contract-yaml-error-distinct, check-manifest-scan-summary-reports-violations, manifest-driver-edges-match-entry-modules, manifest-entries-are-bare-string-literals, manifest-registry-bijection-holds."
+- "red_overlap 2026-12-27: clear (rec-7469, a red on main, was repaired by PR 3847)."
+- "amendment_log: main holds three full rows and rec-6913's build adds one, so this row makes five, the limit (Decision 282); if another landed first, the build compacts the oldest."
+- "Decision-scout r1 FLAGS_FOUND, one NOTE, folded: Decision 181 cl.2 wants a rule that no check enforces to say so; the contract now names the judgement and who holds it. CITE: 128, 169, 187. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5 -- Placing checks by subject keeps manifests under the 500-SLOC limit NS.4 names and gives an agent one place to look for a check. It stops future growth in the contracts manifest and does not shrink it."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c0a13476736b375b2f0d31554ef1748185d094a8f1d2739961052d276815c0cf"}
+- gate: plan-critique
+  round: 1
+  verdict: PROCEED
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/161263057909
+  category_consistency: []
+  blocking: 0
+  nits: 8
+  findings:
+  - {id: "5d:scope[docs/contracts/check-manifest.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/check-manifest.yaml]", subject: "BUILD NOTE: the contract's list of what the check proves names the stray-file rule too, as the prototype does", disposition: build-note}
+  - {id: "5d:scope[scripts/checks/deps/validate_check_manifests.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_check_manifests.py]", subject: "BUILD NOTE: drop the count of 18 manifests from the module docstring; there are sixteen", disposition: build-note}
+  - {id: "5d:scope[tests/checks/registry/test_manifest_contracts.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/registry/test_manifest_contracts.py]", subject: "BUILD NOTE: derive the disk side from scripts/checks/*/_manifest.py only; _PRE_DOMAIN_ORDER names one domain that has no package", disposition: build-note}
+  - {id: "5c:scope[scripts/checks/deps/validate_check_manifests.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_check_manifests.py]", subject: "BUILD NOTE: a domains value that is no mapping, or a blank or non-string subject, is reported and never raises; getattr-built Entries stay outside", disposition: build-note}
+  - {id: "12c-1:test_obligations", severity: nit, origin: mechanical, anchor: "test_obligations", subject: "BUILD NOTE: TestPlacement's wrong-package, duplicate-name and empty-subject cases are red before and green after; report each", disposition: build-note}
+  - {id: "6:scope[docs/contracts/check-manifest.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/check-manifest.yaml]", subject: "BUILD NOTE: the contract names who holds the judgement and no rec, because it ships; say so in the PR body", disposition: build-note}
+  - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "BUILD NOTE: commit before step 3, which reads HEAD in a scratch worktree", disposition: build-note}
+  - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "BUILD NOTE: put the check's time before and after in the report; the scan of scripts/checks/ took under a second on the prototype", disposition: build-note}
+pre_implementation_checklist:
+- rec-6913's build is on main
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Write the test changes from the prototype and see TestPlacement's fault cases fail.
+- Change validate_check_manifests.py, then the contract and its amendment_log.
+- Give any domain that main gained since the plan its row in the table.
+- >-
+  Run the Verification Graduation walk for step 1; its shard
+  ontheloop/verification_registry/entries/check-manifest-stray-entry-rejected.yaml is the sanctioned companion.
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
