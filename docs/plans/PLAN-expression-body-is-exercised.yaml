@@ -1,0 +1,103 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: expression-body-is-exercised
+intent: >-
+  The test that says an expression body is not a block passes one to the helper, so the list guard in child_statements cannot be lost with
+  every test green. Today the test passes a plain call statement, which has no body field at all (rec-7065).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-expression-body-is-exercised.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7065 (Medium, ws-release-prep), a code review finding of PR 3558. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/hygiene/test__statement_walk.py
+    action: Modify
+    purpose: >-
+      test_an_expression_body_is_not_a_block becomes parametrized over a lambda (id lambda) and an if-expression (id conditional, whose orelse
+      is an expression too). Each case parses its source, takes body[0].value, asserts that the node's body is an expression, and asserts that
+      child_statements yields nothing for it. The present assertion on a call statement moves unchanged to its own test,
+      test_an_expression_statement_holds_no_statement. Nothing else in the file changes.
+bundled_recommendations: [rec-7065]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test corrected; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - child_statements is called with a Lambda and with an IfExp, and each case first asserts that the node's body is an expression.
+  - With the list guard taken out of child_statements, exactly those two cases fail; the same holds when the guard yields the single node instead.
+  - The assertion on a call statement is kept, and no file under scripts/ changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7065's acceptance, the two cases by node id.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/hygiene/test__statement_walk.py::TestWalkStatements::test_an_expression_body_is_not_a_block[lambda]
+      tests/checks/hygiene/test__statement_walk.py::TestWalkStatements::test_an_expression_body_is_not_a_block[conditional]
+    expected: exit 0 with 2 passed; red before (neither case exists on main)
+    fix_if: a case fails; correct the test's source or node, never the asserted empty list
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The registry entry statement-walk-matches-ast-walk already re-runs the whole class TestWalkStatements.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Two faults are put into child_statements one at a time in a scratch worktree of the committed build, the guard dropped and the guard
+      yielding the single node. Each turns exactly the two cases red. Local session, no cloud identity; under 10 seconds.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d)
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"
+      F=scripts/checks/hygiene/_statement_walk.py
+      T=tests/checks/hygiene/test__statement_walk.py
+      run() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q "$T" > "$O/log" 2>&1 || true; tail -n 1 "$O/log"; }
+      fault() { sed -i "$1" $F; if git diff --quiet -- $F; then echo "fault not applied"; exit 1; fi; run; git checkout -q -- $F; test "$(grep -c '^FAILED' "$O/log")" = 2; test "$(grep '^FAILED' "$O/log" | grep -c 'test_an_expression_body_is_not_a_block\[')" = 2; }
+      run; grep -q '8 passed' "$O/log"
+      fault 's/if isinstance(block, list):/if True:/'
+      fault 's/yield from block$/yield from (block if isinstance(block, list) else [block])/; s/if isinstance(block, list):/if True:/'
+      echo guard_pinned
+    expected: exit 0; the last line prints
+    fix_if: a fault is not applied, then its sed line has to follow the source; or a fault turns another test red or none, then the case does not prove the guard
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations: []
+constraints:
+  - No file under scripts/ changes, and no assertion is removed or loosened (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 24f5b1b5: with the guard taken out of child_statements, all 61 tests of _statement_walk and its two callers in hygiene pass. With this change the two new cases fail with TypeError ('Name' object is not iterable)."
+  - "The rec's first acceptance asked for the text body[0].value and a green test, which the value of the present source, a Call with no body, would also satisfy. On 2026-12-27 it was changed to step 1's two node ids. Both the old and the new one hold after this change."
+  - "The guard stays: walk_statements never reaches an expression, but child_statements is a public helper with a caller of its own (validate_test_count_coupling)."
+  - "Graduated shards kept and unedited: statement-walk-matches-ast-walk (its class gains the new cases) and test-reading-checks-skip-needless-walks."
+  - "rec-7056 (Low, open) names the same file and is not bundled: it asks the cost tests' spy to count another kind of walk, which is a different fix."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/checks/hygiene/test__statement_walk.py, the parametrized test and the moved assertion.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7065; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; only one test file changes.
