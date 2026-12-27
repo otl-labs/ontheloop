@@ -39,10 +39,10 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PERSONAL_LOCALS = _REPO_ROOT / "terraform" / "personal" / "oidc.tf"
 _BOOTSTRAP_APPLY = _REPO_ROOT / "terraform" / "bootstrap" / "github_ci_apply.tf"
-# Decision 172 (immutable-subject entry): three of the five expected sub suffixes are declared
-# by sub sites that live OUTSIDE oidc.tf / github_ci_apply.tf -- :ref:refs/heads/agent/* and
-# :pull_request/:ref:refs/pull/* are rendered only in oidc_ci_roles.tf and oidc_pipeline_roles.tf.
-# TestImmutableSubjectEntry reads these two files as well to cover all five sub sites.
+# Decision 172 (immutable-subject entry): two of the four expected sub suffixes are declared
+# by sub sites that live OUTSIDE oidc.tf / github_ci_apply.tf -- :pull_request and
+# :ref:refs/pull/* are rendered only in oidc_ci_roles.tf and oidc_pipeline_roles.tf.
+# TestImmutableSubjectEntry reads these two files as well to cover all four sub suffixes.
 _BRANCH_AND_PR_ROLES = _REPO_ROOT / "terraform" / "personal" / "oidc_ci_roles.tf"
 _PIPELINE_ROLES = _REPO_ROOT / "terraform" / "personal" / "oidc_pipeline_roles.tf"
 
@@ -58,12 +58,11 @@ _EXPECTED_REPO_ID = "1252427466"
 _TARGET_OWNER = "otl-labs"
 _TARGET_REPO = "ontheloop"
 _IMMUTABLE_SEGMENT = f"{_EXPECTED_OWNER}@{_EXPECTED_OWNER_ID}/{_EXPECTED_REPO}@{_EXPECTED_REPO_ID}"
-# The five sub-site suffix TEMPLATES (with the un-substituted `${repo}` token) each expected sub
+# The four sub-site suffix TEMPLATES (with the un-substituted `${repo}` token) each expected sub
 # site must declare, and the fully-expanded literal each one yields once `${repo}` resolves to
 # the immutable segment above.
 _EXPECTED_SUFFIXES = (
     ":ref:refs/heads/main",
-    ":ref:refs/heads/agent/*",
     ":pull_request",
     ":ref:refs/pull/*",
     ":environment:tf-gated-apply",
@@ -197,11 +196,11 @@ class TestImmutableSubjectEntry:
                     '"repo:repo:..." and match nothing.'
                 )
 
-    def test_flattened_expansion_yields_all_five_immutable_subs(self) -> None:
+    def test_flattened_expansion_yields_all_four_immutable_subs(self) -> None:
         """Each expected suffix must be declared, as the "repo:${repo}:<suffix>" template, by a
         sub site that iterates local.github_repos -- proving (with the entry-membership
         assertion above) that the flattened expansion yields
-        repo:benjamin-blake@217728084/theseus@1252427466 suffixed by each of the five forms."""
+        repo:benjamin-blake@217728084/theseus@1252427466 suffixed by each of the four forms."""
         combined = "\n".join(p.read_text(encoding="utf-8") for p in (_BRANCH_AND_PR_ROLES, _PIPELINE_ROLES, _BOOTSTRAP_APPLY))
         for suffix in _EXPECTED_SUFFIXES:
             template = f"repo:${{repo}}{suffix}"

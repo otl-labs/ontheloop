@@ -107,6 +107,8 @@ class TestPromotedGateClosures:
             "scripts/checks/registry.py",
             "scripts/session/postflight.py",
         ),
+        "validate_no_cross_test_imports": ("scripts/checks/_testpaths.py", "pyproject.toml"),
+        "validate_check_accounting": ("docs/contracts/path-roles.yaml",),
     }
 
     @staticmethod

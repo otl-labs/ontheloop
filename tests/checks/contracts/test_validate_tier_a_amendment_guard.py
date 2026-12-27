@@ -18,6 +18,8 @@ import pytest
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.contracts import _manifest
 from scripts.checks.contracts import validate_tier_a_amendment_guard as guard
+from scripts.paths import role_rel
+from scripts.paths.roles import ROLES_REL
 
 _REPO = Path(__file__).resolve().parents[3]
 _NS = "docs/contracts/north-star.yaml"
@@ -398,11 +400,38 @@ def test_corpus_read_failure_fails_closed(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = guard._cat_batch
-    monkeypatch.setattr(
-        guard, "_cat_batch", lambda root, ref, rels: None if guard._CORPUS[0] in rels else real(root, ref, rels)
-    )
+    monkeypatch.setattr(guard, "_cat_batch", lambda root, ref, rels: None if _DEC in rels else real(root, ref, rels))
     _change(repo)
     _fails(repo, capsys, "Decision corpus unreadable at the base")
+
+
+@pytest.mark.parametrize("role", ["decisions", "decisions_archive"])
+def test_spent_mention_stays_spent_when_the_corpus_role_is_repointed(
+    repo: Path, capsys: pytest.CaptureFixture[str], role: str
+) -> None:
+    _put(repo, role_rel("decisions_archive"), "# Archive\n\n" + _decision(85, "Archived, naming NS.4."))
+    _put(repo, ROLES_REL, _get(_REPO, ROLES_REL))
+    _sub(repo, f"path: {role_rel(role)},", "path: docs/BEFORE.md,", ROLES_REL)
+    (repo / role_rel(role)).rename(repo / "docs/BEFORE.md")
+    _rebase(repo)
+    _sub(repo, "path: docs/BEFORE.md,", f"path: {role_rel(role)},", ROLES_REL)
+    (repo / "docs/BEFORE.md").rename(repo / role_rel(role))
+    spent = "85" if role == "decisions_archive" else "86"
+    _change(repo, marker=spent, carried=False, body=None)
+    _sub(repo, _CARRIED4[0], "carried_by: [85, 86, 127, 128, 211]")
+    _fails(repo, capsys, "no text added")
+    _sub(repo, f"dec-{spent} probe", "dec-244 probe")
+    _sub(repo, "carried_by: [85, ", "carried_by: [244, ")
+    _sub(repo, "---\n", "---\n" + _decision(244, "Probe naming NS.4."), _DEC)
+    _passes(repo, capsys)
+
+
+def test_base_reader_fetches_a_path_outside_its_first_batch(repo: Path) -> None:
+    reader = guard._BaseReader(repo, "origin/main")
+    assert reader("config/agent/executor/capabilities.yaml") and reader(".git/none") == ""
+    _put(repo, "docs/late.md", "late\n")
+    _rebase(repo)
+    assert guard._BaseReader(repo, "origin/main")("docs/late.md") == "late\n"
 
 
 def _reflow(text: str, entry: str) -> str:
