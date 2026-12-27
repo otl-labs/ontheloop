@@ -42,23 +42,30 @@ def _step(doc: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def test_the_live_file_passes_with_three_upstreams() -> None:
+def test_the_live_file_takes_the_trusted_terraform_plan() -> None:
     assert _problems(None) == []
-    assert v.UPSTREAMS == ["persona-verdict-trigger", "persona-verdict-override", "CI"]
+    assert "terraform-plan-trusted" in v.UPSTREAMS
     assert _on(_doc())["workflow_run"]["workflows"] == v.UPSTREAMS
     assert "workflow_run.path" in v.VERDICT_GROUP
 
 
-def test_three_upstreams_and_path_group_required() -> None:
+def test_every_upstream_and_the_path_and_branch_group_are_required() -> None:
     def drop_ci(doc: dict[str, Any]) -> None:
-        _on(doc)["workflow_run"]["workflows"] = v.UPSTREAMS[:2]
+        _on(doc)["workflow_run"]["workflows"] = [name for name in v.UPSTREAMS if name != "CI"]
 
     assert any("workflow_run does not name exactly" in p for p in _problems(drop_ci))
 
-    def old_group(doc: dict[str, Any]) -> None:
-        doc["concurrency"]["group"] = doc["concurrency"]["group"].replace("${{ github.event.workflow_run.path }}-", "")
+    either_event = "startsWith(github.event.workflow_run.event, 'pull_request')"
+    for part, old in (
+        ("${{ github.event.workflow_run.path }}-", ""),
+        (either_event, "github.event.workflow_run.event == 'push'"),
+    ):
 
-    assert any("the concurrency group is not" in p for p in _problems(old_group))
+        def old_group(doc: dict[str, Any], part: str = part, old: str = old) -> None:
+            assert part in doc["concurrency"]["group"]
+            doc["concurrency"]["group"] = doc["concurrency"]["group"].replace(part, old)
+
+        assert any("the concurrency group is not" in p for p in _problems(old_group)), part
 
 
 def _move_after_materialise(doc: dict[str, Any]) -> None:
