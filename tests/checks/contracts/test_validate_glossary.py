@@ -40,6 +40,8 @@ _BASE_FILES = {
 }
 _ENTRY = f"{_HEADER}\n\n**Decision:** names.\n"
 _NOTE_DATE = "2026-11-02"
+_NEEDED = ["agent-platform-*", "platform-security-*"]
+_REFUSED = "is refused: platform or product stands inside a longer name, not alone before a wildcard"
 
 
 def _git(root: Path, *args: str) -> str:
@@ -297,30 +299,6 @@ def _no_say_instead(d: dict[str, Any]) -> None:
     del d["relative_words"]["product"]["say_instead"]
 
 
-def _no_identifiers(d: dict[str, Any]) -> None:
-    d["identifiers"] = []
-
-
-def _identifiers_as_prose(d: dict[str, Any]) -> None:
-    d["identifiers"] = " ".join(d["identifiers"])
-
-
-def _identifier_twice(d: dict[str, Any]) -> None:
-    d["identifiers"].append(d["identifiers"][0])
-
-
-def _identifier_that_exempts_every_word(d: dict[str, Any]) -> None:
-    d["identifiers"].append("*")
-
-
-def _identifier_that_is_the_bare_word(d: dict[str, Any]) -> None:
-    d["identifiers"].append("Platform")
-
-
-def _identifier_that_is_no_text(d: dict[str, Any]) -> None:
-    d["identifiers"].append(1)
-
-
 def _no_identifiers_rule(d: dict[str, Any]) -> None:
     d["relative_words"]["identifiers"] = ""
 
@@ -342,10 +320,6 @@ def _no_do_not_use_for(d: dict[str, Any]) -> None:
     del d["terms"]["core"]["do_not_use_for"]
 
 
-def _lost_identifier(d: dict[str, Any]) -> None:
-    d["identifiers"].remove("platform-security-*")
-
-
 _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "extra_key": _extra_key,
     "wrong_subject": _wrong_subject,
@@ -354,18 +328,11 @@ _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "fifteenth_term": _fifteenth_term,
     "duplicate_written": _duplicate_written,
     "no_say_instead": _no_say_instead,
-    "no_identifiers": _no_identifiers,
-    "identifiers_as_prose": _identifiers_as_prose,
-    "identifier_twice": _identifier_twice,
-    "identifier_that_exempts_every_word": _identifier_that_exempts_every_word,
-    "identifier_that_is_the_bare_word": _identifier_that_is_the_bare_word,
-    "identifier_that_is_no_text": _identifier_that_is_no_text,
     "no_identifiers_rule": _no_identifiers_rule,
     "row_without_reads_as": _row_without_reads_as,
     "duplicate_phrase": _duplicate_phrase,
     "no_rows": _no_rows,
     "no_do_not_use_for": _no_do_not_use_for,
-    "lost_identifier": _lost_identifier,
 }
 
 
@@ -377,6 +344,31 @@ def test_rejects_shape_defect(repo: Path, capsys: pytest.CaptureFixture[str], de
     failed = _run(repo)
     out = capsys.readouterr().out
     assert failed == ["Glossary"] and "FAIL" in out, out
+
+
+def _identifiers_findings(repo: Path, capsys: pytest.CaptureFixture[str], listed: Any) -> list[str]:
+    _save(repo, {**_contract(repo), "identifiers": listed})
+    assert _run(repo) == ["Glossary"]
+    return re.findall(r"FAIL: identifiers (.*)", capsys.readouterr().out)
+
+
+@pytest.mark.parametrize(
+    "listed, findings",
+    [
+        ([], ["lacks agent-platform-*", "lacks platform-security-*"]),
+        (_NEEDED[:1], ["lacks platform-security-*"]),
+        (" ".join(_NEEDED), ["must be a list of names"]),
+        ([*_NEEDED, _NEEDED[0]], ["lists 'agent-platform-*' more than once"]),
+        *(([*_NEEDED, entry], [f"entry {entry!r} {_REFUSED}"]) for entry in ("*", "Platform", 1)),
+    ],
+)
+def test_rejects_identifiers_defect_with_its_message(repo: Path, capsys, listed: Any, findings: list[str]) -> None:
+    assert _identifiers_findings(repo, capsys, listed) == findings
+
+
+@pytest.mark.parametrize("entry", ["platform-*", "platform*", "Products-*", "product-"])
+def test_a_wildcard_on_a_bare_word_fails(repo: Path, capsys: pytest.CaptureFixture[str], entry: str) -> None:
+    assert _identifiers_findings(repo, capsys, [*_NEEDED, entry]) == [f"entry {entry!r} {_REFUSED}"]
 
 
 def test_rejects_term_missing_do_not_use_for(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

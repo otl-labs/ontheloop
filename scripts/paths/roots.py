@@ -113,9 +113,9 @@ def release_root() -> Path:
     return _RELEASE_ROOT
 
 
-def current() -> ProjectPaths:
-    override = _override.get()
-    return resolve(override) if override is not None else resolve()
+def current(*, env: Mapping[str, str] | None = None) -> ProjectPaths:
+    """The active project: use_project's, or the one resolve() finds; env stands in for os.environ, as in resolve()."""
+    return resolve(_override.get(), env=env)
 
 
 @contextlib.contextmanager

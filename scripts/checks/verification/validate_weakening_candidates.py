@@ -3,7 +3,7 @@ Decision 181 point 2's narrowed CONTENT residual).
 
 Lists every syntactic shape a diff could use to quietly weaken test coverage: a removed or
 changed assertion, a removed or weaker-moved test, a deleted test file, a skip added to an
-EXISTING test file, a widened tolerance, a changed numeric constant in scripts/ or src/, or a plan amendment that
+EXISTING test file, a widened tolerance, a changed numeric constant in a source root, or a plan amendment that
 defers, re-dates or deletes a carried verification step (plan-step-loosened, rec-6252). NEVER
 appends to `failed` here -- making any category blocking is out of scope (Decision 163 point 1,
 Decision 187 reversal c1): telling a genuinely-corrected assertion/tolerance from a quietly
