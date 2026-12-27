@@ -1,0 +1,142 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transport-warning-ignores-stderr
+intent: >-
+  The session-start AWS hook warns that the ops-verbs transport is not execute_api only when the resolver says so or fails. Today any line
+  that Python writes to stderr during that lookup prints the same warning, although the transport is right (rec-6395).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-transport-warning-ignores-stderr.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6395 (Medium), a follow-up of rec-6302. No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: .claude/hooks/session_start_aws.sh
+    action: Modify
+    purpose: >-
+      On the one line that sets transport from api_transport(), 2>&1 becomes 2>/dev/null, so the exact-True comparison reads stdout alone.
+      The || transport="" fallback, the comparison and both warning lines stay as they are, so a failed lookup still warns. No other line
+      changes; the caller-arn call keeps 2>&1, because the hook reads its "caller-arn failed:" line from stderr.
+    new_imports: []
+  - file: tests/hooks/test_session_start_aws.py
+    action: Modify
+    purpose: >-
+      _run gains an optional transport_answer, the shell text its venv stub runs for the api_transport call. Two new tests use it:
+      test_stderr_noise_does_not_trip_the_transport_warning (True on stdout, a warning on stderr; no WARNING, and the noise is not
+      printed) and test_transport_warning_needs_true_on_stdout_and_exit_zero, with the cases false-with-noise, true-on-stderr-only and
+      true-then-failure, each of which warns. No present line of the file changes.
+    new_imports: []
+bundled_recommendations: [rec-6395]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One redirect in a session-start hook and its tests; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With True on stdout and exit 0, text on stderr gives no transport WARNING and is not printed.
+  - The hook still warns when stdout is not exactly True, when True is on stderr only, and when the lookup prints True and then fails.
+  - The hook exits 0 in every case, and no present test line changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6395's acceptance, and the new negative cases.
+    command: >-
+      grep -c 'api_transport()' .claude/hooks/session_start_aws.sh | grep -x 1 && bin/venv-python -m pytest -q
+      tests/hooks/test_session_start_aws.py::test_stderr_noise_does_not_trip_the_transport_warning
+      tests/hooks/test_session_start_aws.py::test_warns_when_transport_is_not_execute_api
+      tests/hooks/test_session_start_aws.py::test_transport_warning_needs_true_on_stdout_and_exit_zero
+    expected: six cases pass; red before (two of the three tests do not exist).
+    fix_if: a case fails; fix the hook line, never the assertion
+    hermetic: true
+    expected_literals: ["6 passed"]
+    graduation: waive
+    graduation_waiver_reason: The selected tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The real hook in this cloud session, with the real identity and resolver and an interpreter wrapper that writes one warning to stderr
+      on every call. Needs the agent_platform profile; a few seconds.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); mkdir "$W/bin"
+      printf '#!/usr/bin/env bash\necho "x.py:1: RuntimeWarning: noise" >&2\ncd %q && exec bin/venv-python "$@"\n' "$R" > "$W/bin/venv-python"
+      chmod +x "$W/bin/venv-python"
+      CLAUDE_PROJECT_DIR="$W" bash "$R/.claude/hooks/session_start_aws.sh" > "$W/out" 2>&1
+      grep -q 'OK: user/agent-platform-session' "$W/out"
+      if grep -E 'WARNING|noise' "$W/out"; then exit 1; fi
+      rm -r "$W"
+      echo no_false_warning
+    expected: exit 0 and the last line prints; red before (the transport WARNING is printed).
+    fix_if: the transport WARNING is printed, then stderr still reaches the comparison; the OK line is missing, then the identity call failed, so read its diagnostic first
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It reads the live identity of one cloud session; step 1's tests hold the behaviour for good.
+  - step: 3
+    phase: pre-deploy
+    action: The hook's whole suite and the suite that pins its registration pass, one hook line changes, and the diff only adds lines to the test file.
+    command: |-
+      set -e
+      git fetch -q origin main
+      bin/venv-python -m pytest -q tests/hooks/test_session_start_aws.py tests/hooks/test_capture_hook_registration.py
+      test "$(git diff --numstat origin/main...HEAD -- .claude/hooks/session_start_aws.sh | cut -f1,2 | tr '\t' ' ')" = "1 1"
+      test "$(git diff --numstat origin/main...HEAD -- tests/hooks/test_session_start_aws.py | cut -f2)" = 0
+      echo one_line_changed
+    expected: every test passes and the last line prints; run it on the committed build.
+    fix_if: a present test fails or a present line changed; restore the line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/hooks/session_start_aws.sh
+    behavior: text on stderr during the transport lookup gives no transport warning
+    verification_step: 1
+    test_selector: tests/hooks/test_session_start_aws.py::test_stderr_noise_does_not_trip_the_transport_warning
+    red_green_expectation: red before (the hook compares stdout and stderr joined), green after
+  - source: .claude/hooks/session_start_aws.sh
+    behavior: only True on stdout with exit 0 silences the warning
+    verification_step: 1
+    test_selector: tests/hooks/test_session_start_aws.py::test_transport_warning_needs_true_on_stdout_and_exit_zero
+    red_green_expectation: true-on-stderr-only is red before (the joined text reads True) and green after; the other two cases are green on both and keep the fix from losing the comparison or the exit status
+constraints:
+  - No test case or assertion is removed or loosened (Decision 235).
+  - The hook stays advisory, exits 0 in every branch and prints no lookup output.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Reproduced on main 7b3fa49c with step 2's wrapper: the hook prints OK for the user and then the transport WARNING, while api_transport() is True. With the changed line the same run prints no WARNING."
+  - "Tested prototype on 7b3fa49c: 21 cases pass; with main's hook two fail (the noise test and true-on-stderr-only); with || transport=\"\" removed, true-then-failure fails."
+  - "A failed lookup keeps today's wording, not execute_api, because test_transport_warning_on_a_bad_clone_value asserts it."
+  - "Build order: this plan before PLAN-aws-profile-bash-readers-use-resolver (rec-6329), which edits other lines of the same two files and waits for rec-6328's build. The second to land takes main in. rec-6329 changes how _run's stub answers; transport_answer goes through that same place, so both new tests follow it."
+  - "No open pull request edits the two files (read 2026-12-27)."
+  - "red_overlap 2026-12-27 on 7b3fa49c: clear."
+  - "Graduated shards kept as they are (their tests keep their names and lines): session-start-aws-caller-arn, session-start-aws-no-account-id, settings-job-cap-and-transport-units."
+  - "Prototype: /mnt/project-files/project-config/rec-6395/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator step: the hook is hook code, so the build holds a green final head for the operator's word on the final diff (docs/contracts/coordinator.yaml standing_authorisation). Neither file is in .github/CODEOWNERS."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/hooks/test_session_start_aws.py, transport_answer and the two tests; see the noise test and true-on-stderr-only fail.
+  - .claude/hooks/session_start_aws.sh, the one redirect.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Hold the green final head for the operator's word on the hook's diff, then merge per git-ops.yaml with the Resolves trailer for rec-6395; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
