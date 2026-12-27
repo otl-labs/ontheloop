@@ -154,6 +154,12 @@ def test_the_marketplace_lists_the_claude_dir_as_the_ontheloop_plugin() -> None:
     assert not (ROOT / ".claude" / "bin").exists(), "claude.ai refuses a plugin with a top-level bin/ directory"
 
 
+@pytest.fixture(autouse=True)
+def _project_dir_is_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ROOT))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+
 def _plugin_root(tmp_path: Path, hooks: dict[str, Any]) -> Path:
     (tmp_path / "hooks").mkdir(parents=True)
     (tmp_path / "hooks" / "hooks.json").write_text(json.dumps(hooks), encoding="utf-8")
@@ -197,8 +203,10 @@ def test_check_warns_on_an_unreadable_plugin_and_the_cli_always_exits_0(tmp_path
 
 def test_render_rewrites_the_hooks_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = load()
-    target = tmp_path / "hooks.json"
-    monkeypatch.setattr(mod, "HOOKS_FILE", target)
+    target = tmp_path / ".claude" / "hooks" / "hooks.json"
+    target.parent.mkdir(parents=True)
+    (tmp_path / ".claude" / "settings.json").write_text(SETTINGS.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     assert mod.main(["render"]) == 0
     assert json.loads(target.read_text(encoding="utf-8")) == mod.render(_settings())
     assert mod.main(["bogus"]) == 1

@@ -326,15 +326,7 @@ def _fixture_gate(repo: Path, venv: str, *, with_hook: bool = True) -> None:
     (repo / "bin/venv-python").write_text(venv, encoding="utf-8")
     (repo / "bin/venv-python").chmod(0o755)
     if with_hook:
-        for rel in (
-            ".claude/hooks/protected_action_gate.py",
-            "scripts/__init__.py",
-            "scripts/session/__init__.py",
-            "scripts/session/handoff_push_parse.py",
-            "scripts/session/protected_action_match.py",
-            "scripts/session/protected_action_shell.py",
-            "scripts/session/protected_action_approvals.py",
-        ):
+        for rel in (".claude/hooks/protected_action_gate.py",):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REAL_ROOT / rel, repo / rel)
 

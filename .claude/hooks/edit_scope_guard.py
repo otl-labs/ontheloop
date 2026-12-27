@@ -24,9 +24,10 @@ a plan context is declared.
 
 ## Tool set
 The file-editing tool names come from scripts.session.protected_action_match.EDIT_TOOLS (the one home), imported at
-module load with the project root appended to sys.path. This hook therefore depends on that module and its stdlib-only
-closure in the working tree. If the import fails for any reason, the hook degrades to treating every tool except Bash
-as a file mutation, a superset of the registered matcher, so it never gates less.
+call time with the project root (CLAUDE_PROJECT_DIR) appended to sys.path. This hook therefore depends on that module
+and its stdlib-only closure in the working tree. If the variable is missing or the import fails for any reason, the
+hook degrades to treating every tool except Bash as a file mutation, a superset of the registered matcher, so it never
+gates less; with the variable missing it then refuses, because it cannot find the active plan.
 
 Rule HB-1: every block message ends with its own versioned marker line; src/turn_capture/markers.py holds the grammar.
 """
@@ -38,34 +39,43 @@ import os
 import sys
 from pathlib import Path
 
-_ROOT = Path(__file__).parent.parent.parent  # .claude/hooks/ -> project root
-_MARKER_FILE = _ROOT / ".claude" / "active_plan"
 
-sys.path.append(str(_ROOT))
-try:
-    from scripts.session.protected_action_match import EDIT_TOOLS
-except Exception:
-    EDIT_TOOLS = None
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
 
 
-def _is_mutating(tool_name: str) -> bool:
-    if EDIT_TOOLS is None:
+def _edit_tools(root: Path | None) -> frozenset[str] | None:
+    if root is None:
+        return None
+    if str(root) not in sys.path:
+        sys.path.append(str(root))
+    try:
+        from scripts.session.protected_action_match import EDIT_TOOLS
+    except Exception:
+        return None
+    return EDIT_TOOLS
+
+
+def _is_mutating(tool_name: str, edit_tools: frozenset[str] | None) -> bool:
+    if edit_tools is None:
         return tool_name != "Bash"
-    return tool_name in EDIT_TOOLS
+    return tool_name in edit_tools
 
 
-def _active_plan_path() -> Path | None:
+def _active_plan_path(root: Path) -> Path | None:
     """Return the active plan path from env var or marker file, or None if not set."""
     env = os.environ.get("CLAUDE_ACTIVE_PLAN", "").strip()
     if env:
         p = Path(env)
-        return p if p.is_absolute() else _ROOT / p
+        return p if p.is_absolute() else root / p
 
-    if _MARKER_FILE.exists():
-        raw = _MARKER_FILE.read_text(encoding="utf-8").strip()
+    marker = root / ".claude" / "active_plan"
+    if marker.exists():
+        raw = marker.read_text(encoding="utf-8").strip()
         if raw:
             p = Path(raw)
-            return p if p.is_absolute() else _ROOT / p
+            return p if p.is_absolute() else root / p
 
     return None
 
@@ -109,10 +119,18 @@ def main() -> int:
         return 0  # malformed input -- allow (defensive)
 
     tool_name = payload.get("tool_name", "")
-    if not _is_mutating(tool_name):
+    root = _project_dir()
+    if not _is_mutating(tool_name, _edit_tools(root)):
         return 0  # not a file-mutation tool -- always allow
+    if root is None:
+        sys.stderr.write(
+            "BLOCKED by .claude/hooks/edit_scope_guard.py: CLAUDE_PROJECT_DIR is unset or not an absolute path, "
+            "so the active plan cannot be found (fail-closed).\n"
+            "HOOK-BLOCK v1 hook=edit_scope_guard\n"
+        )
+        return 2
 
-    active = _active_plan_path()
+    active = _active_plan_path(root)
     if active is None:
         return 0  # no active plan -- allow all edits
 
@@ -134,7 +152,7 @@ def main() -> int:
 
     # Normalise: strip root prefix so both absolute and relative paths compare cleanly.
     rel_path = file_path
-    root_str = str(_ROOT)
+    root_str = str(root)
     if rel_path.startswith(root_str):
         rel_path = rel_path[len(root_str) :].lstrip("/")
 
