@@ -64,6 +64,7 @@ def _resolve_writer_url(profile: Optional[str] = None) -> str:
         return url.rstrip("/")
     if api_transport():
         return api_route_url("ops/writer", profile, _AWS_REGION).rstrip("/")
+    profile = resolve_aws_profile(profile)
     ssm_url = _ssm_resolver(_DUCKLAKE_WRITER_SSM_PATH, profile=profile, region=_AWS_REGION)
     if ssm_url:
         return ssm_url

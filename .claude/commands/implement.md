@@ -58,6 +58,15 @@ Also read `docs/PROJECT_CONTEXT.md`. Read only the decisions cited in the plan c
 Execute the Verification Plan from the PLAN-{slug}.yaml file. Apply the strict **Live Verification Protocol** from your `implement` skill.
 Produce the VP Compliance Table. If ANY row is FAIL, fix and re-verify. If BLOCKED, wait for human.
 
+### Break step (code that matches its input)
+Applies when the plan has a `Covers:` acceptance criterion, or when the diff does what plan.md Step 5 names under "Code that matches its input" and the plan has none; its promises about that code then stand in for `Covers:`. Otherwise it is a no-op.
+
+Once the plan's other verification steps pass, and before the full tier and the first push, stop building and try to get a wrong answer out of the code you changed. Run the code on each input; reading it does not count. Look both ways: what it should catch and lets pass, and what it should pass and refuses. Take inputs from outside your own picture of the format: from the tool or data that defines it (mypy, Terraform, the tracked files, stored rows), and from other forms of the same thing (another spelling, an alias, a comment or quotes around it, a prefix, suffix or wildcard, a longer name that contains it, an empty or malformed value). Keep them outside the checkout. This is one round, with no second one after the fixes.
+- **A covered form got through:** fix it inside the plan's scope, with a test case that fails without the fix, and re-run the verification steps the fix touches. Never narrow `Covers:` instead (Decision 235 cl.1). A fix the scope cannot hold is a plan defect (your `implement` skill's Deviation trigger, branch b).
+- **A form in neither list got through:** fix it the same way when the scope holds it; else file one recommendation for all of them together.
+
+The PR body carries one line that counts inputs, so fixed and filed add up to got through: `Break step: tried N, got through N, fixed N, filed N, effort E`, where E is what `echo $CLAUDE_EFFORT` prints, or unknown when it prints nothing. A build that skips the step writes `Break step: not run, <reason>`. The step gives no verdict and gates nothing.
+
 ## Step 5: Code Review (IMPLEMENTATION only -- MANDATORY)
 Run `git fetch origin main` and read gates.code_reviewer.verdict_source from origin/main (`git show origin/main:docs/contracts/project-configuration.yaml`). On `actions`, dispatch no review here: do Step 5's tier_item bookkeeping, graduation and ratification walks, go to Step 6, and get the verdict in Step 7's ### Actions review lane (T4.28 c6). On `in_session`, the rest of this step applies and that lane does not.
 

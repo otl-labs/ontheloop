@@ -22,7 +22,7 @@ from scripts.checks.contracts.validate_project_configuration import (
 from scripts.llm import tier_selection
 from scripts.persona_contracts.findings import RunIdentity, project_result
 from scripts.persona_contracts.schema import PersonaIndex
-from scripts.personas import execute, override, route
+from scripts.personas import execute, override, resolve_pr, route
 from scripts.session import merge_checks
 from src.persona_backends.contract import load
 from src.persona_backends.litellm_backend import _input_check
@@ -59,9 +59,12 @@ def test_contract_is_registered_and_outside_the_merge_gate() -> None:
     assert PERSONA in execute.keyed_personas(ROOT)
 
 
-def test_no_route_starts_it_yet() -> None:
+def test_only_the_trusted_plan_starts_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_WORKSPACE", raising=False)
     assert _row(_index())["implementation"]["status"] == "implemented"
     assert PERSONA not in route.bound_personas(ROOT)
+    upstream = resolve_pr.trusted_plan_reviewer().UPSTREAM
+    assert (ROOT / upstream).is_file() and upstream not in route.UPSTREAM_PATHS
 
 
 @pytest.mark.parametrize("persona", sorted(merge_checks.PERSONA_CLASSES))

@@ -8,7 +8,8 @@ Over every .github/workflows/*.yml (glob; claude.yml exempt by name, Decision 18
     top-level || and no status function but success();
   * a workflow_run LLM workflow's named upstreams must qualify (see _one_upstream); a workflow_dispatch upstream, directly
     or through any workflow_run middle, qualifies only when every LLM step of the file it reaches carries the
-    pull_request-event conjunct (PR_EVENT_TERM), so nothing a person or agent dispatches can reach an LLM step;
+    pull_request-event conjunct (EVENT_TERMS), so nothing a person or agent dispatches can reach an LLM step; the one
+    pull_request_target upstream is TRUSTED_PLAN, main's definition with no LLM step of its own (Decision 317 cl.2);
   * no pull_request-triggered workflow grants checks: write, and no workflow starts a compute-plane persona.
 Gate recognition is syntactic (a fixed conjunct and the earlier gate step); no expression is ever evaluated.
 """
@@ -31,6 +32,9 @@ GATE_SCRIPT = "persona_dispatch_gate.py"
 DISPATCH_TERM = "github.event_name == 'workflow_dispatch'"
 FAILURE_TERM = "github.event.workflow_run.conclusion == 'failure'"
 PR_EVENT_TERM = "github.event.workflow_run.event == 'pull_request'"
+TARGET_EVENT_TERM = "github.event.workflow_run.event == 'pull_request_target'"
+EVENT_TERMS = frozenset({PR_EVENT_TERM, f"{PR_EVENT_TERM} || {TARGET_EVENT_TERM}"})
+TRUSTED_PLAN = "terraform-plan-trusted.yml"
 REFUSED_TERM = re.compile(r"steps\.(" + GATE_ID_PREFIX + r"[A-Za-z0-9_-]*)\.outputs\.refused != 'true'")
 BAD_STATUS = re.compile(r"\b(always|failure|cancelled)\s*\(")
 BAD_STATUS_PR = re.compile(r"\b(always|failure)\s*\(|(?<!!)\bcancelled\s*\(")
@@ -183,10 +187,10 @@ class Policy:
         return False
 
     def pr_event_gated(self, origin: dict[str, Any]) -> bool:
-        """Every LLM step of origin carries PR_EVENT_TERM as a top-level && conjunct of its job's or its own if:."""
+        """Every LLM step of origin carries one of EVENT_TERMS as a top-level && conjunct of its job's or its own if:."""
         for _, job, step in self.llm_steps(origin):
             if not any(
-                PR_EVENT_TERM in and_terms(expr)
+                not EVENT_TERMS.isdisjoint(and_terms(expr))
                 and len(split_top(_unwrap(str(expr)), "||")) == 1
                 and not BAD_STATUS_PR.search(str(expr))
                 for expr in (job.get("if"), step.get("if"))
@@ -208,7 +212,12 @@ class Policy:
             gated = all(self.failure_gated(doc, j, s) for _, j, s in self.llm_steps(doc))
         for name in _upstream_names(doc):
             up = self.by_name.get(name)
-            if up is None:
+            carriers = sorted(f for f, d in self.workflows.items() if str(d.get("name")) == name)
+            if len(carriers) > 1:
+                out.append(
+                    f"{file}: workflow_run upstream {name!r} is the name of {', '.join(carriers)}; GitHub starts it for each"
+                )
+            elif up is None:
                 out.append(f"{file}: workflow_run upstream {name!r} does not resolve to a workflow")
             elif up in stack or up == file:
                 out.append(f"{file}: workflow_run cycle through {up}")
@@ -227,7 +236,9 @@ class Policy:
         if not gated:
             trig = triggers(udoc)
             plain = {"push", "pull_request", "workflow_run"}
-            if not trig <= plain | {"workflow_dispatch"}:
+            if up == TRUSTED_PLAN and trig == {"pull_request_target"} and not self.is_llm(up) and self.pr_event_gated(origin):
+                pass
+            elif not trig <= plain | {"workflow_dispatch"}:
                 problems.append(f"{up}: upstream of the non-failure-gated {file} but triggered by {sorted(trig)}")
             elif "workflow_dispatch" in trig and not self.pr_event_gated(origin):
                 problems.append(

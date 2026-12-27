@@ -13,8 +13,10 @@ caller value, so a production alarm cannot see another catalog's traffic. That d
 when the recording sink saw values: a directive whose members are absent invalidates the block and drops RequestCount
 with it. The Lambda text log format is required for extraction (the function sets no JSON log format; a test pins that).
 
+Any line that answers 500 or above also carries the shared HandledFailures count (ducklake_metrics.add_handled_failure).
+
 An ingest_staged_transcripts line carries the validated run fields (run_id a string of digits), complete and the object's
-counts, and no EMF block: the verb is not a data verb (the sweep is its red signal).
+counts, and no RequestCount: the verb is not a data verb (the sweep is its red signal).
 
 A begin_blobs line carries counts and declared bytes only (items, distinct_keys, existed, granted, stale,
 declared_bytes_total, declared_bytes_max, head_ms); an append_telemetry line carries blob_rows and blob_head_ms. Never a
@@ -30,6 +32,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.common.ducklake_metrics import add_handled_failure
 from src.common.ducklake_telemetry_registration import CallerPrincipal
 from src.telemetry.request import COMPONENT_RE, DEFAULT_COMPONENT
 
@@ -155,6 +158,7 @@ def build_request_line(
         line.update({name: stats.ingest.get(name) for name in INGEST_FIELDS})
     if action in DATA_VERBS:
         line.update(_emf(action, recorded))
+    add_handled_failure(line, status)
     return line
 
 
