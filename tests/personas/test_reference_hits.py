@@ -178,6 +178,34 @@ def test_a_package_file_is_named_by_its_import_name(tmp_path: Path) -> None:
     assert [h["path"] for h in _terms(doc)["ontheloop.paths.roots"]["hits"]] == ["scripts/user.py"]
 
 
+def test_a_from_package_import_counts_as_a_caller(tmp_path: Path) -> None:
+    callers = {
+        "scripts/plain.py": "x = 1\nfrom src.pkg import mod\n",
+        "scripts/many_lines.py": "from src.pkg import (\n    other,\n    mod as renamed,\n)\n",
+        "src/pkg/__init__.py": "def load():\n    from . import mod\n    return mod\n",
+        "src/pkg/sibling.py": "from . import mod\n",
+        "src/pkg/deep/below.py": "from .. import mod\n",
+        "src/pkg/deep/across.py": "from ...pkg import mod\n",
+        "tests/broken.py": "from src.pkg import mod\nsrc.pkg.mod\ndef (\n",
+    }
+    others = {
+        "scripts/other_package.py": "from src.elsewhere import mod\n",
+        "scripts/a_name_in_it.py": "from src.pkg.other import mod\n",
+        "src/pkg/deep/same_name.py": "from . import mod\n",
+        "src/pkg/too_far.py": "from .....src.pkg import mod\n",
+        "tests/no_root.py": "from . import mod\n",
+        "docs/guide.md": "from src.pkg import mod\n",
+    }
+    _write(tmp_path / "snap", {"src/pkg/mod.py": "LIMIT = 2\n", **callers, **others})
+    files = [{"filename": "src/pkg/mod.py", "status": "modified"}, {"filename": "src/pkg/__init__.py", "status": "modified"}]
+    doc = _run(tmp_path / "snap", files, {"src/pkg/mod.py": "LIMIT = 1\n"}, "=== scripts/plain.py ===\n")
+    hits = {h["path"]: h["line"] for h in _terms(doc)["src.pkg.mod"]["hits"]}
+    lines = [2, 3, 2, 1, 1, 1, 2]
+    assert hits == dict(zip(callers, lines, strict=True))
+    assert [h["in_bundle"] for h in _terms(doc)["src.pkg.mod"]["hits"] if h["path"] == "scripts/plain.py"] == [True]
+    assert [t["term"] for t in doc["terms"]] == ["src/pkg/mod.py", "src.pkg.mod", "src/pkg/__init__.py", "src.pkg"]
+
+
 def test_callers_rank_in_the_declared_order_with_the_package_after_src(tmp_path: Path) -> None:
     places = [
         "scripts/z.py",
