@@ -20,12 +20,18 @@ from typing import Any
 import yaml
 
 from scripts import dependency_graph
-from scripts.checks._source_roots import declared_source_roots
+from scripts.checks._source_roots import (
+    SourceRoot,
+    SourceRoots,
+    SourceRootsError,
+    declared_source_roots,
+    path_to_module,
+    resolve_module,
+)
 from scripts.checks.ci_guards._workflow_shell_bodies import _step_identity
 from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     _MODULE_AFTER_RE,
     _blank_shell_comments,
-    _module_to_path,
 )
 from scripts.paths import role_rel
 
@@ -53,6 +59,7 @@ _JSON_SUFFIX = ".json"
 
 @dataclass
 class _Scan:
+    roots: tuple[SourceRoot, ...] = ()
     files: set[str] = field(default_factory=set)
     seeds: list[tuple[str, bool]] = field(default_factory=list)
     externals: set[str] = field(default_factory=set)
@@ -67,6 +74,7 @@ class Coverage:
     steps: dict[str, _Scan]
     table: dict[str, Any]
     errors: list[str]
+    source_roots: SourceRoots
     smoke: dict[str, _Scan] = field(default_factory=dict)
     smoke_wf: dict[str, Any] = field(default_factory=dict)
     _graph: Any = None
@@ -80,7 +88,7 @@ class Coverage:
     def _seeds(self, key: str) -> list[tuple[str, bool]]:
         seeds = list(self._scan(key).seeds)
         for rel in self._declared_list(key):
-            seeds.extend(_py_seed(self.root, rel))
+            seeds.extend(_py_seed(rel, self.source_roots.roots))
         return seeds
 
     def _declared_list(self, key: str) -> list[str]:
@@ -112,7 +120,7 @@ class Coverage:
                     queue.append((".".join(parts[:n]), False))
         files: set[str] = set()
         for module in reached:
-            path = _module_to_path(module, self.root)
+            path = resolve_module(module, self.root, self.source_roots.roots)
             if path is not None:
                 files.add(path.relative_to(self.root).as_posix())
         return files - self.direct(key)
@@ -134,8 +142,11 @@ class Coverage:
         """What selects the smoke: each smoke step's direct and declared inputs plus the workflow file itself.
 
         The import closure is left out on purpose (rec-6542); a break deep in imported code is caught by PR tests,
-        then by CI RCA's next real run, its deterministic fallback and the watchdog.
+        then by CI RCA's next real run, its deterministic fallback and the watchdog. Undeclared source roots raise:
+        the scan then misses paths, and a short set would skip a smoke that should run.
         """
+        if self.source_roots.state != "declared":
+            raise SourceRootsError(self.source_roots.reason)
         if workflow != self.table.get("smoke_workflow"):
             return set()
         out = {workflow}
@@ -276,10 +287,8 @@ def overlaps(cov: Coverage) -> list[str]:
     return found
 
 
-def _py_seed(root: Path, rel: str) -> list[tuple[str, bool]]:
-    if not rel.endswith(".py"):
-        return []
-    module = dependency_graph._file_to_module(root / rel, root)
+def _py_seed(rel: str, roots: tuple[SourceRoot, ...]) -> list[tuple[str, bool]]:
+    module = path_to_module(rel, (*roots, dependency_graph._TESTS))
     return [(module, False)] if module else []
 
 
@@ -301,9 +310,9 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
-def _path_re(root: Path) -> re.Pattern[str]:
+def _path_re(roots: tuple[SourceRoot, ...]) -> re.Pattern[str]:
     """A project path in shell text: one that starts at a source root's first directory or at a fixed other one."""
-    tops = dict.fromkeys([*(r.directory.split("/")[0] for r in declared_source_roots(root).roots), *_OTHER_DIRS])
+    tops = dict.fromkeys([*(r.directory.split("/")[0] for r in roots), *_OTHER_DIRS])
     return re.compile(rf"(?<![\w./$}}-])((?:{'|'.join(map(re.escape, tops))})/[\w./-]+)")
 
 
@@ -311,7 +320,7 @@ def _scan_text(text: str, base_dir: str, root: Path, known: list[str], scan: _Sc
     text = _normalize(_blank_shell_comments(text), base_dir)
     scan.texts.append(text)
     for module in _MODULE_AFTER_RE.findall(text):
-        path = _module_to_path(module, root)
+        path = resolve_module(module, root, scan.roots)
         if path is None:
             scan.errors.append(f"{where}: module {module} resolves to no file")
             continue
@@ -325,7 +334,7 @@ def _scan_text(text: str, base_dir: str, root: Path, known: list[str], scan: _Sc
                 scan.seeds.append((module + ".__main__", True))
             else:
                 scan.errors.append(f"{where}: package {module} has no __main__.py")
-    tokens = [m.group(1).rstrip(".,") for m in _path_re(root).finditer(text)]
+    tokens = [m.group(1).rstrip(".,") for m in _path_re(scan.roots).finditer(text)]
     for name in known:
         if re.search(rf"(?<![\w./$}}-]){re.escape(name)}(?![\w-])", text):
             tokens.append(name)
@@ -345,7 +354,7 @@ def _add_path(token: str, root: Path, known: list[str], scan: _Scan, where: str)
     if token in scan.visited:
         return
     scan.visited.add(token)
-    scan.seeds.extend(_py_seed(root, token))
+    scan.seeds.extend(_py_seed(token, scan.roots))
     body = target.read_text(encoding="utf-8")
     parent = posixpath.dirname(token)
     if token.endswith(".sh"):
@@ -392,17 +401,19 @@ def load(workflow: str | Path = WORKFLOW_REL, table: str | Path | None = None, r
     wf = yaml.safe_load(wf_path.read_text(encoding="utf-8")) or {}
     declared = declared_source_roots(base)
     errors = [] if declared.state == "declared" else [f"source roots: {declared.reason}"]
-    steps = _scan_workflow(wf, base, known, errors)
+    steps = _scan_workflow(wf, base, known, errors, declared.roots)
     smoke_rel = tbl.get("smoke_workflow")
     smoke_wf: dict[str, Any] = {}
     smoke: dict[str, _Scan] = {}
     if isinstance(smoke_rel, str) and (base / smoke_rel).is_file():
         smoke_wf = yaml.safe_load((base / smoke_rel).read_text(encoding="utf-8")) or {}
-        smoke = _scan_workflow(smoke_wf, base, known, errors)
-    return Coverage(root=base, steps=steps, table=tbl, errors=errors, smoke=smoke, smoke_wf=smoke_wf)
+        smoke = _scan_workflow(smoke_wf, base, known, errors, declared.roots)
+    return Coverage(root=base, steps=steps, table=tbl, errors=errors, source_roots=declared, smoke=smoke, smoke_wf=smoke_wf)
 
 
-def _scan_workflow(wf: dict[str, Any], base: Path, known: list[str], errors: list[str]) -> dict[str, _Scan]:
+def _scan_workflow(
+    wf: dict[str, Any], base: Path, known: list[str], errors: list[str], roots: tuple[SourceRoot, ...]
+) -> dict[str, _Scan]:
     steps: dict[str, _Scan] = {}
     for job_id, job in (wf.get("jobs") or {}).items():
         for index, step in enumerate(job.get("steps") or []):
@@ -410,7 +421,7 @@ def _scan_workflow(wf: dict[str, Any], base: Path, known: list[str], errors: lis
             if key in steps:
                 errors.append(f"duplicate step key {key}")
                 continue
-            scan = _Scan()
+            scan = _Scan(roots=roots)
             _scan_step(step, ".", base, known, scan, key)
             steps[key] = scan
     return steps

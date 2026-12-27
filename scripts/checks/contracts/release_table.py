@@ -9,6 +9,8 @@ CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
 from __future__ import annotations
 
 import argparse
+import sys
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,8 @@ def _loader() -> type[yaml.SafeLoader]:
         seen: set[Any] = set()
         for key_node, _value in node.value:
             key = loader.construct_object(key_node, deep=deep)
+            if not isinstance(key, Hashable):
+                raise yaml.YAMLError(f"line {key_node.start_mark.line + 1}: a key must be a plain value")
             if key in seen:
                 raise yaml.YAMLError(f"duplicate key {key!r}")
             seen.add(key)
@@ -152,11 +156,16 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--path")
     group.add_argument("--list", dest="kind")
     args = parser.parse_args(argv)
-    table = load()
+    try:
+        table = load()
+        listed = tracked_paths() if args.path is None else []
+    except (OSError, ValueError) as exc:
+        print("release_table: " + " ".join(str(exc).split()), file=sys.stderr)
+        return 1
     if args.path is not None:
         print(describe(args.path, table.resolve(args.path)))
         return 0
-    for path in tracked_paths():
+    for path in listed:
         if _kind(table.resolve(path)) == args.kind:
             print(path)
     return 0

@@ -6794,6 +6794,11 @@ c1, c10 (cl.3); c6 (cl.4); the parked status -- validate_platform_roadmap.
 > samples.plan_critic, Decision 229's 2026-12-15 Update): that sample's blind LLM judge, its recs and its
 > coordinator-started runs belong to that stage, not to this lane (operator 2026-12-14).
 
+> **Update (2026-12-24, PLAN-code-reviewer-flip, rec-6478):** cl.1's exclusion of Decision 229 cl.4's dual-run
+> stage covers code_reviewer's after-merge batch until T4.28 c7 (docs/contracts/persona-dual-run.yaml
+> samples.code_reviewer, Decision 229's 2026-12-24 Update): that batch's blind LLM judge, its recs and its
+> coordinator-started run belong to that stage, not to this lane (operator 2026-12-24).
+
 ---
 
 ## Decision 230: Production telemetry gets its own catalog -- an owner role per catalog, one login per catalog binding, operator admin verbs to create it, and only the telemetry functions on its prefixes (amends Decision 216 clauses 1 and 3, Decision 213 clauses 1, 3 and 5, Decision 126 and Decision 81 clause 6) (Decided)
@@ -6984,6 +6989,11 @@ child criteria; the self-review gap -- rec-4476.
 > calibration read-back, not a locked N.
 
 > **Amended by Decision 313 (2026-12-22):** cl.4's "plan-critique runs on every head SHA of a plan PR" now reads: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313 cl.1-3).
+
+> **Update (2026-12-24, PLAN-code-reviewer-flip, rec-6478):** cl.4's dual-run stage for code_reviewer continues
+> past its flip as one after-merge batch (docs/contracts/persona-dual-run.yaml samples.code_reviewer: a Claude
+> review of 30 merged code PRs, judged blind) until T4.28 c7's remove plan ends it (operator 2026-12-24). The
+> batch gates nothing. The flip was the operator's discretion on the probe result, not a locked N.
 
 ---
 

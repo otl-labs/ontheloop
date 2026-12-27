@@ -18,12 +18,13 @@ fields:
     iceberg_type: bigint
     nullable: true
     description: "Uncached input (prompt) tokens for this model_call: the prompt tokens the provider reports as neither a cache read nor a cache write, stored once on its single point row."
-    # tests/turn_capture/test_observations.py holds the claude_code mapping; rec-4028 (superseded) owned the other producers'.
-    semantics: "One of the four token classes stored on model_call (Decision 199, replacing the phase/step roll-up path). bigint. The four token classes are disjoint. tokens_input excludes tokens_cache_read and tokens_cache_creation, so a model_call's total prompt is tokens_input + tokens_cache_read + tokens_cache_creation, derived at read and never stored. An inclusive export such as OpenTelemetry's gen_ai.usage.input_tokens is that sum. Anthropic's input_tokens already means this; a producer for a provider that reports an inclusive prompt total subtracts the cached tokens it reports. Coverage (Decision 181 cl.2): the claude_code producer's one-to-one mapping is enforced by its tests; every other producer is an unenforced residual; the writer cannot decide disjointness from one row (Decision 210 cl.1)."
+    # tests/turn_capture/test_session_capture_conformance.py holds every adapter; test_litellm_usage.py beside it holds the vectors.
+    semantics: "One of the four token classes stored on model_call (Decision 199, replacing the phase/step roll-up path). bigint. The four token classes are disjoint. tokens_input excludes tokens_cache_read and tokens_cache_creation, so a model_call's total prompt is tokens_input + tokens_cache_read + tokens_cache_creation, derived at read and never stored. An inclusive export such as OpenTelemetry's gen_ai.usage.input_tokens is that sum. Anthropic's input_tokens already means this; a producer for a provider that reports an inclusive prompt total subtracts the cached tokens it reports. Coverage (Decision 181 cl.2): the capture port's conformance suite holds every adapter's token sums per class, and golden vectors hold the litellm mapping from the provider's own usage; the writer cannot decide disjointness from one row (Decision 210 cl.1)."
     populated_by: the claude_code and litellm producers, at the model_call point event.
     dq_intent:
       required_when: {event_kind: [point], observation_type: [model_call]}
     amendment_log:
+      - {date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "rec-7097: Coverage names the checks that hold every producer; no residual is left."}
       - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-10-16", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-cache-token-totals (rec-4333): the four token classes are disjoint; tokens_input is uncached prompt tokens only and total prompt is the sum of the three, derived at read.", migration_story: "No stored row changes: the claude_code producer already copies Anthropic usage, whose input_tokens excludes cache reads and writes, and the only reader, agent_run_token_rollup, already sums tokens_input as stored, so no existing verb output value changes."}
       - {date: "2026-09-24", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): population narrowed from the retired phase/step token roll-up path to the model_call point row only; added dq_intent.required_when."}
@@ -136,11 +137,11 @@ fields:
     iceberg_type: boolean
     nullable: true
     description: "Whether this model_call's four token classes are the call's final usage."
-    # rec-4408 owns the write-time leg.
-    semantics: "true when the source recorded the call as finished (Claude Code: the response record carries a stop_reason) or a final source replaced the record's usage (usage_source spawn_result); false marks the four classes as a lower bound, a snapshot taken while the response was still streaming, so a sum over such rows undercounts. NULL when the producer does not say (claude_code before parser_version 4). Set on model_call points only. Coverage (Decision 181 cl.2): model_call-only is not write-enforced (the grammar's null_or_zero_when reads false as 0); the claude_code producer is pinned by its tests, every other producer is an unenforced residual, and there is no write-time leg yet."
+    # rec-4408 owns the residual: its write-time leg refuses the break whichever producer sends it.
+    semantics: "true when the source recorded the call as finished (Claude Code: the response record carries a stop_reason) or a final source replaced the record's usage (usage_source spawn_result); false marks the four classes as a lower bound, a snapshot taken while the response was still streaming, so a sum over such rows undercounts. NULL when the producer does not say (claude_code before parser_version 4). Set on model_call points only. Coverage (Decision 181 cl.2): model_call-only is not write-enforced (the grammar's null_or_zero_when reads false as 0); the registered producers (claude_code, litellm) are pinned by their tests; any other producer is an unenforced residual until there is a write-time leg."
     populated_by: the claude_code and litellm producers, at the model_call point event.
     dq_intent: {}
-    amendment_log: [{date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
+    amendment_log: [{date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "rec-7097: Coverage counts the litellm producer as pinned; the residual is any other producer."}, {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
   usage_source:
     type: str
     iceberg_type: string
@@ -170,20 +171,20 @@ fields:
     iceberg_type: bigint
     nullable: true
     description: "Provider-reported cache-write tokens of this model_call with a 1-hour cache lifetime: a subset of tokens_cache_creation, never a fifth billing class."
-    # rec-4408 owns the write-time leg.
-    semantics: "Cache writes are priced by lifetime, so cost at read needs the split. NULL when the provider did not report it; never a local estimate. The pair's sum is at most tokens_cache_creation; only each column's own bound is write-enforced, because the row-rule grammar has no sum leg. Coverage (Decision 181 cl.2): the claude_code producer is pinned by its tests; every other producer is an unenforced residual; there is no write-time sum leg yet."
+    # rec-4408 owns the residual: its write-time leg refuses the break whichever producer sends it.
+    semantics: "Cache writes are priced by lifetime, so cost at read needs the split. NULL when the provider did not report it; never a local estimate. The pair's sum is at most tokens_cache_creation; only each column's own bound is write-enforced, because the row-rule grammar has no sum leg. Coverage (Decision 181 cl.2): the registered producers (claude_code, litellm) are pinned by their tests; any other producer is an unenforced residual until there is a write-time sum leg."
     populated_by: the claude_code and litellm producers, at the model_call point event.
     dq_intent: {at_most: tokens_cache_creation}
-    amendment_log: [{date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
+    amendment_log: [{date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "rec-7097: Coverage counts the litellm producer as pinned; the residual is any other producer."}, {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
   cache_creation_5m_tokens:
     type: int
     iceberg_type: bigint
     nullable: true
     description: "Provider-reported cache-write tokens of this model_call with a 5-minute cache lifetime: a subset of tokens_cache_creation, never a fifth billing class."
-    # rec-4408 owns the write-time leg.
-    semantics: "Cache writes are priced by lifetime, so cost at read needs the split. NULL when the provider did not report it; never a local estimate. The pair's sum is at most tokens_cache_creation; only each column's own bound is write-enforced, because the row-rule grammar has no sum leg. Coverage (Decision 181 cl.2): the claude_code producer is pinned by its tests; every other producer is an unenforced residual; there is no write-time sum leg yet."
+    # rec-4408 owns the residual: its write-time leg refuses the break whichever producer sends it.
+    semantics: "Cache writes are priced by lifetime, so cost at read needs the split. NULL when the provider did not report it; never a local estimate. The pair's sum is at most tokens_cache_creation; only each column's own bound is write-enforced, because the row-rule grammar has no sum leg. Coverage (Decision 181 cl.2): the registered producers (claude_code, litellm) are pinned by their tests; any other producer is an unenforced residual until there is a write-time sum leg."
     populated_by: the claude_code and litellm producers, at the model_call point event.
     dq_intent: {at_most: tokens_cache_creation}
-    amendment_log: [{date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
+    amendment_log: [{date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "rec-7097: Coverage counts the litellm producer as pinned; the residual is any other producer."}, {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
 amendment_log:
   - {date: "2026-12-22", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-model-usage-contract (rec-6454): created from telemetry_observations.yaml; its 16 usage and cost fields moved here verbatim with their field amendment rows."}

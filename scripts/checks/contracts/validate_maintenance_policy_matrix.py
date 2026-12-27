@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -29,11 +29,17 @@ from src.common.ducklake_maintenance_scope import VERB_UNIVERSE
 from src.common.ducklake_maintenance_scope import class_universe as _scope_class_universe
 from src.common.ducklake_partition_spec import ducklake_adapter
 
+_SIDECAR_PATH: Path
 
-def __getattr__(name: str) -> Path:
+
+def _lazy_attr(name: str) -> Path:
     if name == "_SIDECAR_PATH":
         return role("field_semantics_static", resolve(_common.ROOT))
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 def _declared_class_universe() -> set[str]:

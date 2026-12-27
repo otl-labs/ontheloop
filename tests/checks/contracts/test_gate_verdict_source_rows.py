@@ -46,7 +46,7 @@ def _in_session_base() -> dict[str, str]:
 
 def test_rows_read_the_flipped_sources() -> None:
     expected = dict.fromkeys(mc.PERSONA_CLASSES, "in_session")
-    expected["plan_critic"] = "actions"
+    expected["plan_critic"] = expected["code_reviewer"] = "actions"
     assert _real_sources() == expected
 
 
@@ -75,11 +75,7 @@ def test_persona_classes_match_the_registry_and_the_rows() -> None:
 
 
 def test_a_two_actions_copy_names_each_class_only() -> None:
-    data = yaml.safe_load(_text(_CONFIG))
-    for row in data["settings"]:
-        if row["id"] == "gates.plan_critic.verdict_source":
-            row["defaults"] = {"local": "actions", "cloud": "actions"}
-    sources = mc.verdict_sources(yaml.safe_dump(data))
+    sources = mc.verdict_sources(_with("plan_critic", "actions"))
     assert isinstance(sources, dict)
     assert mc.persona_checks(sources, "plan") == [mc.persona_check_name("plan_critic")]
     assert mc.persona_checks(sources, "code") == []

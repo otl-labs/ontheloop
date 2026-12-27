@@ -32,7 +32,7 @@ def test_plan_critic_verdict_source_reads_actions() -> None:
     sources = mc.verdict_sources(_text(_CONFIG))
     assert isinstance(sources, dict), sources
     assert sources["plan_critic"] == "actions"
-    assert sources["code_reviewer"] == "in_session" and sources["decision_scout"] == "in_session"
+    assert sources["decision_scout"] == "in_session"
     assert _row("gates.plan_critic.advisory_runs")["defaults"] == {"local": "enabled", "cloud": "enabled"}
     assert ".claude/commands/plan.md" in _row("gates.plan_critic.verdict_source")["readers"]
 
