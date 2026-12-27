@@ -23,6 +23,7 @@ import yaml
 
 from scripts.checks.deps import fast_tier_env as fte
 from scripts.checks.deps.fast_tier_harness_support import requirement_rels
+from scripts.checks.deps.package_install import EXTRAS, PACKAGE
 from scripts.paths import release_root
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -487,6 +488,23 @@ class TestInstallSequenceMatchesCi:
         ]
 
         assert installed == list(requirement_rels())
+        assert re.findall(r"-e\s+\"(\S+)\"", step["run"]) == [PACKAGE + EXTRAS]
+
+    @pytest.mark.parametrize("uv", [True, False])
+    def test_the_package_is_installed_last_from_its_own_checkout(
+        self, repo: Path, cache: Path, monkeypatch: pytest.MonkeyPatch, uv: bool
+    ) -> None:
+        monkeypatch.setattr(fte.shutil, "which", lambda name: "/opt/uv" if uv else None)
+        package = repo / PACKAGE
+        package.mkdir(parents=True)
+        (package / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+        runner = FakeRunner()
+
+        fte.ensure_env(repo, cache_root=cache, runner=runner, today=DAY)
+
+        assert runner.commands[-1][-2:] == ["-e", f"{package}{EXTRAS}"]
+        assert "install" in runner.commands[-1]
+        assert "-r" not in runner.commands[-1]
 
 
 class TestCli:
