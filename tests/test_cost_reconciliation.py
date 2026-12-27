@@ -33,7 +33,7 @@ from scripts.cost_reconciliation import (
     main,
     reconcile,
 )
-from scripts.ops_portal.closure_gate import AwaitingProofRefused
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
 
 FIXTURES = Path("tests/fixtures/cost_reconciliation")
 TRIPPED = FIXTURES / "snapshot_tripped.json"
@@ -550,3 +550,31 @@ def test_awaiting_proof_close_is_held() -> None:
         result = reconcile(str(CLEAN), "2026-06", dry_run=False)
     actions = [a["action"] for a in result["actions"]]
     assert actions == ["held", "close", "close", "close", "close"]
+
+
+def test_refused_close_does_not_stop_other_triggers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    keys = [c.key for c in evaluate_triggers(load_snapshot(str(CLEAN)), load_config())]
+    ids = {key: f"rec-{n}" for n, key in enumerate(keys, start=201)}
+    refused = {"rec-201", "rec-203"}
+    asked: list[str] = []
+
+    def update_rec(rec_id: str, fields: dict, **kwargs: object) -> bool:
+        asked.append(rec_id)
+        if rec_id in refused:
+            raise AcceptanceVerdictRefused(f"{rec_id}: acceptance is no registered probe")
+        return True
+
+    report = tmp_path / "report.md"
+    with (
+        patch("scripts.ops_data_portal.file_rec"),
+        patch("scripts.ops_data_portal.update_rec", side_effect=update_rec),
+        patch("scripts.cost_reconciliation.find_open_cost_rec_for", side_effect=ids.get),
+    ):
+        code = main(["--invoice", str(CLEAN), "--month", "2026-06", "--report-out", str(report)])
+    out, err = capsys.readouterr()
+    assert code == 1
+    assert asked == list(ids.values())
+    assert "PASS" in out and "PASS" in report.read_text(encoding="utf-8")
+    for key, rec_id in ids.items():
+        assert (f"{key}: close -> {rec_id}" in out) == (rec_id not in refused)
+        assert (f"{key}: {rec_id}: acceptance is no registered probe" in err) == (rec_id in refused)

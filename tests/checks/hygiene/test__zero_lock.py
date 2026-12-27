@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -193,6 +195,90 @@ def test_base_blob_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setattr(lock, "_git", failing)
     findings = _locks(_run(root))
     assert findings and all("git show" in f and "nope" in f for f in findings)
+
+
+@pytest.mark.parametrize(
+    ("cause", "said", "then"),
+    [
+        ("classification", "expected ',' or ']'", "scripts/zero held no module-location roots"),
+        ("ls-tree", "boom", "zero lock: git ls-tree"),
+    ],
+)
+def test_a_gated_count_that_cannot_be_made_is_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, said: str, then: str
+) -> None:
+    moved = {"scripts/hot/r.py": None, "scripts/zero/r.py": ROOT + BULK}
+    root = _repo(tmp_path, {**moved, **({CLS_PATH: "directories: [unclosed\n"} if cause == "classification" else {})})
+    real = lock._common.run
+
+    def failing(cmd: list[str], **kwargs: object):  # type: ignore[no-untyped-def]
+        if cmd[1] == "ls-tree" and cause == "ls-tree":
+            return subprocess.CompletedProcess(cmd, 128, b"", b"boom")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(lock._common, "run", failing)
+    unheld, next_one = _locks(_run(root))
+    assert "cannot be counted" in unheld and said in unheld and then in next_one
+
+
+def test_a_file_that_cannot_be_read_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {"scripts/zero/new.py": SITE, "scripts/hot/h.py": BULK}, {"scripts/zero/y.py": "x = 1\n"})
+    real = Path.read_text
+
+    def refused(self: Path, *args: str, **kwargs: str) -> str:
+        if self.name == "y.py":
+            raise PermissionError(13, "refused", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    unread, _again, held = _locks(_run(root))
+    assert "cannot read scripts/zero/y.py" in unread and "scripts/zero/new.py:1" in held
+
+
+def test_a_base_file_the_tree_lacks_is_read_from_git(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE}, {"scripts/zero/far.py": SITE})
+    _git(root, "update-index", "--skip-worktree", "scripts/zero/far.py")
+    (root / "scripts/zero/far.py").unlink()
+    assert _locks(_run(root)) == []
+
+
+def test_every_helper_states_its_types() -> None:
+    source = Path(lock.__file__).read_text(encoding="utf-8")
+    functions = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef)]
+    untyped = [
+        f"{f.name}:{a.arg}"
+        for f in functions
+        for a in (*f.args.posonlyargs, *f.args.args, *f.args.kwonlyargs, f.args.vararg, f.args.kwarg)
+        if a is not None and a.annotation is None and a.arg != "self"
+    ]
+    assert functions and not untyped and all(f.returns is not None for f in functions)
+    assert "type: ignore" not in source
+
+
+def test_directories_are_listed_once_however_many_are_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    changed = {f"scripts/{d}/{f}.py": "x = 2\n" for d, f in (("zero", "z"), ("gone", "g"), ("paths", "other"))}
+    root = _repo(tmp_path, changed)
+    base = lock._common.status_diff_base(root)
+    real, placed = lock._dir, Counter[str]()
+
+    def counted(rel: str) -> str:
+        placed[rel] += 1
+        return real(rel)
+
+    monkeypatch.setattr(lock, "_dir", counted)
+    failed: list[str] = []
+    pairs = [(rel, rel) for rel in changed]
+    lock.check_zero_dirs(
+        root, base, pairs, failed, roots_of=lambda _t: [], gated_of=lambda _m, _t, _s: [], trees=host.TREES, exempt=()
+    )
+    assert failed == [] and placed["scripts/cold/c.py"] == 2
+
+
+def test_an_unchanged_module_that_does_not_parse_leaves_its_directory_locked(tmp_path: Path) -> None:
+    base: dict[str, str | None] = {"scripts/zero/broken.py": "def broken(:\n"}
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE}, base)
+    (finding,) = _run(root)
+    assert finding.startswith("zero lock: scripts/zero held no gated") and "scripts/zero/z.py:1" in finding
 
 
 def test_lock_is_classified_repository_only() -> None:

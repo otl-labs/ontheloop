@@ -16,6 +16,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts.validate_ports_contract import validate_ports_contract
+from scripts.decisions import ids
 
 _REPO = Path(__file__).resolve().parents[3]
 _COPIED = (
@@ -362,3 +363,14 @@ def test_rejects_a_cloud_input_of_the_wrong_shape(
 ) -> None:
     _mutate(root, lambda d: d.update({key: value}), rel=f"docs/contracts/{name}")
     _expect_failure(root, capsys, needle)
+
+
+def test_the_id_grammar_is_read_once_per_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _mutate(root, lambda d: d["coupling_findings"][0].update(location="dec-211", owning_item="otl-212"))
+    _mutate(root, lambda d: d["structural_assumptions"][0].update(location="otl-212", owning_item="dec-211"), _SIBLING)
+    opened: list[str] = []
+    real = ids.contract_schema
+    monkeypatch.setattr(ids, "contract_schema", lambda name: opened.append(name) or real(name))
+    failed: list[str] = []
+    validate_ports_contract(failed, root=root)
+    assert (failed, opened) == ([], [ids.GRAMMAR_CONTRACT])
