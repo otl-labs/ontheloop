@@ -15,7 +15,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-7444 (Medium, ws-agents-in-github, tag transcript-search), which rec-6636's
   comparison waits for. No tier_item is targeted and no exit criterion closes.
 closes_criteria: []
-cites: [dec:239, dec:270, dec:272, dec:279, dec:282, dec:79, dec:84, dec:167, dec:255, dec:207, dec:236]
+cites: [dec:239, dec:270, dec:272, dec:279, dec:246, dec:167, dec:282, dec:84, dec:207, dec:236, dec:255, dec:79, dec:249]
 amends: [dec:239]
 introduces: [transcript-last-rows-decision]
 scope:
@@ -36,17 +36,18 @@ scope:
       without="content") with the scope narrowed to the asked ids inside the dedupe (session_id is in the grain key, so the
       winners and the conflicts are the same), then per session the rows with origin agent and purpose response or tool_input,
       ranked by the slice verb's own order (_SLICE_ORDER), the last $last_rows of them, and only those rows' text joined last
-      by _SAME_KEY and _SAME_FORM. Every asked session yields a row, all NULL past its id when it wrote none, and carries its
-      conflicted_grain_keys (Decision 207). The ids and the row count are bound values, never SQL text.
+      by _SAME_KEY and _SAME_FORM. Every asked session yields a row, its row columns NULL when the agent wrote none, with
+      its conflicted_grain_keys (Decision 207) and stored (whether any transcript row exists for the id). The ids and the row count are bound values, never SQL text.
   - file: src/lambdas/ducklake_telemetry_content_reader/last_rows.py
     action: Create
     purpose: >-
       last_rows_values(entry, params): bind_values first, then session_ids a list of 1 to 50 unique canonical ids filed under
       one UTC day (their id time prefix, which is the day partition) and last_rows 1 to 10, default 4; a refusal is the 400
-      named_read_input, naming the param and never a value. read_sessions: params and cl.4's 90 days are checked before any
-      connection (404 outside_read_window), the asked ids go to the access log, then one statement on the warm connection.
-      serve_last_rows: {sessions [{session_id, rows, conflicts}] in the asked order, unserved, served_bytes, detector,
-      data_class}. A row is the slice row without step. Sessions are served whole until the next would pass
+      named_read_input, naming the param and never a value. read_sessions: params first; the asked ids go to the access log as
+      soon as they validate, so the 404 of the next check names them too; cl.4's 90 days before any connection (404
+      outside_read_window); then one statement on the warm connection.
+      serve_last_rows: {sessions [{session_id, rows, conflicts}] in the asked order, not_found (ids with no stored
+      transcript row), unserved, served_bytes, detector, data_class}. A row is the slice row without step. Sessions are served whole until the next would pass
       masked.SESSION_BUDGET_BYTES or less than masked.MIN_REMAINING_MS is left; that one and every later one are in
       unserved; the first is always served. A row is cut at 2,000,000 // last_rows bytes with the slice verb's elision line and elided_bytes.
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.slice, src.lambdas.ducklake_telemetry_content_reader.window_search]
@@ -74,8 +75,8 @@ scope:
   - file: docs/contracts/ducklake_telemetry_content_reader.yaml
     action: Modify
     purpose: >-
-      Names the verb, its params, caps and envelope, that unserved and elided_bytes say what was left out, and that a session
-      with rows [] holds no agent-written row or is unknown; the access-log invariant's field set gains session_ids; the
+      Names the verb, its params, caps and envelope, that unserved, not_found and elided_bytes say what was left out, and that
+      rows [] means a stored session whose agent wrote no such row; the access-log invariant's field set gains session_ids; the
       90-day texts say decided from the session ids; the 200 text says this verb carries masked_sha256 only. One terse
       amendment_log row (Decision 282).
   - file: docs/contracts/read-engine.yaml
@@ -86,7 +87,7 @@ scope:
     purpose: >-
       Over a real DuckDB catalog of the golden corpus: test_last_rows_equal_each_sessions_own_slice (rec-7444's acceptance;
       every session of every corpus tree, last_rows 1 and 4, 50 ids a call) and
-      test_a_conflicted_key_and_an_unknown_session_are_reported_per_session. duckdb by importorskip with an env reason.
+      test_unknown_sessions_and_conflicted_keys_are_named_per_session. duckdb by importorskip with an env reason.
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_last_rows.py
     action: Create
     purpose: >-
@@ -95,7 +96,7 @@ scope:
       (byte budget and remaining time, the first always served).
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_access_log.py
     action: Modify
-    purpose: The closed field set gains session_ids; new test_last_rows_read_logs_every_session_asked_for.
+    purpose: The closed field set gains session_ids; new test_last_rows_read_logs_every_session_asked_for (a served read, and the 404 outside the read window).
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
     action: Modify
     purpose: >-
@@ -119,7 +120,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - rec-7444's acceptance node passes over a real DuckDB catalog - for every session of the golden corpus the rows equal the last agent rows of that session's own slice.
   - Every served row is masked whole before it is cut, and no answer carries the raw content_sha256.
-  - Every asked session is either served whole or in unserved; a cut row carries its elided_bytes.
+  - Every asked id is served whole, in unserved or in not_found; a cut row carries its elided_bytes.
   - One access line per read, with every asked id in session_ids.
   - The five existing content verbs' answers and describe entries are unchanged.
   - After the operator-approved deploy, one live call for up to 50 runs of a busy day answers inside the 120 s limit with the same rows as single-session slices, and the proof records its wall time and run count.
@@ -130,7 +131,7 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest
       "tests/common/test_content_last_rows_verb.py::test_last_rows_equal_each_sessions_own_slice"
-      "tests/common/test_content_last_rows_verb.py::test_a_conflicted_key_and_an_unknown_session_are_reported_per_session"
+      "tests/common/test_content_last_rows_verb.py::test_unknown_sessions_and_conflicted_keys_are_named_per_session"
       tests/common/test_content_window_search.py -q
     expected: exit 0; the two new nodes are red before (verb absent), the window search module green before and after
     fix_if: any difference from the slice rows - fix the statement, never the comparison
@@ -212,7 +213,7 @@ verification_plan:
       reader, began = content_reader(), time.monotonic()
       (env,) = reader.named("transcript_last_rows_masked", session_ids=ids)
       took, served = time.monotonic() - began, env["sessions"]
-      assert len(served) + len(env["unserved"]) == len(ids) and any(s["rows"] for s in served)
+      assert not env["not_found"] and len(served) + len(env["unserved"]) == len(ids) and any(s["rows"] for s in served)
       for s in (served[0], served[len(served) // 2], served[-1]):
           (one,) = reader.named("transcript_slice_masked", session_id=s["session_id"], from_step=0,
                                 purposes=["response", "tool_input"], max_row_bytes=1000000, max_bytes=5000000)
@@ -294,10 +295,17 @@ constraints:
   - Planted sensitive values in tests are synthetic; no transcript text in a test, log, PR or proof (Decision 290).
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - >-
+    Decision-scout round 1 (head 109d01fa) FLAGS_FOUND. CITE: 239, 270, 272, 279, 246, 167, 282, 84, 207, 236, 255, 79, 249.
+    WARN 239 cl.4 (a 404 read would log no session): folded, the ids are logged before the window check. NOTE 215 (an unknown
+    id read like a run with no answer): folded, not_found, in the wording too. NOTE 272 (the size fallback sat outside the
+    deploy's watched set): folded. Decisions triaged: 266 of 266. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6.
+    Serves: NS.5 4/5 -- the Intent needs data no named verb serves in usable time, and the approach adds a closed,
+    self-describing verb with its rules server-side.
   - "Operator 2026-12-27 15:10Z: agreed to the batch read, with a new Decision's wording and one content reader deploy to approve; more reads at once was rejected as not scalable; clustering is rec-7439, planned separately."
   - "BUILD WAITS for PR 3631 (rec-6276: window_search.py, day_in_read_window, access-log days) on main, and for PRs 3537, 3539 and 3567, which land one at a time from the evening of 2026-12-27. The slice and search row shapes here are that branch's."
   - "Prototype on PR 3631's head 174efab7: /mnt/project-files/persona-comparison-speed-rec-6636/batch-read-prototype.patch (all source files and the golden equality test, green; the companion test and contract edits are not in it)."
-  - "Measured on the prototype, local, a made-up day of 100,000 rows, 25 ms a request and an assumed 75 MB/s: one session 3.8 s, 40 sessions 8.9 s, 50 sessions 8.9 s, process memory 690 MB at most with the reader's own settings. UNPROVEN until step 5: the same call on the live function, estimated 10 to 12 s."
+  - "Measured on the prototype, local, a made-up day of 100,000 rows, 25 ms a request and an assumed 75 MB/s: one session 3.9 s, 50 sessions 9.0 s in 77 requests, process memory 690 MB at most with the reader's own settings. UNPROVEN until step 5: the same call on the live function, estimated 10 to 12 s."
   - "The reader still runs one call at a time (reserved concurrency 1). A 50-session call holds it for about three single reads' time and replaces 50."
   - "First consumer: rec-6636's comparison (its own plan, after this one is on main; its build waits for step 4). No command-line surface is added; a caller uses read_route.content_reader."
   - "Neighbours: rec-6638 (PLAN-mask-literal-skip) edits src/sensitive_values only and needs its own content reader deploy; if both are on main one approved deploy carries both. rec-7439 rewrites transcript files, not this statement."
@@ -315,12 +323,19 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Relief step first: with PR 3631 on main, run plan_obligations --plan on this plan. If src/common/ducklake_content_read_verbs.py has fewer than 45 SLOC of headroom, put the constants and LAST_ROWS_SQL in src/common/ducklake_content_last_rows.py through a plan amendment, never a budget raise (Decision 128). If test_handler.py has no line left, first move its test_search_param_errors_are_400_before_connect_without_echo node, unchanged, to test_search.py, also by amendment."
+  - "Relief step first: with PR 3631 on main, run plan_obligations --plan on this plan. If src/common/ducklake_content_read_verbs.py has fewer than 45 SLOC of headroom, stop for a plan amendment: a split module must join the deploy channel's watched set and CODEOWNERS (Decision 272 cl.1), and a budget raise is never the answer (Decision 128). If test_handler.py has no line left, first move its test_search_param_errors_are_400_before_connect_without_echo node, unchanged, to test_search.py, also by amendment."
   - Fill the sidecar's two blocks into docs/DECISIONS.md with the next free number and the date.
   - "Source: apply the prototype patch, then finish verb_outputs.py, the manifest notes and the two contracts."
   - "Tests: the new nodes first, red, then the companion roster edits named in scope."
   - Execute Verification Plan steps 1 to 3 -- loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - "Before the merge: the PR edits four CODEOWNERS paths (the reader package, the verbs file, the reader's contract, its tests), so it needs the operator's GitHub approval of the final diff (Decision 246 cl.4)."
   - "After the merge: ask the operator by name for the content reader deploy, then steps 4 and 5 and the proof PR."
   - "Report: what was implemented, verification results"
 rollback: Revert the merge; the next approved content reader deploy serves the five earlier verbs. No table or stored row changes.
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:f2a4f1222c69d00433500691333e229a57ff74bfef99505a22b012c96502a791"  # pragma: allowlist secret
+  - {gate: wording-check, round: 1, verdict: PASS, digest: 27e0253792ad008207022ab5cd7b582a481d6bf3b67e142f13cee490ed20c8a1, base: b4fba2811d4112b645cf8e5493ffd1785b10e217, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 456354a11884003390edee5bde267f8d412d189da0e5f4a96d758e2b5c04e08c, base: 7df676724c19f5cce00b3a4c865803ec3d6263c3, selection: complete}  # pragma: allowlist secret
