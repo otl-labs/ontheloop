@@ -136,3 +136,18 @@ def test_the_grammar_refuses_a_malformed_uncovered_by(tmp_path: Path, spec: Any)
 @pytest.mark.parametrize("trigger", [None, {"action": "Create"}, {"file_pattern": ""}, {"file_pattern": "("}])
 def test_a_trigger_without_a_usable_pattern_sets_nothing_off(tmp_path: Path, trigger: Any) -> None:
     assert _hits(tmp_path, trigger, "a") == ([], None)
+
+
+def test_hits_never_raises_on_a_malformed_rule_or_row(tmp_path: Path) -> None:
+    good = {"file": "a.py", "action": "Create"}
+    created: Any = {"trigger": {"file_pattern": "a", "action": "Create"}}
+    for rule in (None, "text", [], {}):
+        assert plan_rule_triggers.hits(rule, [good], tmp_path) == ([], []), rule  # type: ignore[arg-type]
+    for pattern in ("a{99999999999999999999}", "(" * 5000 + ")" * 5000):
+        found, (problem,) = plan_rule_triggers.hits({"trigger": {"file_pattern": pattern}}, [good], tmp_path)
+        assert found == [] and problem.startswith("file_pattern is too large to compile")
+    rows: list[Any] = [None, "a.py", [], {}, {"action": "Create"}, {"file": None, "action": "Create"}, {"file": "a.py"}, good]
+    found, problems = plan_rule_triggers.hits(created, rows, tmp_path)
+    assert [row for row, _ in found] == [good] and problems == []
+    found, _ = plan_rule_triggers.hits({"trigger": {"file_pattern": "a"}}, rows, tmp_path)
+    assert [row for row, _ in found] == [{"file": "a.py"}, good]

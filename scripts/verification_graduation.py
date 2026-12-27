@@ -25,6 +25,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from scripts.checks._scaffolding import _excluded_and_absent, _excluded_heavy_import_names
 from scripts.checks.verification import _graduation_git
@@ -82,12 +83,20 @@ def entries_rel() -> Path:
     return registry_dir_rel() / ENTRIES_DIRNAME
 
 
-def __getattr__(name: str) -> Path:
+REGISTRY_DIR_REL: Path
+REGISTRY_ENTRIES_REL: Path
+
+
+def _lazy_attr(name: str) -> Path:
     if name == "REGISTRY_DIR_REL":
         return registry_dir_rel()
     if name == "REGISTRY_ENTRIES_REL":
         return entries_rel()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 def shard_path_for(check_id: str, repo_root: str | Path | None = None) -> Path:

@@ -25,8 +25,9 @@ from typing import TYPE_CHECKING
 
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _amendment_retention, _evaluator_coverage, _population, _ratchet, _shared
+from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.contract_rules import parse_yaml
-from scripts.paths import CONTRACTS_REL, contract, current, role
+from scripts.paths import CONTRACTS_REL, contract, current, role, role_rel
 from scripts.paths import contracts_dir as _contracts_dir
 
 if TYPE_CHECKING:
@@ -435,10 +436,18 @@ def validate_contract_drift(
         pins, pin_errors = _population.validate_ratchet_pins(rows)
         pin_errors += _ratchet.pins_in_contract(target_dir / _CONTRACT_POPULATION)
         if baseline_available and rows is not None:
-            pin_errors += _ratchet.pins_lost(rows, _base_reader)
-            for key in pins:
-                pin_errors += _population.check_pin_direction(key, rows, pins[key], base_reader=_base_reader)
+            rows_base = role_rel_at_ref(project_root, str(merge_base), _evaluator_coverage.ROWS_ROLE)
+            pin_errors += _ratchet.pins_lost(rows, _base_reader, rows_base)
+            for key, pin in pins.items():
+                pin_errors += _population.check_pin_direction(key, rows, pin, base_reader=_base_reader, base_rel=rows_base)
         failed.extend(f"Contract drift (ratchet): {err}" for err in pin_errors)
+        if baseline_available and rows is not None and rows.is_file():
+            rows_rel = role_rel(_evaluator_coverage.ROWS_ROLE)
+            try:
+                log_errors = _amendment_retention.rows_file_messages(rows_rel, _base_reader(rows_base), rows.read_bytes())
+            except OSError as exc:
+                log_errors = [f"{rows_rel}: {exc}"]
+            failed.extend(f"Contract drift (amendment): {err}" for err in log_errors)
         if not pins and not pin_errors:
             print("  Ratchet: not examined -- no pins are listed for this project.")
 

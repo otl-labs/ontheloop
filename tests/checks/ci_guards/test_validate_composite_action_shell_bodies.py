@@ -6,6 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 from scripts.checks.ci_guards.validate_composite_action_shell_bodies import (
     _R1_KNOWN_VIOLATORS,
     _R3_SPEC,
@@ -564,10 +566,7 @@ class TestKnownViolatorBaselineRegistration:
             "outputs:\n"
             "  routed:\n"
             f"    value: ${{{{ steps.{step_id}.outputs.routed }}}}\n"
-            "runs:\n"
-            "  using: composite\n"
-            "  steps:\n"
-            f"    - id: {step_id}\n"
+            f"runs:\n  using: composite\n  steps:\n    - id: {step_id}\n"
             "      shell: bash\n"
             '      run: |\n        echo "routed=true" >> "$GITHUB_OUTPUT"\n',
         )
@@ -582,3 +581,10 @@ def test_declares_the_composite_bodies_it_scanned() -> None:
     scan = scan_repository()
     assert declared(validate_composite_action_shell_bodies) == ("examined", sum(map(len, scan.values())))
     assert sum(map(len, scan.values())) > len(scan["r3_bodies"]) > 0
+
+
+def test_counts_every_inline_body_thin_adapters_included() -> None:
+    manifests = [yaml.safe_load(path.read_text(encoding="utf-8")) for path in _iter_manifests()]
+    bodies = sum(len(_inline_shell_steps(manifest)) for manifest in manifests)
+    assert declared(validate_composite_action_shell_bodies) == ("examined", bodies)
+    assert scan_repository()["r3_exempt_adapters"]

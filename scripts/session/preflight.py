@@ -22,7 +22,7 @@ from pathlib import Path  # noqa: F401  (kept for back-compat test patch targets
 from typing import Any, Callable
 
 from scripts import paths
-from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
 from scripts.preflight import (
     alerts,
     awaiting_proof,
@@ -155,9 +155,13 @@ from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F40
 
 
 def _past_refused_close(escalate: Callable[..., dict[str, Any] | None], *args: Any) -> dict[str, Any] | None:
-    """escalate(*args), with a close the gate refuses named and returned as action "refused"; main then exits 1."""
+    """escalate(*args), with a close the gate refuses named and returned as action "refused"; main then exits 1. A close
+    held for a post-merge proof is returned as "held", which leaves the exit code alone."""
     try:
         return escalate(*args)
+    except AwaitingProofRefused as exc:
+        print(f"held: {exc}", file=sys.stderr)
+        return {"action": "held", "reason": str(exc)}
     except AcceptanceVerdictRefused as exc:
         print(f"REFUSED CLOSE {exc}", file=sys.stderr)
         return {"action": "refused", "reason": str(exc)}

@@ -38,7 +38,7 @@ def _load_yaml(path: Path) -> tuple[Any, str | None]:
 
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8")), None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         return None, f"{path.name}: {exc}"
 
 
@@ -174,20 +174,20 @@ def load_coverage_from(path: Path) -> dict[str, CoverageRow] | str:
     if table is None:
         return {}
     if not isinstance(table, dict):
-        return "coverage table: evaluator_coverage is not a mapping"
+        return f"coverage table: {path.name}: evaluator_coverage is not a mapping"
     rows: dict[str, CoverageRow] = {}
     for name, row in table.items():
         if not isinstance(row, dict) or not set(row) <= {"triggers", "asserts"}:
-            return f"coverage table: {name} must be a mapping with only triggers or asserts"
+            return f"coverage table: {path.name}: {name} must be a mapping with only triggers or asserts"
         lists = {}
         for key in ("triggers", "asserts"):
             if key in row:
                 value = row[key]
                 if not isinstance(value, list) or not value or not all(isinstance(v, str) and v for v in value):
-                    return f"coverage table: {name}.{key} must be a non-empty list of strings"
+                    return f"coverage table: {path.name}: {name}.{key} must be a non-empty list of strings"
                 lists[key] = tuple(value)
         if len(lists) != 1:
-            return f"coverage table: {name} must list exactly one of triggers or asserts"
+            return f"coverage table: {path.name}: {name} must list exactly one of triggers or asserts"
         rows[str(name)] = CoverageRow(**lists)
     return rows
 

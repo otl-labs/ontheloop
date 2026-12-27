@@ -10,7 +10,11 @@ from scripts.checks.contracts._shared import _load_prompt_compliance
 
 @registry.register("validate_prompt_compliance", owner="platform")
 def validate_prompt_compliance(failed: list[str]) -> None:
-    """Run prompt compliance checks against declared behavioural invariants."""
+    """Run prompt compliance checks against declared behavioural invariants.
+
+    Declares examined(prompt files that set an invariant a rule reads) (Decision 170). With no such file the domain is
+    empty, examined(0), with or without an execution state; only when one exists is an absent state skipped().
+    """
     print("\n=== Prompt compliance check ===")
     compliance = _load_prompt_compliance()
     if compliance is None:
@@ -39,7 +43,7 @@ def validate_prompt_compliance(failed: list[str]) -> None:
 
     for prompt_file in prompt_files:
         invariants = compliance.parse_invariants(prompt_file)
-        if not invariants:
+        if not invariants or not compliance.judged_invariants(invariants):
             continue
         examined += 1
 
@@ -48,14 +52,15 @@ def validate_prompt_compliance(failed: list[str]) -> None:
         step_violations = compliance.check_retro_lite_compliance(invariants, retro_entries, execution_state)
         violations.extend(f"{prompt_file.name}: {v}" for v in step_violations)
 
-    if execution_state is None:
+    if examined and execution_state is None:
         registry.skipped("no execution state to hold the prompts' invariants against")
     else:
-        registry.examined(examined, unit="prompt_files_with_invariants")
+        registry.examined(examined, unit="prompt_files_a_rule_judges")
     if violations:
         print("Prompt compliance violations:")
         for v in violations:
             print(f"  - {v}")
         failed.append("Prompt compliance check")
     else:
-        print(f"Prompt compliance: {len(prompt_files)} file(s) checked, no violations.")
+        judged = 0 if execution_state is None else examined
+        print(f"Prompt compliance: {judged} of {len(prompt_files)} file(s) judged by a rule, no violations.")

@@ -1,0 +1,162 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: shared-view-names-its-reads
+intent: >-
+  A test records every file the rule ratchet reads for a table and requires each one to stop the ratchet from reusing the head
+  view as the merge-base view, so a read added later cannot hide a loosened rule; the reuse also states that both views are only
+  read from there on (rec-7323, the code review follow-up of rec-6704).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: true
+plan_path: docs/plans/PLAN-shared-view-names-its-reads.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7323 (Low, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:210]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/_rule_ratchet.py
+    action: Modify
+    purpose: >-
+      One comment line above `base = head` in ratchet_errors: "One object on both sides: nothing below may change a view, or the
+      change hides from the comparison." No code changes.
+  - file: tests/checks/contracts/test__rule_ratchet_refs.py
+    action: Modify
+    new_imports: [scripts.paths]
+    purpose: >-
+      Adds test_shared_view_compares_every_file_the_view_reads, for every in-scope table of the real tree. _reads records each file
+      under the root that view_of opens or probes, by wrapping Path.open (which read_text and read_bytes call), Path.stat (is_file,
+      exists) and the built-in open. _uncompared copies the recorded reads and registry_rel(), which _same_inputs reads for every
+      table, into a base; asserts that _same_inputs answers True on the unchanged copies, so the check is live for each of the
+      nine tables; then changes one recorded read at a time and returns those for which it still answers True. The test compares
+      a mapping of table to uncompared paths with an empty one, so a failure names both. Adds
+      test_a_new_read_of_the_view_is_seen_as_uncompared, which gives view_of one more read, of a present and of an absent file, for a
+      table that does not read the registry, and requires the same helpers to name it. Existing tests stay as they are.
+bundled_recommendations: [rec-7323]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A test and a comment on an existing check; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/checks/contracts/test__rule_ratchet_refs.py::test_shared_view_compares_every_file_the_view_reads passes, over every table in_scope_tables names on the real tree.
+  - Taking any one compared file out of _same_inputs fails that test, and so does a new read under the root on view_of's path, in view_of or in the contract_rules functions it calls, without a compare.
+  - The comment above `base = head` is the sentence in the first scope row (read in review; no test pins a comment).
+  - No existing test line is removed or changed, and no finding, message or scope of the check changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7323's acceptance node, and the test that the guard names a read it was not told about.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/contracts/test__rule_ratchet_refs.py::test_shared_view_compares_every_file_the_view_reads"
+      "tests/checks/contracts/test__rule_ratchet_refs.py::test_a_new_read_of_the_view_is_seen_as_uncompared" -q
+    expected: exit 0; red before (both tests are absent on main)
+    fix_if: a table reads a file _same_inputs does not compare; add the compare, never drop the file from the recorded reads
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: rule-ratchet-shared-view-compares-its-reads
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The guard fails when a compare goes. On a committed tree, the command takes the registry compare out of _same_inputs, runs
+      the acceptance node, puts the file back from HEAD, and passes only when the node's failure named the registry. An
+      uncommitted edit to the file fails the step before anything is touched.
+    command: >-
+      F=scripts/checks/contracts/_rule_ratchet.py;
+      T=tests/checks/contracts/test__rule_ratchet_refs.py::test_shared_view_compares_every_file_the_view_reads;
+      git diff --quiet HEAD -- "$F" && {
+      sed -i 's/ and all(map(same, {registry_rel(), \*filter(None, named)}))//' "$F";
+      O=$(bin/venv-python -m pytest "$T" -q 2>&1); git checkout -q HEAD -- "$F";
+      echo "$O" | grep "source_registry[.]yaml"; }
+    expected: exit 0, printing the failure lines that name source_registry.yaml for ops_recommendations and telemetry_agents
+    fix_if: nothing is printed; either the guard is blind, or the sed matched nothing because main reworded the line (use the line as it stands)
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Every test of the check and its ratchet passes, and no existing test line went (a missing origin/main fails the step). hermetic false because it re-runs a whole file this plan edits.
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test__rule_ratchet_refs.py tests/checks/contracts/test__rule_ratchet.py
+      tests/checks/contracts/test_validate_ops_rule_source.py -q -n 4 &&
+      git rev-parse --verify -q origin/main >/dev/null &&
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')"
+    expected: exit 0, under a minute
+    fix_if: an existing test fails or a test line was removed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/checks/contracts/_rule_ratchet.py
+    behavior: every file view_of reads for a table stops the view from being shared when it differs
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__rule_ratchet_refs.py::test_shared_view_compares_every_file_the_view_reads
+    red_green_expectation: red before (the test is absent; the compares themselves are already complete on main), green after; step 2 shows it fails without a compare
+constraints:
+  - "_same_inputs and view_of keep their code. If the test finds a file they miss on the build's main, add the compare and report it."
+  - "No time limit, skip or CI job; the new tests take about 1 s together."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Why it is worth a build: view_of's reads are spread over three functions of scripts/contract_rules.py, and _same_inputs repeats them by hand. A missed one makes the ratchet compare the head with itself for that table, so a loosened rule passes. Nothing is missed on main 55afdd45 (all nine in-scope tables checked)."
+  - "Decided with notice: a test, not a recorder inside view_of. A recorder needs a hook in scripts/contract_rules.py, which more than ten check modules import (selection_budget reads breach with it in scope)."
+  - "Limits: a directory listing or a read through os.open is not recorded, and neither is a file read from outside the root the view was given (both sides would read the same one)."
+  - "Tried on main 55afdd45: the file's 10 existing and 3 new cases pass in 2 s; removing the registry compare or the $ref target compare fails the new test."
+  - "Selection breadth, declared: breadth_waived, 238 test modules, predicted test half 201 to 765 s."
+  - "Build order: before PLAN-source-registry-split (rec-6311), which edits both files and makes the view read two registry files; this test then requires both to be compared. PLAN-resolver-tables-ship (rec-6813) and PR 3511's plan (rec-6913) edit neither file."
+  - "tests/checks/contracts/test__rule_ratchet.py kept: the source gains a comment, no new code line."
+  - "Graduated records that run this test file, kept and unedited: rule-ratchet-shares-only-unchanged-views."
+  - "Near misses left alone, each a change to what the ratchet accepts: rec-4376 to 4378, 5281, 5301, 6251, 6604."
+  - "Related-work check: red_overlap clear, no open reds."
+  - "Decision-scout round 1 NO_FLAGS. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 2/5. CITE: dec:210 (the ratchet is what enforces its cl.3; a stale shared view would let a loosened rule pass)."
+  - "Reference diff outside the repository: /mnt/project-files/fast-tier-non-test-cost/rec-7323/PROTOTYPE.diff."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:6011451e0cda8a75db57ae0bcd17f5b899e71cc78c0cc5217e14edc477dfe53c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160693726107
+    findings:
+      - {id: "5d:scope[1]", severity: blocking, origin: judgement, anchor: "scope[1]", subject: "the copied base must hold the registry and be judged the same before any change, else seven tables pass unseen; the scratch build does both and the scope row now requires both", disposition: fixed}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "the scope row now says the failure names each table and path", disposition: fixed}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "step 3 checks that origin/main resolves before reading the diff", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the scope row names the wrapped calls, Path.open and the built-in open included; the limit names what is left", disposition: fixed}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the scope row carries the sentence and the criterion says it is read in review", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160698650610
+    findings:
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "step 2 greps the path only; read both table names in its output, and if it is interrupted run git checkout HEAD on _rule_ratchet.py before step 3", disposition: build-note}
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "the test count now reads as 10 existing and 3 new cases", disposition: applied-wording}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the importer count now reads as more than ten check modules", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the criterion now names the reads on view_of's path", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Add the two tests and their two helpers, then the comment. Commit, then run VP 1 to 3."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7323 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the ratchet behaves the same without it.

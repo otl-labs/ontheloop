@@ -593,3 +593,11 @@ def test_a_package_module_keeps_the_home_it_had(tmp_path: Path, monkeypatch: pyt
     single.write_text("", encoding="utf-8")
     assert tcc.map_source_to_test(source) == single
     assert tcc.map_source_to_test(tmp_path / "packages/x/src/pkg/top.py") == tmp_path / "tests/test_top.py"
+
+
+def test_decisions_package_maps_to_its_mirror_tests() -> None:
+    modules = [p for p in (ROOT / "scripts/decisions").glob("*.py") if p.name not in {"__init__.py", "conftest.py"}]
+    assert modules
+    for module in modules:
+        assert map_source_to_test(module) == ROOT / "tests/decisions" / f"test_{module.stem}.py"
+        assert check_test_file_exists(module) == (True, "test file found")

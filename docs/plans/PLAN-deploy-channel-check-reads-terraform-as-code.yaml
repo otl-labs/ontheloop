@@ -1,0 +1,219 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deploy-channel-check-reads-terraform-as-code
+intent: >-
+  The deploy-channel check reads terraform/personal as code, not as lines of text, so a function that no deploy channel covers, or one whose
+  code Terraform would still overwrite, cannot pass because of a comment, a string, an odd label or an unrelated attribute
+  (rec-6949, rec-2662, rec-7149).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deploy-channel-check-reads-terraform-as-code.yaml
+implementation_declared: true
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6949 (Medium), a review finding on the build of rec-6213. No criterion is claimed.
+closes_criteria: []
+cites: [dec:125, dec:128, dec:235, dec:275]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/ops_governance/_deploy_channel_tf.py
+    action: Create
+    purpose: >-
+      Reads the tokens of one Terraform file, from the lexer the trusted-plan screen uses (scripts/ci/terraform_hcl_lexer.py, not edited).
+      lambda_functions gives every top-level aws_lambda_function block, whatever its label - its label, its own function_name expression, and whether
+      its own lifecycle block lists source_code_hash, as a whole element, in ignore_changes. local_values gives every value each local is given,
+      from top-level locals blocks only. plain_string gives a value that is one string without interpolation.
+    new_imports: [scripts.ci.terraform_hcl_lexer]
+  - file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      _class_tokens lexes the class's files once per leg; a file the lexer refuses is a failure "cannot parse <file>:<line> (<rule>)", handled like an
+      unreadable one. _actual_decoupled_state and _tf_names read functions and locals through the new module. local.x resolves only
+      when locals blocks give x exactly one value and it is a plain string; anything else is "unresolved or ambiguous", as now. _extract_function_blocks,
+      _FUNCTION_BLOCK_RE, _IGNORE_CHANGES_RE, _FUNCTION_NAME_RE and _LOCAL_REF_RE go. A block with no function_name is still skipped by the name legs.
+      No message text changes.
+    new_imports: [scripts.checks.ops_governance._deploy_channel_tf, scripts.ci.terraform_hcl_lexer]
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: The new module gets the row its check has (repository_only, operator_deployment), and one new terse amendment_log entry.
+  - file: tests/checks/ops_governance/test__deploy_channel_tf.py
+    action: Create
+    purpose: >-
+      Mirror test. What decouples a function (nine cases), which function_name counts (four), a function without a name, and a local given twice.
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    action: Modify
+    purpose: >-
+      Adds test_local_name_resolves_only_from_locals_blocks (rec-6949's acceptance, four cases), test_commented_out_function_block_is_ignored
+      (rec-6950's) and test_file_that_does_not_lex_is_reported.
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      Adds test_a_function_with_a_hyphenated_or_unquoted_label_is_reported (rec-7149's acceptance, three cases) and
+      TestValidateDeployChannelConformance::test_comment_only_ignore_changes_not_counted_as_decoupled (rec-2662's).
+      test_nested_block_does_not_truncate_the_resource_block keeps its name and asserts on lambda_functions, since the text extractor it called is gone.
+weakening_dispositions:
+  - {candidate: "[assertion-removed] tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::TestDeployChannelBlockExtraction::test_nested_block_does_not_truncate_the_resource_block", disposition: planned-change, cite: "acceptance_criteria[4]"}
+bundled_recommendations: [rec-6949, rec-2662, rec-7149]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check reads files and compares names; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - local.x in a function_name is resolved from locals blocks only; an attribute called x elsewhere neither satisfies it nor makes it ambiguous (VP 1, 3).
+  - A comment or a string that names ignore_changes does not make a coupled function read as decoupled (VP 2).
+  - An unlisted function is reported whatever its label, and a commented-out function is not counted at all (VP 2, 3).
+  - A file that cannot be read as Terraform fails the check with its name and line (VP 2).
+  - The check passes on this repository's own Terraform and contract, and every test that exists today still holds, with only the two assertions of test_nested_block_does_not_truncate_the_resource_block replaced (VP 3, 4, 5).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A local name resolves only from locals blocks, which is rec-6949's acceptance.
+    command: bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_local_name_resolves_only_from_locals_blocks
+    expected: exit 0; red before (the test does not exist, and on the unchanged check all four cases fail)
+    fix_if: a case fails; correct local_values or _tf_names, never the expected text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: deploy-channel-locals-come-from-locals-blocks
+  - step: 2
+    phase: pre-deploy
+    action: The acceptances of rec-2662, rec-7149 and rec-6950, a file that does not lex, the reader's own cases, and its release row.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::TestValidateDeployChannelConformance::test_comment_only_ignore_changes_not_counted_as_decoupled
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_a_function_with_a_hyphenated_or_unquoted_label_is_reported
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_commented_out_function_block_is_ignored
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_file_that_does_not_lex_is_reported
+      tests/checks/ops_governance/test__deploy_channel_tf.py::test_decoupled_only_by_its_own_lifecycle_block
+      tests/checks/ops_governance/test__deploy_channel_tf.py::test_name_is_the_functions_own_argument
+      tests/checks/ops_governance/test__deploy_channel_tf.py::test_function_without_a_name_is_still_listed
+      tests/checks/ops_governance/test__deploy_channel_tf.py::test_local_values_keeps_every_assignment
+      && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/checks/ops_governance/_deploy_channel_tf.py
+    expected: exit 0, and the reader's release row reads repository_only; red before (none of these nodes exists; the first four fail on the unchanged check)
+    fix_if: a case fails; correct the reader, never the assertion. The last command prints core_engine; add the classification row
+    hermetic: true
+    expected_literals: ["_deploy_channel_tf.py repository_only"]
+    graduation: waive
+    graduation_waiver_reason: the registry entry deploy-channel-conformance-unit-tests already runs the first file whole, and every full tier runs all three and the release checks
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      On this repository's own Terraform the check passes, ignores a commented-out function, reports a coupled one with a hyphenated label, and is not
+      confused by an attribute that shares a local's name.
+    command: >-
+      T=$(mktemp -d) && mkdir -p "$T/docs" "$T/src/lambdas" "$T/.github" && cp -r terraform "$T/" && cp -r docs/contracts "$T/docs/"
+      && cp -r src/lambdas/data-pipeline "$T/src/lambdas/" && cp -r .github/workflows "$T/.github/"
+      && bin/venv-python -c "import pathlib, sys;
+      from scripts.checks import _common;
+      from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v;
+      clean, commented, ninth, shadow = [], [], [], [];
+      v(clean);
+      _common.ROOT = pathlib.Path(sys.argv[1]);
+      new = _common.ROOT / 'terraform/personal/ducklake_ninth.tf';
+      block = 'resource \"aws_lambda_function\" \"ducklake-ninth\" {\n  function_name = \"agent-platform-ducklake-ninth\"\n}\n';
+      new.write_text(''.join('# ' + line + '\n' for line in block.splitlines()));
+      v(commented);
+      new.write_text(block);
+      v(ninth);
+      new.write_text('resource \"aws_sns_topic\" \"t\" {\n  ducklake_writer_function = \"other\"\n}\n');
+      v(shadow);
+      print('clean', len(clean), 'commented', len(commented), 'ninth', any('8/9 ducklake' in f for f in ninth), any('ducklake-ninth (ducklake_ninth.tf)' in f for f in ninth), 'shadow', len(shadow))" "$T"
+    expected: exit 0; on the unchanged check the same command prints ninth False False and shadow 1
+    expected_literals: ["clean 0 commented 0 ninth True True shadow 0"]
+    fix_if: the real tree fails (report it, never edit Terraform here), or one of the three copies reads differently
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the full tier runs the check on the real tree on every merge, and the other cases are unit tests it keeps
+  - step: 4
+    phase: pre-deploy
+    action: Only the two assertions of the nested-block test are replaced; no other assertion, test or expected text goes.
+    command: >-
+      git fetch origin main --quiet
+      && git diff "$(git merge-base HEAD origin/main)" -- tests/checks/ops_governance
+      | grep -E '^-.*(assert|def test_|parametrize|expected)'
+    expected: exactly two lines, `assert sorted(blocks) == ["writer"]` and `assert "ignore_changes = [source_code_hash]" in blocks["writer"]`
+    fix_if: any other line; restore that assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 5
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+      timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: local.x is resolved from locals blocks only, and must be one plain string
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_local_name_resolves_only_from_locals_blocks
+    red_green_expectation: red before (an attribute called x satisfies or spoils it), green after
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: an unlisted function is reported whatever its Terraform label
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_a_function_with_a_hyphenated_or_unquoted_label_is_reported
+    red_green_expectation: red before (the block is not seen and the check passes), green after
+  - source: scripts/checks/ops_governance/_deploy_channel_tf.py
+    behavior: only the function's own lifecycle block decouples it
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test__deploy_channel_tf.py::test_decoupled_only_by_its_own_lifecycle_block
+    red_green_expectation: red before (the module does not exist), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the reader does not ship, as its check does not; it imports the lexer, which does not ship either
+    verification_step: 2
+    command: bin/venv-python -m scripts.checks.contracts.release_table --path scripts/checks/ops_governance/_deploy_channel_tf.py
+    red_green_expectation: red before (prints the inherited core_engine default), green after (repository_only); without the row the release import check fails too
+constraints:
+  - No Terraform, workflow or deploy-map value changes; nothing deploys. scripts/ci/terraform_hcl_lexer.py is only imported (it is a CODEOWNERS path).
+  - Nothing is loosened (Decision 235). What stops failing is a commented-out function and a name spoiled by an unrelated attribute, both false reds.
+  - The 500-line limits stay (Decision 128); the reader is its own module because the check file is at 480 lines.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout round 1 NO_FLAGS (verbatim ids to CITE: 125, 128, 235, 275). Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.9 2/5 -- A check that a comment, string or odd label cannot satisfy makes it harder for a function to sit outside the governed deploy channels."
+  - "Prototype to start from, passing all 108 nodes of the three files and the real tree at main 9e965f23: /mnt/project-files/project-config/rec-6949/PROTOTYPE.diff. New tests on the unchanged check: ten cases fail."
+  - "Reader and plan boundaries settled by a blind consult: ADVICE.md beside the prototype, in advisor-brief/. Two points not taken here: failing a function with no function_name (test_dispatcher_tf_with_ignore_changes_passes_the_prod_class pins the skip, and the provider refuses such a function) and failing two functions of one name (AWS refuses the second)."
+  - "rec-6950 (a commented-out function is counted) is fixed by the same lines and its acceptance test is in scope, but it is not in the bundle, which holds at most two beside the primary. It is closed after the merge on its passing acceptance, test_commented_out_function_block_is_ignored."
+  - "The lexer refuses heredocs, block comments and non-ASCII text. That adds no refusal: validate_trusted_plan_screen already fails main on any such file in terraform/personal, and every file there lexes today."
+  - "ignore_changes = all still reads as coupled, as today, and so fails."
+  - "Not seen by any leg, before or after: functions inside module blocks, .tf.json files and subdirectories; terraform/personal has none."
+  - "Weakening candidate to expect, not a weakening: the two replaced assertions of test_nested_block_does_not_truncate_the_resource_block (planned-change, VP 4). The new one reads the same fixture and fails if the block stops at the inner brace."
+  - "Registry entries kept, their nodes unchanged in name: deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests, deploy-channel-conformance-guard-passes."
+  - "Size, 2026-12-26: release-classification.yaml is at 47600 of 49152 bytes and this adds about 330. If main has grown past the cap at build time, move detail of an old amendment_log row to the plan or Decision it names (Decision 275 cl.3; amendment_compact selects no row today); never raise."
+  - "Selection breadth on this scope: breadth_waived declared (predicted test half 200.7-762.5s), driven by scripts/checks importers, not by the edit. red_overlap 2026-12-26 at 9e965f23: clear."
+  - "Same file, later: two more plans on this check follow (messages that name the file: rec-6951, rec-7034, rec-6961; contract dates: rec-7053, rec-7069, rec-3115). rec-6963 waits for the operator. PR 3653 edits release-classification.yaml; whichever lands second takes main in."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:5984fe590fac0e24f446c0150857087c385941241a0d98a03d357322a915a68f"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160752146289
+    findings:
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: judgement, anchor: "verification_plan[0].expected", subject: "checked on the prototype: all four cases fail on the unchanged check; run them there once more and report it", disposition: build-note}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the item now names the two replaced assertions, so the build's planned-change disposition cites acceptance_criteria[4]", disposition: applied-wording}
+      - {id: "12n:scope[tests/checks/ops_governance/test_validate_deploy_channel_conformance.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/ops_governance/test_validate_deploy_channel_conformance.py]", subject: "the prototype leaves this test file at 451 of 500 SLOC; report the count after the edit", disposition: build-note}
+      - {id: "5d:verification_plan[1].command", severity: nit, origin: judgement, anchor: "verification_plan[1].command", subject: "step 5 runs the existing local-name tests first; run both test files whole while editing, before step 5", disposition: build-note}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "keep every other removed test line free of the words assert, expected, def test_ and parametrize, as the prototype does", disposition: build-note}
+      - {id: "12k:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "the context line names the test that closes rec-6950", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - 1. Write the new and changed tests as their scope rows say; run VP 1 and 2 and see them fail.
+  - 2. The reader, then the check, then the classification row and log line, as their scope rows say.
+  - 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+  - 4. Set implementation_declared true in this plan in the build PR, and record the weakening disposition the context names.
+  - '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6949, rec-2662, rec-7149"; read the three back closed after the next main full tier.'
+rollback: Revert the merge commit; one check, one classification row and tests, nothing deploys.

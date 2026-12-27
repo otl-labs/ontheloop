@@ -20,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from scripts.checks.contracts._amendment_retention import load_retention
+from scripts.checks.contracts._amendment_retention import exemption_problem, load_retention
 from scripts.checks.contracts._amendment_terse import (
     Refusal,
     compaction_order,
@@ -366,6 +366,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--write and --check are exclusive")
     if args.rows is not None and args.rows < 1:
         parser.error("--rows must be at least 1")
+    if problem := exemption_problem():
+        print(f"exemption_unreadable: {problem}")
+        return 1
     paths = args.files or sorted(contracts_dir().glob("*.yaml"))
     return run(paths, load_retention(), args.write, args.check, args.rows)
 

@@ -499,7 +499,7 @@ class TestReplayHistoryPerCommitLoop:
         ):
             vdc._replay_history(1)
         out = capsys.readouterr().out
-        assert "touched src/scripts .py files: 2" in out
+        assert "touched source-root .py files: 2" in out
         assert "with a mapped covering test (current tree): 1" in out
         assert "with NO mapped covering test (current tree -- Decision 124-style carve-outs etc.): 1" in out
 
