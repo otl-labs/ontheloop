@@ -224,3 +224,13 @@ def test_the_projects_own_rows_join_the_contracts_rows(tmp_path: Path) -> None:
     for text in ("evaluator_coverage: nope\n", "evaluator_coverage:\n  b.yaml: {}\n", "[unclosed\n"):
         _write(tmp_path, rows, text)
         assert isinstance(cov.load_coverage(tmp_path), str), text
+
+
+def test_a_malformed_row_names_the_file_it_stands_in(tmp_path: Path) -> None:
+    pop, rows = "docs/contracts/contract-population.yaml", "ontheloop/contracts/population.yaml"
+    good = "evaluator_coverage:\n  a.yaml: {triggers: [t1]}\n"
+    for table in ("nope", "\n  b.yaml: 1", "\n  b.yaml: {triggers: []}", "\n  b.yaml: {}", "\n  b.yaml: 2026-13-45"):
+        for broken, whole in ((rows, pop), (pop, rows)):
+            _write(tmp_path, whole, good)
+            _write(tmp_path, broken, f"evaluator_coverage: {table}\n")
+            assert f": {Path(broken).name}: " in str(cov.load_coverage(tmp_path)), (broken, table)
