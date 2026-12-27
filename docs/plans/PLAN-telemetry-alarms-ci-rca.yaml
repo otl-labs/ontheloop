@@ -23,20 +23,23 @@ scope:
     purpose: >-
       The recorder, generic over its arguments; the alarm names live in the workflow. It lists the alarms under each --name-prefix through the aws CLI (Decision 293: no SDK
       import outside an adapter), and for each one in ALARM or whose state changed in the last 14 days reads its history of changes into ALARM. The recs of
-      source telemetry_verify whose context starts with that header are its only state: the first line of a rec's context reads "alarm=<name> function=<Lambda or none>
-      times=<UTC times, newest last, the 30 days before the newest kept>". A change later than every time any rec of that alarm lists is new. scripts.rec_episode.run_episode files the alarm's
+      source telemetry_verify whose context starts with this first line are its only state: "alarm=<name> function=<Lambda or none> times=<t1>,<t2>",
+      three key=value words with no blanks inside, times in UTC as 2027-01-10T09:00:00Z, joined by commas, newest last, never empty, the 30 days before the newest kept. A change later than every time any rec of that alarm lists is new. scripts.rec_episode.run_episode files the alarm's
       rec (Critical, tags telemetry-alarm and each --tag, earlier recs of the alarm named) or adds the time to the open one, replacing that first line and nothing
       else, so a session's findings stay. The rec asks for a line starting "ROOT CAUSE:" (Decision 55). An alarm in ALARM with no open rec is filed too. Nothing closes a rec. Exit 0, or 1 when a
       read or a write failed (the other alarms are still recorded). A prefix that matches no alarm is a failed read. --assert-settled NAME, the
-      rec's acceptance, exits 0 when the alarm has been OK for 24 h and its newest rec holds that line, 1 when either is missing, 2 when one is unreadable. It prints alarm names, times, counts and an
-      error's class or AWS code, never its text.
+      rec's acceptance, exits 0 when the alarm has been OK for 24 h and its newest rec holds that line, 1 when either is missing, 2 when one is unreadable. It prints one line
+      "TELEMETRY-ALARM alarm=<name> action=<file|update|failed> times=<times> or class=<class>" per alarm it acted on, then
+      "TELEMETRY-ALARMS status=<ok|failed> alarms=<n> fired=<n> failed=<n>", or "TELEMETRY-ALARMS status=unreadable read=<alarms|history|recs>
+      class=<class>" alone; an error's class or AWS code, never its text. Build notes: the filed dict spells "source": "telemetry_verify" as a literal, the only form check_source_registry reads; no closed,
+      declined or superseded string in the module (closer census); the acceptance comes from registered_probe; Critical is the caller's, since the priority map is not in force.
   - file: .github/workflows/telemetry-arrival.yml
     action: Modify
     purpose: >-
       One new step before the junit upload, "Record telemetry alarms", run unless cancelled, with three prefixes
       (ducklake-telemetry-, and the not-fired alarms of the telemetry workflows and of persona-telemetry-send) and the tag of the
       workspace that owns telemetry. It resolves the ops store itself, as convergence-health.yml's steps do on the same role.
-      The header names the step. Shard telemetry-arrival-workflow-structure is kept. The schedule, permissions and concurrency stay.
+      The comment at the top of the file names the step. Build notes: no "${{" and no word of _FORBIDDEN in the body, the junit upload stays last. Shard telemetry-arrival-workflow-structure is kept. The schedule, permissions and concurrency stay.
   - file: terraform/personal/oidc_ci_roles.tf
     action: Modify
     purpose: >-
@@ -50,8 +53,8 @@ scope:
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
-      The node that lists the filers the check must scan gains the recorder. Shards actions-capacity-evaluator-and-steps, agent-ids-registry-references-resolve,
-      backlog-health-package-suite, source-registry-guard-producer-scan, source-registry-probe-shape and source-registry-probe-token-unique are kept.
+      The list of filers the check must scan gains the recorder, and a new node runs the check on a copy of the recorder. Shards actions-capacity-evaluator-and-steps,
+      agent-ids-registry-references-resolve, backlog-health-package-suite, source-registry-guard-producer-scan, source-registry-probe-shape and source-registry-probe-token-unique are kept.
   - file: ontheloop/ci_rca/taxonomy.yaml
     action: Modify
     purpose: The telemetry-arrival rationale says its alarm step files recs of its own and that a red still goes to CI-RCA.
@@ -84,12 +87,12 @@ item_outcomes:
     - {outcome: "an alarm edited inside the reconciled window: recorded as any other, left out of step 4's comparison and printed there by name", ends: delivered}
     - outcome: "a change older than 14 days when a run first succeeds"
       ends: named_loss
-      bound: {kind: age, limit: "14 days, past which the function's logs are gone too; the runs before it were red or missing (loop_liveness_stale)", failing_step: 1}
+      bound: {kind: age, limit: "14 days, the recorder's own window (the logs a root cause needs are gone by then); the runs before it were red or missing (loop_liveness_stale)", failing_step: 1}
   drain:
     arrival_per_day: at most 9 changes into ALARM in a day, all of one alarm (45-day replay)
     capacity_per_pass: every alarm under the prefixes, with no cap (21 today)
     passes_per_day: 10 (a run every 3 hours from the AWS clock, and GitHub's late cron beside it)
-    deadline: 14 days, the Lambda log groups' retention
+    deadline: 14 days, the recorder's own read window, chosen because the functions' logs, which a root cause needs, are kept that long
     measured:
       - 9 reader-errors-episodes-on-the-worst-of-45-days-alarm-replay 2026-12-24
       - 21 live-alarms-under-the-three-prefixes-describe-alarms 2026-12-27
@@ -122,7 +125,7 @@ verification_plan:
       tests/ci/test_telemetry_alarm_recs.py::test_a_rec_is_settled_by_a_day_of_ok_and_a_written_root_cause
       tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
       tests/test_machine_closer_census.py::test_census_matches_pinned_closers
-      tests/checks/ops_governance/test_check_source_registry.py::TestScannedPaths::test_scanned_paths_includes_portal_and_producer_modules
+      tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_the_telemetry_alarm_recorder_is_read
       -q
     expected: exit 0 with every test passing; red before (the module and its test file are absent)
     fix_if: an alarm has no prefix or no grant, a firing is lost or filed twice, a planted ARN is printed, or a red case stays green
@@ -212,11 +215,11 @@ verification_plan:
     after_merge_reason: Needs step 3's run, which records the last 14 days.
     after_merge_due_days: 7
 test_obligations:
-  - {source: scripts/ci/telemetry_alarm_recs.py, behavior: "each firing is recorded once, a session's text stays, and a failed read or write is red without its text", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_each_firing_is_recorded_once_per_alarm", red_green_expectation: "red before (the module is absent), green after"}
+  - {source: scripts/ci/telemetry_alarm_recs.py, behavior: "each firing is recorded once, a session's text stays, and a failed read or write is red without its text; the node holds the printed lines step 3 reads", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_each_firing_is_recorded_once_per_alarm", red_green_expectation: "red before (the module is absent), green after"}
   - {source: .github/workflows/telemetry-arrival.yml, behavior: "the step runs whenever the job is not cancelled and its prefixes cover every telemetry alarm in Terraform and nothing else", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_every_telemetry_alarm_is_recorded", red_green_expectation: "red before (no step), green after"}
   - {source: terraform/personal/oidc_ci_roles.tf, behavior: "the history grant names exactly the alarms the prefixes cover and one action", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_every_telemetry_alarm_is_recorded", red_green_expectation: "red before (no statement), green after"}
   - {source: config/agent/data_quality/source_registry.yaml, behavior: "the source is registered and its probe is the filed acceptance", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_a_filed_rec_passes_the_portal_gate", red_green_expectation: "red before (no such probe), green after"}
-  - {source: scripts/checks/ops_governance/check_source_registry.py, behavior: "the recorder's source literal is checked against the registry", verification_step: 1, test_selector: "tests/checks/ops_governance/test_check_source_registry.py::TestScannedPaths::test_scanned_paths_includes_portal_and_producer_modules", red_green_expectation: "red once the node lists the recorder, green after"}
+  - {source: scripts/checks/ops_governance/check_source_registry.py, behavior: "the check reads the recorder's source literal and fails when the registry lacks it", verification_step: 1, test_selector: "tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_the_telemetry_alarm_recorder_is_read", red_green_expectation: "red while SCANNED_PATHS lacks the recorder, green after: the node runs the check on a copy of the recorder and unregisters its source"}
   - {source: ontheloop/ci_rca/taxonomy.yaml, behavior: "telemetry-arrival stays watched and no gate", verification_step: 2, command: "bin/venv-python -m scripts.validate", waiver_reason: "Only the rationale text changes; test_ci_rca_watches_the_workflow_by_name, which the full tier runs, holds the row's tier and watch."}
   - {source: config/composite_action_body_baseline.yaml, behavior: "each inline body is registered", verification_step: 2, command: "bin/venv-python -m scripts.validate", waiver_reason: "validate_composite_action_shell_bodies fails both tiers on an inline body with no entry, so an omission cannot pass step 2."}
 constraints:
@@ -233,7 +236,7 @@ context:
   - "UNPROVEN until step 3: the history grant and the history answer's shape (AWS documents HistoryData as JSON with newState.stateValue)."
   - "An open alarm rec stops nothing yet: Decision 226's halt reads source=ci_rca only, can be passed by a logged deferral, and no build runs it. Benjamin chose on 2026-12-27 14:30Z that it stops all agents after four hours, as his own signal; that needs governed text and its own gate, so rec-7436 plans it after this. Until then the Critical rec, the workspace tag and the email carry the alarm (Decision 250 cl.4 records that a rec alone was once parked for days)."
   - "Alarm on telemetry-arrival itself not firing: recorded when the runs resume; until then the email and loop_liveness_stale carry it."
-  - "red_overlap 2026-12-27: clear. selection_budget 2026-12-27: breadth_waived, predicted test half 223 to 846 s; the breadth is the registry and two pinned lists."
+  - "red_overlap 2026-12-27: clear. selection_budget 2026-12-27: breadth_waived, predicted test half 223 to 846 s; the breadth is the registry."
   - "No machine closer acts on these recs (census row). monitor_cleared would accept one, since the probe is registered (Decision 316 cl.1), but only a monitor passes that basis and this one never closes. Running the aws CLI outside an adapter is Decision 293's named residual (rec-5816); the calls sit behind one injected function."
   - "Decision scout rounds 5 and 6: FLAGS_FOUND, every flag folded or answered here. CITE 55 62 210 226 250 256 290 293 298 308 316. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5 -- Capture failures that reach a root cause protect the evidence improvement claims rest on. The plan itself measures no improvement."
   - "Overlap: PLAN-source-registry-split (unbuilt) moves source_registry.yaml, PLAN-persona-call-reconcile adds other steps to telemetry-arrival.yml, PLAN-ci-branch-role-main-only and PLAN-planner-drift-session-only edit other statements of oidc_ci_roles.tf, PLAN-ci-rca-taxonomy-split moves the taxonomy; the second one rebases. rec-6630's new alarms carry the first prefix, so either order works."
@@ -307,6 +310,21 @@ gate_rounds:
       - {id: "6:scope:terraform/personal/telemetry_alarm_route.tf", severity: nit, origin: judgement, anchor: "scope:terraform/personal/telemetry_alarm_route.tf", subject: "the event rule is gone with the design", disposition: fixed}
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ad0ced66831ae53c2581b2b0d846d779d9a755201870292a55a82575b4ae64d7"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f54174f320f9ef1eb2d4d300842893311553237082a8a6747252d7c7e6968e85"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 3
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/161188256030
+    findings:
+      - {id: "5d:verification_plan[step 3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step 3]", subject: "the recorder's row states the printed lines and a step 1 node holds them", disposition: fixed}
+      - {id: "5c:scope:scripts/checks/ops_governance/check_source_registry.py", severity: blocking, origin: judgement, anchor: "scope:scripts/checks/ops_governance/check_source_registry.py", subject: "the filed dict spells the source as a literal, the form the check reads", disposition: fixed}
+      - {id: "12c-1:test_obligations[4]", severity: blocking, origin: judgement, anchor: "test_obligations[4]", subject: "the node runs the check on a copy of the recorder, unregisters its source and expects the failure", disposition: fixed}
+      - {id: "5d:scope:scripts/ci/telemetry_alarm_recs.py", severity: nit, origin: judgement, anchor: "scope:scripts/ci/telemetry_alarm_recs.py", subject: "the first line's grammar is stated and a node holds it", disposition: fixed}
+      - {id: "5d:scope:.github/workflows/telemetry-arrival.yml", severity: nit, origin: judgement, anchor: "scope:.github/workflows/telemetry-arrival.yml", subject: "says which comment names the step, with the three limits on it as build notes", disposition: fixed}
+      - {id: "5d:scope:scripts/ci/telemetry_alarm_recs.py:build", severity: nit, origin: judgement, anchor: "scope:scripts/ci/telemetry_alarm_recs.py", subject: "both traps are build notes in the row", disposition: fixed}
+      - {id: "5d:item_outcomes", severity: nit, origin: judgement, anchor: "item_outcomes", subject: "the 14 days are named as the recorder's own window, with why", disposition: fixed}
+      - {id: "5d:scope:config/agent/data_quality/source_registry.yaml", severity: nit, origin: judgement, anchor: "scope:config/agent/data_quality/source_registry.yaml", subject: "the recorder's row says Critical is the caller's while the priority map is not in force", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -316,7 +334,7 @@ pre_implementation_checklist:
 execution_steps:
   - tests/ci/test_telemetry_alarm_recs.py -- write the nodes; see step 1 fail.
   - scripts/ci/telemetry_alarm_recs.py -- the recorder over injected AWS, rec rows and portal.
-  - source_registry.yaml; check_source_registry.py and the three pinned test lists.
+  - source_registry.yaml; check_source_registry.py and its test file; the two pinned test lists.
   - .github/workflows/telemetry-arrival.yml, the body baseline and the taxonomy rationale; then oidc_ci_roles.tf and terraform fmt.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml just after a clock run (infrastructure_dependencies), the Resolves trailer handled as post-merge-proof.yaml directs; then steps 3 and 4 and the proof PR.
