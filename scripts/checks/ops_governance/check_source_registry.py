@@ -88,6 +88,30 @@ def _entry_findings(entries: Any) -> list[str]:
     return findings
 
 
+def _monitor_closes_findings(entries: list[dict[str, Any]]) -> list[str]:
+    """One string per monitor_closes value that is no non-empty list, repeated item, or item that names no single probe."""
+    from scripts.ops_portal.registered_probes import monitor_closes_prefix, registered_probe_error  # noqa: PLC0415
+
+    findings: list[str] = []
+    for entry in entries:
+        if "monitor_closes" not in entry:
+            continue
+        cid, items = str(entry.get("canonical_id")), entry["monitor_closes"]
+        if not isinstance(items, list) or not items:
+            findings.append(f"{cid} monitor_closes: value is not a non-empty list")
+            continue
+        listed = entry.get("acceptance_probes")
+        probes = [p for p in listed if registered_probe_error(p) is None] if isinstance(listed, list) else []
+        for index, item in enumerate(items):
+            if item in items[:index]:
+                findings.append(f"{cid} monitor_closes: repeats item {item!r}")
+            try:
+                monitor_closes_prefix(probes, cid, item)
+            except ValueError as exc:
+                findings.append(f"{cid} monitor_closes: {exc}")
+    return findings
+
+
 def _persona_references(data: Any) -> Iterator[str]:
     """executor-personas.yaml: every personas[].registry_key."""
     rows = data["personas"]
@@ -226,6 +250,8 @@ def check_source_registry(failed: list[str]) -> None:
             for token in sorted(probe_assert_tokens(probe) & seen_tokens):
                 violations.append(f"{cid} acceptance_probes[{index}]: repeats {token} already carried by an earlier probe")
             seen_tokens |= probe_assert_tokens(probe)
+
+    violations += _monitor_closes_findings(entries)
 
     if violations:
         for v in violations:
