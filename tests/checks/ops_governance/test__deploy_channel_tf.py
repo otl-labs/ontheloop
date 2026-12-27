@@ -20,6 +20,7 @@ def _function(body: str) -> str:
         (_LIFECYCLE, True),
         ("lifecycle { ignore_changes = [source_code_hash] }", True),
         ("lifecycle {\n    ignore_changes = [\n      tags,\n      source_code_hash,\n    ]\n  }", True),
+        ('lifecycle {\n    ignore_changes = ["source_code_hash"]\n  }', True),
         ("ignore_changes = [source_code_hash]", False),
         ("lifecycle {\n    ignore_changes = [source_code_hash_v2]\n  }", False),
         ('lifecycle {\n    ignore_changes = [tags["source_code_hash"]]\n  }', False),
@@ -27,7 +28,7 @@ def _function(body: str) -> str:
         (f"environment {{\n    {_LIFECYCLE}\n  }}", False),
         ('description = "}"\n  ' + _LIFECYCLE, True),
     ],
-    ids=["block", "one-line", "list", "no-lifecycle", "longer-name", "index", "all", "nested", "brace-in-string"],
+    ids=["block", "one-line", "list", "quoted", "no-lifecycle", "longer-name", "index", "all", "nested", "brace-in-string"],
 )
 def test_decoupled_only_by_its_own_lifecycle_block(body: str, decoupled: bool) -> None:
     assert [f.decoupled for f in lambda_functions(lex(_function(body)))] == [decoupled]

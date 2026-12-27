@@ -53,6 +53,7 @@ _FRESHNESS_MARK = "deploy_gate freshness --channel prod"
 _FUNCTION_NAME_ARG_RE = re.compile(r"--function-name(?:=|\s+)(\S+)")
 _PROD_NAME_RE = re.compile(r"agent-platform-[\w-]+")
 _REC_ID_RE = re.compile(r"^rec-[0-9]+$")
+# date.fromisoformat also accepts 20261224 and 2026-W52-4, which the contract does not document.
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -71,7 +72,7 @@ def _class_tokens(failed: list[str], class_label: str) -> dict[str, list[Token]]
     for path in _class_tf_paths(class_label):
         try:
             tokens[path.name] = lex(path.read_text(encoding="utf-8"))
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
             return None
         except LexRefusal as exc:
@@ -240,7 +241,7 @@ def _check_runtime_copies(failed: list[str], contract: dict) -> None:
             continue
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
             continue
         values = [m.group(1) for m in _RUNTIME_ATTR_RE.finditer(text)]
@@ -313,7 +314,7 @@ def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> 
     wf_rel = str(channel).split()[0]
     try:
         lines = (_common.ROOT / wf_rel).read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         failed.append(f"Deploy-channel conformance: prod workflow {wf_rel!r} (governed_channel) is missing or unreadable.")
         return
     fresh = [set(_PROD_NAME_RE.findall(ln)) for ln in lines if _FRESHNESS_MARK in ln]

@@ -63,6 +63,7 @@ def _ignores_code_hash(body: list[Token]) -> bool:
 
 
 def lambda_functions(tokens: list[Token]) -> list[LambdaFunction]:
+    """Every aws_lambda_function resource of the file, in order; name is None where a block has no function_name."""
     functions = []
     for labels, body in _blocks(tokens, "resource", "aws_lambda_function"):
         name = _arguments(body, "function_name")

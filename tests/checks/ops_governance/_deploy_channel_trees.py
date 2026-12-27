@@ -208,3 +208,20 @@ def _write_tree(tmp_path: Path, tf: str, build_lambda: str, taxonomy: str, prod_
     workflow_dir = tmp_path / ".github" / "workflows"
     workflow_dir.mkdir(parents=True, exist_ok=True)
     (workflow_dir / "deploy-prod-lambdas.yml").write_text(_WORKFLOW, encoding="utf-8")
+
+
+def _agreeing(tmp_path: Path) -> None:
+    _write_tree(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+
+
+def _put(tmp_path: Path, rel: Path | str, text: str) -> None:
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _sub(tmp_path: Path, rel: Path | str, old: str, new: str) -> None:
+    path = tmp_path / rel
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")

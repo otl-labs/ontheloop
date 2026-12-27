@@ -43,6 +43,9 @@ from tests.checks.ops_governance._deploy_channel_trees import (
     _TF_MIXED,
     _TF_MIXED_COUPLED_FIRST,
     _TF_NESTED_BLOCK_DECOUPLED,
+    _agreeing,
+    _put,
+    _sub,
     _write_tree,
 )
 
@@ -308,23 +311,6 @@ _WF = Path(".github") / "workflows" / "deploy-prod-lambdas.yml"
 _DISP = "agent-platform-workflow-dispatcher"
 
 
-def _agreeing(tmp_path: Path) -> None:
-    _write_tree(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
-
-
-def _put(tmp_path: Path, rel: Path | str, text: str) -> None:
-    path = tmp_path / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
-def _sub(tmp_path: Path, rel: Path | str, old: str, new: str) -> None:
-    path = tmp_path / rel
-    text = path.read_text(encoding="utf-8")
-    assert old in text
-    path.write_text(text.replace(old, new), encoding="utf-8")
-
-
 _RT = _PERSONAL / "runtime_copies.tf"
 _BL = Path("docs") / "contracts" / "build-lambda.yaml"
 _MANIFEST_PATH = Path("src") / "lambdas" / "data-pipeline" / "manifest.yaml"
@@ -384,6 +370,7 @@ _NAME_CASES = [
     ("local-resolves", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TF), None),
     ("local-twice", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TWICE_TF), "unresolved or ambiguous"),
     ("manifest-unparseable", lambda t: _put(t, _MANIFEST_PATH, "functions: [unterminated"), "cannot read/parse"),
+    ("workflow-not-utf8", lambda t: (t / _WF).write_bytes(b"\xff\n"), "missing or unreadable"),
     ("workflow-missing", lambda t: (t / _WF).unlink(), "missing or unreadable"),
     ("no-freshness-line", lambda t: _put(t, _WF, "jobs: {}\n"), "no 'deploy_gate freshness"),
     ("empty", lambda t: _sub(t, _BL, "  prod_functions:\n    - " + _DISP + "\n", "  prod_functions: []\n"), "prod_functions"),
@@ -573,6 +560,28 @@ def test_terraform_that_does_not_lex_is_reported(tmp_path: Path) -> None:
     _agreeing(tmp_path)
     _put(tmp_path, _NEW_TF, "locals {\n  x = <<EOT\nEOT\n}\n")
     assert any("cannot parse ducklake_new.tf:2 (heredoc)" in failure for failure in _run_check(tmp_path))
+
+
+@pytest.mark.parametrize("rel", [_NEW_TF, Path("terraform") / "bootstrap" / "x.tf"], ids=["class-files", "runtime-leg"])
+def test_terraform_that_is_not_utf8_is_reported(tmp_path: Path, rel: Path) -> None:
+    """A Terraform file that is not UTF-8 is a failure that names it, never a crash (rec-7352)."""
+    _agreeing(tmp_path)
+    _put(tmp_path, rel, "")
+    (tmp_path / rel).write_bytes(b"# \xff\n")
+    failed = _run_check(tmp_path)
+    assert failed
+    assert all(f"cannot read {tmp_path / rel}: " in failure for failure in failed), failed
+
+
+def test_a_class_of_nameless_blocks_is_still_compared(tmp_path: Path) -> None:
+    """Blocks that all lack a function_name are an empty set of names, which is compared, not skipped (rec-7365)."""
+    _agreeing(tmp_path)
+    for rel in (_PROD_TF_PATH, _PERSONAL / "ducklake_lambdas.tf"):
+        _put(tmp_path, rel, _DISPATCHER_TF_DECOUPLED)
+    failed = _run_check(tmp_path)
+    assert len(failed) == 3, failed
+    assert f"prod Terraform function_names [] differ from prod_functions {[_DISP]}." in failed[0]
+    assert all("in ducklake_function_zip_keys but declared in no ducklake*.tf" in failure for failure in failed[1:])
 
 
 @pytest.mark.parametrize("rel", [_BL, _BL.with_name("environment-taxonomy.yaml"), _MANIFEST_PATH], ids=lambda rel: rel.stem)

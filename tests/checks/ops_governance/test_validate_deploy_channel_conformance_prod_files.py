@@ -192,6 +192,25 @@ def test_section_of_the_wrong_kind_is_reported(
     assert any(expected in failure for failure in _run(fixture_project))
 
 
+@pytest.mark.parametrize("value", [None, ["a"]], ids=["null", "list"])
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("ducklake_functions", "missing deploy_channels.ducklake_functions.channel_class"),
+        ("prod_functions", "deploy_channels.prod_functions missing governed_channel and/or break_glass_only"),
+    ],
+)
+def test_nested_section_of_the_wrong_kind_is_reported(fixture_project: Path, key: str, expected: str, value: object) -> None:
+    """A deploy_channels entry that is empty or a list is one failure that names it, never a crash (rec-7379)."""
+    path = _tree(fixture_project) / "docs/contracts/build-lambda.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["deploy_channels"][key] = value
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    failed = _run(fixture_project)
+    assert len(failed) == 1, failed
+    assert expected in failed[0]
+
+
 def test_manifest_that_is_no_mapping_is_reported(fixture_project: Path) -> None:
     """A manifest whose top level is a list is a failure, never a crash (rec-7053)."""
     path = _tree(fixture_project) / "src/lambdas/data-pipeline/manifest.yaml"
