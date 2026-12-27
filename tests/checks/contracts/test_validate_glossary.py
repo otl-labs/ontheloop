@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts import _glossary_stock
 from scripts.checks.contracts import validate_glossary as vg
 from scripts.checks.decisions.consolidation_inventory import _structured as inventory
 
@@ -112,9 +113,10 @@ def _contract(root: Path) -> dict[str, Any]:
 
 
 def _save(root: Path, data: dict[str, Any]) -> None:
-    pointer = _load(root, "docs/contracts/glossary.yaml")["read_as"]
+    pointer, log = _load(root, "docs/contracts/glossary.yaml")["read_as"], _load(root, _ROWS)["amendment_log"]
     contract = {k: v for k, v in data.items() if k != "identifiers"}
-    _dump(root, _ROWS, {**_load(root, _ROWS), "read_as": data["read_as"], "identifiers": data["identifiers"]})
+    log = [{"date": "2026-12-27", "summary": "a test's own change"}, *log]
+    _dump(root, _ROWS, {"amendment_log": log, "identifiers": data["identifiers"], "read_as": data["read_as"]})
     _dump(root, "docs/contracts/glossary.yaml", {**contract, "read_as": pointer})
 
 
@@ -422,13 +424,14 @@ def test_guidance_mismatch_fails(repo: Path, capsys, monkeypatch: pytest.MonkeyP
     assert failed == ["Glossary"] and "guidance" in out, out
 
 
-def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
-    (repo / "docs/contracts/glossary.yaml").write_text("terms: [unclosed\n", encoding="utf-8")
+@pytest.mark.parametrize("rel, raw", [("docs/contracts/glossary.yaml", b"terms: [unclosed\n"), ("docs/AGENTS.md", b"\xff")])
+def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch, rel: str, raw: bytes) -> None:
+    (repo / rel).write_bytes(raw)
     skipped: list[str] = []
     monkeypatch.setattr(registry, "skipped", skipped.append)
     failed = _run(repo)
     out = capsys.readouterr().out
-    assert failed == ["Glossary"] and "FAIL" in out and len(skipped) == 1
+    assert failed == ["Glossary"] and "FAIL" in out and skipped == [f"{Path(rel).name} not loadable"]
 
 
 @pytest.mark.parametrize(
@@ -439,6 +442,14 @@ def test_an_absent_or_malformed_rows_file_fails(repo: Path, capsys: pytest.Captu
     failed = _run(repo)
     out = capsys.readouterr().out
     assert failed == ["Glossary"] and _ROWS in out and "docs/contracts/glossary.yaml:" not in out, out
+
+
+@pytest.mark.parametrize("rows", [{}, {"rows": None}])
+def test_a_rows_file_with_no_rows_list_fails_without_raising(repo: Path, capsys, rows: dict[str, Any]) -> None:
+    data = _load(repo, _ROWS)
+    del data["read_as"]["rows"]
+    _dump(repo, _ROWS, {**data, "read_as": {**data["read_as"], **rows}})
+    assert _run(repo) == ["Glossary"] and "FAIL: read_as.rows is missing or empty" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("rel", ["docs/AGENTS.md", "docs/DECISIONS.md"])
@@ -478,6 +489,13 @@ def test_a_read_as_change_needs_an_amendment_row(repo: Path, capsys: pytest.Capt
     assert _run(repo) == [] and "SKIP: the lint and amendment-row legs" in capsys.readouterr().out
 
 
+def test_the_amendment_finding_stands_beside_a_shape_finding(repo: Path, capsys) -> None:
+    _dump(repo, _ROWS, {**_load(repo, _ROWS), "identifiers": []})
+    assert _run(repo) == ["Glossary"]
+    out = capsys.readouterr().out
+    assert "FAIL: identifiers lacks" in out and f"FAIL: {_ROWS}: content changed but no new amendment_log row" in out, out
+
+
 @pytest.mark.parametrize(
     "change", [{"rows": []}, {"home": "elsewhere"}, {"home": "not the path role glossary_read_as"}, {"rule": ""}]
 )
@@ -511,14 +529,10 @@ def test_entry_resolves_and_is_sequenced() -> None:
 
 
 def test_older_decisions_carry_reads_through_note() -> None:
-    from scripts.checks.contracts import _glossary_stock
-
     assert _glossary_stock.unnoted(_REPO, _contract(_REPO)) == []
 
 
 def test_live_surfaces_use_glossary_names() -> None:
-    from scripts.checks.contracts import _glossary_stock
-
     plan = vg._plan_lines_at(_REPO, "HEAD")
     hits, _ = _glossary_stock.live_hits(_REPO, _contract(_REPO), vg._pathspecs(_REPO), lambda text: vg._in_plan(text, plan))
     assert hits == []
@@ -533,19 +547,14 @@ def _note(d: dict[str, Any], value: str) -> None:
 
 
 _ROSTER_FINDING = "read_as.noted_decisions must be a non-empty list of distinct integers below 240"
+_NOTE_FINDING = "read_as.note must start with > **Update ( and carry the literal DATE"
 _STOCK_DEFECTS: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "empty_roster": (lambda d: _roster(d, []), _ROSTER_FINDING),
     "non_integer_roster": (lambda d: _roster(d, [27, "75"]), _ROSTER_FINDING),
     "duplicate_roster": (lambda d: _roster(d, [27, 27]), _ROSTER_FINDING),
     "roster_at_or_above_240": (lambda d: _roster(d, [27, 240]), _ROSTER_FINDING),
-    "note_without_prefix": (
-        lambda d: _note(d, "Update (DATE): x"),
-        "read_as.note must start with > **Update ( and carry the literal DATE",
-    ),
-    "note_without_date": (
-        lambda d: _note(d, "> **Update (2026-11-02):** x"),
-        "read_as.note must start with > **Update ( and carry the literal DATE",
-    ),
+    "note_without_prefix": (lambda d: _note(d, "Update (DATE): x"), _NOTE_FINDING),
+    "note_without_date": (lambda d: _note(d, "> **Update (2026-11-02):** x"), _NOTE_FINDING),
     "records_live_file": (
         lambda d: d["read_as"]["records"].append("docs/PROJECT_CONTEXT.md"),
         "read_as.records entry docs/PROJECT_CONTEXT.md lies outside the record classes",
