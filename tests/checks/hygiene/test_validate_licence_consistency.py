@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 from scripts.checks import registry
 from scripts.checks.hygiene import validate_licence_consistency as mod
+from scripts.paths import use_project
+from tests.fixtures.project_root import project_file_rel
 
 _VALID_LICENSE = """Business Source License 1.1
 
@@ -77,8 +79,11 @@ def _tree(tmp_path: Path, **overrides: str | None) -> Path:
 
 def _run(tmp_path: Path, class_a: dict[str, re.Pattern[str]] | None = None) -> list[str]:
     failed: list[str] = []
+    settings = tmp_path / project_file_rel()
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
     with (
-        patch.object(mod, "_REPO_ROOT", tmp_path),
+        use_project(tmp_path),
         patch.object(mod, "_CLASS_A_PATTERNS", {} if class_a is None else class_a),
     ):
         mod.validate_licence_consistency(failed)
