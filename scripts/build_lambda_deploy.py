@@ -25,6 +25,7 @@ from scripts.build_lambda_config import (
     _build_ducklake_function_zip_keys,
     _build_ducklake_layer_names,
     _build_prod_function_names,
+    _resolve_profile,
 )
 
 _DEPLOY_RECORD_BUCKET = "agent-platform-data-lake"
@@ -333,7 +334,7 @@ def validate_bucket_exists(bucket: str, profile: str, region: str) -> bool:
 def publish_canary_layers(
     *,
     bucket: str,
-    profile: str = "agent_platform",
+    profile: str | None = None,
     region: str = "eu-west-2",
     artifact_sha: Optional[str] = None,
 ) -> dict[str, str]:
@@ -353,6 +354,7 @@ def publish_canary_layers(
     """
     import json as _json  # noqa: PLC0415
 
+    profile = _resolve_profile(profile)
     arns: dict[str, str] = {}
     for layer_name in _build_ducklake_layer_names():
         zip_name = f"{layer_name}.zip"
@@ -368,8 +370,7 @@ def publish_canary_layers(
                 f"S3Bucket={bucket},S3Key={s3_key}",
                 "--region",
                 region,
-                "--profile",
-                profile,
+                *_aws_profile_args(profile),
                 "--output",
                 "json",
             ],
