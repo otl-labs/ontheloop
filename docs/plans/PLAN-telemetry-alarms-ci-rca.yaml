@@ -14,7 +14,7 @@ plan_path: docs/plans/PLAN-telemetry-alarms-ci-rca.yaml
 phase: >-
   rec-6855: the alarm route of the telemetry functions T2.36 (complete) put in production; closes no criterion.
 closes_criteria: []
-cites: [dec:55, dec:62, dec:210, dec:226, dec:250, dec:256, dec:290, dec:293, dec:298]
+cites: [dec:55, dec:62, dec:210, dec:226, dec:250, dec:256, dec:290, dec:293, dec:298, dec:308, dec:316]
 amends: []
 introduces: []
 scope:
@@ -26,9 +26,9 @@ scope:
       source telemetry_verify whose context starts with that header are its only state: the first line of a rec's context reads "alarm=<name> function=<Lambda or none>
       times=<UTC times, newest last, the 30 days before the newest kept>". A change later than every time any rec of that alarm lists is new. scripts.rec_episode.run_episode files the alarm's
       rec (Critical, tags telemetry-alarm and each --tag, earlier recs of the alarm named) or adds the time to the open one, replacing that first line and nothing
-      else, so a session's findings stay. The rec says that a quiet alarm does not settle it and that it closes only on the root cause found (Decision 55). An alarm in ALARM with no open rec is filed too. Nothing closes a rec. Exit 0, or 1 when a
-      read or a write failed (the other alarms are still recorded). A prefix that matches no alarm is a failed read. --assert-quiet NAME, the
-      rec's acceptance, exits 0 after 24 h of OK, 1 otherwise, 2 when unreadable. It prints alarm names, times, counts and an
+      else, so a session's findings stay. The rec asks for a line starting "ROOT CAUSE:" (Decision 55). An alarm in ALARM with no open rec is filed too. Nothing closes a rec. Exit 0, or 1 when a
+      read or a write failed (the other alarms are still recorded). A prefix that matches no alarm is a failed read. --assert-settled NAME, the
+      rec's acceptance, exits 0 when the alarm has been OK for 24 h and its newest rec holds that line, 1 when either is missing, 2 when one is unreadable. It prints alarm names, times, counts and an
       error's class or AWS code, never its text.
   - file: .github/workflows/telemetry-arrival.yml
     action: Modify
@@ -43,7 +43,7 @@ scope:
       One read statement on the CI branch role: cloudwatch:DescribeAlarmHistory on the names those three prefixes cover. Nothing else.
   - file: config/agent/data_quality/source_registry.yaml
     action: Modify
-    purpose: The telemetry_verify row names the metric alarms as a finding class of its own (Critical, tag telemetry-alarm) and gains --assert-quiet as a registered probe. No new source value, so no schema or writer change.
+    purpose: The telemetry_verify row names the metric alarms as a finding class of its own (Critical, tag telemetry-alarm) and gains --assert-settled as a registered probe. No new source value, so no schema or writer change.
   - file: scripts/checks/ops_governance/check_source_registry.py
     action: Modify
     purpose: SCANNED_PATHS gains the recorder.
@@ -88,20 +88,22 @@ item_outcomes:
   drain:
     arrival_per_day: at most 9 changes into ALARM in a day, all of one alarm (45-day replay)
     capacity_per_pass: every alarm under the prefixes, with no cap (21 today)
-    passes_per_day: 8 (every 3 hours)
+    passes_per_day: 10 (a run every 3 hours from the AWS clock, and GitHub's late cron beside it)
     deadline: 14 days, the Lambda log groups' retention
     measured:
       - 9 reader-errors-episodes-on-the-worst-of-45-days-alarm-replay 2026-12-24
       - 21 live-alarms-under-the-three-prefixes-describe-alarms 2026-12-27
       - 14 retention-days-describe-log-groups 2026-12-27
+      - 10 telemetry-arrival-runs-on-2026-12-26-the-slower-of-two-full-days-on-the-clock 2026-12-27
   denominator: >-
     The alarms' own metrics, replayed against each alarm's threshold with GetMetricData, which the recorder never reads. The replay cannot show an alarm that clears and fires again inside one breach, so step 4 counts episodes per alarm (breaches under an hour apart are one) and each recorded time must fall in one.
   reconcile_step: 4
 infrastructure_dependencies:
-  - "Order: the merge's automatic apply adds the grant. A telemetry-arrival run before it is red (class=AccessDenied) and the next one records everything, so merge just after a clock run (every 3 hours at 29 past, UTC)."
+  - "Order: the merge's automatic apply adds the grant; if the plan reviewer routes it to the gated job, Benjamin approves it there (Decision 277). A telemetry-arrival run before it is red (class=AccessDenied) and the next one records everything, so merge just after a clock run (every 3 hours at 29 past, UTC)."
 acceptance_criteria:
   - Every telemetry alarm in terraform/personal (its name holds telemetry) that goes into ALARM has a rec that lists the time, including one that cleared before the run read it.
   - An alarm never has two open recs, a repeat adds a time and keeps what a session wrote, and an alarm that fires again after its rec closed gets a new rec that names the old one.
+  - An alarm's rec passes its acceptance only after a day of OK and with a root cause written in it.
   - A failed read or write turns the run red, and no error text, ARN, account id or log line reaches the public log.
 verification_plan:
   - step: 1
@@ -117,7 +119,7 @@ verification_plan:
       tests/ci/test_telemetry_alarm_recs.py::test_only_the_last_14_days_are_read
       tests/ci/test_telemetry_alarm_recs.py::test_an_open_rec_keeps_every_time_of_the_last_30_days
       tests/ci/test_telemetry_alarm_recs.py::test_a_filed_rec_passes_the_portal_gate
-      tests/ci/test_telemetry_alarm_recs.py::test_assert_quiet_needs_a_day_of_ok
+      tests/ci/test_telemetry_alarm_recs.py::test_a_rec_is_settled_by_a_day_of_ok_and_a_written_root_cause
       tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
       tests/test_machine_closer_census.py::test_census_matches_pinned_closers
       tests/checks/ops_governance/test_check_source_registry.py::TestScannedPaths::test_scanned_paths_includes_portal_and_producer_modules
@@ -226,12 +228,14 @@ constraints:
 context:
   - "Benjamin, 2026-12-24 16:35Z: telemetry failures are critical and deserve a full RCA. 2026-12-27 14:15Z he chose 'Investigate in a project thread' over CI-RCA with pre-fetched evidence and CI-RCA through a signing proxy: a 3-hourly check files one Critical rec per alarm with no AI, a session does the root cause, emails stay until one real alarm has worked. The alarm-history read is one of the two permissions he approved on 2026-12-25; the log read is no longer asked for."
   - "Why: a second blind consult (2026-12-27) and critique rounds 1 to 4. Log evidence for CI-RCA has to cross a public runner log; a session already reads the logs with its key held outside it (Decision 256), checked 2026-12-27 on all five log groups."
-  - "Prototype 2026-12-27: module, nodes, workflow step, grant and registry rows, run on main dee2c91e; what validate --pre reported there is fixed. Live: --assert-quiet answered 0 for two alarms and 2 for an unknown one; the recorder listed 21 alarms and stopped at the history read with class=AccessDenied (sessions lack that read)."
+  - "Prototype 2026-12-27: module, nodes, workflow step, grant and registry rows, run on main dee2c91e; what validate --pre reported there is fixed. Live: the acceptance read the alarm and the rec store and answered 2 with no rec yet; the recorder listed 21 alarms and stopped at the history read with class=AccessDenied (sessions lack that read)."
   - "Step 4 ran live on 2026-12-27 in 23 s against made-up recs: ok for a full set, exit 1 for a lost episode, a stray time and a second open rec. Its episodes end within 20 minutes of the alarms' own last changes. Four episodes of three alarms in 12 days, so the first run is expected to file about three recs."
   - "UNPROVEN until step 3: the history grant and the history answer's shape (AWS documents HistoryData as JSON with newState.stateValue)."
   - "An open alarm rec stops nothing yet: Decision 226's halt reads source=ci_rca only, can be passed by a logged deferral, and no build runs it. Benjamin chose on 2026-12-27 14:30Z that it stops all agents after four hours, as his own signal; that needs governed text and its own gate, so rec-7436 plans it after this. Until then the Critical rec, the workspace tag and the email carry the alarm (Decision 250 cl.4 records that a rec alone was once parked for days)."
   - "Alarm on telemetry-arrival itself not firing: recorded when the runs resume; until then the email and loop_liveness_stale carry it."
   - "red_overlap 2026-12-27: clear. selection_budget 2026-12-27: breadth_waived, predicted test half 223 to 846 s; the breadth is the registry and two pinned lists."
+  - "No machine closer acts on these recs (census row). monitor_cleared would accept one, since the probe is registered (Decision 316 cl.1), but only a monitor passes that basis and this one never closes. Running the aws CLI outside an adapter is Decision 293's named residual (rec-5816); the calls sit behind one injected function."
+  - "Decision scout rounds 5 and 6: FLAGS_FOUND, every flag folded or answered here. CITE 55 62 210 226 250 256 290 293 298 308 316. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5 -- Capture failures that reach a root cause protect the evidence improvement claims rest on. The plan itself measures no improvement."
   - "Overlap: PLAN-source-registry-split (unbuilt) moves source_registry.yaml, PLAN-persona-call-reconcile adds other steps to telemetry-arrival.yml, PLAN-ci-branch-role-main-only and PLAN-planner-drift-session-only edit other statements of oidc_ci_roles.tf, PLAN-ci-rca-taxonomy-split moves the taxonomy; the second one rebases. rec-6630's new alarms carry the first prefix, so either order works."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:dd7bc7bda9e96a76713f1c96209fd9d4e81fbd6faf865dfd386e367ac795f283"}  # pragma: allowlist secret
@@ -302,6 +306,7 @@ gate_rounds:
       - {id: "5d:scope:scripts/ci/telemetry_alarm_check.py:wait", severity: nit, origin: judgement, anchor: "scope:scripts/ci/telemetry_alarm_check.py", subject: "no event starts the check any more, so nothing waits", disposition: fixed}
       - {id: "6:scope:terraform/personal/telemetry_alarm_route.tf", severity: nit, origin: judgement, anchor: "scope:terraform/personal/telemetry_alarm_route.tf", subject: "the event rule is gone with the design", disposition: fixed}
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ad0ced66831ae53c2581b2b0d846d779d9a755201870292a55a82575b4ae64d7"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f54174f320f9ef1eb2d4d300842893311553237082a8a6747252d7c7e6968e85"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
