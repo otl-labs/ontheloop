@@ -24,10 +24,13 @@ _BARE = frozenset({"platform", "platforms", "product", "products"})
 
 
 def identifiers(rows: dict[str, Any]) -> tuple[str, ...]:
-    """The names the file of role glossary_read_as lists, less any entry with no relative word inside a longer name."""
+    """The names the file of role glossary_read_as lists, less any entry with no relative word inside a longer name.
+
+    A trailing wildcard or hyphen makes no name longer: platform-* would exempt every compound of the word.
+    """
     listed = rows.get("identifiers")
     names = [n for n in listed if isinstance(n, str)] if isinstance(listed, list) else []
-    return tuple(n for n in names if ("platform" in n.lower() or "product" in n.lower()) and n.lower() not in _BARE)
+    return tuple(n for n in names if re.search("platform|product", n.lower()) and n.lower().rstrip("*-") not in _BARE)
 
 
 def say_instead(word: str, contract: dict[str, Any]) -> str:

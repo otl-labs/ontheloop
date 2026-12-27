@@ -1,0 +1,238 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: broken-rows-file-is-named
+intent: >-
+  A broken population rows file (ontheloop/contracts/population.yaml) is always reported by name: a malformed coverage row says which of
+  the two files holds it (rec-7228), a list of exempt files that cannot be read stops the tool that would rewrite an exempt file (rec-7223),
+  and a bad date or an unreadable file is a finding, never a crash or an accepted log row (rec-7351).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: true
+plan_path: docs/plans/PLAN-broken-rows-file-is-named.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7228 (Low), a follow-up of rec-6773 and rec-7214. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235, dec:275, dec:282]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/_evaluator_coverage.py
+    action: Modify
+    purpose: >-
+      Each "coverage table:" error of load_coverage_from names the file it read. _load_yaml also catches ValueError, which YAML raises for an
+      impossible unquoted date, so such a file is unreadable and not a crash.
+    new_imports: []
+  - file: scripts/checks/contracts/_amendment_retention.py
+    action: Modify
+    purpose: >-
+      (1) A new function exemption_problem(root) gives the reason why the project's exempt_files cannot be read, as "<path of the rows file
+      from the project root>: <cause>", or None. A file that cannot be read or parsed, or is no mapping, is a fault. A present amendment_log_retention that is no mapping and a present exempt_files that is no
+      list of strings are faults, a null value of either included; only an absent file, block or key gives None. load_retention keeps its
+      answers. (2) _stated asks for a real date in the form YYYY-MM-DD, quoted or not, and the finding of rows_file_messages names that
+      form. (3) _block also catches ValueError. (4) The module docstring also names the rows-file rule and says that the exempt files stand
+      in the file of path role contract_population_rows.
+  - file: scripts/checks/contracts/_ratchet.py
+    action: Modify
+    purpose: _ratchet_block also catches ValueError, so an impossible date is the parse finding it already has.
+    new_imports: []
+  - file: scripts/checks/contracts/validate_contract_drift.py
+    action: Modify
+    purpose: An OSError from the rows file's read_bytes becomes a "Contract drift (amendment):" finding with the file's path.
+  - file: scripts/checks/contracts/amendment_compact.py
+    action: Modify
+    purpose: >-
+      main prints "exemption_unreadable: <reason>" and exits 1, in every mode and before it opens a contract, when exemption_problem gives a reason.
+  - file: tests/checks/contracts/test__evaluator_coverage.py
+    action: Modify
+    purpose: One new test, a malformed table or row, and an impossible unquoted date, names the file it stands in, for both files. No present test changes.
+  - file: tests/checks/contracts/test__amendment_retention.py
+    action: Modify
+    purpose: >-
+      Two new tests. TestLoad, a fault in the exemption is named and an absent one is none; its faults are a file that does not parse, is no
+      mapping or holds an impossible date, an amendment_log_retention that is text or null, and an exempt_files that is text, null or a list
+      with a number. TestRowsFile, a new row needs a real date. No present test changes.
+  - file: tests/checks/contracts/test_amendment_compact.py
+    action: Modify
+    purpose: One new test, an unreadable exemption stops the tool with the file unchanged. No present test changes.
+  - file: tests/checks/contracts/validate_contract_drift/test_ratchet.py
+    action: Modify
+    purpose: One new test, an unreadable rows file is a finding (an impossible date, a refused read). It imports Path. No present test changes.
+bundled_recommendations: [rec-7228, rec-7223, rec-7351]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Checks and a hand-run tool read files and report; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A malformed evaluator_coverage table or row is reported with the name of the file that holds it, whichever of the two that is.
+  - >-
+    amendment_compact changes no file and exits 1 with the reason when the rows file does not parse or is no mapping, when its
+    amendment_log_retention is present and no mapping, or when exempt_files is present and no list of strings (null counts as present in
+    both); only an absent file, block or key stops nothing.
+  - A rows file with an impossible date, or one whose read is refused, gives findings that name it, and validate_contract_drift does not raise.
+  - A new amendment_log row of the rows file carries a change only with a real YYYY-MM-DD date, and the finding names that form; the file as it stands on main still passes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The five new tests, rec-7351's acceptance among them.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test__evaluator_coverage.py::test_a_malformed_row_names_the_file_it_stands_in
+      tests/checks/contracts/test__amendment_retention.py::TestLoad::test_a_fault_in_the_exemption_is_named_and_an_absent_one_is_none
+      tests/checks/contracts/test__amendment_retention.py::TestRowsFile::test_a_new_row_needs_a_real_date
+      tests/checks/contracts/test_amendment_compact.py::test_an_unreadable_exemption_stops_the_tool
+      tests/checks/contracts/validate_contract_drift/test_ratchet.py::test_an_unreadable_rows_file_is_a_finding
+    expected: 5 passed; red before (none is found).
+    fix_if: a case fails; correct the reader, never the broken input
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: On the real files, at the merge base an impossible date crashes the gate and the tool reads a broken rows file as no exemption; here both are named. The project root of each run is the worktree W, never this checkout. Local session, no cloud identity; about 1 minute.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      cat > "$O/gate.py" <<'EOF'
+      from scripts.checks.contracts.validate_contract_drift import validate_contract_drift
+
+      failed: list[str] = []
+      validate_contract_drift(failed)
+      print("GATE", *(failed or ["clean"]), sep="\n")
+      EOF
+      F=ontheloop/contracts/population.yaml
+      py() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" "$@" 2>&1 || echo "exit=$?"; }
+      baddate() { printf 'amendment_log:\n  - {date: 2026-13-45, summary: s}\n' > $F; }
+      unclosed() { printf '[unclosed\n' > $F; }
+      compact() { py -m scripts.checks.contracts.amendment_compact docs/contracts/north-star.yaml; }
+      cd "$W"
+      baddate; py "$O/gate.py" > "$O/a"; tail -n 2 "$O/a"; grep -q '^ValueError: ' "$O/a"
+      unclosed; compact | tee "$O/b"; grep -q '^TOTAL ' "$O/b"
+      git checkout -q -- $F; git checkout -q --detach "$(git -C "$R" rev-parse HEAD)"
+      py "$O/gate.py" > "$O/c"; test "$(sed -n '/^GATE$/,$p' "$O/c" | tail -n +2)" = clean
+      baddate; py "$O/gate.py" > "$O/d"; grep -q '^GATE$' "$O/d"; grep 'coverage table unreadable: population.yaml: ' "$O/d"
+      unclosed; compact | tee "$O/e"; grep -q "^exemption_unreadable: $F: " "$O/e"; grep -q '^exit=1$' "$O/e"
+      echo rows_file_named
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: the merge base already names the file, then it has the change; or a later grep fails, then that reader still crashes or stays silent. A gate that is not clean at HEAD is another finding, of main or of the build; clear that first
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which has the change once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The changed modules are covered, the neighbouring suites pass, and no present test line changes. Local session, no cloud identity; about 2 minutes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/_evaluator_coverage.py scripts/checks/contracts/_amendment_retention.py scripts/checks/contracts/_ratchet.py scripts/checks/contracts/validate_contract_drift.py scripts/checks/contracts/amendment_compact.py
+      bin/venv-python -m pytest -q -n 4 tests/checks/contracts/test__evaluator_coverage.py tests/checks/contracts/test__amendment_retention.py tests/checks/contracts/test__ratchet.py tests/checks/contracts/test_amendment_compact.py tests/checks/contracts/validate_contract_drift tests/checks/contracts/test_validate_glossary.py tests/checks/decisions/test_standards_census.py
+      test -z "$(git diff --numstat origin/main...HEAD -- tests | awk '$2 != 0')"
+      echo no_test_line_removed
+    expected: both commands pass and the last line prints. Run it on the committed build.
+    fix_if: a changed line is not covered, then add its case; or a present test fails or changed, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/_evaluator_coverage.py
+    behavior: a malformed coverage row is reported with the file that holds it
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__evaluator_coverage.py::test_a_malformed_row_names_the_file_it_stands_in
+    red_green_expectation: red before (the message names no file, an impossible date raises), green after
+  - source: scripts/checks/contracts/_amendment_retention.py
+    behavior: only a row with a real date carries a change
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__amendment_retention.py::TestRowsFile::test_a_new_row_needs_a_real_date
+    red_green_expectation: red before (any truthy date is accepted), green after
+  - source: scripts/checks/contracts/_amendment_retention.py
+    behavior: a fault in the list of exempt files is named, an absent list is none
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__amendment_retention.py::TestLoad::test_a_fault_in_the_exemption_is_named_and_an_absent_one_is_none
+    red_green_expectation: red before (exemption_problem does not exist), green after
+  - source: scripts/checks/contracts/_ratchet.py
+    behavior: an impossible date in the rows file is a finding of the pins check, not a crash
+    verification_step: 1
+    test_selector: tests/checks/contracts/validate_contract_drift/test_ratchet.py::test_an_unreadable_rows_file_is_a_finding
+    red_green_expectation: red before (ValueError out of the gate), green after
+  - source: scripts/checks/contracts/validate_contract_drift.py
+    behavior: a refused read of the rows file is a finding
+    verification_step: 1
+    test_selector: tests/checks/contracts/validate_contract_drift/test_ratchet.py::test_an_unreadable_rows_file_is_a_finding
+    red_green_expectation: red before (the error leaves the gate), green after
+  - source: scripts/checks/contracts/amendment_compact.py
+    behavior: the tool rewrites nothing while the project's exempt files cannot be read
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_amendment_compact.py::test_an_unreadable_exemption_stops_the_tool
+    red_green_expectation: red before (the tool carries on without the exemption), green after
+constraints:
+  - No present test, assertion, pin or exception is changed or removed (Decision 235). Every change adds a finding, a refusal or a file name.
+  - ontheloop/contracts/population.yaml does not change.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Reproduced on main 159438a1: 'evaluator_coverage: nope' in the rows file prints 'coverage table: evaluator_coverage is not a mapping', no file named; an unquoted date 2026-13-45 raises ValueError out of validate_contract_drift."
+  - "Why the tool matters: docs/contracts/north-star.yaml is exempt because its guard needs an append-only log. With the rows file unreadable, amendment_compact --write would compact it once it holds more than five full rows."
+  - "load_retention keeps reading a fault as no exemption (a present test says so): in the gate that is the strict side, and the coverage and pin checks already fail a file that does not parse. A bad exempt_files list alone is reported by the tool, not by the gate."
+  - "_stated keeps its name: PLAN-glossary-check-names-the-broken-file (rec-7035, merged as d32a4fc2, unbuilt) calls it for the glossary's rows file. Either build may go first; that plan only reads _amendment_retention.py."
+  - "rec-7224 also asks for the docstring line written here, and for one in marker-grammar.yaml; it stays open for the second, and now also owns the date form in contract-population.yaml change_detection.rows_file."
+  - "Decision-scout round 1 FLAGS_FOUND: no contradiction; one NOTE, Decision 168 (the finding did not say which date form the rule asks for, and the contract's rows_file rule does not either). Taken: the finding names the form; the contract's wording goes to rec-7224. No hashed input but the cites moved, so no second round. CITE: 235, 275, 282. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.9 2/5 -- An unreadable exemption can no longer let the compaction tool rewrite north-star.yaml's append-only log, which the human-approval guard on Tier A reads. The rest is diagnostic hygiene with no direct north-star link."
+  - "Graduated shards kept as they are: amendment-log-decaying-ratchet, contract-amendment-log-retention, amendment-log-compaction-lossless, evaluator-coverage-live-surfaces. tests/checks/contracts/test__ratchet.py kept: its present unparseable-file test reaches the changed line."
+  - "PLAN-live-tree-gates-single-pass also edits validate_contract_drift.py; it is on main (b4e3cefb), though its rec-6136 is still open. No other unbuilt plan edits these files."
+  - "red_overlap 2026-12-26 on d32a4fc2: clear. No open pull request edits these nine files (each file list read over the API); the build reads them again when it starts."
+  - "Prototype: /mnt/project-files/project-config/rec-7228/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:2fe93f3ca06404687d106f63424957812ed07126336b1a0020e5648cd78f4858"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160850922577"
+    findings:
+      - {id: "5c:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "a present block that is no mapping and a present null list are now named as faults in the criterion, the scope row and the test's cases", disposition: fixed}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "scope[1] now gives the form of the reason, the path of the rows file first", disposition: fixed}
+      - {id: "5d:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the scope row of the coverage test now names the impossible date too", disposition: fixed}
+      - {id: "6:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "rec-7224 stays open for the contract's wording; the build's report names it", disposition: build-note}
+      - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "the context says how open pull requests were read and that the build reads them again", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160854810649"
+    findings:
+      - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the context now says that the live-tree plan is on main", disposition: applied-wording}
+      - {id: "5d:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "the scope row now also names a file that is no mapping, as the criterion does", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "give the TestLoad fault test a file whose bytes are not UTF-8 too; the prototype has the case", disposition: build-note}
+      - {id: "10:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "step 2's fix_if now covers a gate that is not clean at HEAD", disposition: applied-wording}
+      - {id: "6:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "the build's report names rec-7224 and change_detection.rows_file, the sentence that still lacks the date form", disposition: build-note}
+      - {id: "12c:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "run tests/checks/contracts/test__population.py beside step 3's suites; it reads the coverage messages", disposition: build-note}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "after step 2 read its merge-base output of the tool: no line says skipped (exempt)", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The five new tests first; see them fail.
+  - _evaluator_coverage.py, _amendment_retention.py and _ratchet.py, then the two callers.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7228, rec-7223 and rec-7351; read them back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

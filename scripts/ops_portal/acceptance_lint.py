@@ -17,6 +17,7 @@ from scripts.ops_portal.registered_probes import (  # noqa: F401 -- kept importa
     _registered_probes,
     control_segments,
     probe_assert_tokens,
+    pytest_in_command_position,
     registered_probe,
     registered_probe_error,
     starts_with_registered_probe,
@@ -108,15 +109,15 @@ def _normalize_acceptance(acceptance: object) -> str:
 
 def _segment_is_decidable(tokens: list[str]) -> bool:
     """A segment carries a decidable assertion when its argv head is in _DECIDABLE_HEADS, it is
-    a pytest invocation carrying a ::node_id (the word "pytest" appears anywhere in the segment
-    -- e.g. after `-m` -- with a "::"-bearing token elsewhere in it), or it carries a declared
+    a pytest command carrying a ::node_id (pytest_in_command_position with a bare "pytest" token: a
+    mention, an environment prefix or a launcher is not one), or it carries a declared
     `--assert-<name>` exit-contract flag (the already-ratified idiom at
     scripts/ci_rca/probe_health.py:239 and scripts/preflight/ci_rca_gauges.py:438)."""
     if not tokens:
         return False
     if tokens[0] in _DECIDABLE_HEADS:
         return True
-    if "pytest" in tokens and any("::" in t for t in tokens):
+    if "pytest" in tokens and pytest_in_command_position(tokens) and any("::" in t for t in tokens):
         return True
     return any(ASSERT_FLAG_RE.match(t) for t in tokens)
 
@@ -126,28 +127,17 @@ def _strip_backticks(cmd: str) -> str:
     return cmd[1:-1].strip() if len(cmd) >= 2 and cmd.startswith("`") and cmd.endswith("`") else cmd
 
 
-_PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
+def is_pure_node_id_command(cmd: str) -> bool:
+    """True when `cmd`, as given, is a pytest invocation (in command position) of node ids that the trailer census
+    routes through the junit closure (single_node_chain), so the node-id grammar is defined once. The words are read
+    again with comments kept: the grammar drops a leading comment line, and the census never closes such a command."""
+    from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar
 
-
-def _pytest_in_command_position(cmd: str) -> bool:
     try:
         tokens = shlex.split(cmd)
     except ValueError:
         return False
-    if not tokens:
-        return False
-    head = tokens[0].rsplit("/", 1)[-1]
-    if head == "pytest":
-        return True
-    return bool(_PYTHON_RE.match(head)) and tokens[1:3] == ["-m", "pytest"]
-
-
-def is_pure_node_id_command(cmd: str) -> bool:
-    """True when `cmd`, as given, is a pytest invocation (in command position) of node ids that the trailer census
-    routes through the junit closure (single_node_chain), so the node-id grammar is defined once."""
-    from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar
-
-    return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and _pytest_in_command_position(cmd)
+    return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and pytest_in_command_position(tokens)
 
 
 def lint_acceptance_command(

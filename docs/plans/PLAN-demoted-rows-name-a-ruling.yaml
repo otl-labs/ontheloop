@@ -1,0 +1,217 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: demoted-rows-name-a-ruling
+intent: >-
+  A change to the release classification table can no longer stop shipping a path by dropping or demoting its row without saying why: the
+  release classification check fails until a new amendment row names the old row and the rec, plan or Decision that settles it (rec-6029).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-demoted-rows-name-a-ruling.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6029 (Low), the follow-on that PLAN-check-domain-triage named. No tier_item is claimed.
+closes_criteria: []
+cites: ["dec:275", "dec:282"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/validate_release_classification.py
+    action: Modify
+    purpose: >-
+      One more leg against the diff base, beside the pin and count legs. It resolves every listed path in the base table and in the head
+      table. A path is demoted when its base row was anything but repository_only (a shipping bucket, a split or a candidate) and its head
+      row is repository_only, unless the head row overrides a shipping default, since the reasons leg asks for that row's reason. Demoted
+      paths are grouped by their base row's key. A key is settled when an amendment_log row that only the head has
+      (_amendment_retention.pair_rows with an empty config, so its default terse shape decides which rows are one row reworded, and no file
+      is read) holds the key whole in its summary and a rec, PLAN or Decision pointer. One failure lists the unsettled keys, each with its count and
+      one example path, and how to settle them. The skip note names the leg; the module docstring gains leg 10 with
+      the cases it does not see.
+    new_imports: [scripts.checks.contracts._amendment_retention]
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      row_grammar gains one sentence with the rule, and amendment_log one row for this change, dated the day of the build. No table row,
+      bucket or pin changes. About 330 bytes; the headroom test still passes.
+    new_imports: []
+  - file: tests/checks/contracts/test_validate_release_classification.py
+    action: Modify
+    purpose: >-
+      Two new tests and two small helpers. test_demoted_shipping_row_needs_a_reason is rec-6029's acceptance: a dropped directory row, a dropped
+      candidate row and a dropped split row fail together, each with its count and an example, and with DEMOTED_FIX; only a new amendment
+      row with the whole key and a pointer settles them. test_a_path_that_keeps_a_row_is_not_demoted holds what must stay quiet. No present test changes.
+    new_imports: []
+bundled_recommendations: [rec-6029]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One more comparison in a check; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Dropping or demoting a shipping, split or candidate row so that a listed path falls to repository_only is one failure that names the row, the number of paths and the way to settle it.
+  - A new amendment row that holds the row's key and a rec, plan or Decision settles it; an old row, a row without a pointer or a longer path does not.
+  - An override row is asked for its reason once, by the reasons leg, and never also by this one.
+  - No change of the table on main so far would have failed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two new tests; the first is rec-6029's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_release_classification.py::test_demoted_shipping_row_needs_a_reason
+      tests/checks/contracts/test_validate_release_classification.py::test_a_path_that_keeps_a_row_is_not_demoted
+    expected: 2 passed; red before (the tests are not found).
+    fix_if: a silent demotion passes or a settled one fails; correct the leg, never the case
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: On the merge base's module the first test fails because nothing is reported, and the second passes.
+    command: |-
+      set -e; unset OTL_PROJECT_ROOT
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      T=tests/checks/contracts/test_validate_release_classification.py
+      cp "$R/$T" "$W/$T"; cd "$W"
+      if "$R/bin/venv-python" -m pytest -q "$T" -k "demoted" > "$O/red"; then echo "not red before"; exit 1; fi
+      grep -q "1 failed, 1 passed" "$O/red"
+      grep -q "^FAILED .*::test_demoted_shipping_row_needs_a_reason" "$O/red"
+      echo silent_before
+    expected: exit 0, and the last line prints. Run it on the committed build.
+    fix_if: the first test passes on the old module or fails for another reason, then it proves nothing; correct it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: No past change of the table would have failed, and dropping a live row fails on the real table and tree.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import dataclasses, subprocess
+      from scripts.checks.contracts import release_table as rt, validate_release_classification as m
+      def git(*a: str) -> str:
+          return subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
+      pairs = 0
+      first, *_ = git("log", "--reverse", "--format=%H", "--", rt.CONTRACT_REL).split()
+      for sha in git("log", "--format=%H", "origin/main", "--", rt.CONTRACT_REL).split():
+          if sha == first:
+              continue
+          base, head = (rt.loads(git("show", f"{r}:{rt.CONTRACT_REL}")) for r in (f"{sha}^", sha))
+          assert m._demoted(head, base, git("ls-tree", "-r", "--name-only", sha).splitlines()) == [], sha
+          pairs += 1
+      assert pairs >= 58
+      live = rt.load()
+      dropped = dataclasses.replace(live, directories={k: v for k, v in live.directories.items() if k != "scripts/session/"})
+      found = m._demoted(dropped, live, rt.tracked_paths())
+      assert len(found) == 1 and found[0].startswith("scripts/session/ ("), found
+      print("quiet_on_history_and_loud_on_a_dropped_row")
+      EOF
+    expected: exit 0, and the line prints.
+    fix_if: a past change is reported, then read it and correct the leg if the change was sound; stop if it was a real silent demotion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A replay of the table's history, which the tests of step 1 stand in for.
+  - step: 4
+    phase: pre-deploy
+    action: The module is fully covered and typed, the two checks that read the contract pass, its headroom holds, and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/validate_release_classification.py
+      bin/venv-python -m mypy scripts/checks/contracts/validate_release_classification.py
+      bin/venv-python -m pytest -q tests/checks/contracts/test_release_classification_headroom.py tests/checks/contracts/test_check_domain_triage.py tests/checks/contracts/test_config_dir_ratchet.py
+      bin/venv-python -c "from scripts.checks.contracts import validate_contract_drift as d, validate_release_classification as r; f = []; d.validate_contract_drift(f); r.validate_release_classification(f); assert f == [], f"
+      test "$(git diff origin/main...HEAD -- tests/checks/contracts/test_validate_release_classification.py | grep -c '^-[^-]')" = 0
+      echo no_test_line_removed
+    expected: the module at 100%, no failure, and the last line prints. Run it on the committed build.
+    fix_if: a line is not covered, a present test fails, or a present test line changed; then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/validate_release_classification.py
+    behavior: a shipping, split or candidate row whose paths fall to repository_only fails until a new amendment row names it and its ruling
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_demoted_shipping_row_needs_a_reason
+    red_green_expectation: red before (nothing is reported), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the table says what the new leg asks for, and still has room for its next rows
+    verification_step: 4
+    test_selector: tests/checks/contracts/test_release_classification_headroom.py::test_release_classification_has_byte_room_for_new_rows
+    waiver_reason: One sentence and one log row, no table row; the obligation above holds the rule the sentence states, and this test, green before and after, holds the room.
+constraints:
+  - No present test, assertion, rule or leg is changed or removed (Decision 235). The leg only adds failures.
+  - The redundant leg and the reasons leg keep refusing a reasoned row that overrides nothing; the reason lives in the amendment row.
+  - No new key in the contract or in scripts/contracts_schema.py.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The gap: since rec-6020 a repository_only row that overrides a shipping default carries a reason. Deleting the shipping row itself does the same thing with no such row, and nothing reports it: the path and root counters of validate_file_location_roots drop a file that stops shipping from both totals. Only an import of it from shipped code would fail (release_import_boundary)."
+  - "Measured on 159438a1: over the 58 changes of the table since it was made, every path that left a shipping bucket did so through an override row with a reason, and none through a dropped row. The leg is for what is still open: rec-5815 rules on the candidate rows, and one deleted line can take out a folder (scripts/session/ is 28 files)."
+  - "Forks settled by a blind consult: worth building in this small form; the reason goes in a new amendment row, since a reasoned row left in the table would loosen two legs and a test, and a new key would be one more ledger; compared per path, reported per base row."
+  - "Split rows count, against the consult and after critique round 1: a split row names a part that ships, and under an exact_only folder a bare repository_only row is asked for no reason, so about 30 contracts, commands and skills could have left unseen."
+  - "PLAN-resolver-tables-ship (rec-6813, unbuilt) turns path-roles.yaml from split to repository_only with one amendment row; when it builds after this one, that row holds docs/contracts/path-roles.yaml in full. No other unbuilt plan demotes a row."
+  - "What it does not see, by design: a file moved to a repository_only folder (both tables agree on the new path), and a path that falls under an override row that already states a reason. A new file under a dropped row is seen."
+  - "The pointer is not looked up, like the until rec of a reason on a row; the amendment row states a reason and is no approval. rec-5815's build names its rows in its amendment row; six keys may need two rows."
+  - "Left out: rec-6939 and rec-7087 (one defect only an injected test path can show) and rec-5827 (the early return already guards the pins); the evidence is on each rec."
+  - "The leg stays in the validator (463 of 500 source lines after, the test file 478) and not in release_table.py, which the unbuilt PLAN-deleted-files-leave-the-list (rec-5826) edits. No unbuilt plan edits the validator or its test file. Seven edit the contract (plan_obligations lists them; run it again at the start of the build), so the later one takes main in."
+  - "Room in the contract after this change: 901 bytes under the limit, 278 of them beyond what the headroom test asks for."
+  - "Graduated shards kept as they are: release-classification-table, check-domain-triage-reasons and session-probes-do-not-ship name tests this plan does not change."
+  - "Selection on 159438a1 for the module and the contract: 238 test files, breadth_waived, predicted CI test half 204 to 777 s against 777 s; the only hermetic step takes about 2 s. red_overlap 2026-12-26: clear."
+  - "Of the open pull requests that edit the table (#3653, #3548, #2731), none demotes a row, so this leg fails none of them."
+  - "Decision-scout verdict NO_FLAGS (round 1). CITE: 275 (cl.4: a reworded old row is not a new one; cl.1: the byte limit), 282 (cl.4: the shape of a new row and its pointer; a terse summary holds 160 characters). RELATED: 128, 132, 163, 165, 168, 170, 181, 187, 197, 211, 235, 279, 292, 296, 301. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23, path prefixes only). Serves: NS.7 2/5 -- a path cannot leave the release without a stated reason; the link is indirect."
+  - "Prototype: /mnt/project-files/project-config/rec-6029/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 4 pass on it; the full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:c53491b619dc864c6fba9290bcb26dc3c40e4bb75533e3556864c14b8ce1c80c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160849348028"
+    findings:
+      - {id: "5d:intent", severity: blocking, origin: judgement, anchor: "intent", subject: "A split row could turn repository_only unseen; split rows count now", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "The pairing's config was not named; it is empty, so the default terse shape decides and no file is read", disposition: fixed}
+      - {id: "5d:step:2", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "Step 2 looked for a text that depends on how pytest prints the assertion; it reads the failed test's id now", disposition: fixed}
+      - {id: "5d:step:3", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "The replay depends on the history of main; run it first in the build and read a commit it reports before touching the leg", disposition: build-note}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "The test's purpose did not say that it asserts the count and the text on how to settle", disposition: fixed}
+      - {id: "5b:context[7]", severity: nit, origin: judgement, anchor: "context", subject: "Name the unbuilt plans that edit the contract and run plan_obligations again at the start of the build", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160853443349"
+    findings:
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "28 is the number of scripts/session/ files that ship through the folder's row; the others have their own rows or do not ship.", disposition: build-note}
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "An override row that carries its reason needs no amendment row; the reasons leg answers for it (scope[0], acceptance_criteria[2]).", disposition: build-note}
+      - {id: "10:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Write the leg as _demoted(table, base, listed), one text per row that starts with '<key> (<count> path(s)'; 58 is a floor, and the count only grows.", disposition: build-note}
+      - {id: "10:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "An amendment_log that is no list counts as no settling rows, so the check still never raises; the acceptance test has the cases.", disposition: build-note}
+      - {id: "5b:context[7]", severity: nit, origin: mechanical, anchor: "context[7]", subject: "Run plan_obligations in a full checkout at the start of the build; it named seven unbuilt plans that edit the contract on 2026-12-26.", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two new tests first; see the first one fail.
+  - scripts/checks/contracts/validate_release_classification.py, then the contract's sentence and amendment row.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6029; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

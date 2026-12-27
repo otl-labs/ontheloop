@@ -129,7 +129,11 @@ def test_closable_omitted_leaves_existing_verdicts_intact() -> None:
 
 def test_pure_node_id_command_rejects_unparseable() -> None:
     assert not is_pure_node_id_command("pytest tests/x.py::y '")
-    assert not acceptance_lint._pytest_in_command_position("")
+    assert not is_pure_node_id_command("")
+
+
+def test_a_leading_comment_line_is_not_a_pure_node_id_command() -> None:
+    assert not is_pure_node_id_command("# why\npytest tests/x.py::y")
 
 
 def test_python_interpreter_forms_are_command_position() -> None:

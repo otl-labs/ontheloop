@@ -33,7 +33,10 @@ class Store:
         self.tag_reads.append(kw)
         live = kw["status"].split(",")
         hits = [r for r in self.rows.values() if _TAG in (r.get("tags") or []) and r["status"] in live]
-        return [{**r, "total": len(hits) + self.total_extra} for r in hits]
+        hits.sort(key=lambda r: (r["last_updated_timestamp"], r["id"]), reverse=True)
+        if kw["before"]:
+            hits = [r for r in hits if (r["last_updated_timestamp"], r["id"]) < tuple(kw["before"].split("|"))]
+        return [{**r, "total": len(hits) + self.total_extra} for r in hits[: min(int(kw["max_rows"]), 100)]]
 
     def update_rec(self, rec_id: str, updates: dict[str, Any], **_: Any) -> bool:
         if rec_id in self.fail:
@@ -44,7 +47,7 @@ class Store:
 
 
 def _rec(rec_id: str, status: str = "open", tags: list[str] | None = None) -> tuple[str, dict[str, Any]]:
-    return rec_id, {"id": rec_id, "status": status, "tags": tags}
+    return rec_id, {"id": rec_id, "status": status, "tags": tags, "last_updated_timestamp": "2026-12-20T10:00:00+00:00"}
 
 
 def _store(monkeypatch: pytest.MonkeyPatch, *rows: tuple[str, dict[str, Any]]) -> Store:
@@ -115,6 +118,18 @@ def test_reconcile_writes_only_the_differences(
     assert "awaiting=2 stamped=1 cleared=1 unchanged=1 failed=0" in out
     store.writes.clear()
     assert tag.reconcile(repo, store.update_rec) == 0 and store.writes == []
+
+
+def test_reconcile_pages_past_one_hundred_holders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    repo, _build = pr.make_built_repo(tmp_path, monkeypatch)
+    holders = [f"rec-{n}" for n in range(1, 251)]
+    store = _store(monkeypatch, *(_rec(rec_id, tags=["keep", _TAG]) for rec_id in holders))
+    assert tag.reconcile(repo, store.update_rec) == 0
+    assert sorted(store.writes) == sorted((rec_id, {"tags": ["keep"]}) for rec_id in holders if rec_id != "rec-1")
+    assert "awaiting=1 stamped=0 cleared=249 unchanged=1 failed=0" in capsys.readouterr().out
+    assert len(store.tag_reads) == 3
 
 
 def test_reconcile_never_writes_a_closed_rec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
