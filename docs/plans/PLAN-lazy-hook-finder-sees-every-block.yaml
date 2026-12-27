@@ -1,0 +1,152 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: lazy-hook-finder-sees-every-block
+intent: >-
+  Two tests that rec-5846 added catch what they claim to: the search for module-level __getattr__ hooks finds one bound in any block,
+  and a test fails when the executor boundary check reads its pattern list from the wrong project (rec-7367 and rec-7369, the code
+  review follow-ups of PR 3759).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-lazy-hook-finder-sees-every-block.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7367 (Medium, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:104, dec:117, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/_common/test_project_resolver.py
+    action: Modify
+    purpose: >-
+      _binds_lazy_hook takes the module's text and asks the standard library's symtable whether __getattr__ is bound at the top level,
+      so it sees a def, an assignment or an import in any block (try, except, finally, with, for, while, match) instead of only at
+      the top and in an if. Its comment names what it still misses: globals(), setattr and a function's global statement. _declared
+      leaves out a bare annotation that a function of the module fills through a global statement, since that is a cache and not a lazy name. Adds
+      test_lazy_hook_finder_sees_try_and_with_blocks, with one case per block, and test_name_a_function_fills_is_not_a_declared_lazy_name;
+      test_lazy_hook_finder_sees_each_form keeps its assertions and gains the annotated and imported forms.
+  - file: tests/checks/executor/test_validate_executor_boundary.py
+    action: Modify
+    purpose: >-
+      Adds test_pattern_list_is_read_from_the_project_root. The project's own capabilities.yaml lists one path that no other list
+      has, _common.ROOT points at a tree with the real list, and the check must still report a rec on that path. The path of the
+      file becomes the module constant CAPABILITIES, shared with the project fixture.
+bundled_recommendations: [rec-7367, rec-7369]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Changes to two test files; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/checks/_common/test_project_resolver.py::test_lazy_hook_finder_sees_try_and_with_blocks passes for all seven blocks, and refuses a parameter named __getattr__ in each.
+  - A module-level __getattr__ that mypy can see, added inside a try block of any module under the declared source roots, fails test_lazy_attributes_are_typed.
+  - tests/checks/executor/test_validate_executor_boundary.py::test_pattern_list_is_read_from_the_project_root fails when the check reads the list under _common.ROOT or under the repository itself.
+  - No source file changes, and no assertion of an existing test is removed or changed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7367's acceptance node and the rule for names a function fills later.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/_common/test_project_resolver.py::test_lazy_hook_finder_sees_try_and_with_blocks"
+      "tests/checks/_common/test_project_resolver.py::test_name_a_function_fills_is_not_a_declared_lazy_name" -q
+    expected: exit 0; red before (both tests are absent on main, whose finder looks only at the top level and in if blocks)
+    fix_if: a block is missed or a parameter is taken for a hook
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The standing record lazy-module-attributes-are-typed already re-runs the guard that uses this finder.
+  - step: 2
+    phase: pre-deploy
+    action: rec-7369's acceptance node.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/executor/test_validate_executor_boundary.py::test_pattern_list_is_read_from_the_project_root" -q
+    expected: exit 0; red before (absent on main)
+    fix_if: the check reads the list from another root
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: rec-4236 will move this check off the retired local log the test writes, so a standing record would pin a test due to change.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Both guards fail on the fault they exist for. On a committed tree, the command makes the check read its list under
+      _common.ROOT and gives scripts/paths/roots.py a hook inside a try block, runs the two tests, puts both files back from HEAD, and
+      passes only when exactly those two tests failed. Uncommitted edits to either file fail the step before anything is touched.
+      Run it without errexit; pytest exits 1 by design.
+    command: >-
+      E=scripts/checks/executor/validate_executor_boundary.py; R=scripts/paths/roots.py;
+      git diff --quiet HEAD -- "$E" "$R" && {
+      sed -i 's|    capabilities_path = current().project_root /|    from scripts.checks import _common; capabilities_path = _common.ROOT /|' "$E";
+      printf 'try:\n    def __getattr__(name: str) -> str:\n        raise AttributeError(name)\nexcept ImportError:\n    pass\n' >> "$R";
+      O=$(bin/venv-python -m pytest -q
+      tests/checks/executor/test_validate_executor_boundary.py::test_pattern_list_is_read_from_the_project_root
+      tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed 2>&1);
+      git checkout -q HEAD -- "$E" "$R"; echo "$O" | grep -E "scripts[.]paths[.]roots|2 failed" | sort -u | tail -3;
+      echo "$O" | grep -q "2 failed"; }
+    expected: exit 0, printing the failure that names scripts.paths.roots and the line with 2 failed
+    fix_if: fewer than two failures; a guard is blind, or the sed matched nothing because main reworded the line
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Both test files pass whole. hermetic false because it re-runs files this plan edits.
+    command: bin/venv-python -m pytest tests/checks/_common/test_project_resolver.py tests/checks/executor/test_validate_executor_boundary.py -q -n 4
+    expected: exit 0, under a minute
+    fix_if: an existing test fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites every full tier already runs.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations: []
+constraints:
+  - "No file under scripts/ or src/ changes. If a test shows a real fault there, stop and report it."
+  - "_SEEN_BY_MYPY keeps its one entry (rec-7357); a hook the wider search finds is reported, never added to it."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "rec-7367 reproduced on main a194a8d1: a hook inside a try block added to scripts/paths/roots.py passes test_lazy_attributes_are_typed, and mypy accepts any attribute through a hook bound in try, with or for, by an annotated assignment, or by import."
+  - "rec-7369 is worse than its text says. With the pattern list read under _common.ROOT, all nine tests of the file pass on main: the missing file raises an OSError, the check catches it and reports the same failure label the test expects."
+  - "Decided with notice: symtable, not a longer hand-written walk, because Python's own scoping answers for every statement form."
+  - "No module on main binds a hook in one of the newly seen forms, so the eleven modules found, and the lazy names read from each, stay the same (compared on a194a8d1)."
+  - "rec-7368 (one docstring in scripts/checks/_common.py) stays open: that file selects about 500 test modules, so it goes with the next change to it."
+  - "rec-3449 (the comment lines of the retired local log) stays open: rec-4236 removes the code it tests."
+  - "Graduated records kept and unedited: lazy-module-attributes-are-typed, executor-boundary-appends-on-unreadable-log."
+  - "No open PR and no unbuilt plan edits either file. Selection: 2 test modules, within budget."
+  - "Reference diff outside the repository: /mnt/project-files/project-config/rec-7367/PROTOTYPE.diff."
+  - "Related-work check: red_overlap clear, no open reds."
+  - "Decision-scout round 1 FLAGS_FOUND. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 2/5. CITE: dec:104, dec:117, dec:292."
+  - "Scout flag, Decision 104 WARN, accepted with a deferral: the check already reads the resolver's root instead of _common.ROOT (Decision 292 cl.5), and the new test pins that. rec-7358 (open) owns the dated note on Decision 104."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8b97e9f49dc3cafa807e401b6fd943138b55ba5656cda02960fc96f9c3cf941d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160907435221
+    findings:
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "if step 4 aborts because its workers collected different tests, rerun it with --randomly-seed=20260710; that abort is not a test failure", disposition: build-note}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "if step 3 is interrupted, put its two files back with git checkout HEAD -- scripts/checks/executor/validate_executor_boundary.py scripts/paths/roots.py, then rerun; check git status is clean after it", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "read the second criterion as every module under the declared source roots except the one entry in _SEEN_BY_MYPY (src.common.ducklake_runtime, rec-7357)", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Edit the two test files. Commit, then run VP 1 to 4."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7367, rec-7369 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; only tests change.
