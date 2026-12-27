@@ -8,7 +8,7 @@ by a change it does not itself contain -- is caught pre-merge.
 Unions the channels named in CHANNEL_NAMES over the edited-set, STRICTLY ADDITIVELY (selection
 can only grow, never shrink):
   1. import-closure reverse-deps (a BFS over scripts.dependency_graph.build_graph() reversed) --
-     candidates are a changed non-test .py under src/|scripts/ OR a non-test, non-conftest .py
+     candidates are a changed non-test .py under a source root OR a non-test, non-conftest .py
      under tests/ (VTS-01: tests/fixtures/** shared helpers are graph nodes too, so their direct
      importers must be candidates, not silently invisible).
   2. data-edge PRECISE match (path or quoted-token reference, never a bare substring) over
@@ -16,7 +16,7 @@ can only grow, never shrink):
      generalises and retires scripts/validate.py's old select_roadmap_guard_tests special case --
      PLUS (VTS-02) a structural identifier-boundary dotted-module-token match for D-status .py,
      so a deleted module's importer is selected even when no test text mentions its path/basename
-     -- PLUS extra-tree .py candidates (a changed .py outside src/|scripts/|tests/).
+     -- PLUS extra-tree .py candidates (a changed .py outside every source and test root).
      The text channels scan test modules (tests/**/test_*.py) only (Decision 281 cl.2: edited-set floor unchanged).
   3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use). A changed registered check also maps to
      its registry's mirror tests (affected_graph._registry_dispatching).
@@ -155,7 +155,7 @@ def _data_edge_reference_candidates(
     """(basename, relpath) candidates for the data-edge channel: any changed non-.py file
     (added/modified/untracked), any DELETED .py file (Incident B: a deleted test file's bytes are
     referenced, by basename, from a surviving meta-test), and any EXTRA-TREE .py file -- one
-    outside src/|scripts/|the declared test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
+    outside the declared source and test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
     no graph node and no mirror-map entry, so a text edge is its only edge to a test at all."""
     candidates: list[tuple[str, str]] = []
     for status, path in entries:

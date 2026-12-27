@@ -17,6 +17,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import require_source_roots
 from scripts.checks.deps import validate_pre_glob_closure as _closure
 
 _CONTRACT_REL = "docs/contracts/full-tier-range.yaml"
@@ -137,6 +138,7 @@ def _walk_check(view, module: str, root: Path, declared: dict[str, str | None]) 
     roots = [module]
     diff_aware = plan = False
     undeclared: list[str] = []
+    sources = require_source_roots(root)
     while roots:
         current = roots.pop()
         if current in seen:
@@ -144,7 +146,7 @@ def _walk_check(view, module: str, root: Path, declared: dict[str, str | None]) 
         fresh = (_closure._closure_modules(view, current) or {current}) - seen
         seen |= fresh
         for member in sorted(fresh):
-            rel = _closure._module_to_repo_path(member, root)
+            rel = _closure._module_to_repo_path(member, root, sources)
             if rel is None or rel in _HARNESS:
                 continue
             aware, reader, targets, dynamic = _module_facts(rel, str(root))

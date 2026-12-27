@@ -106,7 +106,7 @@ def _gather_roots(repo_root: Path, entry_point_modules: frozenset[str]) -> froze
     pytest test files, and -m scripts.X CLI surfaces in .github/workflows + .claude/.
     entry_point_modules is REQUIRED and supplies the __main__/main() set already computed from
     the caller's single parse of each file (_build_graph is the sole caller) -- this function
-    never re-walks src/ and scripts/ to re-derive it.
+    never re-walks the source roots to re-derive it.
     """
     found: set[str] = set()
 
