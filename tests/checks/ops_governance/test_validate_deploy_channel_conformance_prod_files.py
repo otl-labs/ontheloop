@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
     _class_tf_paths,
@@ -168,3 +169,31 @@ def test_unknown_class_label_is_refused(fixture_project: Path) -> None:
     """A mistyped class label never reads as the prod class (rec-6961)."""
     with pytest.raises(ValueError, match="unknown Lambda class 'ducklak'"):
         _class_tf_paths("ducklak")
+
+
+@pytest.mark.parametrize("value", [None, ["a"], "text", 5], ids=["null", "list", "text", "number"])
+@pytest.mark.parametrize(
+    ("name", "key", "expected"),
+    [
+        ("docs/contracts/build-lambda.yaml", "deploy_channels", "missing deploy_channels.ducklake_functions.channel_class"),
+        ("docs/contracts/build-lambda.yaml", "deploy_targets", "deploy_targets.prod_functions is not a non-empty list"),
+        ("docs/contracts/environment-taxonomy.yaml", "conformance", "missing conformance.prod_class"),
+        ("src/lambdas/data-pipeline/manifest.yaml", "functions", "manifest.yaml functions"),
+    ],
+    ids=["deploy_channels", "deploy_targets", "conformance", "functions"],
+)
+def test_section_of_the_wrong_kind_is_reported(
+    fixture_project: Path, name: str, key: str, expected: str, value: object
+) -> None:
+    """A section that is empty or of another kind is a failure that names it, never a crash (rec-7053)."""
+    path = _tree(fixture_project) / name
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) | {key: value}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert any(expected in failure for failure in _run(fixture_project))
+
+
+def test_manifest_that_is_no_mapping_is_reported(fixture_project: Path) -> None:
+    """A manifest whose top level is a list is a failure, never a crash (rec-7053)."""
+    path = _tree(fixture_project) / "src/lambdas/data-pipeline/manifest.yaml"
+    path.write_text("- a\n", encoding="utf-8")
+    assert any("manifest.yaml functions" in failure for failure in _run(fixture_project))

@@ -36,6 +36,8 @@ import re
 from datetime import date
 from pathlib import Path
 
+import yaml
+
 from scripts.checks import _common, registry
 from scripts.checks.ops_governance._deploy_channel_tf import lambda_functions, local_values, plain_string
 from scripts.ci.terraform_hcl_lexer import LexRefusal, Token, lex
@@ -51,6 +53,7 @@ _FRESHNESS_MARK = "deploy_gate freshness --channel prod"
 _FUNCTION_NAME_ARG_RE = re.compile(r"--function-name(?:=|\s+)(\S+)")
 _PROD_NAME_RE = re.compile(r"agent-platform-[\w-]+")
 _REC_ID_RE = re.compile(r"^rec-[0-9]+$")
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def _class_tf_paths(class_label: str) -> list[Path]:
@@ -109,6 +112,24 @@ def _actual_decoupled_state(failed: list[str], class_label: str = "ducklake") ->
     return decoupled_count == total_count
 
 
+def _load_mapping(failed: list[str], path: Path) -> dict | None:
+    """The YAML mapping in path ({} when it holds anything else), or None with a failure appended. YAML raises a plain
+    ValueError for an impossible date such as 2026-13-01."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+        return None
+    return data if isinstance(data, dict) else {}
+
+
+def _section(data: object, *keys: str) -> dict:
+    """The mapping under keys, or {} where a level is missing, empty or no mapping."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
 def _doc_state_from_channel_class(failed: list[str]) -> bool | None:
     """Parse build-lambda.yaml's deploy_channels.ducklake_functions.channel_class.
 
@@ -117,19 +138,11 @@ def _doc_state_from_channel_class(failed: list[str]) -> bool | None:
     substring -- the '_decoupled' suffix match must run first), or None (with a
     failure appended) on a missing/unparseable/unrecognised value.
     """
-    import yaml as _yaml  # noqa: PLC0415
-
     path = _common.ROOT / "docs" / "contracts" / "build-lambda.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+    data = _load_mapping(failed, path)
+    if data is None:
         return None
-    channel_class = (
-        (data or {}).get("deploy_channels", {}).get("ducklake_functions", {}).get("channel_class")
-        if isinstance(data, dict)
-        else None
-    )
+    channel_class = _section(data, "deploy_channels", "ducklake_functions").get("channel_class")
     if not isinstance(channel_class, str) or not channel_class:
         failed.append(f"Deploy-channel conformance: {path} missing deploy_channels.ducklake_functions.channel_class.")
         return None
@@ -155,20 +168,14 @@ def _prod_channels_complete(failed: list[str]) -> bool:
     populated for each prod-class deploy_channels entry. Returns True iff every entry is
     complete; appends a failure (and returns False) for each incomplete entry.
     """
-    import yaml as _yaml  # noqa: PLC0415
-
     path = _common.ROOT / "docs" / "contracts" / "build-lambda.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+    data = _load_mapping(failed, path)
+    if data is None:
         return False
 
-    channels = (data or {}).get("deploy_channels", {}) if isinstance(data, dict) else {}
     complete = True
     for key in _PROD_CHANNEL_KEYS:
-        entry = channels.get(key) if isinstance(channels, dict) else None
-        entry = entry if isinstance(entry, dict) else {}
+        entry = _section(data, "deploy_channels", key)
         if not entry.get("governed_channel") or not entry.get("break_glass_only"):
             failed.append(
                 f"Deploy-channel conformance: {path} deploy_channels.{key} missing governed_channel and/or break_glass_only."
@@ -189,16 +196,12 @@ def _taxonomy_state(
     (class_key="prod_class", label="prod"). A MISSING key fails loudly rather than defaulting --
     a typed read that silently defaults on a missing key is exactly the silent-pass shape this
     check must not introduce (CFG-11 conversion)."""
-    import yaml as _yaml  # noqa: PLC0415
-
     path = _common.ROOT / "docs" / "contracts" / "environment-taxonomy.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+    data = _load_mapping(failed, path)
+    if data is None:
         return None
 
-    conformance = (data or {}).get("conformance") if isinstance(data, dict) else None
+    conformance = data.get("conformance")
     if not isinstance(conformance, dict) or class_key not in conformance:
         failed.append(
             f"Deploy-channel conformance: {path} missing conformance.{class_key} -- cannot determine "
@@ -216,18 +219,6 @@ def _taxonomy_state(
         "'DECOUPLED' nor 'COUPLED' -- ambiguous conformance status."
     )
     return None
-
-
-def _load_contract(failed: list[str]) -> dict | None:
-    import yaml as _yaml  # noqa: PLC0415
-
-    path = _common.ROOT / "docs" / "contracts" / "build-lambda.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
-        return None
-    return data if isinstance(data, dict) else {}
 
 
 def _check_runtime_copies(failed: list[str], contract: dict) -> None:
@@ -303,14 +294,12 @@ def _tf_names(failed: list[str], class_label: str) -> dict[str, str] | None:
 
 
 def _check_manifest_names(failed: list[str], want: set[str]) -> None:
-    import yaml as _yaml  # noqa: PLC0415
-
     manifest = _common.ROOT / "src" / "lambdas" / "data-pipeline" / "manifest.yaml"
-    try:
-        listed = (_yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}).get("functions") or []
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {manifest}: {exc}")
+    data = _load_mapping(failed, manifest)
+    if data is None:
         return
+    listed = data.get("functions")
+    listed = [str(name) for name in listed] if isinstance(listed, list) else []
     if set(listed) != want:
         failed.append(
             f"Deploy-channel conformance: {manifest} functions {sorted(listed)} differ from prod_functions {sorted(want)}."
@@ -318,7 +307,7 @@ def _check_manifest_names(failed: list[str], want: set[str]) -> None:
 
 
 def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> None:
-    channel = ((contract.get("deploy_channels") or {}).get("prod_functions") or {}).get("governed_channel")
+    channel = _section(contract, "deploy_channels", "prod_functions").get("governed_channel")
     if not channel:
         return  # reported by _prod_channels_complete
     wf_rel = str(channel).split()[0]
@@ -345,7 +334,7 @@ def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> 
 
 def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
     """prod_functions equals the manifest copy, the workflow copies and the prod Terraform names."""
-    declared = (contract.get("deploy_targets") or {}).get("prod_functions")
+    declared = _section(contract, "deploy_targets").get("prod_functions")
     if not isinstance(declared, list) or not declared or not all(isinstance(n, str) for n in declared):
         failed.append(
             "Deploy-channel conformance: build-lambda.yaml deploy_targets.prod_functions is not a non-empty list of strings."
@@ -366,6 +355,8 @@ def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
 def _is_awaiting_entry(entry: object) -> bool:
     if not isinstance(entry, dict) or set(entry) != {"rec", "declared"} or not _REC_ID_RE.match(str(entry["rec"])):
         return False
+    if not _DATE_RE.fullmatch(str(entry["declared"])):
+        return False
     try:
         date.fromisoformat(str(entry["declared"]))
     except ValueError:
@@ -375,7 +366,7 @@ def _is_awaiting_entry(entry: object) -> bool:
 
 def _check_ducklake_names(failed: list[str], contract: dict) -> None:
     """The ducklake*.tf function names equal the deploy map's keys plus the functions declared as awaiting it."""
-    targets = contract.get("deploy_targets") or {}
+    targets = _section(contract, "deploy_targets")
     mapped, awaiting = targets.get("ducklake_function_zip_keys"), targets.get("ducklake_awaiting_wiring")
     if not isinstance(mapped, dict) or not mapped or not isinstance(awaiting, dict):
         failed.append(
@@ -387,7 +378,7 @@ def _check_ducklake_names(failed: list[str], contract: dict) -> None:
     declared_in = {name: f" ({file_name})" for name, file_name in (names or {}).items()}
     failed.extend(
         f"Deploy-channel conformance: ducklake_awaiting_wiring {name}{declared_in.get(name, '')} must hold exactly rec "
-        "(rec-NNNN) and declared (a date)."
+        "(rec-NNNN) and declared (YYYY-MM-DD)."
         for name, entry in awaiting.items()
         if not _is_awaiting_entry(entry)
     )
@@ -448,7 +439,7 @@ def validate_deploy_channel_conformance(failed: list[str]) -> None:
             f"actually {'decoupled' if actual_prod else 'coupled'} -- update the conformance.prod_class field."
         )
 
-    contract = _load_contract(failed)
+    contract = _load_mapping(failed, _common.ROOT / "docs" / "contracts" / "build-lambda.yaml")
     if contract is not None:
         _check_runtime_copies(failed, contract)
         _check_prod_name_copies(failed, contract)
