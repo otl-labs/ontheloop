@@ -25,9 +25,15 @@ def _files() -> list[dict[str, Any]]:
     ]
 
 
+def _comment(body: str, login: str, user_id: Any, kind: str = "User", association: str = "NONE") -> dict[str, Any]:
+    return {"body": body, "author_association": association, "user": {"login": login, "id": user_id, "type": kind}}
+
+
 class Api:
-    def __init__(self, fail_on: str | None = None, runs: int = 150) -> None:
+    def __init__(self, fail_on: str | None = None, runs: int = 150, roles: dict[str, Any] | None = None) -> None:
         self.fail_on = fail_on
+        self.roles = {"alice": "admin"} if roles is None else roles
+        self.comments: list[dict[str, Any]] = [_comment("hi", "alice", 1), _comment("wake", "github-actions[bot]", 2, "Bot")]
         self.runs = runs
         self.calls: list[str] = []
 
@@ -49,6 +55,9 @@ class Api:
             if "old.py" in url and "binary" in self.__dict__:
                 return 200, b"\xff"
             return 200, f"text of {url.split('/contents/')[1].split('?')[0]}".encode()
+        if "/collaborators/" in url:
+            role = self.roles.get(url.split("/collaborators/")[1].split("/")[0], 404)
+            return (role, b"{}") if isinstance(role, int) else (200, json.dumps({"role_name": role}).encode())
         page = int(url.rsplit("page=", 1)[1])
         if "/check-runs" in url:
             rows = [
@@ -63,14 +72,7 @@ class Api:
             ][(page - 1) * 100 : page * 100]
             return 200, json.dumps({"check_runs": rows}).encode()
         if "/comments" in url:
-            return 200, json.dumps(
-                [
-                    {"body": "hi", "author_association": "NONE", "user": {"login": "bot"}},
-                    {"body": "anon", "author_association": "NONE"},
-                ]
-                if page == 1
-                else []
-            ).encode()
+            return 200, json.dumps(self.comments if page == 1 else []).encode()
         raise AssertionError(url)
 
 
@@ -100,8 +102,8 @@ def test_fetch_writes_the_review_context(
     assert doc["merge_base_sha"] == BASE and doc["truncated"] is False
     assert doc["head_ref"] == "agent/x" and doc["body_author_association"] == "MEMBER"
     assert doc["comments"] == [
-        {"body": "hi", "author_association": "NONE", "author_login": "bot"},
-        {"body": "anon", "author_association": "NONE", "author_login": ""},
+        {"body": "hi", "author_association": "NONE", "author_login": "alice"},
+        {"body": "wake", "author_association": "NONE", "author_login": "github-actions[bot]"},
     ]
     assert len(doc["check_runs"]) == 150 and doc["check_runs"][0]["app_slug"] == "gha"
     assert set(doc["merge_base_texts"]) == {"scripts/a.py", "scripts/old.py", "src/gone.py"} - {"src/gone.py"}
@@ -112,6 +114,79 @@ def test_fetch_writes_the_review_context(
     assert "diff --git a/scripts/old.py b/scripts/new_name.py" in doc["diff"]
     assert "+y" in doc["diff"]
     assert "files=5 truncated=false" in capsys.readouterr().out
+
+
+def test_only_comments_from_recorded_authors_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api = Api(
+        roles={
+            "owner": "admin",
+            "keeper": "maintain",
+            "agent": "write",
+            "writer": "write",
+            "triager": "triage",
+            "reader": "read",
+        }
+    )
+    api.comments = [
+        _comment("k1", "owner", 1),
+        _comment("k2", "github-actions[bot]", 2, kind="Bot"),
+        _comment("k3", "agent", 77),
+        _comment("k4", "keeper", 3),
+        _comment("k5", "owner", 1),
+        _comment("x1", "reader", 4, association="COLLABORATOR"),
+        _comment("x2", "triager", 5, association="MEMBER"),
+        _comment("x3", "writer", 6, association="OWNER"),
+        _comment("x4", "gone", 7),
+        _comment("x5", "other[bot]", 8, kind="Bot"),
+        {"body": "x6", "author_association": "NONE", "user": None},
+    ]
+    _install(monkeypatch, api)
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: 77)
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
+    assert [c["body"] for c in doc["comments"]] == ["k1", "k2", "k3", "k4", "k5"]
+    lookups = [u for u in api.calls if "/collaborators/" in u]
+    assert len(lookups) == len(set(lookups)) == 7
+    assert not any("bot" in u for u in lookups)
+    assert "comments=5 left_out=6" in capsys.readouterr().out
+
+
+def test_awkward_author_fields_borrow_nothing_from_a_recorded_author(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api = Api(roles={"owner": "admin", "agent": "write"})
+    api.comments = [
+        _comment("k1", "owner", 1),
+        _comment("k2", "agent", 77),
+        _comment("x1", "owner", 1, kind="Bot"),
+        _comment("x2", "agent", "77"),
+        _comment("x3", "agent", True),
+        _comment("x4", "agent", None),
+        _comment("x5", "github-actions[bot]", 2),
+        _comment("x6", "", 77),
+        {"body": "x7", "author_association": "OWNER"},
+        {"body": "x8", "author_association": "OWNER", "user": {}},
+    ]
+    _install(monkeypatch, api)
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: 77)
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
+    assert [c["body"] for c in doc["comments"]] == ["k1", "k2"]
+    assert "comments=2 left_out=8" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", [403, 429, 500, ""])
+def test_unreadable_author_role_is_input_incomplete(answer: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, Api(roles={"alice": answer}))
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    failure = json.loads((tmp_path / "prepared" / "failure-code_reviewer.json").read_text())
+    assert failure["failure"] == "input_incomplete"
+    assert not (tmp_path / "prepared" / "review-context.json").exists()
 
 
 def test_fetch_error_is_input_incomplete(
@@ -176,7 +251,7 @@ def test_context_keeps_each_author_login(tmp_path: Path, monkeypatch: pytest.Mon
     assert review_context.main([]) == 0
     doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
     assert doc["body_author_login"] == "alice"
-    assert [c["author_login"] for c in doc["comments"]] == ["bot", ""]
+    assert [c["author_login"] for c in doc["comments"]] == ["alice", "github-actions[bot]"]
 
 
 def test_moved_entry_keeps_count_and_one_diff_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -84,21 +84,42 @@ def agent_user_id(root: Path | None = None) -> int | None:
     return value if isinstance(value, int) else None
 
 
+def is_recorded_author(
+    repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None
+) -> bool:
+    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response.
+
+    An account GitHub does not know (404) is a no. An answer that cannot be read raises, so a caller can tell the two apart.
+    """
+    # safe="[]" leaves every real login as it is and keeps any other text inside its own path segment.
+    segment = urllib.parse.quote(login, safe="[]")
+    status, raw = request("GET", f"/repos/{repo}/collaborators/{segment}/permission", token)
+    if status == 404:
+        return False
+    if status != 200:
+        raise RuntimeError(f"the author role read returned {status}")
+    body = json.loads(raw)
+    role = body.get("role_name")
+    if not isinstance(role, str) or not role:
+        raise RuntimeError("the author role read named no role")
+    if role in ALLOWED_ROLES:
+        return True
+    if role not in AGENT_ROLES:
+        return False
+    if author_id is None:
+        author_id = (body.get("user") or {}).get("id")
+    if not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
+        return False
+    agent_id = agent_user_id() if root is None else agent_user_id(root)
+    if agent_id is None:
+        raise RuntimeError("the configured agent account is unreadable")
+    return author_id == agent_id
+
+
 def is_allowlisted(repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None) -> bool:
-    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response."""
+    """is_recorded_author with every error read as no."""
     try:
-        status, raw = request("GET", f"/repos/{repo}/collaborators/{login}/permission", token)
-        if status != 200:
-            return False
-        body = json.loads(raw)
-        role = body.get("role_name")
-        if role in ALLOWED_ROLES:
-            return True
-        if author_id is None:
-            author_id = (body.get("user") or {}).get("id")
-        if role not in AGENT_ROLES or not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
-            return False
-        return author_id == (agent_user_id() if root is None else agent_user_id(root))
+        return is_recorded_author(repo, login, token, author_id, root=root)
     except Exception:  # noqa: BLE001 - any error is fail closed
         return False
 
