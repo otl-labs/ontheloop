@@ -70,7 +70,7 @@ def test_the_drift_helper_files_the_registered_probe(tmp_path: Path) -> None:
     helper = run[run.index("file_rec() {") :].split("\n}\n", 1)[0] + "\n}\n"
     calls = tmp_path / "calls"
     stub = tmp_path / "python"
-    stub.write_text(f'#!/bin/bash\n[ "$1" = -c ] && exec "$REAL" "$@"\nprintf "%s\\n" "$@" > "{calls}"\n', encoding="utf-8")
+    stub.write_text(f'#!/bin/bash\n[ "$1" = - ] && exec "$REAL" "$@"\nprintf "%s\\n" "$@" > "{calls}"\n', encoding="utf-8")
     stub.chmod(0o755)
     script = f"set -euo pipefail\n{helper}file_rec green --title 'a b'\n".replace(".venv/bin/python", str(stub))
     assert subprocess.run(["bash", "-c", script], env={**os.environ, "REAL": "/bin/false"}, check=False).returncode != 0

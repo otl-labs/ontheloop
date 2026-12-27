@@ -32,14 +32,14 @@ def _python_filings(body: str) -> list[tuple[str, str]]:
     return found
 
 
-def _shell_filings(run: str) -> list[tuple[str, str]]:
+def _shell_filings(run: str, lookups: str) -> list[tuple[str, str]]:
     sources = set(re.findall(r"--source ([\w-]+)", run))
     values = re.findall(r"--acceptance \"([^\"]+)\"", run) + re.findall(r"--acceptance '([^']+)'", run)
     if not values:
         return []
     assert len(sources) == 1, f"one filing source per step, found {sorted(sources)}"
     source = sources.pop()
-    lookup = _LOOKUP.search(run)
+    lookup = _LOOKUP.search(lookups)
     if lookup:
         assert values == ["$probe $1"] and lookup.group(1) == source, values
         values = [f"{registered_probe(*lookup.groups())} {state}" for state in re.findall(r"\bfile_rec ([\w-]+) --", run)]
@@ -52,4 +52,4 @@ def step_filings(run: str) -> list[tuple[str, str]]:
     if "ops_data_portal" not in run:
         return []
     bodies = [match.group(2) for match in _HEREDOC.finditer(run)]
-    return _shell_filings(_HEREDOC.sub("", run)) + [filing for body in bodies for filing in _python_filings(body)]
+    return _shell_filings(_HEREDOC.sub("", run), run) + [filing for body in bodies for filing in _python_filings(body)]
