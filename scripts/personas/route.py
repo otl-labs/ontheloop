@@ -377,9 +377,11 @@ def main(argv: list[str]) -> int:
     gate: dict[str, Any] | None = None
     upstream: str | None = None
     main_root = Path(os.environ["GITHUB_WORKSPACE"]) / "main" if os.environ.get("GITHUB_WORKSPACE") else ROOT
+    wr = _event().get("workflow_run")
+    wr = wr if isinstance(wr, dict) else {}
+    if resolution.get("resolved") and resolve_pr.is_trusted_plan(wr):
+        return int(resolve_pr.trusted_plan_reviewer().route_run(resolution, wr, repo, token))
     if resolution.get("resolved") and not resolution.get("override"):
-        wr = _event().get("workflow_run")
-        wr = wr if isinstance(wr, dict) else {}
         path = str(wr.get("path") or "")
         upstream = UPSTREAM_PATHS.get(path)
         files, unknown, merge_base = changed_files(repo, resolution["base_ref"], resolution["head_sha"], token)
