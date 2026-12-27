@@ -8,6 +8,7 @@ from typing import Any
 
 from scripts.checks._source_roots import SourceRoot, require_source_roots
 from scripts.personas import reference_hits as R
+from src.persona_backends import read_input
 
 ROOTS = tuple(SourceRoot(d) for d in ("scripts", "src", "packages/ontheloop-py/src/ontheloop"))
 
@@ -94,6 +95,69 @@ def test_code_callers_survive_plan_history(tmp_path: Path, monkeypatch: Any) -> 
     paths = [h["path"] for h in hits]
     assert paths[0] == "src/pkg/mod.py" and "tests/test_mod.py" in paths and paths.index("tests/test_mod.py") < 2
     assert hits and sum(p.startswith("docs/plans/") for p in paths) <= 1
+
+
+def test_dropped_terms_are_counted_and_old_names_are_kept_first(tmp_path: Path, monkeypatch: Any) -> None:
+    fresh = "class FreshName:\n    def fresh_method(self):\n        return 1\n"
+    _write(tmp_path / "snap", {"src/edited.py": NEW, "src/fresh.py": fresh, "src/new.py": "", "src/broken.py": "def (\n"})
+    files = [
+        {"filename": "src/a_gone.py", "status": "removed"},
+        {"filename": "docs/guide.md", "status": "modified"},
+        {"filename": "src/broken.py", "status": "modified"},
+        {"filename": "src/edited.py", "status": "modified"},
+        {"filename": "src/fresh.py", "status": "added"},
+        {"filename": "src/new.py", "previous_filename": "src/old.py", "status": "renamed"},
+        {"filename": "src/z_gone.py", "status": "removed"},
+    ]
+    base = {
+        "src/edited.py": OLD,
+        "src/a_gone.py": "def went_with_its_file():\n    return 1\n\n\ndef changed_function():\n    return 1\n",
+        "src/old.py": "",
+        "src/z_gone.py": "def changed_function():\n    return 1\n",
+    }
+    full = _run(tmp_path / "snap", files, base)
+    assert full["terms_not_searched"] == {}
+    order = [t["term"] for t in full["terms"]]
+    assert (order[0], order[-1]) == ("src/a_gone.py", "fresh_method")
+    best_first = [
+        ["removed_helper"],
+        ["src/a_gone.py", "src.a_gone", "src/old.py", "src/z_gone.py", "src.z_gone"],
+        ["changed_function"],
+        ["docs/guide.md", "src/broken.py", "src.broken", "src/edited.py", "src.edited", "src/new.py", "src.new"],
+        ["src/fresh.py", "src.fresh"],
+        ["went_with_its_file"],
+        ["FreshName", "fresh_method"],
+    ]
+    assert sorted(order) == sorted(t for group in best_first for t in group)
+    kinds = {t["term"]: t["kind"] for t in full["terms"]}
+    kept: list[str] = []
+    for group in best_first:
+        kept += group
+        monkeypatch.setattr(R, "MAX_TERMS", len(kept))
+        doc = _run(tmp_path / "snap", files, base)
+        assert [t["term"] for t in doc["terms"]] == [t for t in order if t in kept]
+        left = [kinds[t] for t in order if t not in kept]
+        assert doc["terms_not_searched"] == {k: left.count(k) for k in set(left)}
+
+
+def test_a_list_over_the_read_limit_can_be_read_in_full(tmp_path: Path) -> None:
+    names = [f"changed_function_{i:03d}" for i in range(R.MAX_TERMS + 50)]
+    _write(tmp_path / "snap", {"src/mod.py": "".join(f"def {n}():\n    return 1\n\n\n" for n in names)})
+    _write(tmp_path / "snap", {f"tests/{'long_folder_name_' * 4}/test_{i}.py": "\n".join(names) for i in range(20)})
+    files = [{"filename": "src/mod.py", "status": "added"}]
+    text = R.reference_hits(tmp_path / "snap", files, {}, "", ROOTS)
+    assert len(text) > 2 * read_input.READ_CAP_BYTES
+    served: list[str] = []
+    while True:
+        ask = {"blob": "reference_hits", "mode": "lines", "start": len(served) + 1}
+        *rows, last = read_input.serve(json.dumps(ask), {"reference_hits": text}).split("\n")
+        cut = rows[-1].startswith("[truncated:")
+        assert not cut or len(rows) > 1, "a line is over the read limit"
+        served += [row.split(": ", 1)[1] for row in (rows[:-1] if cut else rows)]
+        if not cut:
+            break
+    assert "\n".join(served) == text
+    assert len(served) == R.MAX_TERMS + 2 and json.loads(text)["terms_not_searched"] == {"symbol": 52}
 
 
 def test_a_package_file_is_named_by_its_import_name(tmp_path: Path) -> None:
