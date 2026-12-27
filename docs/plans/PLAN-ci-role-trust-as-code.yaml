@@ -1,0 +1,259 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-role-trust-as-code
+intent: The Terraform code is the one record of who may assume three CI roles and of the permissions boundary they share, and a plan of either
+  root shows no change for them (rec-7543). Merging changes nothing in AWS.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ci-role-trust-as-code.yaml
+phase: 'ad_hoc_rec (soft-warn exception category): rec-7543 (High, ws-release-prep). No tier_item is claimed.'
+closes_criteria: []
+cites:
+- dec:143
+- dec:172
+- dec:223
+- dec:235
+- dec:238
+- dec:246
+- dec:257
+- dec:258
+- dec:273
+- dec:277
+amends:
+- dec:273#6
+- dec:277#1
+- dec:277#3
+introduces:
+- DenyWriteOnWatchedRoles
+scope:
+- file: terraform/bootstrap/github_ci_apply.tf
+  action: Modify
+  purpose: 'The apply role''s trust lists the environment:tf-gated-apply subject alone for every entry of local.github_repos, and its comments
+    say so. The role description stays as it is: changing it would be an AWS change.'
+- file: terraform/bootstrap/github_ci_apply_boundary.tf
+  action: Modify
+  purpose: 'Three Denies. DenyIAMEscalation also covers iam:PutRolePermissionsBoundary. DenyBoundedWriteOnProtectedRoles covers everything except
+    role/agent-platform-*, oidc-provider/* and instance-profile/* (NotResource). DenyWriteOnWatchedRoles is new: no boundary carrier writes
+    role/agent-platform-org-security-* or the apply role. 5,962 bytes minified PROD.'
+- file: terraform/personal/oidc_pipeline_roles.tf
+  action: Modify
+  purpose: 'job_workflow_ref (StringEquals) on two trusts: terraform-drift.yml at refs/heads/main for github_ci_planner; deploy-ducklake-lambdas.yml,
+    deploy-prod-lambdas.yml and deploy-telemetry-content.yml at refs/heads/main for github_ci_deploy. The two headers say so. Descriptions stay
+    as they are.'
+- file: tests/checks/iam_tf/_ci_platform_role_iam.py
+  action: Modify
+  purpose: _parse_jsonencode_statement anchors each attribute name with a word boundary, so NotResource no longer also reads as Resource (and
+    NotAction as Action).
+- file: tests/checks/iam_tf/test_oidc_trust_slug_invariants.py
+  action: Modify
+  purpose: 'TestDecision94BothSubForms becomes TestApplyRoleSubject: the trust carries the Environment subject and nothing else, and a second
+    subject of four kinds is seen.'
+- file: tests/checks/iam_tf/test_bootstrap_ci_roles.py
+  action: Modify
+  purpose: boundary_deny_problems reads both Denies and checks every bootstrap role against them; five narrowings go red; DenyIAMEscalation's
+    four verbs are pinned.
+- file: tests/checks/iam_tf/test_planner_has_no_pr_trust.py
+  action: Modify
+  purpose: The expected condition gains the workflow file; a dropped or any-ref workflow goes red.
+- file: tests/checks/iam_tf/test_ci_deploy_trust.py
+  action: Create
+  purpose: 'The deploy role''s trust: main subject, audience and exactly the three workflow files, each of which exists and names the role;
+    a dropped, added or any-ref entry goes red.'
+- file: tests/checks/iam_tf/test_telemetry_content_reader_iam.py
+  action: Modify
+  purpose: The boundary's pinned size becomes 5,962 bytes and the protected-role case reads NotResource. The renamed size test keeps its assertion.
+- file: docs/contracts/iam-simulate-fixture.yaml
+  action: Modify
+  purpose: 'The DenyIAMEscalation artifact note names the fourth verb, shortened to stay under the file''s 52,424-byte budget; one terse amendment_log
+    row. No simulated row changes: every row''s expected decision already matches these Denies.'
+- file: docs/contracts/github-org-transfer.yaml
+  action: Modify
+  purpose: The trust row calls the test a subject guard, not a both-forms guard; one terse amendment_log row.
+- file: docs/contracts/environment-taxonomy.yaml
+  action: Modify
+  purpose: 'Its two sidecar blocks verbatim: axis_a.sandbox_gated_apply says the trust lists the Environment subject and no branch subject;
+    one terse amendment_log row.'
+- file: docs/DECISIONS.md
+  action: Modify
+  purpose: 'Its two sidecar blocks verbatim: a dated update on Decision 277 (clauses 1 and 3) and on Decision 273 (clause 6''s size).'
+bundled_recommendations:
+- rec-7543
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Trust and Deny text in Terraform with its tests; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+- 'No AWS change: VP 6 and VP 7 show, before the merge, that neither root plans a change for the three roles or the boundary.'
+- 'terraform/bootstrap is admin-only: the operator runs the read-only plan of VP 5 and VP 6. Nothing is applied after the merge.'
+acceptance_criteria:
+- The apply role trusts the tf-gated-apply Environment subject alone, for every declared repository entry.
+- The drift-check role trusts terraform-drift.yml at refs/heads/main, and the deploy role exactly the three deploy workflows at refs/heads/main.
+- The boundary carries the three Denies and renders 5,962 bytes for PROD and under 6,144 for SIT.
+- At the PR head, a plan of terraform/bootstrap shows no change for the apply role and the boundary, and a plan of terraform/personal none for
+  the other two roles.
+- 'Covers: the four roles'' and policies'' jsonencode literals as written in this repository, with NotResource and Resource each read by its
+  own name. Not covered: a trust or Deny built from a data source or a variable, and roles outside terraform/bootstrap and terraform/personal.'
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The apply role trusts one subject.
+  command: bin/venv-python -m pytest -q tests/checks/iam_tf/test_oidc_trust_slug_invariants.py::TestApplyRoleSubject::test_apply_role_trusts_the_environment_subject_alone
+  expected: exit 0; red before (the node is not on main)
+  fix_if: a second subject is listed, then remove it from the trust; never widen the assertion
+  hermetic: true
+  expected_literals: []
+  graduation: graduate
+  graduation_check_id: apply-role-trusts-gated-environment-only
+- step: 2
+  phase: pre-deploy
+  action: Every changed trust and boundary test, and the rest of the IAM text tests.
+  command: bin/venv-python -m pytest -q tests/checks/iam_tf/test_oidc_trust_slug_invariants.py tests/checks/iam_tf/test_bootstrap_ci_roles.py
+    tests/checks/iam_tf/test_planner_has_no_pr_trust.py tests/checks/iam_tf/test_ci_deploy_trust.py tests/checks/iam_tf/test_telemetry_content_reader_iam.py
+  expected: exit 0; red before (the changed nodes fail on the unchanged Terraform)
+  fix_if: a node names the rule that differs; correct the Terraform to the plan, never the test
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: These nodes run in every full tier; step 1 graduates the one rule with no registry entry yet, and planner-drift-session-only
+    already holds the drift role.
+- step: 3
+  phase: pre-deploy
+  action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: exit 0, and the validation result attests the current HEAD's tree
+  fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+- step: 4
+  phase: pre-deploy
+  action: The build's tree holds exactly the sidecar's words with {{DATE}} filled, and the approval run the planning session dispatched (Decision
+    246) is approved.
+  command: bin/venv-python -m scripts.roadmap.plan_wording_check --slug ci-role-trust-as-code --tree .
+  expected: PASS, naming the sidecar digest that the approval run recorded
+  fix_if: a bound word differs; restore the sidecar text, or stop and return to planning
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: Binds this plan's own sidecar once; validate_merge_step holds it on the PR.
+- step: 5
+  phase: pre-deploy
+  action: ENVIRONMENT CHECK (deploy-paths.yaml admin_out_of_band.pre_merge_live_plan), operator-run in AWS CloudShell, posted once the PR is
+    CI green.
+  command: '( printf ''caller-arn check: ''; aws sts get-caller-identity --query Arn --output text 2> /dev/null | grep -q '':user/platform-breakglass$''
+    && echo ADMIN_CHAIN_OK || echo ADMIN_CHAIN_ABSENT )'
+  expected: caller-arn check, ADMIN_CHAIN_OK. The ARN itself is never printed.
+  fix_if: ADMIN_CHAIN_ABSENT; the operator signs in as the break-glass user and re-runs, and VP 6 waits.
+  hermetic: false
+  graduation: not-applicable
+- step: 6
+  phase: pre-deploy
+  action: 'PRE-MERGE GATE (ADMIN), operator-run in CloudShell after VP 5 at the PR''s CI-green head (the build fills PR_HEAD_SHA): fetch, screen
+    (only this plan''s two terraform/bootstrap files changed, no provider, module, data source, provisioner or import added), verified terraform
+    install, tfvars from SSM, init and a read-only plan. Names and counts only; nothing is applied.'
+  command: '( set -o pipefail; PR_HEAD_SHA=<full PR head sha>; W="${TMPDIR:-/tmp}/crt"; L="$HOME/crt-tf.err"; rm -rf "$W"; mkdir -p "$W/bin";
+    : > "$L"; trap ''rm -rf "$W"'' EXIT; unset AWS_PROFILE; git init -q "$W/repo" 2>> "$L"; { git -C "$W/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git
+    +refs/heads/main:refs/o/main && git -C "$W/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$PR_HEAD_SHA" && git -C "$W/repo"
+    checkout -q --detach FETCH_HEAD; } 2>> "$L" || { echo CLONE_FAILED; exit 1; }; F=$(git -C "$W/repo" diff --name-only refs/o/main HEAD --
+    terraform/bootstrap config/aws-region config/terraform-version 2>> "$L" | LC_ALL=C sort | tr ''\n'' '' ''); X=$(git -C "$W/repo" diff refs/o/main
+    HEAD -- ''terraform/*.tf'' 2>> "$L" | grep -E ''^\+'' | grep -cE ''data "(external|http)"|provider "|required_providers|module "|provisioner|local-exec|^\+\s*(data|import|removed|check|terraform)\b'');
+    [ "$F" = "terraform/bootstrap/github_ci_apply.tf terraform/bootstrap/github_ci_apply_boundary.tf " ] && [ "$X" = 0 ] || { echo SCREEN_REFUSED;
+    exit 1; }; echo SCREEN_OK; R=$(tr -d ''[:space:]'' < "$W/repo/config/aws-region"); export AWS_REGION="$R" AWS_DEFAULT_REGION="$R"; V=$(tr
+    -d ''[:space:]'' < "$W/repo/config/terraform-version"); case "$(uname -m)" in aarch64) P=linux_arm64 ;; *) P=linux_amd64 ;; esac; Z="terraform_${V}_${P}.zip";
+    { curl -fsSL -o "$W/$Z" "https://releases.hashicorp.com/terraform/$V/$Z" && curl -fsSL -o "$W/sums" "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS"
+    && ( cd "$W" && grep " $Z\$" sums | sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo TERRAFORM_INSTALL_FAILED;
+    exit 1; }; export PATH="$W/bin:$PATH"; command -v jq > /dev/null || { echo JQ_ABSENT; exit 1; }; aws ssm get-parameter --name /secret/agent-platform-terraform-personal-tfvars
+    --with-decryption --query Parameter.Value --output text > "$W/vars.tfvars" 2>> "$L" && test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT;
+    exit 1; }; A=$(aws sts get-caller-identity --query Account --output text 2>> "$L"); test -n "$A" || { echo IDENTITY_FAILED; exit 1; }; B="$W/repo/terraform/bootstrap";
+    terraform -chdir="$B" init -input=false -lockfile=readonly -backend-config="region=$R" > /dev/null 2>> "$L" || { echo INIT_FAILED; exit
+    1; }; terraform -chdir="$B" plan -lock=false -input=false -no-color -detailed-exitcode -var-file="$W/vars.tfvars" -var "account_id=$A" -var
+    "aws_profile=" -out="$W/head.bin" > "$W/plan.txt" 2>> "$L"; echo "HEAD_PLAN_EXIT $?"; grep -E ''^Plan: '' "$W/plan.txt"; terraform -chdir="$B"
+    show -json "$W/head.bin" > "$W/plan.json" 2>> "$L"; jq -r ''.resource_changes[] | select(.change.actions != ["no-op"]) | "\(.change.actions
+    | join(",")) \(.address)"'' "$W/plan.json" | LC_ALL=C sort; jq -r ''[.resource_changes[] | select(.address == "aws_iam_policy.github_ci_apply_boundary"
+    or .address == "aws_iam_role.github_ci_apply")] as $r | "RULE_ROWS \($r | length) CHANGED \([$r[] | select(.change.actions != ["no-op"])]
+    | length)", ($r[] | select(.type == "aws_iam_policy") | "BOUNDARY_BYTES \(.change.after.policy | fromjson | tojson | length)")'' "$W/plan.json";
+    echo "PR_HEAD_SHA $PR_HEAD_SHA" )'
+  expected: SCREEN_OK; RULE_ROWS 2 CHANGED 0; BOUNDARY_BYTES 5962; the sha. A row for another address is not this plan's and does not fail the
+    step.
+  fix_if: 'CHANGED above 0: stop, do not merge, and compare the named rule with the code; the code follows AWS, never the reverse. A setup line:
+    the operator reads $HOME/crt-tf.err in CloudShell and re-pastes.'
+  hermetic: false
+  graduation: not-applicable
+- step: 7
+  phase: pre-deploy
+  action: The trusted plan of terraform/personal at the PR's head (terraform-plan-trusted, Decision 238) names neither role. The build reads
+    the plan comment that workflow posts for the head.
+  command: gh api "repos/otl-labs/ontheloop/issues/${PR_NUMBER}/comments?per_page=100" --jq '[.[] | select(.user.type == "Bot" and (.body |
+    contains("terraform/personal speculative plan (trusted, Decision 238)")) and (.body | contains(env.PR_HEAD_SHA)))] | last | .body' | awk
+    '/speculative plan/{s=1} /github_ci_(planner|deploy)/{r=1} END{print "PLAN_COMMENT", s+0, "ROLE_ROWS", r+0}'
+  expected: PLAN_COMMENT 1 ROLE_ROWS 0
+  fix_if: 'PLAN_COMMENT 0: the workflow has not posted for this head yet. ROLE_ROWS 1: stop, do not merge, and compare the named trust with
+    the code.'
+  hermetic: false
+  graduation: not-applicable
+test_obligations:
+- source: terraform/bootstrap/github_ci_apply.tf
+  behavior: The apply role trusts the approval-gated Environment subject alone.
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_oidc_trust_slug_invariants.py::TestApplyRoleSubject::test_apply_role_trusts_the_environment_subject_alone
+  red_green_expectation: red before (a branch subject is listed beside it), green after
+- source: terraform/bootstrap/github_ci_apply_boundary.tf
+  behavior: A boundary carrier writes only agent-platform-* roles, never a watched one, and sets only the shared boundary.
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_bootstrap_ci_roles.py::test_boundary_denies_protected_role_writes
+  red_green_expectation: red before (one Deny missing, the other a list of names), green after
+- source: terraform/personal/oidc_pipeline_roles.tf
+  behavior: The deploy role is assumed from the three deploy workflows on main alone; the drift role from the drift workflow (its own changed
+    node).
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_ci_deploy_trust.py::test_deploy_role_trusts_the_three_deploy_workflows
+  red_green_expectation: red before (no workflow file is named), green after
+- source: tests/checks/iam_tf/_ci_platform_role_iam.py
+  behavior: NotResource is not read as Resource.
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_bootstrap_ci_roles.py::test_a_narrowed_boundary_deny_is_red
+  red_green_expectation: red before (a NotResource list also fills resources), green after
+constraints:
+- Every rule is as it runs or tighter; no assertion, check or permission is loosened (Decision 235). A changed test pins the new rule and still
+  goes red on a wider one.
+- Governed words are the sidecar's, verbatim; any change goes back to the planning session and a new approval run (Decision 246).
+- Never write an account id, an ARN with an account or a host into the repo, a PR or a comment.
+- The build starts no Terraform workflow by hand and applies nothing.
+- No rescue agents or workaround loops (Decision 55)
+context:
+- 'Prototype on main 6fb353fc: /mnt/project-files/project-config/rec-7543/PROTOTYPE.diff, everything but the sidecar''s words. With it tests/checks/iam_tf
+  passes whole.'
+- 'Approvals at build start: none for the build session. It runs no secret read, no admin credential and no terraform state command; VP 5 and
+  VP 6 are the operator''s own CloudShell blocks, and VP 4''s approval run is the operator''s GitHub approval.'
+- 'V3 resolution: VP 6''s operator-run plan and VP 7''s trusted plan, both at the PR head, substitute for post-deploy evidence, because nothing
+  is deployed.'
+- 'Boundary size: 5,812 bytes on main, 5,962 with this change, measured with the parser of test_telemetry_content_reader_iam.py. The sidecar''s
+  Decision 273 note is the operator''s re-decision under Decision 258 clause 3.'
+- terraform-apply-sandbox.yml takes the Environment-only shape in its own plan; this one changes no workflow.
+- 'Owner review: .github/CODEOWNERS gives terraform/bootstrap to benjamin-blake, so the build PR needs a GitHub review. Ask for it once the
+  final head is green.'
+- 'Kept: the graduated shards oidc-trust-slug-immutable-only and oidc-trust-target-owner-segment-staged name nodes of the same test file that
+  do not change.'
+- 'Operator ruling 2026-12-27 (decision card): every terraform/personal apply waits for the operator''s approval.'
+- 'red_overlap 2026-12-27: clear, no reds.'
+- 'selection_budget 2026-12-27: breadth_waived, predicted CI 287 to 1,042 s. Declared here: the breadth comes from the shared IAM test helper,
+  docs/DECISIONS.md and the contracts, and one trust rule cannot land in parts.'
+- 'Kept: comments in terraform/github/environments.tf and in workflow headers that describe the apply role''s trust; an edit there starts other
+  workflows.'
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- The approval run for the sidecar is approved
+execution_steps:
+- Write the test changes first and see the changed nodes fail on the unchanged Terraform.
+- 'Apply the prototype''s Terraform and contract edits, then the sidecar''s four blocks verbatim with {{DATE}} the build date. Post: VP 1, 2
+  and 4 pass and terraform fmt -check passes on both roots.'
+- Commit, VP 3, push, open the PR, CI green, VP 7.
+- Post VP 5 and VP 6 to the operator with the full head sha; ask for the owner review; merge once VP 6 matches.
+- 'Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55).'
+- 'Report: what was implemented, the validation_result --verify-head verdict, VP 6 and VP 7''s lines and the merge SHA.'
+rollback: Revert the PR. AWS does not change either way, so a revert only makes the next plan show a difference.
