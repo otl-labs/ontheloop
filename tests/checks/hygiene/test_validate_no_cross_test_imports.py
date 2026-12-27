@@ -14,11 +14,16 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import registry, validation_result
+from scripts.checks._testpaths import declared_test_roots
 from scripts.checks.hygiene.validate_no_cross_test_imports import (
     _find_violations,
     validate_no_cross_test_imports,
 )
+from tests.fixtures.declared_testpaths import declare_testpaths
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
 def _write(tmp_path: Path, name: str, body: str) -> Path:
@@ -91,6 +96,7 @@ class TestValidateNoCrossTestImportsFunction:
     """Exercises the registered check function itself (failed-list wiring)."""
 
     def test_appends_failed_on_violation(self, tmp_path: Path) -> None:
+        declare_testpaths(tmp_path, "tests")
         _write(tmp_path, "tests/test_g.py", "from tests.test_foo import X\n")
         failed: list[str] = []
         with patch("scripts.checks._common.ROOT", tmp_path):
@@ -107,6 +113,10 @@ class TestValidateNoCrossTestImportsFunction:
 
 class TestNoCrossTestImportsAccountingDeclaration:
     """The check declares how many test modules it parsed, so a run is never recorded as undeclared."""
+
+    @pytest.fixture(autouse=True)
+    def _declared(self, tmp_path: Path) -> None:
+        declare_testpaths(tmp_path, "tests")
 
     @staticmethod
     def _run(tmp_path: Path) -> tuple[list[str], registry._Declaration | None]:
@@ -168,7 +178,6 @@ class TestNoCrossTestImportsAccountingDeclaration:
         assert (outcome.status, outcome.examined_count, outcome.examined_unit) == ("enforced", 1, "test_modules")
 
     def test_empty_tree_is_recorded_vacuous(self, tmp_path: Path) -> None:
-        (tmp_path / "tests").mkdir()
         outcome = self._outcome(tmp_path)
         assert (outcome.status, outcome.examined_count, outcome.examined_unit) == ("vacuous", 0, "test_modules")
 
@@ -181,3 +190,51 @@ class TestNoCrossTestImportsAccountingDeclaration:
         assert declaration is not None
         assert declaration.kind == "examined" and declaration.unit == "test_modules"
         assert declaration.count is not None and declaration.count > 100
+
+
+def _run_declared() -> tuple[list[str], registry._Declaration | None]:
+    registry.pop_declaration()
+    failed: list[str] = []
+    validate_no_cross_test_imports(failed)
+    return failed, registry.pop_declaration()
+
+
+def test_scan_follows_declared_testpaths(
+    fixture_project: Path,  # noqa: F811
+) -> None:
+    declare_testpaths(fixture_project, "suite")
+    _write(fixture_project, "tests/test_a.py", "from tests.test_foo import X\n")
+    failed, declaration = _run_declared()
+    assert failed == []
+    assert declaration is not None and (declaration.kind, declaration.count) == ("examined", 0)
+    _write(fixture_project, "suite/test_b.py", "from suite.test_foo import X\n")
+    failed, declaration = _run_declared()
+    assert failed == ["No-cross-test-import guard"]
+    assert declaration is not None and declaration.count == 1
+
+
+def test_undeclared_and_invalid_testpaths(
+    fixture_project: Path,  # noqa: F811
+) -> None:
+    _write(fixture_project, "tests/test_a.py", "from tests.test_foo import X\n")
+    pyproject = _write(fixture_project, "pyproject.toml", "[project]\n")
+    failed, declaration = _run_declared()
+    assert failed == []
+    assert declaration is not None and declaration.kind == "skipped"
+    assert declaration.reason == declared_test_roots(fixture_project).reason
+    pyproject.write_text("[tool.pytest.ini_options]\ntestpaths = []\n", encoding="utf-8")
+    failed, declaration = _run_declared()
+    assert failed == [f"No-cross-test-import guard: {declared_test_roots(fixture_project).reason}"]
+
+
+def test_declared_root_edge_forms(
+    fixture_project: Path,  # noqa: F811
+) -> None:
+    pyproject = _write(fixture_project, "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["gone"]\n')
+    failed, _ = _run_declared()
+    assert len(failed) == 1 and "names no existing directory" in failed[0]
+    pyproject.write_text('[tool.pytest.ini_options]\ntestpaths = ["tests", "tests/unit"]\n', encoding="utf-8")
+    _write(fixture_project, "tests/unit/test_a.py", "from tests.test_foo import X\n")
+    failed, declaration = _run_declared()
+    assert failed == ["No-cross-test-import guard"]
+    assert declaration is not None and declaration.count == 1
