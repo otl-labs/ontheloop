@@ -40,7 +40,7 @@ scope:
       A new node: merged files are zstd with every row kept, and an idle second pass rewrites nothing. The login node also expects the
       codec option on the local Neon-shaped stage, with one snapshot for the merge and none for the options.
 bundled_recommendations: [rec-7439]
-followon_recs: [rec-7494]
+followon_recs: []
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
@@ -54,6 +54,7 @@ acceptance_criteria:
   - Every other table merges exactly as before.
   - In production, scheduled telemetry merges keep finishing with no table failing.
   - In production, the median part-session read of a day written after the deploy takes at most 80% of the time of a day of similar size written before it, and that day's three listings take at most 2 s more in total.
+  - In production, the telemetry writer's warm appends keep their median time within 10%.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -150,7 +151,7 @@ verification_plan:
     action: >-
       The live figure, fixed before the build: six part-session reads each of the first closed day after the deploy and of the day
       closest to it in tool calls among the five before the deploy, alternating, medians compared; plus each day's three listings. Prompt
-      rows only, so the read downloads the text and masks almost none of it. It takes about two minutes; run it in the background.
+      rows only, so the read downloads the text and masks almost none of it. Run it after 07:00 UTC, when the closed day has had its last merge; it takes about two minutes, so in the background.
     command: |
       test -n "$DEPLOYED" || { echo "export DEPLOYED=<UTC date of step 4's deploy, YYYY-MM-DD> first"; exit 1; }
       bin/venv-python - <<'PY'
@@ -205,6 +206,63 @@ verification_plan:
     after_merge: true
     after_merge_reason: Compares a whole day written by the deployed function with one written before it.
     after_merge_due_days: 9
+  - step: 7
+    phase: post-deploy
+    action: >-
+      The writer keeps its speed, since the codec also applies to its inserts. Median wall time of warm appends in the 24 hours before the
+      deploy against the 24 hours from six hours after it, for the two sizes whose medians hold steady from day to day.
+    command: |
+      test -n "$DEPLOY" || { echo "export DEPLOY=<completed_at of step 4's deploy-maintenance job, ending in Z> first"; exit 1; }
+      AWS_MAX_ATTEMPTS=10 AWS_RETRY_MODE=adaptive bin/venv-python - <<'PY'
+      import datetime as D, json, os, re, statistics, subprocess, sys
+      from concurrent.futures import ThreadPoolExecutor
+      hour = D.timedelta(hours=1)
+      deploy = D.datetime.fromisoformat(os.environ["DEPLOY"].replace("Z", "+00:00"))
+      if D.datetime.now(D.timezone.utc) < deploy + 30 * hour:
+          sys.exit("WAIT: 30 hours have not passed since the deploy")
+      def pull(since):
+          lo = int(since.timestamp() * 1000)
+          args = ["aws", "logs", "filter-log-events", "--profile", "agent_platform", "--region", "eu-west-2", "--log-group-name",
+                  "/aws/lambda/agent-platform-ducklake-telemetry-writer", "--start-time", str(lo), "--end-time", str(lo + 3_599_999),
+                  "--filter-pattern", "?telemetry_request ?REPORT", "--query", "events[].[logStreamName,timestamp,eventId,message]", "--output", "json"]
+          return json.loads(subprocess.run(args, capture_output=True, text=True, check=True).stdout) or []
+      def warm(first):
+          with ThreadPoolExecutor(4) as pool:
+              events = sorted((e for page in pool.map(pull, [first + n * hour for n in range(24)]) for e in page), key=lambda e: e[:3])
+          waiting, found = {}, []
+          for stream, _, _, text in events:
+              if '"telemetry_request"' in text:
+                  waiting[stream] = json.loads(text[text.index("{"):])
+              elif text.startswith("REPORT") and stream in waiting:
+                  line = waiting.pop(stream)
+                  if line["verb"] == "append_telemetry" and line["status"] == 200 and line["connect_reused"]:
+                      rows = sum(t["submitted"] for t in line["tables"].values())
+                      found.append((rows, float(re.search(r"\tDuration: ([\d.]+) ms", text)[1])))
+          return found
+      def figures(name, appends):
+          small, middle = (statistics.median(w for r, w in appends if low <= r < high) for low, high in ((1, 10), (10, 30)))
+          p95 = sorted(w for _, w in appends)[int(0.95 * len(appends))]
+          print(f"{name} appends {len(appends)} median_ms_under_10_rows {small:.0f} median_ms_10_to_29_rows {middle:.0f} wall_p95_ms {p95:.0f}")
+          return small, middle
+      before, after = figures("before", warm(deploy - 24 * hour)), figures("after", warm(deploy + 6 * hour))
+      if all(new <= 1.1 * old for old, new in zip(before, after)):
+          print("WRITER_KEPT")
+      else:
+          sys.exit(1)
+      PY
+    expected: >-
+      one before line, one after line with neither median up by more than 10%, then WRITER_KEPT, exit 0. Record both wall_p95_ms figures
+      beside Decision 82's 2,000 ms in the evidence. Control run on 2026-12-27 with DEPLOY=2026-12-26T12:00:00Z, no change deployed: medians
+      220 and 350 ms, then 220 and 354; p95 1,445, then 1,983.
+    fix_if: >-
+      WAIT is a wait. A median up by more than 10%: rule out another writer deploy inside the window first, then RCA (Decision 55) with the
+      rollback at hand. A p95 at or over 2,000 ms with both medians kept is not this step's failure: it follows the share of large appends
+      and moved by 540 ms between two unchanged days, so tell the coordinator, who reads it by Decision 214 cl.4's 7-day window
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Compares the writer's live appends before and after the deploy.
+    after_merge_due_days: 5
 test_obligations:
   - source: src/lambdas/ducklake_maintenance/bounded_merge.py
     behavior: the transcripts table is written as zstd from the first merge of a pass
@@ -224,7 +282,7 @@ weakening_dispositions:
 constraints:
   - No agent invokes the deployed function or runs maintenance on a real catalog (Decision 284 cl.4); the scheduled passes apply and prove the change. Step 2's local stage is a test.
   - "The build merges only after rec-6630 (PR 3537), rec-6670 (PR 3539), rec-6438 (PR 3567) and rec-6276 (PR 3631) are live, and after the operator approves the build."
-  - No change to the transcripts table's columns, its writer or the content reader's settings deploys between this deploy and step 6's PASS (rec-7494, the tool-results column plan, rec-6638, rec-7444) without telling this plan's owner; a content reader deploy alone is harmless, since step 6 reads both days with the same reader.
+  - No change to the transcripts table's columns, its writer or the content reader's settings deploys between this deploy and the PASS of steps 6 and 7 (rec-7494, the tool-results column plan, rec-6638, rec-7444) without telling this plan's owner; a content reader deploy alone is harmless, since step 6 reads both days with the same reader.
   - The function's memory, timeout and schedule, the backlog gate and all Terraform stay as they are.
   - This repository is public; no transcript text in tests, logs, evidence or comments.
   - No rescue agents or workaround loops (Decision 55).
@@ -233,7 +291,7 @@ context:
   - "Why it works: a merged file is one row group, so reading any row of it downloads the file's whole text column. Local, made-up busy day (365 MB of text, 0.58 CPU, cold), today against this change: a part-session read 3.5 to 3.6 s against 1.9 to 2.2; a whole session 6.8 against 5.1 (about 25%); session, run and tool listings 1.8, 1.5 and 2.2 against 2.05, 1.7 and 2.4; 195 against 115 MB stored."
   - "Rejected: sorting or clustering by session (no gain at one row group per file; with small row groups listings, about 4,800 reads a day against 7 to 262 for text, get 1.6 to 3 times slower); zstd at 128 MB (the blind consult's pick; a day of repetitive text ran out of memory under the 900 MB limit, peak 1,071 MB on ordinary text against 583 here); snappy at 64 MB (listings slower, no storage gain)."
   - "The finished size: at 40 MB a lived day of merges rewrites 534 MB against 1,258 today and 608 at 50 MB. Merge peak on the repetitive day 1,002 MB of the function's 1,536 against 1,056 today."
-  - "The codec option also applies to the writer's inserts, with no deploy: 22.4 ms of CPU a flush against 19.9 locally. rec-6634 read a warm append p95 of 1,786 ms against its 2,000 ms on 2026-12-27; ducklake-telemetry-writer-commit-latency is the backstop. UNPROVEN live."
+  - "The codec option also applies to the writer's inserts, with no deploy: 22.4 ms of CPU a flush against 19.9 locally. UNPROVEN live, read by step 7. The warm wall p95 has little room under Decision 82's 2,000 ms: 1,786 ms over rec-6634's three days, 1,983 in the 24 h to 2026-12-27 18:00Z, with none of this deployed. No alarm watches that figure (rec-4482)."
   - "Files already of 40 MB or more keep their layout, so the gain is for days written after the deploy: older days stay as they are, and no retention period is decided yet (rec-4698, Decision 239 cl.4). Production storage is not measured by a step."
   - "DuckDB 2.0.1 reads and appends to the new layout and keeps the option (rec-6670, rec-4253). UNPROVEN in production, read by step 5: the maintenance login may set the second option (proven on the Neon-shaped local stage, step 2)."
   - "Catalog egress (Decision 88): two small option writes a pass where there was one, no snapshot for either."
@@ -242,11 +300,12 @@ context:
   - "Near cap: ducklake_maintenance.yaml ends at exactly 50,463 of 50,463 bytes on the prototype (Decision 275; its amendment_log is under the row limit, so prose pays). If main has moved, cut more prose, never raise."
   - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes; the options set the files' codec and size only."
   - "Approach chosen by the operator 2026-12-27 19:03Z: compress now, then keep files in the reader's memory (rec-7494, depends on this). Storing tool results in a column of their own is planned separately, by the operator's word."
-  - "Decision-scout r1: FLAGS_FOUND, no contradiction; CITE 191, 236, 275, 284, 79, 88. Decisions triaged: 266 of 266. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5. Flags folded: step 1 names absent nodes (189), the row is paid by prose (282), step 6's metric is fixed here (NS.6), the whole-session gain is stated apart. r2 on 247b2639: FLAGS_FOUND, no contradiction, same CITE list, 266 of 266, 4; CONFLICT: 0; RELATED: 4, NS.6 2/5; its one NOTE (the storage claim covered the whole table) is folded into the intent."
+  - "Decision-scout r1: FLAGS_FOUND, no contradiction; CITE 191, 236, 275, 284, 79, 88. Decisions triaged: 266 of 266. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 2/5. Flags folded: step 1 names absent nodes (189), the row is paid by prose (282), step 6's metric is fixed here (NS.6), the whole-session gain is stated apart. r2 on 247b2639: FLAGS_FOUND, no contradiction, same CITE list, 266 of 266, 4; CONFLICT: 0; RELATED: 4, NS.6 2/5; its one NOTE (the storage claim covered the whole table) is folded into the intent. r3 on 820246e0: FLAGS_FOUND, no contradiction, same CITE list, 266 of 266, 4; CONFLICT: 0; RELATED: 4, NS.6 2/5; its one NOTE (Decision 214 cl.4: nothing read the writer after the deploy) is step 7."
   - "red_overlap 2026-12-27 19:1xZ: clear (rec-7469 disjoint)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b3f258398cab5cfe2026526f32ed06a24f15ee9571973c760deec5228e0d47cb"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e92b695230f8f95caa214215480eb0aeaa022e464d83cd206d5ef20ebc004eca"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b7917c825b80c9371541e00a89ef17f42d9d751c2621450f47b1f55d9cf2f3ac"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -258,7 +317,7 @@ execution_steps:
   - src/lambdas/ducklake_maintenance/bounded_merge.py -- the two sizes, BOUNDED_COMPRESSION, and the option loop.
   - docs/contracts/ducklake_maintenance.yaml -- merge_ops's sentence, the prose cuts, the amendment row.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
-  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 4 to 6 and the proof PR.
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 4 to 7 and the proof PR.
   - 'Report: what was implemented, verification results'
 rollback: >-
   Not a plain revert: the catalog keeps both options, so a reverted function would go on writing zstd. Set BOUNDED_COMPRESSION to "snappy"
