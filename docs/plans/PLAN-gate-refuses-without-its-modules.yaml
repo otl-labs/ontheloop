@@ -1,0 +1,189 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: gate-refuses-without-its-modules
+intent: >-
+  When the protected-action gate cannot load its own rules, it refuses a command that names a protected keyword, as it already does
+  when CLAUDE_PROJECT_DIR is missing, instead of allowing it (rec-7407).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-gate-refuses-without-its-modules.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7407 (Medium), a follow-up of rec-5955. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235, dec:239]
+amends: []
+introduces: []
+scope:
+  - file: .claude/hooks/protected_action_gate.py
+    action: Modify
+    purpose: >-
+      In main(), the inner except around _coarse(payload) no longer sets coarse to False. It writes "protected-action-gate: unavailable:
+      its modules do not load (<exception type>)" to stderr and returns 1, the exit the missing-variable branch above it uses. The
+      registered shim then decides by its own keyword list: refuse a payload that names one, allow every other. It still catches
+      Exception, and no other line changes.
+  - file: tests/hooks/test_protected_action_gate.py
+    action: Modify
+    purpose: >-
+      One new test, test_coarse_payload_denied_when_engine_is_unimportable, over three states of the project's scripts folder: absent,
+      broken (protected_action_match.py does not parse) and stale (it parses but holds none of its names). Through the shim, Bash and
+      Monitor calls for the file's three protected commands exit 2, as does an aws call under the admin AWS_PROFILE; the same aws call
+      under the usual profile and git status exit 0. An Edit without a keyword exits 0; one with a keyword exits 2 in the absent and
+      broken states. The adapter run alone exits 1 and says its modules do not load. No present line changes.
+bundled_recommendations: [rec-7407]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One hook's exit code changes and one test is added; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With the gate's rule module absent, unparseable or without its names, a Bash or Monitor payload that names a coarse keyword exits 2 through the registered shim.
+  - In the same states a payload that names none exits 0, so a broken checkout can still be repaired with git.
+  - "Covers: scripts.session.protected_action_match missing, not parsing, or lacking a name the gate uses. Not covered: a module that exits the interpreter while it loads, one that loads and answers wrongly, and a payload that names no coarse keyword."
+  - The shim, the contract docs/contracts/protected-actions.yaml, CODEOWNERS and every present test line stay as they are.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test.
+    command: bin/venv-python -m pytest tests/hooks/test_protected_action_gate.py::test_coarse_payload_denied_when_engine_is_unimportable -q
+    expected: three cases pass; red before (the test does not exist, and with main's hook all three fail on the first command).
+    fix_if: a keyword command exits 0 or git status exits 2; fix the hook, never the assertion
+    hermetic: true
+    expected_literals: ["3 passed"]
+    graduation: waive
+    graduation_waiver_reason: The selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The registered shim and its adapter alone in a folder with no scripts package, on one command with a keyword and one without.
+    command: |-
+      set -e
+      P=$(mktemp -d)
+      mkdir -p "$P/bin" "$P/.claude/hooks"
+      cp .claude/hooks/protected_action_gate.sh .claude/hooks/protected_action_gate.py "$P/.claude/hooks/"
+      printf '#!/bin/sh\nexec "%s/bin/venv-python" "$@"\n' "$PWD" > "$P/bin/venv-python"
+      chmod +x "$P/bin/venv-python"
+      for c in "terraform fmt" "git status"; do
+        rc=0
+        printf '{"tool_name":"Bash","cwd":"/","tool_input":{"command":"%s"}}' "$c" \
+          | env -u AWS_PROFILE CLAUDE_PROJECT_DIR="$P" bash "$P/.claude/hooks/protected_action_gate.sh" 2>/dev/null || rc=$?
+        echo "$c gives exit $rc"
+      done
+      rm -r "$P"
+    expected: the first command exits 2 and the second 0; red before (0 and 0).
+    fix_if: the first exits 0 (main() still returns 0) or the second exits 2 (the hook refuses everything)
+    hermetic: true
+    expected_literals: ["terraform fmt gives exit 2", "git status gives exit 0"]
+    graduation: waive
+    graduation_waiver_reason: A smoke run of the registered command; step 1's test holds the behaviour for good.
+  - step: 3
+    phase: pre-deploy
+    action: Three weaker versions of the hook, written to a temporary folder; the new test fails for each and passes for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import sys
+      import tempfile
+      from pathlib import Path
+
+      import tests.hooks.test_protected_action_gate as t
+
+      REL = ".claude/hooks/protected_action_gate.py"
+      SOURCE = t.HOOK.read_text(encoding="utf-8")
+      END = "            return 1\n        if coarse:"
+      WEAKER = {
+          "allowed again": (END, END.replace("return 1", "return 0")),
+          "every command refused": (END, END.replace("return 1", "return 2")),
+          "only a missing module caught": ("except Exception as broken:", "except ImportError as broken:"),
+      }
+
+
+      def fails(source):
+          for state in ("absent", "broken", "stale"):
+              with tempfile.TemporaryDirectory() as tmp:
+                  t.REAL_ROOT = Path(tmp) / "root"
+                  hook = t.REAL_ROOT / REL
+                  hook.parent.mkdir(parents=True)
+                  hook.write_text(source, encoding="utf-8")
+                  try:
+                      t.test_coarse_payload_denied_when_engine_is_unimportable(t.make_repo(Path(tmp)), state)
+                  except AssertionError:
+                      return True
+          return False
+
+
+      assert not fails(SOURCE)
+      for name, (old, new) in WEAKER.items():
+          assert SOURCE.count(old) == 1, name
+          assert fails(SOURCE.replace(old, new)), name
+      print("all", len(WEAKER), "weaker versions refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the new test does not exist).
+    fix_if: a weaker version passes (add the case that tells it apart), or a pattern is not found once (write the hook's lines as the prototype has them)
+    hermetic: true
+    expected_literals: ["all 3 weaker versions refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once against edits of the hook's own text, which later work may reword.
+  - step: 4
+    phase: pre-deploy
+    action: The gate's suites, and the diff leaves the shim, the contract and every present test line alone.
+    command: |-
+      set -e
+      git fetch origin main --quiet
+      bin/venv-python -m pytest tests/hooks/test_protected_action_gate.py tests/hooks/test_hooks_read_project_dir.py tests/hooks/test_hook_block_marker.py tests/test_session_protected_action_match.py -q
+      git diff --exit-code origin/main...HEAD -- .claude/hooks/protected_action_gate.sh docs/contracts/protected-actions.yaml .github/CODEOWNERS
+      test "$(git diff --numstat origin/main...HEAD -- tests/hooks/test_protected_action_gate.py | cut -f2)" = 0
+      echo "nothing else changed"
+    expected: every test passes and the literal is printed; run it on the committed build.
+    fix_if: a test fails, or a file or line that must stay has changed; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/hooks/protected_action_gate.py
+    behavior: with its rule module unloadable, the gate refuses a payload that names a coarse keyword and allows one that does not
+    verification_step: 1
+    test_selector: tests/hooks/test_protected_action_gate.py::test_coarse_payload_denied_when_engine_is_unimportable
+    red_green_expectation: red before (every call exits 0), green after
+constraints:
+  - The change only refuses more; no present test or assertion changes (Decision 235).
+  - The keyword list stays in the two places it has today, protected_action_match.COARSE and the shim, which a present test holds equal; the adapter gets none.
+  - .claude/hooks/protected_action_gate.py is code-owned; the merge waits for the operator's GitHub review and their word on the final diff.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 9281f0b6: with the shim, the adapter and an interpreter in a folder without scripts/, every payload exits 0."
+  - "The contract needs no edit: fail_closed already says the shim maps any exit other than 0 and 2 to a refusal when the payload names a coarse keyword and to an allow otherwise, and known_limits already says a crash skips the tamper rules. Returning 0 was the departure."
+  - "fork: who decides when the gate's rule module does not load | chosen: the adapter exits 1 and the shim's keyword list decides | class: consistency-only | precedent: docs/contracts/protected-actions.yaml#fail_closed | precedent_kind: contract | reversible: yes | persisted: this plan"
+  - "fork: whether edit tools are judged the same way as Bash in that state | chosen: the same, since the shim reads the payload and not the tool | class: consistency-only | precedent: docs/contracts/protected-actions.yaml#gate.contract_source | precedent_kind: contract | reversible: yes | persisted: this plan"
+  - "Both forks went to a blind consult (Fable), which chose the same and called the second one arguable. Its cost: while the module is broken, an edit or a working folder whose text holds a keyword is refused, a whole-file rewrite of that module included; a narrow edit or a git restore still passes. Brief and answer: /mnt/project-files/resolver-migrations/rec-7407/advisor-brief/ (outside the repo)."
+  - "In the stale state an Edit is allowed as today: the module loads, and the coarse test covers Bash and Monitor only."
+  - "Prototype: /mnt/project-files/resolver-migrations/rec-7407/prototype.patch (outside the repo). Steps 1 to 3 and all of tests/hooks (488) pass with it; with main's hook the new test's three cases fail. The full tier was not run on it. The test file goes from 447 to 474 lines."
+  - "Not bundled, each a different cause: rec-7408 (two test pins), rec-7409 (plugin_hooks render), rec-7504 (docstrings), rec-6920 (roadmap wording). rec-7267 edits protected_action_match.py, not this file."
+  - "Order: PR 3846 (rec-7271) and PLAN-approved-text-resolver (rec-5950) share no file with this plan, so any order is safe."
+  - "Graduated shards aws-profile-literals-use-resolver-units, protected-action-gate-hook and protected-action-launcher-hidden-command run this test file and are kept as they are."
+  - "PLAN-hook-edit-tools-one-home also scopes the test file; whichever builds second rebases."
+  - "red_overlap 2026-12-27 on 9281f0b6: clear."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - .claude/hooks/protected_action_gate.py, the inner except in main().
+  - tests/hooks/test_protected_action_gate.py, the new test after test_shim_maps_hook_failure_by_payload.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Get the final head green, code review included, then ask for the operator's GitHub review and their word on the hook diff; merge only with both.
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7407; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
