@@ -1,0 +1,110 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: status-guard-sees-every-spelling
+intent: >-
+  The test that keeps the retried GitHub statuses in one file sees a private copy however it is written. Today it reads sets, tuples and
+  compiled patterns only, so a list, a comparison or a re.search pattern in either reader passes (rec-6247).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-status-guard-sees-every-spelling.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6247 (Low, ws-release-prep), a code review finding of PR 2987. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: tests/ci/test_github_transient_statuses.py
+    action: Modify
+    purpose: >-
+      _literals takes source text and reports every int in 400-599 and every string that spells a 4xx or 5xx status, as digits or as a digit
+      class, docstrings aside. test_every_github_retry_reads_the_one_status_list keeps its assertions and names the module and line of each
+      copy. test_status_literal_guard_covers_lists_and_searches gives it each spelling, and
+      test_status_literal_guard_ignores_other_numbers gives it what the two modules hold and may hold. Nothing else changes.
+bundled_recommendations: [rec-6247]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test helper reads two source files; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A status in a list, a comparison, a named constant, or a re.search, re.match or re.fullmatch pattern is reported, as are the set, tuple, frozenset and re.compile spellings reported today.
+  - The bare three-digit pattern in notice_digest.py, the class names http_4xx and http_5xx, and docstrings are not reported; neither module holds a copy.
+  - No existing assertion is removed or loosened, and only tests/ci/test_github_transient_statuses.py changes, beside step 1's registry shard.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6247's acceptance, with the spellings that must not be reported and the test the guard serves.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/ci/test_github_transient_statuses.py::test_status_literal_guard_covers_lists_and_searches
+      tests/ci/test_github_transient_statuses.py::test_status_literal_guard_ignores_other_numbers
+      tests/ci/test_github_transient_statuses.py::test_every_github_retry_reads_the_one_status_list
+    expected: exit 0; red before (the first two are not on main)
+    fix_if: a spelling is missed, then widen _literals; never drop the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: status-guard-sees-every-spelling
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      A private copy is put into each reader, one at a time, in a scratch worktree of the committed build. The test of main passes on both
+      copies; the build's names the copy. Local session, no cloud identity; under 30 seconds.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      BASE=$(git merge-base HEAD origin/main)
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"
+      T=tests/ci/test_github_transient_statuses.py; N=test_every_github_retry_reads_the_one_status_list
+      run() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q "$T::$N" > "$O/log" 2>&1 || true; tail -n 1 "$O/log"; }
+      copy() {
+        sed -i "$2" "$1"; if git diff --quiet -- "$1"; then echo "copy not applied"; exit 1; fi
+        run; grep -q "^FAILED $T::$N" "$O/log"; grep -q "copies == \[\]" "$O/log"
+        git show "$BASE:$T" > $T; run; grep -q '1 passed' "$O/log"; git checkout -q -- .
+      }
+      run; grep -q '1 passed' "$O/log"
+      copy scripts/ci/notice_digest.py 's/ in change_surface.transient_statuses("github")$/ in [500, 502, *change_surface.transient_statuses("github")]/'
+      copy scripts/personas/telemetry_send.py 's/if status in transient else "http_4xx"/if status in transient or 505 <= status < 512 else "http_4xx"/'
+      echo copies_are_seen
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: a copy is not applied, then its sed line has to follow the source; or the merge base already reports a copy, then it has the change
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations: []
+constraints:
+  - No file under scripts/ changes, and no assertion is removed or loosened (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 6df3c8a5: with [500, 502] put into notice_digest.py and 505 <= status < 512 into telemetry_send.py, the status-list test passes. The behaviour half of that test sees a copy only where it disagrees on 418 or 504."
+  - "Fork settled by a blind consult 2026-12-27: any int in 400-599 and any string, over only those in containers or passed to re. An unrelated 500 gives one loud failure that names its line; a missed copy is silent. Brief: /mnt/project-files/project-config/rec-6946/advisor-brief/BRIEF.md (fork B)."
+  - "Not caught, by design: status // 100 == 5, HTTPStatus names, a pattern split over an alternation such as (4|5) and a digit class, and a copy imported from another module."
+  - "Prototype: /mnt/project-files/project-config/rec-6247/PROTOTYPE.diff. On it steps 1 and 2 held and validate_weakening_candidates lists nothing."
+  - "Unbuilt plans that edit telemetry_send.py or notice_digest.py do not edit this test; one that adds a number in 400-599 there meets this guard."
+  - "red_overlap 2026-12-27 on 66cc0cd3: clear, no reds. No open pull request edits this test."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/ci/test_github_transient_statuses.py, the wider _literals and its two case tests.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6247; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; only one test file and its registry shard change.
