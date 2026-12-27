@@ -174,6 +174,17 @@ def test_unresolvable_live_tip_prints_unknown_not_the_tracking_ref(tmp_path: Pat
     assert elapsed >= 1
 
 
+def test_default_wait_ends_inside_the_startup_wait(tmp_path: Path) -> None:
+    """rec-7249: past about 10 s Claude Code starts the first turn without the pin, so the default must end well before."""
+    world = World(tmp_path)
+    repo = world.clone("c", shallow=True)
+    _work_commit(repo)
+    world.advance()
+    base, elapsed, _ = _hook(repo, tmp_path)
+    assert base == "unknown"
+    assert 5 <= elapsed < 8.5
+
+
 def test_zero_wait_does_not_wait(tmp_path: Path) -> None:
     world = World(tmp_path)
     repo = world.clone("c", shallow=True)

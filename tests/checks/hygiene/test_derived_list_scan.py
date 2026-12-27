@@ -16,6 +16,7 @@ import pytest
 from scripts.checks._source_roots import SourceRoot
 from scripts.checks.hygiene import derived_list_rank as rank_mod
 from scripts.checks.hygiene import derived_list_scan as scan_mod
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 _ROOT = Path(__file__).resolve().parents[3]
 _FIRST_PARTY = {
@@ -387,3 +388,18 @@ class TestManifestParse:
         text = 'import s\nE = (s.Entry(name="a", module="scripts.x.a"), Entry(name="b"), Entry(name=1), other(name="c"))\n'
         parsed = scan_mod.parse_manifest(text, "m.py")
         assert parsed.names == ("a", "b") and parsed.modules == ("scripts.x.a", "")
+
+
+def test_main_without_root_scans_the_active_project(
+    fixture_project: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Path] = []
+
+    def stop(root: Path, **_kwargs: object) -> dict[str, object]:
+        seen.append(root)
+        raise scan_mod.ScanError("stop")
+
+    monkeypatch.setattr(scan_mod, "scan", stop)
+    assert scan_mod.main(["--no-history"]) == 2
+    assert seen == [fixture_project]

@@ -60,4 +60,4 @@ def test_cli_without_optional_values_passes_none_of_them():
         smoke.main(["--restore-rehearsal-version-recovery"])
     passed = main.call_args.args[0]
     assert "--profile" not in passed and "--run-id" not in passed and "--dry-run" not in passed
-    assert passed[:3] == ["version-recovery", "--dev-profile", "agent_platform"]
+    assert passed[0] == "version-recovery" and "--dev-profile" not in passed
