@@ -393,6 +393,23 @@ class TestCheckRetroLiteCompliance:
         violations = check_retro_lite_compliance(invariants, [], None)
         assert violations == []
 
+    @pytest.mark.parametrize(
+        ("status", "current", "violations"),
+        [
+            ("COMPLETED", 1, ["checkpoint_per_step: execution state shows step 1/3"]),
+            ("COMPLETED", 3, []),
+            ("IN_PROGRESS", 1, []),
+        ],
+    )
+    def test_checkpoint_rule(self, status: str, current: int, violations: list[str]) -> None:
+        state = {"total_steps": 3, "current_step": current, "status": status}
+        assert check_retro_lite_compliance({"checkpoint_per_step": True}, [], state) == violations
+
+
+def test_judged_invariants_are_the_enabled_ones_a_rule_reads() -> None:
+    invariants = {"preflight_run": True, "retro_lite_per_step": True, "checkpoint_per_step": False}
+    assert _compliance.judged_invariants(invariants) == ["retro_lite_per_step"]
+
 
 class TestMainPromptMode:
     def test_main_prompt_mode_reports_no_violations(self, tmp_path: Path, monkeypatch, capsys) -> None:
