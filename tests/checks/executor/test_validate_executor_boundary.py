@@ -13,13 +13,14 @@ from scripts.checks.executor.validate_executor_boundary import validate_executor
 from scripts.paths import current, use_project
 from tests.fixtures.project_root import make_fixture_project
 
+CAPABILITIES = Path("config/agent/executor/capabilities.yaml")
+
 
 @pytest.fixture
 def project(tmp_path: Path) -> Iterator[Path]:
     root = make_fixture_project(tmp_path)
-    capabilities = Path("config/agent/executor/capabilities.yaml")
-    (root / capabilities).parent.mkdir(parents=True)
-    shutil.copy(current().project_root / capabilities, root / capabilities)
+    (root / CAPABILITIES).parent.mkdir(parents=True)
+    shutil.copy(current().project_root / CAPABILITIES, root / CAPABILITIES)
     with use_project(root):
         yield root
 
@@ -169,6 +170,21 @@ def test_list_and_log_are_read_from_one_root(project: Path, tmp_path: Path, monk
     log.parent.mkdir()
     log.write_text(json.dumps(rec) + "\n", encoding="utf-8")
     monkeypatch.setattr(_common, "ROOT", tmp_path / "elsewhere")
+    failed: list[str] = []
+    validate_executor_boundary(failed)
+    assert failed == ["Executor boundary validation"]
+
+
+def test_pattern_list_is_read_from_the_project_root(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / CAPABILITIES).parent.mkdir(parents=True)
+    shutil.copy(project / CAPABILITIES, elsewhere / CAPABILITIES)
+    monkeypatch.setattr(_common, "ROOT", elsewhere)
+    (project / CAPABILITIES).write_text("boundary_patterns: [only/this/project/lists/it.py]\n", encoding="utf-8")
+    rec = {"id": "rec-004", "status": "open", "automatable": True, "file": "only/this/project/lists/it.py"}
+    log = project / "logs" / ".recommendations-log.jsonl"
+    log.parent.mkdir()
+    log.write_text(json.dumps(rec) + "\n", encoding="utf-8")
     failed: list[str] = []
     validate_executor_boundary(failed)
     assert failed == ["Executor boundary validation"]
