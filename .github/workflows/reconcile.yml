@@ -52,9 +52,9 @@ name: reconcile
 #         was structurally impossible pre-fix; the narrowing of the Environment control's reach is
 #         deliberate, human-adjudicated and recorded in Decision 158 -- not a side effect.
 #   (ii)  fresh guard-ROUTE (out-of-budget IAM / trust / destroy residual) -> the fresh plan.bin is
-#         handed to gated-apply-reconcile below via a run-scoped GitHub Actions artifact
-#         (RECONCILE_FRESH_PLAN_ARTIFACT) with its sha256 passed as a job output and verified again
-#         on download, so byte-integrity crosses the job boundary without new IAM/S3, and the apply
+#         handed to gated-apply-reconcile below as one object under tfplan/dispatch/ in the private
+#         bucket (RECONCILE_FRESH_PLAN_ARTIFACT) with its sha256 passed as a job output and verified
+#         again on fetch, so byte-integrity crosses the job boundary without new IAM, and the apply
 #         happens behind the tf-gated-apply Environment approval.
 #   (iii) the fresh re-plan itself fails -> every downstream step short-circuits on `success()` and
 #         the always-run record write latches RED. Pre-ratified by Decision 154 point 5(i), which
@@ -192,6 +192,7 @@ jobs:
       # RECONCILE_FRESH_PLAN_ARTIFACT in that case instead of fetch-saved-plan.
       fresh_plan_pending: ${{ steps.upload_fresh_plan_sha256.outcome == 'success' }}
       fresh_plan_sha256: ${{ steps.upload_fresh_plan_sha256.outputs.sha256 }}
+      fresh_plan_key: ${{ steps.store_fresh_plan.outputs.key }}
       # Decision 162 / rec-2664: consumed by the file-reconcile-starved-rec job below to detect a
       # STARVED episode without re-deriving the resolved triple a second time.
       review_outcome: ${{ steps.resolved.outputs.review_outcome }}
@@ -506,17 +507,17 @@ jobs:
         if: success() && steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed == 'true'
         run: echo "sha256=$(sha256sum ${{ env.WORKDIR }}/plan.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload fresh plan.bin as a run-scoped artifact (RECONCILE_FRESH_PLAN_ARTIFACT)
+      - name: Store fresh plan.bin for the approved job (RECONCILE_FRESH_PLAN_ARTIFACT)
         # guard-ROUTE on the fresh re-plan (out-of-budget IAM/trust/destroy residual): hand the
-        # fresh plan.bin to gated-apply-reconcile below via a GitHub-native run-scoped artifact
-        # (workflow token only -- no new IAM, no S3 write) so the episode completes in this SAME
-        # dispatch after one Environment approval, instead of stranding.
+        # fresh plan.bin to gated-apply-reconcile below through the private bucket (create-only,
+        # one object per run attempt, expired by the lifecycle rule dispatch-plan-expiry) so the
+        # episode completes in this SAME dispatch after one Environment approval, instead of
+        # stranding. Inline, because the root checkout is the red commit.
+        id: store_fresh_plan
         if: success() && steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reconcile-fresh-plan-${{ github.run_id }}
-          path: ${{ env.WORKDIR }}/plan.bin
-          retention-days: 1
+        env:
+          KEY: tfplan/dispatch/reconcile/${{ github.run_id }}-${{ github.run_attempt }}.bin
+        run: aws s3api put-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" --body "$WORKDIR/plan.bin" --if-none-match '*' >/dev/null && echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       - name: Resolve final routing + apply outcome (saved-plan vs fresh-replan)
         id: resolved
@@ -726,20 +727,20 @@ jobs:
           artifact-sha: ${{ steps.artifact_sha.outputs.value }}
           working-directory: .dispatch-tooling
 
-      - name: Download fresh plan.bin artifact (RECONCILE_FRESH_PLAN_ARTIFACT handoff)
+      - name: Fetch fresh plan.bin (RECONCILE_FRESH_PLAN_ARTIFACT handoff)
         # DEP-10: the stale-fallthrough's fresh re-plan was guard-ROUTEd in apply-reconcile --
-        # download the SAME plan.bin it uploaded rather than re-fetching the (now-stale) saved
-        # plan from S3. GitHub-native artifact transport only (workflow token) -- no new IAM/S3.
+        # fetch the SAME plan.bin it stored, by the key it emitted, rather than the (now-stale)
+        # saved plan. An expired or missing object fails the job.
+        id: fetch_fresh_plan
         if: needs.apply-reconcile.outputs.fresh_plan_pending == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: reconcile-fresh-plan-${{ github.run_id }}
-          path: ${{ env.WORKDIR }}
+        env:
+          KEY: ${{ needs.apply-reconcile.outputs.fresh_plan_key }}
+        run: aws s3api get-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" "$WORKDIR/plan.bin" >/dev/null
 
       - name: Verify downloaded fresh plan.bin sha256 (RECONCILE_FRESH_PLAN_ARTIFACT sha256 download-side VERIFY)
-        # CARRY-1: symmetric with apply-reconcile's EMIT -- re-derive the artifact's sha256 here
+        # CARRY-1: symmetric with apply-reconcile's EMIT -- re-derive the file's sha256 here
         # and compare against the job output it emitted, so byte-integrity across the job
-        # boundary is independently checkable, not merely "an artifact was downloaded".
+        # boundary is independently checkable, not merely "an object was fetched".
         if: needs.apply-reconcile.outputs.fresh_plan_pending == 'true'
         working-directory: ${{ env.WORKDIR }}
         env:

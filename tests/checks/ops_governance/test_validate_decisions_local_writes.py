@@ -9,8 +9,16 @@ from unittest.mock import patch
 import pytest
 
 from scripts.checks import registry
+from scripts.checks._source_roots import source_dirs
 from scripts.checks.ops_governance import validate_decisions_local_writes as decisions_local_writes_module
 from scripts.checks.ops_governance.validate_decisions_local_writes import validate_decisions_local_writes
+from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.portal_project import use_project_at
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestValidateDecisionsLocalWrites:
@@ -84,6 +92,76 @@ class TestValidateDecisionsLocalWrites:
         assert failed == []
 
 
+_ACCESSORS = ("decisions_jsonl()", 'cache_path("ops_decisions")', "cache_path('ops_decisions')")
+_FLAGGED = (
+    'with {a}.open("w") as f: f.write("x")',
+    'with {a}.open("a", encoding="utf-8") as f: f.write("x")',
+    'with {a}.open(mode="r+") as f: f.write("x")',
+    'with {a}.open(encoding="utf-8", mode="wb") as f: f.write(b"x")',
+    '{a}.write_text("x")',
+    '{a}.write_bytes(b"x")',
+    'with open({a}, "w") as f: f.write("x")',
+    'with open({a}, mode="a") as f: f.write("x")',
+    "_append_to_local_jsonl({a}, row)",
+    '_write_rows_to_local("ops_decisions", rows, {a})',
+    'upsert_cache_row("ops_decisions", row, path={a})',
+    'p = {a}\nwith p.open("w") as f: f.write("x")',
+    'p: Path = {a}\np.write_text("x")',
+    'p = {a}\nwith open(p, "a") as f: f.write("x")',
+    "p = {a}\n_append_to_local_jsonl(p, row)",
+    "_append_to_local_jsonl(\n    {a},\n    row,\n)",
+    '_write_rows_to_local(\n    "ops_decisions",\n    build(rows),\n    {a},\n)',
+    'upsert_cache_row(\n    "ops_decisions",\n    row,\n    path={a},\n)',
+    '_common.{a}.write_text("x")',
+    'with open(sync_ops.{a}, "w") as f: f.write("x")',
+    'p = _common.{a}\np.write_text("x")',
+)
+_UNFLAGGED = (
+    '{a}.read_text(encoding="utf-8")',
+    'with {a}.open(encoding="utf-8") as f: f.read()',
+    'with {a}.open("r") as f: f.read()',
+    "with open({a}) as f: f.read()",
+    "p = {a}\n_refresh_cache_after_write(table, record, response, p)",
+    "p = {a}\np.read_text()",
+    "_append_to_local_jsonl(other, row)\nx = {a}.read_text()",
+    "_common.{a}.read_text()",
+)
+
+
+def _run_on(tmp_path: Path, source: str) -> list[str]:
+    _write(tmp_path, "scripts/candidate.py", source + "\n")
+    failed: list[str] = []
+    with use_project_at(tmp_path):
+        validate_decisions_local_writes(failed)
+    return failed
+
+
+@pytest.mark.parametrize("accessor", _ACCESSORS)
+@pytest.mark.parametrize("form", _FLAGGED)
+def test_catches_a_write_through_the_path_accessor(tmp_path: Path, form: str, accessor: str) -> None:
+    assert _run_on(tmp_path, form.replace("{a}", accessor)), form
+
+
+@pytest.mark.parametrize("accessor", _ACCESSORS)
+@pytest.mark.parametrize("form", _UNFLAGGED)
+def test_a_read_through_the_path_accessor_passes(tmp_path: Path, form: str, accessor: str) -> None:
+    assert _run_on(tmp_path, form.replace("{a}", accessor)) == [], form
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'from scripts.ops_portal._common import decisions_jsonl as d\nd().write_text("x")',
+        'cache_path(table).write_text("x")',
+        'Path(decisions_jsonl()).write_text("x")',
+        "shutil.copy(src, decisions_jsonl())",
+        "os.replace(tmp, decisions_jsonl())",
+    ],
+)
+def test_declared_blind_spots_stay_unflagged(tmp_path: Path, source: str) -> None:
+    assert _run_on(tmp_path, source) == [], source
+
+
 _CHECK = "validate_decisions_local_writes"
 _UNIT = "py files"
 _REPO_ROOT = Path(__file__).parents[3]
@@ -141,7 +219,7 @@ class TestDecisionsLocalWritesAccountingDeclaration:
         whitelist = {_REPO_ROOT / rel for rel in _WHITELIST_REL}
         expected = sum(
             1
-            for top in ("scripts", "personal_scripts")
+            for top in (*source_dirs(_REPO_ROOT, skip=("src",)), "personal_scripts")
             if (_REPO_ROOT / top).exists()
             for path in (_REPO_ROOT / top).glob("**/*.py")
             if path not in whitelist and path.is_file()

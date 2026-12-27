@@ -423,6 +423,35 @@ def find_open_cost_rec_for(trigger_key: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
+def _apply_condition(cond: TriggerResult, month: str, profile: Optional[str]) -> Optional[dict[str, Any]]:
+    """File, update or close the one rec of `cond`, or None when there is nothing to do; a refused close raises."""
+    from scripts.ops_data_portal import file_rec, update_rec  # noqa: PLC0415
+    from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+    from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
+
+    existing_id = find_open_cost_rec_for(cond.key)
+    if cond.tripped:
+        fields = build_rec_fields(cond, month)
+        if not existing_id:
+            return {"trigger": cond.key, "action": "file", "rec_id": file_rec(fields, profile=profile)}
+        action = "update"
+        update_rec(existing_id, {"context": fields["context"]}, profile=profile)
+    elif not existing_id:
+        return None
+    else:
+        action = "close"
+        try:
+            update_rec(
+                existing_id,
+                {"status": "closed", "resolution": f"Trigger {cond.key} cleared on the {month} cost-reconciliation run."},
+                profile=profile,
+                acceptance_verdict=basis_record_for(existing_id, MONITOR_CLEARED),
+            )
+        except AwaitingProofRefused:
+            action = "held"
+    return {"trigger": cond.key, "action": action, "rec_id": existing_id}
+
+
 def reconcile(
     snapshot_path: str,
     month: str,
@@ -438,6 +467,9 @@ def reconcile(
     Decision 215). dry_run builds + validates the rec payload for every tripped
     trigger and performs NO reader read and NO portal write (proves the rec-filing path without a
     live warehouse write, per ULF-08 acceptance).
+
+    The report file and the public summary come before any write. A refused close does not stop the later
+    triggers; after the last one it raises (rec_episode.past_refused_closes).
     """
     snapshot = load_snapshot(snapshot_path)
     config = load_config(config_path)
@@ -459,6 +491,11 @@ def reconcile(
         "actions": [],
     }
 
+    if report_out:
+        Path(report_out).write_text(full_report, encoding="utf-8")
+
+    print(public_summary)
+
     if dry_run:
         would_file = []
         for cond in conditions:
@@ -469,31 +506,13 @@ def reconcile(
             would_file.append(fields)
         result["would_file"] = would_file
     else:
-        from scripts.ops_data_portal import file_rec, update_rec  # noqa: PLC0415
-
-        for cond in conditions:
-            existing_id = find_open_cost_rec_for(cond.key)
-            if cond.tripped:
-                fields = build_rec_fields(cond, month)
-                if existing_id:
-                    update_rec(existing_id, {"context": fields["context"]}, profile=profile)
-                    result["actions"].append({"trigger": cond.key, "action": "update", "rec_id": existing_id})
-                else:
-                    new_id = file_rec(fields, profile=profile)
-                    result["actions"].append({"trigger": cond.key, "action": "file", "rec_id": new_id})
-            elif existing_id:
-                update_rec(
-                    existing_id,
-                    {
-                        "status": "closed",
-                        "resolution": f"Trigger {cond.key} cleared on the {month} cost-reconciliation run.",
-                    },
-                    profile=profile,
-                )
-                result["actions"].append({"trigger": cond.key, "action": "close", "rec_id": existing_id})
-
-    if report_out:
-        Path(report_out).write_text(full_report, encoding="utf-8")
+        with rec_episode.past_refused_closes() as step:
+            for cond in conditions:
+                with step(cond.key):
+                    outcome = _apply_condition(cond, month, profile)
+                    if outcome:
+                        result["actions"].append(outcome)
+                        print(f"[cost_reconciliation] {cond.key}: {outcome['action']} -> {outcome['rec_id']}")
 
     return result
 
@@ -565,16 +584,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"[cost_reconciliation] ERROR: {exc}", file=sys.stderr)
         return 1
 
-    print(result["public_summary"])
-
     if args.dry_run:
         n = len(result["would_file"])
         print(f"[cost_reconciliation] DRY RUN -- no warehouse write occurred. {n} rec(s) would be filed/updated:")
         for fields in result["would_file"]:
             print(f"  title={fields['title']!r} source={fields['source']!r} acceptance={fields['acceptance']!r}")
-    else:
-        for action in result["actions"]:
-            print(f"[cost_reconciliation] {action['trigger']}: {action['action']} -> {action['rec_id']}")
 
     return 0
 

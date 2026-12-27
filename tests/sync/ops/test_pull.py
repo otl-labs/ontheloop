@@ -35,7 +35,7 @@ class TestPull:
 
     def test_pull_reader_path_writes_local_files(self, tmp_path):
         """Reader path: _rebuild_local_cache() uses reader rows directly when reader succeeds."""
-        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
+        local_file = tmp_path / "ontheloop" / ".local" / "logs" / ".recommendations-log.jsonl"
 
         reader_data = [
             {
@@ -64,7 +64,7 @@ class TestPull:
 
     def test_pull_reader_failure_leaves_cache_untouched(self, tmp_path):
         """Reader failure: no fallback path runs and the existing cache file is preserved."""
-        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
+        local_file = tmp_path / "ontheloop" / ".local" / "logs" / ".recommendations-log.jsonl"
         local_file.parent.mkdir(parents=True, exist_ok=True)
         local_file.write_text(json.dumps({"id": "rec-stale", "status": "open"}) + "\n", encoding="utf-8")
 
@@ -109,7 +109,7 @@ class TestPull:
 
     def test_pull_coerces_ops_recommendations_array_fields(self, tmp_path):
         """Coercion applies to string-serialised array fields in reader rows."""
-        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
+        local_file = tmp_path / "ontheloop" / ".local" / "logs" / ".recommendations-log.jsonl"
         reader_data = [
             {
                 "id": "rec-001",
@@ -137,7 +137,7 @@ class TestPull:
 
     def test_pull_strips_scd2_view_columns_from_rows(self, tmp_path):
         """_rn and row_num dedup columns are stripped from pulled rows before caching."""
-        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
+        local_file = tmp_path / "ontheloop" / ".local" / "logs" / ".recommendations-log.jsonl"
         reader_data = [
             {
                 "id": "rec-001",
@@ -167,8 +167,8 @@ class TestPull:
 
     def test_pull_rejects_hollow_ops_recommendations_row(self, tmp_path):
         """Hollow rows (missing required fields) are rejected and logged."""
-        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
-        reject_log = tmp_path / "logs" / "debug" / "dq-sync-rejects.jsonl"
+        local_file = tmp_path / "ontheloop" / ".local" / "logs" / ".recommendations-log.jsonl"
+        reject_log = tmp_path / "ontheloop" / ".local" / "logs" / "debug" / "dq-sync-rejects.jsonl"
         reader_data = [{"id": "rec-hollow", "title": "", "source": ""}]
 
         with (
@@ -223,10 +223,11 @@ class TestPull:
         with use_project_at(tmp_path):
             from scripts.sync import ops as sync_ops
 
-            count = sync_ops._write_rows_to_local("ops_recommendations", rows, ".recs.jsonl")
+            target = tmp_path / "ontheloop" / ".local" / "logs" / ".recs.jsonl"
+            count = sync_ops._write_rows_to_local("ops_recommendations", rows, target)
 
         assert count == 2
-        written = list((tmp_path / "logs" / ".recs.jsonl").read_text(encoding="utf-8").splitlines())
+        written = list((tmp_path / "ontheloop" / ".local" / "logs" / ".recs.jsonl").read_text(encoding="utf-8").splitlines())
         assert len(written) == 2
         assert json.loads(written[0])["id"] == "rec-001"
 
@@ -275,7 +276,7 @@ class TestPull:
             count = sync_ops._pull_single_table("ops_recommendations")
 
         assert count == 1
-        saved = json.loads((tmp_path / "logs" / ".recs.jsonl").read_text(encoding="utf-8").strip())
+        saved = json.loads((tmp_path / "ontheloop" / ".local" / "logs" / ".recs.jsonl").read_text(encoding="utf-8").strip())
         assert saved["id"] == "rec-rdr"
 
 
@@ -331,3 +332,11 @@ class TestRecsCacheRetired:
 
         with patch("scripts.sync.ops._pull_via_reader", return_value=[]), use_project_at(tmp_path):
             assert sync_ops.sync()["failed"] == []
+
+
+def test_an_undeletable_superseded_copy_is_logged_not_raised(tmp_path, caplog) -> None:
+    from scripts.sync import ops as sync_ops
+
+    with patch("pathlib.Path.unlink", side_effect=OSError("denied")), use_project_at(tmp_path):
+        sync_ops._delete_superseded_copy("ops_decisions")
+    assert "could not delete the old ops_decisions cache" in caplog.text

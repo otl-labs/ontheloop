@@ -1,10 +1,10 @@
 """The CLI close rule: an --update-rec into a bound status names its closure verdict and the basis (rec-3096).
 
 Client-side only. update_rec stays the one enforcement site for Decision 201's acceptance gate (cl.2); the refusal of a
-non-holds record here is a derived pre-check for a clearer message, never authoritative. update_rec is authoritative
-for a supplied record; the absent-verdict refusal lives only in the CLI until rec-6403 pins the direct callers. The rule
-reads no rec row: it binds on the requested status. The approval reference is an unverified attribution (shape only);
-verifying it is rec-6347's.
+non-holds record here is a derived pre-check for a clearer message, never authoritative. Both CLI routes pass
+update_rec a record: the run's verdict, or an attested record of the approval reference. update_rec itself refuses a
+close with no record. The rule reads no rec row: it binds on the requested status. The approval reference is an
+unverified claim (shape only): verifying it is rec-6402's, recording who wrote a close is rec-6347's.
 """
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ from typing import Any, Callable, Optional
 import yaml
 
 from scripts.ops_portal import closure_gate
+from scripts.ops_portal.closure_basis import MAX_REF, attested_record_for, valid_approval_ref
 from scripts.paths import contract
 
 _CONTRACT = "recommendation-relevance.yaml"
-_MAX_REF = 200
 _DECLINED_ONLY = "operator_declined"
 
 
@@ -38,10 +38,6 @@ def close_verdicts() -> list[str]:
     except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
         raise ValueError(f"{_CONTRACT} cli_close_basis is missing or malformed: {type(exc).__name__}: {exc}") from exc
     return verdicts + [v for v in extra if v not in verdicts]
-
-
-def _valid_ref(ref: str) -> bool:
-    return bool(ref) and len(ref) <= _MAX_REF and not any(c.isspace() for c in ref)
 
 
 def _suffix(resolution: Optional[str], inner: str) -> str:
@@ -105,6 +101,9 @@ def cli_close_basis(
             f"--closure-verdict {closure_verdict} needs --closure-approval-ref <operator approval ref>"
             + (" or --verdict-run <main CI run id>" if closure_verdict == "satisfied" else "")
         )
-    if not _valid_ref(approval_ref):
-        raise ValueError(f"--closure-approval-ref must be a token with no whitespace, at most {_MAX_REF} characters")
-    return CloseBasis(_suffix(resolution, f"closure_verdict={closure_verdict}; approval_ref={approval_ref}"))
+    if not valid_approval_ref(approval_ref):
+        raise ValueError(f"--closure-approval-ref must be a token with no whitespace, at most {MAX_REF} characters")
+    return CloseBasis(
+        _suffix(resolution, f"closure_verdict={closure_verdict}; approval_ref={approval_ref}"),
+        {"acceptance_verdict": attested_record_for(rec_id, approval_ref, closure_verdict)},
+    )

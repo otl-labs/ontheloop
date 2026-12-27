@@ -27,6 +27,9 @@ contract:
     check: validate_environment_taxonomy
 
 amendment_log:
+  - {date: "2026-12-26", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift is out_of_band_drift; other drift alerts the operator instead of turning the record red."}
+  - {date: "2026-12-25", semantic_break: false, change_class: governance_note_add, summary: "PLAN-pull-request-package-prefix (rec-6662)"}
+  - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-dispatch-plan-private-handoff (rec-4230): axis_a.sandbox_gated_apply hands a routed dispatch's plan over through the private bucket."}
   - {date: "2026-12-22", semantic_break: false, change_class: field_add, summary: "PLAN-apply-route-reason (rec-5220): pending_gated.route_reason names who sent an apply for approval."}
   - {date: "2026-12-16", semantic_break: false, change_class: prose_improvement, summary: "PLAN-destroy-scheduled-agent-lambdas (rec-6088): conformance.prod_detail names the workflow dispatcher file."}
   - {date: "2026-11-20", semantic_break: false, change_class: governance_note_add, summary: "PLAN-sit-organization (rec-5026): axis_a gains the admin-only organization row for terraform/organization (operator CloudShell sittings)."}
@@ -151,12 +154,14 @@ axis_a:
     routes, no second approval mechanism. On approval, it applies the SAME plan.bin the guard
     inspected (no re-plan, Decision 77 no-TOCTOU): on push, the digest-verified saved plan.bin
     fetched from S3 (DEP-07); on a routed workflow_dispatch, the run's own fresh plan.bin handed
-    over as a run-scoped SANDBOX_FRESH_PLAN_ARTIFACT (GitHub-native artifact transport, workflow
-    token only -- no new IAM, no S3 write) with a symmetric sha256 EMIT (apply-sandbox) / VERIFY
+    over as SANDBOX_FRESH_PLAN_ARTIFACT, one create-only object per run attempt under
+    tfplan/dispatch/ in the same private bucket (the apply role's existing grants, no new IAM; a
+    lifecycle rule expires it), with a symmetric sha256 EMIT (apply-sandbox) / VERIFY
     (gated-apply) pair, mirroring reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT hand-off (Decision
-    158 route (ii)) verbatim -- Decision 77 artifact identity holds on every route. The saved-plan
-    and artifact plan sources are mutually exclusive per run; a saved plan.bin is never fetched on
-    a dispatch. It then writes the convergence record via the T2.20 always-run write, whose write
+    158 route (ii)) verbatim -- Decision 77 artifact identity holds on every route. No GitHub
+    artifact or cache carries a plan or state file. The two plan sources are mutually exclusive
+    per run; a saved plan.bin is never fetched on a dispatch. It then writes the convergence
+    record via the T2.20 always-run write, whose write
     semantics are THREE-BRANCH (Decision 154 / rec-2862, amends Decision 92 by forward reference):
     status=green on apply success, unless the gated-apply drift guard refuses that write (a drift red
     whose drift_detected_at is later than pending_gated.routed_at, or a guard read error -- fail-closed),
@@ -211,7 +216,7 @@ convergence_marker_vocabulary:
   pending_codification:
     meaning: >-
       a benign code-behind-state delta measured by scripts.ci.convergence_classify.classify_plan
-      (resource_changes non-empty, resource_drift EMPTY) -- state ahead of code (e.g. an
+      (resource_changes non-empty, no acting drift) -- state ahead of code (e.g. an
       operator-sanctioned split-apply), never out-of-band infra drift
     status_effect: "none while fresh -- status is read-modify-written UNCHANGED; first_seen is WRITE-ONCE (never refreshed) so measured age keeps growing across repeated writes"
     written_by: terraform-drift.yml's Handle-drift step (plan_ec==2 branch)
@@ -253,13 +258,17 @@ convergence_marker_vocabulary:
 # a `terraform show -json` plan. Precedence is FAIL-CLOSED and explicit -- evaluated in this order.
 convergence_drift_route_exhaustiveness:
   - verdict: out_of_band_drift
-    criteria: "resource_drift non-empty, WHATEVER resource_changes holds (drift wins on both-present)"
+    criteria: >-
+      acting drift, WHATEVER else resource_changes holds: a drifted resource the plan would put back or recreate, or
+      one whose drifted attribute feeds a planned change (scripts.ci.plan_names_core.acting_drift)
     record_effect: "status=red (unchanged from the pre-Decision-190 behaviour)"
   - verdict: pending_codification
-    criteria: "resource_drift empty AND resource_changes non-empty"
+    criteria: >-
+      no acting drift AND resource_changes non-empty; other drift is never red, and scripts.ci.unexpected_drift emails
+      the operator once for each difference no routine change explains (operator rulings 2026-12-21 and 2026-12-24)
     record_effect: "pending_codification marker merged; status unchanged"
   - verdict: converged
-    criteria: "both resource_drift and resource_changes empty"
+    criteria: "no acting drift and resource_changes empty"
     record_effect: "no-op"
   - verdict: out_of_band_drift
     criteria: "unparseable / non-object plan JSON -- fail-closed, NEVER converged"
@@ -420,10 +429,10 @@ conformance:
     non-reproducible zip bytes no longer surface as a layer create+delete (replace) diff on the
     guarded auto-apply path. Decision 154 / rec-2862's fetch_reviewed() route
     (scripts/ci/ducklake_artifacts.py): the human-gated apply paths (gated-apply, both
-    Reconcile jobs) fetch the already-reviewed per-sha artifacts, or the merge commit's push-time
+    Reconcile jobs) fetch the per-sha artifacts the push or dispatch run built, or the merge commit's
     artifacts when the push run left a superseded-by.json pointer because the PR-time zips
     predate inputs that moved on main (rec-4372), and server-side copy them onto the fixed key
-    instead of rebuilding; Terraform reads none of them (see the never-read rule in
+    instead of rebuilding; only main's jobs write either key (a pull request uploads to lambda-packages/pr/, rec-6662); Terraform reads none of them (see the never-read rule in
     conformance.description). The governed code-deploy channel for the five functions landed at
     T2.38: .github/workflows/deploy-ducklake-lambdas.yml; local
     build_lambda --ducklake-only --deploy is now a genuinely non-default break-glass fallback. This

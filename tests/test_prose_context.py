@@ -18,9 +18,21 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from scripts.paths import use_project
 from scripts.preflight import prose_context
+from tests.fixtures.project_root import project_file_rel
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolved(root: Path):
+    """Resolve the preflight onto `root` through the real override point."""
+    settings = root / project_file_rel()
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
+    return use_project(root)
+
+
 _SURFACES = ("S1", "S2", "S3", "S4", "S8")
 
 
@@ -46,7 +58,7 @@ class TestSurfaceResolution:
         other_md = tmp_path / "OTHER.md"
         claude_md.write_text("@OTHER.md\n", encoding="utf-8")
         other_md.write_text("@CLAUDE.md\n", encoding="utf-8")
-        with patch("scripts.preflight.prose_context._common.ROOT", tmp_path):
+        with _resolved(tmp_path):
             resolved = prose_context._resolve_s1_root_load_set()
         assert sorted(p.name for p in resolved) == ["CLAUDE.md", "OTHER.md"]
 
@@ -61,7 +73,7 @@ class TestSurfaceResolution:
         claude_md.write_text("@X.md\n@Y.md\n", encoding="utf-8")
         x_md.write_text("@Y.md\n", encoding="utf-8")
         y_md.write_text("no imports here\n", encoding="utf-8")
-        with patch("scripts.preflight.prose_context._common.ROOT", tmp_path):
+        with _resolved(tmp_path):
             resolved = prose_context._resolve_s1_root_load_set()
         assert sorted(p.name for p in resolved) == ["CLAUDE.md", "X.md", "Y.md"]
 

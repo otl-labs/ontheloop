@@ -4,6 +4,8 @@ import ast
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import _common, registry, validation_result
 from scripts.checks.ops_governance.validate_acceptance_literals import (
     _find_violations,
@@ -11,6 +13,12 @@ from scripts.checks.ops_governance.validate_acceptance_literals import (
     _scan_file,
     validate_acceptance_literals,
 )
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestValidateAcceptanceLiterals:

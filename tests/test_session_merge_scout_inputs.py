@@ -11,11 +11,13 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.roadmap import _plan_rescout_barrier, _plan_rescout_wiring
-from scripts.paths import role_table
+from scripts.paths import role_rel, role_table
+from scripts.paths.roles import ROLES_REL
 from scripts.roadmap import plan_fingerprint
 from scripts.session import merge_scout_inputs as msi
 from tests.fixtures import merge_overlap_repos as fx
 from tests.fixtures.merge_overlap_repos import REAL_ROOT, git
+from tests.fixtures.project_root import project_file_rel
 
 PLAN = "docs/plans/PLAN-demo.yaml"
 SIDECAR = "docs/plans/approved/demo.yaml"
@@ -157,7 +159,7 @@ def test_candidates_equal_the_barrier_selection(tmp_path: Path, monkeypatch: pyt
     barrier = {
         (s, p) for s, p in _common.get_status_aware_diff(repo) if s in ("A", "M", "??") and _common.PLAN_PATH_RE.match(p)
     }
-    mine = {(s, p) for s, p in msi._plan_candidates(repo, fx.scout_merge_base(repo), "pr")}
+    mine = {(s, p) for s, p in msi._plan_candidates(repo, fx.scout_merge_base(repo), "pr", ["docs/plans/"])}
     assert mine == barrier == {("M", "docs/plans/PLAN-m.yaml"), ("A", "docs/plans/PLAN-a.yaml")}
     assert callable(_plan_rescout_wiring.run)
 
@@ -298,11 +300,11 @@ def test_tree_files_suffice_for_the_fingerprint() -> None:
             seen.add(Path(opened).resolve().relative_to(REAL_ROOT).as_posix())
         except ValueError:
             continue
-    assert seen == set(msi.TREE_FILES)
+    assert seen == set(plan_fingerprint.tree_files())
 
 
 def test_plan_path_rule_equals_the_barrier() -> None:
-    assert msi.PLAN_PATH_RE.pattern == _common.PLAN_PATH_RE.pattern
+    assert msi.plan_path_re(role_rel("plans")).pattern == _common.PLAN_PATH_RE.pattern
 
 
 def test_schema_floor_equals_the_barrier() -> None:
@@ -405,10 +407,10 @@ def test_git_diff_failures_and_junk_lines_are_handled(monkeypatch: pytest.Monkey
     with pytest.raises(msi._Unavailable, match="git diff"):
         msi._quiet_diff(Path("."), "m", "main", ["x"], None)
     with pytest.raises(msi._Unavailable, match="git diff"):
-        msi._plan_candidates(Path("."), "m", "pr")
+        msi._plan_candidates(Path("."), "m", "pr", ["docs/plans/"])
     listing = b"junk\nA\tdocs/plans/PLAN-a.yaml\nD\tdocs/plans/PLAN-b.yaml\n"
     _stub_git(monkeypatch, {"diff": _cp(0, listing)})
-    assert msi._plan_candidates(Path("."), "m", "pr") == [("A", "docs/plans/PLAN-a.yaml")]
+    assert msi._plan_candidates(Path("."), "m", "pr", ["docs/plans/"]) == [("A", "docs/plans/PLAN-a.yaml")]
 
 
 def test_unusable_plan_documents_are_unavailable() -> None:
@@ -434,3 +436,197 @@ def test_modified_plan_absent_at_the_merge_base_is_not_unchanged(tmp_path: Path)
         msi._unchanged_plan(repo, fx.scout_merge_base_of(repo), PLAN, "PLAN-demo.yaml", None, None, "x", msi._Deadline(5.0))
         is False
     )
+
+
+def _moved_table(old: str = " docs/plans/,", new: str = " docs/plans2/,") -> str:
+    text = (REAL_ROOT / ROLES_REL).read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    return text.replace(old, new)
+
+
+def test_root_without_settings_is_unavailable(tmp_path: Path) -> None:
+    repo = _plan_pr(tmp_path)
+    (repo / project_file_rel()).unlink()
+    verdict = _judge(repo)
+    assert verdict.kind == msi.UNAVAILABLE and "ProjectRootNotFound" in verdict.reason
+
+
+def test_judge_resolves_the_root_not_the_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _plan_pr(tmp_path)
+    _main_moves(repo)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+    assert _judge(repo).kind == msi.STALE
+
+
+def _move(repo: Path, old: str, new: str) -> None:
+    """Move a role's file or directory on the current branch, its row in the role table included."""
+    fx.scout_write(repo, ROLES_REL, _moved_table(f" {old},", f" {new},"))
+    git(repo, "mv", old.rstrip("/"), new.rstrip("/"))
+
+
+def _set_table(repo: Path, table: str) -> None:
+    if table == "absent":
+        git(repo, "rm", "-q", ROLES_REL)
+    else:
+        fx.scout_write(repo, ROLES_REL, "roles: [")
+
+
+MOVED_DECISIONS = ("docs/DECISIONS.md", "docs/DECISIONS2.md")
+
+
+@pytest.mark.parametrize(("old", "new", "kind"), [("body one", "body 1", "STALE"), ("body two", "body 2", "CLEAR")])
+def test_a_pr_that_moves_decisions_is_still_judged_against_main(tmp_path: Path, old: str, new: str, kind: str) -> None:
+    repo = _plan_pr(tmp_path)
+    _move(repo, *MOVED_DECISIONS)
+    fx.scout_commit(repo, "the PR moves decisions")
+    _main_moves(repo, old, new)
+    verdict = _judge(repo)
+    assert (verdict.kind, verdict.path) == (kind, "computed"), verdict.reason
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_main_moving_decisions_is_judged_by_content(tmp_path: Path, edit: bool) -> None:
+    repo = _plan_pr(tmp_path)
+    fx.scout_on_main(repo)
+    if edit:
+        _decisions(repo, "body one", "body 1")
+    _move(repo, *MOVED_DECISIONS)
+    fx.scout_commit(repo, "main moves decisions")
+    git(repo, "checkout", "-q", "pr")
+    verdict = _judge(repo)
+    assert (verdict.kind, verdict.path) == (msi.STALE if edit else msi.CLEAR, "computed"), verdict.reason
+
+
+@pytest.mark.parametrize("table", ["absent", "unparseable"])
+def test_a_code_pr_never_reads_the_base_table(tmp_path: Path, table: str) -> None:
+    repo = fx.scout_make_repo(tmp_path)
+    fx.scout_pr_branch(repo)
+    fx.scout_write(repo, "src/b.py", "y = 2\n")
+    _move(repo, *MOVED_DECISIONS)
+    fx.scout_commit(repo, "code")
+    fx.scout_on_main(repo)
+    _set_table(repo, table)
+    fx.scout_commit(repo, "main breaks the table")
+    git(repo, "checkout", "-q", "pr")
+    verdict = _judge(repo)
+    assert (verdict.kind, verdict.path) == (msi.CLEAR, "no-plan")
+
+
+@pytest.mark.parametrize("plan_pr", [True, False])
+def test_a_repository_that_tracks_no_role_table_is_judged_in_the_running_layout(tmp_path: Path, plan_pr: bool) -> None:
+    repo = fx.scout_make_repo(tmp_path)
+    git(repo, "rm", "-q", ROLES_REL)
+    fx.scout_commit(repo, "no table anywhere")
+    fx.scout_pr_branch(repo)
+    fx.scout_write(repo, PLAN if plan_pr else "src/b.py", fx.scout_plan_text() if plan_pr else "y = 2\n")
+    fx.scout_commit(repo, "change")
+    _main_moves(repo)
+    assert _judge(repo).kind == (msi.STALE if plan_pr else msi.CLEAR)
+
+
+def test_a_ref_older_than_the_role_table_is_not_assumed_quiet(tmp_path: Path) -> None:
+    repo = fx.scout_make_repo(tmp_path)
+    git(repo, "rm", "-q", ROLES_REL)
+    git(repo, "mv", "docs/DECISIONS.md", "docs/OLD.md")
+    fx.scout_commit(repo, "no table yet, decisions at an older path")
+    fx.scout_pr_branch(repo)
+    fx.write_layout(repo)
+    git(repo, "mv", "docs/OLD.md", "docs/DECISIONS.md")
+    fx.scout_write(repo, PLAN, fx.scout_plan_text())
+    fx.scout_commit(repo, "the PR adds the table and moves decisions")
+    fx.scout_on_main(repo)
+    old = repo / "docs/OLD.md"
+    old.write_text(old.read_text(encoding="utf-8").replace("body one", "body 1"), encoding="utf-8")
+    fx.scout_commit(repo, "main edits the older path")
+    git(repo, "checkout", "-q", "pr")
+    verdict = _judge(repo)
+    assert verdict.kind == msi.UNAVAILABLE and "no docs/DECISIONS.md" in verdict.reason
+
+
+@pytest.mark.parametrize("new", [" docs/plans2/,", " docs/plans,"])
+def test_a_head_table_that_points_plans_elsewhere_hides_no_plan(tmp_path: Path, new: str) -> None:
+    repo = _plan_pr(tmp_path)
+    fx.scout_write(repo, ROLES_REL, _moved_table(new=new))
+    fx.scout_commit(repo, "the PR's table names another plans directory")
+    _main_moves(repo)
+    verdict = _judge(repo)
+    assert (verdict.kind, verdict.plans) == (msi.STALE, ("PLAN-demo.yaml",)), verdict.reason
+
+
+@pytest.mark.parametrize(("old", "new", "kind"), [("body one", "body 1", "STALE"), ("body two", "body 2", "CLEAR")])
+def test_a_head_table_that_points_decisions_at_a_copy_hides_no_edit(tmp_path: Path, old: str, new: str, kind: str) -> None:
+    repo = _plan_pr(tmp_path)
+    fx.scout_write(repo, ROLES_REL, _moved_table(" docs/DECISIONS.md,", " docs/DECISIONS2.md,"))
+    fx.scout_write(repo, "docs/DECISIONS2.md", (repo / "docs/DECISIONS.md").read_text(encoding="utf-8"))
+    fx.scout_commit(repo, "the PR's table names a copy")
+    _main_moves(repo, old, new)
+    verdict = _judge(repo)
+    assert (verdict.kind, verdict.path) == (kind, "computed"), verdict.reason
+
+
+@pytest.mark.parametrize("plan_pr", [True, False])
+def test_an_unparseable_head_table_refuses(tmp_path: Path, plan_pr: bool) -> None:
+    repo = _plan_pr(tmp_path)
+    if not plan_pr:
+        git(repo, "rm", "-q", PLAN)
+    _set_table(repo, "unparseable")
+    fx.scout_commit(repo, "break the table")
+    verdict = _judge(repo)
+    assert verdict.kind == msi.UNAVAILABLE and verdict.reason.startswith("pr: the role table does not parse")
+
+
+def test_an_unparseable_base_table_refuses_a_plan_pr(tmp_path: Path) -> None:
+    repo = _plan_pr(tmp_path)
+    fx.scout_on_main(repo)
+    _set_table(repo, "unparseable")
+    fx.scout_commit(repo, "break the table")
+    git(repo, "checkout", "-q", "pr")
+    verdict = _judge(repo)
+    assert verdict.kind == msi.UNAVAILABLE and verdict.reason.startswith("main: the role table does not parse")
+
+
+def test_a_conflicting_role_table_refuses_a_plan_pr(tmp_path: Path) -> None:
+    repo = _plan_pr(tmp_path)
+    _move(repo, *MOVED_DECISIONS)
+    fx.scout_commit(repo, "the PR moves decisions")
+    fx.scout_on_main(repo)
+    fx.scout_write(repo, ROLES_REL, _moved_table(" docs/DECISIONS.md,", " docs/DECISIONS3.md,"))
+    git(repo, "mv", "docs/DECISIONS.md", "docs/DECISIONS3.md")
+    fx.scout_commit(repo, "main moves decisions elsewhere")
+    git(repo, "checkout", "-q", "pr")
+    verdict = _judge(repo)
+    assert verdict.kind == msi.UNAVAILABLE and ROLES_REL in verdict.reason
+
+
+def test_a_pr_that_moves_the_plans_directory_is_judged_from_any_checkout(tmp_path: Path) -> None:
+    repo = _plan_pr(tmp_path)
+    _move(repo, "docs/plans/", "docs/plans2/")
+    fx.scout_commit(repo, "the PR moves plans")
+    _main_moves(repo)
+    git(repo, "checkout", "-q", "main")
+    verdict = _judge(repo)
+    assert (verdict.kind, verdict.plans) == (msi.STALE, ("PLAN-demo.yaml",)), verdict.reason
+
+
+def test_a_role_added_by_the_pr_does_not_refuse(tmp_path: Path) -> None:
+    text = (REAL_ROOT / ROLES_REL).read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if " docs/plans/," in line)
+    repo = fx.scout_make_repo(tmp_path)
+    fx.scout_pr_branch(repo)
+    added = row.replace("plans:", "zz_added:", 1).replace("docs/plans/", "docs/zz-added/")
+    fx.scout_write(repo, ROLES_REL, text.replace(row, row + "\n" + added))
+    fx.scout_commit(repo, "adds a role")
+    assert (_judge(repo).kind, _judge(repo).path) == (msi.CLEAR, "no-plan")
+
+
+def test_cli_outside_any_project_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert msi.main(["--head-ref", "h", "--base-ref", "b"]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("MERGE-SCOUT-INPUTS UNAVAILABLE") and "no project root" in out

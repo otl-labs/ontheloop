@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.checks import _source_roots
 from scripts.ci_rca import coverage, smoke
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ci_rca" / "smoke"
@@ -81,6 +82,15 @@ class TestSelect:
         monkeypatch.setattr(coverage, "load", boom)
         assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
         assert "input derivation failed" in capsys.readouterr().err
+
+    def test_undeclared_source_roots_run_with_a_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        undeclared = _source_roots.SourceRoots("undeclared", (), "nothing is declared")
+        monkeypatch.setattr(_source_roots, "declared_source_roots", lambda _root: undeclared)
+        monkeypatch.setattr(coverage, "declared_source_roots", lambda _root: undeclared)
+        assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
+        assert "input derivation failed (SourceRootsError: nothing is declared)" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("path", "expected"),

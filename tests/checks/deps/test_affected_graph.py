@@ -15,19 +15,30 @@ import ast
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
+from scripts.checks._source_roots import SourceRoot
 from scripts.checks.deps import affected_graph as ag
 from tests.fixtures.affected_tests_helpers import write_file as _write
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+SOURCE = (SourceRoot("scripts"), SourceRoot("src"))
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestChangedPathPredicates:
     """The admission rule deciding which changed paths the graph channels may follow."""
 
     def test_source_py_predicate_admits_only_non_test_src_and_scripts(self) -> None:
-        assert ag._is_changed_source_py("scripts/foo.py", ("tests",))
-        assert ag._is_changed_source_py("src/pkg/bar.py", ("tests",))
-        assert not ag._is_changed_source_py("scripts/foo.yaml", ("tests",)), "not a .py file"
-        assert not ag._is_changed_source_py("docs/foo.py", ("tests",)), "outside src/ and scripts/"
-        assert not ag._is_changed_source_py("tests/test_foo.py", ("tests",)), "a test file is the edited set"
+        assert ag._is_changed_source_py("scripts/foo.py", ("tests",), SOURCE)
+        assert ag._is_changed_source_py("src/pkg/bar.py", ("tests",), SOURCE)
+        assert not ag._is_changed_source_py("scripts/foo.yaml", ("tests",), SOURCE), "not a .py file"
+        assert not ag._is_changed_source_py("docs/foo.py", ("tests",), SOURCE), "outside src/ and scripts/"
+        assert not ag._is_changed_source_py("tests/test_foo.py", ("tests",), SOURCE), "a test file is the edited set"
 
     def test_tests_helper_predicate_admits_only_non_test_non_conftest_tests_py(self) -> None:
         assert ag._is_changed_tests_helper_py("tests/fixtures/helper.py", ("tests",))

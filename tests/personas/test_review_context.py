@@ -197,3 +197,25 @@ def test_moved_entry_keeps_count_and_one_diff_line(tmp_path: Path, monkeypatch: 
     assert moved in doc["files"]
     assert "moved unchanged: data/old/ -> data/new/ (4 files, no content change)" in doc["diff"].split("\n")
     assert "patch omitted: data/new/" not in doc["diff"]
+
+
+def test_base_text_is_read_for_a_package_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, Api())
+    package = [
+        {"filename": f"packages/ontheloop-py/{rel}", "status": "modified"} for rel in ("src/ontheloop/paths.py", "setup.py")
+    ]
+    monkeypatch.setattr(route, "changed_files", lambda *a, **k: ([*_files(), *package], False, BASE))
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    texts = json.loads((tmp_path / "prepared" / "review-context.json").read_text())["merge_base_texts"]
+    assert set(texts) == {"scripts/a.py", "scripts/old.py", "packages/ontheloop-py/src/ontheloop/paths.py"}
+
+
+def test_undeclared_source_roots_fail_the_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, Api())
+    monkeypatch.setattr(route, "ROOT", tmp_path)
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    failure = json.loads((tmp_path / "prepared" / "failure-code_reviewer.json").read_text())
+    assert failure["failure"] == "input_incomplete" and "[tool.mypy] files is not declared" in failure["detail"]
+    assert not (tmp_path / "prepared" / "review-context.json").exists()

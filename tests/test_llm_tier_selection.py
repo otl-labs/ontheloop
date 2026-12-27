@@ -11,6 +11,8 @@ import pytest
 import yaml
 
 from scripts.llm import tier_selection as ts
+from scripts.paths import resolve
+from tests.fixtures import litellm_capture as cap
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CONTRACTS = ("docs/contracts/inference-provider.yaml", "docs/contracts/project-configuration.yaml")
@@ -67,6 +69,23 @@ def test_settings_come_from_capability_class(real) -> None:
     assert _resolve(real, "code_reviewer", "primary").effort == "high"
     _rows(config)[1]["recall"]["primary"]["effort"] = "high"
     assert _resolve(real, "decision_scout", "primary").effort == "high"
+
+
+def test_only_the_terraform_plan_reviewer_starts_on_the_claude_role(real) -> None:
+    provider, _ = real
+    block = provider["model_id_formats"]["litellm_persona_selection"]
+    got = {persona: ts.first_role(persona, provider) for persona in block["personas"]}
+    assert got.pop("terraform_plan_reviewer") == "warm_fetched_escape_hatch" and set(got.values()) == {"primary"}
+    with pytest.raises(ts.TierSelectionError, match="unknown_persona"):
+        ts.first_role("ghost", provider)
+    block["first_role"]["terraform_plan_reviewer"] = "tier_9"
+    with pytest.raises(ts.TierSelectionError, match="unknown_role"):
+        ts.first_role("terraform_plan_reviewer", provider)
+    block["first_role"] = "warm_fetched_escape_hatch"
+    with pytest.raises(ts.TierSelectionError, match="malformed_map"):
+        ts.first_role("terraform_plan_reviewer", provider)
+    del block["first_role"]
+    assert ts.first_role("terraform_plan_reviewer", provider) == "primary"
 
 
 def test_real_tree_resolves_every_persona_and_role(real) -> None:
@@ -366,6 +385,7 @@ def test_cli_check_real_tree(capsys: pytest.CaptureFixture[str]) -> None:
 def test_cli_check_same_vendor_fixture(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     provider, config = ts.load(_ROOT)
     _same_vendor(provider, config)
+    cap.contracts_copy(tmp_path)
     for rel, data in zip(_CONTRACTS, (provider, config), strict=True):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -390,3 +410,38 @@ def test_load_non_mapping_file_names_path(tmp_path: Path) -> None:
     (tmp_path / _CONTRACTS[0]).write_text("- a\n- b\n", encoding="utf-8")
     with pytest.raises(ts.TierSelectionError, match="inference-provider.yaml"):
         ts.load(tmp_path)
+
+
+def test_load_capability_reads_the_project_file_and_refuses_an_unusable_one(tmp_path: Path) -> None:
+    root = cap.contracts_copy(tmp_path)
+    built_in = ts.load_capability(root)
+    members = {**built_in.members, "plan_critic": built_in.members["decision_scout"]}
+    settings = resolve(root, release_root=root).project_file
+    body = yaml.safe_load(settings.read_text(encoding="utf-8"))
+    body.setdefault("project", {})["capability_class"] = {"members": members}
+    settings.write_text(yaml.safe_dump(body), encoding="utf-8")
+    assert ts.load_capability(root) == ts.Capability(members, built_in.classes)
+    assert members != built_in.members
+
+    settings.write_text("schema_version: 1\nproject: {capability_class: {members: []}}\n", encoding="utf-8")
+    with pytest.raises(ts.TierSelectionError, match="cannot read the capability class settings"):
+        ts.load_capability(root)
+    settings.unlink()
+    with pytest.raises(ts.TierSelectionError, match="cannot read the capability class settings"):
+        ts.load_capability(root)
+
+
+def test_load_capability_names_a_clone_file_that_sets_a_class(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    root = cap.contracts_copy(tmp_path)
+    built_in = ts.load_capability(root)
+    assert [o.split(" from ")[1] for o in built_in.origins] == ["built_in_default (registry)"] * 2
+    assert not caplog.records
+    clone = resolve(root, release_root=root).runtime_root / "config.yaml"
+    clone.parent.mkdir(parents=True)
+    members = {**built_in.members, "plan_critic": built_in.members["decision_scout"]}
+    body = {"schema_version": 1, "project": {"capability_class": {"members": members}}}
+    clone.write_text(yaml.safe_dump(body), encoding="utf-8")
+    loaded = ts.load_capability(root)
+    assert loaded.members == members
+    assert loaded.origins[0] == f"project.capability_class.members from clone_file ({clone})"
+    assert [r.levelname for r in caplog.records] == ["WARNING"] and str(clone) in caplog.text

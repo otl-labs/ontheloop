@@ -194,6 +194,40 @@ def test_canary_create_function_uses_contract_runtime(monkeypatch):
     assert cmd[cmd.index("--runtime") + 1] == "python3.99"
 
 
+def test_canary_zip_keys_read_the_build_contract(monkeypatch):
+    """Each canary is created from the zip key build-lambda.yaml gives its production function (rec-6165)."""
+    _stub_canary_rehearsal(monkeypatch)
+    contract = {fn: f"lambda-packages/{fn}-new.zip" for fn in canary._CANARY_PROD_FUNCTION_NAMES.values()}
+    monkeypatch.setattr("scripts.build_lambda_config._build_ducklake_function_zip_keys", lambda: contract)
+    created: dict[str, str] = {}
+    monkeypatch.setattr(canary, "_canary_create_function", lambda fn, **kw: created.update({fn: kw["zip_key"]}))
+    smoke.canary_rehearsal()
+    assert created == {
+        canary._CANARY_FUNCTION_NAMES[role]: contract[fn] for role, fn in canary._CANARY_PROD_FUNCTION_NAMES.items()
+    }
+
+
+def test_canary_function_missing_from_the_contract_fails_before_any_call(monkeypatch):
+    """A production name the contract does not list stops the rehearsal before Neon or AWS is touched."""
+    _stub_canary_rehearsal(monkeypatch)
+    monkeypatch.setattr("scripts.build_lambda_config._build_ducklake_function_zip_keys", dict)
+    calls: list[str] = []
+    monkeypatch.setattr(smoke.neon_api, "fetch_api_key", lambda profile=None: calls.append("neon"))
+    monkeypatch.setattr(canary, "_publish_candidate_layers", lambda **kw: calls.append("publish"))
+    with pytest.raises(smoke.SmokeTestFailure, match="agent-platform-ducklake-reader.*ducklake_function_zip_keys"):
+        smoke.canary_rehearsal()
+    assert calls == []
+
+
+def test_canary_production_names_are_in_the_build_contract():
+    """The three literal names are keys of the real contract, each with its own zip."""
+    assert smoke._canary_zip_keys() == {
+        "writer": "lambda-packages/ducklake-writer.zip",
+        "reader": "lambda-packages/ducklake-reader.zip",
+        "maintenance": "lambda-packages/ducklake-maintenance.zip",
+    }
+
+
 def test_canary_rehearsal_budget_constants_unchanged():
     """CHURN constants used in _canary_churn must still come from ducklake_runtime (Decision 55)."""
     from src.common import ducklake_runtime

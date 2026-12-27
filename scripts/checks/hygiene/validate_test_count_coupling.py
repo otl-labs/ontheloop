@@ -18,6 +18,7 @@ import ast
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks.hygiene._statement_walk import child_statements, walk_statements
 
 # Growth-prone production collections/loaders this guard defends. Collocated with the
 # enforcement logic (AGENTS.md): add a token here when a new curated collection is
@@ -62,8 +63,8 @@ def _expr_is_curated_linked(node: ast.AST, tainted: set[str]) -> bool:
     return False
 
 
-def _iter_scope_nodes(stmts: list[ast.stmt]):
-    """Yield every node reachable from `stmts` without descending into a nested
+def _iter_scope_statements(stmts: list[ast.stmt]):
+    """Yield every statement reachable from `stmts` without descending into a nested
     function/class body -- those are separate scopes, walked independently."""
     stack: list[ast.AST] = list(stmts)
     while stack:
@@ -71,13 +72,13 @@ def _iter_scope_nodes(stmts: list[ast.stmt]):
         yield node
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue  # nested scope -- its body is walked independently, not from here
-        stack.extend(ast.iter_child_nodes(node))
+        stack.extend(child_statements(node))
 
 
 def _collect_tainted_names(stmts: list[ast.stmt]) -> set[str]:
     """Names in this scope assigned (anywhere in the scope) from a curated-linked RHS."""
     tainted: set[str] = set()
-    for node in _iter_scope_nodes(stmts):
+    for node in _iter_scope_statements(stmts):
         if isinstance(node, ast.Assign) and _expr_is_curated_linked(node.value, set()):
             for target in node.targets:
                 if isinstance(target, ast.Name):
@@ -127,20 +128,22 @@ def _scan_file(path: Path) -> list[str]:
         return []
 
     scopes: list[list[ast.stmt]] = [tree.body]
-    for node in ast.walk(tree):
+    for node in walk_statements(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             scopes.append(node.body)
 
     rel = path.relative_to(_common.ROOT)
     violations: list[str] = []
     for scope_body in scopes:
-        tainted = _collect_tainted_names(scope_body)
-        for node in _iter_scope_nodes(scope_body):
+        tainted: set[str] | None = None
+        for node in _iter_scope_statements(scope_body):
             if not (isinstance(node, ast.Assert) and isinstance(node.test, ast.Compare)):
                 continue
             length_expr = _extract_len_eq_int(node.test)
             if length_expr is None:
                 continue
+            if tainted is None:
+                tainted = _collect_tainted_names(scope_body)
             if _expr_is_curated_linked(length_expr, tainted) and not _assert_has_waiver(lines, node):
                 violations.append(f"{rel}:{node.lineno}: hardcoded exact-count assertion against a curated collection")
     return violations
@@ -160,6 +163,7 @@ def validate_test_count_coupling(failed: list[str]) -> None:
     tests_dir = _common.ROOT / "tests"
     paths = sorted(tests_dir.glob("**/*.py"))
     violations = _find_violations(paths)
+    registry.examined(len(paths), unit="test_files")
     if violations:
         print("Hardcoded exact-count assertions found:")
         for v in violations:

@@ -15,8 +15,9 @@
 # deterministic guard to terraform-apply-sandbox's gated-apply job (the tf-gated-apply human
 # approval). Two heal verbs reach it (Decision 183): the push-triggered run from merging a PR that
 # touches this root applies the saved, digest-verified plan.bin; a workflow_dispatch
-# acknowledge-and-retry run plans fresh at main HEAD and hands that plan.bin to gated-apply as the
-# sha256-verified SANDBOX_FRESH_PLAN_ARTIFACT -- the only path that also clears a red record.
+# acknowledge-and-retry run plans fresh at main HEAD and hands that plan.bin to gated-apply through
+# the private bucket (tfplan/dispatch/, sha256-verified, the SANDBOX_FRESH_PLAN_ARTIFACT hand-off)
+# -- the only path that also clears a red record.
 # Reconcile cannot substitute: it replays the saved plan.bin for the red commit, which stops
 # rendering once config drops a provider that plan still references.
 
@@ -165,9 +166,10 @@ resource "aws_s3_bucket_policy" "data_lake_https_only" {
 # telemetry_transcripts rows reference them by content_uri; orphans are rec-4033's. The window moves with
 # SNAPSHOT_RETAIN_DAYS if rec-3870 changes it.
 #
-# A staging rule (transcript-staging-expiry, Decision 303 cl.4) is the one current-version expiration: staging is a
-# hand-off no catalog row references, so expiring it deletes no referenced data. A PlatformAdmin purge leaves a
-# noncurrent version for about one day (no DeleteObjectVersion grant), unreadable under the read Deny.
+# Two rules expire current versions, each on a hand-off no catalog row references, so expiring them deletes no
+# referenced data: transcript-staging-expiry (Decision 303 cl.4) and dispatch-plan-expiry (Decision 158). A
+# PlatformAdmin purge of staging leaves a noncurrent version for about one day (no DeleteObjectVersion grant),
+# unreadable under the read Deny.
 # ---------------------------------------------------------------------------
 
 resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
@@ -282,6 +284,28 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
 
     expiration {
       days = 7
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+
+  # A stored plan file is readable for the two days its approval may take; a later approval fails closed at the fetch.
+  rule {
+    id     = "dispatch-plan-expiry"
+    status = "Enabled"
+
+    filter {
+      prefix = "${local.dispatch_plan_data_prefix}/"
+    }
+
+    expiration {
+      days = 2
     }
 
     noncurrent_version_expiration {

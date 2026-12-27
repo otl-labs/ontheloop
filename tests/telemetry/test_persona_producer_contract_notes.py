@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-persona-run-identity-producer"
 
@@ -22,12 +24,10 @@ def _effective_lines(name: str) -> int:
 
 def test_envelope_declares_parser_version_11_after_10_and_before_dq_intents() -> None:
     text = (CONTRACTS / "telemetry-event-envelope.yaml").read_text(encoding="utf-8")
-    v10, v11, dq = (text.index(token) for token in ("  PARSER_VERSION 10 (", "  PARSER_VERSION 11 (", "DQ intents"))
+    v10, v11, dq = (text.index(token) for token in ("  PARSER_VERSION 10:", "  PARSER_VERSION 11:", "DQ intents"))
     assert v10 < v11 < dq
     between = text[v11:dq]
     for token in (
-        PLAN,
-        "rec-4433",
         "PI-1",
         "PI-2",
         "PI-3",
@@ -38,7 +38,7 @@ def test_envelope_declares_parser_version_11_after_10_and_before_dq_intents() ->
     ):
         assert token in between, token
     log = _load("telemetry-event-envelope.yaml")["amendment_log"]
-    entry = next(e for e in log if PLAN in e["summary"] and "parser_version 11" in e["summary"])
+    entry = next(e for e in log if f"{PLAN} (parser_version 11, rec-4433)" in e["summary"])
     assert entry["semantic_break"] is True
 
 
@@ -53,7 +53,9 @@ def test_telemetry_agents_notes_say_parser_version_11_and_name_the_monitor() -> 
     contract = _load("telemetry_agents.yaml")
     note = " ".join(contract["fields"]["agent_type"]["governance_notes_local"].split())
     assert "parser_version 11" in note and "parser_version 10" not in note
-    assert "rec-5227" in contract["governance_notes"]
+    text = (CONTRACTS / "telemetry_agents.yaml").read_text(encoding="utf-8")
+    assert "are a data-quality finding" in " ".join(contract["governance_notes"].split())
+    assert "rec-5227 the disagreeing-rows finding" in comment_above(text, "governance_notes")
 
 
 def test_bound_contracts_stay_within_the_size_limit() -> None:

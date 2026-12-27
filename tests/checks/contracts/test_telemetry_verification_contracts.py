@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import live_block
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -72,15 +73,21 @@ def test_rec_4101_owner_notes_name_the_verb_based_monitor() -> None:
     field = load("docs/contracts/parent-observation-id.yaml")["fields"]["parent_observation_id"]
     validation, governance = norm(field["write_time_validation"]), norm(field["governance_notes"])
     for text in (validation, governance):
-        assert "telemetry_orphan_counts" in text and "telemetry-verification workflow" in text
-        assert "rec-4101" in text and "quiescent" in text.lower() and "IDLE_THRESHOLD_SECONDS" in text
-        assert f"residual owned by {COVERAGE_REC}" in text
+        assert "telemetry_orphan_counts" in text and "quiescent" in text.lower() and "IDLE_THRESHOLD_SECONDS" in text
+        assert "a residual it does not report" in text
+    raw = (ROOT / "docs/contracts/parent-observation-id.yaml").read_text(encoding="utf-8")
+    for key in ("write_time_validation", "governance_notes"):
+        comment = comment_above(raw, "fields", "parent_observation_id", key)
+        assert "rec-4101 built the monitor" in comment and "telemetry-verification workflow" in comment, key
+        assert f"{COVERAGE_REC} owns the same-session residual" in comment, key
     assert "That monitor does not exist yet" not in governance and "owned by follow-on rec-4101" not in validation
     assert any(e["date"] == "2026-10-18" and e["semantic_break"] is False for e in field["amendment_log"])
 
-    local = norm(
-        load("docs/contracts/telemetry_observations.yaml")["fields"]["parent_observation_id"]["governance_notes_local"]
-    )
-    assert "its DQ intent belongs to rec-4101 (Decision 210 cl.2)" in local
-    assert "telemetry_orphan_counts" in local and "telemetry-verification workflow" in local
-    assert f"residual owned by {COVERAGE_REC}" in local
+    text = (ROOT / "docs/contracts/telemetry_observations.yaml").read_text(encoding="utf-8")
+    at = ("fields", "parent_observation_id", "governance_notes_local")
+    local = norm(yaml.safe_load(text)[at[0]][at[1]][at[2]])
+    assert "its DQ intent belongs to a monitor (Decision 210 cl.2)" in local
+    assert "telemetry_orphan_counts" in local and "parents to is a declared residual" in local
+    owners = comment_above(text, *at)
+    assert "rec-4101 owns the monitor (telemetry-verification workflow)" in owners
+    assert f"{COVERAGE_REC} the process_event parentage" in owners

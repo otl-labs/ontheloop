@@ -9,17 +9,34 @@ import yaml
 
 from scripts.checks.contracts import _glossary_words as words
 
-_CONTRACT = yaml.safe_load((Path(__file__).parents[3] / "docs" / "contracts" / "glossary.yaml").read_text(encoding="utf-8"))
-_IDS = words.identifiers(_CONTRACT)
+_REPO = Path(__file__).parents[3]
+_CONTRACT = yaml.safe_load((_REPO / "docs" / "contracts" / "glossary.yaml").read_text(encoding="utf-8"))
+_ROWS = yaml.safe_load((_REPO / "ontheloop" / "glossary" / "read_as.yaml").read_text(encoding="utf-8"))
+_IDS = words.identifiers(_ROWS)
 
 
 def _uses(text: str, *, yaml_keys: bool = False) -> list[tuple[int, str]]:
     return words.unqualified_uses(text, yaml_keys=yaml_keys, identifiers=_IDS)
 
 
-def test_identifiers_lists_the_contract_tokens() -> None:
+def test_identifiers_lists_the_rows_files_names() -> None:
     assert {"agent-platform-*", "platform-security-*", "PlatformDev", "agent_platform", "platform-roadmap"} <= set(_IDS)
+    assert list(_IDS) == _ROWS["identifiers"]
     assert "platform" not in _IDS
+    for listed in (None, "agent-platform-*", {"a": 1}, [1, "", " "], ["*", "non-*", "Platform", "products"]):
+        assert words.identifiers({"identifiers": listed}) == ()
+    assert words.identifiers({}) == ()
+
+
+@pytest.mark.parametrize("entry", ["platform-*", "platform*", "Platforms-*", "product*", "products-*", "product-"])
+def test_a_wildcard_on_a_relative_word_exempts_nothing(entry: str) -> None:
+    known = words.identifiers({"identifiers": [entry, "platform-new-*"]})
+    assert known == ("platform-new-*",)
+    found = words.unqualified_uses(
+        "platform-wide, platforms-only, product-led, products-first", yaml_keys=False, identifiers=known
+    )
+    assert [word for _, word in found] == ["platform", "platforms", "product", "products"]
+    assert words.unqualified_uses("the platform-new-thing", yaml_keys=False, identifiers=known) == []
 
 
 @pytest.mark.parametrize(

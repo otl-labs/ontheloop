@@ -210,7 +210,7 @@ RED = [
     ),
     _red(
         "download-wrong-path",
-        "download persona-verdict-results path",
+        f"download {v.RUN_RESULTS} path",
         lambda d: _named(_jobs(d)["post"], "Download verdict results")["with"].update({"path": "${{ runner.temp }}/work"}),
     ),
     _red(
@@ -524,7 +524,7 @@ def test_missing_files_are_refused(tmp_path: Path) -> None:
 
 def test_stale_evidence_row_is_refused(tmp_path: Path) -> None:
     def edit(d: Docs) -> None:
-        d[2]["artifact_uploads"] = [r for r in d[2]["artifact_uploads"] if r.get("artifact") != "persona-verdict-results"]
+        d[2]["artifact_uploads"] = [r for r in d[2]["artifact_uploads"] if r.get("artifact") != v.RESULTS]
 
     problems, _ = v.check_tree(_tree(tmp_path, edit))
     assert any("missing=" in p for p in problems)

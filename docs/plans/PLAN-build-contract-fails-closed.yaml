@@ -1,0 +1,215 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: build-contract-fails-closed
+intent: >-
+  The Lambda build stops with a named error when it cannot read its contract (docs/contracts/build-lambda.yaml) or finds
+  a malformed value there, instead of silently building and deploying from a second copy of the same lists kept in
+  code; that copy is deleted (rec-6163).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-build-contract-fails-closed.yaml
+phase: T4.40 (in_progress; follows c51's rec-6156, closes no criterion)
+cites: [dec:235, dec:282, dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/build_lambda_config.py
+  action: Modify
+  purpose: >-
+    _fallback_build_registry, LAMBDA_SIZE_LIMIT_BYTES, LAMBDA_SIZE_WARN_BYTES (the same number, unused), _LAMBDA_FUNCTION_NAMES, _DUCKLAKE_FUNCTION_ZIP_KEYS, DUCKLAKE_LAYER_NAMES and
+    the eight _DUCKLAKE_*_FUNCTION names go; no production code uses them but the fallback and a re-export. New
+    BuildContractError(ValueError). _load_build_contract raises it, naming the file, on any read or parse failure and on
+    a value that is absent, empty or of the wrong type, list and map members included; it caches only a good read. Nothing is read or raised at import.
+    The four accessors and _build_lambda_runtime stay as they are.
+- file: scripts/build_lambda.py
+  action: Modify
+  purpose: The facade drops its re-exports of the ten deleted names it carried.
+- file: docs/contracts/build-lambda.yaml
+  action: Modify
+  purpose: verified_against names the parser flags and the reader instead of the deleted constants; one amendment_log row in terse form (summary under 160 characters). The log holds ten full rows and must not gain an eleventh; it need not lose one, because the compaction tool can shorten none of them (context, Decision 282). No registry value changes.
+- file: tests/fixtures/ducklake_function_names.py
+  action: Create
+  purpose: >-
+    The eight DuckLake function names as test literals, under the names the tests already use, so a contract edit can't
+    move the expected values along with the code.
+- file: tests/test_build_lambda_config.py
+  action: Modify
+  purpose: >-
+    The three fallback tests become fail-closed tests (test_absent_yaml_fails_closed, over all four accessors;
+    test_unparseable_yaml_fails_closed; test_yaml_import_unavailable_fails_closed). New test_malformed_value_fails_closed,
+    ten cases, three of them a bad member (a null function name, a numeric layer name, a null zip key). Its imports of the eight
+    DuckLake names move to the fixture module. test_ducklake_function_zip_keys keeps its eight literal pairs and reads them from the accessor.
+    test_anti_drift goes with the copy it compared.
+- file: tests/test_build_lambda.py
+  action: Modify
+  purpose: test_facade_reexports_complete no longer lists the nine deleted names it held.
+- file: tests/test_build_lambda_packaging.py
+  action: Modify
+  purpose: The two size-boundary tests use the literals 262144000 and 262144001, so a changed limit in the contract fails one of them, as test_anti_drift did.
+- file: tests/build_lambda_deploy/test_update_functions.py
+  action: Modify
+  purpose: Imports only - the DuckLake names from the fixture module; _LAMBDA_FUNCTION_NAMES becomes a module value read from _build_prod_function_names(), still pinned to its literal by test_lambda_function_names_constant.
+- file: tests/build_lambda_deploy/test_deploy_records.py
+  action: Modify
+  purpose: Imports only, from the fixture module.
+- file: tests/build_lambda_deploy/test_function_subset.py
+  action: Modify
+  purpose: Imports only, from the fixture module.
+- file: tests/build_lambda_deploy/test_canary_layers.py
+  action: Modify
+  purpose: One docstring stops naming the deleted DUCKLAKE_LAYER_NAMES.
+- file: tests/convergence_health/code_drift/test_ducklake.py
+  action: Modify
+  purpose: Imports only, from the fixture module.
+closes_criteria: []
+bundled_recommendations: [rec-6163]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- Each of the four contract accessors raises BuildContractError naming the contract file when the file is absent, unparseable or PyYAML is missing, and nothing is cached (VP 1).
+- A missing, empty or wrongly typed size limit, function list, zip map or layer list raises the same error, and so does a member that is not a non-empty string (VP 1).
+- With the contract as it stands, every accessor returns what it returned before (VP 1).
+- No in-code copy of the prod names, DuckLake zip keys, layer names or size limit is left in scripts/, and nothing refers to a deleted name (VP 2).
+- Test literals still pin every contract value the deleted copy held, the size limit included (VP 1).
+- Importing scripts.build_lambda and scripts.build_lambda_config still reads no contract (VP 3 imports both beside a broken contract).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The loader fails closed, returns the contract's values, and every build and deploy path that reads it still passes.
+  command: >-
+    bin/venv-python -m pytest -q
+    tests/test_build_lambda_config.py::TestBuildLambdaContract
+    tests/test_build_lambda_config.py::TestPinnedConstants::test_ducklake_function_zip_keys
+    tests/test_build_lambda.py::test_facade_reexports_complete
+    tests/test_build_lambda_packaging.py::TestSizeAssert
+    tests/build_lambda_deploy/test_update_functions.py::TestUpdateLambdaFunctions
+    tests/build_lambda_deploy/test_update_functions.py::TestUpdateLambdaFunctionsDucklakeOnly
+    tests/build_lambda_deploy/test_canary_layers.py::TestPublishCanaryLayers
+  expected: exit 0, every node passes; with the tests edited and the scripts not, the fail-closed and malformed-value tests fail
+  fix_if: a node fails; correct the script, never the assertion
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: these nodes run in the pull request's selected tests and the full tier, so a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: The copies are gone and nothing refers to a deleted name.
+  command: >-
+    ! grep -nE 'LAMBDA_SIZE_LIMIT_BYTES|_LAMBDA_FUNCTION_NAMES|_DUCKLAKE_FUNCTION_ZIP_KEYS|DUCKLAKE_LAYER_NAMES' docs/contracts/build-lambda.yaml
+    && ! grep -rnE "_fallback_build_registry|\bLAMBDA_SIZE_(LIMIT|WARN)_BYTES|_LAMBDA_FUNCTION_NAMES|_DUCKLAKE_FUNCTION_ZIP_KEYS|\bDUCKLAKE_LAYER_NAMES|_DUCKLAKE_[A-Z_]+_FUNCTION\b" scripts --include=*.py
+    && ! grep -rnE "_fallback_build_registry|\bLAMBDA_SIZE_(LIMIT|WARN)_BYTES|\bDUCKLAKE_LAYER_NAMES" tests --include=*.py
+    && ! grep -nE "lambda-packages/|262144000" scripts/build_lambda_config.py
+  expected: exit 0, no match
+  fix_if: a match; remove the copy or the stale reference
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: a deletion sweep for this change; the fail-closed tests in step 1 are the standing guard against a new fallback
+- step: 3
+  phase: pre-deploy
+  action: On a broken contract both modules still import, and the first read stops with the named error and a non-zero exit.
+  command: >-
+    T=$(mktemp -d) && mkdir -p "$T/docs/contracts" && cp -r scripts src config ontheloop "$T/" && cp docs/contracts/*.yaml "$T/docs/contracts/"
+    && P=$(bin/venv-python -c "import sys; print(sys.executable)") && printf 'deploy_targets: [' > "$T/docs/contracts/build-lambda.yaml"
+    && cd "$T" && { "$P" -c "import scripts.build_lambda; from scripts.build_lambda_config import _build_prod_function_names as f; print('imported', flush=True); f()" > out.txt 2>&1; echo "rc=$?"; }
+    && grep -c "BuildContractError: cannot read the build contract" out.txt | sed 's/^/named=/' && grep -cx imported out.txt | sed 's/^/imported=/'
+  expected: the imports succeed, the call exits 1 and its output names the error once
+  expected_literals: ["rc=1", "named=1", "imported=1"]
+  fix_if: rc=0 (a fallback answered), no named error, or no import line (something reads the contract at import)
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the unit tests in step 1 hold the same behaviour for good
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree. It also runs the boto3 test files
+    (test_deploy_records.py, code_drift/test_ducklake.py) the fast tier defers.
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/build_lambda_config.py
+  behavior: an unreadable or malformed build contract raises BuildContractError at the first read, and never yields a list from code
+  verification_step: 1
+  test_selector: tests/test_build_lambda_config.py::TestBuildLambdaContract
+  red_green_expectation: red before (the fallback answers), green after
+- source: scripts/build_lambda.py
+  behavior: the facade re-exports every name that still exists
+  verification_step: 1
+  test_selector: tests/test_build_lambda.py::test_facade_reexports_complete
+  waiver_reason: import lines only are deleted; a wrong deletion fails this existing test or every importer
+- source: docs/contracts/build-lambda.yaml
+  behavior: the contract no longer names deleted constants
+  verification_step: 2
+  command: "! grep -nE 'LAMBDA_SIZE_LIMIT_BYTES|_LAMBDA_FUNCTION_NAMES|_DUCKLAKE_FUNCTION_ZIP_KEYS|DUCKLAKE_LAYER_NAMES' docs/contracts/build-lambda.yaml"
+  red_green_expectation: red before (verified_against names all four), green after
+constraints:
+- No registry value, workflow, Terraform file or deploy changes.
+- No assertion is loosened (Decision 235); test_anti_drift retires only because the copy it compared is deleted in the same diff, and other test literals keep every value it pinned.
+- Nothing in scripts/ reads the contract or raises at import (AGENTS.md Safety).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Evidence, 2026-12-24 at main 894b7fe2, the files in scope unchanged at 52b80378 - the fallback is reached only by its three tests: every job that builds, deploys or resolves installs PyYAML and has the full checkout; deploy_gate freshness runs on bare python3 but takes its names from the command line and never loads this module. The build already hard-requires the contract through _build_lambda_runtime, which raises (rec-6156). Prototype: every node passes across the build, deploy, drift, canary and artifact-grant tests; VP 4 re-measures that on the built tree.'
+- 'Decision 282 on build-lambda.yaml, measured 2026-12-24 at origin/main 2c0a3b88 - `scripts.checks.contracts.amendment_compact --rows 1` on the file prints compactable=0 refused=5[extra_keys=4,no_pointer=1], so amendment_compact.selected_rows returns no row and _amendment_retention.py retention_violation takes its `not selected` branch (ten full rows held, no decay owed). Run on the prototype text it returns None. If the tool selects a row at build time, compact that row in the same change.'
+- 'What a broken contract does after this: deploy_gate resolve, the build and the deploy exit non-zero with the error; the two code-drift sensors print it and return 1 (convergence_health/__main__.py). Before, each carried on with the in-code lists.'
+- 'Design settled by a blind consult (/mnt/project-files/config-layout/rec-6213/advisor-brief/ADVICE.md, C1 to C4), all adopted.'
+- 'Weakening candidates to expect, none a weakening - the three fallback tests (planned-change, acceptance_criteria[0]); test_anti_drift (retirement, the deleted constants; the surviving pins are test_lambda_function_names_constant, test_ducklake_function_zip_keys, test_canary_layers.py and TestSizeAssert); the zip-key repoint and the size-boundary literals (refactor, same values).'
+- 'No Lambda bundles these files (compute_affected_artifacts returns nothing) and no code-deploy channel watches them (code_drift.py pathspecs), so the merge deploys nothing.'
+- 'Other plans and recs on these files - PLAN-aws-profile-literals-use-resolver (rec-6328, unbuilt) edits build_lambda_config.py, build_lambda.py and their tests on other lines, so whichever builds second rebases; rec-6661 (Agents in GitHub) edits build_lambda_deploy.py, not in scope here; rec-6165 (the canary) reads the accessor and builds in either order.'
+- 'Prototype to start from: /mnt/project-files/config-layout/rec-6163/build-kit/prototype.patch.'
+- 'red_overlap 2026-12-24 at 52b80378 - clear, no open red.'
+- 'Selection breadth on this scope: breadth_waived declared (predicted test half 115.8-442.8s of a 443s allowance).'
+- 'Graduated entries on the changed test files, all kept, their nodes unchanged - build-lambda-content-addressed-key-test, build-lambda-deploy-function-subset, deploy-record-carries-run-facts, ducklake-deps-all-exact-pinned, ducklake-deps-layer-reproducible, ops-row-rules-wiring, retired-scheduled-agent-functions-not-deployed, syspath-injection-test-under-polluted-path, telemetry-writer-packaging, telemetry-writer-smoke-gate, telemetry-writer-stub-handler. PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb (rec-4841).'
+- 'Decision scout - round 1 FLAGS_FOUND, each fixed; round 2 NO_FLAGS. Decision 235 (the size limit lost its literal pin; the boundary tests now hold it), Decision 282 (terse log row), Decision 301 (LAMBDA_SIZE_WARN_BYTES, an unused equal copy, goes too). CITE 235, 282, 301. Decisions triaged: 265 of 265. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 2/5 -- one machine-readable registry replaces a second list agents had to keep in step; the effect is confined to the Lambda build tooling.'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c97ed7f467980284f89bd822e0e6f94641dffa1a2f4a4be56d1121e12806a73c"}
+- {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:52a997409bd186c53afdeb9567b85cc6405471e1cb6935c7c2202da4fef27191"}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  category_consistency: []
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159709202000"
+  escalated: true
+  escalation_choice: one more round
+  findings:
+  - {id: "5d:scope[file=docs/contracts/build-lambda.yaml].purpose", severity: blocking, origin: mechanical, anchor: "scope[file=docs/contracts/build-lambda.yaml].purpose", subject: "not so; the compaction tool selects none of the ten full rows, so no decay is owed (context has the measurement; a consult confirmed it)", disposition: disputed}
+  - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "members are validated; the scope rows and the criterion now say so, and a null function name is a tenth case", disposition: fixed}
+  - {id: "11:acceptance_criteria[4]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[4]", subject: "VP 1 now runs TestPublishCanaryLayers", disposition: fixed}
+  - {id: "5d:scope[file=tests/test_build_lambda_config.py].purpose", severity: nit, origin: judgement, anchor: "scope[file=tests/test_build_lambda_config.py].purpose", subject: "the row now names the import move", disposition: fixed}
+  - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "the context now says VP 4 re-measures the prototype result", disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  blocking: 0
+  nits: 6
+  category_consistency: []
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159714785630"
+  findings:
+  - {id: "5d:scope[file=tests/test_build_lambda_packaging.py].purpose", severity: nit, origin: mechanical, anchor: "scope[file=tests/test_build_lambda_packaging.py].purpose", subject: "also drop LAMBDA_SIZE_LIMIT_BYTES from the file's import line", disposition: build-note}
+  - {id: "5d:verification_plan[step=3].command", severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "the read-failure message starts 'cannot read the build contract' and then names the file, as in the prototype", disposition: build-note}
+  - {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "before the script edit the new cases may error on the undefined BuildContractError instead of failing; either counts as red", disposition: build-note}
+  - {id: "5d:scope[file=docs/contracts/build-lambda.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[file=docs/contracts/build-lambda.yaml].purpose", subject: "the new log row's summary names PLAN-build-contract-fails-closed (rec-6163)", disposition: build-note}
+  - {id: "10:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "re-measure the selected test half on the built tree and record it; if the fast tier times out, report it and loosen nothing", disposition: build-note}
+  - {id: "12o:verification_plan[step=3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=3].graduation_waiver_reason", subject: "VP 3 is the one-shot proof that import reads nothing beside a broken contract; test_lazy_import_safety only checks the cache", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- 1. Create tests/fixtures/ducklake_function_names.py and repoint the test imports; see the suite still pass. Then edit tests/test_build_lambda_config.py as its scope row says, run VP 1 and see the fail-closed and malformed-value tests fail.
+- 2. scripts/build_lambda_config.py, then scripts/build_lambda.py, tests/test_build_lambda.py and tests/test_build_lambda_packaging.py, as their scope rows say. Correct the module's own comments that describe the fallback.
+- 3. docs/contracts/build-lambda.yaml - verified_against and one terse governance_note_add amendment_log row; first re-run the compaction dry run the context quotes.
+- 4. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+- 5. Set implementation_declared true in this plan in the build PR, and record the weakening dispositions the context lists.
+- '6. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6163"; read rec-6163 back closed after the next main full tier.'
+rollback: Revert the merge commit; build tooling and tests only, nothing deploys.

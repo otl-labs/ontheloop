@@ -14,7 +14,7 @@ import json
 import re
 from typing import Any
 
-from scripts.checks.ci_guards._persona_verdict_fallback import OUTAGE_ENV, fallback_problems, run_fallback_condition
+from scripts.checks.ci_guards._persona_verdict_fallback import ATTEMPT, OUTAGE_ENV, fallback_problems, run_fallback_condition
 from scripts.checks.ci_guards._persona_verdict_fallback import ROLES as RUN_JOBS
 from scripts.checks.ci_guards._shared import is_sha_pinned
 from scripts.checks.misc.validate_persona_verdict_egress import DOCKER_TOKEN, _logical_lines
@@ -80,9 +80,9 @@ REGION_ENV = "${{ needs.keyprep.outputs.aws_region }}"
 ACCOUNT_ENV = "${{ secrets.AWS_ACCOUNT_ID }}"
 WHEELS = "persona-verdict-wheels"
 PREPARED = "persona-verdict-prepared"
-RESULTS = "persona-verdict-results"
+RESULTS = f"persona-verdict-results-{ATTEMPT}"
 UPLOAD_NAME = "Upload verdict results"
-RESULTS_FALLBACK = "persona-verdict-results-fallback"
+RESULTS_FALLBACK = f"persona-verdict-results-fallback-{ATTEMPT}"
 UPLOAD_NAME_FALLBACK = "Upload fallback verdict results"
 WORKDIR = "${{ runner.temp }}/work"
 SNAPSHOT_ENV = "${{ runner.temp }}/snapshot"

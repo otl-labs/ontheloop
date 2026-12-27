@@ -420,6 +420,13 @@ RED_FALLBACK = [
         _fb(lambda j: _named(j, "Upload fallback verdict results")["with"].update({"name": k.RESULTS})),
     ),
     (
+        "upload-name-without-an-attempt",
+        "uploads",
+        _fb(
+            lambda j: _named(j, "Upload fallback verdict results")["with"].update({"name": "persona-verdict-results-fallback"})
+        ),
+    ),
+    (
         "extra-step",
         "steps are not exactly",
         _fb(lambda j: j["steps"].append({"name": "x", "id": "run-fallback-x", "run": "true"})),

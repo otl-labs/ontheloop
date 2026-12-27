@@ -27,7 +27,7 @@ DOMAIN = "scripts/checks/contracts/"
 NEW_ROLES = {
     "audit_prompts": "docs/audit-prompts/",
     "data_quality": "config/agent/data_quality/",
-    "docs_claude_md": "docs/CLAUDE.md",
+    "docs_agents_md": "docs/AGENTS.md",
     "field_semantics": "config/ops_verbs/field_semantics.yaml",
     "field_semantics_static": "config/ops_verbs/field_semantics.static.yaml",
     "parser_versions": "config/session_capture/parser_versions.yaml",

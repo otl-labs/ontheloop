@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+from tests.fixtures.contract_comments import comment_above
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-capture-producer-fixes"
@@ -51,11 +52,13 @@ def test_r7_declares_usage_final_and_resume_segment_closes() -> None:
         "SC-2",
         "SC-3",
         "PV-1..PV-4",
-        "rec-4407",
+        "DECLARED RESIDUAL",
         "reads running then abandoned",
         "never from a live git call",
     ):
         assert token in notes, token
+    text = (CONTRACTS / "telemetry_sessions.yaml").read_text(encoding="utf-8")
+    assert "rec-4407" in comment_above(text, "governance_notes")
     for field in ("event_kind", "event_timestamp", "source_ordinal", "external_ref", "outcome"):
         assert "parser_version 4" in _flat(sessions["fields"][field]["governance_notes_local"]) or "SC-" in _flat(
             sessions["fields"][field]["governance_notes_local"]

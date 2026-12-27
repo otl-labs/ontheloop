@@ -518,7 +518,7 @@ class TestPlanStepLoosenedBranches:
             base=base_sha,
             status_changed=[("M", _LOOSE_PLAN)],
             read_base=lambda _p: "verification_plan: [{step: 7}]\n",
-            read_head=lambda p: head if head is not None else (root / p).read_text(encoding="utf-8"),
+            read_head=lambda p: head if head is not None else _read_file(root, p),
             in_push=False,
         )
         return failed

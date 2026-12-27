@@ -11,6 +11,13 @@ from scripts.checks.hygiene import validate_status_line_emitters as mod
 from scripts.checks.hygiene.validate_status_line_emitters import ParsedModule, emitter_errors
 from scripts.paths import role_rel
 from src.turn_capture import markers
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _NEEDLE = f"{markers.STATUS_MARKER_PREFIX} v{markers.STATUS_MARKER_VERSION}"
 _FORMATTER = "format_" + "status_marker"

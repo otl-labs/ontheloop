@@ -1,10 +1,16 @@
-"""The prod class scans scheduled_workflow_dispatch.tf only: a stray prod_lambdas.tf is no longer read (Decision 302)."""
+"""The prod class is every terraform/personal/*.tf outside ducklake*.tf: a stray function in any of them fails (rec-6213)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance
+import pytest
+import yaml
+
+from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
+    _class_tf_paths,
+    validate_deploy_channel_conformance,
+)
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _DISP = "agent-platform-workflow-dispatcher"
@@ -19,6 +25,8 @@ _DISPATCHER_TF = (
 _COUPLED_STRAY_TF = 'resource "aws_lambda_function" "stray" {\n  function_name = "agent-platform-stray"\n}\n'
 _BUILD_LAMBDA = (
     "lambda_runtime: python3.12\ndeploy_targets:\n  prod_functions:\n    - " + _DISP + "\n"
+    "  ducklake_function_zip_keys:\n    agent-platform-ducklake-writer: lambda-packages/ducklake-writer.zip\n"
+    "  ducklake_awaiting_wiring: {}\n"
     "deploy_channels:\n  ducklake_functions:\n    root: terraform/personal\n"
     "    channel_class: terraform_personal_ignore_changes_decoupled\n"
     "  prod_functions:\n    root: terraform/personal\n    channel_class: decoupled_build_pipeline\n"
@@ -33,6 +41,10 @@ _WORKFLOW = (
 _RUNTIME_TF = (
     'resource "aws_lambda_layer_version" "l" {\n  compatible_runtimes = ["python3.12"]\n  runtime = "python3.12"\n}\n'
 )
+
+
+def _stray(name_expr: str) -> str:
+    return _DISPATCHER_TF.replace('"d"', '"stray"').replace(f'"{_DISP}"', name_expr)
 
 
 def _tree(root: Path) -> Path:
@@ -62,10 +74,36 @@ def test_baseline_tree_passes(fixture_project: Path) -> None:
     assert _run(_tree(fixture_project)) == []
 
 
-def test_stray_coupled_prod_lambdas_tf_is_not_scanned(fixture_project: Path) -> None:
+_DIFFER = f"prod Terraform function_names ['agent-platform-stray', '{_DISP}'] differ from prod_functions ['{_DISP}']"
+_STRAY_TF = _stray('"agent-platform-stray"')
+_NAMES_TF = 'locals {\n  stray = "agent-platform-stray"\n}\n'
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"prod_lambdas.tf": _COUPLED_STRAY_TF}, ["partial rollout", _DIFFER]),
+        ({"new.tf": _stray('"agent-platform-stray"')}, [_DIFFER]),
+        ({"new.tf": _stray("local.stray"), "names.tf": _NAMES_TF}, [_DIFFER]),
+        ({"new.tf": _stray("each.value")}, ["unresolved or ambiguous"]),
+        (
+            {"ducklake_new.tf": _stray('"agent-platform-stray"')},
+            ["ducklake function agent-platform-stray (ducklake_new.tf) is"],
+        ),
+        (
+            {"ducklake_a.tf": _STRAY_TF, "ducklake_b.tf": _STRAY_TF.replace('"stray"', '"twin"')},
+            ["is declared in Terraform but in neither ducklake_function_zip_keys nor ducklake_awaiting_wiring."],
+        ),
+    ],
+    ids=["coupled", "literal", "local-in-another-file", "unresolved", "ducklake-file-is-not-prod", "one-name-in-two-files"],
+)
+def test_stray_function_in_another_file_fails(fixture_project: Path, files: dict[str, str], expected: list[str]) -> None:
     root = _tree(fixture_project)
-    (root / "terraform" / "personal" / "prod_lambdas.tf").write_text(_COUPLED_STRAY_TF, encoding="utf-8")
-    assert _run(root) == []
+    for name, text in files.items():
+        (root / "terraform" / "personal" / name).write_text(text, encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == len(expected), failed
+    assert all(text in failure for text, failure in zip(expected, failed, strict=True)), failed
 
 
 def test_absent_dispatcher_file_names_only_that_file(fixture_project: Path) -> None:
@@ -74,3 +112,149 @@ def test_absent_dispatcher_file_names_only_that_file(fixture_project: Path) -> N
     failed = _run(root)
     assert any("no aws_lambda_function resources found" in f for f in failed)
     assert not any("prod_lambdas.tf" in f for f in failed)
+
+
+def test_absent_ducklake_file_leaves_the_prod_class_compared(fixture_project: Path) -> None:
+    """An empty ducklake class hides neither the prod coupling nor the prod names (rec-7033)."""
+    root = _tree(fixture_project)
+    (root / "terraform/personal/ducklake_lambdas.tf").unlink()
+    (root / "terraform/personal/new.tf").write_text(_STRAY_TF, encoding="utf-8")
+    taxonomy = _TAXONOMY.replace("prod_class: DECOUPLED", "prod_class: COUPLED")
+    (root / "docs/contracts/environment-taxonomy.yaml").write_text(taxonomy, encoding="utf-8")
+    expected = ["terraform/personal's ducklake files", "conformance.prod_class claims COUPLED", _DIFFER]
+    failed = _run(root)
+    assert len(failed) == len(expected), failed
+    assert all(text in failure for text, failure in zip(expected, failed, strict=True)), failed
+
+
+_ATTRIBUTE_TF = 'resource "aws_sns_topic" "t" {{\n  stray = "{}"\n}}\n'
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"a.tf": _NAMES_TF, "b.tf": _ATTRIBUTE_TF.format("other")}, _DIFFER),
+        ({"b.tf": _ATTRIBUTE_TF.format(_DISP)}, "'local.stray' is unresolved or ambiguous"),
+        ({"a.tf": 'locals {\n  tags = {\n    stray = "x"\n  }\n}\n'}, "'local.stray' is unresolved or ambiguous"),
+        ({"a.tf": 'locals {\n  stray = "agent-platform-${var.x}"\n}\n'}, "'local.stray' is unresolved or ambiguous"),
+    ],
+    ids=["not-made-ambiguous", "not-satisfied", "not-from-inside-a-local", "not-a-plain-string"],
+)
+def test_local_name_resolves_only_from_locals_blocks(fixture_project: Path, files: dict[str, str], expected: str) -> None:
+    """local.X is a locals entry, never an attribute that happens to be called X (rec-6949)."""
+    root = _tree(fixture_project)
+    for name, text in {"new.tf": _stray("local.stray"), **files}.items():
+        (root / "terraform" / "personal" / name).write_text(text, encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == 1, failed
+    assert expected in failed[0]
+
+
+def test_commented_out_function_block_is_ignored(fixture_project: Path) -> None:
+    """A commented-out function is neither counted as coupled nor compared by name (rec-6950)."""
+    root = _tree(fixture_project)
+    commented = "".join(f"# {line}\n" for line in _COUPLED_STRAY_TF.splitlines())
+    (root / "terraform" / "personal" / "new.tf").write_text(commented, encoding="utf-8")
+    assert _run(root) == []
+
+
+def test_file_that_does_not_lex_is_reported(fixture_project: Path) -> None:
+    root = _tree(fixture_project)
+    (root / "terraform" / "personal" / "new.tf").write_text("locals {\n  x = <<EOT\nEOT\n}\n", encoding="utf-8")
+    failed = _run(root)
+    assert failed
+    assert all("cannot parse new.tf:2 (heredoc)" in failure for failure in failed), failed
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_COUPLED_STRAY_TF, ["Without it: stray (new.tf).", "agent-platform-stray is in new.tf."]),
+        (_stray("each.value"), ["'each.value' is unresolved or ambiguous (new.tf, resource stray)."]),
+    ],
+    ids=["coupled-and-unlisted", "unresolved"],
+)
+def test_failure_names_the_offending_file(fixture_project: Path, text: str, expected: list[str]) -> None:
+    """Each failure about a function says which file, and which resource or function, to look at (rec-6951)."""
+    root = _tree(fixture_project)
+    (root / "terraform" / "personal" / "new.tf").write_text(text, encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == len(expected), failed
+    assert all(failure.endswith(text) for text, failure in zip(expected, failed, strict=True)), failed
+
+
+def test_unknown_class_label_is_refused(fixture_project: Path) -> None:
+    """A mistyped class label never reads as the prod class (rec-6961)."""
+    with pytest.raises(ValueError, match="unknown Lambda class 'ducklak'"):
+        _class_tf_paths("ducklak")
+
+
+@pytest.mark.parametrize("value", [None, ["a"], "text", 5], ids=["null", "list", "text", "number"])
+@pytest.mark.parametrize(
+    ("name", "key", "expected"),
+    [
+        ("docs/contracts/build-lambda.yaml", "deploy_channels", "missing deploy_channels.ducklake_functions.channel_class"),
+        ("docs/contracts/build-lambda.yaml", "deploy_targets", "deploy_targets.prod_functions is not a non-empty list"),
+        ("docs/contracts/environment-taxonomy.yaml", "conformance", "missing conformance.prod_class"),
+        ("src/lambdas/data-pipeline/manifest.yaml", "functions", "manifest.yaml functions"),
+    ],
+    ids=["deploy_channels", "deploy_targets", "conformance", "functions"],
+)
+def test_section_of_the_wrong_kind_is_reported(
+    fixture_project: Path, name: str, key: str, expected: str, value: object
+) -> None:
+    """A section that is empty or of another kind is a failure that names it, never a crash (rec-7053)."""
+    path = _tree(fixture_project) / name
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) | {key: value}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert any(expected in failure for failure in _run(fixture_project))
+
+
+@pytest.mark.parametrize("value", [None, ["a"]], ids=["null", "list"])
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("ducklake_functions", "missing deploy_channels.ducklake_functions.channel_class"),
+        ("prod_functions", "deploy_channels.prod_functions missing governed_channel and/or break_glass_only"),
+    ],
+)
+def test_nested_section_of_the_wrong_kind_is_reported(fixture_project: Path, key: str, expected: str, value: object) -> None:
+    """A deploy_channels entry that is empty or a list is one failure that names it, never a crash (rec-7379)."""
+    path = _tree(fixture_project) / "docs/contracts/build-lambda.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["deploy_channels"][key] = value
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    failed = _run(fixture_project)
+    assert len(failed) == 1, failed
+    assert expected in failed[0]
+
+
+_BAD_SHAPE = "needs a non-empty ducklake_function_zip_keys mapping and a ducklake_awaiting_wiring mapping"
+_BAD_ENTRY = "ducklake_awaiting_wiring x must hold exactly rec"
+
+
+@pytest.mark.parametrize(
+    ("targets", "expected"),
+    [
+        ({"ducklake_function_zip_keys": {}}, _BAD_SHAPE),
+        ({"ducklake_function_zip_keys": ["agent-platform-ducklake-writer"]}, _BAD_SHAPE),
+        ({"ducklake_awaiting_wiring": ["a"]}, _BAD_SHAPE),
+        ({"ducklake_awaiting_wiring": {"x": None}}, _BAD_ENTRY),
+        ({"ducklake_awaiting_wiring": {"x": ["rec", "declared"]}}, _BAD_ENTRY),
+    ],
+    ids=["empty-map", "map-is-a-list", "awaiting-is-a-list", "entry-is-null", "entry-is-a-list"],
+)
+def test_ducklake_target_of_the_wrong_shape_is_reported(fixture_project: Path, targets: dict, expected: str) -> None:
+    """A deploy_targets map or awaiting entry of the wrong shape is a failure that names it, never a crash (rec-7033)."""
+    path = _tree(fixture_project) / "docs/contracts/build-lambda.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["deploy_targets"] |= targets
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert expected in _run(fixture_project)[0]
+
+
+def test_manifest_that_is_no_mapping_is_reported(fixture_project: Path) -> None:
+    """A manifest whose top level is a list is a failure, never a crash (rec-7053)."""
+    path = _tree(fixture_project) / "src/lambdas/data-pipeline/manifest.yaml"
+    path.write_text("- a\n", encoding="utf-8")
+    assert any("manifest.yaml functions" in failure for failure in _run(fixture_project))

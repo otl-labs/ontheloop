@@ -251,8 +251,125 @@ def test_write_list_fails_loud_when_the_document_is_unreadable() -> None:
     assert any("cannot resolve" in p for p in mod.write_problems(_hcl().split("resource ")[0]))
 
 
+_DENY = '{\n Sid = "D"\n Effect = "Deny"\n Principal = "*"\n Action = "s3:*"\n Resource = "*"\n }'
+
+
+def _s3_policy(
+    statements: str = f"[{_DENY}]", value: str = "", kind: str = "aws_s3_bucket_policy", key: str = "policy"
+) -> str:
+    value = value or f'jsonencode({{\n Version = "2012-10-17"\n Statement = {statements}\n }})'
+    return f'resource "{kind}" "p" {{\n bucket = aws_s3_bucket.data_lake.id\n {key} = {value}\n}}\n'
+
+
+def test_an_s3_policy_of_literal_deny_statements_is_green() -> None:
+    assert mod.write_problems(_hcl() + _s3_policy()) == []
+    assert mod.write_problems(_hcl() + _s3_policy(f"[\n{_DENY},\n{_DENY},\n]")) == []
+
+
+def _with_key(key: str) -> str:
+    return _s3_policy(f"[{_DENY.replace('Resource = ', f'{key} = local.v{chr(10)} Resource = ')}]")
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        _s3_policy(f"[{_DENY.replace('Deny', 'Allow')}]"),
+        _s3_policy(f"[{_DENY}, {_DENY.replace('Deny', 'Allow')}]"),
+        _s3_policy(f"[{_DENY.replace('Effect', chr(34) + 'Effect' + chr(34))}]"),
+        _s3_policy(f"[{_DENY.replace(chr(34) + 'Deny' + chr(34), 'local.effect')}]"),
+        _s3_policy(f"[{_DENY.replace('Effect = ', 'Effect = local.x\n Effect = ')}]"),
+        _s3_policy(f"[{_DENY}, local.more]"),
+        _s3_policy(f"concat([{_DENY}], local.more)"),
+        _s3_policy("local.statements"),
+        _s3_policy("[]"),
+        _s3_policy(f"[{_DENY}]\n Statement = local.more"),
+        _s3_policy(f"[{_DENY}]\n {chr(34)}Statement{chr(34)} = local.more"),
+        _s3_policy(value="local.policy"),
+        _s3_policy(value="<<EOF\n{}\nEOF"),
+        _s3_policy(value='"{}"'),
+        _s3_policy(value='jsonencode({\n Version = "2012-10-17"\n })'),
+        _s3_policy(value="data.aws_iam_policy_document.github_ci_branch.json"),
+        _s3_policy(value=f"jsonencode({{\n Statement = [{_DENY}]\n }}) == local.x ? local.y : local.z"),
+        _s3_policy(f"[{_DENY.replace('Effect = ', '(local.k) = local.v' + chr(10) + ' Effect = ')}]"),
+        _s3_policy(
+            f"[{_DENY.replace('Effect = ', chr(34) + '${local.k}' + chr(34) + ' : local.v' + chr(10) + ' Effect = ')}]"
+        ),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", 'trimsuffix(local.b, "}")'),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "local.b # }"),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", "<<EOF\n}\nEOF"),
+        'resource "aws_s3_bucket_policy" "p" { policy = local.policy }\n',
+        _with_key('"Eff%{if true}ect%{endif}"'),
+        _with_key("local.keys[local.i]"),
+        _with_key("true ? local.k : local.j"),
+        _s3_policy("[{for k, v in local.m : k => v}]"),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", 'lookup("https://x", {\n })'),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", '"${\n local.b\n }"'),
+        _s3_policy(value="local.policy").replace("aws_s3_bucket.data_lake.id", '"${replace(local.b, "}", "")}"'),
+        _s3_policy(f"""[{_DENY.replace('Resource = "*"', 'Resource = "${join("#", [])}" }, { Effect = "Allow"')}]"""),
+        _s3_policy("local.statements", kind="aws_s3_bucket"),
+        _s3_policy("local.statements", kind="aws_s3control_access_point_policy"),
+        _s3_policy("local.statements", kind="aws_s3tables_table_bucket_policy", key="resource_policy"),
+    ],
+)
+def test_ci_branch_check_follow_on_a(policy: str) -> None:
+    assert any("literal Deny statements" in p for p in mod.write_problems(_hcl() + policy))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'resource "aws_iam_role_policy" "more-writes" {',
+        "resource aws_iam_role_policy more {",
+        'resource\n "aws_iam_role_policy" "more" {',
+        'resource "aws_iam_role_policy_attachment" /* x */ "more" {',
+        'data "aws_iam_policy_document" "more-writes" {',
+        'resource "aws_s3_bucket_policy" "more-writes" {',
+    ],
+)
+def test_ci_branch_check_follow_on_d(line: str) -> None:
+    more = f"{line}\n role = aws_iam_role.github_ci_branch.name\n}}\n"
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + more))
+
+
+def test_comments_and_brackets_in_strings_leave_a_deny_policy_green() -> None:
+    policy = _s3_policy(f"[{_DENY.replace(chr(34) + 'Deny' + chr(34), chr(34) + 'Deny' + chr(34) + ' # why }')}]")
+    assert mod.write_problems(_hcl() + policy.replace('Sid = "D"', 'Sid = "a/*{"')) == []
+
+
+def test_a_deny_policy_with_a_url_in_a_one_line_condition_is_green() -> None:
+    condition = 'Condition = { StringLike = { "aws:x" = "https://a//#" } }\n Resource = '
+    assert mod.write_problems(_hcl() + _s3_policy(f"[{_DENY.replace('Resource = ', condition)}]")) == []
+
+
+@pytest.mark.parametrize("tail", ['x = "open\n', 'x = "${a # b}"\n', 'x = "${a"\n', "x = <<EOF\nno end\n", "/* open\n"])
+def test_text_the_reader_cannot_finish_is_a_finding(tail: str) -> None:
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + f"locals {{\n {tail}}}\n"))
+
+
+def test_a_block_comment_is_a_finding() -> None:
+    more = '/* c */ resource "aws_iam_role_policy" "more-writes" {\n role = aws_iam_role.github_ci_branch.name\n}\n'
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + more))
+    hidden = _s3_policy("local.statements").replace("policy = ", "/* c */ policy = ")
+    assert any("cannot read it" in p for p in mod.write_problems(_hcl() + hidden))
+
+
+@pytest.mark.parametrize("line", ["data = local.x", "  data.aws_iam_policy_document.x.json,", "resource = local.y"])
+def test_a_line_that_opens_no_block_is_green(line: str) -> None:
+    assert mod.write_problems(f"locals {{\n{line}\n}}\n" + _hcl()) == []
+
+
 def test_entry_point_reports_a_write_outside_the_list(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(mod._common, "ROOT", _tree(tmp_path, _allow(resources=[f"{_B}/*"])))
     failed: list[str] = []
     mod.validate_ci_branch_state_fence(failed)
     assert len(failed) == 1 and "s3:PutObject" in failed[0]
+
+
+def test_a_string_left_open_at_the_end_of_the_text_cannot_be_read() -> None:
+    assert mod._tokens('x = "open') is None
+
+
+def test_a_heredoc_ends_only_on_its_tag_alone() -> None:
+    hidden = "locals {\nx = <<EOF\nEOF x\n<<Z\nEOF\n}\n" + _s3_policy(value="local.open") + "locals {\ny = <<Z\nZ\n}\n"
+    assert any("literal Deny statements" in p for p in mod.write_problems(_hcl() + hidden))
+    assert mod.write_problems(_hcl() + "locals {\nx = <<-EOF\n  EOF x\n  EOF \n}\n") == []

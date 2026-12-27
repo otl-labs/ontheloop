@@ -3,6 +3,7 @@
 import itertools
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,10 +13,16 @@ from scripts.checks.contracts._shared import _load_prompt_compliance
 from scripts.checks.deps import affected_tests as at
 from scripts.checks.misc.validate_test_coverage import _load_coverage_checker
 from scripts.paths import use_project
-from tests.fixtures.declared_testpaths import declare_testpaths
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 # get_changed_files/ROOT/_pre_glob_match/_should_run_in_pre are still reachable on the "validate"
 # module object -- the two former are retained _common re-exports (scripts/validate.py:42), the
@@ -108,6 +115,29 @@ class TestPreModeDiffAware:
         assert "src/" in ruff_check[0]
         assert "tests/" in ruff_check[0]
         assert "scripts/" in ruff_check[0]
+
+    def test_mypy_gets_the_import_base_of_every_source_root(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        monkeypatch.setattr(sys, "argv", ["validate", "--pre"])
+        monkeypatch.setenv("_VALIDATE_DEPTH", "0")
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        monkeypatch.delenv("CI", raising=False)
+        paths: list[str] = []
+
+        def tracking_run(cmd: list[str], **kwargs: Any) -> MagicMock:
+            if "mypy" in cmd:
+                paths.append((kwargs.get("env") or {}).get("MYPYPATH", ""))
+            return _pre_mock_run(cmd, **kwargs)
+
+        with (
+            patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
+            patch("scripts.checks._common.get_changed_files", return_value=["scripts/validate.py"]),
+            patch("scripts.checks._common.run", side_effect=tracking_run),
+            patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(1.0))),
+            pytest.raises(SystemExit),
+        ):
+            _validate.main()
+
+        assert len(paths) == 1 and "packages/ontheloop-py/src" in paths[0]
 
     def test_lints_whole_tree_even_when_no_files_changed(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
         """Retargeted (rec-3861/rec-3863): a no-diff --pre run used to skip lint entirely (the

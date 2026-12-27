@@ -253,7 +253,7 @@ def test_upload_step_names_match_the_keyed_check():
     from scripts.checks.ci_guards import _persona_verdict_keyed as keyed
 
     assert ts.UPLOAD_NAME == keyed.UPLOAD_NAME and ts.UPLOAD_NAME_FALLBACK == keyed.UPLOAD_NAME_FALLBACK
-    assert ts.ARTIFACTS == {
+    assert {f"{name}-{keyed.ATTEMPT}": source for name, source in ts.ARTIFACTS.items()} == {
         keyed.RESULTS: ("run", keyed.UPLOAD_NAME),
         keyed.RESULTS_FALLBACK: ("run-fallback", keyed.UPLOAD_NAME_FALLBACK),
     }

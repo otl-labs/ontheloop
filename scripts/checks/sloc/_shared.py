@@ -10,7 +10,9 @@ from typing import Iterator
 
 from scripts.checks import _common
 
-_SLOC_LIMIT = 500
+# Re-exported: sloc_limits reads the limit from here (Decision 104).
+from scripts.checks.sloc.limit import SLOC_LIMIT as _SLOC_LIMIT  # noqa: F401
+
 _CC_LIMIT = 20
 _WAIVER_PATTERN = re.compile(r"#\s*complexity-waiver:\s*decision-43")
 _SLOC_EXCLUDE_DIRS = {

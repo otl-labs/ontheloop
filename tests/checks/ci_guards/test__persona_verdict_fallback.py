@@ -53,6 +53,8 @@ CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         "run job's outputs",
         lambda j: j["run"]["outputs"].update({"x": "${{ steps.run-persona.outputs.x }}"}),
     ),
+    ("run-outputs-no-attempt", "run job's outputs", lambda j: j["run"]["outputs"].pop("results_attempt")),
+    ("fallback-outputs-missing", "closed set", lambda j: j["run-fallback"].pop("outputs")),
     ("prepare-outputs-missing", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("fallback_drill")),
     ("prepare-outputs-no-keyed", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("keyed")),
     ("prepare-outputs-literal", "prepare's outputs", lambda j: j["prepare"]["outputs"].update({"fallback_drill": "true"})),

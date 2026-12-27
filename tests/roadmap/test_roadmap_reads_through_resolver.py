@@ -82,12 +82,14 @@ def test_plan_audit_logs_follow_project_root(
     done = type("D", (), {"returncode": 0, "stdout": "agent/p\n"})()
     with (
         patch("scripts.roadmap.plan_audit.subprocess.run", return_value=done),
-        patch("scripts.roadmap.plan_audit.append_jsonl"),
+        patch("scripts.roadmap.plan_audit.get_backend", return_value="local"),
         patch.object(sys, "argv", ["plan_audit"]),
         pytest.raises(SystemExit),
     ):
         plan_audit.main()
-    assert (fixture_project / "logs").is_dir()
+    written = fixture_project / "ontheloop" / ".local" / "logs" / ".plan-audit-log.jsonl"
+    assert json.loads(written.read_text(encoding="utf-8"))["branch"] == "agent/p"
+    assert not (fixture_project / "logs").exists()
 
 
 def test_find_plan_runs_as_module() -> None:

@@ -11,7 +11,7 @@ called -- it is never silently accepted and dropped. The sole exception is the
 formula-derived field group (risk on --file-rec), which is accepted advisorily because
 _derive_computed_fields always overwrites it (Decision 66 Tier B places its value under
 the portal's control, not the caller's). --dry-run is honoured only for
---purge-postmortems-for and --repair-dependency-tokens, the two actions that implement it,
+--repair-dependency-tokens, the one action that implements it,
 and loud-fails for every other action. --update-rec threads every genuinely mutable field
 via a module-level dest-to-field map (_UPDATE_REC_FIELD_MAP) and loud-fails the flags that
 are not updatable via that path (_UPDATE_REC_REJECTIONS below); Decision 186's four
@@ -115,7 +115,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--profile", metavar="AWS_PROFILE", default=None, help="AWS profile override")
     parser.add_argument(
-        "--dry-run", action="store_true", help="Preview purge without writing (use with --purge-postmortems-for)"
+        "--dry-run", action="store_true", help="Preview the repair without writing (use with --repair-dependency-tokens)"
     )
 
     action = parser.add_mutually_exclusive_group(required=True)
@@ -124,9 +124,6 @@ def _build_parser() -> argparse.ArgumentParser:
     action.add_argument("--file-decision", action="store_true", help="File a new decision")
     action.add_argument(
         "--update-decision", metavar="DECISION_ID", type=str, help="Update an existing decision (e.g. dec-072)"
-    )
-    action.add_argument(
-        "--purge-postmortems-for", metavar="REC_ID", help="Supersede all executor postmortems for REC_ID (SCD2)"
     )
     action.add_argument(
         "--repair-dependency-tokens",
@@ -288,7 +285,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         file_decision,
         file_rec_with_outcome,
         find_open_ci_rca_rec_by_fingerprint,
-        purge_postmortems_for,
         repair_dependency_tokens,
         selftest_read,
         selftest_roundtrip,
@@ -301,10 +297,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    if args.dry_run and not (args.purge_postmortems_for or args.repair_dependency_tokens):
+    if args.dry_run and not args.repair_dependency_tokens:
         print(
-            "ERROR: --dry-run is supported only with --purge-postmortems-for and "
-            "--repair-dependency-tokens; every other action writes for real",
+            "ERROR: --dry-run is supported only with --repair-dependency-tokens; every other action writes for real",
             file=sys.stderr,
         )
         return 1
@@ -483,11 +478,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         result = backfill_decisions_from_md(profile=args.profile)
         print(json.dumps(result))
         return 0 if result.get("failed", 0) == 0 else 1
-
-    if args.purge_postmortems_for:
-        result = purge_postmortems_for(args.purge_postmortems_for, dry_run=args.dry_run, profile=args.profile)
-        print(json.dumps(result, indent=2))
-        return 0
 
     if args.repair_dependency_tokens:
         result = repair_dependency_tokens(dry_run=args.dry_run, profile=args.profile)

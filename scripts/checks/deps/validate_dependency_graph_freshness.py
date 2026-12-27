@@ -20,10 +20,14 @@ def validate_dependency_graph_freshness(failed: list[str]) -> None:
     if injected:
         sys.path.insert(0, root_str)
     try:
-        from scripts.dependency_graph import check_export_freshness  # noqa: PLC0415
+        from scripts.dependency_graph import check_export_freshness, export_is_committed  # noqa: PLC0415
 
         before = len(failed)
         check_export_freshness(failed)
+        if export_is_committed():
+            registry.examined(1, unit="dependency_graph_exports")
+        else:
+            registry.skipped("no dependency graph export is committed")
         if len(failed) == before:
             print("  PASS: dependency graph export is current (or no committed export).")
     except ImportError as exc:

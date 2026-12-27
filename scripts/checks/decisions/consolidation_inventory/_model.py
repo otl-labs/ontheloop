@@ -13,6 +13,8 @@ from typing import Any
 
 import yaml
 
+from scripts.checks._source_roots import declared_source_roots
+
 SCHEMA_VERSION = 2
 STUB_TEMPLATE_ID = "compacted-stub-v2"
 STUB_TEMPLATE = (
@@ -142,6 +144,14 @@ def note(inv_notes: list[dict[str, str]], surface: str, reason: str) -> None:
     item = {"surface": surface, "reason": reason}
     if item not in inv_notes:
         inv_notes.append(item)
+
+
+def code_dirs(root: Path, notes: list[dict[str, str]]) -> tuple[str, ...]:
+    """The declared source root directories; an undeclared list yields none and a note (this module never raises)."""
+    declared = declared_source_roots(root)
+    if declared.state != "declared":
+        note(notes, "source roots", f"{declared.reason}; no source file was scanned")
+    return tuple(r.directory for r in declared.roots)
 
 
 def read_text(root: Path, rel: str) -> str | None:

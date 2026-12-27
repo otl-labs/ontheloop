@@ -32,7 +32,7 @@ def test_plan_critic_verdict_source_reads_actions() -> None:
     sources = mc.verdict_sources(_text(_CONFIG))
     assert isinstance(sources, dict), sources
     assert sources["plan_critic"] == "actions"
-    assert sources["code_reviewer"] == "in_session" and sources["decision_scout"] == "in_session"
+    assert sources["decision_scout"] == "in_session"
     assert _row("gates.plan_critic.advisory_runs")["defaults"] == {"local": "enabled", "cloud": "enabled"}
     assert ".claude/commands/plan.md" in _row("gates.plan_critic.verdict_source")["readers"]
 
@@ -67,6 +67,12 @@ def test_plan_md_step_9_has_the_actions_lane() -> None:
         assert phrase in lane, phrase
     assert "run the Actions critique lane below instead of that dispatch" in text
     assert "mark-ready starts no new critic run" in text
+
+
+def test_the_actions_lane_names_the_results_artifact_by_attempt() -> None:
+    lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
+    assert "highest-numbered persona-verdict-results-<attempt> artifact" in lane
+    assert "persona-verdict-results-fallback-<attempt> artifact's `plan_critic.json`" in lane
 
 
 def test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun() -> None:

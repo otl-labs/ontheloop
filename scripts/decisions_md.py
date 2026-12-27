@@ -62,13 +62,6 @@ from typing import Optional
 
 import yaml
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-
-_DECISIONS_MD_PATHS = [
-    _REPO_ROOT / "docs" / "DECISIONS.md",
-    _REPO_ROOT / "docs" / "DECISIONS_ARCHIVE.md",
-]
-
 
 def decision_rels() -> tuple[str, str]:
     """(live, archive) decision file paths relative to the project root; the one home of the pair."""
@@ -76,6 +69,14 @@ def decision_rels() -> tuple[str, str]:
     from scripts.paths import role_rel
 
     return role_rel("decisions"), role_rel("decisions_archive")
+
+
+def decision_paths() -> list[Path]:
+    """[live, archive] decision files of the active project, resolved at call time; the readers' default paths."""
+    from scripts.paths import current, role
+
+    active = current()
+    return [role("decisions", active), role("decisions_archive", active)]
 
 
 _DECISION_HEADING_RE = re.compile(
@@ -474,14 +475,13 @@ def iter_placeholder_headings(content: str) -> list[re.Match[str]]:
 def decision_header_numbers(paths: Optional[list[Path]] = None) -> set[int]:
     """Return the set of decision numbers headed '## Decision N:' / '### Decision N:' across paths.
 
-    paths=None reads this module's own default targets (_DECISIONS_MD_PATHS, both DECISIONS.md
-    and DECISIONS_ARCHIVE.md under this module's repo root). Pass an explicit paths list when
-    the caller roots against a different base (e.g. a test's patched _common.ROOT) -- mirrors
-    the existing parse_decisions_md(paths=...) seam. A missing path is silently skipped, same
+    paths=None reads the active project's own two files (decision_paths()). Pass an explicit paths
+    list when the caller roots against a different base (e.g. a base tree or a check's root) --
+    mirrors the existing parse_decisions_md(paths=...) seam. A missing path is silently skipped, same
     as parse_decisions_md.
     """
     if paths is None:
-        paths = _DECISIONS_MD_PATHS
+        paths = decision_paths()
     numbers: set[int] = set()
     for md_path in paths:
         if not md_path.exists():
@@ -598,7 +598,7 @@ def extract_entry_envelope(block: str, placeholder: bool = False) -> Optional[di
 def parse_decisions_md(paths: Optional[list[Path]] = None) -> list[dict]:
     """Parse DECISIONS.md (and optionally DECISIONS_ARCHIVE.md) into a list of dicts."""
     if paths is None:
-        paths = _DECISIONS_MD_PATHS
+        paths = decision_paths()
 
     now_iso = datetime.now(timezone.utc).isoformat()
     seen: dict[int, dict] = {}

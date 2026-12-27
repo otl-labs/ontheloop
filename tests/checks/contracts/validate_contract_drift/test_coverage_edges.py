@@ -87,10 +87,11 @@ class TestPassTwoMalformedYaml:
 
 class TestRatchetErrorSurfacedThroughGate:
     def test_pin_type_error_surfaces_as_ratchet_failure(self, tmp_path, install_fake_git, FakeGit) -> None:
-        (tmp_path / "contract-population.yaml").write_text("ratchet:\n  grandfathered_max: 'not-an-int'\n", encoding="utf-8")
+        rows = tmp_path / "rows.txt"
+        rows.write_text("ratchet:\n  grandfathered_max: 'not-an-int'\n", encoding="utf-8")
         install_fake_git(FakeGit(merge_base_rc=1))
         failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=tmp_path)
+        validate_contract_drift(failed, contracts_dir=tmp_path, rows_path=rows)
         assert any("ratchet" in f and "non-bool int" in f for f in failed)
 
 

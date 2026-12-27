@@ -48,7 +48,7 @@ from typing import Any, Optional
 
 import yaml
 
-from scripts.decisions_md import _DECISION_HEADING_RE, _DECISIONS_MD_PATHS
+from scripts.decisions_md import _DECISION_HEADING_RE, decision_paths
 
 _FENCE_OPEN_RE = re.compile(r"^```yaml reversal-conditions[ \t]*$", re.MULTILINE)
 _FENCE_CLOSE_RE = re.compile(r"^```[ \t]*$", re.MULTILINE)
@@ -384,14 +384,14 @@ def evaluate(
 ) -> list[DecisionConditionState]:
     """Parse + evaluate every reversal-conditions stanza across `paths`.
 
-    paths: override _DECISIONS_MD_PATHS (tests point at a single fixture file).
+    paths: override decisions_md.decision_paths() (tests point at a single fixture file).
     predicates: override the production _PREDICATE_REGISTRY (tests inject a fixture predicate --
         never mutates the production registry).
     today: override "today" (UTC) for deterministic date-compare tests.
     gate: True is the PR gate's mode -- a gate=False predicate's registration and parameter binding are
         checked but it is not called (its condition carries holds None); every other predicate runs.
     """
-    resolved_paths = paths if paths is not None else _DECISIONS_MD_PATHS
+    resolved_paths = paths if paths is not None else decision_paths()
     active_predicates = predicates if predicates is not None else _PREDICATE_REGISTRY
     today_date = today if today is not None else datetime.now(timezone.utc).date()
 

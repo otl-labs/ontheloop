@@ -26,7 +26,10 @@ SEND_WORKFLOW = "persona-telemetry-send.yml"
 END = re.compile(r"end run=(\d+) attempt=\d+ outcome=([a-z_]+)")
 HOST_REF = re.compile(r"gha:(\d+)/")
 PAGE = 100
-PAGE_CAP = 30
+PAGE_CAP = 10
+# GitHub serves at most this many results of a created-filtered listing; the page after them is empty with total_count 0.
+RESULT_CAP = PAGE * PAGE_CAP
+SLICE = timedelta(hours=6)
 RED = frozenset({"unreadable", "invalid", "producer_failed", "unsent", "expired_unseen", "aged_out"})
 CLASSES = {
     "no_upload": "delivered_nothing",
@@ -62,7 +65,7 @@ def _get(path: str, token: str) -> dict[str, Any]:
 
 
 def _collect(path: str, key: str, token: str) -> list[dict[str, Any]]:
-    """Every row of a paginated listing; fewer rows than its total_count is a failed read."""
+    """Every row of a paginated listing; one at RESULT_CAP or short of its total_count is a failed read."""
     rows: list[dict[str, Any]] = []
     sep = "&" if "?" in path else "?"
     total = 0
@@ -75,17 +78,28 @@ def _collect(path: str, key: str, token: str) -> list[dict[str, Any]]:
         rows += [r for r in batch if isinstance(r, dict)]
         if len(batch) < PAGE:
             break
-    if not isinstance(total, int) or len(rows) < total:
+    if not isinstance(total, int) or len(rows) < total or len(rows) >= RESULT_CAP:
         raise ReadFailed
+    return rows
+
+
+def window_rows(repo: str, token: str, t0: datetime, t1: datetime) -> list[dict[str, Any]]:
+    """Every persona-verdict run created in [t0, t1], listed one SLICE at a time (created_at has one-second grain)."""
+    rows: list[dict[str, Any]] = []
+    start = t0
+    while start < t1:
+        end = min(start + SLICE, t1)
+        last = end if end == t1 else end - timedelta(seconds=1)
+        path = f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?created={_stamp(start)}..{_stamp(last)}"
+        rows += _collect(path, "workflow_runs", token)
+        start = end
     return rows
 
 
 def listed_runs(repo: str, token: str, t0: datetime, t1: datetime) -> set[str]:
     repo_id = _get(f"/repos/{repo}", token).get("id")
-    query = f"created={_stamp(t0)}..{_stamp(t1)}"
-    runs = _collect(f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?{query}", "workflow_runs", token)
     out: set[str] = set()
-    for run in runs:
+    for run in window_rows(repo, token, t0, t1):
         created = _parse(run.get("created_at"))
         try:
             ok = (

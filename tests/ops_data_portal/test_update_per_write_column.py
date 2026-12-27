@@ -81,7 +81,7 @@ def test_update_decision_drops_per_write_column_from_prior_row(tmp_path) -> None
         _per_write("ops_decisions", "reversal_conditions"),
         patch("scripts.ops_portal.decisions._fetch_decision_from_reader", return_value=dict(existing)),
         patch("scripts.ops_portal.decisions._ducklake_write", return_value={"ok": True}) as write,
-        patch("scripts.ops_portal.decisions.DECISIONS_JSONL", tmp_path / "d.jsonl"),
+        patch("scripts.ops_portal.decisions.decisions_jsonl", return_value=tmp_path / "d.jsonl"),
         patch("scripts.ops_portal.decisions._sync_table"),
     ):
         from scripts.ops_data_portal import update_decision

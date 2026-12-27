@@ -19,7 +19,7 @@ consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -55,7 +55,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ops_governance.validate_rec_write_paths",
         attr="validate_rec_write_paths",
         pre=True,
-        pre_globs=("scripts/**",),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -63,7 +63,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ops_governance.validate_decisions_local_writes",
         attr="validate_decisions_local_writes",
         pre=True,
-        pre_globs=("scripts/**",),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -71,7 +71,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ops_governance.validate_warehouse_write_sources",
         attr="validate_warehouse_write_sources",
         pre=True,
-        pre_globs=("scripts/**", "src/**"),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS, "src/**"),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -184,7 +184,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ops_governance.validate_acceptance_literals",
         attr="validate_acceptance_literals",
         pre=True,
-        pre_globs=("scripts/**", "src/common/**", "src/row_rules/**", "src/turn_capture/markers.py"),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS, "src/common/**", "src/row_rules/**", "src/turn_capture/markers.py"),
         full_segment="full_after_lint",
     ),
 )

@@ -148,7 +148,7 @@ def test_update_rec_done(capsys: pytest.CaptureFixture[str]) -> None:
         )
     captured = capsys.readouterr()
     assert rc == 0
-    assert captured.out == "Updated rec-1: resolution, status\n"
+    assert captured.out == "Updated rec-1: acceptance_verdict, resolution, status\n"
     assert _statuses(captured.err) == [("ops_portal.update_rec.done", "done")], "unexpected status lines"
 
 

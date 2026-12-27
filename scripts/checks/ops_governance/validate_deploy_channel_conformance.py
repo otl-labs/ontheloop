@@ -12,7 +12,7 @@ extension; CFG-11 conversion repointed the taxonomy read from prose-paragraph re
 the typed field):
   - ducklake (terraform/personal/ducklake*.tf; build-lambda.yaml deploy_channels.ducklake_functions;
     environment-taxonomy.yaml's conformance.ducklake_class -- the ORIGINAL, unwidened check).
-  - prod (terraform/personal/scheduled_workflow_dispatch.tf;
+  - prod (every other terraform/personal/*.tf;
     build-lambda.yaml deploy_channels.prod_functions;
     environment-taxonomy.yaml's conformance.prod_class). The prod class
     additionally gets a completeness check (governed_channel + break_glass_only both populated)
@@ -20,102 +20,115 @@ the typed field):
     _decoupled/_coupled suffix convention, so there is no channel_class-vs-actual comparison to
     make for it.
 
-Two further legs hold copies that cannot read the contract equal to it (Decision 301 cl.4):
-the Lambda runtime in every terraform/**/*.tf against build-lambda.yaml lambda_runtime, and the
+Three further legs hold copies that cannot read the contract equal to it (Decision 301 cl.4):
+the Lambda runtime in every terraform/**/*.tf against build-lambda.yaml lambda_runtime; the
 prod function names (data-pipeline manifest, deploy-prod-lambdas.yml, prod Terraform function_name)
-against deploy_targets.prod_functions.
+against deploy_targets.prod_functions, as equal sets; and the ducklake*.tf function names against
+deploy_targets.ducklake_function_zip_keys plus ducklake_awaiting_wiring, the functions Terraform
+declares before the deploy map can name them (a listed function that does not exist fails its deploy).
+The ducklake names come from terraform/personal only: the telemetry content reader (terraform/bootstrap)
+ships through its own operator-gated channel (Decision 272) and is deliberately absent from the map.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import date
+from pathlib import Path
+
+import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.ops_governance._deploy_channel_tf import lambda_functions, local_values, plain_string
+from scripts.ci.terraform_hcl_lexer import LexRefusal, Token, lex
 
 _DUCKLAKE_TF_GLOB = "ducklake*.tf"
-_PROD_TF_GLOBS = ("scheduled_workflow_dispatch.tf",)
-_IGNORE_CHANGES_RE = re.compile(r"ignore_changes\s*=\s*\[[^\]]*source_code_hash[^\]]*\]")
-_FUNCTION_BLOCK_RE = re.compile(r'resource\s+"aws_lambda_function"\s+"(\w+)"\s*\{')
 
 _PROD_CHANNEL_KEYS = ("prod_functions",)
 
 _RUNTIME_ATTR_RE = re.compile(r"^\s*runtime\s*=\s*(.+?)\s*$", re.MULTILINE)
 _COMPAT_RE = re.compile(r"^\s*compatible_runtimes\s*=\s*(\[[^\]]*\]|\S+)", re.MULTILINE)
 _RUNTIME_LITERAL_RE = re.compile(r"^python3\.[0-9]+$")
-_FUNCTION_NAME_RE = re.compile(r"^\s*function_name\s*=\s*(.+?)\s*$", re.MULTILINE)
-_LOCAL_REF_RE = re.compile(r"^local\.(\w+)$")
 _FRESHNESS_MARK = "deploy_gate freshness --channel prod"
 _FUNCTION_NAME_ARG_RE = re.compile(r"--function-name(?:=|\s+)(\S+)")
 _PROD_NAME_RE = re.compile(r"agent-platform-[\w-]+")
+_REC_ID_RE = re.compile(r"^rec-[0-9]+$")
+# date.fromisoformat also accepts 20261224 and 2026-W52-4, which the contract does not document.
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def _extract_function_blocks(text: str) -> dict[str, str]:
-    """Return {resource_name: block_text} for every aws_lambda_function resource, via
-    brace-depth counting from the opening brace (regex alone cannot match nested braces)."""
-    blocks: dict[str, str] = {}
-    for match in _FUNCTION_BLOCK_RE.finditer(text):
-        name = match.group(1)
-        start = match.end() - 1
-        depth = 0
-        i = start
-        while i < len(text):
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        blocks[name] = text[start : i + 1]
-    return blocks
+def _class_tf_paths(class_label: str) -> list[Path]:
+    """The terraform/personal files of one class: ducklake*.tf, or for prod every other .tf file."""
+    if class_label not in ("ducklake", "prod"):
+        raise ValueError(f"unknown Lambda class {class_label!r}")
+    personal = _common.ROOT / "terraform" / "personal"
+    ducklake = set(personal.glob(_DUCKLAKE_TF_GLOB))
+    return sorted(ducklake if class_label == "ducklake" else set(personal.glob("*.tf")) - ducklake)
 
 
-def _actual_decoupled_state(
-    failed: list[str],
-    glob_pattern: str | tuple[str, ...] = _DUCKLAKE_TF_GLOB,
-    class_label: str = "ducklake",
-) -> bool | None:
-    """Scan terraform/personal/<glob_pattern> for aws_lambda_function resources.
+def _class_tokens(failed: list[str], class_label: str) -> dict[str, list[Token]] | None:
+    """{file name: its tokens} for the class's files, or None with a failure appended."""
+    tokens: dict[str, list[Token]] = {}
+    for path in _class_tf_paths(class_label):
+        try:
+            tokens[path.name] = lex(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
+            return None
+        except LexRefusal as exc:
+            failed.append(f"Deploy-channel conformance: cannot parse {path.name}:{exc.line} ({exc.rule}).")
+            return None
+    return tokens
 
-    Generalised (T2.43) via glob_pattern + class_label so the same scan logic serves both the
-    ducklake class (default args, unchanged behaviour) and the prod class
-    (glob_pattern=_PROD_TF_GLOBS, class_label="prod").
+
+def _actual_decoupled_state(failed: list[str], class_label: str = "ducklake") -> bool | None:
+    """Scan the class's terraform/personal files (_class_tf_paths) for aws_lambda_function resources.
 
     Returns True if every found function is decoupled (ignore_changes=[source_code_hash]),
     False if every found function is coupled (none carry it), or None (with a failure
     appended) if no functions were found or the state is a partial/mixed rollout --
     neither is a state the two textual SoT surfaces can validly agree with.
     """
-    personal_dir = _common.ROOT / "terraform" / "personal"
-    decoupled_count = 0
-    total_count = 0
-    patterns = (glob_pattern,) if isinstance(glob_pattern, str) else glob_pattern
-    tf_paths = sorted({path for pattern in patterns for path in personal_dir.glob(pattern)})
-    for tf_path in tf_paths:
-        try:
-            text = tf_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            failed.append(f"Deploy-channel conformance: cannot read {tf_path}: {exc}")
-            return None
-        for _name, block in _extract_function_blocks(text).items():
-            total_count += 1
-            if _IGNORE_CHANGES_RE.search(block):
-                decoupled_count += 1
+    files = _class_tokens(failed, class_label)
+    if files is None:
+        return None
+    functions = [(name, function) for name, tokens in files.items() for function in lambda_functions(tokens)]
+    total_count = len(functions)
+    coupled = [f"{function.label} ({name})" for name, function in functions if not function.decoupled]
+    decoupled_count = total_count - len(coupled)
 
     if total_count == 0:
         failed.append(
-            f"Deploy-channel conformance: no aws_lambda_function resources found under "
-            f"{personal_dir}/{','.join(patterns)} -- cannot determine actual {class_label} coupling state."
+            f"Deploy-channel conformance: no aws_lambda_function resources found in terraform/personal's {class_label} "
+            "files -- cannot determine their actual coupling state."
         )
         return None
     if 0 < decoupled_count < total_count:
         failed.append(
             f"Deploy-channel conformance: {decoupled_count}/{total_count} {class_label} "
             "aws_lambda_function resources carry ignore_changes=[source_code_hash] -- "
-            "partial rollout is not a state either textual SoT can validly describe."
+            f"partial rollout is not a state either textual SoT can validly describe. Without it: {', '.join(coupled)}."
         )
         return None
     return decoupled_count == total_count
+
+
+def _load_mapping(failed: list[str], path: Path) -> dict | None:
+    """The YAML mapping in path ({} when it holds anything else), or None with a failure appended. YAML raises a plain
+    ValueError for an impossible date such as 2026-13-01."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+        return None
+    return data if isinstance(data, dict) else {}
+
+
+def _section(data: object, *keys: str) -> dict:
+    """The mapping under keys, or {} where a level is missing, empty or no mapping."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
 
 
 def _doc_state_from_channel_class(failed: list[str]) -> bool | None:
@@ -126,19 +139,11 @@ def _doc_state_from_channel_class(failed: list[str]) -> bool | None:
     substring -- the '_decoupled' suffix match must run first), or None (with a
     failure appended) on a missing/unparseable/unrecognised value.
     """
-    import yaml as _yaml  # noqa: PLC0415
-
     path = _common.ROOT / "docs" / "contracts" / "build-lambda.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+    data = _load_mapping(failed, path)
+    if data is None:
         return None
-    channel_class = (
-        (data or {}).get("deploy_channels", {}).get("ducklake_functions", {}).get("channel_class")
-        if isinstance(data, dict)
-        else None
-    )
+    channel_class = _section(data, "deploy_channels", "ducklake_functions").get("channel_class")
     if not isinstance(channel_class, str) or not channel_class:
         failed.append(f"Deploy-channel conformance: {path} missing deploy_channels.ducklake_functions.channel_class.")
         return None
@@ -164,20 +169,14 @@ def _prod_channels_complete(failed: list[str]) -> bool:
     populated for each prod-class deploy_channels entry. Returns True iff every entry is
     complete; appends a failure (and returns False) for each incomplete entry.
     """
-    import yaml as _yaml  # noqa: PLC0415
-
     path = _common.ROOT / "docs" / "contracts" / "build-lambda.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+    data = _load_mapping(failed, path)
+    if data is None:
         return False
 
-    channels = (data or {}).get("deploy_channels", {}) if isinstance(data, dict) else {}
     complete = True
     for key in _PROD_CHANNEL_KEYS:
-        entry = channels.get(key) if isinstance(channels, dict) else None
-        entry = entry if isinstance(entry, dict) else {}
+        entry = _section(data, "deploy_channels", key)
         if not entry.get("governed_channel") or not entry.get("break_glass_only"):
             failed.append(
                 f"Deploy-channel conformance: {path} deploy_channels.{key} missing governed_channel and/or break_glass_only."
@@ -198,16 +197,12 @@ def _taxonomy_state(
     (class_key="prod_class", label="prod"). A MISSING key fails loudly rather than defaulting --
     a typed read that silently defaults on a missing key is exactly the silent-pass shape this
     check must not introduce (CFG-11 conversion)."""
-    import yaml as _yaml  # noqa: PLC0415
-
     path = _common.ROOT / "docs" / "contracts" / "environment-taxonomy.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
+    data = _load_mapping(failed, path)
+    if data is None:
         return None
 
-    conformance = (data or {}).get("conformance") if isinstance(data, dict) else None
+    conformance = data.get("conformance")
     if not isinstance(conformance, dict) or class_key not in conformance:
         failed.append(
             f"Deploy-channel conformance: {path} missing conformance.{class_key} -- cannot determine "
@@ -225,18 +220,6 @@ def _taxonomy_state(
         "'DECOUPLED' nor 'COUPLED' -- ambiguous conformance status."
     )
     return None
-
-
-def _load_contract(failed: list[str]) -> dict | None:
-    import yaml as _yaml  # noqa: PLC0415
-
-    path = _common.ROOT / "docs" / "contracts" / "build-lambda.yaml"
-    try:
-        data = _yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {path}: {exc}")
-        return None
-    return data if isinstance(data, dict) else {}
 
 
 def _check_runtime_copies(failed: list[str], contract: dict) -> None:
@@ -258,7 +241,7 @@ def _check_runtime_copies(failed: list[str], contract: dict) -> None:
             continue
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
             continue
         values = [m.group(1) for m in _RUNTIME_ATTR_RE.finditer(text)]
@@ -279,47 +262,45 @@ def _check_runtime_copies(failed: list[str], contract: dict) -> None:
         failed.append("Deploy-channel conformance: no Lambda runtime found under terraform/.")
 
 
-def _prod_tf_names(failed: list[str]) -> set[str] | None:
-    personal = _common.ROOT / "terraform" / "personal"
-    texts: list[str] = []
-    for glob in _PROD_TF_GLOBS:
-        for path in sorted(personal.glob(glob)):
-            try:
-                texts.append(path.read_text(encoding="utf-8"))
-            except OSError as exc:
-                failed.append(f"Deploy-channel conformance: cannot read {path}: {exc}")
-                return None
-    assigned: dict[str, set[str]] = {}
-    for text in texts:
-        for assignment in re.finditer(r'^\s*(\w+)\s*=\s*"([^"\n]*)"\s*$', text, re.MULTILINE):
-            assigned.setdefault(assignment.group(1), set()).add(assignment.group(2))
-    names: set[str] = set()
-    for text in texts:
-        for block in _extract_function_blocks(text).values():
-            found = _FUNCTION_NAME_RE.search(block)
-            if found is None:
-                continue
-            raw = found.group(1)
-            ref = _LOCAL_REF_RE.match(raw)
-            if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
-                names.add(raw[1:-1])
-            elif ref and len(assigned.get(ref.group(1), ())) == 1:
-                names.update(assigned[ref.group(1)])
-            else:
-                failed.append(f"Deploy-channel conformance: prod Terraform function_name {raw!r} is unresolved or ambiguous.")
-                return None
+def _tf_names(failed: list[str], class_label: str) -> dict[str, str] | None:
+    """{function name: file name} for the class's aws_lambda_function blocks. None when there is nothing to compare: a
+    failure was appended here, or the class has no such block, which _actual_decoupled_state reports."""
+    files = _class_tokens(failed, class_label)
+    if files is None:
+        return None
+    assigned: dict[str, list[list[Token]]] = {}
+    for tokens in files.values():
+        for local, values in local_values(tokens).items():
+            assigned.setdefault(local, []).extend(values)
+    functions = [(name, function) for name, tokens in files.items() for function in lambda_functions(tokens)]
+    if not functions:
+        return None
+    names: dict[str, str] = {}
+    for file_name, function in functions:
+        value = function.name
+        if value is None:
+            continue
+        raw = "".join(f'"{t.text}"' if t.kind == "str" else t.text for t in value)
+        if [t.text for t in value[:2]] == ["local", "."] and len(value) == 3 and len(assigned.get(value[2].text, ())) == 1:
+            value = assigned[value[2].text][0]
+        name = plain_string(value)
+        if name is None:
+            failed.append(
+                f"Deploy-channel conformance: {class_label} Terraform function_name {raw!r} is unresolved or ambiguous "
+                f"({file_name}, resource {function.label})."
+            )
+            return None
+        names[name] = file_name
     return names
 
 
 def _check_manifest_names(failed: list[str], want: set[str]) -> None:
-    import yaml as _yaml  # noqa: PLC0415
-
     manifest = _common.ROOT / "src" / "lambdas" / "data-pipeline" / "manifest.yaml"
-    try:
-        listed = (_yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}).get("functions") or []
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {manifest}: {exc}")
+    data = _load_mapping(failed, manifest)
+    if data is None:
         return
+    listed = data.get("functions")
+    listed = [str(name) for name in listed] if isinstance(listed, list) else []
     if set(listed) != want:
         failed.append(
             f"Deploy-channel conformance: {manifest} functions {sorted(listed)} differ from prod_functions {sorted(want)}."
@@ -327,13 +308,13 @@ def _check_manifest_names(failed: list[str], want: set[str]) -> None:
 
 
 def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> None:
-    channel = ((contract.get("deploy_channels") or {}).get("prod_functions") or {}).get("governed_channel")
+    channel = _section(contract, "deploy_channels", "prod_functions").get("governed_channel")
     if not channel:
         return  # reported by _prod_channels_complete
     wf_rel = str(channel).split()[0]
     try:
         lines = (_common.ROOT / wf_rel).read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         failed.append(f"Deploy-channel conformance: prod workflow {wf_rel!r} (governed_channel) is missing or unreadable.")
         return
     fresh = [set(_PROD_NAME_RE.findall(ln)) for ln in lines if _FRESHNESS_MARK in ln]
@@ -353,8 +334,8 @@ def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> 
 
 
 def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
-    """prod_functions equals the manifest and workflow copies and is a subset of the prod Terraform names."""
-    declared = (contract.get("deploy_targets") or {}).get("prod_functions")
+    """prod_functions equals the manifest copy, the workflow copies and the prod Terraform names."""
+    declared = _section(contract, "deploy_targets").get("prod_functions")
     if not isinstance(declared, list) or not declared or not all(isinstance(n, str) for n in declared):
         failed.append(
             "Deploy-channel conformance: build-lambda.yaml deploy_targets.prod_functions is not a non-empty list of strings."
@@ -363,13 +344,59 @@ def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
     want = set(declared)
     _check_manifest_names(failed, want)
     _check_workflow_names(failed, contract, want)
-    if any("no aws_lambda_function resources found" in f for f in failed):
-        return
-    tf_names = _prod_tf_names(failed)
-    if tf_names is not None and not want <= tf_names:
+    tf_names = _tf_names(failed, "prod")
+    if tf_names is not None and set(tf_names) != want:
+        stray = "".join(f" {name} is in {tf_names[name]}." for name in sorted(set(tf_names) - want))
         failed.append(
-            f"Deploy-channel conformance: prod_functions {sorted(want - tf_names)} are not a function_name "
-            "in the prod Terraform files."
+            f"Deploy-channel conformance: prod Terraform function_names {sorted(tf_names)} differ from "
+            f"prod_functions {sorted(want)}.{stray}"
+        )
+
+
+def _is_awaiting_entry(entry: object) -> bool:
+    if not isinstance(entry, dict) or set(entry) != {"rec", "declared"} or not _REC_ID_RE.match(str(entry["rec"])):
+        return False
+    if not _DATE_RE.fullmatch(str(entry["declared"])):
+        return False
+    try:
+        date.fromisoformat(str(entry["declared"]))
+    except ValueError:
+        return False
+    return True
+
+
+def _check_ducklake_names(failed: list[str], contract: dict) -> None:
+    """The ducklake*.tf function names equal the deploy map's keys plus the functions declared as awaiting it."""
+    targets = _section(contract, "deploy_targets")
+    mapped, awaiting = targets.get("ducklake_function_zip_keys"), targets.get("ducklake_awaiting_wiring")
+    if not isinstance(mapped, dict) or not mapped or not isinstance(awaiting, dict):
+        failed.append(
+            "Deploy-channel conformance: build-lambda.yaml deploy_targets needs a non-empty ducklake_function_zip_keys "
+            "mapping and a ducklake_awaiting_wiring mapping ({} when nothing waits)."
+        )
+        return
+    names = _tf_names(failed, "ducklake")
+    declared_in = {name: f" ({file_name})" for name, file_name in (names or {}).items()}
+    failed.extend(
+        f"Deploy-channel conformance: ducklake_awaiting_wiring {name}{declared_in.get(name, '')} must hold exactly rec "
+        "(rec-NNNN) and declared (YYYY-MM-DD)."
+        for name, entry in awaiting.items()
+        if not _is_awaiting_entry(entry)
+    )
+    if names is None:
+        return
+    for problem, wrong in (
+        (
+            "declared in Terraform but in neither ducklake_function_zip_keys nor ducklake_awaiting_wiring",
+            set(names) - {*mapped, *awaiting},
+        ),
+        ("in ducklake_function_zip_keys but declared in no ducklake*.tf", set(mapped) - set(names)),
+        ("in ducklake_awaiting_wiring but declared in no ducklake*.tf", set(awaiting) - set(names)),
+        ("in ducklake_function_zip_keys, so remove it from ducklake_awaiting_wiring", set(mapped) & set(awaiting)),
+    ):
+        failed.extend(
+            f"Deploy-channel conformance: ducklake function {name}{declared_in.get(name, '')} is {problem}."
+            for name in sorted(wrong)
         )
 
 
@@ -402,7 +429,7 @@ def validate_deploy_channel_conformance(failed: list[str]) -> None:
             )
 
     # --- prod class (T2.43 extension) ---
-    actual_prod = _actual_decoupled_state(failed, glob_pattern=_PROD_TF_GLOBS, class_label="prod")
+    actual_prod = _actual_decoupled_state(failed, class_label="prod")
     prod_taxonomy_state = _taxonomy_state(failed, class_key="prod_class", label="prod")
     _prod_channels_complete(failed)
 
@@ -413,12 +440,13 @@ def validate_deploy_channel_conformance(failed: list[str]) -> None:
             f"actually {'decoupled' if actual_prod else 'coupled'} -- update the conformance.prod_class field."
         )
 
-    contract = _load_contract(failed)
+    contract = _load_mapping(failed, _common.ROOT / "docs" / "contracts" / "build-lambda.yaml")
     if contract is not None:
         _check_runtime_copies(failed, contract)
         _check_prod_name_copies(failed, contract)
+        _check_ducklake_names(failed, contract)
 
-    registry.examined(4, unit="deploy_channel_classes")
+    registry.examined(5, unit="deploy_channel_classes")
     if len(failed) == pre_count:
         print(
             "  PASS: docs and terraform/personal agree "

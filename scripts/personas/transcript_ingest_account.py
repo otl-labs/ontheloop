@@ -149,11 +149,11 @@ class Accounting:
         kept = [
             a
             for a in listing.get("artifacts", [])
-            if isinstance(a, dict) and a.get("name") in ts.ARTIFACTS and a.get("expired") is not True
+            if isinstance(a, dict) and ts.results_job(a.get("name")) and a.get("expired") is not True
         ]
         if not kept:
             expired = any(
-                isinstance(a, dict) and a.get("name") in ts.ARTIFACTS and a.get("expired") is True
+                isinstance(a, dict) and ts.results_job(a.get("name")) and a.get("expired") is True
                 for a in listing.get("artifacts", [])
             )
             self.lost(rid, attempt, run, expired)
@@ -198,7 +198,7 @@ class Accounting:
         return value
 
     def members(self, artifact: dict[str, Any], rid: str, run_attempt: int) -> list[tuple[str, str, str, int | None]]:
-        job = ts.ARTIFACTS[artifact["name"]][0]
+        job = ts.results_job(artifact["name"]) or ""
         size = artifact.get("size_in_bytes")
         if not isinstance(size, int) or size > ts.BODY_CAP:
             raise ts._Unreadable("artifact", "body")

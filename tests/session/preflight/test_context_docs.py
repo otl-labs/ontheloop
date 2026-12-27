@@ -13,15 +13,26 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts import paths
 from scripts.contract_rules import parse_yaml
 from scripts.history_scrub import commit_map
-from scripts.preflight import _common as preflight_common
 
 boto3 = pytest.importorskip("boto3")
+
+_CHECKOUT = Path(__file__).resolve().parents[3]
 
 from tests.fixtures.session_preflight_module import MODULE_PATH as _MODULE_PATH  # noqa: E402
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
 from tests.fixtures.yaml_parse_spy import install as install_yaml_parse_spy  # noqa: E402
+
+
+def _project() -> Path:
+    return paths.current().project_root
+
+
+def _plant(target: Path, text: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
 
 
 class TestSlimRoadmapState:
@@ -56,34 +67,20 @@ class TestSlimRoadmapState:
 
 class TestReadContextFiles:
     def test_roadmap_phase_extracted(self, tmp_path: Path) -> None:
-        roadmap = tmp_path / "ROADMAP.md"
-        roadmap.write_text("# Roadmap\n\n## Phase 1.5: Schema Flattening\n", encoding="utf-8")
-        with (
-            patch("scripts.preflight._common.ROADMAP_FILE", roadmap),
-            patch("scripts.preflight._common.DECISIONS_FILE", tmp_path / "missing.md"),
-        ):
-            result = _preflight.read_context_files()
+        _plant(paths.role("roadmap"), "# Roadmap\n\n## Phase 1.5: Schema Flattening\n")
+        result = _preflight.read_context_files()
         assert result["roadmap_phase"] == "Phase 1.5: Schema Flattening"
 
     def test_roadmap_phase_defaults_unknown_when_missing(self, tmp_path: Path) -> None:
-        with (
-            patch("scripts.preflight._common.ROADMAP_FILE", tmp_path / "missing.md"),
-            patch("scripts.preflight._common.DECISIONS_FILE", tmp_path / "missing2.md"),
-        ):
-            result = _preflight.read_context_files()
+        result = _preflight.read_context_files()
         assert result["roadmap_phase"] == "unknown"
 
     def test_open_decisions_counted(self, tmp_path: Path) -> None:
-        decisions = tmp_path / "DECISIONS.md"
-        decisions.write_text(
+        _plant(
+            paths.role("decisions"),
             "## Decision 1: Foo (Agent-decided -- pending review)\n## Decision 2: Bar (Decided)\n## Decision 3: Baz\n",
-            encoding="utf-8",
         )
-        with (
-            patch("scripts.preflight._common.ROADMAP_FILE", tmp_path / "missing.md"),
-            patch("scripts.preflight._common.DECISIONS_FILE", decisions),
-        ):
-            result = _preflight.read_context_files()
+        result = _preflight.read_context_files()
         # Decision 1 and 3 are open; Decision 2 is Decided
         assert result["open_decisions_count"] == 2
 
@@ -95,9 +92,8 @@ class TestReadContextFiles:
         test-count-coupling) and assert both enumerations agree under the same open/closed paren
         heuristic.
         """
-        from scripts.preflight import _common as preflight_common
-
-        content = preflight_common.DECISIONS_FILE.read_text(encoding="utf-8")
+        content = (_CHECKOUT / "docs" / "DECISIONS.md").read_text(encoding="utf-8")
+        _plant(paths.role("decisions"), content)
         old_headers = re.findall(r"^## Decision \d+[^\n]*", content, re.MULTILINE)
         expected_open = sum(
             1
@@ -109,19 +105,11 @@ class TestReadContextFiles:
         assert result["open_decisions_count"] == expected_open
 
     def test_read_context_files_has_no_recent_sessions(self, tmp_path: Path) -> None:
-        with (
-            patch("scripts.preflight._common.ROADMAP_FILE", tmp_path / "missing.md"),
-            patch("scripts.preflight._common.DECISIONS_FILE", tmp_path / "missing2.md"),
-        ):
-            result = _preflight.read_context_files()
+        result = _preflight.read_context_files()
         assert "recent_sessions" not in result
 
     def test_missing_files_return_defaults(self, tmp_path: Path) -> None:
-        with (
-            patch("scripts.preflight._common.ROADMAP_FILE", tmp_path / "missing.md"),
-            patch("scripts.preflight._common.DECISIONS_FILE", tmp_path / "missing2.md"),
-        ):
-            result = _preflight.read_context_files()
+        result = _preflight.read_context_files()
         assert result["roadmap_phase"] == "unknown"
         assert result["open_decisions_count"] == 0
         assert result["recommendations_count"] is None
@@ -133,8 +121,6 @@ class TestReadContextFilesRecsCount:
     def _call(self, tmp_path: Path, reader: MagicMock, **kw):
         with (
             patch("scripts.preflight._common._make_reader", return_value=reader),
-            patch("scripts.preflight._common.ROADMAP_FILE", tmp_path / "missing.md"),
-            patch("scripts.preflight._common.DECISIONS_FILE", tmp_path / "missing2.md"),
         ):
             return _preflight.read_context_files(**kw)
 
@@ -207,7 +193,7 @@ class TestEndstateDrift:
         return f"Derived from ROADMAP-PLATFORM.yaml @ {commit} (2026-06-28).\nroadmap_tier_id_set sha256: {stamped_hash}\n"
 
     def _setup_tmpdir(self, tmp_path: Path, context_text: str, roadmap_yaml: str) -> None:
-        (tmp_path / "docs").mkdir(parents=True)
+        (tmp_path / "docs").mkdir(parents=True, exist_ok=True)
         (tmp_path / "docs" / "PROJECT_CONTEXT.md").write_text(context_text, encoding="utf-8")
         (tmp_path / "docs" / "ROADMAP-PLATFORM.yaml").write_text(roadmap_yaml, encoding="utf-8")
 
@@ -216,10 +202,9 @@ class TestEndstateDrift:
         current_hash = self._hash_of(self._OLD_IDS)
         context = self._make_context_md(current_hash)
         roadmap = self._make_old_roadmap_yaml()
-        self._setup_tmpdir(tmp_path, context, roadmap)
+        self._setup_tmpdir(_project(), context, roadmap)
 
-        with patch("scripts.preflight._common.ROOT", tmp_path):
-            result = _preflight._check_endstate_drift()
+        result = _preflight._check_endstate_drift()
 
         assert result["stale"] is False
         assert result["current_hash"] == current_hash
@@ -230,14 +215,13 @@ class TestEndstateDrift:
         old_hash = self._hash_of(self._OLD_IDS)
         context = self._make_context_md(old_hash, self._STAMP_COMMIT)
         roadmap = self._make_new_roadmap_yaml()
-        self._setup_tmpdir(tmp_path, context, roadmap)
+        self._setup_tmpdir(_project(), context, roadmap)
 
         git_result = MagicMock()
         git_result.returncode = 0
         git_result.stdout = self._make_old_roadmap_yaml()
 
         with (
-            patch("scripts.preflight._common.ROOT", tmp_path),
             patch("session_preflight.subprocess.run", return_value=git_result),
         ):
             result = _preflight._check_endstate_drift()
@@ -251,10 +235,9 @@ class TestEndstateDrift:
         current_hash = self._hash_of(self._OLD_IDS)
         context = self._make_context_md(current_hash)
         roadmap = self._make_completed_roadmap_yaml()
-        self._setup_tmpdir(tmp_path, context, roadmap)
+        self._setup_tmpdir(_project(), context, roadmap)
 
-        with patch("scripts.preflight._common.ROOT", tmp_path):
-            result = _preflight._check_endstate_drift()
+        result = _preflight._check_endstate_drift()
 
         assert result["stale"] is False
         assert result["new_ids"] == []
@@ -273,9 +256,8 @@ class TestEndstateDriftParser:
             "  - id: T1.2\n    name: Item 2\n    status: not_started\n"
         )
         new_roadmap_yaml = old_roadmap_yaml + "  - id: ZZ9.99\n    name: New Item\n    status: not_started\n"
-        (tmp_path / "docs").mkdir(parents=True)
-        (tmp_path / "docs" / "PROJECT_CONTEXT.md").write_text(context, encoding="utf-8")
-        (tmp_path / "docs" / "ROADMAP-PLATFORM.yaml").write_text(new_roadmap_yaml, encoding="utf-8")
+        _plant(_project() / "docs" / "PROJECT_CONTEXT.md", context)
+        _plant(_project() / "docs" / "ROADMAP-PLATFORM.yaml", new_roadmap_yaml)
 
         git_result = MagicMock()
         git_result.returncode = 0
@@ -283,7 +265,6 @@ class TestEndstateDriftParser:
 
         log = install_yaml_parse_spy(monkeypatch)
         with (
-            patch("scripts.preflight._common.ROOT", tmp_path),
             patch("session_preflight.subprocess.run", return_value=git_result),
         ):
             result = _preflight._check_endstate_drift()
@@ -304,7 +285,7 @@ class TestEndstateStampRefResolves:
     _PROBE_ROADMAP = "tier_items:\n  - id: PROBE.1\n    name: Probe item\n    status: not_started\n"
 
     def _repo_root(self) -> Path:
-        return preflight_common.ROOT
+        return _CHECKOUT
 
     def _real_stamp_line(self) -> str:
         text = (self._repo_root() / "docs" / "PROJECT_CONTEXT.md").read_text(encoding="utf-8")
@@ -316,9 +297,8 @@ class TestEndstateStampRefResolves:
         """Run the REAL _check_endstate_drift over the REAL stamp line copied into tmp_path,
         beside a probe roadmap whose id set differs from the stamped one. Returns the drift
         result and every argv the recorder captured."""
-        (tmp_path / "docs").mkdir(parents=True, exist_ok=True)
-        (tmp_path / "docs" / "PROJECT_CONTEXT.md").write_text(self._real_stamp_line() + "\n", encoding="utf-8")
-        (tmp_path / "docs" / "ROADMAP-PLATFORM.yaml").write_text(self._PROBE_ROADMAP, encoding="utf-8")
+        _plant(_project() / "docs" / "PROJECT_CONTEXT.md", self._real_stamp_line() + "\n")
+        _plant(_project() / "docs" / "ROADMAP-PLATFORM.yaml", self._PROBE_ROADMAP)
         recorded: list[list[str]] = []
 
         def _record(cmd: list[str], **kwargs: object) -> MagicMock:
@@ -326,7 +306,6 @@ class TestEndstateStampRefResolves:
             return MagicMock(returncode=1, stdout="")
 
         with (
-            patch("scripts.preflight._common.ROOT", tmp_path),
             patch("session_preflight.subprocess.run", side_effect=_record),
         ):
             result = _preflight._check_endstate_drift()

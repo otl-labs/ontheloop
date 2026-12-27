@@ -6,7 +6,11 @@ Hoists _FakeGit and its associated helpers VERBATIM in spirit from the pre-decom
 module, EXTENDED to answer `git ls-tree`, `git diff -M --name-status`, and `git cat-file
 --batch` for the population gate's baseline readers (scripts/checks/contracts/_shared.py).
 Every fixture passes an explicit fake/baseline_reader rather than relying on module state --
-_shared.py deliberately has no memoization, so the suite must not either.
+_shared.py deliberately has no memoization, so the suite caches none of the gate's inputs either.
+The one shared thing is `real_tree_run`: the finished result of the gate's production call over
+this repository, taken once per process because each run costs seconds and nothing in the suite
+edits the tree. A test that needs the real tree under other conditions runs the gate itself and is
+listed, with its reason, in test_package_runtime_budget.py.
 
 The evaluator-resolution fixtures exercise REAL registered checks (validate_placement,
 validate_sloc_budget_raises) as both verified poles -- registry.all_checks() (Decision 169)
@@ -16,13 +20,19 @@ scripts/validate.py is needed to populate it.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
 import textwrap
+from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml as _yaml_module
 
+from scripts.checks.contracts import _evaluator_coverage, _population
+from scripts.checks.contracts import validate_contract_drift as _gate_module
 from scripts.checks.contracts.validate_contract_drift import (
     validate_contract_drift,  # noqa: F401  (re-exported for `from .conftest import validate_contract_drift` in sibling test modules)
 )
@@ -154,6 +164,68 @@ def _class_d_yaml(
     if extra:
         doc.update(extra)
     return _yaml_module.dump(doc, sort_keys=False)
+
+
+@dataclass(frozen=True)
+class RealTreeRun:
+    """What one production call of the gate (no overrides, real git) over this repository read and reported."""
+
+    contracts_dir: Path | None
+    rows_path: Path | None
+    failed: tuple[str, ...]
+    output: str
+    contract_parses: int
+    index_builds: int
+
+
+_REAL_TREE_RUNS: list[RealTreeRun] = []
+
+
+def shared_real_tree_run() -> RealTreeRun:
+    """The process's one RealTreeRun. A gate that raises stores nothing, so every asker sees the error."""
+    if not _REAL_TREE_RUNS:
+        failed: list[str] = []
+        out = io.StringIO()
+        dirs: list[Path] = []
+        rows: list[Path | None] = []
+        real_dir, real_role = _gate_module._contracts_dir, _gate_module.role
+
+        def spy_dir() -> Path:
+            dirs.append(real_dir())
+            return dirs[-1]
+
+        def spy_role(name: str) -> Path | None:
+            found = real_role(name)
+            if name == _evaluator_coverage.ROWS_ROLE:
+                rows.append(found)
+            return found
+
+        with (
+            mock.patch.object(_gate_module, "_contracts_dir", spy_dir),
+            mock.patch.object(_gate_module, "role", spy_role),
+            mock.patch.object(_gate_module, "parse_yaml", wraps=_gate_module.parse_yaml) as parses,
+            mock.patch.object(_population, "check_module_index", wraps=_population.check_module_index) as builds,
+            contextlib.redirect_stdout(out),
+        ):
+            validate_contract_drift(failed)
+        _REAL_TREE_RUNS.append(
+            RealTreeRun(
+                contracts_dir=dirs[0] if dirs else None,
+                rows_path=rows[0] if rows else None,
+                failed=tuple(failed),
+                output=out.getvalue(),
+                contract_parses=parses.call_count,
+                index_builds=builds.call_count,
+            )
+        )
+    return _REAL_TREE_RUNS[0]
+
+
+@pytest.fixture
+def real_tree_run() -> RealTreeRun:
+    """Function-scoped on purpose: tests/conftest.py's environment and subprocess guards are too, so the first
+    test to ask runs the gate under them. A test that asks for this patches nothing."""
+    return shared_real_tree_run()
 
 
 @pytest.fixture

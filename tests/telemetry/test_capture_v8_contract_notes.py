@@ -9,8 +9,11 @@ from typing import Any
 import yaml
 
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+from scripts.checks.contracts._telemetry_field_owners import load_owners
+from scripts.settings.current_homes import load_current_homes
 
-CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
+ROOT = Path(__file__).resolve().parents[2]
+CONTRACTS = ROOT / "docs" / "contracts"
 PLAN = "PLAN-telemetry-claude-p-capture-adapter"
 TOP_LEVEL = ["workflow_run", "workflow_dispatch", "push", "schedule", "eventbridge", "manual", "smoke_test"]
 
@@ -35,7 +38,7 @@ def test_telemetry_agents_requires_host_run_ref_on_top_level_triggers_and_realiz
     assert len(logged(column["amendment_log"])) == 1
     produced = doc["realization"]["produced"]["claude_code"]
     assert {"workflow_run_id", "host_run_ref"} <= set(produced)
-    assert "T3.20:c9" not in doc["realization"]["unproduced"]
+    assert "T3.20:c9" not in load_owners(ROOT)["telemetry_agents"].values()
     assert "claude_code producer from parser_version 8" in doc["fields"]["workflow_run_id"]["populated_by"]
     assert "parser_version 8 the claude_code producer writes these rows" in " ".join(doc["governance_notes"].split())
     assert "keyed by its closing record" in doc["run_shapes"]["top_level"]["external_ref"]
@@ -45,7 +48,7 @@ def test_telemetry_agents_requires_host_run_ref_on_top_level_triggers_and_realiz
 def test_the_envelope_carries_the_parser_version_8_note_after_the_7_note() -> None:
     doc = load("telemetry-event-envelope.yaml")
     notes = doc["governance_notes"]
-    seven, eight, r8 = (notes.index(m) for m in ("PARSER_VERSION 7 (", "PARSER_VERSION 8 (", "R8: non-replayable producers"))
+    seven, eight, r8 = (notes.index(m) for m in ("PARSER_VERSION 7:", "PARSER_VERSION 8:", "R8: non-replayable producers"))
     assert seven < eight < r8
     note = notes[eight:r8]
     for needle in ("host-run sidecar", "P-5", "pin_conflict", "withheld", "top-level telemetry_agents run rows", "rule SW-1"):
@@ -80,7 +83,8 @@ def test_project_configuration_carries_the_ci_allow_list_row_and_the_new_pin_rea
     doc = load("project-configuration.yaml")
     rows = {r["id"]: r for r in doc["settings"]} if "settings" in doc else {r["id"]: r for r in doc["rows"]}
     row = rows["project.telemetry_capture.ci_workflows"]
-    assert row["this_repository"]["current_home"] == "config/telemetry/capture.yaml" and row["set_by"] == "user"
+    home = load_current_homes()["project.telemetry_capture.ci_workflows"]
+    assert home["current_home"] == "config/telemetry/capture.yaml" and row["set_by"] == "user"
     assert "scripts/telemetry_capture/ci_pass.py" in row["readers"] and "scripts/telemetry_capture/switch.py" in row["readers"]
     assert "scripts/telemetry_capture/ci_pass.py" in rows["project.ref"]["readers"]
     assert len(logged(doc["amendment_log"])) == 1

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from typing import cast
 
+from scripts import paths
 from scripts.preflight import _common
 from src.common.ducklake_reader_client import DuckLakeReader
 
@@ -33,7 +34,7 @@ def check_credentials() -> str:
             encoding="utf-8",
             errors="replace",
             timeout=10,
-            cwd=_common.ROOT,
+            cwd=paths.current().project_root,
         )
         return "ok" if result.returncode == 0 else "unavailable"
     except (subprocess.TimeoutExpired, FileNotFoundError):

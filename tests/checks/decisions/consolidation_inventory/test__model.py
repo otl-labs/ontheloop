@@ -12,11 +12,13 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     Evidence,
     Gate,
     Inventory,
+    code_dirs,
     load_yaml,
     make_hit,
     note,
     with_probe,
 )
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 KINDS = {
     "test_node", "graduated_record", "north_star_carrier", "supersession_waiver", "census_row", "manifest_reference",
@@ -127,3 +129,13 @@ def test_gate_sections_edge_cases(tmp_path: Path) -> None:
 def test_demotion_rows_of_other_shapes_are_ignored(tmp_path: Path) -> None:
     gate = _gate(tmp_path, "demotions:\n  rows: [7, {file: 5}, {other: x}]\n")
     assert gate.demoted == set()
+
+
+def test_code_dirs_are_the_declared_roots_or_one_note(tmp_path: Path) -> None:
+    notes: list[dict[str, str]] = []
+    assert code_dirs(tmp_path, notes) == ()
+    assert len(notes) == 1 and "source roots" in str(notes[0])
+    declare_source_roots(tmp_path, "scripts", "packages/dist/src/pkg")
+    notes.clear()
+    assert code_dirs(tmp_path, notes) == ("scripts", "packages/dist/src/pkg")
+    assert notes == []

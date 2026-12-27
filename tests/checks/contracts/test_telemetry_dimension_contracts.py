@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from src.common.ducklake_event_read_verbs import EVENT_READS
+from tests.fixtures.contract_comments import comment_above
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -35,8 +38,9 @@ def test_dimension_contracts_shape() -> None:
             "history=year(created_timestamp), month(created_timestamp), day(created_timestamp); "
             f"current=bucket(8, {partition_key})"
         )
-        assert "rec-4121" in doc["governance_notes"]  # the history MERGE-on-ULID residual is named
-        assert "rec-4024" in doc["governance_notes"] and "Decision 181" in doc["governance_notes"]  # per-invariant coverage
+        owners = comment_above(_text(doc["contract"]["id"]), "governance_notes")
+        assert "Known residual: history MERGE-on-ULID" in doc["governance_notes"] and "rec-4121" in owners
+        assert "rec-4024" in owners and "Decision 181" in doc["governance_notes"]  # per-invariant coverage
         assert any("write_boundary=registration" in line for line in doc["audit_invariants"])
     t_fields, p_fields = tenants["fields"], projects["fields"]
     assert t_fields["tenant_id"]["$ref"].startswith("tenant-id.yaml")
@@ -73,9 +77,17 @@ def test_identity_contracts_name_counter_lock() -> None:
         assert "race test" in validation and "reversal condition" in validation
         assert "FUTURE (rec-4024)" not in validation
     assert "committed in-repo" not in _text("project-id")
-    assert "code committed in this repository" in project["description"]
-    assert "rec-4026" in project["description"]  # ids are catalog-local; residual owner named
-    assert "deployment obligation" in tenant["write_time_validation"] and "rec-4063" in tenant["write_time_validation"]
+    assert "the engine's own committed code" in project["description"]
+    project_text, tenant_text = _text("project-id"), _text("tenant-id")
+    assert "rec-4026 owns" in comment_above(project_text, "fields", "project_id", "description")  # the catalog-local residual
+    assert "deployment obligation" in tenant["write_time_validation"]
+    pin_comment = comment_above(tenant_text, "fields", "tenant_id", "write_time_validation")
+    assert all(word in pin_comment for word in ("rec-4063 owns", "rec-7212", "orphan_quiescent", "rootless_trees"))
+    for verb in ("telemetry_orphan_counts", "telemetry_root_sessions"):
+        assert verb in EVENT_READS and verb in tenant["write_time_validation"]
+    pin = " ".join(tenant["write_time_validation"].split())
+    assert "no monitor reports" not in pin and "neither count shows the breach" in pin
+    assert "Declared coverage: by producer construction only" in " ".join(project["description"].split())
     for name in ("project-id", "tenant-id"):
         assert "_joins.yaml" in _load(name)["governance_notes"]
         assert any(e["date"] == "2026-10-05" for e in _load(name)["amendment_log"])
@@ -85,7 +97,8 @@ def test_writer_contract_idempotency_corrected() -> None:
     doc = _load("ducklake_writer")
     invariants = " ".join(doc["audit_invariants"])
     assert "MERGE-idempotent" not in invariants
-    assert "fresh write ULID per call" in invariants and "rec-4121" in invariants
+    assert "fresh write ULID per call" in invariants and "declared residual: history" in invariants
+    assert "rec-4121 a replay whose content differs" in comment_above(_text("ducklake_writer"), "audit_invariants")
     assert "write_boundary" in invariants and "telemetry_append" in invariants and "registration" in invariants
     assert any(e["date"] == "2026-10-05" and "PLAN-telemetry-table-registration" in e["summary"] for e in doc["amendment_log"])
 
@@ -119,12 +132,10 @@ def test_reader_contracts_document_read_version() -> None:
     )
     assert "read_version" in verbs["describe"]["response_codes"][200]
     invariants = " ".join(reader["audit_invariants"])
-    assert (
-        "write_boundary" in invariants
-        and "No reader action accepts caller-supplied SQL" in invariants
-        and "rec-3771" in invariants
-        and "rec-4024" in invariants
-    )
+    assert "write_boundary" in invariants and "No reader action accepts caller-supplied SQL" in invariants
+    assert "not a read-capability model, which is a declared residual" in invariants
+    comment = comment_above(_text("ducklake_reader"), "audit_invariants")
+    assert "rec-3771 owns the read-capability model" in comment and "rec-4024" in comment
     assert any(e["change_class"] == "field_add" and e["date"] == "2026-10-05" for e in reader["amendment_log"])
     engine = _text("read-engine")
     assert "read_version" in engine and "equality only" in engine
@@ -169,7 +180,7 @@ def test_dimension_write_paths_name_the_telemetry_writer() -> None:
         write_path = " ".join(doc["governance"]["write_path"].split())
         assert (
             verb in write_path
-            and _TELEMETRY_WRITER in write_path
+            and "the telemetry writer Lambda (ducklake_telemetry_writer.yaml, Decision 291)" in write_path
             and "ducklake_writer Lambda, in the telemetry" not in write_path
         )
         assert "write_boundary=registration" in write_path  # the generic-verb refusal sentence is kept
@@ -179,9 +190,10 @@ def test_dimension_write_paths_name_the_telemetry_writer() -> None:
             for e in doc["amendment_log"]
         )
     assert "derivations.purpose" in " ".join(_load("ops_projects")["governance"]["write_path"].split())
-    assert "rec-4210" in _text("ops_tenants") and "Plan 3's register_tenant verb (attribute update)" not in _text(
-        "ops_tenants"
-    )
+    tenants = _text("ops_tenants")
+    for field in ("name", "plan"):
+        assert "rec-4210" in comment_above(tenants, "fields", field, "populated_by"), field
+    assert "Plan 3's register_tenant verb (attribute update)" not in tenants
     counters = _load("ops_entity_counters")
     path = " ".join(counters["governance"]["write_path"].split())
     for needle in (

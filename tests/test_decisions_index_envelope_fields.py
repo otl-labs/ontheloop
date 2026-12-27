@@ -23,11 +23,9 @@ def _index(tmp_path: Path) -> dict[int, dict]:
     archive = tmp_path / "DECISIONS_ARCHIVE.md"
     live.write_text("\n".join([_ENVELOPED_WITH_KIND, _ENVELOPED_NO_KIND, _PRE_ENVELOPE]), encoding="utf-8")
     archive.write_text(_ARCHIVE_ENVELOPED, encoding="utf-8")
-    from scripts import decisions_md
-
     with (
-        patch.object(decisions_md, "_DECISIONS_MD_PATHS", [live, archive]),
         patch.object(decisions_index, "_LIVE_PATH", live),
+        patch.object(decisions_index, "_ARCHIVE_PATH", archive),
     ):
         return {e["number"]: e for e in build_index()["decisions"]}
 

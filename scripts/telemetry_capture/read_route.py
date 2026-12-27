@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from scripts.aws_profile import resolve_aws_profile
+from scripts.aws_profile import pinned_profile, resolve_aws_profile
 from scripts.telemetry_capture.state import DEFAULT_CATALOG, KNOWN_CATALOGS
 from src.common.ducklake_content_read_verbs import CONTENT_READS
 from src.common.ducklake_event_read_verbs import EVENT_READS
@@ -194,3 +194,15 @@ class RoutedReader:
 def make_routed_reader(profile: str | None = None, ops: Any = None, ops_verbs: dict[str, Any] | None = None) -> RoutedReader:
     """The routed reader over *ops* (the shared reader by default); *ops_verbs* is a describe already fetched from *ops*."""
     return RoutedReader(ops if ops is not None else make_reader(profile=profile), profile, ops_verbs)
+
+
+def make_pinned_reader() -> RoutedReader:
+    """The routed reader under the profile verify.credentials_available() tests, never AWS_PROFILE (Decision 315 clause 2).
+
+    An unusable setting gives None: the same call then answers False there, so the check ends before any read.
+    """
+    try:
+        profile = pinned_profile()
+    except Exception:  # noqa: BLE001 -- the credential check reports it as no_credentials
+        profile = None
+    return make_routed_reader(profile=profile)

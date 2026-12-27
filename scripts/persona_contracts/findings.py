@@ -103,6 +103,7 @@ _REVIEW = ListSpec(
 LISTS: dict[str, tuple[ListSpec, ...]] = {
     "code_reviewer": (_REVIEW,),
     "plan_critic": (_REVIEW,),
+    "terraform_plan_reviewer": (_REVIEW,),
     "decision_scout": (
         ListSpec(
             "contradictions",

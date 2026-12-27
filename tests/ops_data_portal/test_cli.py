@@ -216,21 +216,6 @@ class TestCLI:
         mock_write.assert_not_called()
         assert "--dry-run" in capsys.readouterr().err
 
-    def test_cli_dry_run_still_previews_for_purge_postmortems(self, capsys: pytest.CaptureFixture) -> None:
-        """--dry-run --purge-postmortems-for is the one action that implements it; no regression."""
-        with patch(
-            "scripts.ops_data_portal.purge_postmortems_for",
-            return_value={"would_supersede": 0},
-        ) as mock_purge:
-            from scripts.ops_data_portal import main
-
-            rc = main(["--purge-postmortems-for", "rec-042", "--dry-run"])
-
-        assert rc == 0
-        mock_purge.assert_called_once_with("rec-042", dry_run=True, profile=None)
-
-    # -- --update-rec field-fidelity (ops-portal-write-fidelity, rec-2866) --
-
     def test_cli_update_rec_threads_title_acceptance_priority_verification(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:

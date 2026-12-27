@@ -6,7 +6,6 @@ from pathlib import Path
 
 import yaml
 
-from scripts.aws_profile import DEFAULT_SSO_PROFILE
 from scripts.settings import load
 from scripts.settings.schema import load_schema
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
@@ -51,7 +50,3 @@ def test_profile_row_is_a_project_setting() -> None:
     contract = yaml.safe_load((REPO / "docs" / "contracts" / "project-configuration.yaml").read_text(encoding="utf-8"))
     raw = next(r for r in contract["settings"] if r["id"] == KEY)
     assert raw["exports"] == ["AWS_PROFILE"]
-
-
-def test_resolver_constant_equals_the_setting() -> None:
-    assert DEFAULT_SSO_PROFILE == load(REPO, env={}, schema=load_schema(REPO)).get(KEY).value

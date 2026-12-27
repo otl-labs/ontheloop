@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from scripts.decisions_md import _DECISIONS_MD_PATHS
+from scripts.decisions_md import decision_paths
 from scripts.preflight.decision_conditions import DecisionConditionState, evaluate
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
@@ -106,7 +106,7 @@ def run(
     paths: Optional[list[Path]] = None,
     emit: Callable[[str], None] = print,
 ) -> dict[str, int]:
-    all_paths = paths if paths is not None else list(_DECISIONS_MD_PATHS)
+    all_paths = paths if paths is not None else decision_paths()
     evaluated = results if results is not None else evaluate(paths=all_paths)
     due = [r for r in evaluated if r.state in _DUE]
     summary = {"due": len(due), "filed": 0, "owned": 0, "malformed": sum(r.state == "MALFORMED" for r in due)}

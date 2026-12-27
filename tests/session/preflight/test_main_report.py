@@ -56,7 +56,6 @@ class TestFormatPreflightSummary:
 
 class TestStdoutDoesNotDumpFullJson:
     def test_main_does_not_print_full_json_to_stdout(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
@@ -78,7 +77,6 @@ class TestStdoutDoesNotDumpFullJson:
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
         ):
             _preflight.main()
         captured = capsys.readouterr()
@@ -92,7 +90,7 @@ class TestStdoutDoesNotDumpFullJson:
 
 class TestJsonOutputSchema:
     def test_all_required_keys_present(self, tmp_path: Path) -> None:
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
 
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
@@ -130,7 +128,6 @@ class TestJsonOutputSchema:
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -167,7 +164,7 @@ class TestJsonOutputSchema:
 
     def test_recommendation_sync_field_in_output(self, tmp_path: Path) -> None:
         """recommendation_sync field appears in output and is derived from sync_ops.warm_sync()['pulled']."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
 
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
@@ -207,7 +204,6 @@ class TestJsonOutputSchema:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -225,7 +221,7 @@ class TestMainIncludesPriorityQueue:
         tmp_path: Path,
     ) -> None:
         """priority_queue key appears in the preflight JSON report."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         mock_queue = [
             {
                 "rank": 1,
@@ -273,10 +269,6 @@ class TestMainIncludesPriorityQueue:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch(
-                "session_preflight.PREFLIGHT_REPORT",
-                preflight_report,
-            ),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -294,7 +286,6 @@ class TestMainIncludesPriorityQueue:
         tmp_path: Path,
     ) -> None:
         """Terminal output includes the priority queue section header."""
-        preflight_report = tmp_path / ".preflight-report.json"
         printed: list[str] = []
 
         def capture_print(*args: object, **kwargs: object) -> None:
@@ -339,10 +330,6 @@ class TestMainIncludesPriorityQueue:
                 },
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch(
-                "session_preflight.PREFLIGHT_REPORT",
-                preflight_report,
-            ),
             patch("builtins.print", side_effect=capture_print),
         ):
             _preflight.main()
@@ -388,13 +375,12 @@ class TestPreflightReportDisputeKey:
         The autouse fixture stubs _make_reader, warm_sync, check_main_freshness, and
         _sync_ops_pull; we only need to patch the infrastructure that main() calls directly.
         """
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         dispute_recs = [
             {"id": "rec-901", "title": "Dispute rec", "priority": "low", "created_timestamp": "2026-06-29T10:00:00Z"}
         ]
 
         with (
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_dispute_recs", return_value=dispute_recs),
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
@@ -424,7 +410,7 @@ class TestDecisionConditionsGlue:
 
     def test_report_contains_decision_conditions_bucket(self, tmp_path: Path) -> None:
         """report["decision_conditions"] is present and carries the preflight_bucket() shape."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         canned_bucket = {
             "monitored": [133],
             "surfaced": [
@@ -453,7 +439,6 @@ class TestDecisionConditionsGlue:
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.preflight.decision_conditions.preflight_bucket", return_value=canned_bucket),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -467,7 +452,7 @@ class TestDecisionConditionsGlue:
     def test_stdout_renders_decision_conditions_section(self) -> None:
         """The stdout section (mirroring '--- Provisional contracts due ---') renders during
         main(), naming the surfaced decision."""
-        preflight_report = Path("/tmp/_test_decision_conditions_stdout_report.json")
+        preflight_report = _preflight.report_path()
         canned_bucket = {
             "monitored": [901],
             "surfaced": [
@@ -503,7 +488,6 @@ class TestDecisionConditionsGlue:
                 ),
                 patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
                 patch("scripts.preflight.decision_conditions.preflight_bucket", return_value=canned_bucket),
-                patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
                 patch("builtins.print", side_effect=capture_print),
             ):
                 _preflight.main()

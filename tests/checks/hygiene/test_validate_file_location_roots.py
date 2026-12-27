@@ -465,3 +465,35 @@ def test_entry_globs_match_tests_path() -> None:
     globs = _entry_kwargs("validate_file_location_roots")["pre_globs"]
     assert isinstance(globs, tuple)
     assert any(fnmatch.fnmatch("tests/checks/hygiene/test_x.py", g) for g in globs)
+
+
+def test_an_unreadable_module_stops_the_check_with_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {"README.md": "x"}, {SRC: "x = 1\n"})
+
+    def refused(self: Path) -> bytes:
+        raise PermissionError(13, "refused", str(self))
+
+    monkeypatch.setattr(Path, "read_bytes", refused)
+    (finding,) = _run(root)
+    assert finding.startswith("file-location roots: the check stopped") and SRC in finding
+
+
+def test_a_gated_count_that_cannot_be_made_leaves_the_root_half_of_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = {"scripts/a/r.py": TWO_ROOTS, "scripts/b/z.py": "x = 1\n"}
+    root = _repo(tmp_path, base, {"scripts/a/r.py": None, "scripts/b/r.py": TWO_ROOTS})
+
+    def unmade(_root: Path, _base: str) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(mod._repo_paths, "gated_counter", unmade)
+    unheld, held = _run(root)
+    assert unheld.startswith("zero lock: gated repository paths cannot be counted") and unheld.endswith("boom")
+    assert "scripts/b held no module-location roots" in held
+
+
+def test_the_docstring_names_the_stopped_check() -> None:
+    text = " ".join((mod.__doc__ or "").split())
+    assert "stops the check with one finding that names the file" in text
+    assert "at the base it is not compared, so a repair of a broken module stays mergeable" in text
