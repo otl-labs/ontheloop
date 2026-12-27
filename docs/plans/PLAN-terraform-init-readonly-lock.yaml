@@ -1,0 +1,132 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: terraform-init-readonly-lock
+intent: >-
+  Terraform installs only the providers and versions the committed lock files record. Every terraform init in CI, and the init commands the
+  hand-run contract gives, carry -lockfile=readonly, and a test keeps it so (rec-7540).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-terraform-init-readonly-lock.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7540 (High, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: .github/actions/terraform-init-retry/action.yml
+    action: Modify
+    purpose: >-
+      The init command carries -lockfile=readonly itself, for every caller. The flag leaves the TF_CLI_ARGS_init expression, which keeps
+      -plugin-dir and -get=false for the mirror, and the two descriptions say so. The body stays at 24 effective lines, its
+      composite_action_body_baseline value.
+  - file: .github/workflows/terraform-provider-mirror-seed.yml
+    action: Modify
+    purpose: The terraform/personal init in front of the mirror step carries -lockfile=readonly. One word in one run line; nothing else changes.
+  - file: docs/contracts/terraform-cc-web-operations.yaml
+    action: Modify
+    purpose: >-
+      provider_init_and_mirror.backend_region and tfvars_and_remote_state_recovery.state_location give the hand-run init with
+      -lockfile=readonly. One amendment_log row, dated the build date.
+  - file: tests/validate/test_terraform_lock_readonly.py
+    action: Modify
+    purpose: >-
+      New class TestCommittedInitsAreReadonly beside the tests of the same rule for scripts/checks/_terraform.py; no existing test changes.
+bundled_recommendations: [rec-7540]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One flag on existing commands and a test; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - "No .tf file, lock file, role or cloud resource changes. No path in scope triggers terraform-apply-sandbox, terraform-github-apply or terraform-bootstrap-apply."
+acceptance_criteria:
+  - The shared init action passes -lockfile=readonly to terraform with and without a plugin-dir.
+  - Every terraform init command in a run body of .github/workflows/*.yml and .github/actions/*/action.yml, and in scripts/ci/*.sh, carries -lockfile=readonly.
+  - Both init instructions in docs/contracts/terraform-cc-web-operations.yaml carry -lockfile=readonly.
+  - "Covers: `terraform init` and `terraform -chdir=X init` in a workflow or action run body or a scripts/ci shell script, alone, inside $( ), behind a wrapper command, joined by a backslash line break, or next to other commands on one line split by ;, |, || or &&. Not covered: a command built from variables (\"$TF\" init), a global option other than -chdir before init, an init run from Python (scripts/checks/_terraform.py has its own tests), shell scripts outside scripts/ci, and comments."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Every CI init command carries the flag. The scan must find the action, the seed workflow and the seed script, so it cannot pass by finding nothing.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/validate/test_terraform_lock_readonly.py::TestCommittedInitsAreReadonly::test_every_ci_init_is_readonly
+    expected: exit 0; red before (the node is not on main)
+    fix_if: a command is listed, then add the flag to that command; never narrow the scan
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: ci-terraform-inits-use-the-locked-providers
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The action's own init script runs against a stub terraform that records its arguments, the scan's input forms are each tried, and both
+      hand-run instructions carry the flag.
+    command: bin/venv-python -m pytest -q tests/validate/test_terraform_lock_readonly.py::TestCommittedInitsAreReadonly
+    expected: exit 0; red before (the class is not on main)
+    fix_if: the recorded arguments lack the flag, then it sits in an expression rather than on the command
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The class holds step 1's graduated node; its other nodes run in every full tier and guard forms, not the lasting rule.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .github/actions/terraform-init-retry/action.yml
+    behavior: terraform receives init -input=false -lockfile=readonly -backend-config=FILE from the action's own script.
+    verification_step: 2
+    test_selector: tests/validate/test_terraform_lock_readonly.py::TestCommittedInitsAreReadonly::test_shared_action_passes_the_flag_to_terraform
+    red_green_expectation: red before (the recorded arguments lack the flag), green after
+  - source: .github/workflows/terraform-provider-mirror-seed.yml
+    behavior: The seed workflow's init carries the flag.
+    verification_step: 1
+    test_selector: tests/validate/test_terraform_lock_readonly.py::TestCommittedInitsAreReadonly::test_every_ci_init_is_readonly
+    red_green_expectation: red before (the scan lists this command), green after
+  - source: docs/contracts/terraform-cc-web-operations.yaml
+    behavior: Both hand-run init instructions carry the flag.
+    verification_step: 2
+    test_selector: tests/validate/test_terraform_lock_readonly.py::TestCommittedInitsAreReadonly::test_hand_run_init_instructions_are_readonly
+    red_green_expectation: red before (neither carries it), green after
+constraints:
+  - The rule only tightens. No test, check, trigger or permission is loosened (Decision 235).
+  - No file under terraform/ changes, and no workflow is started by hand for this plan.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Prototype on main 6fb353fc: /mnt/project-files/project-config/rec-7540/PROTOTYPE.diff. With it the test file passes 22 of 22; with only its test half, 4 of the 12 new cases fail (the scan, the stub run, both instructions)."
+  - "The flag already works against the live state: terraform-plan-trusted runs this action with it on terraform/personal (run 52153918563, 2026-12-27, success), and terraform-validate runs a readonly init of every tracked root without a plugin-dir."
+  - "Terraform's behaviour with the flag: a provider that the configuration or the state needs and the lock file lacks stops init with 'Provider dependency changes detected'; a missing platform hash is only a warning."
+  - "No retry on that error: it matches none of the action's transient signatures, so the action exits with it on the first attempt. That is wanted."
+  - "Lock updates keep their route: Dependabot or terraform init -backend=false writes the lock file in a reviewed pull request, and validate_terraform_lock_coherence compares it with the configuration."
+  - "Owner review: .github/CODEOWNERS gives both .github paths in scope to benjamin-blake, so the build PR needs a GitHub review. Ask for it once the final head is green."
+  - "Not in scope: comments in terraform/github/main.tf, terraform/personal and terraform/bootstrap that show an init command, and terraform/bootstrap/AGENTS.md. A change to those roots goes with its own plan."
+  - "Kept: the graduated shard terraform-gate-lock-readonly names an existing node of the same test file, which does not change."
+  - "PLAN-private-values-outside-checkout (unbuilt) also edits terraform-cc-web-operations.yaml, in other sections; whichever builds second takes main in."
+  - "Selection: a new workflow file selects this test in the fast tier (GLOB_SCANNED_DIRS); an edit to another existing workflow does not, so the graduated entry and the full tier catch it."
+  - "red_overlap 2026-12-27: clear, no reds."
+  - "selection_budget 2026-12-27: 33 test modules, predicted CI 93 to 293 s, within_budget."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add the test class first and see its four cases fail on the unchanged files.
+  - Move the flag onto the action's init command and correct its two descriptions; add it to the seed workflow; edit the two contract entries and add the amendment_log row.
+  - Write the registry shard that step 1 owes.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7540; read it back as closed.
+  - 'After the merge, read the step "Terraform init (S3 backend, sandbox)" of the next scheduled terraform-drift run: it must conclude success. If that step fails with "Provider dependency changes detected", tell the coordinator and open the revert.'
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data or cloud resource changes.
