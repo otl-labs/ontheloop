@@ -1,0 +1,155 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: prod-lambda-awaiting-wiring
+intent: >-
+  A new prod Lambda function can merge its Terraform before its deploy entry, as every new function has done, by being
+  declared in the contract as awaiting its wiring with a rec and a date; any other unlisted prod function still fails the
+  deploy-channel check (rec-6963).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-prod-lambda-awaiting-wiring.yaml
+phase: T4.40 (in_progress; follows c51's rec-6213 and rec-6907, closes no criterion)
+cites: [dec:125, dec:235, dec:282, dec:283, dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+  action: Modify
+  purpose: >-
+    The prod Terraform names, less the keys of the new deploy_targets.prod_awaiting_wiring that prod_functions does not
+    list, must equal prod_functions. The rules for an awaiting entry move from _check_ducklake_names into one helper,
+    _check_awaiting, that both classes call: the entry holds exactly rec (rec-NNNN) and declared (an ISO date), the
+    function is in the class's Terraform files, and it is not yet in the class's deploy list. A prod_awaiting_wiring that is
+    absent or no mapping joins the condition and message of the malformed prod_functions failure. The manifest and the
+    workflow are still compared with prod_functions alone. Every DuckLake message and the text of every existing prod
+    message keep what the tests assert. The module docstring says that both classes may declare awaiting functions.
+- file: docs/contracts/build-lambda.yaml
+  action: Modify
+  purpose: >-
+    deploy_targets gains the line `prod_awaiting_wiring: {}`, spelled so because VP 2 edits it, directly under
+    ducklake_awaiting_wiring, with a one-line comment that points to that key's; one terse amendment_log row (four keys, a
+    summary of at most 160 characters naming the plan and the rec). No existing value changes.
+- file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+  action: Modify
+  purpose: >-
+    New parametrized test_prod_function_awaiting_its_apply_must_be_declared (rec-6963's acceptance node), 11 cases, and
+    test_awaiting_prod_function_is_not_deployed, three cases (manifest, freshness line, --function-name). Its fixture
+    contract gains the empty key. No existing test or assertion changes.
+- file: tests/checks/ops_governance/_deploy_channel_trees.py
+  action: Modify
+  purpose: The fixture contract gains the empty prod_awaiting_wiring key.
+closes_criteria: []
+bundled_recommendations: [rec-6963]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- A prod function in Terraform that prod_awaiting_wiring declares with a rec and a date passes; the same function undeclared fails as it does today, with its name and file (VP 1, 2).
+- An entry without a rec id or an ISO date fails; so does one that no terraform/personal file outside ducklake*.tf declares, and one that prod_functions already lists (VP 1).
+- The data-pipeline manifest or the deploy workflow naming an awaiting function fails, so nothing deploys one (VP 1).
+- The DuckLake leg accepts and refuses exactly what it did, and no existing test or assertion changes (VP 1, 3).
+- The check passes on the real tree (VP 2).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The prod comparison with awaiting functions, and every earlier leg, on fixture trees.
+  command: >-
+    bin/venv-python -m pytest -q
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_prod_function_awaiting_its_apply_must_be_declared
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_awaiting_prod_function_is_not_deployed
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+  expected: exit 0, every node passes; with the tests and fixtures edited and the check not, 12 cases fail - nine of the first node's 11 (undeclared and in-the-other-list pass both ways) and all three of the second
+  fix_if: a case fails; correct the check, never the assertion
+  hermetic: true
+  expected_literals: []
+  graduation: waive
+  graduation_waiver_reason: these nodes run in the pull request's selected tests and the full tier, so a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: On this repository's own Terraform and contract the check passes, catches a second prod function, and accepts it once declared.
+  command: >-
+    T=$(mktemp -d) && mkdir -p "$T/docs" "$T/src/lambdas" "$T/.github" && cp -r terraform "$T/" && cp -r docs/contracts "$T/docs/"
+    && cp -r src/lambdas/data-pipeline "$T/src/lambdas/" && cp -r .github/workflows "$T/.github/"
+    && printf 'resource "aws_lambda_function" "s" {\n  function_name = "agent-platform-second"\n  lifecycle {\n    ignore_changes = [source_code_hash]\n  }\n}\n' > "$T/terraform/personal/second.tf"
+    && bin/venv-python -c "import pathlib, sys;
+    from scripts.checks import _common;
+    from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v;
+    clean, second, waiting = [], [], [];
+    v(clean);
+    _common.ROOT = pathlib.Path(sys.argv[1]);
+    v(second);
+    c = _common.ROOT / 'docs/contracts/build-lambda.yaml';
+    c.write_text(c.read_text().replace('prod_awaiting_wiring: {}', 'prod_awaiting_wiring: {agent-platform-second: {rec: rec-1, declared: 2026-12-27}}'));
+    v(waiting);
+    print('clean', len(clean), 'second', len(second), 'named', sum('agent-platform-second is in second.tf' in f for f in second), 'waiting', len(waiting))" "$T"
+  expected: exit 0; no failure on the real tree, one failure naming the function and its file on the copy, none once the copy's contract declares it
+  expected_literals: ["clean 0 second 1 named 1 waiting 0"]
+  fix_if: the real tree fails (report it, never edit Terraform here), the second function passes undeclared, or the declared one fails
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the full tier runs the check on the real tree on every merge, and both other cases are unit tests the full tier keeps
+- step: 3
+  phase: pre-deploy
+  action: No existing test line is removed or edited.
+  command: >-
+    git fetch origin main --quiet
+    && ! git diff "$(git merge-base HEAD origin/main)" -- tests | grep -E '^-[^-]'
+  expected: exit 0, no line; the test diff only adds
+  fix_if: a line is printed; restore it
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+  behavior: a prod function that Terraform declares is in prod_functions or declared as awaiting its wiring with a rec and a date, and nothing deploys an awaiting one
+  verification_step: 1
+  test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_prod_function_awaiting_its_apply_must_be_declared
+  red_green_expectation: red before (a declared function is refused), green after
+- source: docs/contracts/build-lambda.yaml
+  behavior: the contract carries the new list in the shape the check requires
+  verification_step: 1
+  test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_prod_function_awaiting_its_apply_must_be_declared
+  waiver_reason: one empty key; the check itself fails on the real tree without it, which VP 2 runs
+constraints:
+- No Terraform, manifest or workflow file and no existing contract value changes; nothing deploys.
+- The one state newly accepted is a prod function declared as awaiting its wiring, with a rec and a date. The operator approved exactly that on 2026-12-27; anything wider goes back to them.
+- No assertion is loosened (Decision 235) and no size budget is raised (Decision 128).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Why - every new function so far merged its Terraform first and its list entry after the gated apply had created it (65456991 then 58985f48 for the workflow dispatcher). Since rec-6213 (PR 3513) the prod leg refuses the first of those two pull requests; doing both in one leaves prod_functions naming a function that does not exist, so deploy-prod-lambdas fails on update-function-code until the apply is approved. rec-6907 (PR 3557) solved this for the DuckLake leg and left the prod leg to the operator. No plan adds a prod function today.'
+- 'Design - the rules rec-6907 settled by a blind consult (/mnt/project-files/config-layout/rec-6907/advisor-brief/ADVICE.md), applied to the second class through one helper instead of a copy. Two lists, one per class, as prod_functions and ducklake_function_zip_keys are; a function in the wrong class''s list fails.'
+- 'Residual, the same as rec-6907''s - nothing forces the wiring once a function is declared; the entry names the open rec that owns it. An age limit does not belong in a check that runs on every pull request.'
+- 'Evidence, 2026-12-27 at main 4d779455 with the prototype - 154 nodes pass across the two test files; tests/checks/ops_governance/test_validate_deploy_channel_conformance.py kept, and it alone still covers every line and branch of the check (258 statements, 108 branches); VP 2 prints its literal; the check passes on the real tree.'
+- 'Decision 282 on build-lambda.yaml, measured on the prototype text - `scripts.checks.contracts.amendment_compact --rows 1` prints compactable=0 refused=5[extra_keys=4,no_pointer=1]. If the tool selects a row at build time, compact that row in the same change.'
+- 'Graduated entries on the changed test file, both kept, their nodes unchanged - deploy-channel-failures-name-the-file, deploy-channel-locals-come-from-locals-blocks; deploy-channel-conformance-unit-tests and deploy-channel-conformance-guard-passes stay true (VP 1, 2).'
+- 'PLAN-build-contract-fails-closed (rec-6163, in build) edits other lines of build-lambda.yaml and its log; its build goes first and this one rebases. Its stricter loader ignores the new key. PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb (rec-4841).'
+- 'Open recs on the same check, none the same change and none bundled - rec-6950 (already fixed, awaits a close), rec-7366, rec-7389, rec-7399.'
+- 'red_overlap 2026-12-27 at 4d779455 - clear, no open red.'
+- 'Prototype to start from: /mnt/project-files/config-layout/rec-6963/build-kit/prototype.patch.'
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- 1. The two fixture contracts and the new tests, as their scope rows say; run VP 1 and see 12 cases fail.
+- 2. The check, then docs/contracts/build-lambda.yaml, as their scope rows say.
+- 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+- 4. Set implementation_declared true in this plan in the build PR; record a weakening disposition only if the tool lists a candidate, none is expected.
+- '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6963"; read rec-6963 back closed after the next main full tier.'
+rollback: Revert the merge commit; one check, one empty contract key and tests, nothing deploys.
