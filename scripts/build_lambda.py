@@ -35,18 +35,8 @@ from scripts.aws_profile import resolve_aws_profile
 from scripts.build_lambda_config import (
     _BUILD_CONTRACT_PATH,  # noqa: F401
     _BUILD_CONTRACT_REGISTRY,  # noqa: F401
-    _DUCKLAKE_CATALOG_DR_FUNCTION,  # noqa: F401
-    _DUCKLAKE_FUNCTION_ZIP_KEYS,  # noqa: F401
-    _DUCKLAKE_MAINTENANCE_FUNCTION,  # noqa: F401
-    _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION,  # noqa: F401
-    _DUCKLAKE_READER_FUNCTION,  # noqa: F401
-    _DUCKLAKE_WRITER_FUNCTION,  # noqa: F401
-    _LAMBDA_FUNCTION_NAMES,  # noqa: F401
     _LAMBDA_SCRIPTS,  # noqa: F401
-    DUCKLAKE_LAYER_NAMES,  # noqa: F401
     LAMBDA_FILE_PATTERNS,  # noqa: F401
-    LAMBDA_SIZE_LIMIT_BYTES,  # noqa: F401
-    LAMBDA_SIZE_WARN_BYTES,  # noqa: F401
     PINNED_DUCKDB_VERSION,  # noqa: F401
     PINNED_PG_MAJOR,  # noqa: F401
     _aws_profile_args,  # noqa: F401
