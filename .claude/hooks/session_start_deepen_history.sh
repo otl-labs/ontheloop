@@ -36,6 +36,23 @@
 # of magnitude. The narrow `origin main` refspec (not the bare form) avoids
 # creating ~40 extra remote-tracking refs.
 #
+# STARTUP WAIT -- WHY THE FETCH HAS TWO PARTS (rec-7249)
+# In a project thread Claude Code waits about 10 s for the plugin's SessionStart hooks, then starts the first turn and
+# writes every hook record after it, session_start_log_turn's capture pin included, so nothing is captured until a later
+# pass. At 3,633 commits the full fetch takes 9 to 10 s and grows with the repository. The hook therefore fetches the
+# last DEEPEN_HISTORY_FIRST_DAYS days (7: 633 commits, 2.6 s; 30 days took 4.4 s and, at that week's 90 merges a day,
+# would soon take 7), then starts itself again with --wait, detached and with its pipes closed, for the rest. The child's
+# lines go to ontheloop/.local/logs/session_start_deepen_history.log. Git keeps nothing of a fetch that is cut short, so
+# "whatever fits in N seconds" is not an option. A blob-less fetch takes 2 s but makes each git blame take 30 s or more.
+# A fetch ended by timeout leaves no shallow.lock (seen in 3 real cuts); one killed outright does, so a lock older than
+# any fetch here can run (3 minutes by default) is removed. A malformed DEEPEN_HISTORY_TIMEOUT_S removes no lock and ends
+# in the WARNING lines, exit 0.
+#
+# WHEN TO REVISIT (rec-7448)
+# Once the background part regularly takes over 15 s (9 to 10 s at 3,633 commits; the child logs its seconds), it ends
+# after planning sessions start preflight (18 s after the session at the earliest), whose overdue proofs are wrong on a
+# partial history. By then each tool and test must fetch what it needs, and the background part goes.
+#
 # PARALLEL SESSIONSTART HOOKS -- WHY NO LOCK-CONTENTION HANDLING IS NEEDED
 # Claude Code runs every hook in a SessionStart matcher block IN PARALLEL,
 # not in sequence, so placement in .claude/settings.json next to
@@ -61,7 +78,7 @@
 # this yet; that gap is filed as a follow-on recommendation, not fixed here,
 # per Decision 55 -- fixing the input does not fix an error-swallowing
 # consumer, and this hook must not mask that). The next session's hook
-# invocation retries at essentially no cost (2.9s measured).
+# invocation retries in the background, at no cost to startup.
 #
 # CI IS UNAFFECTED
 # SessionStart hooks do not run in GitHub Actions. ci.yml's main-validate and
@@ -83,6 +100,9 @@ log() { printf '[session_start_deepen_history] %s\n' "$*"; }
 # so the 120s default is ~40x headroom against the harness's 600s SessionStart
 # ceiling.
 DEEPEN_HISTORY_TIMEOUT_S="${DEEPEN_HISTORY_TIMEOUT_S:-120}"
+DEEPEN_HISTORY_FIRST_DAYS="${DEEPEN_HISTORY_FIRST_DAYS:-7}"
+# Bound on the part session start waits for: with the wait at about 10 s, a slow network must leave room.
+DEEPEN_HISTORY_FIRST_TIMEOUT_S="${DEEPEN_HISTORY_FIRST_TIMEOUT_S:-6}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || exit 0
@@ -99,6 +119,35 @@ fi
 # for a command with a fatal failure mode on the wrong input.
 if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != "true" ]; then
     log "clone already complete; no-op"
+    exit 0
+fi
+
+# A fetch killed outright leaves shallow.lock behind, and every later deepen in this clone then fails. No fetch here runs
+# longer than DEEPEN_HISTORY_TIMEOUT_S, so an older lock has no owner.
+lock="$(git rev-parse --git-path shallow.lock)"
+if [[ "$DEEPEN_HISTORY_TIMEOUT_S" =~ ^[0-9]+$ ]] &&
+    [ -n "$(find "$lock" -mmin "+$((10#$DEEPEN_HISTORY_TIMEOUT_S / 60 + 1))" 2>/dev/null)" ]; then
+    rm -f "$lock"
+    log "removed a shallow.lock left by a fetch that was killed"
+fi
+
+if [ "${1:-}" != "--wait" ]; then
+    # --shallow-since also cuts, so a quiet repository whose clone already reaches back further keeps what it has.
+    since="${DEEPEN_HISTORY_FIRST_DAYS} days ago"
+    if [ -z "$(git rev-list -1 --before="$since" HEAD 2>/dev/null)" ]; then
+        timeout "$DEEPEN_HISTORY_FIRST_TIMEOUT_S" git fetch --shallow-since="$since" --quiet origin main >/dev/null 2>&1
+    fi
+    have="$(git rev-list --count HEAD 2>/dev/null || echo '?')"
+    if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != "true" ]; then
+        log "clone completed: ${have} commits"
+        exit 0
+    fi
+    out="$REPO_ROOT/ontheloop/.local/logs/session_start_deepen_history.log"
+    if ! { mkdir -p "${out%/*}" && : >>"$out"; } 2>/dev/null; then out=/dev/null; fi
+    detach=()
+    if command -v setsid >/dev/null 2>&1; then detach=(setsid); fi
+    ${detach[@]+"${detach[@]}"} bash "$REPO_ROOT/.claude/hooks/session_start_deepen_history.sh" --wait </dev/null >>"$out" 2>&1 &
+    log "history holds the last ${have} commits; the rest is being fetched in the background. Until 'git rev-parse --is-shallow-repository' prints false, git log/git blame name the wrong commit for a file last changed before that (outcome: ${out})"
     exit 0
 fi
 
@@ -119,5 +168,5 @@ if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
     exit 0
 fi
 
-log "clone completed: ${before_count} -> ${after_count} commits"
+log "clone completed: ${before_count} -> ${after_count} commits in ${SECONDS} s"
 exit 0

@@ -42,7 +42,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -60,12 +60,20 @@ ROOT = Path(__file__).parent.parent
 _CONTRACTS_DIR = ROOT / "docs" / "contracts"
 
 
-def __getattr__(name: str) -> Path:
+_SIDECAR_PATH: Path
+_OUTPUT_PATH: Path
+
+
+def _lazy_attr(name: str) -> Path:
     if name == "_SIDECAR_PATH":
         return role("field_semantics_static")
     if name == "_OUTPUT_PATH":
         return role("field_semantics")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 def _sidecar_path() -> Path:

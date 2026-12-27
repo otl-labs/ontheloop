@@ -383,7 +383,7 @@ def test_verify_builds_the_default_reader_when_none_is_injected(tmp_path: Path, 
     from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
     built: list[str] = []
-    monkeypatch.setattr(read_route, "make_routed_reader", lambda: built.append("reader") or "reader")
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda **kw: built.append("reader") or "reader")
     _run_verify_with(monkeypatch, tmp_path)
     assert built == ["reader"]
 

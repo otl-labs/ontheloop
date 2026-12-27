@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from scripts.checks import registry
-from scripts.checks.ci_guards.validate_trusted_plan_environment import TRUSTED_WORKFLOWS
+from scripts.checks.ci_guards._trusted_plan_role_partition import GITHUB_WORKFLOW, PERSONAL_WORKFLOW
 from scripts.checks.contracts import _manifest, _retired_identity
 from scripts.checks.contracts import validate_github_org_transfer as module
 from scripts.checks.contracts.validate_github_org_transfer import validate_github_org_transfer
@@ -222,8 +222,8 @@ def test_rec_3903_rows_are_evaluated_not_pending() -> None:
 _ROLE = "terraform/personal/oidc_trusted_plan_role.tf"
 
 
-def _refs(*slugs: str, files: frozenset[str] = TRUSTED_WORKFLOWS) -> list[str]:
-    return [f"{slug}/.github/workflows/{name}@refs/heads/main" for slug in slugs for name in sorted(files)]
+def _refs(*slugs: str, files: tuple[str, ...] = (PERSONAL_WORKFLOW,)) -> list[str]:
+    return [f"{slug}/.github/workflows/{name}@refs/heads/main" for slug in slugs for name in files]
 
 
 def _role_tf(refs: list[str]) -> str:
@@ -256,9 +256,9 @@ class TestTrustedPlanWorkflowRef:
     def test_phase_matrix(self, tmp_path: Path, phase: str, staged: str | None, slugs: list[str], ok: bool) -> None:
         assert (_evaluate_refs(tmp_path, _refs(*slugs), phase, staged) == []) is ok
 
-    def test_missing_trusted_file_value_fails(self, tmp_path: Path) -> None:
-        refs = _refs("alpha/proj", files=frozenset(sorted(TRUSTED_WORKFLOWS)[:1]))
-        assert _evaluate_refs(tmp_path, refs)
+    @pytest.mark.parametrize("files", [(), (GITHUB_WORKFLOW,), (PERSONAL_WORKFLOW, GITHUB_WORKFLOW)])
+    def test_any_other_file_set_fails(self, tmp_path: Path, files: tuple[str, ...]) -> None:
+        assert _evaluate_refs(tmp_path, _refs("alpha/proj", files=files))
 
     def test_wildcard_fails(self, tmp_path: Path) -> None:
         refs = [*_refs("alpha/proj"), "alpha/proj/.github/workflows/*@refs/heads/main"]

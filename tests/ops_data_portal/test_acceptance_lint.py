@@ -244,6 +244,14 @@ class TestRequireDecidable:
             )
         assert valid is True
 
+    def test_a_pytest_mention_decides_nothing(self):
+        node = "pytest tests/x.py::test_y"
+        with patch("shutil.which", return_value=None):
+            for cmd in (f"echo {node}", f"echo {node} && true", f"FOO=1 {node}", f"timeout 60 {node}", f"uv run {node}"):
+                assert lint_acceptance_command(cmd, require_decidable=True)[0] is False, cmd
+            for cmd in (node, f"cd d && {node}", f"echo {node} && grep -q a b", f"`bin/venv-python -m {node} -q`"):
+                assert lint_acceptance_command(cmd, require_decidable=True)[0] is True, cmd
+
     def test_default_false_leaves_existing_callers_unchanged(self):
         with patch("shutil.which", return_value=None):
             valid, _ = lint_acceptance_command("Manual review")

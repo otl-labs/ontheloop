@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from src.common import ducklake_event_read_verbs as verbs
 from src.common import ducklake_event_reads as ev
 from src.common import ducklake_runtime as rt
+from src.common.ducklake_content_read_verbs import CONTENT_READS
 from src.common.ducklake_event_read_sql import AGENTS, OBSERVATIONS, SESSIONS, TRANSCRIPTS
 from src.common.ducklake_scd2_schema import NAMED_READS
 from src.telemetry.append import EventTableSpec
@@ -111,6 +113,22 @@ def test_event_verbs_are_described_with_their_class_bounds_and_audience() -> Non
     assert not [v for v in verbs.EVENT_READS if "excluded" in verbs.EVENT_READS[v].description]
     assert all(row["read_version"] == ev.event_read_version(v) for v, row in event.items())
     assert event["session_state_and_duration"]["tables"][0] == SESSIONS
+
+
+def test_transcript_content_names_the_function_that_serves_transcript_text() -> None:
+    description = verbs.EVENT_READS["transcript_content"].description
+    assert "the masked content reader serves transcript text, through its own masked verbs" in description
+    assert "production serves no" not in description
+    assert CONTENT_READS and all(name.endswith("_masked") for name in CONTENT_READS)
+
+
+def test_a_masked_content_verb_reads_transcripts() -> None:
+    assert CONTENT_READS
+    for name, entry in CONTENT_READS.items():
+        sql = ev.render_sql(entry)
+        assert entry.tables == (TRANSCRIPTS,), name
+        assert f"FROM {rt.TELEMETRY_CATALOG_ALIAS}.{TRANSCRIPTS} " in sql, name
+        assert re.search(r"\.content\b", sql), f"{name} reads no transcript text"
 
 
 def test_event_and_ops_verb_names_are_disjoint() -> None:

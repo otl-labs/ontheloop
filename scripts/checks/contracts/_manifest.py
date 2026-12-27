@@ -191,6 +191,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "scripts/checks/verification/_graduation_git.py",
             "docs/contracts/*.yaml",
             "config/ops_verbs/field_semantics.yaml",
             "scripts/field_semantics_event_projection.py",

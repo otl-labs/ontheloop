@@ -1,0 +1,167 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: prompt-check-counts-judged-files
+intent: >-
+  The prompt compliance check says how many prompt files its rules can judge, which today is none, where it counts every file that declares
+  any invariant and so reads as enforced on a machine with an execution state (rec-7197).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-prompt-check-counts-judged-files.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7197 (Medium), a follow-up of the rec-6799 code review. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:170, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/prompt_compliance.py
+    action: Modify
+    purpose: >-
+      The two rules in check_retro_lite_compliance become one function each in a table keyed by the invariant they read (_RULES), and
+      judged_invariants(invariants) returns the invariants set to true that a rule reads. check_retro_lite_compliance runs the table and
+      returns what it returned before for every input. The table is the only list of read invariants, so the count cannot part from the rules.
+    new_imports: []
+  - file: scripts/checks/contracts/validate_prompt_compliance.py
+    action: Modify
+    purpose: >-
+      A file counts only when judged_invariants names something for it. With no such file the check declares examined(0), with or without an
+      execution state; it declares skipped() for an absent state only when such a file exists. The unit becomes prompt_files_a_rule_judges,
+      the passing line says how many of the files read were judged, and the docstring states the rule.
+    new_imports: []
+  - file: tests/checks/contracts/test_validate_prompt_compliance.py
+    action: Modify
+    purpose: >-
+      test_declares_zero_when_no_rule_reads_a_key (the rec's acceptance, with and without a state, over a file with an unread invariant and one
+      with a read invariant set to false) and test_counts_only_the_files_a_rule_judges. Both run the real rules, not a mock. No present test changes.
+  - file: tests/test_prompt_compliance.py
+    action: Modify
+    purpose: >-
+      test_checkpoint_rule (the checkpoint rule has no test today) and test_judged_invariants_are_the_enabled_ones_a_rule_reads.
+bundled_recommendations: [rec-7197]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check's own count of the files it judged; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With no prompt file that sets an invariant a rule reads, the check declares examined(0), whether or not an execution state exists.
+  - With one such file among others and a state, it declares examined(1); without a state it declares skipped.
+  - On this repository's own prompt files with an execution state present, the check declares examined(0), where it declares 3 today.
+  - Every violation the two rules reported before is still reported in the same words, and the present tests pass unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance test, the count beside it and the rules' own tests.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_prompt_compliance.py::test_declares_zero_when_no_rule_reads_a_key
+      tests/checks/contracts/test_validate_prompt_compliance.py::test_counts_only_the_files_a_rule_judges
+      tests/test_prompt_compliance.py::TestCheckRetroLiteCompliance
+      tests/test_prompt_compliance.py::test_judged_invariants_are_the_enabled_ones_a_rule_reads
+    expected: all pass; red before (the two tests of the check and the last one are not found).
+    fix_if: a count is wrong, then correct the check, never the asserted count
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The full tier's unit test run has these four selectors every time; a graduated record would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The check runs over this repository's own prompt files with an unfinished execution state supplied, and judges none of them.
+    command: |-
+      bin/venv-python -c "
+      from scripts.checks.contracts import _shared, validate_prompt_compliance as check;
+      from tests.fixtures.declared_outcome import declared;
+      rules = _shared._load_prompt_compliance();
+      rules.parse_execution_state = lambda path: {'total_steps': 5, 'current_step': 1, 'status': 'COMPLETED'};
+      check._load_prompt_compliance = lambda: rules;
+      got = declared(check.validate_prompt_compliance);
+      assert got == ('examined', 0), got"
+    expected: exit 0; red before with ('examined', 3).
+    fix_if: the count is above 0; if a prompt file now sets an invariant a rule reads, the expected count follows it, otherwise correct the check
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Moment claim; a prompt file may later set an invariant that a rule reads.
+  - step: 3
+    phase: pre-deploy
+    action: Each changed module meets its coverage limit (100% for the check, the 63.7% baseline for scripts/prompt_compliance.py), and the suites of the check and of its neighbour that loads the same module pass. Local session, no cloud identity; about 30 seconds.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/prompt_compliance.py scripts/checks/contracts/validate_prompt_compliance.py
+      bin/venv-python -m pytest -q -n 4 tests/test_prompt_compliance.py tests/checks/contracts/test_validate_prompt_compliance.py tests/checks/contracts/test_validate_instruction_architecture_layers.py tests/checks/contracts/test__shared.py
+    expected: every command passes
+    fix_if: a changed line is not covered, then add its case; a present test fails, then correct the change, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites that every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/validate_prompt_compliance.py
+    behavior: a file with no invariant that a rule reads is not counted, and an empty domain is examined(0) with or without a state
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_prompt_compliance.py::test_declares_zero_when_no_rule_reads_a_key
+    red_green_expectation: red before (it counts the files with a state and says skipped without one), green after
+  - source: scripts/prompt_compliance.py
+    behavior: judged_invariants names the invariants set to true that a rule reads
+    verification_step: 1
+    test_selector: tests/test_prompt_compliance.py::test_judged_invariants_are_the_enabled_ones_a_rule_reads
+    red_green_expectation: red before (the function does not exist), green after
+  - source: scripts/prompt_compliance.py
+    behavior: the checkpoint rule reports an unfinished state once the session is over, and not while it runs
+    verification_step: 1
+    test_selector: tests/test_prompt_compliance.py::TestCheckRetroLiteCompliance::test_checkpoint_rule
+    red_green_expectation: green on the present rule, which already behaves so and has no test; it guards the move into the table
+constraints:
+  - No rule, test case or assertion is removed or loosened (Decision 235); no skill file, persona prompt or lane definition changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 7b3fa49c: 3 of 12 skill files declare invariants (implement, overseer, planning); none sets retro_lite_per_step or checkpoint_per_step, the only two that a rule reads."
+  - "Decided with notice: no judged file reads examined(0) (vacuous), not skipped, with no state too. check-accounting.yaml discrimination_rule keeps skipped() for an unavailable input and never for an empty domain. So CI's row for this check moves from skipped to vacuous; no gate reads that count."
+  - "Counted by invariant, not by state content: a state that lacks total_steps would still count its file. scripts/execution_state.py, the only writer, always sets total_steps, current_step and status."
+  - "rec-4597 (High, not ours) stays open: it asks for an evaluator, or a report, for each declared invariant and for correct skill headers. This plan only stops the count from claiming them. The command line's own passing line in prompt_compliance.main belongs there too."
+  - "Keep the check's present test for no invariants beside the new one: test_declares_what_it_could_judge runs a mock module, whose judged_invariants({}) is truthy."
+  - "red_overlap 2026-12-27 on 7b3fa49c: clear. No open pull request and no other unbuilt plan edits these four files."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 170, 235. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 2/5 -- The check stops claiming enforcement it does not perform. The link is indirect: it corrects one check's count, not a pre-registered improvement metric."
+  - "Prototype: /mnt/project-files/project-config/rec-7197/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:e33a2a4e4e12f92a58bef7a762990032c7264cb5e434b4521551b1330ffeb20b"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160962480942"
+    findings:
+      - {id: "5d:verification_plan[2].action", severity: nit, origin: judgement, anchor: "verification_plan[2].action", subject: "Step 3 said fully covered, where the command holds scripts/prompt_compliance.py to its 63.7% baseline; reworded", disposition: applied-wording}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "Commit the change before the full tier, since verify-head needs a clean tree; after any fix commit again and run the full tier once on the final tree", disposition: build-note}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "Keep the no-invariants guard ahead of judged_invariants; under fixture_project the loader finds no module, so patch it to return scripts.prompt_compliance, as the prototype does", disposition: build-note}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "Write the new tests on fixture_project and add no patch of _common.ROOT, which validate_file_location_roots counts", disposition: build-note}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "Step 2's count is a moment claim; if a skill file sets a read invariant by then, follow the step's fix_if", disposition: build-note}
+      - {id: "12o:verification_plan[0].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[0].graduation_waiver_reason", subject: "Step 1's waiver reason names the full tier's unit test run", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The tests first; see step 1 and step 2 red.
+  - scripts/prompt_compliance.py, the rule table and judged_invariants.
+  - scripts/checks/contracts/validate_prompt_compliance.py, the count, the outcome, the printed line and the docstring.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7197; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
+implementation_declared: true

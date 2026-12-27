@@ -45,7 +45,7 @@ def _base_free_oracle(root: Path) -> tuple[list[str] | None, str | None]:
 
     `git diff --name-only HEAD~1 HEAD` touches no base ref (unlike origin/main-anchored
     derivations). Filters EXACTLY like test_coverage_checker.get_changed_source_files(): .py
-    only, under src/ or scripts/, excluding __init__.py/conftest.py, and dropping paths that no
+    only, under a declared source root, excluding __init__.py/conftest.py, and dropping paths that no
     longer exist on disk -- a delete-only commit must never fire a false alarm.
     """
     result = _common.run(

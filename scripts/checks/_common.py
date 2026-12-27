@@ -8,6 +8,8 @@ body. No scripts/checks module may recompute ROOT locally.
 ROOT is a PEP 562 module attribute over scripts.paths.current().project_root (rec-5564), resolved at each read and
 never at import, so importing this module reads nothing and cannot raise. This module's own reads go through
 _root(), which reads the module attribute, so a patch of ``scripts.checks._common.ROOT`` still steers them.
+scripts.paths.current() is the one source of the project root and ROOT is its alias: code that calls current() (or a role
+or contract accessor) does not read ROOT, so its tests select a project with use_project.
 use_project is a ContextVar a new thread does not inherit (rec-5824 PC2-CTX-01): threaded callers pass root
 explicitly or set OTL_PROJECT_ROOT.
 
@@ -24,7 +26,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -36,7 +38,10 @@ FULL_TIER_PREV_ENV = "FULL_TIER_PREV"
 FULL_TIER_LAST_GREEN_ENV = "FULL_TIER_LAST_GREEN"
 
 
-def __getattr__(name: str) -> Path:
+ROOT: Path
+
+
+def _lazy_attr(name: str) -> Path:
     if name == "ROOT":
         from scripts.paths import current
 
@@ -44,8 +49,23 @@ def __getattr__(name: str) -> Path:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
+
+
 def _root() -> Path:
     return sys.modules[__name__].ROOT
+
+
+def root_alias(module: str) -> Callable[[str], Path]:
+    """The module-level __getattr__ of a module that re-exports ROOT and serves nothing else lazily."""
+
+    def lazy_attr(name: str) -> Path:
+        if name == "ROOT":
+            return _root()
+        raise AttributeError(f"module {module!r} has no attribute {name!r}")
+
+    return lazy_attr
 
 
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:

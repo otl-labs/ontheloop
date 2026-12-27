@@ -15,7 +15,6 @@ from typing import Callable, Optional
 
 from scripts.checks import _common, _marker_guard
 
-_REGISTRY_REL_PATH = "config/structural_size_budgets.yaml"
 _SECTION = "byte_budgets"
 _TOKEN = "raise-approved"
 _extract = _marker_guard.make_section_extractor(_SECTION, token=_TOKEN, value_type=int)
@@ -26,7 +25,7 @@ def _states(text: str) -> dict[str, _marker_guard.StateEntry]:
 
 
 _DIFF_SPEC = _marker_guard.RegistrySpec(
-    rel_path=_REGISTRY_REL_PATH,
+    role="structural_size_budgets",
     token=_TOKEN,
     gated_direction="up",
     extractor=_extract,
@@ -37,7 +36,7 @@ _DIFF_SPEC = _marker_guard.RegistrySpec(
 )
 
 _STATE_SPEC = _marker_guard.RegistrySpec(
-    rel_path=_REGISTRY_REL_PATH,
+    role="structural_size_budgets",
     token=_TOKEN,
     gated_direction="up",
     extractor=_extract,
@@ -58,7 +57,7 @@ def entry_count(current_text: str) -> int:
 
 
 def _new_entry_leg(base_text: str, reader: Callable[[str], Optional[str]]) -> list[str]:
-    current_path = _common.ROOT / _REGISTRY_REL_PATH
+    current_path = _common.ROOT / _marker_guard.registry_rel(_DIFF_SPEC)
     if not current_path.exists():
         return []
     base_keys = set(_extract(base_text))
@@ -90,9 +89,10 @@ def violations(base_text: Optional[str], base_reader: Optional[Callable[[str], O
     A None base text is the unreachable-base SKIP (advisory locally, authoritative in CI): the diff legs skip
     as check_diff and check_state_diff do, and an empty base is never treated as all-new entries."""
     outer = base_reader or _marker_guard.default_base_reader
+    key = _marker_guard.base_registry_rel(_DIFF_SPEC, outer)
 
     def reader(rel: str) -> Optional[str]:
-        return base_text if rel == _REGISTRY_REL_PATH else outer(rel)
+        return base_text if rel == key else outer(rel)
 
     found = (
         _marker_guard.check_diff(_DIFF_SPEC, base_reader=reader)

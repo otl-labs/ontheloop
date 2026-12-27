@@ -3,7 +3,7 @@
 
 Compute-on-demand; no committed output file by default.
 Stable API: build_graph, clear_graph_cache, roots, reverse_deps, forward_closure,
-reachable_from_roots, to_export_dict, check_export_freshness, edges_of_kind, import_subgraph.
+reachable_from_roots, to_export_dict, export_is_committed, check_export_freshness, edges_of_kind, import_subgraph.
 CLI: --reverse-deps, --forward-closure, --reachable, --granularity, --export, --blind-spots.
 
 Every edge carries a `kind` attribute (see EDGE_KIND_*): a real `import`/`from ... import`
@@ -106,7 +106,7 @@ def _gather_roots(repo_root: Path, entry_point_modules: frozenset[str]) -> froze
     pytest test files, and -m scripts.X CLI surfaces in .github/workflows + .claude/.
     entry_point_modules is REQUIRED and supplies the __main__/main() set already computed from
     the caller's single parse of each file (_build_graph is the sole caller) -- this function
-    never re-walks src/ and scripts/ to re-derive it.
+    never re-walks the source roots to re-derive it.
     """
     found: set[str] = set()
 
@@ -423,6 +423,10 @@ def to_export_dict(graph: nx.DiGraph) -> dict[str, Any]:
     }
 
 
+def export_is_committed() -> bool:
+    return _EXPORT_PATH.exists()
+
+
 def check_export_freshness(failed: list[str], repo_root: Path | None = None) -> None:
     """No-op when no committed export exists; fails if the committed export drifts from current.
 
@@ -430,7 +434,7 @@ def check_export_freshness(failed: list[str], repo_root: Path | None = None) -> 
     presubmit tier only (Decision 73 non-wedging).
     repo_root defaults to _REPO_ROOT when None (normal validate.py invocation).
     """
-    if not _EXPORT_PATH.exists():
+    if not export_is_committed():
         return
     try:
         committed = json.loads(_EXPORT_PATH.read_text(encoding="utf-8"))
