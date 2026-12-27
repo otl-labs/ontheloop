@@ -1,0 +1,101 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-alarm-stop
+intent: >-
+  Make a telemetry capture failure impossible to miss (rec-7436; operator 2026-12-27: "this is for me, not you. I'll not notice it
+  until agents fully stop"). Four hours after a telemetry alarm rec opens, every agent thread of every workspace stops editing,
+  committing and pushing until the alarm is back to OK with its cause recorded, or the operator releases the stop. Work that
+  repairs the alarm carries on.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-telemetry-alarm-stop.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7436 (High, ws-agents-in-github). Depends on rec-6855, which files the alarm recs.
+closes_criteria: []
+cites: [dec:226, dec:254, dec:307, dec:310, dec:215, dec:235]
+amends: []
+introduces: [telemetry-alarm-stop-decision]
+scope:
+  - file: scripts/session/telemetry_stop.py
+    action: Create
+    purpose: >-
+      The one evaluator. From the open source=telemetry_alarm recs, the live state of their alarms (DescribeAlarms, which thread
+      sessions may read) and the release runs on GitHub, says clear, stopped (which rec, since when) or unreadable. A rec stops work
+      once four hours have passed since a firing with no recorded cause, or since it opened while its alarm is still in ALARM. A
+      firing older than the rec's filing by more than one check interval starts no clock. CLI verbs record a cause on the rec, and
+      declare this clone as repair work for one stopped rec, which also writes a line on that rec.
+  - file: .claude/hooks/telemetry_stop.py
+    action: Create
+    purpose: >-
+      UserPromptSubmit: while stopped, tells the agent to say once in its thread what stopped it and to end its turn. PreToolUse:
+      refuses edits inside the repository, git commit and git push while stopped, unless the clone is declared repair work for that
+      rec. Reading, replying, merging a finished PR and CI are untouched. The verdict is cached for minutes in the clone's local
+      state; an unreadable source keeps the last verdict with a warning, and stops once no verdict could be read for four hours.
+  - file: .claude/settings.json
+    action: Modify
+    purpose: Register the hook on both events.
+  - file: .claude/hooks/hooks.json
+    action: Modify
+    purpose: The plugin's rendered copy (plugin_hooks.py render), which is what project threads load.
+  - file: .github/workflows/telemetry-stop-release.yml
+    action: Create
+    purpose: >-
+      The operator's release (Decision 310, github_environment adapter): dispatched from main with the rec id and a digest of its
+      latest firing, its approve job waits on the existing approved-text Environment, which only the operator can approve. The
+      evaluator proves the approval from GitHub's records. A new firing changes the digest, so a release never covers it.
+  - file: docs/contracts/telemetry-alarm-stop.yaml
+    action: Create
+    purpose: The values (four hours, cache and unreadable limits), the start and end rules, what stops and what does not, residuals.
+  - file: docs/contracts/coordinator.yaml
+    action: Modify
+    purpose: One halts row, telemetry_alarm (start no worker but the repair while a stop is on), and its amendment_log entry.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The release workflow's row, excluded from ci-rca (waiting and rejected runs are expected).
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: A row for the new contract.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      One new Decision: a telemetry alarm is not a red on main, so Decisions 226 and 254 do not govern it; it stops agent work after
+      four hours; what ends it; the hooks are a signal to the operator, not a barrier (Decision 307 cl.4).
+  - file: docs/plans/approved/telemetry-alarm-stop.yaml
+    action: Create
+    purpose: Approved-text sidecar for the Decision (Decision 246).
+  - file: tests/test_session_telemetry_stop.py
+    action: Create
+    purpose: The rec's acceptance node (the rec's selector moves here), the start, end, release, first-run and unreadable cases, and the 56-day replay as a fixture.
+  - file: tests/hooks/test_telemetry_stop.py
+    action: Create
+    purpose: The hook on both events, the repair declaration, and the tools it leaves alone.
+bundled_recommendations: [rec-7436]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - An open telemetry alarm rec with no recorded cause stops edits, commits and pushes in every thread four hours after its firing.
+  - Work declared as the repair of that alarm carries on, and the declaration is visible on the rec.
+  - Only the operator's approval run, or the alarm being OK with a recorded cause, ends a stop.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the evaluator's cases.
+    command: bin/venv-python -m pytest tests/test_session_telemetry_stop.py -q
+    expected: All pass.
+    fix_if: Any case fails.
+    hermetic: true
+constraints:
+  - No rescue agents or workaround loops (Decision 55)
+  - No terraform change; no new scheduled job (job slots are the main CI currency, operator 2026-11-27)
+context:
+  - "DRAFT for project alignment; verification_plan, test_obligations and execution_steps are completed after 'write the plan'."
+  - "Consult and replay: /mnt/project-files/telemetry-alarm-stop-rec-7436/ (advisor-brief, stop_sim.py)."
+  - "rec-5108 (ws-ci-reform) edits red_overlap.py and red-main-recovery.yaml; this plan touches neither."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-6855 is built and on main
+execution_steps:
+  - Completed after sign-off.
