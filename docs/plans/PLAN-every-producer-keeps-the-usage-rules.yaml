@@ -1,0 +1,154 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: every-producer-keeps-the-usage-rules
+intent: >-
+  telemetry-model-usage.yaml says the disjoint token classes are checked for one producer only and leaves the rest as a residual whose owner,
+  rec-4028, is superseded (rec-7097). Both registered producers keep the rule today, so a test now holds every producer in the parser version
+  registry to it, a new producer fails until it brings its case, and the contract says so. Nothing is left without an owner.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-every-producer-keeps-the-usage-rules.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7097 (Medium), a follow-up of the rec-6782 build review. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:181, dec:210]
+amends: []
+introduces: []
+scope:
+  - file: tests/telemetry/test_producer_usage_coverage.py
+    action: Create
+    purpose: >-
+      Three nodes, all keyed on the producers in config/session_capture/parser_versions.yaml. (1) Token classes: each producer turns a provider body
+      with known uncached, cache-read and cache-write counts into its stored model_call row, through its real entry points (record_turn; read_response
+      then map_run), and the row holds exactly those counts, for every row of the LiteLLM usage table; a producer with no case fails. (2) Golden
+      corpus, per producer, found through the registry's golden_index: the six model_call columns are NULL on every other observation type, and the two
+      cache-write lifetimes never add up to more than tokens_cache_creation. (3) The contract's four Coverage sentences name exactly the
+      registered producers and declare no residual.
+    new_imports: [scripts.llm.litellm_wire, src.persona_backends.events, src.turn_capture.litellm_producer, src.turn_capture.litellm_usage, src.turn_capture.record_turn]
+  - file: docs/contracts/telemetry-model-usage.yaml
+    action: Modify
+    purpose: >-
+      The Coverage sentence of tokens_input, usage_final, cache_creation_1h_tokens and cache_creation_5m_tokens says that every registered producer
+      (claude_code, litellm) is held to the rule by a test, where it called all but claude_code an unenforced residual. The comment above each names
+      the test; the one above tokens_input drops rec-4028, the other three keep rec-4408 as owner of the write-time leg. One amendment row per
+      field (governance_note_add, no semantic break). No type, dq_intent or other sentence changes.
+  - file: tests/checks/contracts/test_telemetry_event_journal_contracts.py
+    action: Modify
+    purpose: >-
+      TestTokenClassesDisjoint pins the old Coverage sentence of tokens_input word for word; its one string becomes the new sentence. The
+      assertion stays an exact match, and no other line changes.
+bundled_recommendations: [rec-7097]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A test and contract wording; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Each registered producer stores the uncached, cache-read and cache-write counts of a known provider body unchanged and apart (VP 1).
+  - A producer that counts cached tokens in tokens_input, on either side, turns the test red, and so does a producer registered without a case (VP 2).
+  - The contract names no superseded recommendation as an owner and declares no producer residual; the write-time legs keep rec-4408 (VP 1).
+  - The contract still ships whole and passes the contract checks (VP 3).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The three new nodes, and rec-7097's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/telemetry/test_producer_usage_coverage.py::test_every_registered_producer_stores_disjoint_token_classes
+      tests/telemetry/test_producer_usage_coverage.py::test_every_golden_corpus_keeps_the_model_call_columns_rules
+      tests/telemetry/test_producer_usage_coverage.py::test_the_contract_names_every_registered_producer_as_covered
+      && test "$(grep -c rec-4028 docs/contracts/telemetry-model-usage.yaml)" = 0
+      && test "$(grep -c '# rec-4408 owns the write-time leg' docs/contracts/telemetry-model-usage.yaml)" = 3
+    expected: exit 0; red before (the nodes do not exist, and the contract node fails on main's contract)
+    fix_if: a producer stores other counts, then correct the producer through a rec of its own and stop, never the expected counts; or a sentence is missing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      In a scratch worktree of the committed build, five breaks each turn the new file red, and main's contract does too. Local session, no cloud
+      identity; about 10 seconds.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"
+      suite() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q tests/telemetry/test_producer_usage_coverage.py > "$O" 2>&1; }
+      red() { suite || true; grep -q "^FAILED.*$1" "$O"; git checkout -q HEAD -- .; echo "red: $1"; }
+      suite
+      sed -i 's/("tokens_input", "input_tokens"),/("tokens_input", "cache_read_input_tokens"),/' src/turn_capture/usage.py; red disjoint_token_classes
+      sed -i 's/"prompt_tokens - prompt_tokens_details.cached_tokens"/"prompt_tokens"/' src/turn_capture/litellm_usage.py; red disjoint_token_classes
+      sed -i '$a\  third: {adapter: x, golden_index: tests/fixtures/turn_capture/golden/litellm/index.json, current: 1, history: []}' config/session_capture/parser_versions.yaml; red disjoint_token_classes
+      sed -i '0,/"observation_type": "process_event"/s//"observation_type": "process_event", "usage_final": false/' tests/fixtures/turn_capture/golden/hook_command_names.json; red 'columns_rules.claude_code'
+      sed -i 's/"cache_creation_1h_tokens": 16/"cache_creation_1h_tokens": 17/' tests/fixtures/turn_capture/golden/litellm/anthropic_thinking.json; red 'columns_rules.litellm'
+      git show "$(git merge-base HEAD origin/main)":docs/contracts/telemetry-model-usage.yaml > docs/contracts/telemetry-model-usage.yaml; red registered_producer_as_covered
+      echo breaks_are_caught
+    expected: exit 0; six red lines, then the last line prints. Run it on the committed build, before the merge.
+    fix_if: a break leaves the file green, then the node does not hold that rule; or a sed matches nothing, then the source moved
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which has the change once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The contract ships, its checks and neighbours pass, no source or config file changes, and one pinned sentence is all that leaves an old test. Local session, no cloud identity; about a minute.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/telemetry/test_contract_amendments.py tests/telemetry/test_contract_lifecycle_friction.py tests/telemetry/test_parser_version_registry.py tests/checks/contracts/test_telemetry_event_journal_contracts.py tests/checks/contracts/test_validate_telemetry_field_realization.py tests/release/test_shipped_contract_form.py tests/turn_capture/test_litellm_usage.py tests/turn_capture/test_provenance.py
+      B=$(git merge-base HEAD origin/main)
+      test -z "$(git diff --name-only "$B" HEAD -- src scripts terraform config)"
+      test "$(git diff "$B" HEAD -- tests/checks | grep -c '^-[^-]')" = 2
+      echo neighbours_hold
+    expected: every command passes and the last line prints. Run it on the committed build.
+    fix_if: a contract test fails, then correct the wording or the amendment row, never another line of a test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites that every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: docs/contracts/telemetry-model-usage.yaml
+    behavior: every Coverage sentence names exactly the registered producers and declares no residual
+    verification_step: 1
+    test_selector: tests/telemetry/test_producer_usage_coverage.py::test_the_contract_names_every_registered_producer_as_covered
+    red_green_expectation: red before (the sentences name claude_code alone and a residual), green after
+constraints:
+  - No test case, assertion, rule or exemption is removed or loosened (Decision 235); one pinned sentence is replaced by the sentence that takes its place.
+  - Nothing under src/, scripts/, terraform/ or config/ changes, so no telemetry writer path, setting or bundle does.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Verified on main 24f5b1b5: config/session_capture/parser_versions.yaml registers two producers, claude_code and litellm. rec-4028 is superseded by rec-5395, rec-5388 and rec-5396, all closed, so the litellm mapping is built, and its own tests hold it (tests/turn_capture/test_litellm_usage.py). The residual is text that was not updated, plus one real gap: nothing asks a third producer for a case."
+  - "Fork, decided with notice (reversible, no Decision or stored data): a test for every registered producer, not a new recommendation as owner. Decision 181 cl.2 takes either; no producer is uncovered today, so such a rec would have nothing to build and would stay open for good."
+  - "Same pass, as rec-7097 asks: usage_final and the two cache-write columns leaned on rec-4028 for the other producers. The golden corpus holds both producers to them; their write-time legs stay with rec-4408 (open)."
+  - "Limit, stated in the contract: node 2 judges the committed golden rows, which test_parser_version_registry.py::test_registry_matches_producer ties to each producer's live output. A provider body whose two cache-write lifetimes add up to more than its total is stored as sent until rec-4408's sum leg refuses it."
+  - "Not in this plan: the comment in data-modeling-standard.yaml above write-time-enforcement names rec-4028 as a producer, not as an owner of this rule."
+  - "Telemetry contracts are notice class (approval-routing.yaml): no operator approval of the wording. No CODEOWNERS path. No Lambda packages either file (lambda_manifest compute_affected_artifacts returns none)."
+  - "Graduated shards kept as they are (their tests keep their names and cases): telemetry-event-journal-contract-shape, telemetry-partition-calendar-day, telemetry-token-classes-contract."
+  - "red_overlap 2026-12-27 on 24f5b1b5: clear. No open pull request edits these files."
+  - "Prototype: /mnt/project-files/project-config/rec-7097/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test file; see its contract node fail on main's contract.
+  - The contract's four sentences, comments and amendment rows, dated the day of the build.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7097; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
