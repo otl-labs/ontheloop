@@ -1,0 +1,164 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: plan-corpus-record-libyaml
+intent: >-
+  The one stored verification record that parses every plan does so with the fast YAML parser, so the fast tier stops spending about
+  20 s on it, more with every merged plan, and broad build PRs with every test green stop failing on the fixed 270 s limit. The record
+  asserts exactly what it asserts today (rec-6962).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-plan-corpus-record-libyaml.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6962 (High, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:176, dec:208, dec:235, dec:244]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/post_merge_proof.py
+    action: Modify
+    purpose: >-
+      New load_plan_file(path), beside parse_plan_text: that function over one plan file read as UTF-8. parse_plan_text already gives
+      yaml.safe_load's verdict through libyaml and keeps the pure loader for text that holds a tab. Nothing else in the module changes.
+  - file: ontheloop/verification_registry/entries/vp-replay-pr-relative-predicate-population.yaml
+    action: Modify
+    purpose: >-
+      In check_spec.command, `d=yaml.safe_load(open(p))` becomes `d=load_plan_file(Path(p))`, and the imports follow. The plan glob, the
+      filters, the "at least 9 steps" assertion, its message and the printed line stay byte for byte, as do check_id, plan_slug,
+      graduated_at and every other field. No other record is edited.
+  - file: tests/checks/verification/test_post_merge_proof.py
+    action: Modify
+    purpose: New test_load_plan_file_reads_a_plan_as_parse_plan_text_does, over non-ASCII text and a tab both loaders must refuse.
+  - file: tests/checks/verification/test_validate_graduated_rerun_plan_readers.py
+    action: Modify
+    purpose: >-
+      New test_plan_corpus_record_parses_through_libyaml (rec-6962's acceptance): runs the record's stored command over a nine-plan
+      fixture corpus in a child process whose startup file refuses any plan that reaches the pure loader, and pins its output.
+bundled_recommendations: [rec-6962]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One stored check reads the same files with a faster parser; nothing new takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The record's stored command never loads a plan with the pure YAML loader, unless that plan's text holds a tab.
+  - It finds the same steps in the same plans as main's stored command, over every plan in the repository.
+  - Its claim, threshold and every field except check_spec.command are unchanged, and no other record changes.
+  - The differential admission gate admits the edited record, and the plan-reader check reports the same reds as main.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The stored command, run as stored over a small corpus, never sends a plan to the pure loader and still counts what it counted.
+    command: bin/venv-python -m pytest tests/checks/verification/test_validate_graduated_rerun_plan_readers.py::test_plan_corpus_record_parses_through_libyaml -q
+    expected: exit 0; red before (the test does not exist, and with main's record it fails with "a plan reached the pure YAML loader").
+    fix_if: the record still calls yaml.safe_load, or its count or printed line changed
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: plan-corpus-record-uses-libyaml
+  - step: 2
+    phase: pre-deploy
+    action: The new loader gives parse_plan_text's result, non-ASCII text and the tab refusal included.
+    command: bin/venv-python -m pytest tests/checks/verification/test_post_merge_proof.py::test_load_plan_file_reads_a_plan_as_parse_plan_text_does -q
+    expected: exit 0; red before (neither the function nor the test exists).
+    fix_if: the file is read in the platform's encoding, or a tab is accepted
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A unit test of the one-line loader that step 1 graduates end to end; the suite runs it on every full tier.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Main's stored command and this branch's find the same steps over every plan, both loaders read every plan alike, and only the command
+      of that one record changed. About 60 s.
+    command: |-
+      git fetch -q origin main && bin/venv-python -c '
+      import subprocess, yaml
+      from pathlib import Path
+      from scripts.checks.verification.post_merge_proof import load_plan_file
+      rel = "ontheloop/verification_registry/entries/vp-replay-pr-relative-predicate-population.yaml"
+      old = yaml.safe_load(subprocess.run(["git", "show", "origin/main:" + rel], capture_output=True, text=True, check=True).stdout)
+      new = yaml.safe_load(Path(rel).read_text(encoding="utf-8"))
+      runs = []
+      for row in (old, new):
+          command = row["check_spec"].pop("command")
+          assert command[:2] == ["bash", "-c"] and command[2].count("print(") == 1
+          command[2] = command[2].replace("len(hits))\"", "len(hits), hits)\"")
+          runs.append(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+      assert old == new, "a field other than the command changed"
+      assert runs[0] == runs[1] and "PLAN-" in runs[0], runs
+      plans = sorted(Path("docs/plans").glob("PLAN-*.yaml"))
+      differ = [p.name for p in plans if repr(yaml.safe_load(p.read_text(encoding="utf-8"))) != repr(load_plan_file(p))]
+      assert plans and not differ, differ
+      print("SAME_STEPS_SAME_PLANS", len(plans))'
+      git diff --name-status origin/main...HEAD -- ontheloop/verification_registry
+    expected: exit 0 and SAME_STEPS_SAME_PLANS with the number of plans (1,376 on 2026-12-27); the diff lists that record as M and only step 1's new record as A.
+    fix_if: the step lists differ, a plan loads differently, or any other field or record changed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with origin/main, which means nothing once both hold the same record; step 1 is the standing guard.
+  - step: 4
+    phase: pre-deploy
+    action: The admission gate admits the edited record, and the plan-reader check reports main's reds.
+    command: >-
+      bin/venv-python -c "from scripts.checks.verification.validate_verification_registry import validate_verification_registry as a;
+      from scripts.checks.verification.validate_graduated_rerun_plan_readers import validate_graduated_rerun_plan_readers as b;
+      f = []; a(f); b(f); assert not f, f"
+    expected: exit 0, "admitted" printed for vp-replay-pr-relative-predicate-population, and one red plan reader, which is listed.
+    fix_if: the gate refuses the record; stop and report it, and never change the gate or the assertion to get past it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A moment claim about this diff's admission against main; the standing checks it runs are in the fast tier already.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/verification/post_merge_proof.py
+    behavior: a plan file loads as parse_plan_text loads its text
+    verification_step: 2
+    test_selector: tests/checks/verification/test_post_merge_proof.py::test_load_plan_file_reads_a_plan_as_parse_plan_text_does
+    red_green_expectation: red before (no such function), green after
+  - source: ontheloop/verification_registry/entries/vp-replay-pr-relative-predicate-population.yaml
+    behavior: the stored command parses plans through libyaml and keeps its count and printed line
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_graduated_rerun_plan_readers.py::test_plan_corpus_record_parses_through_libyaml
+    red_green_expectation: red before (a plan reaches the pure loader), green after
+constraints:
+  - Edit this one existing record and no other. If the build needs another record, a change to the admission gate, or a looser assertion, stop and report it.
+  - Never raise the 270 s limit, narrow the plan glob, or move the plan-reader check to another tier (Decisions 208, 235, 244).
+  - The 1,376 plans are not edited, except this plan's own build fields.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval: Benjamin, 2026-12-27 (project chat), answered yes to \"May one saved check use a faster YAML parser with the same results (rec-6962)?\". They had been told that the gate accepts the edit because it calls a new helper, not because it catches anything new."
+  - "Why it needed asking: verification-registry.yaml's governance_notes allow an in-place edit while the claim is unchanged, and the loader is scaffolding outside the claim. But a loader swap to an existing helper is refused as tautological, because the new form also passes on main (measured 2026-12-24). With a helper added in the same change it fails on main's import and is admitted (measured 2026-12-24 and 2026-12-27). rec-3286 still owns a proper refresh path; this plan does not claim to be one."
+  - "Measured on main 6cd4b972: the plan-reader phase takes 30.5 s before and 8.1 s after, with 18 records and the same one listed red. The record finds the same 24 steps. All 1,376 plans load equal by == and repr (24.8 s against 2.5 s), and none holds a tab."
+  - "CI cost: the phase took 40 s at the median and 55 to 60 s on slow runners (selection-manifest phase times, 12-10 to 12-24). Extrapolated, not measured: about 30 to 40 s off a slow run. The build report's CI phase time is the receipt."
+  - "rec-6960 (merged as #3558) took the first cut of this limit; a PR run still failed at 273 s on 2026-12-26."
+  - "Prototype of all four files: /mnt/project-files/fast-tier-non-test-cost/rec-6962/PROTOTYPE.diff (outside the repo; steps 1 to 4 prove its claims). post_merge_proof.py measures 100 percent from its own test file."
+  - "Blind consult 2026-12-24 preferred a runner-side fast loader that leaves the record alone, and left the choice to the operator, who chose the record edit."
+  - "Selection budget: breadth_waived, 248 of 1,665 test modules (predicted 213 to 810 s). Inherent to a verification module, not a reason to split."
+  - "Kept, because these graduated records run tests in the two edited test files and no existing test changes: closure-step-shapes-units, graduated-red-detail-reaches-rca-bundle, plan-phase-cost-acceptance, post-merge-proof-check-units, post-merge-proof-merge-units."
+  - "Overlaps 2026-12-27: no open PR edits these files. The unbuilt PLAN-resolver-tables-ship.yaml also edits test_validate_graduated_rerun_plan_readers.py; whichever builds second rebases."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two tests first; see each fail for the reason the plan gives.
+  - post_merge_proof.py load_plan_file, then the record's command.
+  - Write step 1's graduation shard at ontheloop/verification_registry/entries/plan-corpus-record-uses-libyaml.yaml before step 4.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with "Resolves rec-6962" in the form its trailer rule gives; read the rec back as closed.
+  - 'Report: what was implemented, verification results, and the plan-reader phase time from the pr-validate selection-manifest artifact, against 40 s before'
+rollback: Revert the build commit; the record's old command still passes on any tree. No stored data changes.
