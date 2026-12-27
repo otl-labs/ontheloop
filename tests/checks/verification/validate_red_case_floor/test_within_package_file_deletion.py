@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import _common, registry
 from scripts.checks._schema import Entry
 from scripts.checks.verification.validate_red_case_floor import (
@@ -15,6 +17,12 @@ from scripts.checks.verification.validate_red_case_floor import (
     _mirror_package_dir,
     validate_red_case_floor,
 )
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 def _entry(name: str, module: str, attr: str | None = None) -> Entry:

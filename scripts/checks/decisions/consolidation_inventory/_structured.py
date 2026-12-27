@@ -15,6 +15,7 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     Evidence,
     Gate,
     Hit,
+    code_dirs,
     load_yaml,
     make_hit,
     note,
@@ -41,14 +42,17 @@ INDEX_REL = "docs/decisions-index.json"
 DECISIONS_REL = "docs/DECISIONS.md"
 ARCHIVE_REL = "docs/DECISIONS_ARCHIVE.md"
 ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
-GLOSSARY_REL = "docs/contracts/glossary.yaml"
+
+
+def _glossary_rel() -> str:
+    return role_rel("glossary_read_as")
 
 
 def _budget_rels() -> tuple[str, ...]:
     return (role_rel("prose_budgets"), role_rel("structural_size_budgets"))
 
 
-MARKER_DIRS = ("config", "scripts", ".github", "src", "terraform", "docs/contracts")
+OTHER_MARKER_DIRS = ("config", ".github", "terraform", "docs/contracts")
 MARKER_SUFFIXES = frozenset({".yaml", ".yml", ".py", ".sh", ".tf", ".toml", ".json"})
 _ROADMAP_DONE = frozenset({"complete", "retired"})
 _MARKER = re.compile(r"#\s*([A-Za-z0-9_-]+):\s*dec-0*(\d+)")
@@ -294,7 +298,7 @@ def delegated_keys(root: Path, victims: tuple[int, ...], gate: Gate, notes: list
 
 def markers(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
     hits: list[Hit] = []
-    for directory in MARKER_DIRS:
+    for directory in (*OTHER_MARKER_DIRS, *code_dirs(root, notes)):
         base = root / directory
         if not base.is_dir():
             continue
@@ -339,10 +343,11 @@ def roadmap(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[s
 
 
 def glossary(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
-    data = _yaml(root, GLOSSARY_REL, notes, must_exist=False)
+    rel = _glossary_rel()
+    data = _yaml(root, rel, notes)
     read_as = data.get("read_as") if isinstance(data, dict) else None
     noted = _ints(read_as.get("noted_decisions")) if isinstance(read_as, dict) else set()
-    return [_hit("glossary_noted", v, GLOSSARY_REL, "read_as.noted_decisions", gate) for v in victims if v in noted]
+    return [_hit("glossary_noted", v, rel, "read_as.noted_decisions", gate) for v in victims if v in noted]
 
 
 def _walk(value: Any, path: str):

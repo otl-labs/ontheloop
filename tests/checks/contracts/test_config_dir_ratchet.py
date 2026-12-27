@@ -44,12 +44,12 @@ def contract(paths: dict[str, Any]) -> str:
 def check(tmp_path: Path, head: dict[str, Any], base: dict[str, Any]) -> list[str]:
     target = tmp_path / "c.yaml"
     target.write_text(contract(head), encoding="utf-8")
-    pc = tmp_path / "pc.yaml"
-    pc.write_text("settings: []\n", encoding="utf-8")
+    homes = tmp_path / "homes.yaml"
+    homes.write_text("current_homes: {s0: null}\n", encoding="utf-8")
     failed: list[str] = []
     files = ["config/a.yaml", "config/b.yaml", "config/c.yaml"]
     mod.validate_release_classification(
-        failed, contract_path=target, paths=files, base_text=contract(base), project_configuration_path=pc
+        failed, contract_path=target, paths=files, base_text=contract(base), current_homes_path=homes
     )
     return failed
 
@@ -74,5 +74,5 @@ def test_live_ledger_retires_the_data_quality_files() -> None:
 
 def test_config_claude_md_carries_the_approved_block() -> None:
     block = yaml.safe_load(SIDECAR.read_text(encoding="utf-8"))["blocks"][0]
-    text = (_common.ROOT / block["file"]).read_text(encoding="utf-8")
+    text = (_common.ROOT / block["file"]).with_name("AGENTS.md").read_text(encoding="utf-8")
     assert block["after"] in text and block["before"] not in text

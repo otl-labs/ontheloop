@@ -9,7 +9,16 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 import scripts.extract_imports  # noqa: F401  warm the lazy import so ast.parse patches are exact
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "dependency_graph.py"
 _spec = importlib.util.spec_from_file_location("dependency_graph", _SCRIPT_PATH)

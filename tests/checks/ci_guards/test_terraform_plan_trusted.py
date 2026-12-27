@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import os
 import re
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+
+from scripts.ci.terraform_hcl_screen_policy import POLICIES
+from scripts.ci.terraform_plan_digest import build_digest
 
 ROOT = Path(__file__).resolve().parents[3]
 TRUSTED = ROOT / ".github" / "workflows" / "terraform-plan-trusted.yml"
@@ -91,6 +98,7 @@ def _trusted_violations(wf: dict[str, Any]) -> list[str]:
     out += _comment_violations(wf)
     out += _persist_violations(wf)
     out += _output_violations(wf)
+    out += _handover_violations(wf)
     out += _fit_check_violations(wf)
     for step in steps:
         uses = str(step.get("uses", ""))
@@ -180,8 +188,46 @@ def _output_violations(wf: dict[str, Any]) -> list[str]:
             r"(?<![\w-])(cat|head|tail)(?![\w-])(?!\s+config/terraform-version)", run
         ):
             out.append(f"output: step {step.get('id') or step.get('name')} prints plan text")
-        if "upload-artifact" in str(step.get("uses", "")):
-            out.append("output: no artifact upload")
+        if "upload-artifact" in str(step.get("uses", "")) and step.get("id") != "handover_upload":
+            out.append("output: no artifact upload but the reviewer digest hand-over")
+    return out
+
+
+HANDOVER_DIR = "${{ runner.temp }}/reviewer-digest"
+HANDOVER_IF = "${{ !cancelled() && steps.guard.outputs.verdict == 'PASS' && steps.digest.outcome == 'success' }}"
+HANDOVER_UPLOAD = {
+    "name": "terraform-plan-reviewer-digest",
+    "path": HANDOVER_DIR,
+    "retention-days": 14,
+    "if-no-files-found": "error",
+}
+
+
+def _handover_violations(wf: dict[str, Any]) -> list[str]:
+    """The run hands over exactly the reviewer digest and its binding record, last, and only for a guard PASS."""
+    out: list[str] = []
+    if [s.get("id") for s in _steps(wf)][-2:] != ["handover", "handover_upload"]:
+        out.append("handover: the two hand-over steps come last")
+    write, upload = _by_id(wf, "handover"), _by_id(wf, "handover_upload")
+    if write.get("if") != HANDOVER_IF or upload.get("if") != "${{ !cancelled() && steps.handover.outputs.ready == 'true' }}":
+        out.append("handover: only for a guard PASS with a saved plan digest")
+    if upload.get("with") != HANDOVER_UPLOAD:
+        out.append("handover: the upload is exactly the reviewer digest directory")
+    run = str(write.get("run", ""))
+    written = re.findall(r'>+ *"([^"]+)"', run)
+    if (
+        written != ["$OUT/digest.txt", "$OUT/binding.json", "$GITHUB_OUTPUT"]
+        or 'OUT="$RUNNER_TEMP/reviewer-digest"\n' not in run
+    ):
+        out.append("handover: only digest.txt and binding.json are written")
+    if re.search(r"\b(cp|mv|tee|ln)\b|plan\.bin", run) or run.count("plan.json") != 1:
+        out.append("handover: the plan reaches the digest builder only")
+    at = [run.find(p) for p in ("terraform_plan_digest.py", "redaction_check.py assert-clean", "ready=true")]
+    if -1 in at or at != sorted(at):
+        out.append("handover: build the digest, assert-clean, then mark it ready")
+    measured = str(_by_id(wf, "fit_check").get("run", "")).replace("--fit-check ", "")
+    if f"{measured} > " not in run:
+        out.append("handover: the digest is the one fit_check measured")
     return out
 
 
@@ -297,6 +343,40 @@ MUTATIONS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("status on base sha", _status_on_base, "digest:"),
     ("prints plan text", _print_plan, "output:"),
     ("upload artifact", _upload, "output:"),
+    ("handover ungated", _drop_key("handover", "if"), "handover: only for a guard PASS"),
+    ("handover upload ungated", _drop_key("handover_upload", "if"), "handover: only for a guard PASS"),
+    (
+        "handover writes elsewhere",
+        _set_run("handover", 'OUT="$RUNNER_TEMP/reviewer-digest"', 'OUT="$RUNNER_TEMP"'),
+        "handover: only digest",
+    ),
+    (
+        "handover reads the plan twice",
+        _set_run("handover", "rc=0", 'rc=0\nwc -c "$RUNNER_TEMP/plan.json"'),
+        "handover: the plan",
+    ),
+    ("handover not last", _swap("handover", "guard"), "handover: the two"),
+    (
+        "handover copies the plan",
+        _set_run("handover", 'mkdir "$OUT"', 'mkdir "$OUT"\ncp plan.bin "$OUT"'),
+        "handover: the plan",
+    ),
+    (
+        "handover writes more",
+        _set_run("handover", "rc=0", 'rc=0\nterraform show plan.bin > "$OUT/show.txt"'),
+        "handover: only digest",
+    ),
+    (
+        "handover reads literals from elsewhere",
+        _set_run("handover", "--literals-from terraform/personal", "--literals-from ."),
+        "handover: the digest is the one",
+    ),
+    ("handover skips assert-clean", _set_run("handover", "assert-clean", "redact"), "handover: build the digest"),
+    (
+        "handover uploads the runner temp",
+        lambda wf: _by_id(wf, "handover_upload")["with"].__setitem__("path", "${{ runner.temp }}"),
+        "handover: the upload",
+    ),
     ("unpinned action", _unpin, "pin:"),
     ("fit_check before digest", _swap("digest", "fit_check"), "order:"),
     ("fit_check removed", lambda wf: _steps(wf).remove(_by_id(wf, "fit_check")), "order:"),
@@ -352,3 +432,82 @@ def test_neon_check_does_not_skip_pull_request_target() -> None:
     assert _neon_violations(text) == []
     mutated = text.replace("            pull_request)", "            pull_request | pull_request_target)", 1)
     assert mutated != text and _neon_violations(mutated)
+
+
+FAKE_ENV = """#!/usr/bin/env bash
+while [ "$1" != "--" ]; do shift; done
+shift
+_ACCT=scrub-me exec "$@"
+"""
+
+
+def _run_handover(tmp_path: Path, digest_rc: int, digest: str = "+ aws_s3_bucket.x (create)\n") -> tuple[int, Path, str]:
+    """The real step body under GitHub's shell, with a stub digest builder and the real redaction check."""
+    ci = tmp_path / "repo" / "scripts" / "ci"
+    ci.mkdir(parents=True)
+    (ci / "trusted_plan_env.sh").write_text(FAKE_ENV, encoding="utf-8")
+    (ci / "redaction_check.py").write_text(
+        (ROOT / "scripts/ci/redaction_check.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (ci / "terraform_plan_digest.py").write_text(
+        f"import sys\nsys.stdout.write({digest!r} if {digest_rc} == 0 else '')\nsys.exit({digest_rc})\n", encoding="utf-8"
+    )
+    temp, output = tmp_path / "temp", tmp_path / "output"
+    temp.mkdir()
+    output.touch()
+    env = {
+        **{k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ},
+        "RUNNER_TEMP": str(temp),
+        "GITHUB_OUTPUT": str(output),
+        "PR_NUMBER": "7",
+        "HEAD_SHA": "a" * 40,
+        "PLAN_SHA": "b" * 64,
+    }
+    body = str(_by_id(_load(TRUSTED), "handover")["run"])
+    argv = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", body]
+    done = subprocess.run(argv, cwd=tmp_path / "repo", env=env, capture_output=True, text=True, check=False)
+    assert not digest or digest not in done.stdout + done.stderr, "the step prints the digest"
+    return done.returncode, temp / "reviewer-digest", output.read_text(encoding="utf-8")
+
+
+def test_the_handover_binds_the_digest_to_the_head_and_its_saved_plan(tmp_path: Path) -> None:
+    code, out, output = _run_handover(tmp_path, 0)
+    assert code == 0 and output == "ready=true\n"
+    assert sorted(p.name for p in out.iterdir()) == ["binding.json", "digest.txt"]
+    assert json.loads((out / "binding.json").read_text(encoding="utf-8")) == {
+        "pr": 7,
+        "head_sha": "a" * 40,
+        "plan_sha256": "b" * 64,
+        "digest_sha256": hashlib.sha256((out / "digest.txt").read_bytes()).hexdigest(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("digest_rc", "digest", "code"),
+    [(3, "", 0), (1, "", 1), (0, "+ aws_x.scrub-me (create)\n", 1)],
+    ids=["overflow", "digest failure", "scrubbed value in the digest"],
+)
+def test_nothing_is_handed_over_without_a_clean_digest(tmp_path: Path, digest_rc: int, digest: str, code: int) -> None:
+    assert _run_handover(tmp_path, digest_rc, digest)[::2] == (code, "")
+
+
+def _digest_of(kind: str, name: str, argument: str, value: str, literals: frozenset[str]) -> str:
+    change = {"actions": ["update"], "before": {argument: "old"}, "after": {argument: value}, "after_unknown": {}}
+    entry = {"address": f"{kind}.{name}", "mode": "managed", "type": kind, "name": name, "change": change}
+    return build_digest({"resource_changes": [entry]}, literals)
+
+
+def test_no_protected_value_shows_in_the_digest() -> None:
+    """The screen lets a protected value reach only a row's fixed statements; the digest shows no value of theirs."""
+    literals = frozenset({"one", "two"})
+    shown = [_digest_of("aws_lambda_permission", "x", "principal", v, literals) for v in ("one", "two")]
+    assert shown[0] != shown[1]
+    carriers = [
+        (*block.split(".")[1:], argument)
+        for block, argument, _ in POLICIES["terraform/personal"].fixed_statements
+        if block.startswith("resource.")
+    ]
+    assert carriers
+    for kind, name, argument in carriers:
+        one, two = (_digest_of(kind, name, argument, v, literals) for v in ("one", "two"))
+        assert one == two and argument in one, f"{kind}.{name}.{argument}"

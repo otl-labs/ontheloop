@@ -1,0 +1,237 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-bundle-follows-package-imports
+intent: >-
+  The code reviewer is given the text of every file that a changed Python file imports. That stays true for a module that lives in
+  packages/ontheloop-py/src, where today an import of ontheloop.x finds nothing, before the first module moves there (rec-7158).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-bundle-follows-package-imports.yaml
+implementation_declared: true
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7158 (Medium), found while planning rec-6820, wanted before rec-6817 moves the first
+  module under T4.40 c36. No tier_item is claimed.
+closes_criteria: []
+cites: ['dec:205', 'dec:264', 'dec:292']
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/review_input.py
+    action: Modify
+    purpose: >-
+      _imports(root, rel, roots), all three positional, turns an import name into a path with module_stem and the declared source roots instead of replacing dots with slashes.
+      build() reads the roots once from base, main's checkout, as it already does for reference_hits, and hands the same tuple to both.
+      _scope_entries passes it on. Nothing else in the input changes.
+    new_imports: []
+  - file: tests/personas/test_review_input.py
+    action: Modify
+    purpose: >-
+      One new test, test_an_imported_package_file_is_in_the_review_scope: a changed file and a plan's scope file import a package, a
+      module, a subpackage and a module of it, and each is listed with its reason and its text. Not listed are a file of the same import
+      name outside the package folder, a module under a folder that only the change's own pyproject.toml declares, and an import of an
+      import. No present test changes.
+    new_imports: []
+bundled_recommendations: [rec-7158]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One function that turns import names into paths for a reviewer's input; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A module under a source root that main declares, imported by a changed file or by a plan's scope file, is in review_scope with the importing file named, and its text is in review_scope_files.
+  - A folder that only the change's own pyproject.toml declares adds nothing.
+  - Imports of scripts and src modules resolve as before, in every Python file of the tree.
+  - The whole input built for a real change that imports nothing from the package is the same as before.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new test, rec-7158's acceptance.
+    command: bin/venv-python -m pytest tests/personas/test_review_input.py::test_an_imported_package_file_is_in_the_review_scope -q
+    expected: 1 passed; red before (the node does not exist; with only the module unchanged it fails).
+    fix_if: a package file is missing or a near miss is listed; correct the module, never the test's inputs
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The test file already runs in every full tier, and in the fast tier whenever scripts/personas/review_input.py changes, because it imports that module; it guards no rule beyond this module.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The merge base's _imports and this one on every Python file of the present tree, then on a made-up move of scripts/paths into the
+      package with each of its importers rewritten, as rec-6818 will do.
+    command: |-
+      set -e
+      O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; git fetch -q origin main
+      git show "$(git merge-base HEAD origin/main)":scripts/personas/review_input.py > "$O/before.py"
+      for d in now moved; do mkdir "$O/$d"; git archive HEAD scripts src tests packages | tar -x -C "$O/$d"; done
+      cat > "$O/probe.py" <<'EOF'
+      import importlib.util
+      import re
+      import shutil
+      import sys
+      from pathlib import Path
+
+      from scripts.checks._source_roots import require_source_roots
+      from scripts.personas import review_input as after
+
+      out = Path(sys.argv[1])
+      spec = importlib.util.spec_from_file_location("before", out / "before.py")
+      before = importlib.util.module_from_spec(spec)
+      spec.loader.exec_module(before)
+      roots, now, moved = require_source_roots(Path.cwd()), out / "now", out / "moved"
+      PACKAGE, OLD = "packages/ontheloop-py/src/ontheloop/", "scripts/paths/"
+      NEW, INITS = PACKAGE + "paths/", {"scripts/__init__.py", PACKAGE + "__init__.py"}
+      files = [p.relative_to(now).as_posix() for p in sorted(now.rglob("*.py"))]
+      today = {rel: after._imports(now, rel, roots) for rel in files}
+      gained = {rel: set(today[rel]) ^ set(before._imports(now, rel)) for rel in files}
+      assert all(p.startswith(PACKAGE) for paths in gained.values() for p in paths), gained
+      importers = [rel for rel in files if not rel.startswith(OLD) and any(p.startswith(OLD) for p in today[rel])]
+      shutil.move(moved / OLD, moved / NEW)
+      for rel in importers:
+          text = re.sub(r"\bscripts\.paths\b", "ontheloop.paths", (moved / rel).read_text(encoding="utf-8"))
+          both = re.sub(r"\bfrom scripts import (.+), paths\b", r"from ontheloop import paths; from scripts import \1", text)
+          (moved / rel).write_text(re.sub(r"\bfrom scripts import paths\b", "from ontheloop import paths", both), encoding="utf-8")
+          expected = {p.replace(OLD, NEW) for p in today[rel]} - INITS
+          assert set(after._imports(moved, rel, roots)) - INITS == expected, rel
+          assert not any(p.startswith(NEW) for p in before._imports(moved, rel)), rel
+      assert len(importers) > 100
+      print(len(files), "files; lists that differ today:", sorted(k for k, v in gained.items() if v), "; importers followed after a move:", len(importers))
+      EOF
+      PYTHONPATH=. bin/venv-python "$O/probe.py" "$O"; echo package_imports_followed
+    expected: >-
+      exit 0; one line and then package_imports_followed. Today the lists differ only for files that import the package (at planning, its
+      own __main__.py). After the made-up move every importer keeps the same files, found at their new place, and the old function finds
+      none of them. Run it on the committed build; it takes about 25 seconds.
+    fix_if: a list differs for a file that imports no package module, or an importer loses a file after the move; correct the module, never the comparison
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The merge base's build() and this one on a real change (77cbd5db), the whole input compared and held to the persona contract's input schema.
+    command: |-
+      set -e
+      C=77cbd5db; git cat-file -e "$C~1" || { echo "$C or its parent is not in this clone: git fetch --unshallow"; exit 1; }
+      O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; git fetch -q origin main
+      git show "$(git merge-base HEAD origin/main)":scripts/personas/review_input.py > "$O/before.py"
+      mkdir -p "$O/tree" "$O/prepared"; git archive "$C" | tar -x -C "$O/tree"
+      cat > "$O/probe.py" <<'EOF'
+      import importlib.util
+      import json
+      import os
+      import subprocess
+      import sys
+      from pathlib import Path
+
+      import jsonschema
+
+      from scripts.personas import execute, review_input as after
+
+      out, name, base = Path(sys.argv[1]), sys.argv[2], Path.cwd()
+      spec = importlib.util.spec_from_file_location("before", out / "before.py")
+      before = importlib.util.module_from_spec(spec)
+      spec.loader.exec_module(before)
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+      files, texts = [], {}
+      for line in git("diff", "--no-renames", "--name-status", f"{name}~1", name).splitlines():
+          code, path = line.split("\t")
+          files.append({"filename": path, "status": {"A": "added", "D": "removed"}.get(code, "modified")})
+          if code != "A" and path.endswith(".py"):
+              texts[path] = git("show", f"{name}~1:{path}")
+      sha = git("rev-parse", name).strip()
+      context = {"merge_base_sha": sha, "truncated": False, "files": files, "diff": git("diff", f"{name}~1", name), "merge_base_texts": texts}
+      context |= {"check_runs": [], "body_author_association": "MEMBER", "body_author_login": "x", "comments": [], "head_ref": "agent/x"}
+      (out / "prepared" / "review-context.json").write_text(json.dumps(context), encoding="utf-8")
+      os.chdir(out)
+      ctx = {"base_root": base, "resolution": {"body": ""}, "plan_paths": [f["filename"] for f in files if "/PLAN-" in f["filename"]]}
+      old, new = (module.build(out / "tree", ctx) for module in (before, after))
+      assert old == new, [key for key in new if old[key] != new[key]]
+      jsonschema.validate({"change_id": "o/r#1", "head_sha": sha, **new}, execute.schema_for(base, "code_reviewer", "input"))
+      imported = [f for f in json.loads(new["review_scope"])["files"] if f["why"].startswith("imported by")]
+      assert imported
+      print(name, len(files), "changed files,", len(imported), "imported files, input identical and valid")
+      EOF
+      PYTHONPATH=. bin/venv-python "$O/probe.py" "$O" "$C"; echo other_reviews_unchanged
+    expected: exit 0; one line and then other_reviews_unchanged. Run it on the committed build; it takes about ten seconds.
+    fix_if: any part of the input differs or the schema refuses it, then the edit reached more than the import lookup
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 4
+    phase: pre-deploy
+    action: The module is fully covered by its own test file, the persona suites pass, no assertion is removed, and no persona image input changed.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/personas/test_review_input.py -q --cov=scripts.personas.review_input --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python -m pytest tests/personas tests/persona_contracts -q
+      bin/venv-python -m scripts.ci.persona_image_changed --base "$(git merge-base origin/main HEAD)" | grep "run=false"
+      test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')" && echo no_test_line_removed
+    expected: >-
+      the module's own tests reach 100% of its lines (pytest-cov measures it; scripts.test_coverage_checker has no mapping for this
+      folder and would pass unmeasured), the suites pass, the image line reads run=false, and the last line prints. Run it on the committed build.
+    fix_if: a line is not covered, a present test changed, or an image input changed (then stop and tell the coordinator)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and two claims about this branch's own diff.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/personas/review_input.py
+    behavior: an imported module is found under the source roots main declares, and only there
+    verification_step: 1
+    test_selector: tests/personas/test_review_input.py::test_an_imported_package_file_is_in_the_review_scope
+    red_green_expectation: red before (no package file is listed), green after; red again if _imports replaces dots with slashes or build() passes the head snapshot's list
+constraints:
+  - The list of source roots is read from main's checkout only, never from the head snapshot (Decision 205 cl.2; Agents in GitHub's term on rec-6820 and for this rec).
+  - No persona prompt, contract, image input, lane definition or workflow file is edited.
+  - No present test, assertion or check is changed or removed (Decision 235).
+  - Imports are followed one level, as the persona contract says; relative imports stay unread, as today.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Where it runs: persona-verdict.yml's prepare job, from main's checkout. So it takes effect at the merge, for every later code review, and needs no image; the build's own pull request is still judged with main's old code."
+  - "Why the after-merge check matters: the code_reviewer verdict decides whether a code pull request may merge (gates.code_reviewer.verdict_source reads actions). If the input fails, no code pull request gets a verdict, the revert included, and an agent merge is refused. The way back is in rollback."
+  - "Measured on 847deb22: of 2,912 Python files only packages/ontheloop-py/src/ontheloop/__main__.py resolves differently; 349 files import scripts.paths, and after the made-up move none of them would show the reviewer its files without this change. The bundle does not grow: a moved module takes the place of the old one."
+  - "Relative imports: one in scripts/, none in src/ or the package, so following them is not part of this plan."
+  - "The persona contract's text calls these src imports. The code already followed scripts imports under that text, so the contract stays as it is."
+  - "Overlap: PLAN-persona-chain-onto-resolver (rec-5960, merged, not built) edits other lines of review_input.py, base in build() among them; whichever builds second takes the other in. No open pull request edits the two files (2026-12-27); PR 3621 (rec-6528) does not either. PLAN-declared-folder-move-listing, which plan_obligations calls unbuilt, was built as c3fae6f2 (PR 3062)."
+  - "Agents in GitHub agreed on 2026-12-27 that Release Prep builds this. rec-7166 and rec-7178 (both Low) are about _weakening in the same file and are not part of it."
+  - "Prototype: /mnt/project-files/project-config/rec-7158/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 4 passed on it, and four ways of breaking the new lines each fail a test; the full tier was not run on it."
+  - "Graduated shards kept as they are, they name other tests of the test file: reviewer-input-source-roots-from-main, review-input-moved-entry-summary, code-reviewer-add-units, after-merge-review-rules-units."
+  - "Selection budget: breadth_waived (79 of 1,663 test modules; the persona modules are widely reached). Inherent to the change."
+  - "red_overlap 2026-12-27 on main dee2c91e: clear, no reds."
+  - "Decision scout round 1: FLAGS_FOUND, CITE 205, 264, 292. One WARN (Decision 148: the draft declared itself implemented), fixed by dropping that line; the build sets it. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5 -- Keeps the governed harness's verdict plane reading the code a change depends on once shipping modules move into the package. It preserves an existing capability rather than adding a new one."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:5af6fb4c76af0cfa14ba78e73584b8d83043f3d456bf6f6582e1e0277f3f059e'}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 5, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161164692473", findings: [{id: "5d:verification_plan[2].command", severity: nit, origin: mechanical, anchor: "verification_plan[2].command", subject: "The assertion about the old function holds by construction, since it can only answer ontheloop/paths/...; step 2's proof is the comparison of the new function's list with today's, file by file.", disposition: build-note}, {id: "5d:scope[scripts/personas/review_input.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/review_input.py].purpose", subject: "The purpose names _imports' three positional parameters, as steps 2 and 3 call it.", disposition: applied-wording}, {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "77cbd5db changed tests/test_machine_closer_census.py, one plan and one registry entry, and imports nothing from the package, so a difference in step 3 is this edit's.", disposition: build-note}, {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "Main's own review_input.py is 100% covered by the same command (measured on 847deb22), so an uncovered line is this build's.", disposition: build-note}, {id: "12o:verification_plan[1].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "The waiver reason names the import edge that selects the test file.", disposition: applied-wording}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Check that no open pull request edits the two scope files; if one does, stop and tell the coordinator. If rec-5960's build is on main, keep its reads of the trusted root and pass that same root to _source_roots.
+  - The new test first; see it fail on the unchanged module.
+  - scripts/personas/review_input.py, _imports, _scope_entries and build.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7158; read it back as closed.
+  - After the merge, wait for the first code pull request whose persona-verdict run started on the new main. Its prepare job must print the line PERSONA-VERDICT input code_reviewer bytes=N, and its persona-verdict/code_reviewer check must carry a verdict, PROCEED or REVISE. Name that run in the report. If either is missing because of the input, follow rollback at once.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Open a pull request that reverts the build commit, at once. No stored data changes. The reviewer builds that pull request's input with the
+  broken code, so it may get no verdict either and the merge gate then refuses an agent merge: tell the coordinator, and the operator merges
+  the revert in the GitHub UI (Decision 264, an operator merge stays the release valve). Never work around the gate.

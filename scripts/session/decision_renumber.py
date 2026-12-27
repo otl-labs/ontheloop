@@ -8,6 +8,7 @@ Two readers of the Decision-numbering race, both side-effect free at import:
                           on the lines the branch adds; every other occurrence of an old number is a bare hit
 
 Headings are read only through scripts.decisions_md.iter_decision_headings (Decision 134 clause 3).
+The corpus names come from the running project's role table, joined to the worktree root passed in (SA-19).
 """
 
 from __future__ import annotations
@@ -18,10 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from scripts.decisions_md import iter_decision_headings
-
-LIVE = "docs/DECISIONS.md"
-ARCHIVE = "docs/DECISIONS_ARCHIVE.md"
-CORPUS = (LIVE, ARCHIVE)
+from scripts.paths import role_rel
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _DECISIONS_RUN_RE = re.compile(r"\bDecisions\s+(\d+(?:(?:\s*,\s*and\s+|\s*,\s*|\s*/\s*|\s+and\s+)\d+)*)(?!\d)")
@@ -60,6 +58,10 @@ def _text(root: Path, rel: str, ref: str | None) -> str:
     return shown.stdout if shown.returncode == 0 else ""
 
 
+def _corpus() -> tuple[str, str]:
+    return role_rel("decisions"), role_rel("decisions_archive")
+
+
 def _heading_numbers(text: str) -> list[int]:
     return [int(m.group(1)) for m in iter_decision_headings(text)]
 
@@ -67,7 +69,7 @@ def _heading_numbers(text: str) -> list[int]:
 def numbers_at(root: Path, ref: str | None) -> set[int]:
     """Decision numbers headed in DECISIONS.md and DECISIONS_ARCHIVE.md at `ref` (None: the working tree)."""
     found: set[int] = set()
-    for rel in CORPUS:
+    for rel in _corpus():
         found.update(_heading_numbers(_text(root, rel, ref)))
     return found
 
@@ -75,7 +77,7 @@ def numbers_at(root: Path, ref: str | None) -> set[int]:
 def branch_added(root: Path, base: str, ref: str | None = "HEAD") -> list[int]:
     """Numbers headed in DECISIONS.md at `ref` that neither corpus file headed at `base`."""
     existing = numbers_at(root, base)
-    return sorted({n for n in _heading_numbers(_text(root, LIVE, ref)) if n not in existing})
+    return sorted({n for n in _heading_numbers(_text(root, role_rel("decisions"), ref)) if n not in existing})
 
 
 def _ascending_map(colliding: list[int], top: int) -> dict[int, int]:
@@ -188,9 +190,10 @@ def renumber(root: Path, onto: str = "origin/main", base: str | None = None) -> 
     if not base:
         return result
     added = _added_lines(root, onto)
-    live_text = _text(root, LIVE, None)
+    live, archive = _corpus()
+    live_text = _text(root, live, None)
     live_numbers = _heading_numbers(live_text)
-    corpus_numbers = live_numbers + _heading_numbers(_text(root, ARCHIVE, None))
+    corpus_numbers = live_numbers + _heading_numbers(_text(root, archive, None))
     existing = numbers_at(root, base)
     colliding = [n for n in sorted({n for n in live_numbers if n not in existing}) if corpus_numbers.count(n) > 1]
     if not colliding:
@@ -201,7 +204,7 @@ def renumber(root: Path, onto: str = "origin/main", base: str | None = None) -> 
         lines = path.read_text(encoding="utf-8").split("\n")
         touched = False
         for line_no, _original in added[rel]:
-            new_line, subs, bare = _rewrite_line(lines[line_no - 1], result.mapping, rel == LIVE)
+            new_line, subs, bare = _rewrite_line(lines[line_no - 1], result.mapping, rel == live)
             for token in bare:
                 result.bare.append((rel, line_no, token))
             for old, new in subs:
@@ -209,7 +212,7 @@ def renumber(root: Path, onto: str = "origin/main", base: str | None = None) -> 
             if new_line != lines[line_no - 1]:
                 lines[line_no - 1] = new_line
                 touched = True
-        if rel == LIVE:
+        if rel == live:
             reordered = _reorder_blocks(lines, {n for n, _t in added[rel]})
             touched = touched or reordered != lines
             lines = reordered

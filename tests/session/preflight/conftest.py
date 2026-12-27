@@ -11,13 +11,43 @@ Python's own import cache makes this a no-op after the first collection, but dec
 too keeps the conftest self-sufficient regardless of collection order.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.paths import use_project
 from scripts.preflight.recs_signals_source import RecsSignalInputs
 from tests.fixtures.platform_roadmap_state import live_state_dict
+from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: F401
+
+_CHECKOUT = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture(autouse=True)
+def _fixture_project_root(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Resolve every test onto a throwaway project root; test_yaml_parse_budget measures the real tree.
+
+    OTL_PROJECT_ROOT covers main()'s worker threads, which the use_project ContextVar does not reach.
+    """
+    module_name = request.module.__name__ if request.module else ""
+    if module_name.endswith("test_yaml_parse_budget"):
+        yield
+        return
+    root = make_fixture_project(tmp_path)
+    if module_name.endswith("test_telemetry_health"):
+        lexicon = Path("docs/contracts/telemetry-lexicon.yaml")
+        (root / lexicon).parent.mkdir(parents=True, exist_ok=True)
+        (root / lexicon).write_bytes((_CHECKOUT / lexicon).read_bytes())
+    if module_name.endswith("test_budget_quiet"):
+        # budget_ingest reads the probe registry of the resolved project.
+        registry = Path("config/agent/data_quality/source_registry.yaml")
+        (root / registry).parent.mkdir(parents=True, exist_ok=True)
+        (root / registry).write_bytes((_CHECKOUT / registry).read_bytes())
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(root))
+    with use_project(root):
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -101,7 +131,9 @@ def _disable_reader_and_git_fetch(request: pytest.FixtureRequest):
                     return_value={"detector_version": 1, "stubbed": True},
                 )
             )
-        if not module_name.endswith(("test_awaiting_proof", "test_yaml_parse_budget")):
+        if not module_name.endswith(("test_awaiting_proof", "test_yaml_parse_budget")) and not module_name.endswith(
+            "test_preflight_reads_through_resolver"
+        ):
             stack.enter_context(
                 patch(
                     "scripts.preflight.awaiting_proof.preflight_bucket",

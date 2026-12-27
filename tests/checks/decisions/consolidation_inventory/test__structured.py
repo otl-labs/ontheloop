@@ -8,6 +8,7 @@ from scripts.checks.decisions.consolidation_inventory import _structured as s
 from scripts.checks.decisions.consolidation_inventory._model import Gate
 from scripts.paths import role_rel
 from tests.checks.decisions.consolidation_inventory import build_repo
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 
 def _write(root: Path, rel: str, text: str) -> None:
@@ -96,6 +97,7 @@ def test_markers_waivers_census_and_manifests(tmp_path: Path) -> None:
         "docs/decision-migration/consolidations/m.yaml",
         "supersedes: [9001]\ncarried_forward: [9001]\nunits: [{id: u, held: ['Decision 9001']}]\n",
     )
+    declare_source_roots(tmp_path)
     assert [h.locator for h in _run(s.markers, tmp_path)[0]] == ["scripts/x.sh:1"]
     assert [h.locator.split(":", 1)[1] for h in _run(s.waivers, tmp_path)[0]] == ["9001->4"]
     assert sorted(h.locator.split(":", 1)[1] for h in _run(s.census, tmp_path)[0]) == ["E1", "R1"]
@@ -115,6 +117,13 @@ def test_every_surface_reads_the_fixture_repo(tmp_path: Path) -> None:
     assert {"chain_edge", "delegated_key", "authorizing_marker", "graduated_record", "decision_list"} <= kinds
     assert [h.victim for h in _run(s.delegated_keys, root, (9001, 9002))[0]] == [9001]
     assert [h.locator for h in _run(s.chain_edges, root, (9001, 9003))[0]] == []
+
+
+def test_a_marker_in_a_package_below_the_top_level_is_found(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path, "scripts", "packages/x/src/lib")
+    _write(tmp_path, "packages/x/src/lib/y.py", "# raise-approved: dec-9001 why\n")
+    hits, notes = _run(s.markers, tmp_path)
+    assert [h.locator for h in hits] == ["packages/x/src/lib/y.py:1"] and notes == []
 
 
 def test_size_budget_rows_follow_the_files_hits_edit(tmp_path: Path) -> None:

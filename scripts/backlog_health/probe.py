@@ -14,7 +14,8 @@ init and the kernel kills every descendant, so none outlives the scratch dir) wi
 self-bind-mount of the checkout, a `ulimit -u` pid cap, and PYTHONPYCACHEPREFIX / PYTEST_ADDOPTS
 redirected to a per-probe scratch dir so pytest's own cache writes never touch the read-only tree.
 Network is unreachable inside the new net namespace by
-construction (no interface beyond loopback). The command runs as the LAST member of an `&&` chain
+construction: its only interface is its own loopback, brought up so a command can reach a stub it
+started itself, and that loopback is not the host's (rec-6698). The command runs as the LAST member of an `&&` chain
 (never `exec`'d), so a compound command's every segment executes and the verdict reflects the
 AND/OR list's own exit status, not just its first simple command's.
 
@@ -30,7 +31,9 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -51,6 +54,12 @@ _PID_CAP = 64
 _RM_ATTEMPTS = 10
 _RM_PAUSE_S = 0.5
 _NS_PREFIX: list[str] = ["unshare", "-rpmn", "--fork", "--kill-child", "--mount-proc", "--"]
+# ioctl SIOCSIFFLAGS(lo, IFF_UP) through this interpreter: `ip` is absent from the CC-web image.
+_LOOPBACK_UP_SRC = (
+    "import fcntl,socket,struct;"
+    "fcntl.ioctl(socket.socket(socket.AF_INET,socket.SOCK_DGRAM),0x8914,struct.pack('16sh14x',b'lo',1))"
+)
+_LOOPBACK_UP = f"{shlex.quote(sys.executable)} -I -S -c {shlex.quote(_LOOPBACK_UP_SRC)}"
 
 _PYTEST_RE = re.compile(r"\bpytest\b")
 
@@ -60,17 +69,17 @@ def is_pytest_command(cmd: str) -> bool:
 
 
 def isolation_available(repo_root: Path, runner: Callable[..., Any] = subprocess.run) -> bool:
-    """Probe the _NS_PREFIX namespaces plus a read-only self-bind-mount of repo_root -- the exact primitive
-    AND the exact target run_one relies on (VP step 11 regression: binding `/` onto itself is
-    NOT a safe proxy for binding a real subdirectory -- `/`'s own mount setup can reject a
-    self-bind-mount for filesystem-specific reasons, e.g. `mount: /: wrong fs type, bad option,
-    bad superblock`, even on a runner where binding repo_root works cleanly. Testing the wrong
-    target produced a false ISOLATION_UNAVAILABLE on both the authoring container and the
-    GitHub-hosted runner). Never raises: any exception, timeout, or non-zero exit means
+    """Probe the _NS_PREFIX namespaces, the loopback bring-up and a read-only self-bind-mount of
+    repo_root -- the exact primitive AND the exact target run_one relies on (VP step 11 regression:
+    binding `/` onto itself is NOT a safe proxy for binding a real subdirectory -- `/`'s own mount
+    setup can reject a self-bind-mount for filesystem-specific reasons, e.g. `mount: /: wrong fs
+    type, bad option, bad superblock`, even on a runner where binding repo_root works cleanly.
+    Testing the wrong target produced a false ISOLATION_UNAVAILABLE on both the authoring container
+    and the GitHub-hosted runner). Never raises: any exception, timeout, or non-zero exit means
     unavailable."""
     try:
         result = runner(
-            [*_NS_PREFIX, "bash", "-c", f"mount --bind -o ro {repo_root} {repo_root} && true"],
+            [*_NS_PREFIX, "bash", "-c", f"{_LOOPBACK_UP} && mount --bind -o ro {repo_root} {repo_root} && true"],
             capture_output=True,
             timeout=5,
             encoding="utf-8",
@@ -91,7 +100,7 @@ def _isolated_argv(cmd: str, repo_root: Path, pid_cap: int) -> list[str]:
     # top-level `;` or `||` can let its tail run even when the mount or ulimit segment before it
     # failed -- `unshare -rpmn` still engages the user/pid/mount/net namespaces before any of this, so
     # the command stays networkless and outside the host mount namespace either way.
-    inner = f"trap : EXIT && mount --bind -o ro {repo_root} {repo_root} && ulimit -u {pid_cap} && {cmd}"
+    inner = f"trap : EXIT && {_LOOPBACK_UP} && mount --bind -o ro {repo_root} {repo_root} && ulimit -u {pid_cap} && {cmd}"
     return [*_NS_PREFIX, "bash", "-c", inner]
 
 

@@ -50,8 +50,8 @@ def _put(root: Path, rel: str, data: Any) -> None:
 
 
 def _tree(tmp_path: Path, tables: dict | None = None, **over: Any) -> Path:
-    standard = over.pop("standard", {"arrival_expectations": {"kinds": _KINDS, "tables": copy.deepcopy(tables or _TABLES)}})
-    _put(tmp_path, check._STANDARD, standard)
+    _put(tmp_path, check._STANDARD, over.pop("standard", {"arrival_expectations": {"kinds": _KINDS}}))
+    _put(tmp_path, check.declarations_rel(), over.pop("declarations", {"tables": copy.deepcopy(tables or _TABLES)}))
     _put(tmp_path, ".github/workflows/arrive.yml", over.pop("workflow", _WORKFLOW))
     _put(tmp_path, check.taxonomy_rel(), over.pop("taxonomy", _TAXONOMY))
     _put(tmp_path, check._CI_RCA, over.pop("ci_rca", _CI_RCA))
@@ -157,14 +157,24 @@ def test_self_filed_needs_an_excluded_row(tmp_path: Path) -> None:
     [
         {},
         {"arrival_expectations": "x"},
-        {"arrival_expectations": {"kinds": {}, "tables": {}}},
-        {"arrival_expectations": {"kinds": _KINDS, "tables": []}},
-        {"arrival_expectations": {"kinds": {"enforced": {"required": "x"}}, "tables": {}}},
+        {"arrival_expectations": {"kinds": {}}},
+        {"arrival_expectations": {"kinds": _KINDS, "tables": {}}},
+        {"arrival_expectations": {"kinds": {"enforced": {"required": "x"}}}},
     ],
 )
 def test_absent_or_malformed_grammar_fails_loud(tmp_path: Path, standard: Any) -> None:
-    failures, examined = check.judge(_tree(tmp_path, standard=standard), known_tables=set(_TABLES))
+    root = _tree(tmp_path, standard=standard)
+    failures, examined = check.judge(root, known_tables=set(_TABLES))
     assert len(failures) == 1 and examined == 0
+    assert check.residual_failures(root, dt.date(2026, 11, 6)) == (failures, 0)
+
+
+@pytest.mark.parametrize("declarations", [{}, {"tables": []}, {"tables": {}}, "x", "a: [unclosed\n"])
+def test_absent_or_malformed_declarations_fail_loud(tmp_path: Path, declarations: Any) -> None:
+    root = _tree(tmp_path, declarations=declarations)
+    failures, examined = check.judge(root, known_tables=set(_TABLES))
+    assert len(failures) == 1 and check.declarations_rel() in failures[0] and examined == 0
+    assert check.residual_failures(root, dt.date(2026, 11, 6)) == (failures, 0)
 
 
 def test_unreadable_standard_fails_loud(tmp_path: Path) -> None:
@@ -245,10 +255,9 @@ def test_population_resolves_from_a_foreign_root_without_leaking_sys_path(tmp_pa
 
 
 def test_a_kind_in_the_grammar_without_a_handler_fails_instead_of_crashing(tmp_path: Path) -> None:
-    standard = {
-        "arrival_expectations": {"kinds": {**_KINDS, "novel": {"required": ["x"]}}, "tables": {"t": {"kind": "novel", "x": 1}}}
-    }
-    failures, _ = check.judge(_tree(tmp_path, standard=standard), known_tables={"t"})
+    standard = {"arrival_expectations": {"kinds": {**_KINDS, "novel": {"required": ["x"]}}}}
+    root = _tree(tmp_path, {"t": {"kind": "novel", "x": 1}}, standard=standard)
+    failures, _ = check.judge(root, known_tables={"t"})
     assert failures == ["t: unknown kind 'novel'"]
 
 

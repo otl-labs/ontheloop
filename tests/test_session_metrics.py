@@ -11,6 +11,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
+
 # Load the module under test
 _MODULE_PATH = Path(__file__).resolve().parent.parent / "scripts" / "session" / "metrics.py"
 _spec = importlib.util.spec_from_file_location("session_metrics", _MODULE_PATH)
@@ -24,20 +27,20 @@ class TestSessionTiming:
     def test_session_start_read_from_preflight(self, tmp_path: Path) -> None:
         report = tmp_path / ".preflight-report.json"
         report.write_text(json.dumps({"session_start": "2026-03-28T10:00:00+00:00"}), encoding="utf-8")
-        with patch("session_metrics.PREFLIGHT_REPORT", report):
+        with patch("session_metrics.preflight_report_path", return_value=report):
             result = _metrics.get_session_start()
         assert result == "2026-03-28T10:00:00+00:00"
 
     def test_session_start_returns_none_when_missing(self, tmp_path: Path) -> None:
         missing = tmp_path / ".preflight-report.json"
-        with patch("session_metrics.PREFLIGHT_REPORT", missing):
+        with patch("session_metrics.preflight_report_path", return_value=missing):
             result = _metrics.get_session_start()
         assert result is None
 
     def test_session_start_returns_none_on_invalid_json(self, tmp_path: Path) -> None:
         report = tmp_path / ".preflight-report.json"
         report.write_text("not valid json", encoding="utf-8")
-        with patch("session_metrics.PREFLIGHT_REPORT", report):
+        with patch("session_metrics.preflight_report_path", return_value=report):
             result = _metrics.get_session_start()
         assert result is None
 
@@ -52,8 +55,8 @@ class TestSessionTiming:
             patch("session_metrics.get_pytest_results", return_value=(5, 0)),
             patch("session_metrics.get_coverage", return_value="75%"),
             patch("session_metrics.get_current_branch", return_value="agent/test"),
-            patch("session_metrics.PREFLIGHT_REPORT", report),
-            patch("session_metrics.METRICS_LOG", log_file),
+            patch("session_metrics.preflight_report_path", return_value=report),
+            patch("session_metrics.metrics_log_path", return_value=log_file),
             patch("session_metrics.datetime") as mock_dt,
             patch("sys.argv", ["session_metrics.py"]),
         ):
@@ -81,8 +84,8 @@ class TestSessionTiming:
             patch("session_metrics.get_pytest_results", return_value=(5, 0)),
             patch("session_metrics.get_coverage", return_value="N/A"),
             patch("session_metrics.get_current_branch", return_value="main"),
-            patch("session_metrics.PREFLIGHT_REPORT", missing_report),
-            patch("session_metrics.METRICS_LOG", log_file),
+            patch("session_metrics.preflight_report_path", return_value=missing_report),
+            patch("session_metrics.metrics_log_path", return_value=log_file),
             patch("sys.argv", ["session_metrics.py"]),
         ):
             with pytest.raises(SystemExit):
@@ -163,8 +166,8 @@ class TestStepCounterArgs:
             patch("session_metrics.get_pytest_results", return_value=(0, 0)),
             patch("session_metrics.get_coverage", return_value="N/A"),
             patch("session_metrics.get_current_branch", return_value="agent/test"),
-            patch("session_metrics.PREFLIGHT_REPORT", missing_report),
-            patch("session_metrics.METRICS_LOG", log_file),
+            patch("session_metrics.preflight_report_path", return_value=missing_report),
+            patch("session_metrics.metrics_log_path", return_value=log_file),
             patch("sys.argv", argv),
         ):
             with pytest.raises(SystemExit):
@@ -197,8 +200,8 @@ class TestStepCounterArgs:
             patch("session_metrics.get_pytest_results", return_value=(0, 0)),
             patch("session_metrics.get_coverage", return_value="N/A"),
             patch("session_metrics.get_current_branch", return_value="agent/test"),
-            patch("session_metrics.PREFLIGHT_REPORT", missing_report),
-            patch("session_metrics.METRICS_LOG", log_file),
+            patch("session_metrics.preflight_report_path", return_value=missing_report),
+            patch("session_metrics.metrics_log_path", return_value=log_file),
             patch("sys.argv", ["session_metrics.py"]),
         ):
             with pytest.raises(SystemExit):
@@ -207,3 +210,21 @@ class TestStepCounterArgs:
         assert entry["steps_total"] == 0
         assert entry["steps_friction"] == 0
         assert entry["friction_rate"] == 0.0
+
+
+def test_log_paths_sit_under_the_project_root(tmp_path: Path) -> None:
+    root = make_fixture_project(tmp_path)
+    with use_project(root):
+        assert _metrics.metrics_log_path() == root / "ontheloop" / ".local" / "logs" / ".session-metrics-log.jsonl"
+        assert _metrics.preflight_report_path() == root / "ontheloop" / ".local" / "logs" / ".preflight-report.json"
+
+
+def test_a_configured_bucket_takes_the_record_under_the_same_key(tmp_path: Path) -> None:
+    log = tmp_path / ".session-metrics-log.jsonl"
+    with (
+        patch("session_metrics.get_backend", return_value="s3"),
+        patch("session_metrics.s3_append_jsonl") as store,
+    ):
+        _metrics.append_jsonl({"n": 1}, log)
+    store.assert_called_once_with(".session-metrics-log.jsonl", {"n": 1})
+    assert not log.exists()

@@ -329,7 +329,7 @@ def test_main_writes_the_bucket_into_the_report(tmp_path: Path) -> None:
     pytest.importorskip("boto3", reason="env: boto3 is not installed")
     from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: PLC0415
 
-    report_path = tmp_path / ".preflight-report.json"
+    report_path = _preflight.report_path()
     canned = {"detector_version": 1, "canned": True}
     with (
         patch("scripts.preflight.env_git.check_venv", return_value=True),
@@ -352,7 +352,6 @@ def test_main_writes_the_bucket_into_the_report(tmp_path: Path) -> None:
         ),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.emergent_north_star.preflight_bucket", return_value=canned),
-        patch("session_preflight.PREFLIGHT_REPORT", report_path),
         patch("builtins.print"),
     ):
         _preflight.main()

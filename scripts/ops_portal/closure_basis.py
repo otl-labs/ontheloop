@@ -1,9 +1,9 @@
 """The closure bases and the attested record kind update_rec's gate accepts beside a holds verdict.
 
-A leaf: closure_gate.assert_closure_basis is the one caller that raises. Every basis is decided from the STORED row
-and the clock, never from the write, a subprocess or the network (Decision 210 cl.1), so the same rule can move into
-the writer. A basis says the closer is acting on its own class of rec; it does not prove the monitor's reading. An
-attested record is the caller's claim that the operator approved: only its shape is checked.
+A leaf: closure_gate.assert_closure_basis is the one caller that raises. Every basis is decided from the STORED row,
+the source registry and the clock, never from the write, a subprocess or the network (Decision 210 cl.1), so the same
+rule can move into the writer. A basis says the closer is acting on its own class of rec; it does not prove the
+monitor's reading. An attested record is the caller's claim that the operator approved: only its shape is checked.
 """
 
 from __future__ import annotations
@@ -13,14 +13,20 @@ from datetime import datetime
 from typing import Optional
 
 from scripts.ops_portal.inactivity_predicate import INACTIVITY_MIN_AGE_DAYS, INACTIVITY_WINDOW_DAYS, is_inactive
+from scripts.ops_portal.registered_probes import starts_with_registered_probe
 
 STALE_NO_RECURRENCE = "stale_no_recurrence"
+MONITOR_CLEARED = "monitor_cleared"
 SYNTHETIC_PROBE = "synthetic_probe"
-CLOSURE_BASES: frozenset[str] = frozenset({STALE_NO_RECURRENCE, SYNTHETIC_PROBE})
+CLOSURE_BASES: frozenset[str] = frozenset({STALE_NO_RECURRENCE, MONITOR_CLEARED, SYNTHETIC_PROBE})
 
 OPERATOR_APPROVAL = "operator_approval"
 _ATTESTED_KEYS = frozenset({"rec_id", "attested", "approval_ref", "closure_verdict"})
 MAX_REF = 200
+
+# The one ci_rca monitor that files and closes its own rec shares its source with real CI failures, so its row is told
+# apart by the file it stamps.
+CI_RCA_MONITOR_FILE = "scripts/ci_rca/dedup.py"
 
 SYNTHETIC_PROBE_FINGERPRINT = hashlib.sha256(b"dedup-probe-synthetic-marker").hexdigest()
 
@@ -57,11 +63,19 @@ def attested_refusal(record: dict) -> Optional[str]:
 def basis_refusal(basis: object, existing: dict, stored_ctx: dict, *, now: Optional[datetime] = None) -> Optional[str]:
     """Why the stored row does not support `basis`, or None when it does.
 
-    synthetic_probe asks only that the row has the dedup probe's recorded shape (source ci_rca and its fixed
-    fingerprint)."""
+    monitor_cleared needs a stored acceptance that starts with a probe registered for the stored source (and the
+    monitor's own file for ci_rca). synthetic_probe asks only that the row has the dedup probe's recorded shape
+    (source ci_rca and its fixed fingerprint)."""
     source = existing.get("source")
     if not isinstance(basis, str) or basis not in CLOSURE_BASES:
         return f"unknown basis {basis!r}"
+    if basis == MONITOR_CLEARED:
+        acceptance = existing.get("acceptance")
+        if not (isinstance(source, str) and isinstance(acceptance, str) and starts_with_registered_probe(acceptance, source)):
+            return f"the stored acceptance does not start with a probe registered for source {source!r}"
+        if source == "ci_rca" and existing.get("file") != CI_RCA_MONITOR_FILE:
+            return f"the stored ci_rca row names {existing.get('file')!r}, not {CI_RCA_MONITOR_FILE}"
+        return None
     if source != "ci_rca":
         return f"the stored source is {source!r}, not ci_rca"
     if basis == SYNTHETIC_PROBE:

@@ -134,7 +134,7 @@ def _run_check(args: argparse.Namespace, result: Any, reader_factory: Callable[[
     if reader_factory is None:
         from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
-        reader_factory = read_route.make_routed_reader
+        reader_factory = read_route.make_pinned_reader
     verify.run_verify(
         Path(args.transcript),
         args.session_id,
@@ -323,7 +323,7 @@ def _cmd_verify(args: argparse.Namespace, reader_factory: Callable[[], Any] | No
     if reader_factory is None:
         from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
-        reader_factory = read_route.make_routed_reader
+        reader_factory = read_route.make_pinned_reader
     reader = reader_factory()
     result = verify.run_verify(
         args.tree,

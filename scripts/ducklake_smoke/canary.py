@@ -30,16 +30,22 @@ _CANARY_PROD_FUNCTION_NAMES = {
     "reader": "agent-platform-ducklake-reader",
     "maintenance": "agent-platform-ducklake-maintenance",
 }
-_CANARY_ZIP_KEYS = {
-    "writer": "lambda-packages/ducklake-writer.zip",
-    "reader": "lambda-packages/ducklake-reader.zip",
-    "maintenance": "lambda-packages/ducklake-maintenance.zip",
-}
 _CANARY_HANDLERS = {
     "writer": "src.lambdas.ducklake_writer.handler.handler",
     "reader": "src.lambdas.ducklake_reader.handler.handler",
     "maintenance": "src.lambdas.ducklake_maintenance.handler.handler",
 }
+
+
+def _canary_zip_keys() -> dict[str, str]:
+    """Each role's zip key, read from build-lambda.yaml under its production function name."""
+    from scripts.build_lambda_config import _build_ducklake_function_zip_keys  # noqa: PLC0415
+
+    keys = _build_ducklake_function_zip_keys()
+    missing = sorted(fn for fn in _CANARY_PROD_FUNCTION_NAMES.values() if fn not in keys)
+    if missing:
+        raise core.SmokeTestFailure(f"canary-rehearsal: {missing} not in build-lambda.yaml ducklake_function_zip_keys")
+    return {role: keys[fn] for role, fn in _CANARY_PROD_FUNCTION_NAMES.items()}
 
 
 def _aws_cmd(args_list: list[str], *, profile: str | None) -> list[str]:
@@ -279,6 +285,7 @@ def canary_rehearsal(
     # When emitting JSON on stdout, intermediate progress lines go to stderr so the pipe is clean.
     _progress_file = sys.stderr if json_output else sys.stdout
 
+    zip_keys = _canary_zip_keys()
     api_key = neon_api.fetch_api_key(profile=profile)
     project_id = project_id or os.environ.get("NEON_PROJECT_ID")
     if not project_id:
@@ -309,7 +316,7 @@ def canary_rehearsal(
                 fn_name,
                 handler=_CANARY_HANDLERS[role],
                 bucket=_bucket,
-                zip_key=_CANARY_ZIP_KEYS[role],
+                zip_key=zip_keys[role],
                 role_arn=role_arns[role],
                 layer_arns=layer_arn_list,
                 env_vars=scratch_env,

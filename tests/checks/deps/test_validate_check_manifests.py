@@ -296,3 +296,16 @@ class TestTierFieldGrammar:
         star.mkdir()
         failed = self._failed(star, _entry_src(_BASE_FIELDS + ', **{"pre_globs": ()}'))
         assert any("`**`" in f for f in failed), failed
+
+
+class TestManifestIsData:
+    def test_code_beside_the_entries_fails(self, tmp_path: Path) -> None:
+        _write_tree(tmp_path, _ENTRY_LITERAL + "ENTRIES = ENTRIES[:0]\n")
+        failed = _run(tmp_path)
+        assert any("scripts/checks/fake_domain/_manifest.py: line 4: code beyond" in f for f in failed), failed
+        assert any("single ENTRIES tuple" in f for f in failed), failed
+
+    def test_code_inside_an_entry_fails(self, tmp_path: Path) -> None:
+        _write_tree(tmp_path, _ENTRY_LITERAL.replace("Entry(name", 'Entry(owner="a".upper(), name'))
+        failed = _run(tmp_path)
+        assert any("scripts/checks/fake_domain/_manifest.py: line 3: code beyond" in f for f in failed), failed

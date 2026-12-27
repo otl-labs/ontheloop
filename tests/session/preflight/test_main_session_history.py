@@ -18,7 +18,7 @@ _OK = {
 
 
 def _run(tmp_path: Path, *, creds: str, history: object | None = None, warm_sync: object | None = None) -> dict:
-    report_path = tmp_path / ".preflight-report.json"
+    report_path = _preflight.report_path()
     with ExitStack() as stack:
         enter = stack.enter_context
         enter(patch("scripts.preflight.env_git.check_venv", return_value=True))
@@ -34,7 +34,6 @@ def _run(tmp_path: Path, *, creds: str, history: object | None = None, warm_sync
         enter(patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None))
         enter(patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None))
         enter(patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}))
-        enter(patch("session_preflight.PREFLIGHT_REPORT", report_path))
         enter(patch("builtins.print"))
         _preflight.main()
     return json.loads(report_path.read_text(encoding="utf-8"))

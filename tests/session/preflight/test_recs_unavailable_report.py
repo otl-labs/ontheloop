@@ -34,7 +34,7 @@ _NULL_FIELDS = (
 
 
 def _run(tmp_path: Path, inputs: RecsSignalInputs, capsys: pytest.CaptureFixture) -> tuple[dict, str, MagicMock]:
-    report_path = tmp_path / ".preflight-report.json"
+    report_path = _preflight.report_path()
     reader = MagicMock()
     reader.named.return_value = []
     with (
@@ -49,7 +49,6 @@ def _run(tmp_path: Path, inputs: RecsSignalInputs, capsys: pytest.CaptureFixture
         patch("session_preflight.fetch_recs_signal_inputs", return_value=inputs),
         patch("scripts.preflight._common._make_reader", return_value=reader),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-        patch("session_preflight.PREFLIGHT_REPORT", report_path),
     ):
         _preflight.main()
     return json.loads(report_path.read_text(encoding="utf-8")), capsys.readouterr().out, reader

@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 _REPO = Path(__file__).resolve().parents[2]
 PLAN = "PLAN-telemetry-read-side-session-end"
 
@@ -16,14 +18,19 @@ def _sessions() -> dict[str, Any]:
     return yaml.safe_load((_REPO / "docs/contracts/telemetry_sessions.yaml").read_text(encoding="utf-8"))
 
 
+def _above(*keys: str) -> str:
+    return comment_above((_REPO / "docs/contracts/telemetry_sessions.yaml").read_text(encoding="utf-8"), *keys)
+
+
 def _flat(text: str) -> str:
     return " ".join(str(text).split())
 
 
 def _resolved_number(contract: dict[str, Any]) -> int:
     semantics = _flat(contract["fields"]["state"]["semantics"])
-    match = re.search(rf"Decision (\d+) \({PLAN}\)", semantics)
-    assert match is not None, "state.semantics must cite 'Decision <N> (PLAN-telemetry-read-side-session-end)'"
+    match = re.search(rf"Decision (\d+) \({PLAN}\)", _above("fields", "state", "semantics"))
+    assert match is not None, f"the comment above state.semantics must cite 'Decision <N> ({PLAN})'"
+    assert f"Decision {match.group(1)}" in semantics
     return int(match.group(1))
 
 
@@ -59,7 +66,8 @@ def test_sessions_state_declares_the_turn_branches() -> None:
 
     governance = _flat(contract["governance_notes"])
     assert f"since Decision {n} it instead reads from its turns" in governance
-    assert "reads running then abandoned" in governance and "rec-4407 closed" in governance
+    assert "reads running then abandoned" in governance
+    assert "rec-4407 closed" in _above("governance_notes")
     assert f"Decision {n}" in _flat(fields["event_kind"]["dq_intent_local"]["accepted_values"]["note"])
 
     duration = fields["duration_seconds"]

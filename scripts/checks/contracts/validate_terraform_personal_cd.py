@@ -1,7 +1,7 @@
 """terraform-personal-cd contract guard (PLAN-terraform-personal-cd-split).
 
 Three legs against the CD-pipeline contract split out of terraform-cc-web-operations.yaml: (1)
-terraform/CLAUDE.md still carries a resolvable pointer to docs/contracts/terraform-personal-cd.yaml,
+terraform/AGENTS.md still carries a resolvable pointer to docs/contracts/terraform-personal-cd.yaml,
 (2) every repo-relative path the contract's own `referenced_repo_paths` list declares exists, and (3)
 no top-level section other than the shared scaffolding keys appears in both this contract and its
 sibling terraform-cc-web-operations.yaml (the split boundary; Decision 86 one subject per file).
@@ -17,7 +17,7 @@ from scripts.checks import _common, registry
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-personal-cd.yaml"
 _SIBLING_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/CLAUDE.md"
+_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
 _SHARED_SCAFFOLDING_KEYS = frozenset({"contract", "amendment_log", "referenced_repo_paths"})
 
 
@@ -27,7 +27,7 @@ def _load_yaml(path: Path) -> object:
 
 @registry.register("validate_terraform_personal_cd", owner="platform")
 def validate_terraform_personal_cd(failed: list[str], *, repo_root: Path | None = None) -> None:
-    """Fail if terraform/CLAUDE.md drops its pointer to terraform-personal-cd.yaml, if the contract
+    """Fail if terraform/AGENTS.md drops its pointer to terraform-personal-cd.yaml, if the contract
     names a repo path that does not exist, or if a section lives in both this contract and the
     terraform-cc-web-operations sibling."""
     print("\n=== terraform-personal-cd contract guard ===")

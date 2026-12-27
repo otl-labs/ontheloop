@@ -206,6 +206,7 @@ def validate_iam_policy_size(failed: list[str]) -> None:
         print("  FAIL: no policy resources discovered -- refusing to pass vacuously.")
         return
 
+    registry.examined(checked, unit="bootstrap_iam_policies")
     if not any(f.startswith(key) for f in failed):
         print(f"  PASS: all {checked} bootstrap IAM policy resources carry a size precondition naming their limit.")
 

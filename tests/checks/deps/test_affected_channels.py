@@ -1,6 +1,6 @@
-"""Unit tests for scripts/checks/deps/affected_channels.py -- the three recall channels added
-to the --pre affected-set derivation (extra-tree .py candidates, prose-mention data edges, and
-directory-reference edges for newly added files).
+"""Unit tests for scripts/checks/deps/affected_channels.py -- the recall channels added
+to the --pre affected-set derivation (extra-tree .py candidates, prose-mention data edges,
+directory-reference edges for newly added files, and role references).
 
 Derivation-level (end-to-end through derive_affected_tests) coverage of the same channels lives
 in tests/checks/deps/affected_tests/test_recall_channels.py; this module tests the primitives.
@@ -8,10 +8,23 @@ in tests/checks/deps/affected_tests/test_recall_channels.py; this module tests t
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from pathlib import Path
 
+import pytest
+
+from scripts.checks._source_roots import SourceRoot
 from scripts.checks.deps import affected_channels as ac
+from scripts.paths import current, role_rel
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+SOURCE = (SourceRoot("scripts"), SourceRoot("src"))
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestIsExtraTreePy:
@@ -19,18 +32,18 @@ class TestIsExtraTreePy:
     that quote its basename, but no import-graph node and no dedicated channel)."""
 
     def test_repo_edge_python_files_are_extra_tree(self) -> None:
-        assert ac.is_extra_tree_py("setup.py", ("tests",))
-        assert ac.is_extra_tree_py(".claude/hooks/edit_scope_guard.py", ("tests",))
-        assert ac.is_extra_tree_py(".claude/statusline.py", ("tests",))
+        assert ac.is_extra_tree_py("setup.py", ("tests",), SOURCE)
+        assert ac.is_extra_tree_py(".claude/hooks/edit_scope_guard.py", ("tests",), SOURCE)
+        assert ac.is_extra_tree_py(".claude/statusline.py", ("tests",), SOURCE)
 
     def test_first_party_trees_are_not_extra_tree(self) -> None:
-        assert not ac.is_extra_tree_py("scripts/validate.py", ("tests",))
-        assert not ac.is_extra_tree_py("src/common/config.py", ("tests",))
-        assert not ac.is_extra_tree_py("tests/test_validate.py", ("tests",))
+        assert not ac.is_extra_tree_py("scripts/validate.py", ("tests",), SOURCE)
+        assert not ac.is_extra_tree_py("src/common/config.py", ("tests",), SOURCE)
+        assert not ac.is_extra_tree_py("tests/test_validate.py", ("tests",), SOURCE)
 
     def test_non_python_is_not_extra_tree(self) -> None:
-        assert not ac.is_extra_tree_py("docs/DECISIONS.md", ("tests",))
-        assert not ac.is_extra_tree_py(".github/workflows/ci.yml", ("tests",))
+        assert not ac.is_extra_tree_py("docs/DECISIONS.md", ("tests",), SOURCE)
+        assert not ac.is_extra_tree_py(".github/workflows/ci.yml", ("tests",), SOURCE)
 
 
 class TestMentionPattern:
@@ -363,3 +376,62 @@ class TestScanReferenceChannels:
         )
         assert (precise, mention) == (expected_precise, expected_mention)
         assert expected_precise and expected_mention
+
+
+def test_distribution_dirs_name_the_folder_that_builds_a_nested_root(tmp_path: Path) -> None:
+    source = (*SOURCE, SourceRoot("packages/x/src/pkg"))
+    assert ac.distribution_dirs(tmp_path, source) == ()
+    (tmp_path / "packages/x/src").mkdir(parents=True)
+    (tmp_path / "packages/x/pyproject.toml").write_text("", encoding="utf-8")
+    built = ac.distribution_dirs(tmp_path, source)
+    assert built == ("packages/x",)
+    assert ac.new_file_reference_dirs([("M", "packages/x/LICENSE"), ("M", "packages/xy/LICENSE")], built) == ["packages/x"]
+
+
+class TestRoleReferences:
+    """A test that reads a file by its path role holds no file name, so only the role call can select it (rec-7152)."""
+
+    def test_a_changed_file_is_named_by_its_role(self) -> None:
+        assert ac.roles_naming([role_rel("arrival_declarations"), "config/ci_rca/taxonomy.yaml", "docs/none.md"]) == {
+            "arrival_declarations",
+            "ci_rca_taxonomy",
+        }
+        assert ac.roles_naming([]) == frozenset()
+
+    def test_a_folder_role_names_no_file(self) -> None:
+        folder = role_rel("plans")
+        assert folder.endswith("/")
+        assert ac.roles_naming([folder, folder.rstrip("/"), folder + "PLAN-x.yaml"]) == frozenset()
+
+    def test_a_role_outside_the_project_is_left_out(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = tmp_path / "project"
+        active = dataclasses.replace(current(), project_root=project, instance_root=project / "ontheloop")
+        monkeypatch.setattr(ac, "current", lambda: active)
+        assert ac.roles_naming(["config/ci_rca/taxonomy.yaml", "docs/DECISIONS.md"]) == {"decisions"}
+
+    @pytest.mark.parametrize(
+        ("line", "hit"),
+        [
+            ('x = role("some_role")', True),
+            ("x = role_rel('some_role')", True),
+            ('x = paths.role(\n    "some_role",\n    active)', True),
+            ('x = _role_rel("some_role")', True),
+            ('x = role("some_role_more")', False),
+            ('x = role_row("some_role")', False),
+            ('x = vendored_role("some_role")', False),
+            ('x = role(name)\ny = "some_role"', False),
+        ],
+    )
+    def test_only_a_call_that_names_the_role_is_a_precise_hit(self, tmp_path: Path, line: str, hit: bool) -> None:
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests/test_a.py").write_text(line + "\n", encoding="utf-8")
+        found = ac.scan_reference_channels(
+            tmp_path,
+            ("tests",),
+            path_literals=[],
+            quoted_patterns=[],
+            mention_basenames=[],
+            directory_paths=[],
+            role_names=frozenset({"some_role"}),
+        )
+        assert found == ({"tests/test_a.py"} if hit else set(), set(), set())

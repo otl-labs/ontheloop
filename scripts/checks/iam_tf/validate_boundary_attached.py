@@ -84,6 +84,7 @@ def validate_boundary_attached(failed: list[str]) -> None:
                     "every agent-platform-* role must carry the boundary"
                 )
 
+    registry.examined(checked, unit="agent_platform_roles")
     if not any(f.startswith(key) for f in failed):
         print(f"  PASS: all {checked} agent-platform-* roles in terraform/personal declare the boundary.")
 

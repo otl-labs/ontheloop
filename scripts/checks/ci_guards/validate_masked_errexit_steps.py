@@ -243,6 +243,7 @@ def validate_masked_errexit_steps(failed: list[str]) -> None:
     the full derivation and the positional guard rule. Filesystem-only, both presubmit tiers."""
     print("\n=== Masked-errexit inline-body guard ===")
     violations: list[str] = []
+    candidates = 0
 
     for path in scanned_workflow_files():
         try:
@@ -273,6 +274,7 @@ def validate_masked_errexit_steps(failed: list[str]) -> None:
                     continue
                 if not _is_candidate_body(run_body):
                     continue
+                candidates += 1
                 joined = _join_backslash_continuations(run_body)
                 unguarded_vars = _unguarded_assignments(joined)
                 if unguarded_vars:
@@ -284,6 +286,7 @@ def validate_masked_errexit_steps(failed: list[str]) -> None:
                         "after the abort point silently never runs."
                     )
 
+    registry.examined(candidates, unit="continue_on_error_bodies")
     if violations:
         for v in violations:
             print(f"  FAIL: {v}")

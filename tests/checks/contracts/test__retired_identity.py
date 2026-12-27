@@ -228,3 +228,27 @@ def test_registry_records_are_pinned_under_the_role_folder(tmp_path: Path) -> No
     assert pins[entries + name] == ri.REGISTRY_PINS[name]
     assert {path for path in pins if path.startswith(entries)} == {entries + name}
     assert {p for p in ri.sweep_pins() if p.startswith(entries)} == {entries + n for n in ri.REGISTRY_PINS}
+
+
+def test_identical_sibling_claude_md_is_covered_by_the_pinned_agents_md(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pins(monkeypatch, sweep={"sub/AGENTS.md": "descriptive_literals"})
+    text = f"see {_OLD}\n"
+    root = _repo(tmp_path, {"sub/AGENTS.md": text, "sub/CLAUDE.md": text})
+    assert _evaluate(_contract(), root) == []
+
+
+def test_differing_sibling_claude_md_is_not_covered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pins(monkeypatch, sweep={"sub/AGENTS.md": "descriptive_literals"})
+    root = _repo(tmp_path, {"sub/AGENTS.md": f"see {_OLD}\n", "sub/CLAUDE.md": f"see {_OLD} twice\n"})
+    unpinned = "names the retired identity but is in neither SWEEP_PINS nor SURVIVOR_PINS"
+    assert _evaluate(_contract(), root) == [f"{ri._LABEL}: sub/CLAUDE.md:1 {unpinned}"]
+
+
+def test_sibling_cover_needs_a_pinned_readable_sibling(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub/CLAUDE.md").write_text("x\n", encoding="utf-8")
+    assert not ri._covered_by_sibling_copy("sub/CLAUDE.md", {}, tmp_path)
+    assert not ri._covered_by_sibling_copy("sub/CLAUDE.md", {"sub/AGENTS.md": "descriptive_literals"}, tmp_path)
+    assert not ri._covered_by_sibling_copy("sub/other.md", {"sub/AGENTS.md": "descriptive_literals"}, tmp_path)

@@ -4,17 +4,21 @@ A directory is the parent directory of a core-tree .py file (non-recursive). A d
 module-location roots (or zero gated repository paths) at the diff base must hold zero of that kind at head, and so must
 a new subdirectory under it (it takes the base totals of its nearest ancestor holding a core-tree .py at the base, within
 the same tree). Derived from the diff base, no roster (Decision 187 cl.1). Each counter is locked on its own. This module
-imports neither counter: the host injects roots_of and gated_of, so no import cycle forms.
+imports neither counter: the host injects roots_of and gated_of, with the trees and exempt paths, so no import cycle forms.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+import subprocess
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.checks import _common
 
+RootsOf = Callable[[str], Sequence[int]]
+GatedOf = Callable[[str, str, str], list[tuple[int, str]] | None]
 _PARSE_ERRORS = (SyntaxError, ValueError, RecursionError)
 _FIX = "name the content through a path role, scripts.paths.contract, or for package data importlib.resources"
 
@@ -25,7 +29,7 @@ class _Counts:
     gated: list[tuple[str, int, str]]
 
 
-def _git(root: Path, *args: str):  # type: ignore[no-untyped-def]
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return _common.run(["git", *args], cwd=str(root), capture_output=True)
 
 
@@ -35,6 +39,14 @@ def _lines(data: bytes) -> list[str]:
 
 def _dir(rel: str) -> str:
     return rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def _by_directory(paths: Iterable[str], trees: Sequence[str]) -> dict[str, set[str]]:
+    found: defaultdict[str, set[str]] = defaultdict(set)
+    for rel in paths:
+        if _in_tree(rel, trees):
+            found[_dir(rel)].add(rel)
+    return dict(found)
 
 
 def _in_tree(rel: str, trees: Sequence[str]) -> bool:
@@ -54,11 +66,20 @@ def _listing(root: Path, failed: list[str], what: str, *args: str) -> list[str] 
 
 
 class _Lock:
-    def __init__(self, tree: Path, base: str, failed: list[str], roots_of, gated_of, trees, exempt) -> None:  # type: ignore[no-untyped-def]
+    def __init__(
+        self,
+        tree: Path,
+        base: str,
+        failed: list[str],
+        roots_of: RootsOf,
+        gated_of: GatedOf,
+        trees: Sequence[str],
+        exempt: Collection[str],
+    ) -> None:
         self.tree, self.base, self.failed = tree, base, failed
         self.roots_of, self.gated_of, self.trees, self.exempt = roots_of, gated_of, trees, exempt
-        self.base_files: set[str] = set()
-        self.head_files: set[str] = set()
+        self.base_dirs: dict[str, set[str]] = {}
+        self.head_dirs: dict[str, set[str]] = {}
         self.touched: set[str] = set()
 
     def load(self) -> bool:
@@ -70,20 +91,25 @@ class _Lock:
         others = _listing(t, f, "untracked listing", "ls-files", "-z", "--others", "--exclude-standard", "--", *globs)
         if base_all is None or changed is None or tracked is None or others is None:
             return False
-        self.base_files = {p for p in base_all if _in_tree(p, self.trees)}
-        self.head_files = {p for p in (*tracked, *others) if _in_tree(p, self.trees) and (t / p).is_file()}
+        self.base_dirs = _by_directory(base_all, self.trees)
+        self.head_dirs = _by_directory((p for p in (*tracked, *others) if (t / p).is_file()), self.trees)
         self.touched = set(changed) | set(others)
         return True
 
     def read(self, rel: str, side: str) -> str | None:
-        if side == "base" and rel in self.touched:
+        """The text of one side; None, with a finding, when it cannot be read. A base file the tree lacks is read from git."""
+        if side == "base" and (rel in self.touched or not (self.tree / rel).is_file()):
             shown = _git(self.tree, "show", f"{self.base}:{rel}")
             if shown.returncode != 0:
                 err = shown.stderr.decode("utf-8", errors="replace").strip()
                 self.failed.append(f"zero lock: git show {self.base}:{rel} failed: {err}")
                 return None
             return shown.stdout.decode("utf-8", errors="replace")
-        return (self.tree / rel).read_text(encoding="utf-8", errors="replace")
+        try:
+            return (self.tree / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            self.failed.append(f"zero lock: cannot read {rel}: {exc}")
+            return None
 
     def count(self, rel: str, side: str) -> tuple[list[int], list[tuple[int, str]]] | None:
         text = self.read(rel, side)
@@ -97,16 +123,14 @@ class _Lock:
         return None if gated is None else (roots, gated)
 
     def base_directory(self, directory: str) -> str | None:
-        base_dirs = {_dir(p) for p in self.base_files}
-        if directory in base_dirs:
+        if directory in self.base_dirs:
             return directory
         top = _tree_of(directory, self.trees)
         parents = [a for a in _ancestors(directory) if _tree_of(a, self.trees) == top]
-        return next((a for a in parents if a in base_dirs), None)
+        return next((a for a in parents if a in self.base_dirs), None)
 
     def totals(self, base_dir: str, directory: str) -> tuple[_Counts, _Counts]:
-        base_set = {p for p in self.base_files if _dir(p) == base_dir}
-        head_set = {p for p in self.head_files if _dir(p) == directory}
+        base_set, head_set = self.base_dirs[base_dir], self.head_dirs.get(directory, set())
         base_total, head_total = _Counts([], []), _Counts([], [])
         for rel in sorted(base_set | head_set):
             sides = {}
@@ -148,8 +172,8 @@ def check_zero_dirs(
     pairs: Sequence[tuple[str, str]],
     failed: list[str],
     *,
-    roots_of: Callable[[str], Sequence[int]],
-    gated_of: Callable[[str, str, str], list[tuple[int, str]] | None],
+    roots_of: RootsOf,
+    gated_of: GatedOf,
     trees: Sequence[str],
     exempt: Collection[str],
 ) -> None:

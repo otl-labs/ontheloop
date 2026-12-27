@@ -138,7 +138,7 @@ FILES = {
         }
     ),
     "docs/contracts/north-star.yaml": NORTH_STAR,
-    "docs/contracts/glossary.yaml": "read_as:\n  noted_decisions: [9001, 9002, 5]\n",
+    role_rel("glossary_read_as"): "read_as:\n  noted_decisions: [9001, 9002, 5]\n",
     "docs/contracts/other.yaml": "decisions_cited: [9001, 5]\nnote: Decision 9002 cl.3 is cited here\n",
     "docs/contracts/approval-routing.yaml": (
         "gated:\n  files:\n    - docs/DECISIONS.md\n    - '**/CLAUDE.md'\n  yaml_keys:\n"
@@ -162,6 +162,7 @@ FILES = {
         "      import sys\n      t = open('docs/DECISIONS.md').read()\n"
         "      sys.exit(0 if 'ZZZ-BODY-PIN' in t.split('## Decision 9002:')[1] else 1)\n"
     ),
+    "pyproject.toml": '[tool.mypy]\nfiles = ["scripts", "src", "packages/x/src/lib"]\n',
     "AGENTS.md": "Rule per Decision 9001 point 2.\nAlso Decision 9002, then Decision 9002 again, and dec-009001.\n",
     "scripts/mod.py": '# Decision 9002 in a comment\nNAME = "Decision 9002 cl.4"\n',
 }

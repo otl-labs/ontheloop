@@ -7,8 +7,14 @@ from pathlib import Path
 import pytest
 
 from scripts.recs_related import terms as tm
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path, "scripts", "packages/x/src/lib")
 
 
 def _by_kind(items: list[tm.Term]) -> dict[str, list[str]]:
@@ -51,6 +57,15 @@ class TestTerms:
         got = _by_kind(tm.derive_terms("scripts/recs_related/__init__.py", tmp_path))
         assert got[tm.KIND_MODULE] == ["scripts.recs_related"]
         assert tm.KIND_STEM not in got
+
+    def test_a_declared_package_below_the_top_level_is_named_by_its_import_name(self, tmp_path: Path):
+        got = _by_kind(tm.derive_terms("packages/x/src/lib/core.py", tmp_path))
+        assert got[tm.KIND_MODULE] == ["lib.core"]
+
+    def test_undeclared_source_roots_drop_only_the_module_term(self, tmp_path: Path):
+        (tmp_path / "pyproject.toml").unlink()
+        got = _by_kind(tm.derive_terms("scripts/tool.py", tmp_path))
+        assert tm.KIND_MODULE not in got and got[tm.KIND_PATH] == ["scripts/tool.py"]
 
     def test_tiny_stem_is_skipped(self, tmp_path: Path):
         assert tm.KIND_STEM not in _by_kind(tm.derive_terms("docs/ab.md", tmp_path))
