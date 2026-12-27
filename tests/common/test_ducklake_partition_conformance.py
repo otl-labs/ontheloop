@@ -128,7 +128,7 @@ def test_history_partition_is_one_file_per_calendar_day(con: Any, table: str | N
     for i, ts in enumerate(_PROBE_DAYS):
         _insert_history_row(con, spec, ulid=f"01PROBE{i}", merge_key_value=f"probe-{i}", created_ts=ts)
 
-    con.execute(f"CALL ducklake_merge_adjacent_files('{CATALOG_ALIAS}')")
+    con.execute(f"CALL ducklake_merge_adjacent_files('{CATALOG_ALIAS}')").fetchall()
 
     layout = _partition_layout(con, CATALOG_ALIAS, spec.history_table)
 
