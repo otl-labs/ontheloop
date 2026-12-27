@@ -7,6 +7,7 @@ import importlib
 import os
 import re
 import subprocess
+import symtable
 import sys
 from pathlib import Path
 from unittest import mock
@@ -211,15 +212,11 @@ def test_import_time_read_finder_flags_each_form() -> None:
 _SEEN_BY_MYPY = {"src.common.ducklake_runtime": "rec-7357"}
 
 
-def _binds_lazy_hook(body: list[ast.stmt]) -> bool:
-    # Not seen: __getattr__ set through globals() or setattr. mypy does not see those either.
-    for node in body:
-        if isinstance(node, ast.If) and (_binds_lazy_hook(node.body) or _binds_lazy_hook(node.orelse)):
-            return True
-        names = [node] if isinstance(node, ast.FunctionDef) else getattr(node, "targets", [])
-        if any("__getattr__" in (getattr(n, "name", None), getattr(n, "id", None)) for n in names):
-            return True
-    return False
+def _binds_lazy_hook(text: str) -> bool:
+    """Whether the module binds __getattr__ at its top level, in any block and by any statement."""
+    # Not seen: __getattr__ set through globals(), setattr or a function's global statement.
+    names = symtable.symtable(text, "module", "exec")
+    return "__getattr__" in names.get_identifiers() and names.lookup("__getattr__").is_local()
 
 
 def _lazy_modules() -> dict[str, Path]:
@@ -228,16 +225,17 @@ def _lazy_modules() -> dict[str, Path]:
     found: dict[str, Path] = {}
     for path in python_files(REPO):
         text = path.read_text(encoding="utf-8")
-        if "__getattr__" in text and _binds_lazy_hook(ast.parse(text).body):
+        if "__getattr__" in text and _binds_lazy_hook(text):
             found[str(path_to_module(path.relative_to(REPO).as_posix(), roots))] = path
     return found
 
 
 def _declared(path: Path) -> set[str]:
-    """The names a lazy module declares for mypy: bare annotations, and the portal's re-exported functions."""
-    body = ast.parse(path.read_text(encoding="utf-8")).body
-    bare = {ast.unparse(node.target) for node in body if isinstance(node, ast.AnnAssign) and node.value is None}
-    return bare | (ops_data_portal._LAZY_DECISIONS_NAMES if path == Path(ops_data_portal.__file__) else set())
+    """The names a lazy module declares for mypy: bare annotations no function fills later, and the portal's functions."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    filled = {name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names}
+    names = {ast.unparse(node.target) for node in tree.body if isinstance(node, ast.AnnAssign) and node.value is None}
+    return (names - filled) | (ops_data_portal._LAZY_DECISIONS_NAMES if path == Path(ops_data_portal.__file__) else set())
 
 
 def _mypy_errors(modules: dict[str, Path], reads: list[tuple[str, str]], tmp_path: Path) -> list[tuple[str, str]]:
@@ -282,9 +280,31 @@ def test_declared_lazy_attributes_are_served() -> None:
 
 
 def test_lazy_hook_finder_sees_each_form() -> None:
-    def seen(text: str) -> bool:
-        return _binds_lazy_hook(ast.parse(text).body)
-
+    seen = _binds_lazy_hook
     assert seen("def __getattr__(name): ...\n") and seen("__getattr__ = f\n")
     assert seen("if x:\n    pass\nelse:\n    __getattr__ = f\n")
+    assert seen("__getattr__: Hook = f\n") and seen("from m import hook as __getattr__\n")
     assert not seen("class C:\n    def __getattr__(self, name): ...\n") and not seen("x = '__getattr__'\n")
+
+
+_BLOCKS = {
+    "try": "try:\n    {}\nfinally:\n    pass\n",
+    "except": "try:\n    pass\nexcept E:\n    {}\n",
+    "finally": "try:\n    pass\nfinally:\n    {}\n",
+    "with": "with x:\n    {}\n",
+    "for": "for y in x:\n    {}\n",
+    "while": "while x:\n    {}\n",
+    "match": "match x:\n  case 1:\n    {}\n",
+}
+
+
+@pytest.mark.parametrize("block", _BLOCKS.values(), ids=_BLOCKS)
+def test_lazy_hook_finder_sees_try_and_with_blocks(block: str) -> None:
+    assert _binds_lazy_hook(block.format("def __getattr__(name): ..."))
+    assert not _binds_lazy_hook(block.format("def other(__getattr__): ..."))
+
+
+def test_name_a_function_fills_is_not_a_declared_lazy_name(tmp_path: Path) -> None:
+    module = tmp_path / "module.py"
+    module.write_text("LAZY: int\nCACHE: int\ndef fill():\n    global CACHE\n    CACHE = LAZY = 1\n", encoding="utf-8")
+    assert _declared(module) == {"LAZY"}
