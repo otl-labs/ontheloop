@@ -3,8 +3,9 @@
 Pure and read-only: the head snapshot is walked and read as bytes, never imported, executed or installed. Terms are each
 changed path, the import name of a changed .py under one of the caller's source roots (main's list, never the head's), and
 each top-level or class-level def or class name in a changed .py that the change edits or removes. One whole-tree pass
-matches the escaped terms as whole words. Past MAX_TERMS the RANKS order says which terms are kept, terms_not_searched
-counts the rest by kind, and each term is one line of the JSON, because read_input serves whole lines.
+matches the escaped terms as whole words, and counts `from package import module` as naming package.module. Past MAX_TERMS
+the RANKS order says which terms are kept, terms_not_searched counts the rest by kind, and each term is one line of the
+JSON, because read_input serves whole lines.
 """
 
 from __future__ import annotations
@@ -69,13 +70,16 @@ def _defs(tree: ast.AST) -> list[tuple[str, int, int]]:
     return out
 
 
-def _parse(text: str | None) -> list[tuple[str, int, int]] | None:
-    if text is None:
-        return None
+def _tree(text: str) -> ast.Module | None:
     try:
-        return _defs(ast.parse(text))
+        return ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
+
+
+def _parse(text: str | None) -> list[tuple[str, int, int]] | None:
+    tree = None if text is None else _tree(text)
+    return None if tree is None else _defs(tree)
 
 
 def _changed_head_lines(old: str | None, new: str) -> set[int]:
@@ -164,6 +168,25 @@ def _rank(per_file: dict[str, list[int]], folders: tuple[str, ...]) -> list[tupl
     return out
 
 
+def _whole_words(words: list[str]) -> re.Pattern[str]:
+    return re.compile(f"(?<![{WORD}])(?:" + "|".join(re.escape(w) for w in words) + f")(?![{WORD}])")
+
+
+def _from_imports(rel: str, text: str, modules: set[str], roots: tuple[SourceRoot, ...]) -> dict[int, set[str]]:
+    """{line: the searched modules it imports as `from package import module`}; a relative import needs a source root."""
+    own = (path_to_module(rel, roots) or "").split(".")
+    package = own if rel.endswith("/__init__.py") else own[:-1]
+    found: dict[int, set[str]] = {}
+    for node in ast.walk(_tree(text) or ast.Module([], [])):
+        if isinstance(node, ast.ImportFrom) and node.level <= len(package):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            prefix = ".".join([*base, *([node.module] if node.module else [])])
+            for alias in node.names:
+                if f"{prefix}.{alias.name}" in modules:
+                    found.setdefault(alias.lineno, set()).add(f"{prefix}.{alias.name}")
+    return found
+
+
 def reference_hits(
     root: Path,
     files: list[dict[str, Any]],
@@ -180,7 +203,9 @@ def reference_hits(
     scanned = skipped = 0
     if terms:
         ordered = sorted((t for t, _, _ in terms), key=len, reverse=True)
-        combined = re.compile(f"(?<![{WORD}])(?:" + "|".join(re.escape(t) for t in ordered) + f")(?![{WORD}])")
+        combined = _whole_words(ordered)
+        modules = {t for t, kind, _ in terms if kind == "module" and "." in t}
+        last_names = _whole_words([m.rpartition(".")[2] for m in modules])
         for current, dirs, names in os.walk(root, followlinks=False):
             dirs[:] = sorted(d for d in dirs if d != ".git" and not os.path.islink(os.path.join(current, d)))
             for name in sorted(names):
@@ -194,10 +219,12 @@ def reference_hits(
                     skipped += 1
                     continue
                 scanned += 1
-                if not combined.search(text):
+                parse = modules and rel.endswith(".py") and last_names.search(text)
+                imported = _from_imports(rel, text, modules, roots) if parse else {}
+                if not imported and not combined.search(text):
                     continue
                 for number, line in enumerate(text.split("\n"), 1):
-                    for match in set(combined.findall(line)):
+                    for match in set(combined.findall(line)) | imported.get(number, set()):
                         totals[match] += 1
                         lines = found[match].setdefault(rel, [])
                         if len(lines) < PER_FILE_KEPT:
