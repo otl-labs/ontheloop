@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 319: A release ships a decision when a shipped mechanism declares a typed enforces edge to it or a reviewed include row names it -- a citation in prose is never an edge (amends Decision 196 clause 5) (Decided)
+## Decision 320: A release ships a decision when a shipped mechanism declares a typed enforces edge to it or a reviewed include row names it -- a citation in prose is never an edge (amends Decision 196 clause 5) (Decided)
 
 ```yaml
-number: 319
+number: 320
 status: Decided
 decided_date: "2026-12-27"
 kind:
@@ -29,7 +29,7 @@ delegates:
 
 **Status:** Decided
 **Date:** 2026-12-27
-**Warehouse ID:** dec-319 (per Decision 84 backfill)
+**Warehouse ID:** dec-320 (per Decision 84 backfill)
 
 **Problem:** Decision 196 cl.5 ships a decision when a shipped mechanism cites it. Shipped files cite decisions for
 their history as often as for their rules, so the literal test kept 215 of 228 live decisions (audit RB-05, #2407): that
@@ -77,7 +77,7 @@ rec-6874 for contracts, skills and commands, none of which ships yet. Whether an
 plan critique and review.
 
 ```yaml reversal-conditions
-decision: 319
+decision: 320
 review_by: 2027-07-15
 on_trigger: "re-decide via /plan"
 conditions:
@@ -96,10 +96,10 @@ conditions:
 
 ---
 
-## Decision 318: Who approves the list of decisions a release ships -- the operator approves every include row, the first complete list and the loss of a decision a release has shipped, and reads other changes as notice (amends Decision 279 clause 1) (Decided)
+## Decision 319: Who approves the list of decisions a release ships -- the operator approves every include row, the first complete list and the loss of a decision a release has shipped, and reads other changes as notice (amends Decision 279 clause 1) (Decided)
 
 ```yaml
-number: 318
+number: 319
 status: Decided
 decided_date: "2026-12-27"
 kind:
@@ -119,7 +119,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2026-12-27
-**Warehouse ID:** dec-318 (per Decision 84 backfill)
+**Warehouse ID:** dec-319 (per Decision 84 backfill)
 
 **Problem:** The list of decisions a release ships is generated from edges written in code, and Decision 279 leaves code
 ungated, so an ordinary merge could change what adopters receive. Gating every edge instead would put an approval run on
@@ -149,7 +149,7 @@ the list for checks, and rec-6873 for hooks; cl.3 -- residual owned by rec-5580,
 cl.4 -- the notice digest, once rec-6870 creates the list.
 
 ```yaml reversal-conditions
-decision: 318
+decision: 319
 review_by: 2027-07-15
 on_trigger: "re-decide via /plan"
 conditions:
@@ -3458,7 +3458,7 @@ conditions:
 **Related:** Decisions 117, 127, 167, 177, 181, 185, 196, 221, 226, 232, 233, 235, 247; T4.29, T4.33, T4.36, T4.38;
 rec-2827, rec-4080, rec-5137.
 
-> **Amended by Decision 318 (2026-12-27):** Clause 1's gated set gains config/release/tier_b_include.yaml, and two changes outside the map also need the operator's approval: the first complete list of decisions a release ships, and taking off that list a decision a release has shipped (Decision 318 cl.1-3).
+> **Amended by Decision 319 (2026-12-27):** Clause 1's gated set gains config/release/tier_b_include.yaml, and two changes outside the map also need the operator's approval: the first complete list of decisions a release ships, and taking off that list a decision a release has shipped (Decision 319 cl.1-3).
 
 ---
 
@@ -9483,7 +9483,7 @@ conditions:
 
 > **Amended by Decision 296 (2026-12-01):** Clause 8's sequencing changes: Tier B's id prefixes, membership edges, snapshot and the otl init specification are MVP work on the live release item (rec-5562); the per-file decision split and otl init itself stay post-MVP on T4.24 (Decision 296 cl.8).
 
-> **Amended by Decision 319 (2026-12-27):** Clause 5's test is replaced: a decision ships in Tier B when a shipped mechanism declares a typed `enforces` edge to it, or a reviewed include row names it with a reason. A prose citation is never an edge, and an edge to a superseded decision fails until it is re-pointed (Decision 319 cl.1-5).
+> **Amended by Decision 320 (2026-12-27):** Clause 5's test is replaced: a decision ships in Tier B when a shipped mechanism declares a typed `enforces` edge to it, or a reviewed include row names it with a reason. A prose citation is never an edge, and an edge to a superseded decision fails until it is re-pointed (Decision 320 cl.1-5).
 
 ---
 
