@@ -78,6 +78,34 @@ def main_assert_converged(
     return 0
 
 
+_RECORD_STATES: dict[str, Optional[str]] = {
+    "green": None,
+    "no-pending-gated": "pending_gated",
+    "no-pending-codification": "pending_codification",
+}
+
+
+def main_assert_record(state: Optional[str], *, s3_client: Any) -> int:
+    """`--assert-record <green|no-pending-gated|no-pending-codification>` read-only probe: 0 when the stored convergence
+    record is green and, for the no-pending states, carries no such marker; 1 when not; 2 for a missing or unknown state, no
+    record or a failed read. A red record never holds: an escalation removes the marker as it turns the record red."""
+    if state not in _RECORD_STATES:
+        print(f"{_UNMEASURABLE}: state {state!r} is not one of {sorted(_RECORD_STATES)}")
+        return 2
+    try:
+        record = read_convergence_record(s3_client)
+        if not isinstance(record, dict) or "status" not in record:
+            print(f"{_UNMEASURABLE}: no readable convergence record")
+            return 2
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
+        return 2
+    marker = _RECORD_STATES[state]
+    held = record["status"] == "green" and not (marker and record.get(marker))
+    print(f"[convergence_health] assert_record {state}: {'OK' if held else 'NOT HELD'} (status={record['status']})")
+    return 0 if held else 1
+
+
 def main_assert_no_drift(
     channel: Optional[str],
     profile: Optional[str] = None,

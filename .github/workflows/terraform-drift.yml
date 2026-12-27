@@ -278,9 +278,12 @@ jobs:
             exit 0
           fi
 
+          # file_rec <record state> <portal flags>: the acceptance is the registered probe for that state.
           file_rec() {
+            local probe
+            probe=$(.venv/bin/python -c "from scripts.ops_portal.acceptance_lint import registered_probe; print(registered_probe('tf_drift', '--assert-record'))")
             .venv/bin/python -m scripts.ops_data_portal --file-rec --source tf_drift --effort S --verification-tier V2 \
-              --file ".github/workflows/terraform-drift.yml" "$@"
+              --file ".github/workflows/terraform-drift.yml" --acceptance "$probe $1" "${@:2}"
           }
 
           if [ "$VERDICT" = "pending_codification" ]; then
@@ -302,22 +305,19 @@ jobs:
                 exit 0 ;;
               escalated)
                 echo "::error::CONVERGENCE_STALE_MARKER_ESCALATED a pending_codification marker exceeded its bounded age; escalated to red this cycle."
-                file_rec --priority High --risk medium \
+                file_rec green --priority High --risk medium \
                   --title "Terraform drift check escalated a stale pending delta to a red convergence record" \
-                  --context "A pending_codification marker exceeded the 2.0h bound and the convergence record turned red (drift run ${RUN_URL}).${PENDING_RUN_URL:+ A gated change is waiting (${PENDING_RUN_URL}${PENDING_PR_TEXT}); if the record carries stale_gated_approval it is an unapproved gated change, not out-of-band drift: approve or reject the waiting tf-gated-apply run (after a rejection use acknowledge-and-retry).} Otherwise review the delta and resolve via the dispatch-ack apply path (Decision 183)." \
-                  --acceptance "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - | grep -q 'status.: .green'"
+                  --context "A pending_codification marker exceeded the 2.0h bound and the convergence record turned red (drift run ${RUN_URL}).${PENDING_RUN_URL:+ A gated change is waiting (${PENDING_RUN_URL}${PENDING_PR_TEXT}); if the record carries stale_gated_approval it is an unapproved gated change, not out-of-band drift: approve or reject the waiting tf-gated-apply run (after a rejection use acknowledge-and-retry).} Otherwise review the delta and resolve via the dispatch-ack apply path (Decision 183)."
                 exit 0 ;;
               pending_gated)
-                file_rec --priority Medium --risk low \
+                file_rec no-pending-gated --priority Medium --risk low \
                   --title "Terraform drift check found a pending-gated delta (not out-of-band drift)" \
-                  --context "Scheduled terraform plan (T2.24) detected a state-vs-code delta explained by a routed-pending gated apply awaiting human review (${PENDING_RUN_URL}${PENDING_PR_TEXT}) -- NOT out-of-band infra drift. Approve or reject the gated apply in GitHub Actions; left unapproved past the 2.0h bound the record turns red as an unapproved gated change." \
-                  --acceptance "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - | grep -qv pending_gated"
+                  --context "Scheduled terraform plan (T2.24) detected a state-vs-code delta explained by a routed-pending gated apply awaiting human review (${PENDING_RUN_URL}${PENDING_PR_TEXT}) -- NOT out-of-band infra drift. Approve or reject the gated apply in GitHub Actions; left unapproved past the 2.0h bound the record turns red as an unapproved gated change."
                 exit 0 ;;
             esac
-            file_rec --priority Medium --risk low \
+            file_rec no-pending-codification --priority Medium --risk low \
               --title "Terraform drift check found a pending-codification delta (state ahead of code, not drift)" \
-              --context "Scheduled terraform plan (T2.24) measured resource_changes with no out-of-band drift behind it -- a benign code-behind-state delta (e.g. an operator-sanctioned split-apply), not out-of-band infra drift (Decision 190). Status stays at its PRIOR value with a pending_codification marker; a plan_ec==0 cycle self-clears it, and one left unresolved past its bounded age escalates to red automatically." \
-              --acceptance "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - | grep -qv pending_codification"
+              --context "Scheduled terraform plan (T2.24) measured resource_changes with no out-of-band drift behind it -- a benign code-behind-state delta (e.g. an operator-sanctioned split-apply), not out-of-band infra drift (Decision 190). Status stays at its PRIOR value with a pending_codification marker; a plan_ec==0 cycle self-clears it, and one left unresolved past its bounded age escalates to red automatically."
             echo "pending_codification tf_drift rec filed via ops portal."
             exit 0
           fi
@@ -340,10 +340,9 @@ jobs:
 
           # File the drift rec via the ops portal (Single Portal Invariant -- no outbox, fail loud).
           # source=tf_drift is a CLI arg validated against source_registry.yaml at write time.
-          file_rec --priority High --risk medium \
+          file_rec green --priority High --risk medium \
             --title "Terraform drift detected in sandbox: out-of-band infra change" \
-            --context "Scheduled terraform plan (T2.24) detected a state-vs-code delta in the sandbox environment. The convergence record has been flipped red. Review the drift in GitHub Actions run ${RUN_URL} and resolve via the dispatch-ack apply path (terraform-apply-sandbox workflow_dispatch naming this run URL or the rec id)." \
-            --acceptance "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - | grep -q green"
+            --context "Scheduled terraform plan (T2.24) detected a state-vs-code delta in the sandbox environment. The convergence record has been flipped red. Review the drift in GitHub Actions run ${RUN_URL} and resolve via the dispatch-ack apply path (terraform-apply-sandbox workflow_dispatch naming this run URL or the rec id)."
           echo "tf_drift rec filed via ops portal."
 
       - name: Self-clear a resolved pending_codification marker (ec=0, Decision 190)
