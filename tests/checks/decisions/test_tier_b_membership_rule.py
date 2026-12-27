@@ -1,4 +1,4 @@
-"""The rule for which decisions a release ships, its approval gate and the include list (rec-6869, Decision 196 cl.5).
+"""The rule for which decisions a release ships, its approval gate and the include list (rec-6869; amends Decision 196 cl.5).
 
 Each Decision number is resolved from docs/decisions-index.json by the entry's title, never hard-coded.
 """
@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.roadmap import approval_routing
 from tests.fixtures.decision_entry import decision_entry
 
 pytestmark = pytest.mark.unit
@@ -99,6 +100,8 @@ def test_membership_gate_is_recorded_and_the_include_list_is_gated() -> None:
     assert f"> **Amended by Decision {number} (" in old
     gated = yaml.safe_load((_REPO / "docs/contracts/approval-routing.yaml").read_text(encoding="utf-8"))["gated"]
     assert _INCLUDE in gated["files"]
+    routed = approval_routing.gated_changes(approval_routing.load_map(_REPO, None), _REPO, "HEAD", None, [_INCLUDE])
+    assert (_INCLUDE, "gated.files") in routed
 
 
 def test_include_rows_name_live_decisions_with_a_reason() -> None:
