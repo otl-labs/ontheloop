@@ -10,8 +10,9 @@ import yaml
 from scripts.checks import _common
 from scripts.checks.ops_governance.check_source_registry import SCANNED_PATHS, _reference_findings, check_source_registry
 from scripts.ops_portal.rec_write_guidance import load_source_registry, registry_ids
-from scripts.paths import contract_rel, role_rel
+from scripts.paths import contract_rel, role_rel, use_project
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
+from tests.fixtures.project_root import make_fixture_project
 
 
 def _mk_entry(cid: str) -> dict:
@@ -53,6 +54,7 @@ class TestScannedPaths:
             "scripts/checks/decisions/append_only_census_recs.py",
             "scripts/telemetry_verify/alarms.py",
             "scripts/ci/actions_capacity_alarm.py",
+            "scripts/ci/telemetry_alarm_recs.py",
             "scripts/convergence_health/dispatch_integrity.py",
             "scripts/preflight/reversal_reviews.py",
             "scripts/feedback_loop/proposals.py",
@@ -205,6 +207,25 @@ class TestCheckSourceRegistry:
             failed: list[str] = []
             check_source_registry(failed)
         assert "Source registry CI guard" in failed
+
+    def test_the_telemetry_alarm_recorder_is_read(self, tmp_path: Path) -> None:
+        """The real recorder's source literal passes the real registry and fails once the registry lacks it."""
+
+        root = make_fixture_project(tmp_path)
+        registry = root / role_rel("source_registry")
+        for path in (registry, root / "scripts/ci/telemetry_alarm_recs.py"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text((_common.ROOT / path.relative_to(root)).read_text(encoding="utf-8"), encoding="utf-8")
+
+        failed: list[str] = []
+        with use_project(root):
+            check_source_registry(failed)
+            assert failed == []
+            data = yaml.safe_load(registry.read_text(encoding="utf-8"))
+            data["entries"] = [e for e in data["entries"] if e["canonical_id"] != "telemetry_verify"]
+            registry.write_text(yaml.dump(data), encoding="utf-8")
+            check_source_registry(failed)
+        assert failed == ["Source registry CI guard"]
 
     def test_producer_module_with_registered_literal_passes(self, tmp_path: Path) -> None:
         """The mirror-image positive case: a producer module hardcoding an ALREADY-registered
