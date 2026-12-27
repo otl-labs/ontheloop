@@ -6,9 +6,14 @@ at 474 SLOC and stays untouched (Decision 128 decompose-never-raise; out of scop
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
+import yaml
 
 from scripts.checks import _common
 from scripts.checks._terraform import (
@@ -210,3 +215,98 @@ class TestTrackedLockDiscovery:
             "terraform/organization/.terraform.lock.hcl",
             "terraform/personal/.terraform.lock.hcl",
         ]
+
+
+_INIT = re.compile(r"\bterraform(?:\s+-chdir=\S+)?\s+init\b")
+_QUOTED_OR_COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*')|(?<![^\s;&|()])#.*""")
+_SEPARATOR = re.compile(r"\|\||&&|[;|]|(?<![<>])&(?!>)")
+_TEXT = re.compile(r"""(?:echo|printf)\s|\w+=["']""")
+_SUBSTITUTED = re.compile(r"(?:\$\(|`)[^)`]*" + _INIT.pattern)
+_ACTION = ".github/actions/terraform-init-retry/action.yml"
+
+
+def _init_commands(script: str) -> list[str]:
+    """Each `terraform [-chdir=X] init` command of a shell script; comments and echoed or assigned text are not commands."""
+    lines = [_QUOTED_OR_COMMENT.sub(lambda m: m.group(1) or "", line) for line in script.replace("\\\n", " ").splitlines()]
+    segments = [segment.strip() for line in lines for segment in _SEPARATOR.split(line)]
+    return [s for s in segments if _INIT.search(s) and (not _TEXT.match(s) or _SUBSTITUTED.search(s))]
+
+
+def _run_bodies(node: object) -> list[str]:
+    if isinstance(node, list):
+        return [body for item in node for body in _run_bodies(item)]
+    if isinstance(node, dict):
+        own = [node["run"]] if isinstance(node.get("run"), str) else []
+        return own + [body for value in node.values() for body in _run_bodies(value)]
+    return []
+
+
+def _ci_init_commands() -> dict[str, list[str]]:
+    root = _common.ROOT
+    documents = [*root.glob(".github/workflows/*.yml"), *root.glob(".github/actions/*/action.yml")]
+    scripts = {path: [path.read_text(encoding="utf-8")] for path in root.glob("scripts/ci/*.sh")}
+    bodies = {path: _run_bodies(yaml.safe_load(path.read_text(encoding="utf-8"))) for path in documents} | scripts
+    found = {
+        str(path.relative_to(root)): [c for body in texts for c in _init_commands(body)] for path, texts in bodies.items()
+    }
+    return {name: commands for name, commands in found.items() if commands}
+
+
+class TestCommittedInitsAreReadonly:
+    def test_every_ci_init_is_readonly(self) -> None:
+        commands = _ci_init_commands()
+        assert {_ACTION, ".github/workflows/terraform-provider-mirror-seed.yml", "scripts/ci/provider_mirror_seed.sh"} <= set(
+            commands
+        )
+        assert [f"{name}: {c}" for name, found in commands.items() for c in found if "-lockfile=readonly" not in c] == []
+
+    @pytest.mark.parametrize(
+        ("script", "expected"),
+        [
+            ("terraform init -input=false", 1),
+            ('out=$(terraform init "$X" 2>&1)', 1),
+            ('bash quiet.sh log -- terraform -chdir="$DIR" init -a || exit 1', 1),
+            ("terraform -chdir=a \\\n  init -b", 1),
+            ("terraform init -a && terraform init -b", 2),
+            ("# terraform init", 0),
+            ('echo "terraform init transient error"', 0),
+            ("terraform plan -input=false", 0),
+            ('echo "$(terraform init)"', 1),
+            ('echo "$(date): terraform init failed"', 0),
+            ("echo start & terraform init", 1),
+            ('msg="terraform init failed"', 0),
+            ('printf "%s" "terraform init failed"', 0),
+            ('echo "a # b"; terraform init', 1),
+        ],
+    )
+    def test_init_command_forms(self, script: str, expected: int) -> None:
+        assert len(_init_commands(script)) == expected
+
+    def test_a_flag_in_a_trailing_comment_does_not_count(self) -> None:
+        assert _init_commands("terraform init -input=false # -lockfile=readonly") == ["terraform init -input=false"]
+
+    def test_shared_action_passes_the_flag_to_terraform(self, tmp_path: Path) -> None:
+        """Runs the action's own init script against a stub terraform and reads the arguments it received."""
+        stub = tmp_path / "terraform"
+        stub.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$ARGS_LOG"\n', encoding="utf-8")
+        stub.chmod(0o755)
+        log = tmp_path / "args"
+        action = yaml.safe_load((_common.ROOT / _ACTION).read_text(encoding="utf-8"))
+        env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "ARGS_LOG": str(log), "BACKEND_CONFIG": "b.hcl"}
+        subprocess.run(["bash", "-e", "-c", action["runs"]["steps"][0]["run"]], env=env, cwd=tmp_path, check=True)
+        assert log.read_text(encoding="utf-8").splitlines() == [
+            "init",
+            "-input=false",
+            "-lockfile=readonly",
+            "-backend-config=b.hcl",
+        ]
+
+    @pytest.mark.parametrize(
+        ("section", "key"),
+        [("provider_init_and_mirror", "backend_region"), ("tfvars_and_remote_state_recovery", "state_location")],
+    )
+    def test_hand_run_init_instructions_are_readonly(self, section: str, key: str) -> None:
+        contract = yaml.safe_load(
+            (_common.ROOT / "docs/contracts/terraform-cc-web-operations.yaml").read_text(encoding="utf-8")
+        )
+        assert "-lockfile=readonly" in contract[section][key]
