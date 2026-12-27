@@ -1,0 +1,111 @@
+schema_version: 1
+slug: telemetry-alarm-stop
+tldr: |-
+  A new direction Decision: four hours after a telemetry alarm's recommendation opens, every agent stops editing,
+  committing and pushing until the alarm is off and its cause is recorded, or the operator releases it on GitHub.
+  Repairing that alarm or a red on main, answering the operator, merging finished pull requests and CI carry on. A
+  release lasts until that alarm fires again. If the alarms cannot be read for four hours, work stops too. The stop
+  is a signal to the operator, not a lock. coordinator.yaml gains one matching halts row.
+blocks:
+- id: decision-entry
+  file: docs/DECISIONS.md
+  before: |
+    The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
+  after: |
+    The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
+
+    ## Decision {{N}}: A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)
+
+    ```yaml
+    number: {{N}}
+    status: Decided
+    decided_date: "{{DATE}}"
+    kind:
+      value: direction
+      justification: >-
+        Yes: clause 2 takes edits, commits and pushes from every agent while telemetry may be lost and clause 4 makes the
+        operator's approval one of the two ways back; undone, lost telemetry goes unnoticed again.
+    serves: [NS.9]
+    plan: telemetry-alarm-stop
+    significance:
+      value: numbered_decision
+      justification: >-
+        Yes: it creates a human gate over all agent work, which only a direction entry may do; telemetry-alarm-stop.yaml
+        (considered) holds the values and rules, not the authority to stop every workspace, and no single prior entry is
+        amended, so amendment_forms does not fit.
+    ```
+
+    **Status:** Decided
+    **Date:** {{DATE}}
+    **Warehouse ID:** dec-{{N}} (per Decision 84 backfill)
+
+    **Problem:** On The Loop improves itself from full telemetry and transcripts. When capture breaks, agents carry on, the
+    learning is lost, and nothing the operator watches changes. A recommendation and a CI-RCA run record the failure, but
+    the operator's words were "I'll not notice it until agents fully stop" (2026-12-27).
+
+    **Intent:** A telemetry failure is noticed the same day.
+
+    **Decision:**
+    1. **Which failures.** The telemetry alarms whose firings are filed as recommendations with source telemetry_verify
+       (rec-6855). Such an alarm is not a red on main, so Decisions 226 and 254 do not govern it. A merged session missing
+       from telemetry stays a telemetry-arrival red under them (Decision 250 cl.4) and does not start this stop.
+    2. **The stop.** Four hours after an alarm fires, counted from its recommendation's filing where that is later, every
+       agent thread in every workspace stops editing the repository, committing and pushing, if the alarm is still on or
+       that firing has no recorded cause. A firing older than the stop itself starts no clock unless its alarm is still on.
+    3. **What carries on.** Repairing the alarm, repairing a red on main (Decision 226 cl.2 and cl.4), reading, answering the
+       operator, merging a finished pull request, and CI. A repair is declared on the recommendation it repairs, so it can
+       be seen.
+    4. **What ends it.** The alarm is off and its cause is recorded on the recommendation, or the operator releases the stop
+       through a human_approval run (Decision 310), which no agent can approve. A release covers the firings up to the one it
+       names, so the next firing starts a new clock.
+    5. **Unreadable sources.** Where Decision 215 cl.2 blocks at once, this keeps the last verdict and stops work only after
+       four hours without a successful read, because a brief outage of the reader must not stop every thread. The operator
+       releases that stop for a day at a time.
+    6. **A signal, not a barrier.** Hooks in each thread hold the stop, and Decision 307 cl.4 says what hooks are worth: they
+       warn. An agent writes the cause and the repair line, and a broken hook lets work through. That is accepted, because
+       the stop exists to be noticed, not to contain an agent.
+    7. **Coverage (Decision 181 cl.2).** Clauses 1 to 5: tests/test_session_telemetry_stop.py and
+       tests/hooks/test_telemetry_stop.py. Clause 6 states residuals: agent-written causes and repairs, a thread on code
+       older than the hook, a runtime that loads no hooks, and writes the hook does not match (docs/contracts/telemetry-alarm-stop.yaml
+       lists them) are accepted by this entry.
+
+    **Options considered:** An alarm, email or card alone: rejected by the operator, who would not notice it. Ending the stop
+    only after 24 quiet hours: rejected, it would have stopped work for 175 hours in 56 days, against 66 if each cause takes
+    half a day and 5 if it takes three hours. Only the telemetry writer's alarms: rejected, 44 of the 46 firings were the
+    reader's, and an agent that cannot read telemetry cannot learn from it. Stopping only new work: rejected, running threads
+    would hide the failure for days. Letting an agent release it: rejected, the operator would then not see it.
+
+    ```yaml reversal-conditions
+    decision: {{N}}
+    review_by: 2027-03-31
+    on_trigger: "re-decide via /plan"
+    conditions:
+      - id: stops-too-often
+        kind: manual
+        description: "Agent work is stopped for more than 24 hours in total in any 30 days by alarms that lost no telemetry: re-decide clause 1's alarms or clause 2's four hours."
+      - id: stop-unseen
+        kind: manual
+        description: "A telemetry alarm stays open for more than a day without a stop or a release: re-decide clause 6."
+    ```
+
+    **Related:** Decisions 84, 181, 215, 226, 235, 246, 250, 254, 267, 279, 293, 307, 310; rec-6855, rec-7436.
+
+    ---
+- id: coordinator-halts
+  file: docs/contracts/coordinator.yaml
+  before: |2
+      operator_pause: Stop everything.
+  after: |2
+      operator_pause: Stop everything.
+      telemetry_alarm: >-
+        A telemetry alarm open for four hours stops every worker by the rules in
+        docs/contracts/telemetry-alarm-stop.yaml (Decision {{N}}). While
+        `bin/venv-python -m scripts.session.telemetry_stop status` says STOPPED, start no worker except one that repairs
+        that alarm or a red on main, and tell the operator which alarm it is.
+- id: coordinator-log
+  file: docs/contracts/coordinator.yaml
+  before: |
+    amendment_log:
+  after: |
+    amendment_log:
+      - {date: "{{DATE}}", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-alarm-stop (rec-7436): halts gains telemetry_alarm (Decision {{N}})."}
