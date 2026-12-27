@@ -16,7 +16,8 @@ pin-vs-census binding below takes plain {pin_key: live_value} dicts, never the C
 to keep this a one-directional dependency.
 
 The pins stood in contract-population.yaml before rec-6773. The base of a pin is still read there when the base has none in
-the rows file, so a change that moves the pins is held to the values it moves.
+the rows file, so a change that moves the pins is held to the values it moves. The rows file itself may move with its role:
+base_rel is where the base kept it, which the caller reads from the base's own role table.
 """
 
 from __future__ import annotations
@@ -117,23 +118,25 @@ def pins_in_contract(contract_path: Path) -> list[str]:
     ]
 
 
-def _base_entry(entry_key: str, reader: Callable[[str], str | None]) -> _marker_guard.MarkerEntry | None:
+def _base_entry(
+    entry_key: str, reader: Callable[[str], str | None], base_rel: str | None = None
+) -> _marker_guard.MarkerEntry | None:
     spec = _SPEC_BY_KEY[entry_key]()
-    for rel_path in (spec.rel_path, _FORMER_REL_PATH):
+    for rel_path in (base_rel or spec.rel_path, _FORMER_REL_PATH):
         entry = spec.extractor(reader(rel_path) or "").get(entry_key)
         if entry is not None:
             return entry
     return None
 
 
-def pins_lost(rows_path: Path, base_reader: Callable[[str], str | None]) -> list[str]:
+def pins_lost(rows_path: Path, base_reader: Callable[[str], str | None], base_rel: str | None = None) -> list[str]:
     """Every pin the base has when the change leaves no rows file at all; a missing key is validate_ratchet_pins's finding."""
     if rows_path.exists():
         return []
     return [
         f"{key}: the base has this pin and the change has no {_ROWS_ROLE} file."
         for key in PIN_KEYS
-        if _base_entry(key, base_reader) is not None
+        if _base_entry(key, base_reader, base_rel) is not None
     ]
 
 
@@ -143,13 +146,14 @@ def check_pin_direction(
     current_value: int,
     *,
     base_reader: Callable[[str], str | None] | None = None,
+    base_rel: str | None = None,
 ) -> list[str]:
     """Diff-guard over one pin's value, reusing scripts.checks._marker_guard's shared extractor/authorization
     primitives -- but reading CURRENT text from the given rows file (never _common.ROOT), which is what lets this
     obey a tmp_path fixture. A base with no entry for `entry_key` in either home (a brand-new pin) skips the direction
     comparison -- a brand-new pin key is never gated on its own addition."""
     spec = _SPEC_BY_KEY[entry_key]()
-    base_entry = _base_entry(entry_key, base_reader or _marker_guard.default_base_reader)
+    base_entry = _base_entry(entry_key, base_reader or _marker_guard.default_base_reader, base_rel)
     if base_entry is None or current_value <= base_entry.value:
         return []
 
