@@ -161,10 +161,15 @@ def _relative(data: dict[str, Any]) -> list[str]:
 
 def _identifiers(rows: dict[str, Any]) -> list[str]:
     listed, known = rows.get("identifiers"), _glossary_words.identifiers(rows)
+    if not isinstance(listed, list):
+        return ["identifiers must be a list of names"]
     out = [f"identifiers lacks {need}" for need in ("agent-platform-*", "platform-security-*") if need not in known]
-    if not isinstance(listed, list) or len(set(known)) != len(listed):
-        out.append("identifiers must be a list of distinct names, each with platform or product inside a longer name")
-    return out
+    out += [
+        f"identifiers entry {entry!r} is refused: platform or product stands inside a longer name, not alone before a wildcard"
+        for entry in listed
+        if entry not in known
+    ]
+    return out + [f"identifiers lists {name!r} more than once" for name in dict.fromkeys(known) if known.count(name) > 1]
 
 
 def _read_as(block: dict[str, Any]) -> list[str]:
