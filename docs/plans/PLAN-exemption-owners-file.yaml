@@ -13,8 +13,8 @@ plan_path: docs/plans/PLAN-exemption-owners-file.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-7512 (Medium, ws-release-prep), a prerequisite of rec-6322. No tier_item is
   targeted and no exit criterion closes.
-cites: [dec:55, dec:163, dec:181, dec:208, dec:210, dec:235, dec:282, dec:301]
-amends: []
+cites: [dec:55, dec:163, dec:181, dec:208, dec:210, dec:235, dec:246, dec:279, dec:282, dec:301]
+amends: [dec:210]
 introduces: []
 bundled_recommendations: [rec-7512]
 closes_criteria: []
@@ -32,7 +32,7 @@ scope:
   - file: scripts/checks/contracts/_exemption_owners.py
     action: Create
     purpose: >-
-      The one reader. load_owners(root) refuses a malformed file and returns no rows when there is none. exemption() joins one
+      The one reader. load_owners(root) refuses a malformed file; an absent file and "owners: {}" are both valid and give no rows. exemption() joins one
       exemption with its row; owned_intents() joins a table's intents, as contract_rules.read_intents returns them; stray_tables() names rows of a table nobody checks. ExemptionOwnersError (a ValueError) for a row whose exemption the contract
       does not declare, a row beside an owner or date the contract states, and a row for a repository_state exemption. An exemption with
       an owner in neither place is returned as it is, so the grammar refuses it as today.
@@ -50,7 +50,9 @@ scope:
     new_imports: [scripts.checks.contracts._exemption_owners]
   - file: scripts/checks/contracts/validate_ops_rule_source.py
     action: Modify
-    purpose: The merge-base snapshot takes the owners file as well, and a row of an unknown table is a finding.
+    purpose: >-
+      The merge-base snapshot takes the owners file as well, on its first _write_base call, so it stays at three git processes. A row of
+      a table outside the ops scope is a finding, also when a contract of that name exists: no reader would join it.
     new_imports: [scripts.checks.contracts._exemption_owners]
   - file: scripts/checks/contracts/validate_temporary_exemption_review.py
     action: Modify
@@ -80,6 +82,9 @@ scope:
       Rule write-time-enforcement says that the owning rec stands in the contract or, with any review date, in the deployment's
       exemption owners file, never in both; and that temporary may stand on every exemptable kind, which the grammar already
       allows. No id is named, since the file ships. One terse new amendment_log row.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: Decision 210's dated Update, word for word from docs/plans/approved/exemption-owners-file.yaml.
   - file: tests/checks/contracts/test__exemption_owners.py
     action: Create
     purpose: The join, each refusal, and each reader seeing a row (rule check, ratchet over a git merge-base, review date, both projections).
@@ -99,16 +104,30 @@ acceptance_criteria:
   - A row that fits no exemption, repeats what the contract states, or belongs to a repository_state exemption is refused, and so is a malformed file (VP 1).
   - A review date moved later in the owners file alone is refused without its amendment entry (VP 1).
   - The review-date check, the conformance check and both projections read the row (VP 1).
+  - Decision 210 carries the approved Update and is otherwise unchanged (VP 3).
   - The rule grammar passes on every shipped table contract, and this repository's generated projection does not change (VP 1, VP 2).
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: The reader joins or refuses, every reader of an exemption's owner or date sees the row, and shipped tables keep valid rules.
     command: >-
-      bin/venv-python -m pytest tests/checks/contracts/test__exemption_owners.py
-      tests/release/test_shipped_table_rules.py
+      bin/venv-python -m pytest
+      tests/checks/contracts/test__exemption_owners.py::test_a_row_gives_the_exemption_its_owner_and_date
+      tests/checks/contracts/test__exemption_owners.py::test_a_malformed_file_is_refused
+      tests/checks/contracts/test__exemption_owners.py::test_no_file_means_no_rows
+      tests/checks/contracts/test__exemption_owners.py::test_a_row_that_does_not_fit_its_exemption_is_refused
+      tests/checks/contracts/test__exemption_owners.py::test_the_rule_check_reads_the_owner_from_either_place_and_refuses_neither
+      tests/checks/contracts/test__exemption_owners.py::test_the_rule_check_refuses_a_bad_row
+      tests/checks/contracts/test__exemption_owners.py::test_a_later_date_in_the_file_alone_still_needs_its_entry
+      tests/checks/contracts/test__exemption_owners.py::test_moving_an_owner_into_the_file_is_no_change
+      tests/checks/contracts/test__exemption_owners.py::test_a_date_in_the_file_lapses
+      tests/checks/contracts/test__exemption_owners.py::test_both_projections_carry_the_joined_exemption
+      tests/checks/contracts/test__exemption_owners.py::test_the_file_of_this_repository_reads
+      tests/checks/contracts/test__exemption_owners.py::test_a_change_to_the_file_alone_runs_both_checks
+      tests/release/test_shipped_table_rules.py::test_every_shipped_table_keeps_valid_rules
+      tests/release/test_shipped_table_rules.py::test_an_owner_lost_on_the_way_is_found
       "tests/checks/contracts/test_validate_write_time_enforcement_conformance.py::test_an_owner_kept_in_the_owners_file_is_compared" -q
-    expected: exit 0; red before (both files and the node are absent)
+    expected: exit 0; red before (every node is absent)
     fix_if: a node fails; fix the reader or the caller it names, never the refused samples
     hermetic: true
     expected_literals: []
@@ -130,6 +149,15 @@ verification_plan:
     graduation_waiver_reason: These suites already run in the fast and full tiers; step 1 graduates the new behaviour.
   - step: 3
     phase: pre-deploy
+    action: DECISIONS.md carries the approved words and nothing else changed in it.
+    command: git fetch -q origin main && bin/venv-python -m scripts.roadmap.approved_text verify --slug exemption-owners-file --base origin/main
+    expected: exit 0
+    fix_if: place the block's words exactly; never edit the sidecar
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: it compares one change with its merge-base, and validate_merge_step repeats it on the pull request
+  - step: 4
+    phase: pre-deploy
     action: Full presubmit tier, per handoff_policy, before the hand-off commit.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
@@ -143,27 +171,24 @@ test_obligations:
   - {source: docs/contracts/path-roles.yaml, behavior: the role resolves, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_no_file_means_no_rows", red_green_expectation: "red before (unknown role), green after"}
   - {source: scripts/checks/contracts/_rule_grammar.py, behavior: the rule check takes the owner from either place and refuses neither, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_the_rule_check_reads_the_owner_from_either_place_and_refuses_neither", red_green_expectation: "red before, green after"}
   - {source: scripts/checks/contracts/_rule_ratchet.py, behavior: a later date in the file alone needs its amendment entry, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_a_later_date_in_the_file_alone_still_needs_its_entry", red_green_expectation: "red before; red also when the same-rows condition or the snapshot's file is left out"}
-  - {source: scripts/checks/contracts/validate_ops_rule_source.py, behavior: a row of an unknown table is a finding, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_the_rule_check_refuses_a_bad_row", red_green_expectation: "red before, green after"}
+  - {source: scripts/checks/contracts/validate_ops_rule_source.py, behavior: a row of a table outside the ops scope is a finding, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_the_rule_check_refuses_a_bad_row", red_green_expectation: "red before, green after"}
   - {source: scripts/checks/contracts/validate_temporary_exemption_review.py, behavior: a date in the file lapses, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_a_date_in_the_file_lapses", red_green_expectation: "red before, green after"}
   - {source: scripts/checks/contracts/validate_write_time_enforcement_conformance.py, behavior: the owner in the file is compared with the projection's, verification_step: 1, test_selector: "tests/checks/contracts/test_validate_write_time_enforcement_conformance.py::test_an_owner_kept_in_the_owners_file_is_compared", red_green_expectation: "red before, green after"}
   - {source: scripts/field_semantics_rule_projection.py, behavior: the projected exemption carries the row, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_both_projections_carry_the_joined_exemption", red_green_expectation: "red before, green after"}
   - {source: scripts/field_semantics_event_projection.py, behavior: the projected exemption carries the row, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_both_projections_carry_the_joined_exemption", red_green_expectation: "red before, green after"}
   - {source: scripts/checks/contracts/_manifest.py, behavior: a change to the owners file alone runs both checks in the fast tier, verification_step: 1, test_selector: "tests/checks/contracts/test__exemption_owners.py::test_a_change_to_the_file_alone_runs_both_checks", red_green_expectation: "red before, green after"}
-  - {source: scripts/checks/ops_governance/_manifest.py, behavior: the pre_globs cover the new import, verification_step: 3, command: bin/venv-python -m scripts.validate, waiver_reason: "validate_pre_glob_closure derives the import closure and fails on a missing glob; it failed on the prototype until this row was there."}
-  - {source: docs/contracts/data-modeling-standard.yaml, behavior: prose of one rule, verification_step: 3, command: bin/venv-python -m scripts.validate, waiver_reason: "Two prose clauses that no test reads; validate_contract_drift checks the file's shape and its amendment row."}
-weakening_dispositions:
-  - {candidate: "[assertion-changed] tests/test_field_semantics_rule_projection.py::test_projects_every_declared_rule_once", disposition: planned-change, cite: "acceptance_criteria[3]"}
+  - {source: scripts/checks/ops_governance/_manifest.py, behavior: the pre_globs cover the new import, verification_step: 4, command: bin/venv-python -m scripts.validate, waiver_reason: "validate_pre_glob_closure derives the import closure and fails on a missing glob; it failed on the prototype until this row was there."}
+  - {source: docs/contracts/data-modeling-standard.yaml, behavior: prose of one rule, verification_step: 4, command: bin/venv-python -m scripts.validate, waiver_reason: "Two prose clauses that no test reads; validate_contract_drift checks the file's shape and its amendment row."}
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
     No items are moved. A checked-in file of rows is joined to checked-in contracts inside existing checks and a generator.
 constraints:
   - >-
-    Decision 210 cl.3 says that an exemption "sits beside the rule with its reason and owning rec". Deferral note: the exemption, its class
-    and its reason stay beside the rule. Its owning rec stands there too, or in the one role file that the single reader joins back,
-    never in both and never in neither. Only that statement's place moves, as Decision 301 cl.1 and cl.5 ask of this repository's own
-    content, and nothing that is refused today passes afterwards. The rule itself keeps its one source, the contract. A
-    repository_state exemption's owner is the file that enforces the rule; it ships and stays in the contract. The Decision's text is not edited.
+    Decision 210 cl.3 puts an exemption's owning rec beside the rule. Its dated Update (docs/plans/approved/exemption-owners-file.yaml,
+    approved by the operator, Decisions 246 and 279) lets that rec and its date stand in the one role file the single reader joins back,
+    never in both and never in neither. The build places those words and changes no other word of the Decision. The rule keeps its one
+    source, the contract, and grammar_errors does not change, so an exemption without an owner or date fails as today (Decision 235).
   - >-
     The shipped form (scripts/release/shipped_contract.py) does not change. Dropping the owner there instead was tried and rejected:
     the shipped ops_recommendations contract then fails its own grammar five times, and no test showed it. VP 1 adds that test.
@@ -186,12 +211,16 @@ context:
     Precedent: scripts/checks/contracts/_telemetry_field_owners.py with ontheloop/telemetry/field_owners.yaml (rec-6782), the same
     split for telemetry columns nothing writes.
   - >-
-    Approach: a blind consult picked it over dropping, replacing or commenting the owner
-    (/mnt/project-files/writer-acceptance/rec-6322/advisor-brief-3/ADVICE.md). Prototype on 27569fc4:
-    /mnt/project-files/writer-acceptance/rec-7512/build-kit/exemption-owners.patch (git apply --3way). It passes VP 1 and VP 2, and
-    rec-6322's held commit passes its own suites and all release tests on top of it.
+    Approach: a first blind consult picked it over dropping, replacing or commenting the owner
+    (/mnt/project-files/writer-acceptance/rec-6322/advisor-brief-3/ADVICE.md); a second one picked the Decision note
+    over a shipped form without the staged leg and over doing rec-6828 first (rec-7512/advisor-brief/ADVICE.md there). Prototype on 5405d3d1:
+    /mnt/project-files/writer-acceptance/rec-7512/build-kit/exemption-owners.patch (git apply --3way), without the Decision's Update.
+    Its results and the times in this plan are the planning session's; the build measures again.
   - >-
-    Selection breadth: breadth_waived, 255 modules, test half predicted 245.6-938.1 s against the allowance (Decision 208).
+    Selection breadth, declared on measurement: 362 modules, predicted test half 365.6-1400.3 s, so its high end reads breach against 1,110 s.
+    Measured with the Update placed, validate --pre took 473 s for that half and 199 s for the rest (cap 270 s). PR 3492, which also edits
+    DECISIONS.md, predicts up to 1,270 s and its whole pr-validate took 7 minutes. Words and code land together, or main contradicts itself.
+  - "Residual: config/ops_verbs/field_semantics.yaml ships and carries rec ids today; a joined owner adds one. Not this plan's."
   - "red_overlap 2026-12-27: clear."
   - >-
     Graduated records whose tests this plan edits, each kept with its claim: growth-safe-snapshot-pins, ops-json-object-projection,
@@ -201,7 +230,7 @@ context:
     tests/checks/contracts/test_validate_ops_rule_source.py kept, tests/checks/contracts/test_validate_temporary_exemption_review.py kept,
     tests/test_field_semantics_event_projection.py kept.
   - >-
-    No open PR edits these files. Unbuilt plans that do, on other lines: source-registry-split (path-roles.yaml, both manifests' rows,
+    No open PR edits these lines (five add notes to other Decisions). Unbuilt plans that edit these files elsewhere: source-registry-split (path-roles.yaml, both manifests' rows,
     _rule_ratchet.py, validate_ops_rule_source.py), shipped-contracts-name-shipped-ones, config-role-reads-remaining, folder-agents-md,
     resolver-tables-ship. Whichever builds second merges main.
 pre_implementation_checklist:
@@ -212,11 +241,14 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - Re-run the overlap checks (rec tags, open PRs, red_overlap after preflight).
-  - The reader, the owners file and the role; then the callers and the two manifests; then the standard's wording.
-  - The new test file and the three changed ones.
+  - The reader, the owners file and the role; then the callers and the two manifests; then the standard's wording and Decision 210's approved Update, dated the build day; then scripts.decisions_index --write.
+  - >-
+    The two new test files and the two changed ones. Record in weakening_dispositions, as planned-change citing acceptance_criteria[3], the
+    candidate "[assertion-changed] tests/test_field_semantics_rule_projection.py::test_projects_every_declared_rule_once": it compares the
+    whole joined exemption where it compared the owner. The wording check refuses that entry in the plan itself.
   - Run bin/venv-python -m scripts.schema_to_field_semantics and confirm that config/ops_verbs/field_semantics.yaml does not change.
-  - Commit, then execute Verification Plan steps 1 to 3 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
-  - Open the PR with the Resolves trailer for rec-7512 in the squash body, get it green and merge it (no code-owned file is in scope).
+  - Commit, then execute Verification Plan steps 1 to 4 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - Open the PR with the Resolves trailer for rec-7512 in the squash body, get it green and merge it. The Decision needs no second approval, since the merge step binds them to the approved sidecar.
   - 'Report: what was implemented, verification results; the coordinator then releases rec-6322''s build'
 rollback: Revert the squash commit; no row exists until rec-6322 lands, so nothing else changes.
 gate_rounds:
@@ -224,3 +256,18 @@ gate_rounds:
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:c007f2ee38a6f6d0889b29691f8516a38b9ed70086632582233536879aff1f34
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161328006733"
+    findings:
+      - {id: "6:scope[docs/contracts/data-modeling-standard.yaml]", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/data-modeling-standard.yaml]", subject: "Decision 210 gets a dated Update with operator-approved words in the same change, so the standard no longer contradicts it", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/contracts/validate_ops_rule_source.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_ops_rule_source.py]", subject: "The owners file rides the first _write_base call, so the snapshot stays at three git processes", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/contracts/_exemption_owners.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/_exemption_owners.py]", subject: "The row says that an absent file and an empty owners mapping are both valid", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/contracts/_exemption_owners.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/_exemption_owners.py]", subject: "A row for a contract outside the ops scope is a finding, and the bad-row node has a case for it", disposition: fixed}
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "The context says that the figures are the planning session's and that the build measures again", disposition: fixed}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: fde9833611740f6acaa4a5a17c677d221a6fe981530b7237765313e1aef35edc, base: 4eabc030c1f2a226fe714929f9746975c0b6f0ba, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: fde9833611740f6acaa4a5a17c677d221a6fe981530b7237765313e1aef35edc, base: 5405d3d1bb04b912eac8a43cb66fe17cf03a5186, selection: complete}  # pragma: allowlist secret
