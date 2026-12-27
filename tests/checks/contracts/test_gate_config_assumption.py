@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import contract_rel
 from scripts.session import merge_checks
 from scripts.settings.current_homes import load_current_homes
 
@@ -33,12 +34,9 @@ def _sa18() -> dict[str, str]:
 
 def _hook_config_path() -> str:
     tree = ast.parse((_REPO / _HOOK).read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_CONFIG" for t in node.targets):
-            value = ast.literal_eval(node.value)
-            assert isinstance(value, str)
-            return value
-    raise AssertionError(f"{_HOOK} has no module-level _CONFIG string")
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "contract_rel"]
+    assert len(calls) == 1, f"{_HOOK} names its configuration contract in one contract_rel call"
+    return contract_rel(ast.literal_eval(calls[0].args[0]))
 
 
 def test_sa18_names_the_gate_config_read() -> None:

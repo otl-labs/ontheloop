@@ -40,6 +40,9 @@ def make_repo(tmp: Path, *, contract: bool = True) -> Path:
     repo = tmp / "repo"
     repo.mkdir()
     git(repo, "init", "-b", "main")
+    (repo / "scripts").symlink_to(REAL_ROOT / "scripts")
+    with (repo / ".git/info/exclude").open("a", encoding="utf-8") as fh:
+        fh.write("/scripts\n")
     if contract:
         (repo / "docs/contracts").mkdir(parents=True)
         src = REAL_ROOT / "docs/contracts/protected-actions.yaml"
