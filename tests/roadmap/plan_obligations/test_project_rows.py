@@ -28,6 +28,40 @@ def _rows(tmp_path: Path, text: str) -> Path:
     return path
 
 
+class TestLoadObligationMap:
+    def test_real_contract_loads(self) -> None:
+        rules, error = plan_obligations.load_obligation_map()
+        assert error is None
+        assert rules
+        assert any(rule.get("trigger") for rule in rules)
+
+    def test_missing_contract_reports_error_never_raises(self, tmp_path: Path) -> None:
+        rules, error = plan_obligations.load_obligation_map(tmp_path / "absent.yaml")
+        assert rules == []
+        assert error is not None and "could not read" in error
+
+    def test_malformed_yaml_reports_error(self, tmp_path: Path) -> None:
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("key: [unterminated", encoding="utf-8")
+        rules, error = plan_obligations.load_obligation_map(bad)
+        assert rules == []
+        assert error is not None and "could not parse" in error
+
+    def test_non_mapping_top_level_reports_error(self, tmp_path: Path) -> None:
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("- 1\n- 2\n", encoding="utf-8")
+        rules, error = plan_obligations.load_obligation_map(bad)
+        assert rules == []
+        assert error is not None and "not a YAML mapping" in error
+
+    def test_missing_registration_surfaces_key_reports_error(self, tmp_path: Path) -> None:
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("contract:\n  id: x\n", encoding="utf-8")
+        rules, error = plan_obligations.load_obligation_map(bad)
+        assert rules == []
+        assert error is not None and "registration_surfaces" in error
+
+
 def test_an_explicit_empty_mapping_means_no_rules(tmp_path: Path) -> None:
     rows = _rows(tmp_path, "registration_surfaces: {}\n")
     assert plan_obligations.load_obligation_map(rows) == ([], None)
