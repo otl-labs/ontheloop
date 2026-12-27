@@ -12,7 +12,7 @@ This is a tripwire for drift, not a sandbox. Not seen (rec-7392 owns them): a pr
 attribute or another module; a tuple; a launcher such as env before the program; text a shell runs; a new use of a
 wrapper the file already has; other vendors' programs; shell scripts, workflow steps and raw HTTP.
 
-CLI: python -m scripts.checks.deps.vendor_cli_boundary --list
+CLI: bin/venv-python -m scripts.checks.deps.vendor_cli_boundary --list
 """
 
 from __future__ import annotations
@@ -64,10 +64,10 @@ def _named(node: ast.expr | None, bound: dict[str, str]) -> str | None:
 
 
 def _bound(tree: ast.AST) -> dict[str, str]:
-    """The names this file assigns a program to, at any depth."""
+    """The names this file assigns a program to, or an earlier such name, at any depth."""
     out: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and (program := _named(node.value, {})):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and (program := _named(node.value, out)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             out |= {t.id: program for t in targets if isinstance(t, ast.Name)}
     return out
@@ -220,7 +220,7 @@ def validate_vendor_cli_boundary(failed: list[str], root: Path | None = None) ->
         return
     for rel, name, count, new in unpaid(head, before, places):
         shown = "; ".join(" ".join(words) for words in new)
-        failed.append(f"{label}: {rel} gains {count} {name} call(s) outside an adapter ({shown}); {FIX}")
+        failed.append(f"{label}: {rel} gains {count} {name} call(s) outside an adapter (new here: {shown}); {FIX}")
         print(f"  FAIL: {rel}: {shown}")
     print(f"  {sum(c.total() for c in head.values())} call(s) remain, {sum(c.total() for c in before.values())} at the base")
 

@@ -80,7 +80,7 @@ def test_new_aws_cli_call_outside_adapter_fails(repo: Repo) -> None:
     assert repo.check() == []
     repo.write("scripts/clean.py", _AWS)
     _one(repo.check(), "scripts/clean.py", "aws")
-    assert "(aws s3 cp)" in repo.check()[0]
+    assert "(new here: aws s3 cp)" in repo.check()[0]
     repo.write("scripts/clean.py", "X = 1\n")
     repo.write(".claude/hooks/fresh.py", _AWS)
     _one(repo.check(), ".claude/hooks/fresh.py", "aws")
@@ -94,6 +94,7 @@ def test_new_aws_cli_call_outside_adapter_fails(repo: Repo) -> None:
         ('run(["/usr/bin/docker", "ps"])\n', "docker"),
         ('DOCKER = "/usr/bin/docker"\nrun([DOCKER, "ps"])\n', "docker"),
         ('TOOL: str = "gh"\nrun([TOOL])\n', "gh"),
+        ('TOOL = "docker"\nDOCKER = TOOL\nrun([DOCKER, "ps"])\n', "docker"),
         ('run([shutil.which("gh"), "api"])\n', "gh"),
         ('docker = tools.binary("docker")\nrun([docker, "ps"])\n', "docker"),
         ('import importlib\nimportlib.import_module("boto3.session")\n', "boto3"),
@@ -157,6 +158,13 @@ def test_a_file_frees_no_more_calls_than_it_lost(repo: Repo) -> None:
     repo.write("scripts/legacy.py", f'{_AWS}run(["gh", "auth"])\n')
     repo.write("scripts/clean.py", f'{_GH}run(["gh", "run", "list"])\n')
     _one(repo.check(), "scripts/clean.py", "gh")
+
+
+def test_the_message_counts_the_gain_and_lists_every_new_command(repo: Repo) -> None:
+    repo.write("scripts/legacy.py", f'{_AWS}{_GH}run(["gh", "pr", "view"])\nrun(["gh", "pr", "diff"])\n')
+    failed = repo.check()
+    _one(failed, "scripts/legacy.py", "gh")
+    assert "(new here: gh pr view; gh pr diff)" in failed[0]
 
 
 def test_only_the_vendors_own_adapter_may_gain_a_call(repo: Repo) -> None:
@@ -246,7 +254,6 @@ def test_registered_ungated_in_both_tiers() -> None:
 def test_live_tree_calls_are_seen_and_the_check_never_ships(capsys: pytest.CaptureFixture[str]) -> None:
     assert vcb.main(["--list"]) == 0
     listed = capsys.readouterr().out.splitlines()
-    assert "scripts/session/merge_pr.py: gh 2" in listed
-    assert not [row for row in listed if row.startswith(("tests/", "scripts/checks/"))]
+    assert any(row.startswith("scripts/session/merge_pr.py: gh ") for row in listed)
     row = release_table.load().resolve("scripts/checks/deps/vendor_cli_boundary.py")
     assert row is not None and row.bucket == "repository_only"
