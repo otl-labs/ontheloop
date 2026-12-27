@@ -7,6 +7,7 @@ three legs run and none gates another. NOTE: each Decision in read_as.noted_deci
 WHOLE-FILE: no live governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified.
 LINT: a governed line added on this branch (never text already on the base) fails the same rule. The token rule and span
 exemptions live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
+Whatever those legs find, a change of the glossary_read_as file since the diff base needs its own new amendment_log row.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.checks.contracts import _glossary_words
+from scripts.checks.contracts import _amendment_retention, _glossary_words
 from scripts.checks.contracts._glossary_stock import live_hits, unnoted
 from scripts.decisions.ids import BadDecisionId, parse_decision_id
 from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
@@ -71,7 +72,18 @@ def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
+class _BadDocument(ValueError):
+    """A document beside the two glossary files that does not decode; the message opens with its path."""
+
+
+def _document(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise _BadDocument(f"{path}: {exc}") from exc
+
+
+def _contract_shape(data: dict[str, Any], root: Path) -> list[str]:
     out: list[str] = []
     if set(data) != _TOP_KEYS:
         out.append(f"top-level keys {sorted(data)} differ from {sorted(_TOP_KEYS)}")
@@ -86,14 +98,20 @@ def _shape(data: dict[str, Any], rows: dict[str, Any], root: Path) -> list[str]:
     pointed = data.get("read_as") or {}
     if set(pointed) != _POINTER_KEYS or not _text(pointed.get("rule")) or pointed.get("home") != "path role glossary_read_as":
         out.append("read_as holds only rule and home, and home names path role glossary_read_as")
-    if set(rows) != _ROWS_KEYS:
-        out.append(f"{role_rel('glossary_read_as')} keys {sorted(rows)} differ from {sorted(_ROWS_KEYS)}")
-    out += _identifiers(rows)
-    out += _read_as(rows.get("read_as") or {})
     pointer = root / role_rel("docs_agents_md")
-    if not pointer.is_file() or contract_rel("glossary.yaml") not in pointer.read_text(encoding="utf-8"):
+    if not pointer.is_file() or contract_rel("glossary.yaml") not in _document(pointer):
         out.append("docs/AGENTS.md does not name docs/contracts/glossary.yaml (the ambient pointer)")
     return out
+
+
+def _rows_shape(rows: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    if set(rows) != _ROWS_KEYS:
+        out.append(f"{role_rel('glossary_read_as')} keys {sorted(rows)} differ from {sorted(_ROWS_KEYS)}")
+    log = rows.get("amendment_log")
+    if not isinstance(log, list) or not all(map(_amendment_retention._stated, log)):
+        out.append(f"{role_rel('glossary_read_as')} amendment_log must be a list of rows that state a date and a summary")
+    return out + _identifiers(rows) + _read_as(rows.get("read_as") or {})
 
 
 def _ratifier(via: str) -> int | None:
@@ -109,7 +127,7 @@ def _ratified(via: str, root: Path) -> list[str]:
     header = rf"^## Decision {number}:" if number else ""
     for rel in (role_rel("decisions"), role_rel("decisions_archive")):
         path = root / rel
-        if header and path.is_file() and re.search(header, path.read_text(encoding="utf-8"), re.MULTILINE):
+        if header and path.is_file() and re.search(header, _document(path), re.MULTILINE):
             return []
     return [f"contract.ratified_via {via!r} names no existing Decision header"]
 
@@ -303,35 +321,41 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
     """Fail if the glossary is malformed, a roster Decision lacks its note, or a live or added line uses a word."""
     print("\n=== Glossary (glossary.yaml) ===")
     base_dir = root if root is not None else current().project_root
-    path = base_dir / contract_rel(_CONTRACT)
-    reading = path
+    path, rows_rel = base_dir / contract_rel(_CONTRACT), role_rel("glossary_read_as")
+    reading = str(path)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        reading = base_dir / role_rel("glossary_read_as")
-        rows = yaml.safe_load(reading.read_text(encoding="utf-8"))
-        findings = _shape(data, rows, base_dir)
-        data = {**data, "read_as": {**rows["read_as"]}, "identifiers": rows.get("identifiers")}
+        findings = _contract_shape(data, base_dir)
+        reading = str(base_dir / rows_rel)
+        rows_text = Path(reading).read_text(encoding="utf-8")
+        rows = yaml.safe_load(rows_text)
+        findings += _rows_shape(rows)
         if not findings:
+            data = {**data, "read_as": rows["read_as"], "identifiers": rows["identifiers"]}
+            reading = "get_rec_write_guidance()"
             findings += _guidance(data, path)
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
         failed.append(_LABEL)
-        print(f"  FAIL: {reading}: {exc}")
-        registry.skipped(f"{reading.name} not loadable")
+        print(f"  FAIL: {exc}" if isinstance(exc, _BadDocument) else f"  FAIL: {reading}: {exc}")
+        registry.skipped(f"{Path(reading).name} not loadable")
         return
-    scanned = files = 0
-    noted = len(data["read_as"].get("noted_decisions") or [])
+    items = noted = scanned = files = 0
     clean = not findings
     if clean:
+        noted = len(data["read_as"]["noted_decisions"])
+        items = len(data["terms"]) + len(data["read_as"]["rows"]) + noted
         findings += unnoted(base_dir, data)
         plan = _plan_lines_at(base_dir, "HEAD")
         live, files = live_hits(base_dir, data, _pathspecs(base_dir), lambda text: _in_plan(text, plan))
         findings += live
     base = _common.status_diff_base(root)
     if base is None:
-        print("  SKIP: lint leg has no diff base")
-    elif clean:
-        lint, scanned = _lint(data, base_dir, base)
-        findings += [item for item in lint if item not in findings]
+        print("  SKIP: the lint and amendment-row legs have no diff base")
+    else:
+        findings += _amendment_retention.rows_file_messages(rows_rel, _git(base_dir, "show", f"{base}:{rows_rel}"), rows_text)
+        if clean:
+            lint, scanned = _lint(data, base_dir, base)
+            findings += [item for item in lint if item not in findings]
     if findings:
         failed.append(_LABEL)
         for finding in findings:
@@ -341,6 +365,4 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
             f"  PASS: {_CONTRACT} satisfies every rule, {noted} noted Decisions carry the note, {files} live files "
             f"and {scanned} added governed lines use glossary names."
         )
-    registry.examined(
-        len(data["terms"]) + len(data["read_as"]["rows"]) + noted + files + scanned, unit="glossary_items_and_lines"
-    )
+    registry.examined(items + files + scanned, unit="glossary_items_and_lines")
