@@ -1,6 +1,6 @@
 """Persona trigger policy (Decision 205 cl.1, 229 cl.3; PLAN-persona-trigger-policy; T4.2 c10).
 
-Over every .github/workflows/*.yml (glob; claude.yml exempt by name, Decision 184 cl.4):
+Over every .github/workflows/*.yml (glob; no workflow is exempt):
   * an LLM workflow's triggers must be in ALLOWED_TRIGGERS;
   * a workflow_dispatch LLM workflow must gate every LLM step with the persona dispatch gate (an earlier step of the
     same job running the gate script, no continue-on-error, whose if: is the LLM step's if: less the refused term,
@@ -26,7 +26,6 @@ from scripts.checks import _common, registry
 from scripts.checks.ci_guards import _persona_llm_signatures as sig
 
 ALLOWED_TRIGGERS = frozenset({"pull_request", "push", "workflow_run", "workflow_dispatch"})
-EXEMPT = {"claude.yml": "Decision 184 cl.4: the maintainer-triggered @claude workflow is the interactive session surface"}
 GATE_ID_PREFIX = "persona_gate"
 GATE_SCRIPT = "persona_dispatch_gate.py"
 DISPATCH_TERM = "github.event_name == 'workflow_dispatch'"
@@ -250,7 +249,7 @@ class Policy:
         return [f"{file}: upstream {up} does not qualify: {p}" for p in problems] if problems else []
 
     def rule_problems(self, file: str, doc: dict[str, Any], stack: tuple[str, ...] = ()) -> list[str]:
-        if file in EXEMPT or not self.llm_steps(doc):
+        if not self.llm_steps(doc):
             return []
         trig = triggers(doc)
         out = [f"{file}: LLM workflow trigger {t!r} is not allowed" for t in sorted(trig - ALLOWED_TRIGGERS)]

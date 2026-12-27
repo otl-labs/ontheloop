@@ -18,6 +18,7 @@ import pytest
 
 import scripts.checks._common as _common
 import scripts.checks.registry as registry
+from scripts.checks._schema import Entry
 from scripts.checks.deps import affected_tests
 from scripts.checks.deps.affected_tests import CAP, derive_affected_tests
 from scripts.dependency_graph import build_graph
@@ -65,6 +66,12 @@ def _registered_names_via_ast(checks_dir: Path) -> dict[str, Path]:
     return found
 
 
+def _entries_on_disk() -> list[Entry]:
+    """Every Entry of every scripts/checks/<domain>/_manifest.py there is, found by listing the directories."""
+    domains = sorted(path.parent.name for path in _CHECKS_DIR.glob("*/_manifest.py"))
+    return [entry for domain in domains for entry in importlib.import_module(f"scripts.checks.{domain}._manifest").ENTRIES]
+
+
 class TestBijection:
     """Every @register'd check name has exactly one manifest Entry and vice versa; no name in two
     manifests; no manifest names a module outside its own domain package."""
@@ -81,43 +88,18 @@ class TestBijection:
         """registry._ALL_ENTRIES is itself built as {entry.name: entry, ...} from a flat tuple --
         a dict comprehension silently drops an earlier duplicate. Re-derive from the RAW tuples to
         catch a cross-manifest duplicate a dict-based comparison alone would hide."""
-        from scripts.checks.ci_guards._manifest import ENTRIES as ci_guards
-        from scripts.checks.contracts._manifest import ENTRIES as contracts
-        from scripts.checks.decisions._manifest import ENTRIES as decisions
-        from scripts.checks.deps._manifest import ENTRIES as deps
-        from scripts.checks.executor._manifest import ENTRIES as executor
-        from scripts.checks.hygiene._manifest import ENTRIES as hygiene
-        from scripts.checks.iam_tf._manifest import ENTRIES as iam_tf
-        from scripts.checks.lambda_pkg._manifest import ENTRIES as lambda_pkg
-        from scripts.checks.misc._manifest import ENTRIES as misc
-        from scripts.checks.ops_governance._manifest import ENTRIES as ops_governance
-        from scripts.checks.prose._manifest import ENTRIES as prose
-        from scripts.checks.roadmap._manifest import ENTRIES as roadmap
-        from scripts.checks.sloc._manifest import ENTRIES as sloc
-        from scripts.checks.structural._manifest import ENTRIES as structural
-        from scripts.checks.typing._manifest import ENTRIES as typing
-        from scripts.checks.verification._manifest import ENTRIES as verification
-
-        all_entries = (
-            *ci_guards,
-            *contracts,
-            *decisions,
-            *deps,
-            *executor,
-            *hygiene,
-            *iam_tf,
-            *lambda_pkg,
-            *misc,
-            *ops_governance,
-            *prose,
-            *roadmap,
-            *sloc,
-            *structural,
-            *typing,
-            *verification,
-        )
-        names = [entry.name for entry in all_entries]
+        names = [entry.name for entry in _entries_on_disk()]
         assert len(names) == len(set(names)), f"duplicate manifest names: {sorted({n for n in names if names.count(n) > 1})}"
+
+    def test_every_manifest_on_disk_is_dispatched(self) -> None:
+        """A manifest that registry.py does not import, or a domain left out of an order tuple, is never run and says
+        nothing: compare what is on disk with the registry and with both tiers' sequences."""
+        on_disk = _entries_on_disk()
+        assert {entry.name: entry for entry in on_disk} == registry._ALL_ENTRIES
+        pre = {step.name for step in registry.pre_sequence() if step.kind == "check"}
+        full = {step.name for step in registry.full_sequence() if step.kind == "check"}
+        assert {entry.name for entry in on_disk if entry.pre} == pre
+        assert {entry.name for entry in on_disk if entry.full_segment is not None} == full
 
     def test_no_manifest_names_a_module_outside_its_own_package(self) -> None:
         for entry in registry._ALL_ENTRIES.values():
