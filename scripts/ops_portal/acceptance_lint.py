@@ -253,11 +253,11 @@ def lint_acceptance_command(
             return False, error_msg
 
     if closable_for_source is not None:
-        reason = _not_closable_reason(cmd, closable_for_source)
-        if reason:
+        refusal = _not_closable_reason(cmd, closable_for_source)
+        if refusal:
             registered = _registered_probes(closable_for_source)
             error_msg = (
-                f"ERROR: acceptance is not closable for source '{closable_for_source}': {reason}.\n"
+                f"ERROR: acceptance is not closable for source '{closable_for_source}': {refusal}.\n"
                 f"  Command: {cmd}\n"
                 "  Admitted shapes: (1) one pytest command of ::node_id targets; (2) one command segment starting "
                 f"with a probe registered for the source ({', '.join(registered) if registered else 'none registered'}).\n"
