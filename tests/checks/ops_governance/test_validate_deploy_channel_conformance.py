@@ -466,6 +466,7 @@ _DUCKLAKE_CASES = [
     ("awaiting-impossible-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "2026-02-30"}')), [_BAD_ENTRY]),
     ("awaiting-plain-date", _all(_add, lambda t: _wait(t, entry="{rec: rec-1, declared: 2026-12-24}")), []),
     ("awaiting-no-rec", _all(_add, lambda t: _wait(t, entry='{rec: later, declared: "2026-12-24"}')), [_BAD_ENTRY]),
+    ("awaiting-extra-key", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "2026-12-24", x: 1}')), [_BAD_ENTRY]),
     ("no-awaiting-key", lambda t: _sub(t, _BL, _NONE_WAIT, ""), [_BAD_SHAPE]),
     (
         "map-not-a-mapping",
