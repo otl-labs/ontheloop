@@ -35,6 +35,7 @@ from scripts.build_lambda_config import (
     _build_lambda_python_version,
     _build_lambda_runtime,
     _build_size_limit_bytes,
+    _resolve_profile,
 )
 
 OUTPUT_DIR = ROOT / "lambda-packages"
@@ -273,7 +274,7 @@ def _try_s3_extension(bucket: str, stem: str, profile: str, region: str) -> byte
 
 
 def build_ducklake_extensions_layer(
-    temp_dir: Path, *, bucket: str | None = None, profile: str = "agent_platform", region: str = "eu-west-2"
+    temp_dir: Path, *, bucket: str | None = None, profile: str | None = None, region: str = "eu-west-2"
 ) -> Path:
     """Create ducklake-extensions-layer.zip staging the 3 pinned extensions under /opt.
 
@@ -282,6 +283,7 @@ def build_ducklake_extensions_layer(
     """
     ext_root = temp_dir / "ducklake-ext" / "duckdb_extensions" / f"v{PINNED_DUCKDB_VERSION}" / DUCKLAKE_EXT_PLATFORM
     ext_root.mkdir(parents=True)
+    profile = _resolve_profile(profile)
 
     print("  Staging DuckLake extensions (prefer S3 fallback, else CDN)...")
     for _load_name, stem in DUCKLAKE_EXTENSIONS:
@@ -313,7 +315,7 @@ def _try_s3_pgclient(bucket: str, filename: str, profile: str, region: str) -> b
 
 
 def build_pgclient_layer(
-    temp_dir: Path, *, bucket: str | None = None, profile: str = "agent_platform", region: str = "eu-west-2"
+    temp_dir: Path, *, bucket: str | None = None, profile: str | None = None, region: str = "eu-west-2"
 ) -> Path:
     """Create ducklake-pgclient-layer.zip staging pg_dump + pg_restore 16 + libpq.so under /opt/bin + /opt/lib.
 
@@ -335,6 +337,7 @@ def build_pgclient_layer(
     opt_lib = temp_dir / "pgclient" / "lib"
     opt_bin.mkdir(parents=True)
     opt_lib.mkdir(parents=True)
+    profile = _resolve_profile(profile)
 
     if bucket is None:
         print("  pgclient layer: no bucket specified -- skipping S3 fetch (local dev mode)")
