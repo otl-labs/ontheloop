@@ -20,7 +20,8 @@ from scripts.telemetry_capture.transport import Budget
 from tests.personas.transcript_ingest_fakes import ingest, install, load, results_zip
 
 REPO = Path(__file__).resolve().parents[2]
-_STATUS_LITERAL = re.compile(r"\b(4\d\d|5\d\d)\b")
+# A 4xx or 5xx status as three digits, or as a digit or class holding 4 or 5 followed by a digit class.
+_STATUS_LITERAL = re.compile(r"(?<!\d)(?:[45]|\[[^\]]*[45][^\]]*\])(?:\d\d(?!\d)|\d?(?:\\d|\[))")
 
 
 def _sweep() -> ts.Sweep:
@@ -51,19 +52,18 @@ def _gh_tries(monkeypatch: pytest.MonkeyPatch, stderr: str) -> int:
     return len(calls)
 
 
-def _literals(module: Path) -> list[str]:
+def _literals(source: str) -> list[str]:
+    """Every int in 400-599 and every string that spells such a status, docstrings aside."""
+    tree = ast.parse(source)
+    prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
     found: list[str] = []
-    for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
-        if isinstance(node, (ast.Set, ast.Tuple)) or (
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "frozenset"
-        ):
-            for item in ast.walk(node):
-                if isinstance(item, ast.Constant) and type(item.value) is int and 400 <= item.value <= 599:
-                    found.append(f"{module.name}:{item.lineno} {item.value}")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "compile":
-            for arg in node.args:
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _STATUS_LITERAL.search(arg.value):
-                    found.append(f"{module.name}:{arg.lineno} {arg.value}")
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Constant) or id(node) in prose:
+            continue
+        if type(node.value) is int and 400 <= node.value <= 599:
+            found.append(f"{node.lineno} {node.value}")
+        elif isinstance(node.value, str) and _STATUS_LITERAL.search(node.value):
+            found.append(f"{node.lineno} {node.value}")
     return found
 
 
@@ -76,8 +76,47 @@ def test_every_github_retry_reads_the_one_status_list(monkeypatch: pytest.Monkey
     assert _gh_tries(monkeypatch, "HTTP 504 Gateway Timeout") == 1
     assert _get_class(monkeypatch, 418) == ("http_5xx", 2)
     assert _get_class(monkeypatch, 504) == ("http_4xx", 1)
-    copies = _literals(REPO / "scripts/ci/notice_digest.py") + _literals(REPO / "scripts/personas/telemetry_send.py")
+    copies = [
+        f"{module}:{hit}"
+        for module in ("scripts/ci/notice_digest.py", "scripts/personas/telemetry_send.py")
+        for hit in _literals((REPO / module).read_text(encoding="utf-8"))
+    ]
     assert copies == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "status in [502, 503]",
+        "status in (502,)",
+        "status in {502}",
+        "frozenset([502])",
+        "505 <= status < 512",
+        "BAD_GATEWAY = 502",
+        "re.search(r'HTTP 502', text)",
+        "re.match('HTTP (502|503)', text)",
+        r"re.compile(r'HTTP 5\d\d')",
+        "re.fullmatch('50[0-4]', text)",
+        r"PATTERN = r'[45]\d{2}'",
+    ],
+)
+def test_status_literal_guard_covers_lists_and_searches(source: str) -> None:
+    assert _literals(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        r"re.compile(r'HTTP (\d{3})\b')",
+        "'[1-9][0-9]*'",
+        "'http_5xx'",
+        "status == 200",
+        "'run 4502'",
+        "def f():\n    'Retries a 502.'",
+    ],
+)
+def test_status_literal_guard_ignores_other_numbers(source: str) -> None:
+    assert _literals(source) == []
 
 
 def test_notice_digest_imports_only_yaml() -> None:
