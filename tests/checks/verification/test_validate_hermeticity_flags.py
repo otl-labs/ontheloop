@@ -166,3 +166,13 @@ class TestWidenedGuardFastTierAndAddopts:
 
 def test_declares_the_flags_it_held() -> None:
     assert declared(validate_hermeticity_flags) == ("examined", 5)
+
+
+def test_declared_count_follows_the_guards_held() -> None:
+    module = "scripts.checks.verification.validate_hermeticity_flags"
+    _, held = declared(validate_hermeticity_flags)
+    assert isinstance(held, int)
+    with patch(f"{module}._UNIT_TEST_HERMETICITY_FLAGS", (*_UNIT_TEST_HERMETICITY_FLAGS, "--one-more")):
+        assert declared(validate_hermeticity_flags) == ("examined", held + 1)
+    with patch(f"{module}._read_pyproject_addopts", side_effect=OSError("unreadable")):
+        assert declared(validate_hermeticity_flags) == ("examined", held - 2)
