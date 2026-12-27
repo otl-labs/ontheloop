@@ -1,0 +1,10 @@
+"""The DuckLake function names the deploy and drift tests expect, written out so a contract edit can't move the oracle."""
+
+_DUCKLAKE_WRITER_FUNCTION = "agent-platform-ducklake-writer"
+_DUCKLAKE_READER_FUNCTION = "agent-platform-ducklake-reader"
+_DUCKLAKE_MAINTENANCE_FUNCTION = "agent-platform-ducklake-maintenance"
+_DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION = "agent-platform-ducklake-maintenance-smoke"
+_DUCKLAKE_CATALOG_DR_FUNCTION = "agent-platform-ducklake-catalog-dr"
+_DUCKLAKE_TELEMETRY_WRITER_FUNCTION = "agent-platform-ducklake-telemetry-writer"
+_DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION = "agent-platform-ducklake-telemetry-writer-smoke"
+_DUCKLAKE_TELEMETRY_READER_FUNCTION = "agent-platform-ducklake-telemetry-reader"

@@ -22,7 +22,13 @@ from unittest.mock import MagicMock, patch
 # scripts/checks/_scaffolding.py::partition_changed_tests_by_collectability.
 import boto3  # noqa: F401
 
-from scripts.build_lambda_config import (
+from scripts.convergence_health import (
+    detect_ducklake_code_drift,
+    detect_prod_code_drift,
+)
+from scripts.convergence_health.code_drift import DUCKLAKE_SOURCE_PATHSPECS
+from scripts.paths import role_rel
+from tests.fixtures.ducklake_function_names import (
     _DUCKLAKE_CATALOG_DR_FUNCTION,
     _DUCKLAKE_MAINTENANCE_FUNCTION,
     _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION,
@@ -32,12 +38,6 @@ from scripts.build_lambda_config import (
     _DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION,
     _DUCKLAKE_WRITER_FUNCTION,
 )
-from scripts.convergence_health import (
-    detect_ducklake_code_drift,
-    detect_prod_code_drift,
-)
-from scripts.convergence_health.code_drift import DUCKLAKE_SOURCE_PATHSPECS
-from scripts.paths import role_rel
 
 from .conftest import GitRunnerStub, _FakeDeployRecordsS3, _RecordingS3
 
