@@ -17,7 +17,7 @@ from scripts.checks import _common, registry
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-personal-cd.yaml"
 _SIBLING_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
+_TERRAFORM_AGENTS_MD_REL_PATH = "terraform/AGENTS.md"
 _SHARED_SCAFFOLDING_KEYS = frozenset({"contract", "amendment_log", "referenced_repo_paths"})
 
 
@@ -34,7 +34,7 @@ def validate_terraform_personal_cd(failed: list[str], *, repo_root: Path | None 
     root = repo_root if repo_root is not None else _common.ROOT
 
     contract_path = root / _CONTRACT_REL_PATH
-    terraform_claude_md_path = root / _TERRAFORM_CLAUDE_MD_REL_PATH
+    terraform_agents_md_path = root / _TERRAFORM_AGENTS_MD_REL_PATH
     sibling_path = root / _SIBLING_REL_PATH
 
     if not contract_path.is_file():
@@ -42,9 +42,9 @@ def validate_terraform_personal_cd(failed: list[str], *, repo_root: Path | None 
         registry.skipped(f"{_CONTRACT_REL_PATH} not found")
         return
 
-    if not terraform_claude_md_path.is_file():
-        failed.append(f"terraform-personal-cd contract: {_TERRAFORM_CLAUDE_MD_REL_PATH} not found")
-        registry.skipped(f"{_TERRAFORM_CLAUDE_MD_REL_PATH} not found")
+    if not terraform_agents_md_path.is_file():
+        failed.append(f"terraform-personal-cd contract: {_TERRAFORM_AGENTS_MD_REL_PATH} not found")
+        registry.skipped(f"{_TERRAFORM_AGENTS_MD_REL_PATH} not found")
         return
 
     try:
@@ -54,10 +54,10 @@ def validate_terraform_personal_cd(failed: list[str], *, repo_root: Path | None 
         registry.skipped(f"{_CONTRACT_REL_PATH} failed to parse")
         return
 
-    pointer_ok = _CONTRACT_REL_PATH in terraform_claude_md_path.read_text(encoding="utf-8")
+    pointer_ok = _CONTRACT_REL_PATH in terraform_agents_md_path.read_text(encoding="utf-8")
     if not pointer_ok:
         failed.append(
-            f"terraform-personal-cd contract: {_TERRAFORM_CLAUDE_MD_REL_PATH} no longer points at {_CONTRACT_REL_PATH}"
+            f"terraform-personal-cd contract: {_TERRAFORM_AGENTS_MD_REL_PATH} no longer points at {_CONTRACT_REL_PATH}"
         )
 
     named_paths = contract_data.get("referenced_repo_paths") if isinstance(contract_data, dict) else None
@@ -73,7 +73,7 @@ def validate_terraform_personal_cd(failed: list[str], *, repo_root: Path | None 
 
     if pointer_ok and not missing and named_paths:
         print(
-            f"  PASS: {_TERRAFORM_CLAUDE_MD_REL_PATH} points at {_CONTRACT_REL_PATH}; "
+            f"  PASS: {_TERRAFORM_AGENTS_MD_REL_PATH} points at {_CONTRACT_REL_PATH}; "
             f"all {len(named_paths)} named path(s) exist."
         )
 

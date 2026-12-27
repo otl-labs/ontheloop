@@ -66,7 +66,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
     ),
-    # Reads root CLAUDE.md and every folder CLAUDE.md / AGENTS.md pair (interim pairing guard, rec-6377).
+    # Reads root CLAUDE.md and every folder CLAUDE.md / AGENTS.md pair; one pair stands for them all.
     "validate_claude_md_pointer_invariant": (
         "CLAUDE.md",
         "terraform/github/CLAUDE.md",
@@ -98,6 +98,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         "CLAUDE.md",
         "scripts/CLAUDE.md",
         "AGENTS.md",
+        "scripts/AGENTS.md",
         "docs/PROJECT_CONTEXT.md",
         ".claude/commands/plan.md",
         ".claude/skills/planning/SKILL.md",

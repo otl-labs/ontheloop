@@ -1,4 +1,4 @@
-"""CLAUDE.md pointer invariant: root CLAUDE.md is '@AGENTS.md\\n'; each folder CLAUDE.md pairs with its AGENTS.md."""
+"""CLAUDE.md pointer invariant: every tracked CLAUDE.md is exactly '@AGENTS.md\\n' beside its AGENTS.md (Decision 321)."""
 
 from __future__ import annotations
 
@@ -65,39 +65,27 @@ def check_folder_rule_pairs(
     fails: list[str] = []
     for d in sorted(by_dir):
         modes = by_dir[d]
-        claude, agents = f"{d}/CLAUDE.md", f"{d}/AGENTS.md"
-        if "AGENTS.md" not in modes:
-            fails.append(f"{claude} has no sibling AGENTS.md")
-            continue
-        if "CLAUDE.md" not in modes:
-            fails.append(f"{agents} has no sibling CLAUDE.md")
-            continue
-        irregular = [p for p, b in ((claude, "CLAUDE.md"), (agents, "AGENTS.md")) if modes[b] not in _REGULAR_MODES]
-        if irregular:
-            fails.extend(f"{p} is not a regular file" for p in irregular)
-            continue
-        unreadable = [p for p in (claude, agents) if not _readable(read, p)]
-        if unreadable:
-            fails.extend(f"{p} is unreadable" for p in unreadable)
-            continue
-        claude_bytes, agents_bytes = read(claude), read(agents)
-        if claude_bytes == _POINTER or claude_bytes == agents_bytes:
-            continue
-        fails.append(f"{agents} differs from {claude}")
+        problems = [f"{d}/{b} has no sibling {o}" for b, o in (_RULE_FILES, _RULE_FILES[::-1]) if o not in modes]
+        problems += [f"{d}/{b} is not a regular file" for b in _RULE_FILES if modes.get(b, "100644") not in _REGULAR_MODES]
+        if not problems:
+            content = {b: _read_or_none(read, f"{d}/{b}") for b in _RULE_FILES}
+            problems = [f"{d}/{b} is unreadable" for b in _RULE_FILES if content[b] is None]
+            if not problems and content["CLAUDE.md"] != _POINTER:
+                problems = [f"{d}/CLAUDE.md is not exactly '@AGENTS.md\\n'"]
+        fails.extend(problems)
     return fails, len(by_dir)
 
 
-def _readable(read: Callable[[str], bytes], path: str) -> bool:
+def _read_or_none(read: Callable[[str], bytes], path: str) -> bytes | None:
     try:
-        read(path)
+        return read(path)
     except OSError:
-        return False
-    return True
+        return None
 
 
 @registry.register("validate_claude_md_pointer_invariant", owner="platform")
 def validate_claude_md_pointer_invariant(failed: list[str]) -> None:
-    """Fail if root CLAUDE.md is not '@AGENTS.md\n' or a folder CLAUDE.md differs from its AGENTS.md."""
+    """Fail if root CLAUDE.md or a folder CLAUDE.md is not '@AGENTS.md\n', or a folder rule file lacks its sibling."""
     print("\n=== CLAUDE.md pointer invariant ===")
     pair_fails: list[str]
     pairs = 0
@@ -115,4 +103,4 @@ def validate_claude_md_pointer_invariant(failed: list[str]) -> None:
         print(f"  FAIL: {line}")
         failed.append(f"CLAUDE.md pointer invariant: {line}")
     if not pair_fails:
-        print(f"  PASS: {pairs} folder CLAUDE.md/AGENTS.md pairs agree.")
+        print(f"  PASS: {pairs} folder CLAUDE.md/AGENTS.md pairs hold the pointer.")

@@ -27,7 +27,7 @@ from scripts.checks.contracts.validate_terraform_cc_web_operations import (
 )
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
+_TERRAFORM_AGENTS_MD_REL_PATH = "terraform/AGENTS.md"
 
 _SIMPLE_NO_DEFAULT_VAR_TF = 'variable "widget_id" {\n  type = string\n}\n'
 
@@ -35,11 +35,11 @@ _SIMPLE_NO_DEFAULT_VAR_TF = 'variable "widget_id" {\n  type = string\n}\n'
 def _write_repo(
     tmp_path: Path,
     *,
-    terraform_claude_md_text: str = f"See `{_CONTRACT_REL_PATH}` for the full CC-web operating procedure.\n",
+    terraform_agents_md_text: str = f"See `{_CONTRACT_REL_PATH}` for the full CC-web operating procedure.\n",
     referenced_repo_paths: list[str] | None = None,
     create_referenced_files: bool = True,
     write_contract: bool = True,
-    write_terraform_claude_md: bool = True,
+    write_terraform_agents_md: bool = True,
     tfvars_recovery: dict | None = None,
     module_tf_files: dict[str, str] | None = None,
 ) -> Path:
@@ -68,10 +68,10 @@ def _write_repo(
             contract_body["tfvars_and_remote_state_recovery"] = tfvars_recovery
         (contract_dir / "terraform-cc-web-operations.yaml").write_text(yaml.safe_dump(contract_body), encoding="utf-8")
 
-    if write_terraform_claude_md:
+    if write_terraform_agents_md:
         terraform_dir = tmp_path / "terraform"
         terraform_dir.mkdir(parents=True, exist_ok=True)
-        (terraform_dir / "AGENTS.md").write_text(terraform_claude_md_text, encoding="utf-8")
+        (terraform_dir / "AGENTS.md").write_text(terraform_agents_md_text, encoding="utf-8")
 
     if module_tf_files is not None:
         module_dir = tmp_path / "terraform" / "personal"
@@ -94,7 +94,7 @@ class TestGreenPath:
 
 class TestPointerRemovedRedPath:
     def test_terraform_claude_md_missing_pointer_fails(self, tmp_path: Path) -> None:
-        _write_repo(tmp_path, terraform_claude_md_text="Some unrelated content with no pointer.\n")
+        _write_repo(tmp_path, terraform_agents_md_text="Some unrelated content with no pointer.\n")
 
         failed: list[str] = []
         validate_terraform_cc_web_operations(failed, repo_root=tmp_path)
@@ -102,7 +102,7 @@ class TestPointerRemovedRedPath:
         assert any("no longer points at" in f for f in failed)
 
     def test_terraform_claude_md_missing_file_fails(self, tmp_path: Path) -> None:
-        _write_repo(tmp_path, write_terraform_claude_md=False)
+        _write_repo(tmp_path, write_terraform_agents_md=False)
 
         failed: list[str] = []
         validate_terraform_cc_web_operations(failed, repo_root=tmp_path)

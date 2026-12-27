@@ -159,7 +159,7 @@ Classify deterministically. Highest tier wins.
 **Provider-init egress (terraform roots only):** CC-web cannot fetch third-party provider checksums.
 Use grep and provider-free `terraform fmt -check` locally; delegate validate/plan to CI's required
 `terraform-validate` check and the speculative-plan job as the authoritative verifiers. Never
-author a local init/validate/plan VP command. See `terraform/CLAUDE.md`, Decision 119.
+author a local init/validate/plan VP command. See `terraform/AGENTS.md`, Decision 119.
 
 **VP Design Rationale:**
 When writing Verification Plan steps, ask: "If this feature had a subtle bug (wrong column name, missing permission, off-by-one filter), would this step catch it?" If no, the step is too shallow.

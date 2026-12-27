@@ -52,7 +52,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/prompt_compliance.py",
             "CLAUDE.md",
             "**/CLAUDE.md",
-            "AGENTS.md",
+            "*AGENTS.md",
             "docs/PROJECT_CONTEXT.md",
             ".claude/**",
             "config/agent/executor/**",

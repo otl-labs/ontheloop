@@ -2,7 +2,7 @@
 
 Deterministic, creds-free, wc-class metric for the permanent agent-instruction prose classes
 (Decision 127): per-surface prose BYTES and ~bytes/4 TOKEN estimates for S1 (root ambient
-load-set: root CLAUDE.md + transitive @-imports), S2 (each non-root **/CLAUDE.md), S3 (each
+load-set: root CLAUDE.md + transitive @-imports), S2 (each non-root **/AGENTS.md), S3 (each
 .claude/commands/*.md), S4 (each .claude/skills/*/SKILL.md entry file), and S8
 (docs/PROJECT_CONTEXT.md) -- plus a stable-vs-churned byte split per surface derived from git
 edit-recency.
@@ -33,7 +33,7 @@ from scripts import paths
 BYTES_PER_TOKEN = 4
 _CHURN_LOOKBACK_DAYS = 90
 _IMPORT_LINE_RE = re.compile(r"^@(\S+)\s*$", re.MULTILINE)
-_NON_ROOT_CLAUDE_MD_RE = re.compile(r"^.+/CLAUDE\.md$")
+_NON_ROOT_AGENTS_MD_RE = re.compile(r"^.+/AGENTS\.md$")
 
 
 def _read_bytes(path: Path) -> int:
@@ -101,10 +101,10 @@ def _git_tracked_files() -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def _resolve_s2_directory_claude_files() -> list[Path]:
-    """Non-root **/CLAUDE.md, git-tracked only (excludes .venv/untracked)."""
+def _resolve_s2_directory_agents_files() -> list[Path]:
+    """Non-root **/AGENTS.md, git-tracked only (excludes .venv/untracked)."""
     tracked = _git_tracked_files()
-    return sorted(paths.current().project_root / p for p in tracked if _NON_ROOT_CLAUDE_MD_RE.match(p))
+    return sorted(paths.current().project_root / p for p in tracked if _NON_ROOT_AGENTS_MD_RE.match(p))
 
 
 def _resolve_s3_commands() -> list[Path]:
@@ -130,7 +130,7 @@ def _resolve_s8_project_context() -> list[Path]:
 # tests via unittest.mock.patch("scripts.preflight.prose_context._resolve_...", ...).
 _SURFACE_SPECS: tuple[tuple[str, str, str], ...] = (
     ("S1", "Root ambient load-set (CLAUDE.md + transitive @-imports)", "_resolve_s1_root_load_set"),
-    ("S2", "Per-directory CLAUDE.md (non-root)", "_resolve_s2_directory_claude_files"),
+    ("S2", "Per-directory AGENTS.md (non-root)", "_resolve_s2_directory_agents_files"),
     ("S3", "Slash commands (.claude/commands/*.md)", "_resolve_s3_commands"),
     ("S4", "Skill entry files (.claude/skills/*/SKILL.md)", "_resolve_s4_skill_entries"),
     ("S8", "Project knowledge base (docs/PROJECT_CONTEXT.md)", "_resolve_s8_project_context"),

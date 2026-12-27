@@ -77,14 +77,15 @@ class TestSurfaceResolution:
             resolved = prose_context._resolve_s1_root_load_set()
         assert sorted(p.name for p in resolved) == ["CLAUDE.md", "X.md", "Y.md"]
 
-    def test_s2_includes_known_non_root_claude_md_files(self) -> None:
+    def test_s2_is_the_non_root_agents_md_files(self) -> None:
         report = prose_context.measure_prose_context()
         paths = {f["path"] for f in report["S2"]["files"]}
-        assert "docs/CLAUDE.md" in paths
-        assert "scripts/CLAUDE.md" in paths
-        assert "tests/CLAUDE.md" in paths
-        # Root CLAUDE.md is S1's, never S2's.
-        assert "CLAUDE.md" not in paths
+        assert "docs/AGENTS.md" in paths
+        assert "scripts/AGENTS.md" in paths
+        assert "tests/AGENTS.md" in paths
+        # Root AGENTS.md is S1's, never S2's; a folder CLAUDE.md is only a pointer.
+        assert "AGENTS.md" not in paths
+        assert not [p for p in paths if p.endswith("CLAUDE.md")]
 
     def test_s3_includes_known_command_files(self) -> None:
         report = prose_context.measure_prose_context()

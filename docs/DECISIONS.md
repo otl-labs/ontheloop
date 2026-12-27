@@ -2,6 +2,88 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 321: Each folder's rules live in its AGENTS.md, which any agent can read, and every CLAUDE.md is only the pointer @AGENTS.md, so Claude Code loads each folder's rules once through its own loader (extends Decision 139) (Decided)
+
+```yaml
+number: 321
+status: Decided
+decided_date: "2026-12-27"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 3 puts every folder AGENTS.md under the operator's per-change wording approval and clause 1 moves
+    folder rules out of files only Claude reads; undone, folder rules leave that gate and only Claude sees them.
+    Clause 3 carries the existing CLAUDE.md gate (Decision 279 cl.1) across a one-to-one move and mints no new gate.
+amends: []
+plan: folder-agents-md
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it extends Decision 139's portability hedge from the root to every folder and adds gated paths; a dated note
+    on 139 (amendment_forms, considered) cannot add a gated path or a check, and instruction-architecture.yaml
+    (considered) records layers, not which file holds a folder's rules or who may change them.
+```
+
+**Status:** Decided
+**Date:** 2026-12-27
+**Warehouse ID:** dec-321 (per Decision 84 backfill)
+
+**Problem:** Folder rules were written in ten nested CLAUDE.md files that only Claude Code loads; any other agent
+reading this repository, or an adopter's, saw only the root AGENTS.md (Decision 139). rec-6377 put an identical
+AGENTS.md beside each one as a stopgap, so each rule now sits in two files. Claude Code loads the AGENTS.md that a
+folder's CLAUDE.md imports, and by default reads no AGENTS.md on its own in a repository that has a CLAUDE.md
+(code.claude.com/docs/en/memory); a test on the pinned 2.1.323 showed an imported folder AGENTS.md arriving once when
+Claude Code reads or edits a file in that folder, with the root importing its own AGENTS.md.
+
+**Intent:** Each folder's rules have one home that every agent can read, and each agent loads them once, with no
+hook of ours in Claude Code's loading path.
+
+**Decision:**
+1. **Folder rules live in the folder's AGENTS.md.** config/AGENTS.md, docs/AGENTS.md, scripts/AGENTS.md,
+   src/data/handlers/AGENTS.md, src/lambdas/AGENTS.md, terraform/AGENTS.md, terraform/bootstrap/AGENTS.md,
+   terraform/github/AGENTS.md, terraform/organization/AGENTS.md and tests/AGENTS.md keep the text their CLAUDE.md
+   held, unchanged. Every tracked CLAUDE.md, root and nested, is exactly `@AGENTS.md`, and every non-root AGENTS.md has
+   that sibling; validate_claude_md_pointer_invariant holds both. A ratified Decision that quotes a folder's
+   CLAUDE.md keeps its wording (Decision 177) and reads as that folder's AGENTS.md.
+2. **Claude Code loads them through the pointer alone.** No hook, settings entry or plugin step puts folder rules
+   into a Claude Code session, so each folder's rules load once.
+3. **Folder AGENTS.md files are governed as their CLAUDE.md files were.** They join approval-routing's gated set,
+   instruction-architecture layer 1 and the S2 prose budget, whose entries for the ten files above move to their
+   AGENTS.md paths at the same sizes; a one-to-one move is not the split config/prose_budgets.yaml forbids.
+4. **An agent that cannot read files gets folder rules by guidance slot.** A verdict persona receives the
+   AGENTS.md files for the folders a change touches as a guidance slot value read at the base ref (Decision 280;
+   rec-6372). No adapter is built for an agent harness nobody here runs until an adopter needs one; Decision 139's
+   lock-in acceptance stands.
+
+**Coverage (Decision 181 cl.2):** cl.1 -- validate_claude_md_pointer_invariant (both tiers); cl.2 -- an unenforced
+residual that rec-6372 owns: its plan adds the check that no .claude/hooks module or settings hook command reads a
+folder AGENTS.md or calls its resolver; cl.3 -- validate_approval_routing, validate_instruction_architecture_layers,
+validate_prose_limits and validate_prose_budget_raises; cl.4 -- rec-6372's acceptance node.
+
+**Options considered:** A repository hook that injects each folder's AGENTS.md for Claude Code -- rejected: the
+native loader already delivers it once, so a hook would load it twice. Keeping folder rules in CLAUDE.md with
+generated AGENTS.md copies -- rejected: two files hold one rule. Per-harness adapters for Codex, Cursor or Gemini CLI
+-- rejected for now: nobody here runs them (operator choice 2026-12-19).
+
+```yaml reversal-conditions
+decision: 321
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: native-load-changes
+    kind: manual
+    description: "Claude Code stops delivering a folder AGENTS.md that its CLAUDE.md imports, or delivers it twice: clauses 1 and 2."
+  - id: second-primary-harness
+    kind: manual
+    description: "A second agent harness becomes co-primary (Decision 139's condition), which reopens per-harness adapters: clause 4."
+```
+
+**Related:** Decision 139 (the root hedge this extends), Decision 280 (guidance slots), Decision 279 (the gated
+set), Decision 127 (prose budgets), Decision 86 (no new prose docs). rec-6371 (this plan), rec-6372, rec-6373,
+rec-6374 (follow the move).
+
+---
+
 ## Decision 320: A release ships a decision when a shipped mechanism declares a typed enforces edge to it or a reviewed include row names it -- a citation in prose is never an edge (amends Decision 196 clause 5) (Decided)
 
 ```yaml
