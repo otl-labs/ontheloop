@@ -29,9 +29,8 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 from scripts.preflight.prose_context import measure_prose_context
-
-_BUDGETS_REL_PATH = "config/prose_budgets.yaml"
 
 # Deliberately never names "split" / "decompose" -- see module docstring. Every OVER-budget and
 # unregistered FAIL message below is built with this text so all three relief valves are always present together.
@@ -50,7 +49,7 @@ def _load_prose_budgets() -> dict[str, dict[str, int]]:
     Returns the nested {surface: {key: budget}} shape as-is (S1's single "root_ambient_load_set"
     key plus S2/S4/S8's per-path keys) -- unlike the flat SLOC registry, this one stays nested.
     """
-    budget_path = _common.ROOT / _BUDGETS_REL_PATH
+    budget_path = _common.ROOT / role_rel("prose_budgets")
     if not budget_path.exists():
         return {}
     data = yaml.safe_load(budget_path.read_text(encoding="utf-8")) or {}
@@ -72,7 +71,7 @@ def _check_entry(
     """
     if budget is None:
         errors.append(
-            f"{surface} {path}: {current_bytes} bytes has no entry in {_BUDGETS_REL_PATH}. "
+            f"{surface} {path}: {current_bytes} bytes has no entry in {role_rel('prose_budgets')}. "
             f"Register it at its current size, or address the surface first. {_RELIEF_VALVE_TEXT}"
         )
     elif current_bytes > budget:
@@ -80,7 +79,7 @@ def _check_entry(
     elif current_bytes < budget:
         errors.append(
             f"{surface} {path}: {current_bytes} bytes below budget {budget}; lower the entry to {current_bytes} in "
-            f"{_BUDGETS_REL_PATH} in this PR (the ratchet only goes down; implement-scope-boundary's "
+            f"{role_rel('prose_budgets')} in this PR (the ratchet only goes down; implement-scope-boundary's "
             "prose_budgets_ratchet_down row sanctions the edit)."
         )
 
