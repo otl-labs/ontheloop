@@ -140,14 +140,16 @@ verification_plan:
   graduation_waiver_reason: Ordinary fast-tier tests, selected when their sources change; step 1 graduates the new rule.
 - step: 3
   phase: pre-deploy
-  action: The registry loads the same entries as the base commit, and no manifest writes attr.
+  action: >-
+    The registry loads the same entries as the base commit, and no manifest writes attr. It compares a branch with its base once, so it
+    can't stand as a registry record; step 1's record and the check itself are the lasting guard.
   command: >-
-    t=$(mktemp -d); py=$PWD/bin/venv-python; git worktree add -q --detach "$t" "$(git merge-base origin/main HEAD)";
+    git fetch -q origin main; t=$(mktemp -d); py=$PWD/bin/venv-python; git worktree add -q --detach "$t" "$(git merge-base origin/main HEAD)";
     trap 'git worktree remove --force "$t"' EXIT;
     dump() { (cd "$1" && PYTHONPATH=. "$py" -c 'from scripts.checks import registry;
     print(*map(repr, registry._ALL_ENTRIES.values()), sep="\n")'); };
     dump "$t" > "$t/base.txt"; dump . > "$t/head.txt"; wc -l < "$t/head.txt"; test -s "$t/head.txt"
-    && cmp "$t/base.txt" "$t/head.txt" && ! grep -n "^        attr=" scripts/checks/*/_manifest.py
+    && cmp "$t/base.txt" "$t/head.txt" && ! grep -nE "(^|[ ,(])attr *=" scripts/checks/*/_manifest.py
   expected: exit 0; it prints the number of entries (210 on 2026-12-27) and nothing else
   fix_if: cmp names the first entry that differs, or grep names an attr line that is left; correct that manifest
   hermetic: false
@@ -274,11 +276,11 @@ constraints:
 - A written attr equal to name stays accepted here. Branches need not be up to date with main to merge, so refusing it now would let a green branch in the old form turn main red; rec-6943 refuses it once no open branch writes one.
 - No rescue agents or workaround loops (Decision 55)
 context:
-- "Prototype refreshed on main 6b190501, 2026-12-27: /mnt/project-files/project-config/rec-6913/prototype.patch. Its registry loads the same 210 entries as main, the same two test cases are the only weakening candidates, and validate_check_manifests, validate_sloc_limits, validate_tier_demotion_markers, validate_red_case_floor and validate_pre_glob_closure report nothing."
+- "Prototype refreshed on main 6b190501, 2026-12-27: /mnt/project-files/project-config/rec-6913/prototype.patch. 14,151 tests in tests/checks, tests/roadmap, tests/validate and tests/release pass on it, its registry loads the same 210 entries as main, the same two test cases are the only weakening candidates, and validate_check_manifests, validate_sloc_limits, validate_tier_demotion_markers, validate_red_case_floor and validate_pre_glob_closure report nothing."
 - "The intent's figures date from 2026-12-24. On 6b190501: 210 entries, contracts 495 to 453 effective lines, ci_guards 498 to 463."
 - "manifests-hold-data-only (PR 3762) has merged: a manifest holds only imports and Entry calls. Leaving attr out keeps that shape, and __post_init__ lives in _schema.py, outside it."
 - "Two blind consults: a sibling manifest file or a manifest package was rejected, since validate_tier_demotion_markers reads a moved Entry as a removed check (manifest-room/ADVICE.md in rec-6725's planning files); optional first, refused later, was chosen over removing the field at once."
-- "Decision 169 describes the literal as Entry(name=, module=, attr=, ...) and leaves the grammar to check-manifest.yaml, 'not restated here', so the contract is this change's only home and the Decision's text stays."
+- "Decision 169 describes the literal as Entry(name=, module=, attr=, ...) and leaves the grammar to check-manifest.yaml, 'not restated here', so the contract is this change's only home and the Decision's text stays; rec-6943 settles that example when it refuses a written attr."
 - "Left to rec-6943, all still true while a written attr is accepted: the Entry example in scripts/CLAUDE.md and its copy scripts/AGENTS.md, whose wording needs the operator's approval run (Decision 279), and the module=/attr= wording in scripts/checks/registry.py's docstring and file-router.yaml, which would push the predicted selection over its budget (457 modules)."
 - "Graduated records that run edited tests keep their node ids and are kept, not edited: check-manifest-contract-read-error-distinct, check-manifest-contract-yaml-error-distinct, check-manifest-scan-summary-reports-violations, manifest-entries-are-bare-string-literals."
 - "Selection budget 2026-12-27: 229 modules, predicted CI test half 191-724 s, breadth_waived; declared here (Decision 208)."
@@ -307,6 +309,21 @@ gate_rounds:
   - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "BUILD NOTE: re-run step 3 and the named checks at build time; the prototype is only a help", disposition: build-note}
   - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "BUILD NOTE: measure the selection budget again and put the figure in the PR body if it moved", disposition: build-note}
   - {id: "5c:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "BUILD NOTE: an Entry called through an import alias is not read, as before; do not widen the matcher here, rec-6914 covers it", disposition: build-note}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/161223309104
+  category_consistency: []
+  blocking: 0
+  nits: 7
+  findings:
+  - {id: "5d:intent", severity: nit, origin: mechanical, anchor: "intent", subject: "BUILD NOTE: the intent's figures are of 2026-12-24; take the ones in context and put the build's own in the PR body", disposition: build-note}
+  - {id: "5d:acceptance_criteria[0]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[0]", subject: "Step 3's grep found attr at one indent only; it now matches attr= anywhere in a manifest", disposition: fixed}
+  - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Step 3 compared with an origin/main that may be old; it now fetches main first", disposition: fixed}
+  - {id: "5d:weakening_dispositions[0]", severity: nit, origin: judgement, anchor: "weakening_dispositions[0]", subject: "BUILD NOTE: delete test_entry_missing_attr_kwarg_fails and give the missing-module case a new node name", disposition: build-note}
+  - {id: "5d:scope[20]", severity: nit, origin: judgement, anchor: "scope[20]", subject: "BUILD NOTE: the replace case uses dataclasses.replace(entry, pre=True); a replaced name does not change attr", disposition: build-note}
+  - {id: "6:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "Context now says that rec-6943 settles Decision 169's Entry example", disposition: fixed}
+  - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Step 3 now says why it is no registry record", disposition: fixed}
 pre_implementation_checklist:
 - The operator's approval of 2026-12-27 is recorded in this plan's constraints and in the handoff
 - Branch confirmed not on main
