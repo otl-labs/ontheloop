@@ -198,7 +198,7 @@ def hook_entry(script: Path) -> Entry:
         return subprocess.run(
             [sys.executable, str(script)],
             input=stdin_text,
-            env=dict(env),
+            env={"CLAUDE_PROJECT_DIR": str(REPO_ROOT), **env},
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,

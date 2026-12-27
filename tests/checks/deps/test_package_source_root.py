@@ -143,3 +143,30 @@ def test_a_package_module_has_one_import_name_in_a_fresh_interpreter() -> None:
     env = import_env(_common.ROOT, roots, "PYTHONPATH")
     done = subprocess.run([_common.PYTHON, "-c", code], env=env, capture_output=True, encoding="utf-8", cwd=_common.ROOT)
     assert done.stdout.strip().endswith(f"{PACKAGE}/__init__.py")
+
+
+def _modules(directory: str) -> list[Path]:
+    skipped = {"__init__.py", "conftest.py"}
+    return [p for p in sorted((_common.ROOT / directory).rglob("*.py")) if p.name not in skipped]
+
+
+def test_package_entry_modules_map_to_their_existing_tests() -> None:
+    nested = [m for r in require_source_roots(_common.ROOT) if r.base != "." for m in _modules(r.directory)]
+    assert {m.name for m in nested} >= {"cli.py", "__main__.py"}
+    assert [m for m in nested if not test_coverage_checker.check_test_file_exists(m)[0]] == []
+    homes = [test_coverage_checker.map_source_to_test(m) for m in nested]
+    taken = {test_coverage_checker.map_source_to_test(m) for top in ("scripts", "src") for m in _modules(top)}
+    assert not taken & set(homes)
+
+
+def test_a_moved_module_keeps_its_existing_test_home() -> None:
+    moved = 0
+    for top in ("scripts", "src"):
+        for module in _modules(top):
+            home = test_coverage_checker.map_source_to_test(module)
+            if home is None or not home.exists():
+                continue
+            at_package = _common.ROOT / PACKAGE / module.relative_to(_common.ROOT / top)
+            assert test_coverage_checker.map_source_to_test(at_package) == home, module
+            moved += 1
+    assert moved

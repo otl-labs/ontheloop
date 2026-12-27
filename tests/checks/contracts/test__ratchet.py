@@ -18,7 +18,6 @@ _HOMES = ("ontheloop/contracts/population.yaml", "docs/contracts/contract-popula
 
 
 class TestRatchetSpecShapes:
-    # A change that moves the role's path adds the old path to _ratchet._base_entry, or its own compare finds no base.
     def test_grandfathered_max_spec_shape(self) -> None:
         spec = _ratchet.ratchet_spec()
         assert spec.rel_path == "ontheloop/contracts/population.yaml"
@@ -196,6 +195,18 @@ class TestPinsMovedHome:
         assert _ratchet.pins_lost(tmp_path / _ROWS, lambda rel: None) == []
         (tmp_path / _ROWS).write_text(_PINS, encoding="utf-8")
         assert _ratchet.pins_lost(tmp_path / _ROWS, reader) == []
+
+    def test_a_repointed_role_still_compares_the_pin(self, tmp_path) -> None:
+        moved = "ontheloop/elsewhere/population.yaml"
+        reader = {moved: _PINS}.get
+        (tmp_path / _ROWS).write_text(_PINS.replace("21", "25"), encoding="utf-8")
+        (error,) = _ratchet.check_pin_direction("grandfathered_max", tmp_path / _ROWS, 25, base_reader=reader, base_rel=moved)
+        assert "unauthorized increase 21 -> 25" in error
+        kept = _ratchet.check_pin_direction("status_active_max", tmp_path / _ROWS, 16, base_reader=reader, base_rel=moved)
+        assert kept == []
+        assert len(_ratchet.pins_lost(tmp_path / "gone.yaml", reader, moved)) == 2
+        contract = {_HOMES[1]: _PINS}.get
+        assert _ratchet.check_pin_direction("grandfathered_max", tmp_path / _ROWS, 25, base_reader=contract, base_rel=moved)
 
     def test_a_pin_in_the_contract_is_refused(self, tmp_path) -> None:
         contract = tmp_path / "contract-population.yaml"

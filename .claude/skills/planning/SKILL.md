@@ -10,13 +10,10 @@ You are using this skill to augment the `/plan` workflow. Apply these deep instr
 
 ## Behavioural Invariants
 ```yaml
-# Machine-readable invariants verified by scripts/prompt_compliance.py
-preflight_run: true                # session_preflight.py must run at Step 1
-harness_branch: true               # work on the harness-assigned session branch; do NOT create agent/ branches
-decision_scout_gate: true          # @decision-scout must be invoked at Step 6 (Decision Scout) before sign-off
-critique_gate: true                # @plan-critique must be invoked before completion
-report_critique_gate: report-only  # REPORT-ONLY plans must run Step 10 multi-perspective deliverable critique
-never_on_main: true                # no file edits while on main branch
+# Each rule names what enforces it; validate_prompt_compliance fails a name that does not exist
+decision_scout_gate: validate_plan_documents  # a scout round is recorded for the plan as it stands
+critique_gate: validate_plan_documents  # the recorded critique ends in PROCEED
+never_on_main: .claude/hooks/never_on_main.py
 ```
 
 ## Preflight Constraints (Workflow Step 1)

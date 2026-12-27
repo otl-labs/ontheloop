@@ -17,6 +17,12 @@ HOOK = ROOT / ".claude/hooks/rec_writer_tripwire.py"
 A1 = "curl -X POST https://example.invalid/prod/ops/writer -d @rec.json"
 
 
+@pytest.fixture(autouse=True)
+def _project_dir_is_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ROOT))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+
 def _run(payload: dict[str, Any]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(HOOK)],

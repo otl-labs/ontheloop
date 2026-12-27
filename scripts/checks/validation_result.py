@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from scripts.checks import _common, registry
 
@@ -22,13 +23,20 @@ def evidence_path_for(toplevel: Path) -> Path:
     return toplevel / "logs" / "debug" / "validation-result.json"
 
 
-def __getattr__(name: str) -> Path:
+RESULT_PATH: Path
+
+
+def _lazy_attr(name: str) -> Path:
     # RESULT_PATH is anchored at the resolved project root (scripts.checks._common.ROOT), never the process cwd on its
     # own: validate runs as `-m` from the worktree that ran the full tier, so evidence lands in that worktree
     # (rec-3033's foreign-evidence fix); --verify-head keeps its explicit evidence_path_for(toplevel).
     if name == "RESULT_PATH":
         return evidence_path_for(_common.ROOT)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 def _result_path() -> Path:
@@ -150,9 +158,11 @@ def dispatch_recording(name: str, failed: list[str], fn: Callable[[list[str]], N
 
     Brackets the call with registry.outcome_scope() (Decision 170) so the check's own
     examined()/skipped() declaration -- or lack of one -- is harvested into _OUTCOMES alongside
-    the existing failed-label attribution.
+    the existing failed-label attribution. A failing check's declared why is printed with the
+    decisions it enforces.
     """
     before = len(failed)
+    edges = getattr(fn, "__decision_edges__", None)
     if _RANGE_WRAP is not None:
         fn = _RANGE_WRAP(name, fn)
     with registry.outcome_scope(name, kind="check"):
@@ -160,6 +170,8 @@ def dispatch_recording(name: str, failed: list[str], fn: Callable[[list[str]], N
     appended = failed[before:]
     for label in appended:
         _ATTRIBUTIONS.append({"check": name, "label": label})
+    if appended and edges is not None:
+        print(edges.why_line(name))
     detail = registry.pop_failure_detail()
     if detail is not None:
         _FAILURE_DETAILS[name] = detail

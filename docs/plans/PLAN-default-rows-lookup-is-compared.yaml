@@ -1,0 +1,141 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: default-rows-lookup-is-compared
+intent: >-
+  The contract drift gate cannot stop comparing the population rows file it looks up itself without a red test. Today the comparisons of its
+  pins with the merge base and with the census, and its amendment_log rule, can each be lost for the production call with every test green
+  (rec-7226).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-default-rows-lookup-is-compared.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7226 (Medium, ws-release-prep), a code review finding of PR 3608. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/contracts/validate_contract_drift/test_ratchet.py
+    action: Modify
+    purpose: >-
+      Adds test_the_gate_compares_the_rows_file_it_finds_itself, parametrized over five findings. It makes a fixture project whose rows file
+      raises both pins above the base, sets them off the census and has no new amendment_log row, makes that project current with
+      scripts.paths.use_project and calls the gate with no override. Each case asserts that its own finding is reported exactly once: the
+      unauthorized increase of each pin, the census mismatch of each pin, and the missing log row. No existing test changes.
+  - file: tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py
+    action: Modify
+    purpose: >-
+      One _OWN_RUN entry for the new test, with the reason "a fixture project is current (use_project)". The scan treats every gate call with no
+      contracts_dir as a run over the real tree, and its message names this entry as the way to declare one. The comment above _OWN_RUN
+      also names a fixture project made current, so that the entry fits it. No scan logic or assertion changes.
+bundled_recommendations: [rec-7226]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One new test and one register entry; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The new test calls the gate with neither contracts_dir nor rows_path, against a fixture project, and its five cases pass.
+  - With the census comparison run only for a passed rows_path, exactly the two census cases fail; the same holds for the base comparison and its two cases, and for the amendment_log rule and its one case.
+  - No file under scripts/ changes, and no existing assertion is changed or removed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7226's acceptance node.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/validate_contract_drift/test_ratchet.py::test_the_gate_compares_the_rows_file_it_finds_itself
+    expected: exit 0 with 5 passed; red before (the test is absent on main)
+    fix_if: a case fails; correct the fixture, never the asserted finding
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The test runs in every full tier, and step 2 proves that it can fail.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Three faults, each skipping one comparison when the gate found the rows file itself, are put into the gate one at a time in a scratch
+      worktree of the committed build. Each turns exactly its own cases red. Local session, no cloud identity; under 30 seconds.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d)
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"
+      F=scripts/checks/contracts/validate_contract_drift.py
+      T=tests/checks/contracts/validate_contract_drift/test_ratchet.py::test_the_gate_compares_the_rows_file_it_finds_itself
+      run() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q "$T" > "$O/log" 2>&1 || true; tail -n 1 "$O/log"; }
+      fault() { sed -i "$1" $F; if git diff --quiet -- $F; then echo "fault not applied"; exit 1; fi; run; git checkout -q -- $F; test "$(grep -c '^FAILED' "$O/log")" = "$2"; test "$(grep '^FAILED' "$O/log" | grep -c "$3")" = "$2"; }
+      run; grep -q '5 passed' "$O/log"
+      fault 's/check_pins_bound_to_census(pins, census_values)/check_pins_bound_to_census(pins if rows_path else {}, census_values)/' 2 'does not equal'
+      fault 's/^        if baseline_available and rows is not None:$/        if baseline_available and rows_path is not None:/' 2 'unauthorized increase'
+      fault 's/^        if baseline_available and rows is not None and rows.is_file():$/        if baseline_available and rows_path is not None:/' 1 'no new amendment_log row'
+      echo comparisons_pinned
+    expected: exit 0; the last line prints
+    fix_if: a fault is not applied, then its sed line has to follow the source; or a fault turns other cases red or none, then the case does not prove its comparison
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: The package passes whole, the scan for real-tree runs included. hermetic false because it re-runs files this plan edits.
+    command: bin/venv-python -m pytest -q -n 4 tests/checks/contracts/validate_contract_drift
+    expected: exit 0, in about half a minute
+    fix_if: an existing test fails; correct the new test, not the old one
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A suite that every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations: []
+constraints:
+  - No file under scripts/ changes. If the new test shows a real fault in the gate, stop and report it.
+  - No existing assertion, scan rule or other _OWN_RUN entry changes (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 7b3fa49c: each of step 2's three faults leaves all 183 tests of the package green. Losing the lookup itself (no rows file, or another path) is already caught: PR 3737 (rec-6149) added test_the_shared_run_read_this_repository_and_its_pins after the rec was filed. So the rec's remaining gap is its acceptance: the pins found by the lookup are not proven to be compared."
+  - "Why it can happen: rows_path is the parameter and rows the resolved path; a leg that tests the parameter is skipped in production only."
+  - "The amendment_log rule (rec-7214, PR 3738) came in after the rec and has the same gap behind the same lookup; the case costs one line."
+  - "Fork settled by an independent consult: the _OWN_RUN entry, not a scan that recognises use_project (that narrows what the scan rejects) and not a test outside the scanned package. The test guards itself: without use_project all five cases fail."
+  - "Why the entry is no weakening to obtain green (Decision 235): the call never runs over the real tree, which is what the scan guards; the scan finds it because it reads source and cannot see use_project. PLAN-drift-tests-share-one-real-run forbade its own build to add entries; that bound that build only."
+  - "The rec's acceptance was prose; on 2026-12-27 it was changed to step 1's command, which names the test that it asks for."
+  - "red_overlap 2026-12-27: clear, no reds. No open pull request and no unbuilt plan edits either file (PLAN-live-tree-gates-single-pass was built as PR 2893)."
+  - "Graduated shard kept and unedited: drift-tests-share-one-real-run (its tests keep their names and pass with the new entry)."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 235. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: mission 2/5 -- The mission includes governed improvement of the loop's own verifiers. This plan makes one verifier's silent loss visible, a small and indirect step."
+  - "Prototype outside the repo: /mnt/project-files/project-config/rec-7226/PROTOTYPE.diff."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ee4e9ec83da0a7565c21ea5553927077adce358ad075f1e2eb8c9215c09de763"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160963467672"
+    findings:
+      - {id: "5d:scope[tests/checks/contracts/validate_contract_drift/test_ratchet.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/checks/contracts/validate_contract_drift/test_ratchet.py].purpose", subject: "Write the fixture's contract-population.yaml as only evaluator_coverage: {} and list it in the fake base, as the prototype does; _population_yaml or _tree would silence the census comparison", disposition: build-note}
+      - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "Assert the fixture's exact values (3 -> 5, 2 -> 4), which the real rows file (16 and 16) cannot satisfy; run the test once without use_project and see five failures", disposition: build-note}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "Keep the finding texts as the parametrize values, so that the test ids hold the phrases that step 2 greps for", disposition: build-note}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "Write the test as a module-level function that calls validate_contract_drift(failed) directly in its body, so that step 1 finds it and one _OWN_RUN entry is enough", disposition: build-note}
+      - {id: "5d:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "If the full tier is red for a reason outside this diff, follow step 4's fix_if and state the cause in the build report", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/checks/contracts/validate_contract_drift/test_ratchet.py, the new test.
+  - tests/checks/contracts/validate_contract_drift/test_package_runtime_budget.py, the _OWN_RUN entry.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7226; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; only tests change.

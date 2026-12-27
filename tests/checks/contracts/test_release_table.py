@@ -113,6 +113,49 @@ def test_cli_path_and_list(capsys: pytest.CaptureFixture[str], monkeypatch: pyte
     assert capsys.readouterr().out.splitlines() == ["docs/contracts/zz-none.yaml"]
 
 
+@pytest.mark.parametrize(
+    ("contract", "says"),
+    [
+        ("files:\n  a: x\n  a: y\n", f"{rt.CONTRACT_REL}: duplicate key 'a'"),
+        ("files:\n  ? [a]\n  : x\n", f"{rt.CONTRACT_REL}: line 2: a key must be a plain value"),
+        ("files: {a: x\n", f"{rt.CONTRACT_REL}: while parsing a flow mapping"),
+        ("files: [a]\n", "release_table: files must be a mapping"),
+        (None, "No such file or directory"),
+    ],
+    ids=["duplicate-key", "list-as-key", "no-yaml", "wrong-shape", "missing"],
+)
+@pytest.mark.parametrize("args", [["--path", "a"], ["--list", "x"]], ids=["path", "list"])
+def test_cli_exits_nonzero_on_bad_contract(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    contract: str | None,
+    says: str,
+) -> None:
+    target = tmp_path / rt.CONTRACT_REL
+    if contract is not None:
+        target.parent.mkdir(parents=True)
+        target.write_text(contract, encoding="utf-8")
+    monkeypatch.setattr(rt._common, "ROOT", tmp_path)
+    assert rt.main(args) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("release_table: ") and err.count("\n") == 1
+    assert says in err
+
+
+def test_cli_exits_nonzero_when_git_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / rt.CONTRACT_REL
+    target.parent.mkdir(parents=True)
+    target.write_text(TEXT, encoding="utf-8")
+    monkeypatch.setattr(rt._common, "ROOT", tmp_path)
+    assert rt.main(["--list", "x"]) == 1
+    assert capsys.readouterr() == ("", "release_table: git ls-files failed\n")
+    assert rt.main(["--path", "docs/a.md"]) == 0
+
+
 def test_reasoned_row_loads_as_repository_only() -> None:
     table = rt.loads("directories:\n  src/: core_engine\nfiles:\n  src/a.py: {repository_only: one_off, why: x}\n")
     row = table.resolve("src/a.py")

@@ -17,6 +17,7 @@ from scripts.ops_portal.registered_probes import (  # noqa: F401 -- kept importa
     _registered_probes,
     control_segments,
     probe_assert_tokens,
+    pytest_in_command_position,
     registered_probe,
     registered_probe_error,
     starts_with_registered_probe,
@@ -108,15 +109,15 @@ def _normalize_acceptance(acceptance: object) -> str:
 
 def _segment_is_decidable(tokens: list[str]) -> bool:
     """A segment carries a decidable assertion when its argv head is in _DECIDABLE_HEADS, it is
-    a pytest invocation carrying a ::node_id (the word "pytest" appears anywhere in the segment
-    -- e.g. after `-m` -- with a "::"-bearing token elsewhere in it), or it carries a declared
+    a pytest command carrying a ::node_id (pytest_in_command_position with a bare "pytest" token: a
+    mention, an environment prefix or a launcher is not one), or it carries a declared
     `--assert-<name>` exit-contract flag (the already-ratified idiom at
     scripts/ci_rca/probe_health.py:239 and scripts/preflight/ci_rca_gauges.py:438)."""
     if not tokens:
         return False
     if tokens[0] in _DECIDABLE_HEADS:
         return True
-    if "pytest" in tokens and any("::" in t for t in tokens):
+    if "pytest" in tokens and pytest_in_command_position(tokens) and any("::" in t for t in tokens):
         return True
     return any(ASSERT_FLAG_RE.match(t) for t in tokens)
 
@@ -126,28 +127,61 @@ def _strip_backticks(cmd: str) -> str:
     return cmd[1:-1].strip() if len(cmd) >= 2 and cmd.startswith("`") and cmd.endswith("`") else cmd
 
 
-_PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
+def is_pure_node_id_command(cmd: str) -> bool:
+    """True when `cmd`, as given, is a pytest invocation (in command position) of node ids that the trailer census
+    routes through the junit closure (single_node_chain), so the node-id grammar is defined once. The words are read
+    again with comments kept: the grammar drops a leading comment line, and the census never closes such a command."""
+    from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar
 
-
-def _pytest_in_command_position(cmd: str) -> bool:
     try:
         tokens = shlex.split(cmd)
     except ValueError:
         return False
-    if not tokens:
-        return False
-    head = tokens[0].rsplit("/", 1)[-1]
-    if head == "pytest":
-        return True
-    return bool(_PYTHON_RE.match(head)) and tokens[1:3] == ["-m", "pytest"]
+    return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and pytest_in_command_position(tokens)
 
 
-def is_pure_node_id_command(cmd: str) -> bool:
-    """True when `cmd`, as given, is a pytest invocation (in command position) of node ids that the trailer census
-    routes through the junit closure (single_node_chain), so the node-id grammar is defined once."""
-    from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar
+_SHELL_OPERATORS = frozenset("&;|<>()")
 
-    return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and _pytest_in_command_position(cmd)
+
+def _active_shell_syntax(cmd: str) -> Optional[str]:
+    """The first character bash would act on beyond plain words and quotes (a newline, an expansion, a control operator,
+    a redirection or a subshell), else None. A scan that follows bash quoting; it never runs the text."""
+    quote = ""
+    chars = iter(cmd)
+    for ch in chars:
+        if ch in "\n\r":
+            return "a newline"
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            if next(chars, "\n") in "\n\r":
+                return "a newline"
+        elif ch in "$`":
+            return ch
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in _SHELL_OPERATORS:
+            return ch
+    return None
+
+
+def _asks_for_help(token: str) -> bool:
+    return token.startswith("--h") or re.fullmatch(r"-[a-zA-Z]*h[a-zA-Z]*", token) is not None
+
+
+def _not_closable_reason(cmd: str, source: str) -> Optional[str]:
+    if len(cmd) >= 2 and cmd.startswith("`") and cmd.endswith("`"):
+        return "the command is wrapped in backticks; closure reads the raw text, so drop them"
+    if is_pure_node_id_command(cmd) or starts_with_registered_probe(cmd, source):
+        found = _active_shell_syntax(cmd)
+        if found:
+            return f"the command carries shell syntax ({found}) outside single quotes; name plain arguments only"
+        if any(_asks_for_help(t) for t in control_segments(cmd)[0]):
+            return "a help flag exits 0 without checking anything"
+        return None
+    return "it is neither of the admitted shapes"
 
 
 def lint_acceptance_command(
@@ -219,21 +253,17 @@ def lint_acceptance_command(
             return False, error_msg
 
     if closable_for_source is not None:
-        if cmd.startswith("`") and cmd.endswith("`") and len(cmd) >= 2:
-            error_msg = (
-                f"ERROR: acceptance is not closable for source '{closable_for_source}': the command is wrapped in "
-                "backticks.\n"
-                f"  Command: {cmd}\n"
-                "  FIX: drop the backticks; the closure reads the raw text, where the wrapping changes the verdict.\n"
-            )
-            return False, error_msg
-        if not is_pure_node_id_command(cmd) and not starts_with_registered_probe(cmd, closable_for_source):
+        refusal = _not_closable_reason(cmd, closable_for_source)
+        if refusal:
             registered = _registered_probes(closable_for_source)
             error_msg = (
-                f"ERROR: acceptance is not closable for source '{closable_for_source}'.\n"
+                f"ERROR: acceptance is not closable for source '{closable_for_source}': {refusal}.\n"
                 f"  Command: {cmd}\n"
                 "  Admitted shapes: (1) one pytest command of ::node_id targets; (2) one command segment starting "
                 f"with a probe registered for the source ({', '.join(registered) if registered else 'none registered'}).\n"
+                "  FIX: name the test the fix will add or change, 'bin/venv-python -m pytest tests/<file>.py::<test> -q'; "
+                "it need not exist yet. For a wording or document fix, name the test that will pin the text. For a "
+                "'grep ... && pytest ...::node' chain, keep only the pytest command. Put any other check in verification.\n"
             )
             return False, error_msg
 

@@ -35,7 +35,7 @@ _TITLE_STUCK_APPROVAL = "Gated-apply approval stuck -- staleness escalation"
 _TITLE_STALE_GREEN_BACKLOG = "Sandbox convergence green with stale unapplied backlog -- staleness escalation"
 _TITLE_PERSISTENTLY_RED = "Sandbox convergence record persistently red -- staleness escalation"
 # Decision 190: a FOURTH, orthogonal condition -- a benign code-behind-state delta the drift
-# classifier measured (resource_changes with no resource_drift), tracked separately from the
+# classifier measured (resource_changes, no out-of-band drift behind it), tracked separately from the
 # status-red/status-green conditions above since the marker leaves status at its PRIOR value.
 _TITLE_PENDING_CODIFICATION = (
     "Sandbox convergence shows a pending-codification delta (state ahead of code, not drift) -- staleness escalation"
@@ -118,7 +118,7 @@ def _build_context(verdict: HealthVerdict, condition: str) -> str:
         parts = [
             (
                 "The sandbox convergence record carries a pending_codification marker -- the drift "
-                "classifier measured a state-vs-code delta with resource_changes but NO resource_drift "
+                "classifier measured a state-vs-code delta with resource_changes and no out-of-band drift behind it "
                 f"(status stays at its prior value, {verdict.status}; this is not out-of-band infra "
                 f"drift). First observed: {marker.get('first_seen', 'unknown')}."
             )

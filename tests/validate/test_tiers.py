@@ -71,7 +71,7 @@ class TestLoadHelpers:
         compliance = _load_prompt_compliance()
         assert compliance is not None
         assert hasattr(compliance, "parse_invariants")
-        assert hasattr(compliance, "check_retro_lite_compliance")
+        assert hasattr(compliance, "has_invariants_block")
 
     def test_load_prompt_compliance_returns_none_when_missing(self, tmp_path: Path) -> None:
         """Returns None when the script does not exist."""

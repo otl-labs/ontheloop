@@ -1,6 +1,6 @@
 """Entry literals for the verification domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 """
 
@@ -12,13 +12,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_verification_harness",
         module="scripts.checks.verification.validate_verification_harness",
-        attr="validate_verification_harness",
         full_segment="full_after_ensure_fresh_dq",
     ),
     Entry(
         name="validate_handoff_full_tier",
         module="scripts.checks.verification.validate_handoff_full_tier",
-        attr="validate_handoff_full_tier",
         pre=True,
         pre_globs=(
             "docs/plans/**",
@@ -33,7 +31,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_hermeticity_flags",
         module="scripts.checks.verification.validate_hermeticity_flags",
-        attr="validate_hermeticity_flags",
         pre=True,
         pre_globs=(
             "scripts/settings/**",
@@ -73,7 +70,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_verifier_hermeticity",
         module="scripts.checks.verification.validate_verifier_hermeticity",
-        attr="validate_verifier_hermeticity",
         pre=True,
         pre_globs=(
             "scripts/verifiers/**",
@@ -86,14 +82,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_verifier_same_pr_guard",
         module="scripts.checks.verification.validate_verifier_same_pr_guard",
-        attr="validate_verifier_same_pr_guard",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_verification_registry",
         module="scripts.checks.verification.validate_verification_registry",
-        attr="validate_verification_registry",
         pre=True,
         pre_globs=(
             "scripts/settings/**",
@@ -141,14 +135,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_graduation_completeness",
         module="scripts.checks.verification.validate_graduation_completeness",
-        attr="validate_graduation_completeness",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_differential_gate_baseline",
         module="scripts.checks.verification.validate_differential_gate_baseline",
-        attr="validate_differential_gate_baseline",
         pre=True,
         pre_globs=(
             "scripts/settings/**",
@@ -189,21 +181,18 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_vp_replay",
         module="scripts.checks.verification.validate_vp_replay",
-        attr="validate_vp_replay",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_scope_boundary",
         module="scripts.checks.verification.validate_scope_boundary",
-        attr="validate_scope_boundary",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_red_case_floor",
         module="scripts.checks.verification.validate_red_case_floor",
-        attr="validate_red_case_floor",
         pre=True,
         pre_globs=(
             *CHECKS_TREE_GLOBS,
@@ -217,7 +206,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_tier_demotion_markers",
         module="scripts.checks.verification.validate_tier_demotion_markers",
-        attr="validate_tier_demotion_markers",
         pre=True,
         pre_globs=None,
         full_segment="full_after_lint",
@@ -225,7 +213,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_weakening_candidates",
         module="scripts.checks.verification.validate_weakening_candidates",
-        attr="validate_weakening_candidates",
         pre=True,
         pre_globs=None,
         full_segment="full_after_lint",
@@ -233,7 +220,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_weakening_dispositions",
         module="scripts.checks.verification.validate_weakening_dispositions",
-        attr="validate_weakening_dispositions",
         pre=True,
         pre_globs=None,
         full_segment="full_after_lint",
@@ -241,7 +227,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_admin_root_premerge_gate",
         module="scripts.checks.verification.validate_admin_root_premerge_gate",
-        attr="validate_admin_root_premerge_gate",
         pre=True,
         pre_globs=(
             "scripts/test_coverage_checker.py",
@@ -254,6 +239,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contract_rules.py",
             "scripts/checks/verification/**",
             "scripts/roadmap/plan_obligations.py",
+            "scripts/roadmap/plan_rule_triggers.py",
             "scripts/roadmap/plan_decision_drafts.py",
             "scripts/roadmap/approved_text.py",
             "scripts/roadmap/approved_words.py",
@@ -285,7 +271,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_merge_step",
         module="scripts.checks.verification.validate_merge_step",
-        attr="validate_merge_step",
         pre=True,
         pre_globs=(
             "scripts/history_scrub/commit_map.py",
@@ -308,7 +293,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_post_merge_proof",
         module="scripts.checks.verification.validate_post_merge_proof",
-        attr="validate_post_merge_proof",
         pre=True,
         pre_globs=(
             "docs/plans/**",
@@ -333,14 +317,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_graduated_rerun",
         module="scripts.checks.verification.validate_graduated_rerun",
-        attr="validate_graduated_rerun",
         pre=False,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_graduated_rerun_plan_readers",
         module="scripts.checks.verification.validate_graduated_rerun_plan_readers",
-        attr="validate_graduated_rerun_plan_readers",
         pre=True,
         full_segment=None,
         pre_globs=(
@@ -388,7 +370,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_known_red_shrinks",
         module="scripts.checks.verification.validate_known_red_shrinks",
-        attr="validate_known_red_shrinks",
         pre=True,
         pre_globs=(
             "ontheloop/verification_registry/known_red.yaml",

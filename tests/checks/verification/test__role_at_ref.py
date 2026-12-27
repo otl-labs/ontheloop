@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
+from scripts.checks.verification import _role_at_ref
 from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.paths import role_rel
 from scripts.paths.roles import ROLES_REL
+from scripts.paths.roots import resolve
+from tests.fixtures.project_root import make_fixture_project
 
 _OLD_TABLE = (
     "roots: {project: project_root}\nroles:\n"
@@ -60,3 +64,10 @@ def test_nothing_present_gives_the_first_candidate(tmp_path: Path) -> None:
     sha = _commit(root, {"README": "x\n"})
     assert role_rel_at_ref(root, sha, "verification_registry") == _FORMER
     assert role_rel_at_ref(root, sha, "plans") == role_rel("plans")
+
+
+def test_a_given_project_is_used_and_the_running_one_is_not_looked_up(tmp_path: Path) -> None:
+    root = _repo(make_fixture_project(tmp_path))
+    sha = _commit(root, {"README": "x\n"})
+    with patch.object(_role_at_ref, "current", side_effect=AssertionError("ambient project")):
+        assert role_rel_at_ref(root, sha, "plans", resolve(root)) == "docs/plans/"

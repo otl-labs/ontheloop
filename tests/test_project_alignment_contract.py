@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from scripts.paths import role_rel
+from tests.fixtures.contract_comments import comment_above
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = REPO_ROOT / "docs" / "contracts" / "project-alignment.yaml"
@@ -197,9 +198,11 @@ class TestRegistryShardRepair:
         assert 'assert "split the plan" in t.lower()' in script
 
     def test_verification_registry_records_the_in_place_edit(self) -> None:
-        doc = _load(REPO_ROOT / "docs" / "contracts" / "verification-registry.yaml")
-        assert "plan-obligations-command-wired" in doc["governance_notes"]
-        assert "PLAN-project-alignment" in doc["governance_notes"]
+        path = REPO_ROOT / "docs" / "contracts" / "verification-registry.yaml"
+        doc = _load(path)
+        example = comment_above(path.read_text(encoding="utf-8"), "governance_notes")
+        assert "the guarded file is repaired, never the assertion" in " ".join(doc["governance_notes"].split())
+        assert "plan-obligations-command-wired, PLAN-project-alignment" in example
         entry = next(e for e in doc["amendment_log"] if "PLAN-project-alignment" in e["summary"])
         assert entry["semantic_break"] is False
 

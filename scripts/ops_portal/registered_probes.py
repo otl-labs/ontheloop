@@ -1,13 +1,16 @@
-"""The source registry's closable probes and the quote-aware command split they are matched with."""
+"""The source registry's closable probes, the quote-aware command split they are matched with, and the one test for a
+command segment that runs pytest itself."""
 
 from __future__ import annotations
 
 import re
 import shlex
-from typing import Optional
+from contextlib import suppress
+from typing import Iterable, Optional
 
 CONTROL_OPERATORS = frozenset({"&&", "||", "|", ";"})
 ASSERT_FLAG_RE = re.compile(r"^--assert-[\w-]+$")
+_PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
 
 
 def control_segments(cmd: str) -> list[list[str]]:
@@ -36,6 +39,14 @@ def control_segments(cmd: str) -> list[list[str]]:
     return segments
 
 
+def pytest_in_command_position(tokens: list[str]) -> bool:
+    """True when the segment's command is pytest: `pytest` leads it, or a Python interpreter's `-m pytest` does."""
+    if not tokens:
+        return False
+    head = tokens[0].rsplit("/", 1)[-1]
+    return head == "pytest" or (bool(_PYTHON_RE.match(head)) and tokens[1:3] == ["-m", "pytest"])
+
+
 def registered_probe_error(probe: object) -> Optional[str]:
     """None when `probe` is a registrable closable probe (a non-empty str that is exactly one control segment
     carrying an --assert-<name> token); else a one-line reason."""
@@ -56,22 +67,24 @@ def probe_assert_tokens(probe: str) -> frozenset[str]:
     return frozenset(t for t in control_segments(probe)[0] if ASSERT_FLAG_RE.match(t))
 
 
-def _registered_probes(source: str) -> tuple[str, ...]:
+def _entry_list(source: str, key: str) -> list[object]:
     from scripts.ops_portal.rec_write_guidance import load_source_registry
 
     for entry in load_source_registry():
         if entry.get("canonical_id") == source:
-            probes = entry.get("acceptance_probes")
-            if not isinstance(probes, list):
-                return ()
-            return tuple(p for p in probes if registered_probe_error(p) is None)
-    return ()
+            value = entry.get(key)
+            return value if isinstance(value, list) else []
+    return []
 
 
-def registered_probe(source: str, assert_token: str) -> str:
-    """The one registered probe of `source` whose single control segment carries `assert_token` as a whole token.
-    Raises ValueError (naming source, token and match count) unless exactly one matches; never a fallback."""
-    matches = [p for p in _registered_probes(source) if assert_token in control_segments(p)[0]]
+def _registered_probes(source: str) -> tuple[str, ...]:
+    return tuple(
+        p for p in _entry_list(source, "acceptance_probes") if isinstance(p, str) and registered_probe_error(p) is None
+    )
+
+
+def _probe_carrying(probes: Iterable[str], source: str, assert_token: str) -> str:
+    matches = [p for p in probes if assert_token in control_segments(p)[0]]
     if len(matches) != 1:
         raise ValueError(
             f"registered_probe: source {source!r} has {len(matches)} registered probe(s) carrying {assert_token!r}, expected 1"
@@ -79,12 +92,35 @@ def registered_probe(source: str, assert_token: str) -> str:
     return matches[0]
 
 
-def starts_with_registered_probe(cmd: str, source: str) -> bool:
+def registered_probe(source: str, assert_token: str) -> str:
+    """The one registered probe of `source` whose single control segment carries `assert_token` as a whole token.
+    Raises ValueError (naming source, token and match count) unless exactly one matches; never a fallback."""
+    return _probe_carrying(_registered_probes(source), source, assert_token)
+
+
+def _starts_with(cmd: str, prefixes: Iterable[list[str]]) -> bool:
     segments = control_segments(cmd)
-    if len(segments) != 1:
-        return False
-    for probe in _registered_probes(source):
-        probe_tokens = control_segments(probe)[0]
-        if segments[0][: len(probe_tokens)] == probe_tokens:
-            return True
-    return False
+    return len(segments) == 1 and any(segments[0][: len(prefix)] == prefix for prefix in prefixes)
+
+
+def starts_with_registered_probe(cmd: str, source: str) -> bool:
+    return _starts_with(cmd, (control_segments(probe)[0] for probe in _registered_probes(source)))
+
+
+def monitor_closes_prefix(probes: Iterable[str], source: str, item: object) -> list[str]:
+    """The argv tokens one monitor_closes item of `source` stands for: the one of `probes` that carries the item's first
+    token, then the item's own arguments. Raises ValueError when the item is no string or names no single probe."""
+    if not isinstance(item, str) or not item.split():
+        raise ValueError(f"monitor_closes item {item!r} is not a non-empty string")
+    token, *arguments = item.split()
+    return control_segments(_probe_carrying(probes, source, token))[0] + arguments
+
+
+def starts_with_monitor_closed_probe(cmd: str, source: str) -> bool:
+    """True when `cmd` starts with a registered probe that the registry says a monitor closes for `source`. An item that
+    names no probe accepts nothing; check_source_registry fails on it."""
+    probes, prefixes = _registered_probes(source), []
+    for item in _entry_list(source, "monitor_closes"):
+        with suppress(ValueError):
+            prefixes.append(monitor_closes_prefix(probes, source, item))
+    return _starts_with(cmd, prefixes)

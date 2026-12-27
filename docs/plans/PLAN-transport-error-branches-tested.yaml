@@ -1,0 +1,171 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transport-error-branches-tested
+intent: >-
+  When the job that closes a merged rec hits a writer or reader error, it prints the next step for whoever repairs it. The tests of that
+  text now fail when a branch prints the wrong step or the hand close stores a status other than closed (rec-6388).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-transport-error-branches-tested.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6388 (Medium), found in review of the rec-4770 build. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/test_trailer_fallback_verdict_bound.py
+    action: Modify
+    purpose: >-
+      The last line of test_blob_less_hand_close_command_lands_through_cli reads the status field of the record handed to the writer and
+      wants closed, where it now looks for the word closed anywhere in the call, a word the resolution text always holds.
+      New, test_non_ci_rca_blob_less_hand_close_has_no_stamp_line: a rec from planning gets the hand close and no stamp line.
+      New, test_non_https_run_url_says_re_run_the_recover_command: with the text scripts/session/merge_step.py passes as run_url, the
+      refusal names the recover command. test_escape_classified_hand_close_names_artifact_and_fix_sha also wants no stamp line, since that
+      command carries the fix sha itself. The _run helper takes a run_url. No assertion is dropped and no source file changes.
+bundled_recommendations: [rec-6388]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Tests of a printed message; no code that takes items from a source and acts on them changes.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A hand close that would store another status than closed fails the round-trip test.
+  - A stamp line printed for a rec that is not from ci_rca, or beside a command that already carries the fix sha, fails a test.
+  - A refusal that tells the reader to re-run something that is not a URL fails a test.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6388's acceptance, then the two new tests and the two tightened ones.
+    command: >-
+      grep -q test_non_https_run_url tests/test_trailer_fallback_verdict_bound.py &&
+      grep -q test_non_ci_rca_blob_less tests/test_trailer_fallback_verdict_bound.py &&
+      bin/venv-python -m pytest -q
+      tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_non_https_run_url_says_re_run_the_recover_command
+      tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_non_ci_rca_blob_less_hand_close_has_no_stamp_line
+      tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_blob_less_hand_close_command_lands_through_cli
+      tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_escape_classified_hand_close_names_artifact_and_fix_sha
+    expected: exit 0; red before (the greps find nothing on main).
+    fix_if: a node is refused by the present code; that is a defect of the message. Report it, never bend the assertion
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The full tier runs the file, and the registry entry trailer-fallback-verdict-bound runs its older nodes.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Each test can fail. Four faults, one at a time, in a worktree W of the committed build, and the one test that must notice each. On main
+      the named tests notice none, and the last three go unnoticed by all 307 tests of the closing code (measured in planning).
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"
+      T=tests/test_trailer_fallback_verdict_bound.py; S=scripts/ops_portal/closure_refusal.py
+      fault() {
+        sed -i "$2" $S; ! git diff --quiet -- $S || { echo "fault $1 changed nothing"; exit 1; }
+        if PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q "$T::TestFallbackVerdictBound::$1" > out.txt; then echo "$1 missed its fault"; exit 1; fi
+        grep -q "1 failed" out.txt; git checkout -q -- $S; echo "$1 noticed"
+      }
+      fault test_blob_less_hand_close_command_lands_through_cli 's/--status closed /--status declined /'
+      fault test_non_ci_rca_blob_less_hand_close_has_no_stamp_line 's/if not stampable and row.get("source") == "ci_rca":/if not stampable:/'
+      fault test_escape_classified_hand_close_names_artifact_and_fix_sha 's/if not stampable and row.get("source")/if row.get("source")/'
+      fault test_non_https_run_url_says_re_run_the_recover_command 's/ if run_url.startswith("https:\/\/") else "re-run the recover command"//'
+      echo four_faults_noticed
+    expected: four lines that end in noticed, then the last line. Run it on the committed build.
+    fix_if: a fault is missed, then the assertion does not read the branch it names; or a sed changed nothing, then fit it to the line on main
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time fault check of the new assertions; the tests themselves are the standing guard.
+  - step: 3
+    phase: pre-deploy
+    action: Every other test of the job's messages still passes.
+    command: >-
+      bin/venv-python -m pytest -q -n 2 tests/test_trailer_fallback_verdict_bound.py tests/ci_rca/test_trailer_refusal_next_step.py
+      tests/ci_rca/test_close_recs_from_trailer.py
+    expected: exit 0
+    fix_if: an older test fails; the new code in the file disturbs it, so fix that
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The full tier runs the three files.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: tests/test_trailer_fallback_verdict_bound.py
+    behavior: a rec that is not from ci_rca gets the hand close and no stamp line
+    verification_step: 1
+    test_selector: tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_non_ci_rca_blob_less_hand_close_has_no_stamp_line
+    red_green_expectation: red before (the test is absent), green after
+  - source: tests/test_trailer_fallback_verdict_bound.py
+    behavior: a run_url that is not a URL names the recover command
+    verification_step: 1
+    test_selector: tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_non_https_run_url_says_re_run_the_recover_command
+    red_green_expectation: red before (the test is absent), green after
+  - source: tests/test_trailer_fallback_verdict_bound.py
+    behavior: the hand close stores the status closed
+    verification_step: 1
+    test_selector: tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_blob_less_hand_close_command_lands_through_cli
+    red_green_expectation: green before and after on the present code; red after, and green before, under the first fault of step 2
+constraints:
+  - Tests only; scripts/ops_portal/closure_refusal.py stays as it is.
+  - No assertion is removed or loosened (Decision 235); the one that changes demands more than before.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the
+    limits that message sets."
+  - "Decision-scout round 1: NO_FLAGS. CITE 235. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves:
+    NS.6 2/5 -- the plan proves by injected faults that each assertion can fail, which fits proven, never asserted."
+  - "Measured on 159438a1: with the ci_rca condition dropped, the stampable condition dropped or the recover text dropped, one at a time, all
+    307 tests that reach the closing code pass. The round-trip test alone passes when the hand close stores declined; only the printed-text
+    test beside it notices that."
+  - "The non-URL run_url is real: scripts/session/merge_step.py (cmd_recover) passes a sentence, since no workflow run exists there."
+  - "Overlap: rec-6733's two plans (PR 3728, not merged) and rec-6944's (PR 3673) do not touch this test file. The first of rec-6733's plans
+    changes imports in closure_refusal.py, not the text tested here, so either order works; step 2's seds are fitted to main at build time."
+  - "selection_budget: 1 test file, test half 3 to 7 s, within_budget. Registry entry trailer-fallback-verdict-bound names two tests this plan
+    tightens and is kept as it is."
+  - "red_overlap 2026-12-26: clear, reds []. A trial diff that passes steps 1 to 3 is with the coordinator's handoff; a reference, not a patch."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1a5089b7dc4df6a23f62915c7f3940a41b52b766e10b797bf9b66f101229d3b3"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160856170750
+    findings:
+      - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "Run steps 3 and 4 on the final tree; planning measured step 3 (44 tests pass) and did not run the full tier.", disposition: build-note}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Report what step 2 measures itself; the 307 tests are a planning figure. If git refuses --quiet at the end of worktree add, put it before the path.", disposition: build-note}
+      - {id: "5d:gate_rounds[0]", severity: nit, origin: judgement, anchor: "gate_rounds[0]", subject: "Leave every hashed field of the plan as it is; the recorded scout value was recomputed and matched on this head.", disposition: build-note}
+      - {id: "10:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "If rec-6733 or rec-6944 has landed, read the three faulted lines on main again before step 2 and fit the seds to them.", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "Read it as: for a run_url that is no URL, a refusal that pastes that text after re-run, where it should name the recover command, fails a test.", disposition: build-note}
+      - {id: "12o:verification_plan[0]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "Leave the registry entry trailer-fallback-verdict-bound alone; the full tier runs the two new tests.", disposition: build-note}
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_blob_less_hand_close_command_lands_through_cli"
+    disposition: refactor
+    cite: "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_blob_less_hand_close_command_lands_through_cli"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_trailer_fallback_verdict_bound.py, as its scope row says.
+  - >-
+    Record the changed assertion in this plan's weakening_dispositions in the build PR, as validate_weakening_candidates prints it: candidate
+    "[assertion-changed] tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_blob_less_hand_close_command_lands_through_cli",
+    disposition refactor (a stronger check of the same fact), citing that test.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6388; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; only tests change.
