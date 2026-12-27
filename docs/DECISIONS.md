@@ -6090,6 +6090,8 @@ conditions:
 
 > **Amended by Decision 269 (2026-11-16):** Clause 5's portal leg reports, never refuses: the rec portal runs glossary_lint on a rec title, context or verification and reports each finding while the write proceeds; the Coverage line's "the portal's glossary_lint rule" reads as that report plus rec-5239's scheduled re-run, an unenforced residual until it runs (Decision 269 cl.1).
 
+> **Update (2026-12-27):** clause 1's names gain five agents: planning agent, implementation agent, plan critic, decision scout and code reviewer. "Planner" alone means the planning agent. Clause 4 also covers two phrases in Decisions written before this Update, through two read_as rows: planner, where it names the AWS role github_ci_planner, reads as the drift-check AWS role, and plan reviewer reads as the Terraform reviewer. Later text uses the titles. No other clause changes (rec-7435). Coverage: the five names -- validate_glossary's term list; the AWS role's title in live Terraform and CI text -- tests/checks/contracts/test_glossary_agent_titles.py; the titles elsewhere -- unenforced residual, being judgement, owned by rec-4762.
+
 ---
 
 ## Decision 239: Agents read production transcript text masked, through a dedicated content reader whose code only the operator can deploy (amends Decisions 236, 230, 126, 81 and 91) (Decided)
