@@ -4,6 +4,7 @@ close leg would close, 1 while it would keep the rec open, 2 when a read fails; 
 from __future__ import annotations
 
 import subprocess
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from urllib.error import HTTPError
 
 import pytest
 
+from scripts.ci.convergence_classify import escalate_stale_pending_codification
 from scripts.convergence_health import assert_probes as probes
 from scripts.convergence_health.assess import RED_AGE_THRESHOLD_HOURS, STALE_GREEN_BACKLOG_THRESHOLD_HOURS, HealthVerdict
 from scripts.convergence_health.escalate import escalate, over_threshold
@@ -162,3 +164,37 @@ def test_sensor_and_probe_share_the_stale_derivation(channel: str) -> None:
             )
     shared.assert_called_once()
     assert episode.call_args.kwargs["over_threshold"] is True
+
+
+def _record_probe(state: str | None, record: Any) -> int:
+    with patch(f"{MAIN}.read_convergence_record", return_value=record):
+        return probes.main_assert_record(state, s3_client=object())
+
+
+class TestAssertRecord:
+    def test_exit_follows_the_stored_record(self) -> None:
+        gated = {"status": "green", "pending_gated": {"sha": SHA}}
+        codification = {"status": "green", "pending_codification": {"sha": SHA}}
+        for state, record, code in (
+            ("green", {"status": "green"}, 0),
+            ("green", gated, 0),
+            ("no-pending-gated", codification, 0),
+            ("no-pending-codification", gated, 0),
+            ("no-pending-gated", gated, 1),
+            ("no-pending-codification", codification, 1),
+        ):
+            assert _record_probe(state, record) == code, (state, record)
+
+    @pytest.mark.parametrize("state", ["green", "no-pending-gated", "no-pending-codification"])
+    def test_an_escalated_red_record_never_holds(self, state: str) -> None:
+        stale = {"status": "green", "pending_codification": {"first_seen": "2026-01-01T00:00:00Z", "run_url": "u"}}
+        red = escalate_stale_pending_codification(stale, datetime(2026, 1, 2, tzinfo=timezone.utc), "https://x/runs/1")
+        assert red["status"] == "red" and "pending_codification" not in red
+        assert _record_probe(state, red) == 1
+
+    def test_unmeasurable_is_two(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for state, record in ((None, {"status": "green"}), ("other", {"status": "green"}), ("green", None), ("green", {})):
+            assert _record_probe(state, record) == 2, (state, record)
+        with patch(f"{MAIN}.read_convergence_record", side_effect=RuntimeError("denied")):
+            assert probes.main_assert_record("green", s3_client=object()) == 2
+        assert capsys.readouterr().out.count("UNMEASURABLE") == 5

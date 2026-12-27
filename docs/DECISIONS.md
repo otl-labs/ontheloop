@@ -13533,6 +13533,9 @@ masked-drift observability gap are follow-on recs, never inline-patched here).
 > now supplies a real post-merge diff base. The `scripts/ops_portal/**` carve-out itself is
 > UNCHANGED -- verified by Decision 159's VP step 7. Body otherwise unedited; see Decision 159.
 
+> **Update (2026-12-27, PLAN-decisions-cache-wording, rec-6731):** `DECISIONS_JSONL` in the list of six imported-name
+> traps reads as `decisions_jsonl`, the function that returns the decisions read cache's path. The count stays six.
+
 **Problem:**
 scripts/ops_data_portal.py is the Single Portal write gateway and had accreted the entire
 source=ci_rca structured-context subsystem, the DuckLake writer transport, risk scoring,
