@@ -562,3 +562,65 @@ def test_every_git_call_of_move_detection_is_checked(repo: Repo, monkeypatch: py
     assert any("contract vendor-sdk-freeze-llm was removed" in e for e in errors), "removals need no move detection"
     assert f"move detection failed: git {command} exited 3 (no message); the adapter-location" in errors[-1]
     assert not any("gained exception" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("ls-files", "the files cannot be listed: git ls-files exited 3 (no message)"),
+        ("ls-tree", "docs/contracts/import-boundary.yaml (BASE) cannot be read: git ls-tree exited 3 (no message)"),
+        ("show", "docs/contracts/import-boundary.yaml (BASE) cannot be read: git show exited 3 (no message)"),
+    ],
+)
+def test_unreadable_git_listing_or_base_fails(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, command: str, expected: str
+) -> None:
+    real = vsb._run
+
+    def run(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 3, "", "") if args[0] == command else real(root, *args, env=env)
+
+    assert _check(repo, monkeypatch) == []
+    monkeypatch.setattr(vsb, "_run", run)
+    failed = _check(repo, monkeypatch)
+    assert failed[0].startswith(f"Vendor SDK boundary: {expected.replace('BASE', repo.base)}")
+    assert len(failed) == (1 if command == "ls-files" else 3), "one entry for each file that cannot be read"
+
+
+def test_a_base_that_git_cannot_find_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.linter({**_EDGES, "aws": [*_EDGES["aws"], "scripts.other -> boto3"]})
+    failed = _check(repo, monkeypatch, base="0" * 40)
+    assert len(failed) == 3 and all("cannot be read: git ls-tree exited " in f for f in failed)
+
+
+@pytest.mark.parametrize(
+    ("rel", "content", "expected"),
+    [
+        ("setup.cfg", b"no section\n", "setup.cfg does not parse, so whether it shadows .importlinter is unknown"),
+        ("setup.cfg", b"\xff", "setup.cfg (HEAD) cannot be read"),
+        ("pyproject.toml", b"a = [", "pyproject.toml does not parse, so whether it shadows .importlinter is unknown"),
+        ("docs/contracts/ports.yaml", b"a: [", "docs/contracts/ports.yaml (HEAD) does not parse"),
+        ("docs/contracts/ports.yaml", b"- 1\n", "docs/contracts/ports.yaml (HEAD) has no ports list"),
+        ("docs/contracts/ports.yaml", b"\xff", "docs/contracts/ports.yaml (HEAD) cannot be read"),
+        ("docs/contracts/ports.yaml", None, "docs/contracts/ports.yaml (HEAD) is absent"),
+        (".importlinter", b"\xff", ".importlinter (HEAD) cannot be read"),
+        ("docs/contracts/import-boundary.yaml", b"\xff", "docs/contracts/import-boundary.yaml (HEAD) cannot be read"),
+    ],
+)
+def test_malformed_inputs_fail_as_entries(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, rel: str, content: bytes | None, expected: str
+) -> None:
+    if content is None:
+        (repo.path / rel).unlink()
+    else:
+        (repo.path / rel).write_bytes(content)
+    (error,) = _check(repo, monkeypatch)
+    assert error.startswith(f"Vendor SDK boundary: {expected}")
+
+
+def test_broken_ports_at_base_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write("docs/contracts/ports.yaml", "a: [")
+    repo.commit()
+    repo.ports(_PORTS)
+    (error,) = _check(repo, monkeypatch)
+    assert error.startswith(f"Vendor SDK boundary: docs/contracts/ports.yaml ({repo.base}) does not parse")

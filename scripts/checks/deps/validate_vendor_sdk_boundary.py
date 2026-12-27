@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,12 +79,34 @@ def _run(root: Path, *args: str, env: dict[str, str] | None = None) -> subproces
     )
 
 
+class _Unreadable(Exception):
+    """A file that cannot be read, which is never the same as one that is absent."""
+
+
+def _git_error(proc: subprocess.CompletedProcess[str], what: str) -> str | None:
+    if proc.returncode == 0:
+        return None
+    lines = proc.stderr.strip().splitlines() or ["no message"]
+    return f"git {what} exited {proc.returncode} ({lines[-1]})"
+
+
 def _read(root: Path, base: str | None, rel: str) -> str | None:
+    """The text of one file in the work tree or at the base; None only when it is absent there."""
     if base is None:
         path = root / rel
-        return path.read_text(encoding="utf-8") if path.is_file() else None
+        try:
+            return path.read_text(encoding="utf-8") if path.is_file() else None
+        except (OSError, UnicodeDecodeError) as exc:
+            raise _Unreadable(f"{rel} (HEAD) cannot be read: {exc}") from exc
+    listed = _run(root, "ls-tree", "--full-tree", base, "--", rel)
+    if error := _git_error(listed, "ls-tree"):
+        raise _Unreadable(f"{rel} ({base}) cannot be read: {error}")
+    if not listed.stdout:
+        return None
     shown = _run(root, "show", f"{base}:{rel}")
-    return shown.stdout if shown.returncode == 0 else None
+    if error := _git_error(shown, "show"):
+        raise _Unreadable(f"{rel} ({base}) cannot be read: {error}")
+    return shown.stdout
 
 
 def _lines(value: str | None) -> list[str]:
@@ -125,17 +148,22 @@ def _parse_boundary(text: str, where: str) -> tuple[dict | None, list[str]]:
     return (None if errs else data), errs
 
 
-def _ports_adapters(text: str | None) -> dict[str, str | None]:
-    try:
-        ports = (yaml.safe_load(text) or {}).get("ports") if text else None
-    except yaml.YAMLError:
-        return {}
+def _ports_adapters(text: str | None, where: str) -> tuple[dict[str, str | None], list[str]]:
+    ports, problem = None, "is absent"
+    if text is not None:
+        try:
+            data = yaml.safe_load(text)
+            ports, problem = data.get("ports") if isinstance(data, dict) else None, "has no ports list"
+        except (yaml.YAMLError, ValueError) as exc:
+            problem = f"does not parse: {exc}"
+    if not isinstance(ports, list):
+        return {}, [f"{_PORTS} ({where}) {problem}; no family_adapters id can be told from a stale entry"]
     out: dict[str, str | None] = {}
-    for port in ports if isinstance(ports, list) else []:
+    for port in ports:
         for adapter in port.get("adapters", []) if isinstance(port, dict) else []:
             if isinstance(adapter, dict) and adapter.get("status") == "implemented":
                 out[f"{port.get('id')}.{adapter.get('id')}"] = adapter.get("location")
-    return out
+    return out, []
 
 
 def _freeze_sections(cfg: configparser.ConfigParser) -> dict[str, dict[str, str]]:
@@ -149,7 +177,16 @@ def _edge_pairs(value: str | None) -> list[tuple[str, str]]:
 def _load(root: Path, base: str | None) -> _Snap:
     where = base or "HEAD"
     snap = _Snap()
-    btxt, ltxt = _read(root, base, _BOUNDARY), _read(root, base, _LINTER)
+    texts: dict[str, str | None] = {}
+    for rel in (_BOUNDARY, _LINTER, _PORTS):
+        try:
+            texts[rel] = _read(root, base, rel)
+        except _Unreadable as exc:
+            snap.errs.append(str(exc))
+    if snap.errs:
+        snap.present = True  # not shown to be absent, so never a first authoring
+        return snap
+    btxt, ltxt = texts[_BOUNDARY], texts[_LINTER]
     snap.present = btxt is not None
     if btxt is not None:
         snap.boundary, errs = _parse_boundary(btxt, where)
@@ -167,7 +204,8 @@ def _load(root: Path, base: str | None) -> _Snap:
             snap.errs.append(f"{_LINTER} ({where}) does not parse: {exc}")
         if snap.cfg is not None and not snap.roots:
             snap.errs.append(f"{_LINTER} ({where}) has no root_packages")
-    snap.adapters = _ports_adapters(_read(root, base, _PORTS))
+    snap.adapters, errs = _ports_adapters(texts[_PORTS], where)
+    snap.errs += errs
     return snap
 
 
@@ -224,8 +262,10 @@ def _graph(root: Path, roots: list[str]) -> tuple[dict | None, list[str]]:
 
 
 def _leg_packages(root: Path, dirs: dict[str, str | None]) -> tuple[list[str], int]:
-    listed = _run(root, "ls-files", "-co", "--exclude-standard").stdout.splitlines()
-    tracked = {f for f in listed if (root / f).exists()}
+    listed = _run(root, "ls-files", "-co", "--exclude-standard")
+    if error := _git_error(listed, "ls-files"):
+        return [f"the files cannot be listed: {error}; directories without __init__.py were not looked for"], 0
+    tracked = {f for f in listed.stdout.splitlines() if (root / f).exists()}
     errs: list[str] = []
     seen: set[str] = set()
     for pkg, abs_dir in dirs.items():
@@ -247,6 +287,27 @@ def _leg_packages(root: Path, dirs: dict[str, str | None]) -> tuple[list[str], i
     return errs, len(seen)
 
 
+def _holds_linter_section(text: str) -> bool:
+    shadow = configparser.ConfigParser()
+    shadow.read_string(text)
+    return "importlinter" in shadow.sections()
+
+
+def _holds_linter_table(text: str) -> bool:
+    tool = tomllib.loads(text).get("tool")
+    return isinstance(tool, dict) and bool(tool.get("importlinter"))
+
+
+def _shadow_errors(root: Path, rel: str, holds: Callable[[str], bool], found: str) -> list[str]:
+    try:
+        text = _read(root, None, rel)
+        return [found] if text is not None and holds(text) else []
+    except _Unreadable as exc:
+        return [str(exc)]
+    except (configparser.Error, ValueError) as exc:
+        return [f"{rel} does not parse, so whether it shadows {_LINTER} is unknown: {exc}"]
+
+
 def _leg_shadow(root: Path, cfg: configparser.ConfigParser) -> list[str]:
     errs: list[str] = []
     top = dict(cfg["importlinter"])
@@ -254,16 +315,10 @@ def _leg_shadow(root: Path, cfg: configparser.ConfigParser) -> list[str]:
         errs.append(f"{_LINTER} [importlinter] key {key} is outside the allowlist {sorted(_TOP_KEYS)}")
     if top.get("include_external_packages", "").strip().lower() != "true":
         errs.append(f"{_LINTER} [importlinter] include_external_packages must be True")
-    if (root / "setup.cfg").is_file():
-        shadow = configparser.ConfigParser()
-        shadow.read_string((root / "setup.cfg").read_text(encoding="utf-8"))
-        if "importlinter" in shadow.sections():
-            errs.append("setup.cfg holds [importlinter]; import-linter reads it before .importlinter - remove it")
-    if (root / "pyproject.toml").is_file():
-        pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-        if pyproject.get("tool", {}).get("importlinter"):
-            errs.append("pyproject.toml holds [tool.importlinter]; it would shadow .importlinter - remove it")
-    return errs
+    cfg_found = "setup.cfg holds [importlinter]; import-linter reads it before .importlinter - remove it"
+    toml_found = "pyproject.toml holds [tool.importlinter]; it would shadow .importlinter - remove it"
+    errs += _shadow_errors(root, "setup.cfg", _holds_linter_section, cfg_found)
+    return errs + _shadow_errors(root, "pyproject.toml", _holds_linter_table, toml_found)
 
 
 def _leg_contract(fam: str, names: list[str], sec: dict[str, str], roots: list[str]) -> list[str]:
@@ -330,13 +385,6 @@ def _leg_classification(snap: _Snap, external: dict[str, list[str]]) -> list[str
         elif homes > 1:
             errs.append(f"third-party import {name} is in more than one of neutral_imports and the families; keep one")
     return errs
-
-
-def _git_error(proc: subprocess.CompletedProcess[str], what: str) -> str | None:
-    if proc.returncode == 0:
-        return None
-    lines = proc.stderr.strip().splitlines() or ["no message"]
-    return f"git {what} exited {proc.returncode} ({lines[-1]})"
 
 
 def _moves(root: Path, base: str) -> tuple[list[tuple[str, str]], str | None]:
