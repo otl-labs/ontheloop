@@ -1,0 +1,207 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: zero-lock-typed-and-indexed
+intent: >-
+  The lock that keeps a cleaned directory free of this repository's own paths states its types, lists its directories once, and says what it does with a
+  module that does not parse, so the next change to it is checked by mypy and rests on a decided rule instead of an open question (rec-5966).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-zero-lock-typed-and-indexed.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5966 (Medium), a code-review follow-up of rec-5941. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/hygiene/_zero_lock.py
+    action: Modify
+    purpose: >-
+      _git returns subprocess.CompletedProcess[bytes] and every parameter of _Lock.__init__ has its type; the two aliases RootsOf and GatedOf name the
+      counters' shapes once, for _Lock and check_zero_dirs. Both type-ignore comments go. load groups each side's modules by directory once
+      (_by_directory), in base_dirs and head_dirs, which replace base_files and head_files; base_directory and totals look a directory up. The module
+      docstring says that the host also injects the trees and the exempt paths. No finding, text or count changes.
+    new_imports: []
+  - file: scripts/checks/hygiene/validate_file_location_roots.py
+    action: Modify
+    purpose: >-
+      Module docstring only. (1) The zero lock paragraph says what a module that does not parse means at head and at the base, in place of the
+      blind-spot clause. (2) The third counter's read by name may name a sub-path below docs/contracts (rec-7327). (3) A file that is there and
+      cannot be read stops the check with one finding that names it; the zero lock names it and goes on (rec-7344).
+    new_imports: []
+  - file: tests/checks/hygiene/test__zero_lock.py
+    action: Modify
+    purpose: >-
+      Three new tests: every helper states its types and the module holds no type-ignore; a directory listing is made once however many directories the
+      diff selects; an unchanged module that does not parse leaves its directory locked. In the classification case of
+      test_a_gated_count_that_cannot_be_made_is_a_finding the empty expected text becomes the YAML cause (rec-7344), so that assertion checks something.
+  - file: tests/checks/hygiene/test_validate_file_location_roots.py
+    action: Modify
+    purpose: One new test, that the docstring names the stopped check (rec-7344).
+bundled_recommendations: [rec-5966, rec-7327, rec-7344]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check is typed, indexed and described; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/checks/hygiene/_zero_lock.py holds no type-ignore comment, every function in it states its parameter and return types, and mypy with --disallow-untyped-defs reports nothing in it.
+  - Each listed module is placed in its directory once per listing, however many directories the diff selects; a test counts it.
+  - For every directory of the tree, the lock's nearest base directory and both totals are what the merge base's code gives, over a diff of 150 commits.
+  - The check's docstring states the rule for a module that does not parse, the sub-path a read by name may hold, and the finding of a stopped check.
+  - No finding of the check changes, and no present assertion is removed or loosened.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance of the three recs, and the case that expected an empty text.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/hygiene/test__zero_lock.py::test_every_helper_states_its_types
+      tests/checks/hygiene/test__zero_lock.py::test_directories_are_listed_once_however_many_are_selected
+      tests/checks/hygiene/test__zero_lock.py::test_an_unchanged_module_that_does_not_parse_leaves_its_directory_locked
+      tests/checks/hygiene/test__zero_lock.py::test_a_gated_count_that_cannot_be_made_is_a_finding
+      tests/checks/hygiene/test_validate_file_location_roots.py::test_the_docstring_names_the_stopped_check
+      && grep -q 'below docs/contracts' scripts/checks/hygiene/validate_file_location_roots.py
+      && ! grep -q 'a string that is just the file name of a contract' scripts/checks/hygiene/validate_file_location_roots.py
+    expected: exit 0; red before (four of the tests do not exist).
+    fix_if: the listing test counts more than two placements of one module, then a method still lists the files per directory; or the YAML cause differs, then use a part that both YAML loaders print
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier and in the fast tier of any change to the check.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The new code and the merge base's code answer alike for every directory of the live tree, over a diff of 150 commits, with the real counters.
+      Local session, no cloud identity; under a minute.
+    command: |-
+      set -e; git fetch -q origin main; old=$(mktemp --suffix=.py)
+      git show "$(git merge-base origin/main HEAD)":scripts/checks/hygiene/_zero_lock.py > "$old"
+      grep -q 'self.base_files' "$old"
+      PYTHONPATH=. bin/venv-python - "$old" "$(git rev-parse HEAD~150)" <<'PY'
+      import functools, importlib.util, sys
+      from pathlib import Path
+      from scripts.checks.hygiene import _repo_paths, _zero_lock as new, validate_file_location_roots as host
+      spec = importlib.util.spec_from_file_location("old_zero_lock", sys.argv[1])
+      old = importlib.util.module_from_spec(spec); sys.modules["old_zero_lock"] = old; spec.loader.exec_module(old)
+      root, base = Path.cwd(), sys.argv[2]
+      roots_of = functools.cache(lambda text: host.root_sites(text)[0])
+      gated_of = functools.cache(_repo_paths.gated_counter(root, base))
+      locks = [m._Lock(root, base, [], roots_of, gated_of, host.TREES, host.EXEMPT) for m in (old, new)]
+      assert all(lock.load() for lock in locks)
+      dirs = sorted({old._dir(p) for p in locks[0].base_files | locks[0].head_files} | {"scripts/no_such/dir", "src"})
+      sites = 0
+      for d in dirs:
+          near = [lock.base_directory(d) for lock in locks]
+          assert near[0] == near[1], (d, near)
+          if near[0] is not None:
+              (b0, h0), (b1, h1) = (lock.totals(near[0], d) for lock in locks)
+              assert (b0.roots, b0.gated, h0.roots, h0.gated) == (b1.roots, b1.gated, h1.roots, h1.gated), d
+              sites += len(b0.roots + b0.gated + h0.roots + h0.gated)
+      assert locks[0].failed == locks[1].failed and sites > 0
+      print(f"same answers: {len(dirs)} directories, {sites} sites")
+      PY
+    expected: the last line prints, with a number of sites above zero. Run it on the committed build.
+    fix_if: a directory differs; the grouping lost or misplaced a module
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      mypy judges the lock's functions as typed, the check's four suites pass, both changed modules are fully covered, one present test line changes and none
+      goes, and the live check passes. Local session, no cloud identity; about a minute.
+    command: |-
+      set -e; git fetch -q origin main
+      typed=$(bin/venv-python -m mypy --disallow-untyped-defs scripts/checks/hygiene/_zero_lock.py || true)
+      echo "$typed" | grep -qE '^(Found [0-9]+ error|Success)'; if echo "$typed" | grep '_zero_lock.py'; then exit 1; fi
+      bin/venv-python -m pytest -q -n 4 tests/checks/hygiene/test__repo_paths.py tests/checks/hygiene/test__zero_lock.py tests/checks/hygiene/test_validate_file_location_roots.py tests/checks/hygiene/test__config_role_reads.py
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/hygiene/_zero_lock.py scripts/checks/hygiene/validate_file_location_roots.py
+      test "$(git diff --numstat origin/main...HEAD -- tests/checks/hygiene | awk '{n += $2} END {print n + 0}')" = 1
+      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots
+      echo lock_holds
+    expected: every command passes and the last line prints. Run it on the committed build.
+    fix_if: mypy names the lock, then a type is missing or wrong, never add an ignore; or a present test fails, then correct the lock, not the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus a claim about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/hygiene/_zero_lock.py
+    behavior: every helper states its types, with no type-ignore
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__zero_lock.py::test_every_helper_states_its_types
+    red_green_expectation: red before (four untyped parameters, two ignores), green after
+  - source: scripts/checks/hygiene/_zero_lock.py
+    behavior: directories are listed once per side
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__zero_lock.py::test_directories_are_listed_once_however_many_are_selected
+    red_green_expectation: red before (a module is placed 9 times for three selected directories), green after (2)
+  - source: scripts/checks/hygiene/_zero_lock.py
+    behavior: an unchanged module that does not parse does not unlock its directory
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__zero_lock.py::test_an_unchanged_module_that_does_not_parse_leaves_its_directory_locked
+    red_green_expectation: green on the present lock, which already behaves so; red if one unparseable module makes the lock pass its directory over
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: the docstring names the finding of a stopped check
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_file_location_roots.py::test_the_docstring_names_the_stopped_check
+    red_green_expectation: red before (the docstring does not name it), green after
+constraints:
+  - No present test, assertion, counter or excuse is removed or loosened (Decision 235); the one changed test line expects the YAML cause where it expected nothing.
+  - No finding of the check is added, removed or reworded.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: three Medium notes of the code review of PR 2727 (rec-5941). All three still stand on main 7b3fa49c, after the builds of PRs 3706, 3721 and 3734."
+  - "Speed is a small gain: listing for all 80 directories at once takes 0.03 s of the check's 3 s. The index is worth it for the simpler methods."
+  - "A module that does not parse, settled after a blind consult on 2026-12-27: the lock adds a finding only where no other part of the check fails. Measured: a changed head module already fails with 'does not parse; fix its syntax'. scripts/paths/roots.py, which that loop leaves out, is imported by the check itself, so a broken one stops it from loading. No case is left for a finding of the lock, so none is added."
+  - "A module that did not parse at the base stays out of the comparison, as test_unparsable_base_blob_is_not_compared holds: that is the shape of a repair of a broken main, which must stay mergeable. A broken module cannot reach the base while the head rule holds."
+  - "test_unparseable_module_drops_from_totals stays as it is and stays true."
+  - "rec-7391 (Low, filed here) owns the one related fault: source nested about 1000 deep crashes the check instead of naming the file. It fails loudly today."
+  - "rec-5966's acceptance was a bare negated grep, which the closing job cannot decide; it now runs three tests of step 1, and the first of them asserts what the grep did."
+  - "The rec also remarks on the plan text that lists two of check_zero_dirs' four counters and paths, concerns a built plan, PLAN-resolver-migration-seam, which stays as it is; the module docstring now names all four."
+  - "PLAN-persona-entry-egress-onto-resolver and PLAN-resolver-tables-ship (both unbuilt) edit validate_file_location_roots.py; whichever builds second takes main in."
+  - "Selection: breadth_waived (204 to 777 s of tests predicted against 777 allowed), declared here."
+  - "Graduated shards resolver-migration-seam and unmade-gated-count-is-a-finding are kept; the nodes they name stay."
+  - "Prototype: /mnt/project-files/project-config/rec-5966/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 235. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3 (T2.54, T2.53, T4.23). Serves: NS.4 2/5 -- Stated types and a decided rule in place of an open question make the module easier for the next agent to change safely. It is a small maintenance gain, not a direct advance."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a2a946aa3ba79c59d888e10b713444d9c082309af8f394a733750b12a6135a1b"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160965676556"
+    findings:
+      - {id: "5d:scope[scripts/checks/hygiene/_zero_lock.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_zero_lock.py].purpose", subject: "No finding text and no count changes; the module docstring does change, as the row says", disposition: build-note}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "No step checks the docstring's rule for a module that does not parse; let test_the_docstring_names_the_stopped_check also assert a phrase of that sentence", disposition: build-note}
+      - {id: "5d:test_obligations[0].red_green_expectation", severity: nit, origin: mechanical, anchor: "test_obligations[0].red_green_expectation", subject: "Red before on five things in signatures, the four untyped parameters and the return type of _git, and on two ignores", disposition: build-note}
+      - {id: "12c:verification_plan[2].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[2].fix_if", subject: "Coverage below 100% means a test for the new line is missing; a deleted-line count other than 1 means a present test line was touched, restore it", disposition: build-note}
+      - {id: "5d:verification_plan[0].fix_if", severity: nit, origin: mechanical, anchor: "verification_plan[0].fix_if", subject: "Read it as a part of the message that PyYAML prints; the classification loads through one loader", disposition: build-note}
+      - {id: "10:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "Of the plans that scope validate_file_location_roots.py only the two named are unbuilt on 2026-12-27; look again with plan_obligations at build start", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see three of them fail.
+  - _zero_lock.py, then the docstring of validate_file_location_roots.py.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable verification failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-5966, rec-7327 and rec-7344; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
