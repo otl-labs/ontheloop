@@ -31,14 +31,18 @@ scope:
   - file: scripts/checks/ci_guards/validate_persona_trigger_policy.py
     action: Modify
     purpose: >-
-      Admits one pull_request_target upstream, terraform-plan-trusted.yml, only while that is its sole trigger, it runs no LLM
-      step and every LLM step it starts sits behind an event condition (Decision 317 cl.2). Any other one still fails.
+      Admits one pull_request_target upstream, by its file .github/workflows/terraform-plan-trusted.yml, only while that is its
+      sole trigger, it runs no LLM step and every LLM step it starts sits behind an event condition (Decision 317 cl.2). Any
+      other one still fails, and so does an upstream name that two files carry, since GitHub starts the verdict run for each.
+      The event condition (pr_event_gated) may name pull_request alone or the pair pull_request || pull_request_target, as one
+      top-level conjunct with no always() or failure(), because run-fallback's condition carries the pair.
   - file: scripts/personas/resolve_pr.py
     action: Modify
     purpose: >-
       A completed trusted Terraform plan run resolves to its pull request like a pull_request run does; every other
       pull_request_target run stays unresolved. The module the registry binds its one apply_verdict persona to
-      (execute.load_bound) names that workflow, so no shipped module does; with none bound it stops.
+      (execute.load_bound) names that workflow's file, compared with workflow_run.path and never with its name, so a second
+      workflow of the same name resolves to nothing and no shipped module names the file; with none bound it stops.
   - file: scripts/personas/route.py
     action: Modify
     purpose: >-
@@ -47,8 +51,8 @@ scope:
   - file: scripts/personas/post_verdict.py
     action: Modify
     purpose: >-
-      The summary carries the reviewer's one-sentence reason. When the route step left a binding, the check text ends with one
-      machine line: the binding, a SHA-256 of each input, the contract version and the image digest, which rec-6529 will read.
+      The summary carries the reviewer's one-sentence reason. When the route step left a binding, the check text starts with one
+      machine line, clear of the 60,000 character cap: the binding, a SHA-256 of each input, the contract version and the image digest, which rec-6529 will read.
       A verdict whose first role is the fallback one is not marked as a fallback.
   - file: scripts/personas/terraform_review/handover.py
     action: Create
@@ -72,7 +76,7 @@ scope:
     purpose: rec-7259's acceptance node, a comment at each place Terraform reads one, and the places where the file is refused instead.
   - file: tests/checks/ci_guards/test_validate_persona_trigger_policy.py
     action: Modify
-    purpose: The one admitted upstream and six near misses.
+    purpose: The one admitted upstream, its near misses, and a second file with an upstream's name.
   - file: tests/checks/ci_guards/test__persona_verdict_fallback.py
     action: Modify
     purpose: A run-fallback condition without the trusted plan, and a run job that takes it, each fail.
@@ -93,7 +97,7 @@ acceptance_criteria:
   - The check is not required, has no gates row and no override route, and the merge-time reviewer is unchanged
   - The check text names the saved plan, the digest, each input, the contract version and the image the verdict came from
   - The two upstream nodes and the no-route node are replaced by nodes that assert the new upstream, event and route
-  - The first terraform/personal pull request after the merge shows the check, and its run is in telemetry with full text, clear of its turn and time budget
+  - The first terraform/personal pull request after the merge shows the check, and its run is in telemetry with full text, with at most 8 model calls of its 10 turns and a job of at most 8 minutes against its 600 seconds
   - No comment in a changed .tf file reaches the reviewer, wherever Terraform reads one; a file whose comments cannot be removed is refused (rec-7259)
 verification_plan:
   - step: 1
@@ -121,6 +125,7 @@ verification_plan:
     action: the workflow's shape and the two trigger rules
     command: >-
       bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_the_trusted_plan_is_the_one_pull_request_target_upstream"
+      "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_a_second_file_with_an_upstreams_name_is_refused"
       "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_the_live_file_takes_the_trusted_terraform_plan"
       "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_event_group_are_required"
       "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_only_the_trusted_plan_starts_it" -q
@@ -139,7 +144,8 @@ verification_plan:
     expected: "one line, contract_version: 2"
     fix_if: no line; stop, the shared re-pin that carries rec-6859 comes first (coordinator)
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: A one-time dependency stop. The pin moves with every image, and a standing row would hold this contract's version number at 2 against its next version.
   - step: 4
     phase: pre-deploy
     action: fast tier
@@ -147,7 +153,8 @@ verification_plan:
     expected: exit 0
     fix_if: a check fails; fix on the branch
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: It runs scripts.validate itself, so a registry row for it would make the tier that runs the registry call itself.
   - step: 5
     phase: pre-deploy
     action: Full tier before hand-off (handoff_policy)
@@ -155,12 +162,14 @@ verification_plan:
     expected: Validation Summary with no failed checks; verdict read with scripts.checks.validation_result --verify-head
     fix_if: a failure in a scope file -> fix on the branch; an unrelated red -> name its rec and stop
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: The full tier runs the registry, so a row for it would call itself, and it runs far past a row's time bound.
   - step: 6
     phase: post-deploy
     action: >-
       The first terraform/personal pull request after the merge has the check, bound to the digest its plan run handed over. Set
-      HEAD_SHA to that pull request's head and RUN_ID to its trusted plan run (single attempt, within the artifact's 14 days)
+      HEAD_SHA to that pull request's head and RUN_ID to its trusted plan run (single attempt). Run it within 14 days of that
+      plan run, when its artifact expires; the 30 days are for the first such pull request to appear
     command: >-
       cd "$(mktemp -d)" && R=repos/otl-labs/ontheloop && ID=$(gh api "$R/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="terraform-plan-reviewer-digest") | .id')
       && gh api "$R/actions/artifacts/$ID/zip" > a.zip && unzip -q a.zip
@@ -177,7 +186,9 @@ verification_plan:
     phase: post-deploy
     action: >-
       The same run is in telemetry with its transcript, and stayed clear of its budget of 10 turns and 600 seconds now that it
-      reads three inputs. Set PR to that pull request's number; the hourly ingest needs up to two hours
+      reads three inputs: calls are model calls, one a turn, against the 10 turns; the job's span is the review plus the job's
+      own setup, so 8 minutes of it leaves the 600 seconds clear. Set PR to that pull request's number; the hourly ingest
+      needs up to two hours
     command: >-
       ROW=$(bin/venv-python -m scripts.telemetry_content --profile agent_platform persona terraform_plan_reviewer --pr "$PR"
       | grep -E ' terraform-plan-review litellm .*/run-fallback/[0-9]+ .* rows=[1-9]' | tail -1) && echo "$ROW"
@@ -200,7 +211,7 @@ test_obligations:
     behavior: no comment reaches the reviewer's input, an interpolation's included
     verification_step: 1
     test_selector: tests/personas/test_terraform_input.py::test_comment_inside_interpolation_never_reaches_the_reviewer
-    red_green_expectation: red before (ten of its fourteen cases keep the comment), green after
+    red_green_expectation: red before (measured with the builder.py of main, ten of its fourteen cases keep the comment), green after
   - source: scripts/personas/route.py
     behavior: a finished trusted plan run routes only the Terraform plan reviewer
     verification_step: 1
@@ -217,12 +228,12 @@ test_obligations:
     test_selector: tests/personas/test_route_terraform_plan_review.py::test_the_check_names_the_plan_code_and_purpose_it_judged
     red_green_expectation: red before (no machine line), green after
   - source: scripts/checks/ci_guards/validate_persona_trigger_policy.py
-    behavior: one pull_request_target upstream is admitted and six near misses are not
+    behavior: one pull_request_target upstream file is admitted, and no near miss or second file with its name is
     verification_step: 2
     test_selector: tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_the_trusted_plan_is_the_one_pull_request_target_upstream
     red_green_expectation: red before (none is admitted), green after
   - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
-    behavior: the workflow keeps exactly four upstreams and a concurrency group that names path and event
+    behavior: a dropped upstream fails, and so does a concurrency group without the path or the event
     verification_step: 2
     test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_event_group_are_required
     red_green_expectation: red before (three upstreams, no event), green after
@@ -254,6 +265,7 @@ constraints:
   - The merge-time reviewer and terraform-plan-trusted.yml are not edited
   - A guard may gain the one admitted workflow and lose nothing else
   - No new job, permission, secret, environment or egress host in persona-verdict.yml
+  - The two graduate steps' records are ontheloop/verification_registry/entries/terraform-review-route.yaml and terraform-review-upstream.yaml, which the implement run writes (generated, so no scope row)
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Direction: operator 2026-12-22 (review on the pull request, on Claude, full telemetry) and 2026-12-24 (card: Split into two plans). Umbrella rec-6524. Decision 317 says what may start it and what it is handed."
@@ -264,15 +276,100 @@ context:
   - "COMMENTS (rec-7259, found by the after-merge review audit of #3628): bundled because this change edits the same module and is what first runs the reviewer. A block comment, heredoc, template directive or nested interpolation already refuses the file. No tracked .tf file holds any of these. builder.py is outside the persona image, so no re-pin."
   - "SIZE: selection_budget reads breadth_waived for this scope (113-432 s). Adding execute.py or findings_read.py reads breach, so the registry lookup sits in resolve_pr.py (it may import yaml, never pydantic: test_import_closure_matches_the_jobs_install) and the findings reader's change went with rec-6859."
   - "KEPT AS THEY ARE: tests/checks/ci_guards/test_validate_persona_verdict_chain.py kept (its nodes run the live file through the changed lines), and the graduated shards persona-trigger-policy, persona-verdict-fallback-run-guards and terraform-review-inputs kept (their nodes keep names and assertions)."
-  - "HEADROOM: persona-verdict.yml gains no line (498 of 500 effective); post_verdict.py ends at 492 of 500 SLOC with the patch."
+  - "HEADROOM, measured with the trial version on main dee2c91e: persona-verdict.yml stays at 498 of 500 effective lines, since its three edits stay on their lines; post_verdict.py ends at 492 of 500 SLOC and validate_persona_verdict_chain.py at 468. Measure again at build time. If a file would pass its limit, stop: with_binding moves to a sibling module, or a workflow line is relieved first, by an amendment of this plan and never by a raise."
   - "OVERLAP: PLAN-persona-chain-onto-resolver (route.py, post_verdict.py) and PLAN-declared-folder-move-listing (route.py) are unbuilt and edit the same files; whichever builds second brings main in."
   - "BUDGET (rec-6859's critique round 2 asked): one read_input call returns up to 64 KiB, so the largest real change (a 30 KB diff) takes about one call per input; step 7 measures it live, before rec-7141 counts a run."
-  - "IMAGE: step 3 is red until the shared re-pin carries rec-6859."
-  - "Scout r2 (NO_FLAGS): Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 2. Serves: NS.8 3/5. CITE 173, 205, 235, 238, 263, 264, 271, 277, 290, 305, 311, 317. Round 1's points stay answered: no count in a graduated node (244 cl.4), test_its_run_is_captured_in_full (317 cl.6), the T4.32 c4 line above."
+  - "IMAGE: the shared re-pin that carries rec-6859 is on main (#3651, dee2c91e); step 3 printed its one line there on 2026-12-27."
+  - "Scout r2 (NO_FLAGS): Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 2. Serves: NS.8 3/5. CITE 173, 205, 235, 238, 263, 264, 271, 277, 290, 305, 311, 317. Round 1's points stay answered: a graduated node states what must be present, never how many (244 cl.4), test_its_run_is_captured_in_full (317 cl.6), the T4.32 c4 line above."
   - "MERGE GATE (Decision 311 cl.2): the trusted plan's route step writes no persona-verdict-gate input, so its run neither posts nor replaces that check; the acceptance node asserts it."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:56aa661343854e17855fee2d973aa50d8f1cf21fafdb4c662e8b6d1aaea95e60"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:bdf8ebc4c044de71c8a15d1533b18168ccb321abcdbf1675195aa57c1536ecb3"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 9
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/161162191989
+    findings:
+      - id: "12o:verification_plan[3].graduation"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_plan[3].graduation"
+        subject: "step 3 is waived: a one-time dependency stop, and a row would hold the version at 2"
+        disposition: fixed
+      - id: "12o:verification_plan[4].graduation"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_plan[4].graduation"
+        subject: "step 4 is waived on the registry's recursion"
+        disposition: fixed
+      - id: "12o:verification_plan[5].graduation"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_plan[5].graduation"
+        subject: "step 5 is waived on the same recursion and its run time"
+        disposition: fixed
+      - id: "5c:scope[validate_persona_trigger_policy.py].upstream_identity"
+        severity: blocking
+        origin: judgement
+        anchor: "scope[validate_persona_trigger_policy.py].purpose"
+        subject: "both rows say the file decides, never the name; the guard also refuses an upstream name two files carry, with its own node in step 2"
+        disposition: fixed
+      - id: "5d:scope[validate_persona_trigger_policy.py].event_condition"
+        severity: nit
+        origin: judgement
+        anchor: "scope[validate_persona_trigger_policy.py].purpose"
+        subject: "the row says which event conjuncts pr_event_gated accepts; a push-only condition and always() are near misses"
+        disposition: fixed
+      - id: "12n:scope[.github/workflows/persona-verdict.yml]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[.github/workflows/persona-verdict.yml].purpose"
+        subject: "HEADROOM names the count, the re-measure and the relief"
+        disposition: fixed
+      - id: "12n:scope[scripts/personas/post_verdict.py]"
+        severity: nit
+        origin: judgement
+        anchor: "context[HEADROOM]"
+        subject: "HEADROOM names the measured sizes and with_binding as the part that moves out"
+        disposition: fixed
+      - id: "12o:verification_plan[1].graduation_check_id"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[1].graduation_check_id"
+        subject: "a constraint names both records; they are generated, so they need no scope row"
+        disposition: fixed
+      - id: "5d:context[COMMENTS]"
+        severity: nit
+        origin: judgement
+        anchor: "context[COMMENTS]"
+        subject: "ten of fourteen is a measurement on main, and the obligation says so"
+        disposition: fixed
+      - id: "5d:context[HEADROOM]"
+        severity: nit
+        origin: judgement
+        anchor: "context[HEADROOM]"
+        subject: "both figures were measured on main dee2c91e with the trial version; HEADROOM and IMAGE say so"
+        disposition: fixed
+      - id: "5d:verification_plan[6]"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[6]"
+        subject: "the machine line comes first in the text, so no cap cuts it; the step says the 14 days run from the plan run"
+        disposition: fixed
+      - id: "11:acceptance_criteria[7]"
+        severity: nit
+        origin: judgement
+        anchor: "acceptance_criteria[7]"
+        subject: "the criterion and step 7 say what each 8 counts"
+        disposition: fixed
+      - id: "5d:verification_plan[2].graduation"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[2].graduation"
+        subject: "the obligation and the context line describe what must be present"
+        disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
