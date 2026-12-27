@@ -198,12 +198,14 @@ def scan_repository() -> dict[str, Any]:
         r1_conformant_scripts: {"<action-rel-dir>::<step-id>": "<script.sh>"} -- output-producing
             steps that ARE thin adapters, keyed to the delegate script R2 must cover.
         r3_bodies: {"<action-rel-dir>::<step-id>": effective_line_count} -- every other inline
-            bash/sh body (a non-output-producing thin adapter is excluded entirely -- it is
-            already the conformant shape and carries no ratchet risk).
+            bash/sh body that is not a thin adapter.
+        r3_exempt_adapters: {"<action-rel-dir>::<step-id>": "<script.sh>"} -- non-output-producing
+            thin adapters: already the conformant shape, so no rule ratchets them.
     """
     r1_violations: dict[str, int] = {}
     r1_conformant_scripts: dict[str, str] = {}
     r3_bodies: dict[str, int] = {}
+    r3_exempt_adapters: dict[str, str] = {}
 
     for manifest_path in _iter_manifests():
         try:
@@ -225,13 +227,15 @@ def scan_repository() -> dict[str, Any]:
                     r1_conformant_scripts[key] = script
                 continue
             if script is not None:
-                continue  # a non-output-producing thin adapter is already conformant; not ratcheted.
+                r3_exempt_adapters[key] = script
+                continue
             r3_bodies[key] = len(_effective_lines(body))
 
     return {
         "r1_violations": r1_violations,
         "r1_conformant_scripts": r1_conformant_scripts,
         "r3_bodies": r3_bodies,
+        "r3_exempt_adapters": r3_exempt_adapters,
     }
 
 
@@ -262,6 +266,7 @@ def _r2_test_covers(script_name: str) -> bool:
 def validate_composite_action_shell_bodies(failed: list[str]) -> None:
     """Enforce R1 (thin-adapter output producers), R2 (literal-argv test coverage), and R3
     (ratcheted inline-body line-count baseline) across every .github/actions/**/action.yml.
+    The declared count is every composite action body, thin adapters included; workflow bodies are judged too, and not counted.
     """
     print(f"\n=== {_R3_SPEC.label} ===")
     scan = scan_repository()
@@ -348,6 +353,7 @@ def validate_composite_action_shell_bodies(failed: list[str]) -> None:
             )
 
     violations.extend(_workflow_shell_bodies.check_workflow_bodies(bodies))
+    registry.examined(sum(len(found) for found in scan.values()), unit="composite_action_shell_bodies")
 
     if violations:
         for v in violations:

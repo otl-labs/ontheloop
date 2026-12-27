@@ -7,7 +7,8 @@ scripts.dependency_graph node; and that scripts.checks._schema.SEGMENT_TOKENS eq
 check-manifest.yaml's declared_segment_tokens (derive-and-assert, so contract and dataclass
 cannot drift with both gates green). It also asserts the tier-field rule (scripts/checks/_manifest_globs.py): every
 Entry's name, pre, product_coupled, full_segment and pre_globs are literals or proven _schema splats, with no
-positional or `**` arguments and no marker escape.
+positional or `**` arguments and no marker escape, and that a manifest is data: a docstring, its _schema imports and one
+ENTRIES tuple of Entry calls (manifest_shape_violations).
 """
 
 from __future__ import annotations
@@ -92,6 +93,8 @@ def validate_check_manifests(failed: list[str]) -> None:
             failed.append(f"Check-manifest grammar: {rel}: {exc}")
             continue
 
+        for message in _manifest_globs.manifest_shape_violations(tree):
+            failed.append(f"Check-manifest grammar: {rel}: {message}.")
         bindings = _manifest_globs.schema_bindings(tree)
         for call in _entry_calls(tree):
             entries_examined += 1

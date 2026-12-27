@@ -27,9 +27,10 @@ def validate_lambda_bundle_completeness(failed: list[str]) -> None:
     if injected:
         sys.path.insert(0, root_str)
     try:
-        from scripts.lambda_manifest import cmd_check_bundles  # noqa: PLC0415
+        from scripts.lambda_manifest import cmd_check_bundles, load_all  # noqa: PLC0415
 
         rc = cmd_check_bundles(None)
+        registry.examined(sum(m.status != "stub" for m in load_all().values()), unit="lambda_bundles")
         if rc != 0:
             failed.append("Lambda bundle completeness")
     except ImportError as exc:

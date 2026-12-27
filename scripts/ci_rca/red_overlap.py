@@ -17,13 +17,12 @@ from typing import Any, Callable, Optional
 
 import yaml
 
+from scripts import paths
 from scripts.ops_portal.ci_rca_schema import is_track_a
 from scripts.ops_portal.closure_gate import parse_context_json
+from scripts.session import preflight_report
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
-ROOT = Path(__file__).resolve().parents[2]
-CONTRACT_PATH = ROOT / "docs" / "contracts" / "red-main-recovery.yaml"
-REPORT_PATH = ROOT / "logs" / ".preflight-report.json"
 _OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 _SHARED_CAP = 20
 _ACTIONS = {"Create": "A", "Modify": "M", "Delete": "D"}
@@ -149,7 +148,8 @@ def run(
     now: Optional[datetime] = None,
 ) -> tuple[dict, int]:
     try:
-        slo_hours = _load_slo_hours(contract or CONTRACT_PATH)
+        slo_hours = _load_slo_hours(contract or paths.contract("red-main-recovery.yaml"))
+        report = report or preflight_report.report_path()
         if reader is None:
             from src.common.ducklake_reader_client import make_reader  # noqa: PLC0415
 
@@ -161,7 +161,7 @@ def run(
             entries, bundled = [("M", f) for f in files], []
     except Exception as exc:  # noqa: BLE001 -- every unreadable input fails closed
         return {"verdict": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:300]}, 2
-    dropped = _likely_resolved_ids(report or REPORT_PATH)
+    dropped = _likely_resolved_ids(report)
     reds = [r for r in reds if r.get("id") not in dropped]
     with contextlib.redirect_stdout(sys.stderr):
         verdict = evaluate(reds, entries, bundled, now or datetime.now(timezone.utc), slo_hours, selector)

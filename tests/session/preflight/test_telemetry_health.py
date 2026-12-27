@@ -118,7 +118,7 @@ def _run_main(tmp_path: Path, *, creds: str, reader: MagicMock) -> tuple[dict, M
         "commits_ahead": 0,
         "main_files_changed_since_branch": [],
     }
-    report_path = tmp_path / ".preflight-report.json"
+    report_path = _preflight.report_path()
     patches = [
         patch("scripts.preflight._common._make_reader", return_value=reader),
         patch("scripts.preflight._common._make_event_reader", return_value=reader),
@@ -144,7 +144,6 @@ def _run_main(tmp_path: Path, *, creds: str, reader: MagicMock) -> tuple[dict, M
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
         patch("session_preflight.platform_roadmap.compute_state_dict", new=live_state_dict),
-        patch("session_preflight.PREFLIGHT_REPORT", report_path),
         patch("builtins.print"),
     ]
     with contextlib.ExitStack() as stack:

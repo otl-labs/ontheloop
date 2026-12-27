@@ -117,7 +117,7 @@ class TestAbstentionGauge:
 
     def test_main_report_contains_abstention_gauge_fields(self, tmp_path: Path) -> None:
         """The gauge fields appear in the preflight report JSON, computed from the warm cache."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         cache_rows = [
             {
                 "id": "rec-1",
@@ -151,7 +151,6 @@ class TestAbstentionGauge:
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.ci_rca.probe_health.escalate", return_value={"action": "none", "rec_id": None}) as mock_escalate,
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -200,7 +199,7 @@ class TestEscapeModeGauge:
         """VP step 6: the report carries BOTH gauge keys, computed from the SAME cache row but
         reporting DIFFERENT rates -- the single strongest disproof that the new gauge is a rename
         of the old one."""
-        preflight_report = tmp_path / ".preflight-report.json"
+        preflight_report = _preflight.report_path()
         cache_rows = [
             {
                 "id": "rec-1",
@@ -234,7 +233,6 @@ class TestEscapeModeGauge:
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.ci_rca.probe_health.escalate", return_value={"action": "none", "rec_id": None}),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
             patch("builtins.print"),
         ):
             _preflight.main()

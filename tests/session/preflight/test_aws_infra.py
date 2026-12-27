@@ -10,6 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts import paths
+
 boto3 = pytest.importorskip("boto3")
 
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
@@ -111,6 +113,7 @@ class TestCheckCredentials:
         cmd = mock_run.call_args[0][0]
         assert cmd[:3] == ["aws", "sts", "get-caller-identity"]
         assert "--profile" in cmd and "agent_platform" in cmd
+        assert mock_run.call_args.kwargs["cwd"] == paths.current().project_root
 
     def test_unavailable_when_returncode_nonzero(self) -> None:
         mock_result = MagicMock()
@@ -184,8 +187,6 @@ class TestCredentialsOrderingInMain:
                 "reader_ok": {"ops_recommendations": True, "ops_decisions": True, "ops_priority_queue": True},
             }
 
-        preflight_report = tmp_path / ".preflight-report.json"
-
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.run_log_sync", return_value={}),
@@ -214,7 +215,6 @@ class TestCredentialsOrderingInMain:
                 return_value={"tables_covered": 0, "checks_defined": 0, "last_run": None},
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("session_preflight.PREFLIGHT_REPORT", preflight_report),
         ):
             _preflight.main()
 

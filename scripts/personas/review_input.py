@@ -2,8 +2,9 @@
 
 Pure: no network and no token. The GitHub-shaped inputs come from one shell-prepared file, prepared/review-context.json,
 written by review_context.py's fetch verb; everything else is read from the head snapshot as data (never imported,
-executed or installed) or, for rule text and the verdict App id, from base_root, the trusted main checkout. Lives in the
-shell package outside the persona image's build.copy, so persona code stays GitHub-agnostic (Decision 205 cl.2).
+executed or installed) or, for rule text, the source roots and the verdict App id, from base_root, the trusted main
+checkout. Lives in the shell package outside the persona image's build.copy, so persona code stays GitHub-agnostic
+(Decision 205 cl.2).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks._source_roots import PYPROJECT_REL, SourceRoot, SourceRootsError, module_stem, require_source_roots
 from scripts.checks.verification import directory_moves
 from scripts.checks.verification import validate_weakening_candidates as weakening
 from scripts.personas import materialise, reference_hits, route, snapshot
@@ -29,7 +31,7 @@ ARCHIVE = "docs/DECISIONS_ARCHIVE.md"
 EXEMPTIONS_HEADER = "## Code Review Exemptions"
 SCOPE_BOUNDARY = "docs/contracts/implement-scope-boundary.yaml"
 DEPLOY_PATHS = "docs/contracts/deploy-paths.yaml"
-TESTS_GUIDANCE = "tests/CLAUDE.md"
+TESTS_GUIDANCE = "tests/AGENTS.md"
 GUIDANCE_SECTIONS = ("## Test-count coupling",)
 PATH_TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -93,6 +95,13 @@ def _base_yaml(base: Path, rel: str) -> Any:
         raise Unusable("input_unusable", f"{rel} does not parse at the base") from exc
 
 
+def _source_roots(base: Path) -> tuple[SourceRoot, ...]:
+    try:
+        return require_source_roots(base)
+    except SourceRootsError as exc:
+        raise Unusable("input_unusable", f"the source roots are unreadable at the base: {exc}") from exc
+
+
 def _section(text: str, prefix: str) -> str:
     lines = text.split("\n")
     start = next((i for i, line in enumerate(lines) if line.startswith(prefix)), None)
@@ -147,7 +156,7 @@ def _plan_scope(plan_text: str) -> list[str]:
     return out
 
 
-def _imports(root: Path, rel: str) -> list[str]:
+def _imports(root: Path, rel: str, roots: tuple[SourceRoot, ...]) -> list[str]:
     text, _ = _read(root, rel)
     if text is None or not rel.endswith(".py"):
         return []
@@ -166,14 +175,16 @@ def _imports(root: Path, rel: str) -> list[str]:
             names.extend(f"{node.module}.{a.name}" for a in node.names)
     found: list[str] = []
     for name in names:
-        stem = name.replace(".", "/")
+        stem = module_stem(name, roots)
         for cand in (f"{stem}.py", f"{stem}/__init__.py"):
             if cand not in found and _clean(cand) and _read(root, cand)[0] is not None:
                 found.append(cand)
     return found
 
 
-def _scope_entries(root: Path, files: list[dict[str, Any]], plan_rel: str | None, plan_text: str) -> list[dict[str, str]]:
+def _scope_entries(
+    root: Path, files: list[dict[str, Any]], plan_rel: str | None, plan_text: str, roots: tuple[SourceRoot, ...]
+) -> list[dict[str, str]]:
     entries: dict[str, str] = {}
     changed = [str(f["filename"]) for f in files]
     for rel in changed:
@@ -185,7 +196,7 @@ def _scope_entries(root: Path, files: list[dict[str, Any]], plan_rel: str | None
         rel for rel in plan_scope if rel.endswith(".py")
     ]
     for rel in sources:
-        for dep in _imports(root, rel):
+        for dep in _imports(root, rel, roots):
             entries.setdefault(dep, f"imported by {rel}")
     return [{"path": p, "why": w} for p, w in entries.items()]
 
@@ -251,10 +262,13 @@ def _changed_pairs(files: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return pairs
 
 
-def _weakening(root: Path, ctx: dict[str, Any]) -> str:
+def _weakening(root: Path, ctx: dict[str, Any], base: Path) -> str:
     texts = {k: v for k, v in ctx["merge_base_texts"].items() if isinstance(v, str)}
+    texts[PYPROJECT_REL] = _base_read(base, PYPROJECT_REL)
 
     def read_head(rel: str) -> str | None:
+        if rel == PYPROJECT_REL:
+            return texts[rel]
         return _read(root, rel)[0] if _clean(rel) else None
 
     try:
@@ -344,7 +358,8 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     review = _load_context()
     files = [f for f in review["files"] if f["status"] != route.MOVED_UNCHANGED]
     plan_rel, plan_text = _plan(root, list(ctx.get("plan_paths") or []), review["head_ref"])
-    entries = _scope_entries(root, files, plan_rel, plan_text)
+    roots = _source_roots(base)
+    entries = _scope_entries(root, files, plan_rel, plan_text, roots)
     context_doc = _base_read(base, PROJECT_CONTEXT)
     if not context_doc.strip():
         raise Unusable("input_unusable", f"{PROJECT_CONTEXT} is empty at the base")
@@ -355,11 +370,11 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
         "diff": review["diff"],
         "review_scope": json.dumps({"files": entries, "plan": plan_rel}, sort_keys=True),
         "review_scope_files": scope_files,
-        "reference_hits": reference_hits.reference_hits(root, files, review["merge_base_texts"], scope_files, plan_rel),
+        "reference_hits": reference_hits.reference_hits(root, files, review["merge_base_texts"], scope_files, roots, plan_rel),
         "project_context": context_doc,
         "review_exemptions": _section(_base_read(base, ARCHIVE), EXEMPTIONS_HEADER),
         "review_dispositions": _dispositions(base),
-        "weakening_candidates": _weakening(root, {**review, "files": files}),
+        "weakening_candidates": _weakening(root, {**review, "files": files}, base),
         "ci_results": _ci_results(base, review["check_runs"]),
         "change_evidence": _evidence(resolution, review),
         "review_guidance": _guidance(base),

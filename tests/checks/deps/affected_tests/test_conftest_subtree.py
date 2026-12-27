@@ -22,7 +22,12 @@ import pytest
 
 from scripts.checks.deps import affected_tests as at
 from tests.fixtures.affected_tests_helpers import write_file as _write
-from tests.fixtures.declared_testpaths import declare_testpaths
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 @pytest.fixture(autouse=True)

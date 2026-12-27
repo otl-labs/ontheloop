@@ -20,7 +20,8 @@ import yaml
 
 from scripts.paths import current
 from scripts.roadmap.find_plan import find_plan_file
-from scripts.s3_log_store import append_jsonl
+from scripts.s3_log_store import append_jsonl, get_backend
+from scripts.session.session_logs import PLAN_AUDIT_LOG_NAME, append_line, log_path
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(levelname)s: %(message)s", level=logging.WARNING)
@@ -294,8 +295,10 @@ def _run_scope_drift_audit() -> None:
         "missing": len(missing_files),
         "action_mismatches": len(mismatches),
     }
-    (current().project_root / "logs").mkdir(parents=True, exist_ok=True)
-    append_jsonl(".plan-audit-log.jsonl", record)
+    if get_backend() == "s3":
+        append_jsonl(PLAN_AUDIT_LOG_NAME, record)
+    else:
+        append_line(log_path(PLAN_AUDIT_LOG_NAME), record)
 
     sys.exit(0)
 

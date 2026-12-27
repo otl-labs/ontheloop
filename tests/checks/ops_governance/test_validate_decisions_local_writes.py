@@ -9,9 +9,16 @@ from unittest.mock import patch
 import pytest
 
 from scripts.checks import registry
+from scripts.checks._source_roots import source_dirs
 from scripts.checks.ops_governance import validate_decisions_local_writes as decisions_local_writes_module
 from scripts.checks.ops_governance.validate_decisions_local_writes import validate_decisions_local_writes
+from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.portal_project import use_project_at
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestValidateDecisionsLocalWrites:
@@ -212,7 +219,7 @@ class TestDecisionsLocalWritesAccountingDeclaration:
         whitelist = {_REPO_ROOT / rel for rel in _WHITELIST_REL}
         expected = sum(
             1
-            for top in ("scripts", "personal_scripts")
+            for top in (*source_dirs(_REPO_ROOT, skip=("src",)), "personal_scripts")
             if (_REPO_ROOT / top).exists()
             for path in (_REPO_ROOT / top).glob("**/*.py")
             if path not in whitelist and path.is_file()

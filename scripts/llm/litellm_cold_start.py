@@ -65,6 +65,7 @@ def _resolve(role: str, credential_holder: str, root: Path | None) -> tier_selec
         role,
         inference_provider=inference_provider,
         project_configuration=config,
+        capability=tier_selection.load_capability(root),
         credential_holder=credential_holder,
     )
 

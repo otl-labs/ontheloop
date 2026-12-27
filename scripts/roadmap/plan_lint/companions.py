@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from scripts.checks._source_roots import SourceRoot, module_stem, path_to_module, require_source_roots
 from scripts.paths import CONTRACTS_REL, role_rel
 
 if TYPE_CHECKING:
@@ -26,9 +27,9 @@ def _yaml(path: Path) -> Any:
         return None
 
 
-def _module_of(rel: str) -> str:
-    stem = rel[:-3]
-    return (stem[: -len("/__init__")] if stem.endswith("/__init__") else stem).replace("/", ".")
+def _module_of(rel: str, roots: tuple[SourceRoot, ...]) -> str:
+    """The import name of a .py path; a path outside the source roots (tests, hooks) keeps its own segments."""
+    return path_to_module(rel, roots) or rel[:-3].removesuffix("/__init__").replace("/", ".")
 
 
 def _py_rows(ctx: Ctx) -> list[dict[str, Any]]:
@@ -39,10 +40,11 @@ def _undeclared_reach(ctx: Ctx, rows: list[dict[str, Any]]) -> list[str]:
     from scripts.checks.deps import validate_pre_glob_closure as closure  # noqa: PLC0415
 
     view = closure._reachable_view(ctx.root)
+    roots = require_source_roots(ctx.root)
     reach = {e.name: closure._closure_modules(view, e.module) for e in closure._gated_entries()}
     lines = []
     for row in rows:
-        names = sorted(n for n, mods in reach.items() if _module_of(row["file"]) in mods)
+        names = sorted(n for n, mods in reach.items() if _module_of(row["file"], roots) in mods)
         if names:
             lines.append(f"{row['file']} is reached by gated --pre Entries ({', '.join(names)}); declare new_imports")
     return lines
@@ -50,24 +52,27 @@ def _undeclared_reach(ctx: Ctx, rows: list[dict[str, Any]]) -> list[str]:
 
 def pre_glob_closure(ctx: Ctx) -> list[str]:
     rows = _py_rows(ctx)
+    if not rows:
+        return []
+    roots = require_source_roots(ctx.root)
     edges, declared = [], False
     for row in rows:
         for target in row.get("new_imports") or []:
             declared = True
-            edges.append((_module_of(row["file"]), target))
+            edges.append((_module_of(row["file"], roots), target))
     if ctx.report:
-        ctx.extra_advisory.extend(_undeclared_reach(ctx, [r for r in rows if not r.get("new_imports")]) if rows else [])
+        ctx.extra_advisory.extend(_undeclared_reach(ctx, [r for r in rows if not r.get("new_imports")]))
     if not declared:
         return []
     from scripts.checks.deps import validate_pre_glob_closure as closure  # noqa: PLC0415
 
-    creates = {_module_of(r["file"]): r["file"] for r in ctx.scope if r["action"] == "Create" and r["file"].endswith(".py")}
+    creates = {_module_of(r["file"], roots): r["file"] for r in rows if r["action"] == "Create"}
     uncovered = closure.uncovered_after_edges(edges, creates, ctx.root)
     files = {r["file"] for r in ctx.scope}
     lines = []
     for name, paths in sorted(uncovered.items()):
         entry = closure.registry._ALL_ENTRIES[name]
-        manifest = f"{entry.module.rsplit('.', 1)[0].replace('.', '/')}/_manifest.py"
+        manifest = f"{module_stem(entry.module.rsplit('.', 1)[0], roots)}/_manifest.py"
         if manifest not in files:
             lines.append(
                 f"declared new_imports leave {', '.join(paths)} outside the pre_globs of Entry {name}; "
@@ -85,10 +90,11 @@ def accounting_baseline_strike(ctx: Ctx) -> list[str]:
     if not isinstance(names, list) or any(r["file"] == baseline for r in ctx.scope):
         return []
     modules = {}
+    roots = require_source_roots(ctx.root)
     for name in names:
         entry = registry._ALL_ENTRIES.get(name)
         if entry is not None:
-            modules[entry.module.replace(".", "/") + ".py"] = name
+            modules[module_stem(entry.module, roots) + ".py"] = name
     return [
         f"{r['file']} is the module of baselined check {modules[r['file']]}; {baseline} is required in scope "
         "(Decision 170 touch-it-fix-it)"
@@ -184,6 +190,7 @@ def _governed_homes(ctx: Ctx) -> dict[str, str | None]:
     from scripts import test_coverage_checker as tcc  # noqa: PLC0415
 
     homes: dict[str, str | None] = {}
+    roots = require_source_roots(ctx.root)
     planned = frozenset((tcc.ROOT / r["file"]).resolve() for r in ctx.scope if r["action"] == "Create")
     for row in ctx.scope:
         file = row["file"]
@@ -192,8 +199,7 @@ def _governed_homes(ctx: Ctx) -> dict[str, str | None]:
         if row["action"] == "Modify":
             governed = bool(tcc.get_changed_source_files(files=[file], root=ctx.root))
         elif row["action"] == "Create":
-            path = PurePosixPath(file)
-            governed = path.parts[0] in ("src", "scripts") and path.name not in _SKIPPED_NAMES
+            governed = path_to_module(file, roots) is not None and PurePosixPath(file).name not in _SKIPPED_NAMES
         else:
             continue
         if not governed:

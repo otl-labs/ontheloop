@@ -12,7 +12,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from scripts.recs_related.neighbourhood import module_of
+from scripts.checks._source_roots import SourceRootsError, path_to_module
+from scripts.recs_related.neighbourhood import module_roots
 
 KIND_STEM = "stem"
 KIND_MODULE = "module"
@@ -62,13 +63,21 @@ def _symbols(path: Path) -> list[str]:
     return names[:MAX_SYMBOLS]
 
 
+def _module(path: str, repo_root: Path) -> str | None:
+    """The module name of *path*; None too when the project declares no source roots (the import channel reports that)."""
+    try:
+        return path_to_module(path, module_roots(repo_root))
+    except SourceRootsError:
+        return None
+
+
 def derive_terms(path: str, repo_root: Path) -> list[Term]:
     """The terms *path* is known by, deduplicated by text (first kind listed wins)."""
     pure = PurePosixPath(path)
     candidates: list[tuple[str | None, str]] = []
     if pure.stem.lower() not in GENERIC_STEMS and len(pure.stem) >= MIN_STEM_LENGTH:
         candidates.append((_clean(pure.stem), KIND_STEM))
-    module = module_of(path)
+    module = _module(path, repo_root)
     if module is not None:
         candidates.append((_clean(module), KIND_MODULE))
     if pure.stem.lower() not in GENERIC_STEMS:

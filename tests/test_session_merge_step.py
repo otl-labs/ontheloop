@@ -607,3 +607,20 @@ def test_recover_does_not_refuse_as_late_on_competing_anchors(tmp_path, monkeypa
         assert ms.main(["recover", "--slug", lc.SLUG, "--root", str(repo), "--sha", closure]) == 2
     out = capsys.readouterr().out
     assert "RECOVER refused: late closure" not in out and "rec reader unavailable" in out
+
+
+def test_cli_outside_any_project_exits_two(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as stop:
+        ms.main(["readback", "--slug", SLUG, "--sha", "x"])
+    assert stop.value.code == 2 and "no project root" in capsys.readouterr().err
+
+
+def test_plan_path_comes_from_the_given_root(tmp_path, monkeypatch):
+    repo = fx.make_pr_branch(tmp_path, monkeypatch, SLUG, BUNDLED)
+    fx.move_plans(repo)
+    monkeypatch.chdir(fx.REAL_ROOT)
+    plan = ms.plan_at("HEAD", SLUG, repo)
+    assert plan is not None and plan["bundled_recommendations"] == BUNDLED
+    assert _readback(repo, "HEAD") == 2

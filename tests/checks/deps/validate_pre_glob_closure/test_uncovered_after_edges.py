@@ -5,10 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import registry
 from scripts.checks._schema import Entry
 from scripts.checks.deps import validate_pre_glob_closure as vpgc
+from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.plan_lint_fixtures import write, write_closure_repo
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _ENTRY = Entry(
     name="validate_thing",

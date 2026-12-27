@@ -9,6 +9,7 @@ import yaml
 
 from scripts.paths import release_root
 from scripts.settings import load
+from scripts.settings.current_homes import load_current_homes
 from scripts.settings.schema import load_schema
 from src.common import ops_verbs_transport
 
@@ -23,16 +24,16 @@ def _rows() -> list[dict]:
 
 
 def test_no_open_row_owned_by_t4_24_c16() -> None:
-    owners = {r["id"]: (r.get("this_repository") or {}).get("owning_item") for r in _rows()}
-    assert [k for k, v in owners.items() if v == "T4.24:c16"] == []
+    owners = {i: (entry or {}).get("owning_item") for i, entry in load_current_homes().items()}
+    assert set(owners) == {r["id"] for r in _rows()} and [k for k, v in owners.items() if v == "T4.24:c16"] == []
 
 
 def test_job_cap_and_transport_rows_resolved(tmp_path: Path) -> None:
-    by_id = {r["id"]: r for r in _rows()}
-    assert by_id[CAP]["this_repository"]["current_home"] == "ontheloop/project.yaml"
-    assert by_id[CAP]["this_repository"]["status"] == "resolved"
-    assert by_id[TRANSPORT]["this_repository"]["current_home"] == "ontheloop/.local/config.yaml"
-    assert by_id[TRANSPORT]["this_repository"]["status"] == "resolved"
+    homes = load_current_homes()
+    assert homes[CAP]["current_home"] == "ontheloop/project.yaml"
+    assert homes[CAP]["status"] == "resolved"
+    assert homes[TRANSPORT]["current_home"] == "ontheloop/.local/config.yaml"
+    assert homes[TRANSPORT]["status"] == "resolved"
     project = yaml.safe_load((REPO / "ontheloop/project.yaml").read_text(encoding="utf-8"))
     held = project["ports"]["verdict_plane"]["github_actions"]["concurrent_job_cap"]
     cap = load(REPO, env={}).get(CAP)

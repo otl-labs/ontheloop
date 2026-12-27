@@ -12,7 +12,7 @@ derivation. The manifest stays the single greppable, statically-auditable declar
 over the FULL graph `nx.descendants()` returns an identical closure for every check module in the
 repo, because Decision 169's contractual manifest -> check bare-string-literal edge collapses every
 gated check into one strongly-connected component. A derived glob would therefore say "every .py
-under src/ and scripts/" for all of them -- selection-identical to deleting `pre_globs`.
+under the source roots" for all of them -- selection-identical to deleting `pre_globs`.
 
 So the closure is taken over IMPORT-KIND EDGES ONLY (scripts.dependency_graph.import_subgraph),
 which leaves the driver edge in the graph for the selection derivation that needs it while giving
@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Iterable, Mapping
 
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._schema import Entry
+from scripts.checks._source_roots import SourceRoot, require_source_roots, resolve_module
 
 if TYPE_CHECKING:  # networkx is imported only by the deferred scripts.dependency_graph import
     import networkx as nx
@@ -136,14 +137,12 @@ def _glob_match(path: str, glob: str) -> bool:
     return glob.startswith("**/") and fnmatch.fnmatch(path, glob[3:])
 
 
-def _module_to_repo_path(module: str, root: Path) -> str | None:
+def _module_to_repo_path(module: str, root: Path, sources: tuple[SourceRoot, ...] | None = None) -> str | None:
     """Inverse of scripts.dependency_graph._file_to_module for the two node shapes build_graph
-    produces: a plain module, and a package node whose file is its `__init__.py`."""
-    base = module.replace(".", "/")
-    for candidate in (f"{base}.py", f"{base}/__init__.py"):
-        if (root / candidate).is_file():
-            return candidate
-    return None
+    produces: a plain module, and a package node whose file is its `__init__.py`. A caller that looks up many modules
+    reads the declared source roots once and passes them as `sources`; each read parses pyproject.toml."""
+    found = resolve_module(module, root, require_source_roots(root) if sources is None else sources)
+    return found.relative_to(root).as_posix() if found else None
 
 
 def _module_body_is_trivial(repo_path: str, root: Path) -> bool:
@@ -238,7 +237,8 @@ def _uncovered_and_suppressed(entry: Entry, view: nx.DiGraph, root: Path) -> tup
     if entry.module not in view:
         return [_UNRESOLVABLE_TEMPLATE.format(module=entry.module)], []
     globs = entry.pre_globs or ()
-    paths = sorted(filter(None, (_module_to_repo_path(m, root) for m in _closure_modules(view, entry.module))))
+    sources = require_source_roots(root)
+    paths = sorted(filter(None, (_module_to_repo_path(m, root, sources) for m in _closure_modules(view, entry.module))))
     uncovered = [path for path in paths if not any(_glob_match(path, glob) for glob in globs)]
     reported = [path for path in uncovered if not _module_body_is_trivial(path, root)]
     suppressed = [path for path in uncovered if _module_body_is_trivial(path, root)]
@@ -266,6 +266,7 @@ def uncovered_after_edges(edges: Iterable[tuple[str, str]], new_paths: Mapping[s
     base = _closure_view(root)
     view = nx.DiGraph(base)
     view.add_edges_from(edges)
+    sources = require_source_roots(root)
     found: dict[str, list[str]] = {}
     for entry in _gated_entries():
         if entry.module not in view:
@@ -273,7 +274,11 @@ def uncovered_after_edges(edges: Iterable[tuple[str, str]], new_paths: Mapping[s
         known = set(_unmatched_paths(entry, base, root))
         globs = entry.pre_globs or ()
         paths = sorted(
-            {p for p in (_module_to_repo_path(m, root) or new_paths.get(m) for m in _closure_modules(view, entry.module)) if p}
+            {
+                p
+                for m in _closure_modules(view, entry.module)
+                if (p := _module_to_repo_path(m, root, sources) or new_paths.get(m))
+            }
         )
         new = [
             p

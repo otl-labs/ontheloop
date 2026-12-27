@@ -12,8 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from scripts import decisions_md
-from scripts.preflight import _common
+from scripts import decisions_md, paths
 
 # Verdicts that earn an attributed stderr line, drawn from the SIX run verdicts
 # scripts/data_quality_execute.py's run_checks can write to dq-latest.json: its aggregate
@@ -71,12 +70,13 @@ def read_context_files(open_recs_count: int | None = None) -> dict:
         Dict with keys: roadmap_phase, open_decisions_count,
         recommendations_count.
     """
-    # roadmap_phase: extract current phase header from ROADMAP_FILE (docs/ROADMAP-PLATFORM.yaml).
+    # roadmap_phase: extract current phase header from the roadmap role (docs/ROADMAP-PLATFORM.yaml).
     # The YAML has no "## Phase" markdown headers, so this resolves to "unknown" in production --
     # an honest result; the phase-equivalent signal today is the platform `active_tier`.
     roadmap_phase = "unknown"
-    if _common.ROADMAP_FILE.exists():
-        content = _common.ROADMAP_FILE.read_text(encoding="utf-8", errors="replace")
+    roadmap_file = paths.role("roadmap")
+    if roadmap_file.exists():
+        content = roadmap_file.read_text(encoding="utf-8", errors="replace")
         # Look for "## Phase X.Y: ..." headers that are not completed/archived
         phase_matches = re.findall(r"^## (Phase [^\n]+)", content, re.MULTILINE)
         if phase_matches:
@@ -86,8 +86,9 @@ def read_context_files(open_recs_count: int | None = None) -> dict:
     # Enumeration is the shared decisions_md.iter_decision_headings() grammar (DAF-03 /
     # PLAN-daf-authoring-grammar) -- the local open/closed paren heuristic below is unchanged.
     open_decisions_count = 0
-    if _common.DECISIONS_FILE.exists():
-        content = _common.DECISIONS_FILE.read_text(encoding="utf-8", errors="replace")
+    decisions_file = paths.role("decisions")
+    if decisions_file.exists():
+        content = decisions_file.read_text(encoding="utf-8", errors="replace")
         for heading_match in decisions_md.iter_decision_headings(content):
             header = heading_match.group(0)
             if not re.search(r"\(Decided\)|\(Resolved\)|\(Closed\)|\(Done\)", header, re.IGNORECASE):
@@ -167,8 +168,8 @@ def check_data_quality_coverage() -> dict:
         load_errors: list[str] (one collapsed line per check file that would not parse)
         last_run: dict | None (verdict, passed, failed, timestamp from last run)
     """
-    dq_dir = _common.ROOT / "config" / "agent" / "data_quality"
-    last_run_file = _common.ROOT / "logs" / "debug" / "dq-latest.json"
+    dq_dir = paths.role("data_quality")
+    last_run_file = paths.current().project_root / "logs" / "debug" / "dq-latest.json"
     last_run = _read_last_dq_run(last_run_file)
 
     def _unknown(reason: str) -> dict:
@@ -316,7 +317,7 @@ def _check_endstate_drift() -> dict:
     try:
         from scripts.contract_rules import parse_yaml  # noqa: PLC0415
 
-        context_text = (_common.ROOT / "docs" / "PROJECT_CONTEXT.md").read_text(encoding="utf-8")
+        context_text = paths.role("project_context").read_text(encoding="utf-8")
         stamp_match = re.search(r"roadmap_tier_id_set sha256:\s*([a-f0-9]{64})", context_text)
         commit_match = re.search(r"ROADMAP-PLATFORM\.yaml\s*@\s*([0-9a-f]{7,40})", context_text)
         stamp_ref = commit_match.group(1) if commit_match else None
@@ -332,7 +333,7 @@ def _check_endstate_drift() -> dict:
             }
         stamped_hash = stamp_match.group(1)
 
-        roadmap = parse_yaml((_common.ROOT / "docs" / "ROADMAP-PLATFORM.yaml").read_text(encoding="utf-8"))
+        roadmap = parse_yaml(paths.role("roadmap").read_text(encoding="utf-8"))
         _items = roadmap.get("tier_items", [])
         current_ids = sorted({str(i["id"]) for i in _items if isinstance(i, dict) and "id" in i})
         current_hash = hashlib.sha256("\n".join(current_ids).encode()).hexdigest()
@@ -354,13 +355,13 @@ def _check_endstate_drift() -> dict:
             reason = "stamp_ref_unresolvable"
             try:
                 result = subprocess.run(
-                    ["git", "show", f"{stamp_ref}:docs/ROADMAP-PLATFORM.yaml"],
+                    ["git", "show", f"{stamp_ref}:{paths.role_rel('roadmap')}"],
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=10,
-                    cwd=str(_common.ROOT),
+                    cwd=str(paths.current().project_root),
                 )
                 if result.returncode == 0:
                     old_roadmap = parse_yaml(result.stdout) or {}
@@ -430,7 +431,7 @@ def _scan_provisional_contracts(
         print(unavailable.format(why=f"the contract machinery could not be imported ({_one_line(exc)})"), file=sys.stderr)
         return []
 
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else paths.contracts_dir()
 
     # The is_dir probe sits in its OWN guard: Path.is_dir re-raises any OSError outside (ENOENT,
     # ENOTDIR, EBADF, ELOOP), and a stat that failed is not a loader that failed, so the two get

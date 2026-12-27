@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,7 +90,9 @@ class TestContractPolicy:
     def test_update_priority_rule_is_declared(self) -> None:
         text = (ROOT / "docs/contracts/ops_recommendations.yaml").read_text(encoding="utf-8")
         line = next(ln for ln in text.splitlines() if ln.startswith('        ci_rca: "Decision 226'))
-        assert "update_rec" in line and "rec-6722" in line
+        assert "update_rec" in line and "so the writer does not enforce it, a declared residual" in line
+        owner = comment_above(text, "fields", "priority", "derivation", "source_rules", "ci_rca")
+        assert "rec-6722 owns the writer's exemption, review by 2027-03-31" in owner
         coverage = _yaml("docs/contracts/red-main-recovery.yaml")["recovery_policy"]["coverage"]
         selector = "tests/ops_data_portal/test_ci_rca_repair_track.py::TestUpdateRecPriorityRule"
         assert selector in coverage["cl1_track_and_priority"]

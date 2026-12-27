@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 from scripts.ci import actions_capacity_contract
 from scripts.ci.actions_capacity_contract import Contract
 from scripts.ci.actions_capacity_gauge import HourRow, Reading, breaching_hours, class_clear, trailing
-from scripts.rec_episode import find_recs, run_episode
+from scripts.rec_episode import find_recs, past_refused_closes, run_episode
 
 ALARM_SOURCE = "actions_capacity"
 GAUGE_FILE = "scripts/ci/actions_capacity_gauge.py"
@@ -149,7 +149,9 @@ def act(
     if diagnose:
         print(f"[actions_capacity] diagnose: capacity_breach over={breach_over} hours={breach_hours} gauge_blind over={blind}")
         return "diagnose"
-    if breach_over is not None:
-        breach_action = _episode("capacity_breach", breach_over, breach_hours, table, contract, run_url, portal, rows)
-    blind_action = _episode("gauge_blind", blind, [], table, contract, run_url, portal, rows)
+    with past_refused_closes() as step:
+        if breach_over is not None:
+            with step("capacity_breach"):
+                breach_action = _episode("capacity_breach", breach_over, breach_hours, table, contract, run_url, portal, rows)
+        blind_action = _episode("gauge_blind", blind, [], table, contract, run_url, portal, rows)
     return f"{breach_action}/{blind_action}"

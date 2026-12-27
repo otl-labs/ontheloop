@@ -11,12 +11,12 @@ from typing import Any
 
 from scripts.convergence_health import budget_ingest as bi
 
-from .conftest import _artifact, _budget_block, _caller_for, _fetcher_for, _ingest_one
+from .conftest import _artifacts_of, _budget_block, _caller_for, _fetcher_for, _ingest_one
 
 
 class TestGroupEpisodes:
     def _scan(self, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        artifacts = [_artifact(i + 1) for i in range(len(blocks))]
+        artifacts = _artifacts_of(blocks)
         archives = {i + 1: {"budget": block} for i, block in enumerate(blocks)}
         scan = bi.collect_budget_episodes(gh_caller=_caller_for(artifacts), artifact_fetcher=_fetcher_for(archives))
         return bi._group_episodes(scan["episodes"])

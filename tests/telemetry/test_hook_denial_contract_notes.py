@@ -25,13 +25,11 @@ def _effective_lines(name: str) -> int:
 
 def test_envelope_declares_parser_version_10_directly_after_r8() -> None:
     text = (CONTRACTS / "telemetry-event-envelope.yaml").read_text(encoding="utf-8")
-    v9, r8, v10 = (text.index(token) for token in ("  PARSER_VERSION 9 (", "  R8: non-replayable", "  PARSER_VERSION 10 ("))
+    v9, r8, v10 = (text.index(token) for token in ("  PARSER_VERSION 9:", "  R8: non-replayable", "  PARSER_VERSION 10:"))
     assert v9 < r8 < v10
     assert text[v9:r8].count("PARSER_VERSION 10") == 0 and len(text[v9:r8]) < 2000
     line = text[v10 : text.index("\n", v10)]
     for token in (
-        PLAN,
-        "rec-4959",
         "HD-1",
         "HD-2",
         "HD-3",
@@ -46,7 +44,7 @@ def test_envelope_declares_parser_version_10_directly_after_r8() -> None:
 
 def test_envelope_amendment_log_holds_the_parser_version_10_entry() -> None:
     entry = next(e for e in _load("telemetry-event-envelope.yaml")["amendment_log"] if PLAN in str(e.get("summary")))
-    assert entry["semantic_break"] is True and "parser_version 10" in entry["summary"]
+    assert entry["semantic_break"] is True and f"{PLAN} (parser_version 10, rec-4959)" in entry["summary"]
 
 
 def test_ports_sa02_names_the_hook_denial_assumption() -> None:

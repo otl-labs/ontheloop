@@ -7,11 +7,10 @@ import re
 from pathlib import Path
 
 from scripts import decisions_md
-from scripts.checks.decisions.consolidation_inventory._model import Evidence, Gate, Hit, make_hit, read_text
+from scripts.checks.decisions.consolidation_inventory._model import Evidence, Gate, Hit, code_dirs, make_hit, read_text
 from scripts.paths import current
 
-PROSE_GLOBS = ("docs/contracts/*.yaml", "AGENTS.md", "**/CLAUDE.md", ".claude/skills/**/*.md")
-CODE_DIRS = ("scripts", "src")
+PROSE_GLOBS = ("docs/contracts/*.yaml", "AGENTS.md", "**/CLAUDE.md", "**/AGENTS.md", ".claude/skills/**/*.md")
 DECISIONS_REL = "docs/DECISIONS.md"
 _SKIP = frozenset({"__pycache__", ".venv", "node_modules", ".git"})
 _LIST = re.compile(r"Decisions?[\s-]+(\d+(?:\s*(?:,|and|/|&|\+)\s*\d+)*)")
@@ -69,10 +68,10 @@ def _decisions_outside(root: Path, victims: tuple[int, ...]) -> str | None:
     return out
 
 
-def _code_texts(root: Path) -> list[tuple[str, str]]:
+def _code_texts(root: Path, notes: list[dict[str, str]]) -> list[tuple[str, str]]:
     """(rel, text) with only string-constant text kept (comments dropped), line numbers preserved."""
     out: list[tuple[str, str]] = []
-    for directory in CODE_DIRS:
+    for directory in code_dirs(root, notes):
         base = root / directory
         if not base.is_dir():
             continue
@@ -99,7 +98,7 @@ def _code_texts(root: Path) -> list[tuple[str, str]]:
     return out
 
 
-def scan(root: Path, victims: tuple[int, ...], gate: Gate, include_citations: bool) -> list[Hit]:
+def scan(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]], include_citations: bool) -> list[Hit]:
     sources: list[tuple[str, str]] = []
     for path in _prose_files(root):
         text = read_text(root, path.relative_to(root).as_posix())
@@ -108,7 +107,7 @@ def scan(root: Path, victims: tuple[int, ...], gate: Gate, include_citations: bo
     outside = _decisions_outside(root, victims)
     if outside is not None:
         sources.append((DECISIONS_REL, outside))
-    sources.extend(_code_texts(root))
+    sources.extend(_code_texts(root, notes))
     hits: list[Hit] = []
     for rel, text in sources:
         for victim in victims:

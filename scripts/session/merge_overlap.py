@@ -15,7 +15,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
 CLEAR = "CLEAR"
 OVERLAP = "OVERLAP"
 UNAVAILABLE = "UNAVAILABLE"
@@ -83,9 +82,14 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check")
     check.add_argument("--head", required=True)
     check.add_argument("--base", default="origin/main")
-    check.add_argument("--root", type=Path, default=ROOT)
+    check.add_argument("--root", type=Path)
     args = parser.parse_args(argv)
-    verdict = overlap(args.root, args.head, args.base)
+    from scripts.paths import ProjectRootNotFound, current  # noqa: PLC0415
+
+    try:
+        verdict = overlap(args.root or current().project_root, args.head, args.base)
+    except ProjectRootNotFound as exc:
+        verdict = _unavailable(str(exc))
     print(format_line(verdict))
     return _EXIT[verdict.kind]
 

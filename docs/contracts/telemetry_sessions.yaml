@@ -9,9 +9,7 @@ contract:
   ratified_at: "2026-09-24"
   ratified_via: "PLAN-telemetry-event-journal-contracts merge to main (Decision 199)"
   description: >-
-    Class A schema contract for telemetry_sessions, the trace ROOT: an append-only EVENT JOURNAL, one row per session lifecycle event (open | resume | compact | close | annotate), keyed by the shared telemetry-event-envelope.yaml fields plus session_id. Root-unification anchor (Decision 95): every
-    telemetry row traces back to a session via session_id; a spawned sub-agent gets its OWN session linked to the spawner via parent_session_id. Session state, duration and friction are DERIVED AT READ from a session's own event rows (Decision 199) -- never stored as a mutable column. Partitioned by
-    the calendar-day triple year(session_started_at), month(session_started_at), day(session_started_at) (Decision 96 cl.1, re-grounded; rec-4065: DuckLake's day() alone is day-of-month).
+    Class A schema contract for telemetry_sessions, the trace ROOT: an append-only EVENT JOURNAL, one row per session lifecycle event (open | resume | compact | close | annotate), keyed by the shared telemetry-event-envelope.yaml fields plus session_id. Root-unification anchor (Decision 95): every telemetry row traces back to a session via session_id; a spawned sub-agent gets its OWN session linked to the spawner via parent_session_id. Session state, duration and friction are DERIVED AT READ from a session's own event rows (Decision 199) -- never stored as a mutable column. Partitioned by the calendar-day triple year(session_started_at), month(session_started_at), day(session_started_at) (Decision 96 cl.1, re-grounded; DuckLake's day() alone is day-of-month).
   projects_to:
     artifact_role: field_semantics
     table: telemetry_sessions
@@ -149,15 +147,14 @@ fields:
     iceberg_type: string
     nullable: true
     description: "Current disposition of the session: running | abandoned | success | failed | cancelled. DERIVED at read by the same reader verb as duration_seconds; never stored, no physical column (data-modeling-standard.yaml derived-state rule)."
+    # Decision 228 (PLAN-telemetry-read-side-session-end). 2b owns the threshold.
     semantics: >-
-      ROOT session: the state of its latest lifecycle row, ordered by event_timestamp, then source_ordinal, then close ranked last on a tie, then event_id, over every producer's rows after each producer's own R5 dedupe (the envelope's generation rule); annotate rows are excluded. That state is
-      read from the session's turns (SE-1, Decision 228 (PLAN-telemetry-read-side-session-end)): a producer close that is the latest lifecycle row stands as that close's outcome (success | failed | cancelled) only while no turn opened after it; otherwise a latest root turn with a close carrying an outcome is at rest and, idle past the threshold, reads that outcome (success -> success, error -> failed, interrupted -> cancelled, blocked -> failed), else running; a latest turn with no close stopped mid-turn and reads abandoned past the threshold, else running; with no outcome-bearing turn close the session reads abandoned past the threshold, else running (the prior rule). A turn continued after a Stop that dies before its next Stop reads its earlier close's outcome, not abandoned (declared residual). abandoned: not terminal, and as_of minus the session's last event_timestamp across its rows in all four telemetry tables, telemetry_sessions annotate rows excluded (a merge link is a post-close fact, never activity), exceeds a governed idle threshold. The idle threshold
-      lives in the reader's named-read registry as versioned data, seeded at 24 h and owned by 2b (PLAN-telemetry-reader-verbs, #1496); a later resume makes the session running again and nothing is stored. SUB-AGENT session (parent_session_id not NULL): state and duration come from its telemetry_agents agent-run open/close
-      pair. An open with no close is running, or abandoned past the same idle threshold; a close maps its agent-run outcome into state as success -> success and failed, timeout or throttled -> failed (the detail stays on telemetry_agents.outcome).
-    populated_by: a named reader verb (PLAN-telemetry-reader-verbs, #1496), bounded to this session's calendar-day partition; the idle threshold is reader registry data, never a column.
+      ROOT session: the state of its latest lifecycle row, ordered by event_timestamp, then source_ordinal, then close ranked last on a tie, then event_id, over every producer's rows after each producer's own R5 dedupe (the envelope's generation rule); annotate rows are excluded. That state is read from the session's turns (SE-1, Decision 228): a producer close that is the latest lifecycle row stands as that close's outcome (success | failed | cancelled) only while no turn opened after it; otherwise a latest root turn with a close carrying an outcome is at rest and, idle past the threshold, reads that outcome (success -> success, error -> failed, interrupted -> cancelled, blocked -> failed), else running; a latest turn with no close stopped mid-turn and reads abandoned past the threshold, else running; with no outcome-bearing turn close the session reads abandoned past the threshold, else running (the prior rule). A turn continued after a Stop that dies before its next Stop reads its earlier close's outcome, not abandoned (declared residual). abandoned: not terminal, and as_of minus the session's last event_timestamp across its rows in all four telemetry tables, telemetry_sessions annotate rows excluded (a merge link is a post-close fact, never activity), exceeds a governed idle threshold. The idle threshold lives in the reader's named-read registry as versioned data, seeded at 24 h; a later resume makes the session running again and nothing is stored. SUB-AGENT session (parent_session_id not NULL): state and duration come from its telemetry_agents agent-run open/close pair. An open with no close is running, or abandoned past the same idle threshold; a close maps its agent-run outcome into state as success -> success and failed, timeout or throttled -> failed (the detail stays on telemetry_agents.outcome).
+    populated_by: a named reader verb, bounded to this session's calendar-day partition; the idle threshold is reader registry data, never a column.
     dq_intent: {accepted_values: {values: [running, abandoned, success, failed, cancelled]}}
     derivation: {timing: read, derived_by: reader_verb:session_state_and_duration, formula: "ROOT (parent_session_id IS NULL), after R5 dedupe, orderings by event_timestamp, source_ordinal, event_id (NULL ordinal first); tip = the latest lifecycle row (annotate excluded, close last on a tie); idle = as_of - max(event_timestamp over this session's rows in the four telemetry tables, telemetry_sessions annotate rows excluded) exceeds the governed idle threshold. (1) tip is a close and no root turn opened after the latest producer close (the turn open is not after it) -> its outcome; (2) else the latest root turn has a close with an outcome -> idle ? that outcome mapped (success, error -> failed, interrupted -> cancelled, blocked -> failed) : running; (3) else idle ? abandoned : running (a turn with no close, or the prior rule). SUB-AGENT: its telemetry_agents agent-run open/close pair; open with no close is running (abandoned past the idle threshold); at close success -> success, failed|timeout|throttled -> failed", inputs: [session_id, parent_session_id, event_kind, event_timestamp, source_ordinal, event_id, outcome, telemetry_agents.session_id, telemetry_agents.event_kind, telemetry_agents.event_timestamp, telemetry_agents.outcome, telemetry_observations.session_id, telemetry_observations.event_timestamp, telemetry_observations.observation_type, telemetry_observations.event_kind, telemetry_observations.observation_id, telemetry_observations.outcome, telemetry_observations.source_ordinal, telemetry_observations.event_id, telemetry_transcripts.session_id, telemetry_transcripts.event_timestamp], realized: false}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): idleness and every last-event read exclude telemetry_sessions annotate rows, so a merge link written after a session never keeps it running; the reader verbs and the verification oracle change together.", migration_story: "Derived at read; no stored row changes. No annotate row exists before PLAN-merge-annotate-producer, so no reading changes until it writes."}
       - {date: "2026-10-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-read-side-session-end (Decision 228, amends Decision 199 cl.1): a root session's state is read from its turns (SE-1): the producer close stands only while no turn opened after it, else the latest turn's outcome once idle, abandoned only when stopped mid-turn.", migration_story: "Derived at read; no stored row changes. Sessions without turn outcomes keep the prior rule."}
       - {date: "2026-10-05", semantic_break: true, change_class: field_add, summary: "PLAN-telemetry-lifecycle-friction-amendment (feedback-loop review C9; W3 rulings reader-k1 (a), reader-k3 (a)): new read-derived state field (no column) with its ordering, close-last tie, governed idle threshold and sub-agent branch."}
@@ -168,7 +165,7 @@ fields:
     description: "How the session ran: interactive | subagent | ci_agent | ci_verdict | fargate_persona | lambda_agent | local_agent. DERIVED at read; no physical column."
     semantics: >-
       subagent when parent_session_id is set; else interactive when no telemetry_agents row has session_id = this session and a NULL observation_id; else by the latest such row's host_run_ref prefix: gha -> ci_verdict when any model_call observation of the session carries persona_backend, else ci_agent; ecs -> fargate_persona; lambda -> lambda_agent; local -> local_agent. The value set maps the five run surfaces (CC-web interactive root, sub-agent, Fargate/LiteLLM persona, CI claude -p, Actions verdict job) plus the lambda and local hosts.
-    populated_by: "a named reader verb (rec-4713)"
+    populated_by: a named reader verb
     dq_intent: {}
     derivation: {timing: read, derived_by: "reader_verb:session_surface", formula: "subagent when parent_session_id is set; else interactive when no telemetry_agents row has session_id = this session and a NULL observation_id; else by the latest such row's host_run_ref prefix: gha -> ci_verdict when any model_call observation of the session carries persona_backend, else ci_agent; ecs -> fargate_persona; lambda -> lambda_agent; local -> local_agent", inputs: [telemetry_sessions.parent_session_id, telemetry_agents.session_id, telemetry_agents.observation_id, telemetry_agents.host_run_ref, telemetry_observations.observation_type, telemetry_observations.persona_backend], realized: false}
     amendment_log: [{date: "2026-10-29", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): read-derived surface classification (no column), served by the reader verb rec-4713 owns.", migration_story: "Read-derived; no stored row changes."}]
@@ -183,10 +180,8 @@ fields:
       verb (see `state`): a resume after a close makes the session running again, so a close row's outcome is the terminal state only while it is the session's latest lifecycle row and no turn opened after it; the verb's outcome is SE-2 (the stored close outcome, or the mapped latest turn outcome once idle). This replaces the retired mutate-outcome-in-place model (contract_version 1), which had no room for the
       resume/compact events this shape now represents.
     governance_notes_local: >-
-      claude_code parser_version 3 derives outcome per its close rule: cancelled when the last turn was interrupted (an interrupt sentinel, a user-rejected tool, an aborted stream or a tool_use with no result), failed when it ended in an API-error record (failure_reason carries that record's error kind identifier), otherwise success. A
-      session or sub-agent stream with no closed turn holding an assistant record emits no row in any telemetry table until it has one. SEGMENT CLOSES (parser_version 4, rec-4382): one close row per root resume boundary for a segment holding an assistant-bearing turn, derived from the tree with no finalization cut and anchored as a cut there would anchor it (SC-1, SC-2), so a SessionEnd cut for the same segment usually dedupes; a segment without an assistant turn gets none.
-      A TURN IS CLOSED (parser_version 5, rec-4407) when a later boundary exists, the pass is final or the turn holds a usable Stop witness (the capture shim's own hook_success attachment at a Stop, usable when the turn's last response has ended and no tool is pending) or an API-error record, and the open row's bound is the first closing event of the stream's first closed assistant-bearing turn, else that turn's last record when a boundary or a final pass closed it (WT-9), so the open row's content cannot move while that turn continues. A turn continued after a Stop that dies before its next Stop reads its earlier close's outcome.
-    populated_by: the claude_code and litellm producers, at a close event (optional evidence, since Decision 228 cl.3 reads a root session's state from its turns); derived from the transcript at each finalization (rec-4026).
+      claude_code parser_version 3 derives outcome per its close rule: cancelled when the last turn was interrupted (an interrupt sentinel, a user-rejected tool, an aborted stream or a tool_use with no result), failed when it ended in an API-error record (failure_reason carries that record's error kind identifier), otherwise success. A session or sub-agent stream with no closed turn holding an assistant record emits no row in any telemetry table until it has one. SEGMENT CLOSES (parser_version 4): one close row per root resume boundary for a segment holding an assistant-bearing turn, derived from the tree with no finalization cut and anchored as a cut there would anchor it (SC-1, SC-2), so a SessionEnd cut for the same segment usually dedupes; a segment without an assistant turn gets none. A TURN IS CLOSED (parser_version 5) when a later boundary exists, the pass is final or the turn holds a usable Stop witness (the capture shim's own hook_success attachment at a Stop, usable when the turn's last response has ended and no tool is pending) or an API-error record, and the open row's bound is the first closing event of the stream's first closed assistant-bearing turn, else that turn's last record when a boundary or a final pass closed it (WT-9), so the open row's content cannot move while that turn continues. A turn continued after a Stop that dies before its next Stop reads its earlier close's outcome.
+    populated_by: the claude_code and litellm producers, at a close event (optional evidence, since Decision 228 cl.3 reads a root session's state from its turns); derived from the transcript at each finalization.
     dq_intent: {required_when: {event_kind: [close]}, accepted_values: {values: [success, failed, cancelled]}}
     amendment_log:
       - {date: "2026-10-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-read-side-session-end (Decision 228): a close row's outcome is terminal only while it is the latest lifecycle row and no turn opened after it; the verb's outcome is SE-2."}
@@ -207,7 +202,7 @@ fields:
     description: >-
       Count of process_event observations in the session. DERIVED at read (roll-up naming: *_total) from telemetry_observations rows with observation_type=process_event sharing this session_id -- replaces the contract_version 1 stored tally process_event_count.
     semantics: A read-time aggregate; no physical column (data-modeling-standard.yaml derived-state rule).
-    populated_by: a named reader verb (PLAN-telemetry-reader-verbs, #1496), bounded to this session's calendar-day partition.
+    populated_by: a named reader verb, bounded to this session's calendar-day partition.
     dq_intent: {}
     derivation: {timing: read, derived_by: reader_verb:session_process_event_rollup, formula: "count of telemetry_observations rows WHERE session_id = this.session_id AND observation_type = 'process_event'", inputs: [telemetry_observations.session_id, telemetry_observations.observation_type], realized: false}
   rework_total:
@@ -217,14 +212,14 @@ fields:
     description: >-
       Count of rework runs in the session: at least repeat_threshold consecutive error closes of the same tool inside one turn. DERIVED at read from telemetry_observations facts classified by the reader's governed rules file -- replaces the stored `tier` column (contract_version 1), which is
       retired.
+    # 2b owns the rules file.
     semantics: >-
-      A key self-improvement-loop friction signal; no physical column. The facts are process_events at severity error, warning or critical, plus tool_call closes with outcome error or blocked, read after R5 dedupe. rework_total counts runs: at least repeat_threshold consecutive error closes of the
-      same tool inside one turn; a same-tool blocked close breaks a run, a close with no name (an orphan close) joins no run, and an error close absorbed into a process_event fact (see exception_total) still counts toward its run. The rules (signatures, signature prefixes, dispositions, labels, classes, repeat_threshold) live in a governed, versioned rules file bundled into the reader's named-read registry as data, owned by 2b (PLAN-telemetry-reader-verbs, #1496); classifier_version is stamped on
-      every response and is never a column.
-    populated_by: a named reader verb (PLAN-telemetry-reader-verbs, #1496), bounded to this session's calendar-day partition.
+      A key self-improvement-loop friction signal; no physical column. The facts are process_events at severity error, warning or critical, plus tool_call closes with outcome error or blocked, read after R5 dedupe. rework_total counts runs: at least repeat_threshold consecutive error closes of the same tool inside one turn; a same-tool blocked close breaks a run, a close with no name (an orphan close) joins no run, and an error close absorbed into a process_event fact (see exception_total) still counts toward its run. The rules (signatures, signature prefixes, dispositions, labels, classes, repeat_threshold) live in a governed, versioned rules file bundled into the reader's named-read registry as data; classifier_version is stamped on every response and is never a column.
+    populated_by: a named reader verb, bounded to this session's calendar-day partition.
     dq_intent: {}
     derivation: {timing: read, derived_by: reader_verb:session_friction_rollup, formula: "count of runs of at least repeat_threshold consecutive tool_call closes with outcome error for the same tool (name, never NULL) inside one turn (parent_observation_id), ordered by event_timestamp then source_ordinal, a same-tool blocked close breaking a run and a close with a NULL name joining no run; repeat_threshold comes from the reader's rules file", inputs: [telemetry_observations.session_id, telemetry_observations.observation_type, telemetry_observations.event_kind, telemetry_observations.observation_id, telemetry_observations.name, telemetry_observations.severity, telemetry_observations.outcome, telemetry_observations.parent_observation_id, telemetry_observations.event_timestamp, telemetry_observations.source_ordinal], realized: false}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-11-15", semantic_break: true, change_class: governance_note_add, summary: "PLAN-friction-rules-v2 (rec-5097 G2, classifier_version 2): a close with a NULL name (an orphan close) joins no run, an error close absorbed into a process_event fact still counts toward its run, and the rules file gains signature prefixes. Contracts-class relief valve: the two 2026-10-16 PLAN-reader-verbs-decision-notes pointer-move lines (rework_total and state; no change in meaning) are compacted into this line."}
       - {date: "2026-10-05", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-lifecycle-friction-amendment (C10, friction-k1 (a), friction-k2 (a)): the facts, the run rule and the input list; the rules live in the reader's governed rules file, not the rec-4032 labels table (later materialised form)."}
   exception_total:
@@ -236,7 +231,7 @@ fields:
     semantics: >-
       A key self-improvement-loop friction signal; no physical column. exception_total counts the facts (process_events at severity error, warning or critical, plus tool_call closes with outcome error or blocked) that the reader's rules file labels exception-class; a fact it labels notice-class (a skip a repo CLI reported on a status: line) is counted in label_counts only. Each fact gets one label (an exact
       signature beats the generic rule, and a signature prefix ranks between the two), and a tool_call close with outcome error or blocked whose own child process_event at severity error is already a fact (a hook block, or a gate, pre-commit or status failure the call printed) is not counted twice; the verb reports how many closes it absorbed this way as absorbed_count. classifier_version is stamped on every response and is never a column.
-    populated_by: a named reader verb (PLAN-telemetry-reader-verbs, #1496), bounded to this session's calendar-day partition.
+    populated_by: a named reader verb, bounded to this session's calendar-day partition.
     dq_intent: {}
     derivation: {timing: read, derived_by: reader_verb:session_friction_rollup, formula: "count of facts (process_event points at severity error, warning or critical, and tool_call closes with outcome error or blocked) that the reader's rules file labels exception-class (notice-class facts excluded), one label per fact (an exact signature beats a signature prefix, which beats the generic rule), a tool_call close with outcome error or blocked whose own child process_event at severity error is already a fact not counted twice", inputs: [telemetry_observations.session_id, telemetry_observations.observation_type, telemetry_observations.event_kind, telemetry_observations.observation_id, telemetry_observations.name, telemetry_observations.severity, telemetry_observations.outcome, telemetry_observations.parent_observation_id, telemetry_observations.event_timestamp, telemetry_observations.source_ordinal], realized: false}
     amendment_log:
@@ -248,11 +243,12 @@ fields:
     nullable: true
     description: Wall-clock session duration in seconds. DERIVED at read; NULL until a close row exists (a root session's latest close, whether a producer close or a root turn close; a sub-agent session's agent-run close).
     semantics: >-
-      ROOT session (SE-3, Decision 228): the latest close's event_timestamp minus session_started_at, wall-clock, the latest close being the later of the latest producer close and the latest close of any root turn, truncated toward zero to whole seconds (rec-4405), including any idle gap between a close and a later resume. SUB-AGENT session: its agent-run close minus open (telemetry_agents.duration_seconds). Computed by the same reader verb that derives `state`.
-    populated_by: a named reader verb (PLAN-telemetry-reader-verbs, #1496).
+      ROOT session (SE-3, Decision 228): the latest close's event_timestamp minus session_started_at, wall-clock, the latest close being the later of the latest producer close and the latest close of any root turn, truncated toward zero to whole seconds, including any idle gap between a close and a later resume. SUB-AGENT session: its agent-run close minus open (telemetry_agents.duration_seconds). Computed by the same reader verb that derives `state`.
+    populated_by: a named reader verb.
     dq_intent: {}
     derivation: {timing: read, derived_by: reader_verb:session_state_and_duration, formula: "ROOT: truncate toward zero to whole seconds (the later of the latest producer close and the latest close of any root turn, by event_timestamp, source_ordinal, event_id - session_started_at); NULL when neither exists; SUB-AGENT: telemetry_agents.duration_seconds of its agent-run pair (close minus open)", inputs: [event_timestamp, session_started_at, event_kind, parent_session_id, source_ordinal, event_id, telemetry_observations.session_id, telemetry_observations.observation_type, telemetry_observations.event_kind, telemetry_observations.event_timestamp, telemetry_observations.source_ordinal, telemetry_observations.event_id, telemetry_agents.session_id, telemetry_agents.event_kind, telemetry_agents.event_timestamp], realized: false}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-10-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-read-side-session-end (Decision 228, rec-4405): the latest close is the later of the producer close and any root turn close; whole seconds truncated toward zero.", migration_story: "Derived at read; sessions with turn closes read a duration where they read NULL."}
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded from a stored open/close-pair column to a read-derived field over the event-journal rows; field meaning (wall-clock session duration) unchanged."}
       - {date: "2026-10-05", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-lifecycle-friction-amendment (C9): duration is the latest close minus session_started_at, wall-clock across any resume gap, NULL until a close exists; a sub-agent session takes its agent-run pair; the formula names every input."}
@@ -280,13 +276,13 @@ fields:
     type: "list[str]"
     iceberg_type: "array<string>"
     nullable: true
-    description: Recommendation ids this session addressed (e.g. ["rec-2335"]).
+    description: Recommendation ids this session addressed.
     semantics: >-
-      Optional cross-reference into ops_recommendations.id, joined tenant-locally. Stored on open (the recs a session was scoped to) and/or annotate rows (recs resolved or
-      filed after close). On a merge link (an annotate row of producer ci_annotate, PLAN-merge-annotate-producer) it is the ids named by the squash commit's Resolves trailers.
-    populated_by: "unproduced: rec-5270 (no producer writes it)"
+      Optional cross-reference into ops_recommendations.id, joined tenant-locally. Stored on open (the recs a session was scoped to) and/or annotate rows (recs resolved or filed after close). On a merge link (an annotate row of producer ci_annotate) it is the ids named by the squash commit's Resolves trailers.
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): defined rec_ids on a merge link as the squash commit's Resolves trailers. Contracts-class relief valve: the 2026-10-24 PLAN-telemetry-field-realization line (dropped a sentence citing code that does not exist) and the 2026-09-24 PLAN-telemetry-event-journal-contracts line (named the open/annotate rows, tenant-local join) are compacted into this line; neither changed meaning."}
   plan_slug:
     type: str
@@ -294,7 +290,7 @@ fields:
     nullable: true
     description: The plan slug an implement/plan session is bound to (e.g. ratify-class-a-telemetry-contracts).
     semantics: Optional; links a session to docs/plans/PLAN-{slug}.yaml. Null for non-plan workflows.
-    populated_by: "retired: rec-4599 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
   failure_reason:
     type: str
@@ -312,10 +308,11 @@ fields:
     nullable: true
     description: The phase/observation name active when the session failed. NULL on success.
     semantics: >-
-      Optional; correlates to a telemetry_observations.name (observation_type=phase). rec-275 (open) asks that step-level failure telemetry also populate outcome/failure_phase on the failure path -- a CODE change, NOT this contract; recorded as a KNOWN GAP.
-    populated_by: "retired: rec-4599 (never written; dropped at the table's next column change)"
+      Optional; correlates to a telemetry_observations.name (observation_type=phase). No step-level failure telemetry fills outcome or failure_phase on the failure path, a KNOWN GAP.
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded populated_by wording to the write-boundary model; field meaning unchanged."}
   files_changed:
     type: int
@@ -323,7 +320,7 @@ fields:
     nullable: true
     description: Number of files the squash merge changed (a merge link fact).
     semantics: Optional code-impact metric. bigint (integer-promotion safety). Stored on an annotate (merge link) row, as the squash merge's diff against its first parent (git numstat with rename detection off, so a renamed file counts as one deleted and one added file; a binary file counts as a changed file with zero lines); no producer writes it on a close row.
-    populated_by: "unproduced: rec-5270 (no producer writes it)"
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): the column is a merge link fact from the squash merge's numstat, no longer named as a close-row fact (no producer ever wrote it there). Contracts-class relief valve: the 2026-09-24 PLAN-telemetry-event-journal-contracts line (named the close-event row) is compacted into this line."}
@@ -333,7 +330,7 @@ fields:
     nullable: true
     description: Lines the squash merge added (a merge link fact).
     semantics: Optional code-impact metric. Stored on an annotate (merge link) row, as the squash merge's diff against its first parent (git numstat with rename detection off, so a renamed file counts as one deleted and one added file; a binary file counts as a changed file with zero lines); no producer writes it on a close row.
-    populated_by: "unproduced: rec-5270 (no producer writes it)"
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): the column is a merge link fact from the squash merge's numstat, no longer named as a close-row fact (no producer ever wrote it there). Contracts-class relief valve: the 2026-09-24 PLAN-telemetry-event-journal-contracts line (named the close-event row) is compacted into this line."}
@@ -343,7 +340,7 @@ fields:
     nullable: true
     description: Lines the squash merge removed (a merge link fact).
     semantics: Optional code-impact metric. Stored on an annotate (merge link) row, as the squash merge's diff against its first parent (git numstat with rename detection off, so a renamed file counts as one deleted and one added file; a binary file counts as a changed file with zero lines); no producer writes it on a close row.
-    populated_by: "unproduced: rec-5270 (no producer writes it)"
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): the column is a merge link fact from the squash merge's numstat, no longer named as a close-row fact (no producer ever wrote it there). Contracts-class relief valve: the 2026-09-24 PLAN-telemetry-event-journal-contracts line (named the close-event row) is compacted into this line."}
@@ -353,7 +350,7 @@ fields:
     nullable: true
     description: Total planned steps for the session (denormalised from the plan), STORED because it is known at open.
     semantics: Optional progress metric, observed once at the open event -- not a roll-up, hence no *_total-derivation naming conflict.
-    populated_by: "retired: rec-4599 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to clarify this is stored, not a *_total roll-up; field meaning unchanged."}
@@ -364,7 +361,7 @@ fields:
     description: >-
       Steps actually completed in the session. DERIVED at read (roll-up naming: *_total) from telemetry_observations step-kind close rows sharing this session_id -- replaces the contract_version 1 stored tally steps_completed.
     semantics: steps_completed_total/steps_total is the session completion ratio; no physical column.
-    populated_by: a named reader verb (PLAN-telemetry-reader-verbs, #1496), bounded to this session's calendar-day partition.
+    populated_by: a named reader verb, bounded to this session's calendar-day partition.
     dq_intent: {}
     derivation: {timing: read, derived_by: reader_verb:session_process_event_rollup, formula: "count of telemetry_observations rows WHERE session_id = this.session_id AND observation_type = 'step' AND event_kind = 'close'", inputs: [telemetry_observations.session_id, telemetry_observations.observation_type, telemetry_observations.event_kind], realized: false}
   scope_drift_files:
@@ -374,7 +371,7 @@ fields:
     description: Files touched outside the plan's declared scope (scope-drift detector output).
     semantics: >-
       Optional governance signal (plan Scope vs actual diff). Empty/null when no drift. Stored on the close event's row.
-    populated_by: "retired: rec-4599 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-10-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-field-realization (T3.20 c7): dropped the sentence citing TELEMETRY_TABLE_DTYPES and awswrangler null-inference (neither exists in code); field meaning unchanged."}
@@ -385,7 +382,7 @@ fields:
     nullable: true
     description: URL of the PR the session opened/merged. A post-close fact, owned by the annotate event_kind.
     semantics: Optional provenance link to GitHub, typically recorded after the session itself has closed. On a merge link it is the merged pull request's URL, from the "(#N)" of the squash subject; a commit without one gets no link row.
-    populated_by: "unproduced: rec-5270 (no producer writes it)"
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {required_when: {event_kind: [annotate]}}
     amendment_log:
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): defined pr_url on a merge link (from the squash subject). Contracts-class relief valve: the 2026-09-24 PLAN-telemetry-event-journal-contracts line (re-grounded to the annotate event_kind and added required_when) is compacted into this line."}
@@ -394,10 +391,12 @@ fields:
     iceberg_type: string
     nullable: true
     description: CI result for the session's PR (e.g. success | failure | pending). A post-close fact, owned by the annotate event_kind.
-    semantics: Optional; the CI verdict correlated to the session, typically known only after close. The set is open; a closed set would be declared here and enforced at write (Decision 210 cl.3). On a merge link it is the conclusion of attempt 1 of the CI workflow's own push run for the squash commit, cancelled included, written only once that attempt has concluded, so a re-run never changes a written row (Decision 207). Deferred under Decision 254 to rec-5295, because once main's full tier is batched a commit's own run may be cancelled or superseded and the binding verdict is the first completed run whose range holds the commit; this column does not yet carry that range verdict.
-    populated_by: "unproduced: rec-5270 (no producer writes it)"
+    # rec-5295 owns the binding verdict.
+    semantics: Optional; the CI verdict correlated to the session, typically known only after close. The set is open; a closed set would be declared here and enforced at write (Decision 210 cl.3). On a merge link it is the conclusion of attempt 1 of the CI workflow's own push run for the squash commit, cancelled included, written only once that attempt has concluded, so a re-run never changes a written row (Decision 207). Deferred under Decision 254, because once main's full tier is batched a commit's own run may be cancelled or superseded and the binding verdict is the first completed run whose range holds the commit; this column does not yet carry that range verdict.
+    populated_by: "unproduced (no producer writes it)"
     dq_intent: {required_when: {event_kind: [annotate]}}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): on a merge link, ci_outcome is attempt 1 of the commit's own CI push run, cancelled included, with the Decision 254 range verdict deferred to rec-5295. Contracts-class relief valve: the 2026-09-24 PLAN-telemetry-event-journal-contracts line (re-grounded to the annotate event_kind, added required_when) is compacted into this line; it changed no meaning."}
       - {date: "2026-10-05", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-lifecycle-friction-amendment (fork 2 (a)): replaced 'enforcement deferred' with the open-set wording; a closed set would be declared here and enforced at write. Meaning unchanged."}
 
@@ -416,7 +415,7 @@ fields:
     nullable: true
     description: Test coverage fraction before the session's changes.
     semantics: Optional quality metric; pairs with coverage_after for a coverage delta. double-typed. Stored on the close event's row.
-    populated_by: "retired: rec-4599 (never written; dropped at the table's next column change)"
+    populated_by: "retired (never written; dropped at the table's next column change)"
     dq_intent: {}
     amendment_log:
       - {date: "2026-09-24", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-event-journal-contracts (Decision 199): re-grounded semantics to name the close-event row this field is stored on; field meaning unchanged."}
@@ -425,19 +424,21 @@ fields:
     iceberg_type: double
     nullable: true
     description: Test coverage fraction after the session's changes. A post-close fact, owned by the annotate event_kind.
-    semantics: Optional quality metric; coverage_after - coverage_before is the session coverage delta, typically finalised after close. Annotate rows written while the required_when exemption stands keep coverage_after null (declared residual; rec-4599 decides any exclude_before when it lifts the exemption).
-    populated_by: "retired: rec-4599 (never written; dropped at the table's next column change)"
-    dq_intent: {required_when: {event_kind: [annotate]}, write_time_exemptions: {required_when: {class: temporary, reason: "no producer measures coverage yet, so a merge link row (ci_annotate) could not be written", owner: rec-4599, review_by: "2027-02-17"}}}
+    semantics: Optional quality metric; coverage_after - coverage_before is the session coverage delta. No producer measures it and no rule requires it.
+    populated_by: "retired (never written; dropped at the table's next column change)"
+    dq_intent: {}
     amendment_log:
+      - {date: "2026-12-25", semantic_break: true, change_class: governance_note_add, summary: "rec-6782: required_when annotate and its temporary exemption go before the column does; no write changes."}
       - {date: "2026-11-18", semantic_break: true, change_class: governance_note_add, summary: "PLAN-merge-annotate-contract-reader (rec-5270): required_when annotate gains a temporary write-time exemption owned by rec-4599 (review_by 2027-02-17), so ci_annotate link rows can be written before coverage is produced; pre-removal rows stay null. Contracts-class relief valve: the 2026-09-24 PLAN-telemetry-event-journal-contracts line (re-grounded to the annotate event_kind and added required_when; field meaning unchanged) is compacted into this line."}
   harness_session_key:
     type: str
     iceberg_type: string
     nullable: true
     description: "The harness's own identifier for this session, as the harness spells it (Claude Code: the remote session id, session_<id>); the join key to the harness's own session lists."
-    semantics: "Stored exactly as the source gives it, never normalised at write: Claude Code's environment spells the same session cse_<same suffix>, so a reader joins on the suffix. Set on open rows by a producer that reads it from its source; NULL otherwise. The claude_code producer sets it from parser_version 4 (PLAN-telemetry-capture-producer-fixes) on every stream's open row."
+    semantics: "Stored exactly as the source gives it, never normalised at write: Claude Code's environment spells the same session cse_<same suffix>, so a reader joins on the suffix. Set on open rows by a producer that reads it from its source; NULL otherwise. The claude_code producer sets it from parser_version 4 on every stream's open row."
     populated_by: the claude_code producer, at the open event.
     dq_intent: {pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'}
+    amendment_log: [{date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the text."}]
   checkout_sha:
     type: str
     iceberg_type: string
@@ -464,21 +465,24 @@ fields:
     dq_intent: {}
 realization:
   produced: {write_boundary: [event_id, created_timestamp, tenant_id, project_id, session_id, parent_session_id], claude_code: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, workflow, outcome, execution_attempt, branch, failure_reason, model_primary, harness_session_key, checkout_sha, checkout_base_sha, checkout_dirty], litellm: [event_kind, event_timestamp, session_started_at, source_ordinal, external_ref, entity_ref, producer, producer_version, parser_version, workflow, outcome, execution_attempt, failure_reason]}
-  unproduced: {rec-5270: [rec_ids, pr_url, ci_outcome, files_changed, lines_added, lines_removed]}
-  retired: {rec-4599: [steps_total, failure_phase, coverage_before, coverage_after, plan_slug, scope_drift_files]}
+  unproduced: [rec_ids, pr_url, ci_outcome, files_changed, lines_added, lines_removed]
+  retired: [steps_total, failure_phase, coverage_before, coverage_after, plan_slug, scope_drift_files]
 governance:
   table_class: event
   partition_by: "history=year(session_started_at), month(session_started_at), day(session_started_at)"
   write_path: >-
-    Provisioned in the production telemetry catalog (Decision 230); production writes begin at PLAN-telemetry-production-flip; the writer is rec-4024's append verb on the DuckLake telemetry writer boundary. Append-only event journal; no SCD2 merge, no in-place mutation.
+    Provisioned in the production telemetry catalog (Decision 230); written by the telemetry writer alone. Append-only event journal; no SCD2 merge, no in-place mutation.
+# rec-275 owns failure-path step telemetry, rec-4030 planning_session_ref, rec-4641 the read-time recovery; rec-4407
+# closed. CD.52 is the window verbs. The projection is scripts/field_semantics_event_projection.py (_is_not_null).
 governance_notes: >-
-  EVENT JOURNAL (Decision 199, amending Decision 95 clause 1, Decision 96 clauses 1 and 3, and Decision 97 clauses 1-4): telemetry_sessions is the trace ROOT, now shaped as an append-only journal of lifecycle events rather than one row mutated in place. SESSION STATE: running, abandoned or a terminal outcome is DERIVED AT READ into `state` (never stored) by the named reader verb that also derives DURATION, reading this session's own rows bounded to its single calendar-day partition (answers Decision 81 clause 8 -- never an unprunable full scan). A root session's state is read
-  from its turns (Decision 228): its latest lifecycle row (annotate excluded; close ranks last on a tie) stands only while no turn opened after it, so a resume after a close makes the session running again; one close row is written per finalization at which the session's open row is due (unless an earlier finalization already wrote the same anchor), its outcome derived from the transcript. claude_code also writes one close per root resume boundary for the segment before it (SC-1, SC-2: rec-4382, parser_version 4; a SessionEnd cut for the same segment usually dedupes; when records were appended after it the segment has two closes with different anchors and the reader takes the latest), and a resume row is due once its resume hook group has ended (SC-3), so a session ending inside a resume hook group gets no row for that resume. PROVENANCE (parser_version 4, PV-1..PV-4, claude_code): harness_session_key is the last URL path segment of the first remote_session_change attachment at or before the open row's bound, on every stream's open row; checkout_sha, checkout_base_sha and checkout_dirty are read from the SessionStart pin hook's recorded stderr line (open row: the last pin before the first prompt; resume row: the last pin inside its hook group), NULL for unknown or absent facts and never from a live git call. DECLARED RESIDUAL (owner rec-4407): a cloud session's LAST segment closes only through a SessionEnd pass that reaches the writer, which today stops before sending, so it reads running then abandoned; since Decision 228 it instead reads from its turns: its last turn's outcome once idle at rest, abandoned once idle mid-turn (rec-4407 closed). Identity (session_id, parent_session_id) is derived at the write boundary per
+  EVENT JOURNAL (Decision 199): telemetry_sessions is the trace ROOT, now shaped as an append-only journal of lifecycle events rather than one row mutated in place. SESSION STATE: running, abandoned or a terminal outcome is DERIVED AT READ into `state` (never stored) by the named reader verb that also derives DURATION, reading this session's own rows bounded to its single calendar-day partition (answers Decision 81 clause 8 -- never an unprunable full scan). A root session's state is read
+  from its turns (Decision 228): its latest lifecycle row (annotate excluded; close ranks last on a tie) stands only while no turn opened after it, so a resume after a close makes the session running again; one close row is written per finalization at which the session's open row is due (unless an earlier finalization already wrote the same anchor), its outcome derived from the transcript. claude_code also writes one close per root resume boundary for the segment before it (SC-1, SC-2: parser_version 4; a SessionEnd cut for the same segment usually dedupes; when records were appended after it the segment has two closes with different anchors and the reader takes the latest), and a resume row is due once its resume hook group has ended (SC-3), so a session ending inside a resume hook group gets no row for that resume. PROVENANCE (parser_version 4, PV-1..PV-4, claude_code): harness_session_key is the last URL path segment of the first remote_session_change attachment at or before the open row's bound, on every stream's open row; checkout_sha, checkout_base_sha and checkout_dirty are read from the SessionStart pin hook's recorded stderr line (open row: the last pin before the first prompt; resume row: the last pin inside its hook group), NULL for unknown or absent facts and never from a live git call. DECLARED RESIDUAL: a cloud session's LAST segment closes only through a SessionEnd pass that reaches the writer, which today stops before sending, so it reads running then abandoned; since Decision 228 it instead reads from its turns: its last turn's outcome once idle at rest, abandoned once idle mid-turn. Identity (session_id, parent_session_id) is derived at the write boundary per
   telemetry-event-envelope.yaml's normative hash spec, not minted-once-and-propagated. ROLL-UP RECONCILIATION: process_event_total / rework_total / exception_total / steps_completed_total are DERIVED aggregates of telemetry_observations rows sharing this session_id (rework_total / exception_total
-  from the facts classified by the reader's governed rules file, not a stored tier column). classifier_version is a reader response stamp, never a column. WINDOW VERBS (Decision 199 cl.1, CD.52): a verb over many sessions is a bounded window of per-session derivations, each reading only its own
-  session's single calendar-day partition. Each window verb declares its own maximum window in the reader's named-read registry and stamps its read_version; there is no contract-wide day count, and each window is an egress line under Decision 88. NULLABILITY AXES: a column is NOT NULL at write when `nullable` is false or dq_intent declares not_null, unless the field carries `required_when`, which then governs (scripts/field_semantics_event_projection.py _is_not_null); every declared rule is write-enforced (Decision 210); a staged rule is spelled with exclude_before or an owned exemption. KNOWN GAPS (open recs, future CODE work, not this contract): rec-275 (failure-path step telemetry), rec-4030 (re-grounding planning_session_ref on this contract's derivation model; the UUID4 minter was retired, not migrated), rec-4032 (the later materialised friction-labels form of the reader's rules file that rework_total/exception_total read).
-  LATE SESSIONSTART RECORDS (parser_version 7, rules HG-1..HG-4, rec-4633, claude_code): in a fresh project thread the pin hook's SessionStart record can be written after the first prompt, so a pin written after the first prompt never reaches the open row, whose checkout columns then read NULL (counted pin_after_first_prompt; read-time recovery is rec-4641). A SessionStart:resume group whose first hook started before the latest prompt or assistant record already written is still a resume (its resume row is due once the group ends, SC-3), but it closes no turn: its boundary is the first prompt of the turn it was written into, and its SC-1 close, the next segment's start and the background-completion boundary all sit at that position. TOP-LEVEL ROOTS (parser_version 8, rec-4424): a claude_code root whose tree carries a host-run sidecar (telemetry-event-envelope.yaml PARSER_VERSION 8) is a top-level run of an unattended host (GitHub Actions today). Its workflow is the sidecar agent's source_registry key (the allow-list entry's agent), ahead of the command-name and Skill rules, and its open row's checkout_sha falls back to the sidecar's host.checkout_sha when the hook pin gave none (counted checkout_from_host_run); the sidecar's host.sha is the triggering commit and never feeds checkout_sha. The producer still makes no live git call: the sidecar value is a host-recorded fact written before the capture pass. A root without a sidecar is unchanged.
+  from the facts classified by the reader's governed rules file, not a stored tier column). classifier_version is a reader response stamp, never a column. WINDOW VERBS (Decision 199 cl.1): a verb over many sessions is a bounded window of per-session derivations, each reading only its own
+  session's single calendar-day partition. Each window verb declares its own maximum window in the reader's named-read registry and stamps its read_version; there is no contract-wide day count, and each window is an egress line under Decision 88. NULLABILITY AXES: a column is NOT NULL at write when `nullable` is false or dq_intent declares not_null, unless the field carries `required_when`, which then governs; every declared rule is write-enforced (Decision 210); a staged rule is spelled with exclude_before or an owned exemption. KNOWN GAPS: failure-path step telemetry, a derived planning_session_ref (re-grounding planning_session_ref on this contract's derivation model; the UUID4 minter was retired, not migrated), materialised friction labels (a later form of the reader's rules file that rework_total/exception_total read).
+  LATE SESSIONSTART RECORDS (parser_version 7, rules HG-1..HG-4, claude_code): in a fresh project thread the pin hook's SessionStart record can be written after the first prompt, so a pin written after the first prompt never reaches the open row, whose checkout columns then read NULL (counted pin_after_first_prompt; read-time recovery is not built). A SessionStart:resume group whose first hook started before the latest prompt or assistant record already written is still a resume (its resume row is due once the group ends, SC-3), but it closes no turn: its boundary is the first prompt of the turn it was written into, and its SC-1 close, the next segment's start and the background-completion boundary all sit at that position. TOP-LEVEL ROOTS (parser_version 8): a claude_code root whose tree carries a host-run sidecar (telemetry-event-envelope.yaml PARSER_VERSION 8) is a top-level run of an unattended host (GitHub Actions today). Its workflow is the sidecar agent's source_registry key (the allow-list entry's agent), ahead of the command-name and Skill rules, and its open row's checkout_sha falls back to the sidecar's host.checkout_sha when the hook pin gave none (counted checkout_from_host_run); the sidecar's host.sha is the triggering commit and never feeds checkout_sha. The producer still makes no live git call: the sidecar value is a host-recorded fact written before the capture pass. A root without a sidecar is unchanged.
 amendment_log:
+  - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6782: own ids and names leave the values; field_owners.yaml says who owns each unwritten column. rec-4032 owns the materialised friction labels."}
   - {date: "2026-10-30", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-claude-p-capture-adapter (rec-4424, parser_version 8): governance note TOP-LEVEL ROOTS: a sidecar root's workflow is its agent's source_registry key and its open row's checkout_sha falls back to the sidecar's host.checkout_sha (never host.sha); the producer still makes no live git call.", migration_story: "Note only; no stored row changes (no sidecar existed before parser_version 8)."}
   - {date: "2026-10-29", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): workflow names a top-level run's agent by its source_registry key; new read-derived surface field. Per-field changes are on their own logs."}
   - {date: "2026-10-26", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-late-hook-records (rec-4633, parser_version 7): governance_notes declare that a pin written after the first prompt never reaches the open row (counted pin_after_first_prompt; read-time recovery is rec-4641) and that a late SessionStart:resume group still counts as a resume but closes no turn, its SC-1 close and the background-completion boundary using the first prompt of the turn it was written into. Notes only; no column or type change."}

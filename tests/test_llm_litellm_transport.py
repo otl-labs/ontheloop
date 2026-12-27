@@ -19,6 +19,7 @@ from scripts.checks.deps.affected_tests import derive_affected_tests
 from scripts.llm import litellm_cold_start, tier_selection
 from scripts.llm import litellm_transport as t
 from scripts.llm.litellm_wire import TransportError
+from scripts.settings.current_homes import current_home
 from src.persona_backends.events import Capture
 from tests.fixtures import litellm_capture as cap
 
@@ -566,9 +567,7 @@ class TestModuleHygiene:
         needles = [m for row in tiers.values() for m in [row.get("default_model"), *row.get("models", [])] if m]
         needles += [r["variable"] for r in config["settings"] if r["id"].startswith("ports.run_persona.litellm.api_key.")]
         needles += [
-            r["this_repository"]["current_home"]
-            for r in config["settings"]
-            if r["id"].startswith("ports.run_persona.litellm.api_key.")
+            current_home(r["id"]) for r in config["settings"] if r["id"].startswith("ports.run_persona.litellm.api_key.")
         ]
         for name in (
             "scripts/llm/litellm_transport.py",

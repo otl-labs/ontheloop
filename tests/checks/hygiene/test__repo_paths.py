@@ -28,6 +28,9 @@ files:
   docs/split_all.md: {split: [release_schema_defaults, repository_only], rec: rec-1}
   docs/split_prof.md: {split: [release_schema_defaults, optional_profile, repository_only], rec: rec-1}
   docs/contracts/s.yaml: {split: [optional_profile, repository_only], rec: rec-1}
+  docs/contracts/foo.yaml: repository_only
+  docs/contracts/ships.yaml: release_schema_defaults
+  docs/contracts/personas/t.txt: repository_only
   config/core.yaml: core_engine
 exact_only: [docs/contracts/]
 """
@@ -46,6 +49,8 @@ TRACKED = {
     "docs/split_prof.md": "x\n",
     "docs/contracts/foo.yaml": "x: 1\n",
     "docs/contracts/s.yaml": "x: 1\n",
+    "docs/contracts/ships.yaml": "x: 1\n",
+    "docs/contracts/personas/t.txt": "x\n",
     "config/defaults.yaml": "x: 1\n",
     "config/core.yaml": "x: 1\n",
     "scripts/engine.py": "x = 1\n",
@@ -139,6 +144,45 @@ def test_planted_quoted_contract_path_in_core_module_fails(tmp_path: Path) -> No
     assert "scripts/core.py:1 docs/contracts/foo.yaml" in joined and "scripts.paths.role" in joined
 
 
+def test_a_read_of_a_contract_by_name_is_counted(tmp_path: Path) -> None:
+    read = "N = 'foo.yaml'\nX = contract(N)\n"
+    grown = _mine(_run(_repo(tmp_path / "new", {}, {"scripts/core.py": read})))
+    assert len(grown) == 1 and "from 0 to 1 (scripts/core.py:1 docs/contracts/foo.yaml (repository_only))" in grown[0]
+    assert "reads by name of a contract that does not ship" in grown[0]
+    by_path = {"scripts/core.py": 'X = "docs/contracts/foo.yaml"\n'}
+    assert _mine(_run(_repo(tmp_path / "same", by_path, {"scripts/core.py": read}))) == []
+    assert _mine(_run(_repo(tmp_path / "ships", {}, {"scripts/core.py": 'X = contract_schema("ships.yaml")\n'}))) == []
+
+
+def test_a_read_by_name_leaves_the_zero_lock_on_paths_as_it_is(tmp_path: Path) -> None:
+    held = {"scripts/checks/held.py": "X = contract('foo.yaml')\n"}
+    root = _repo(tmp_path, held, {"scripts/checks/held.py": 'X = "docs/contracts/foo.yaml"\n'})
+    assert any(f.startswith("zero lock:") for f in _run(root))
+
+
+@pytest.mark.parametrize(
+    ("text", "literal", "counted"),
+    [
+        ('X = contract("foo.yaml")\n', "foo.yaml", True),
+        ('X = contract_rel("personas/t.txt")\n', "personas/t.txt", True),
+        ('X = contracts_dir() / "personas" / "t.txt"\n', "personas/t.txt", True),
+        ('X = contract("ships.yaml")\n', "ships.yaml", False),
+        ('X = contract("s.yaml")\n', "s.yaml", False),
+    ],
+)
+def test_a_contract_name_counts_unless_the_contract_ships(text: str, literal: str, counted: bool) -> None:
+    (site,) = _sites(text)
+    assert (site.literal, site.gated) == (f"docs/contracts/{literal}", False)
+    assert rp._counted("scripts/core.py", [site], []) == ([site] if counted else [])
+
+
+def test_a_name_that_is_no_contract_or_only_told_is_not_counted() -> None:
+    assert _sites('X = contract("gone.yaml")\nprint("foo.yaml")\nY = "see foo.yaml"\n') == []
+    assert _sites('N = "foo"\nX = contract(f"{N}.yaml")\n') == []
+    (site,) = _sites('E = Entry(pre_globs=("foo.yaml",))\n')
+    assert rp._counted("scripts/core.py", [site], []) == []
+
+
 def test_join_chain_counts_once() -> None:
     assert [s.literal for s in _sites('Y = os.path.join("docs", "a.md")\n')] == ["docs/a.md"]
     assert [s.literal for s in _sites('X = ROOT / "docs" / "DECISIONS.md"\n')] == ["docs/DECISIONS.md"]
@@ -160,6 +204,36 @@ def test_message_docstring_and_fstring_do_not_count() -> None:
         '    raise ValueError("docs/DECISIONS.md")\n'
     )
     assert _sites(text) == []
+
+
+def test_sink_call_keyword_argument_path_is_counted() -> None:
+    text = (
+        'log.error(msg, path=Path("docs") / "a.md")\nprint(x, file=open("docs/old.md"))\n'
+        'log.info("docs/a.md", Path("docs") / "a.md")\n'
+    )
+    assert [(s.line, s.literal, s.gated) for s in _sites(text)] == [(1, "docs/a.md", True), (2, "docs/old.md", True)]
+
+
+@pytest.mark.parametrize(
+    ("bound", "call"),
+    [
+        ("from pathlib import Path as P", 'P("docs", "a.md")'),
+        ("from pathlib import PurePath as P", 'P("docs") / "a.md"'),
+        ("import pathlib", 'pathlib.Path("docs", "a.md")'),
+        ("import pathlib as pl", 'pl.PurePath("docs", "a.md")'),
+        ("import os.path as osp", 'osp.join("docs", "a.md")'),
+        ("import os as o", 'o.path.join("docs", "a.md")'),
+        ("from os import path", 'path.join("docs", "a.md")'),
+        ("from os.path import join as j", 'j("docs", "a.md")'),
+    ],
+)
+def test_a_join_counts_however_its_name_is_imported(bound: str, call: str) -> None:
+    assert [s.literal for s in _sites(f"{bound}\nX = {call}\n")] == ["docs/a.md"]
+
+
+def test_a_name_that_only_looks_like_a_path_join_is_not_one() -> None:
+    assert _sites('from .local import P\nfrom shop import Path as Q\nX = P("docs", "a.md")\nY = Q("docs", "a.md")\n') == []
+    assert [s.literal for s in _sites('from shop import Path\nX = Path("docs", "a.md")\n')] == ["docs/a.md"]
 
 
 def test_glob_and_pre_globs_are_reported_not_gated() -> None:
@@ -293,6 +367,14 @@ def test_package_module_must_hold_zero(tmp_path: Path) -> None:
     assert any("ontheloop package must hold no gated" in f and pkg in f for f in _run(root))
 
 
+@pytest.mark.parametrize(("name", "held"), [("foo.yaml", 1), ("ships.yaml", 0)])
+def test_the_package_zero_counts_a_contract_read_by_name(tmp_path: Path, name: str, held: int) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
+    root = _repo(tmp_path, {pkg: f"X = contract({name!r})\n"}, {"README.md": "y\n"})
+    found = _mine(_run(root))
+    assert len(found) == held and all(f"{pkg}:1 docs/contracts/{name}" in f and "by name" in f for f in found)
+
+
 def test_package_zero_runs_without_a_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
     root = _repo(tmp_path, {pkg: 'X = "docs/a.md"\n'}, {"README.md": "y\n"})
@@ -317,6 +399,39 @@ def test_examined_counts_scanned_modules(tmp_path: Path) -> None:
     _run(root)
     decl = host.registry.pop_declaration()
     assert decl is not None and decl.count == 3
+
+
+def test_tracked_but_deleted_module_is_skipped(tmp_path: Path) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/gone.py"
+    root = _repo(tmp_path, {pkg: "X = 1\n", SA_PATH: _row("scripts/", [".gitignore"])}, {"scripts/m.py": 'X = ".gitignore"\n'})
+    assert _run(root) == []
+    (root / pkg).unlink()
+    (root / "scripts/engine.py").unlink()
+    assert _run(root) == [] and rp.census_lines(root)[-1] == "repository paths gated=0 excused=1"
+
+
+def test_an_uncommitted_deletion_counts_as_a_committed_one(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/m.py": 'X = "docs/a.md"\nY = "docs/old.md"\n'}, {"README.md": "y\n"})
+    (root / "docs/a.md").unlink()
+    before = rp.census(root)
+    _commit(root, "deleted")
+    assert before == rp.census(root) == {("path", "repository_only"): 1}
+
+
+def test_a_link_that_leads_nowhere_is_no_module(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/m.py": "X = 1\n"}, {"scripts/m.py": "X = 2\n"})
+    (root / "packages/ontheloop-py/src/ontheloop/link.py").symlink_to("nowhere.py")
+    failed: list[str] = []
+    assert rp.check_repo_paths(root, "origin/main", failed) == 2 and failed == []
+
+
+def test_a_module_a_sparse_checkout_left_out_is_a_finding(tmp_path: Path) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/pkg.py"
+    root = _repo(tmp_path, {pkg: "X = 1\n"}, {"scripts/m.py": "X = 2\n"})
+    _git(root, "update-index", "--skip-worktree", pkg)
+    (root / pkg).unlink()
+    (finding,) = _run(root)
+    assert finding.startswith("file-location roots: the check stopped") and pkg in finding
 
 
 def test_malformed_classification_is_one_finding(tmp_path: Path) -> None:
@@ -424,6 +539,24 @@ def test_copy_status_is_read_as_an_added_module(tmp_path: Path, monkeypatch: pyt
     failed: list[str] = []
     rp.check_repo_paths(root, "origin/main", failed)
     assert any("rose from 0 to 1" in f for f in failed)
+
+
+def test_a_failed_deletion_listing_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {}, {"scripts/c.py": "X = 1\n"})
+    real = rp._git
+    monkeypatch.setattr(rp, "_git", lambda cwd, *a: _Done(1) if "--deleted" in a else real(cwd, *a))
+    failed: list[str] = []
+    assert rp.check_repo_paths(root, "origin/main", failed) == 0
+    assert failed == ["repository paths: git ls-files --deleted failed: boom"]
+
+
+def test_a_gated_count_that_cannot_be_made_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {}, {"scripts/c.py": "X = 1\n"})
+    _fake_git(monkeypatch, {"ls-tree": _Done(1)})
+    with pytest.raises(ValueError, match="git ls-tree origin/main failed: boom"):
+        rp.gated_counter(root, "origin/main")
+    (root / CLS_PATH).unlink()
+    assert rp.gated_counter(root, "origin/main") is rp.none_gated
 
 
 @pytest.mark.parametrize("failing", ["diff", "ls-files", "ls-tree"])
