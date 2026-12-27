@@ -1,9 +1,9 @@
 """Read-only plan scope registration-closure engine plus its advisory CLI (plan-obligation-closure).
 
-Derives which of docs/contracts/plan-obligations.yaml's `registration_surfaces` obligations a
-plan's `scope` rows have or have not satisfied. Holds no second copy of the obligation map --
-every rule (trigger pattern, required companion paths) is read from the contract at check time,
-never hardcoded here.
+Derives which of the project's `registration_surfaces` obligations (the file of path role plan_obligation_rows)
+a plan's `scope` rows have or have not satisfied. Holds no second copy of the obligation map --
+every rule (trigger pattern, required companion paths) is read from that file at check time,
+never hardcoded here. docs/contracts/plan-obligations.yaml holds the grammar of a rule.
 
 Reads plans as PLAIN YAML (schema_version/plan_type/scope only), not through the strict
 scripts.roadmap.plan_document.PlanDocument loader: registration closure is structurally derivable
@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 import yaml
 
 from scripts.checks import _common
-from scripts.paths import contract, contract_rel
+from scripts.paths import ProjectRootNotFound, contract, contract_rel, role, role_rel
 from scripts.roadmap import plan_decision_drafts, plan_lint, plan_rule_triggers
 
 ROOT: Path
@@ -50,6 +50,8 @@ def _lazy_attr(name: str) -> Path:
         return _common.ROOT
     if name == "_CONTRACT_PATH":
         return contract("plan-obligations.yaml")
+    if name == "_RULES_PATH":
+        return role("plan_obligation_rows")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -65,6 +67,10 @@ def _contract_path() -> Path:
     return sys.modules[__name__]._CONTRACT_PATH
 
 
+def _rules_path() -> Path:
+    return sys.modules[__name__]._RULES_PATH
+
+
 # The schema_version floor a plan must meet before this check evaluates it at all -- mirrors
 # validate_plan_documents' own _MIN_NEW_PLAN_SCHEMA_VERSION grandfathering precedent. 65 of 329
 # existing plans create a check while omitting an obligated row (7 of them at v4); without this
@@ -74,28 +80,33 @@ _IMPLEMENTATION = "IMPLEMENTATION"
 _KIND_TEST_KEYS = ("test", "direction_when", "mechanism_when", "tie_break")
 
 
-def load_obligation_map(contract_path: Path | None = None) -> tuple[list[dict[str, Any]], str | None]:
-    """Read the contract's `registration_surfaces` mapping. Returns (rules, error) -- never
-    raises; a missing file, unparseable YAML, or malformed shape yields ([], "<reason>")."""
-    path = contract_path if contract_path is not None else _contract_path()
+def _load_surfaces(rules_path: Path | None) -> tuple[dict[str, Any], str | None]:
+    """The `registration_surfaces` mapping of the project's rows file and an error, never a raise. Only an explicit {}
+    means that the project has no rule; a missing file, a missing or null key and any other shape are an error."""
+    unresolved = "no path for the file of path role plan_obligation_rows"
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return [], f"could not read {path}: {exc}"
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        return [], f"could not parse {path}: {exc}"
-    if not isinstance(data, dict):
-        return [], f"{path} is not a YAML mapping"
+        path = rules_path if rules_path is not None else _rules_path()
+    except ValueError as exc:
+        return {}, f"{unresolved}: {exc}"
+    except ProjectRootNotFound as exc:
+        return {}, f"{unresolved}: {exc}"
+    data, error = _read_mapping(path)
+    if data is None:
+        return {}, error
     surfaces = data.get("registration_surfaces")
-    if not isinstance(surfaces, dict) or not surfaces:
-        return [], f"{path} is missing a non-empty 'registration_surfaces' mapping"
-    return [rule for rule in surfaces.values() if isinstance(rule, dict)], None
+    if not isinstance(surfaces, dict):
+        return {}, f"{path} is missing a 'registration_surfaces' mapping ({{}} when the project has no rule)"
+    return surfaces, None
 
 
-def _read_plan_dict(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Plain YAML read of a plan file -- never raises. Returns (data, error)."""
+def load_obligation_map(rules_path: Path | None = None) -> tuple[list[dict[str, Any]], str | None]:
+    """The rules of the project's rows file. Returns (rules, error) -- never raises (_load_surfaces)."""
+    surfaces, error = _load_surfaces(rules_path)
+    return [rule for rule in surfaces.values() if isinstance(rule, dict)], error
+
+
+def _read_mapping(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Plain YAML read of a plan or a rows file -- never raises. Returns (data, error)."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -277,9 +288,21 @@ def _enforced_elsewhere_entry_findings(
     return findings
 
 
-def validate_obligation_grammar(contract_path: Path | None = None) -> list[str]:
-    """Validate docs/contracts/plan-obligations.yaml's own grammar -- never raises; a malformed
-    contract yields findings, never an exception.
+def _rows_in_contract(contract_path: Path) -> list[str]:
+    data, error = _read_mapping(contract_path)
+    if data is None:
+        return [str(error)]
+    return [
+        f"{contract_path} holds {key}, which belongs in the file of path role plan_obligation_rows"
+        for key in ("registration_surfaces", "frozen_companions")
+        if key in data
+    ]
+
+
+def validate_obligation_grammar(rules_path: Path | None = None, *, contract_path: Path | None = None) -> list[str]:
+    """Hold the project's registration rules to the grammar docs/contracts/plan-obligations.yaml states
+    (registration_rules) -- never raises; a malformed rows file yields findings, never an exception. A rule put back in
+    the contract is a finding too; with a rules_path of its own a caller passes the contract to have it looked at.
 
     Three shapes are checked (delegated to helpers to keep this function's own branch count low):
       - every `requires` entry carries a non-empty `path_template` (it names a derivable
@@ -301,22 +324,13 @@ def validate_obligation_grammar(contract_path: Path | None = None) -> list[str]:
     """
     from scripts.checks import registry  # noqa: PLC0415
 
-    path = contract_path if contract_path is not None else _contract_path()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return [f"could not read {path}: {exc}"]
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        return [f"could not parse {path}: {exc}"]
-    if not isinstance(data, dict):
-        return [f"{path} is not a YAML mapping"]
-    surfaces = data.get("registration_surfaces")
-    if not isinstance(surfaces, dict) or not surfaces:
-        return [f"{path} is missing a non-empty 'registration_surfaces' mapping"]
+    if contract_path is None and rules_path is None:
+        contract_path = _contract_path()
+    findings = _rows_in_contract(contract_path) if contract_path is not None else []
+    surfaces, error = _load_surfaces(rules_path)
+    if error:
+        return [*findings, error]
 
-    findings: list[str] = []
     for rule_name, rule in surfaces.items():
         if not isinstance(rule, dict):
             findings.append(f"{rule_name}: rule is not a mapping")
@@ -354,15 +368,19 @@ def _derive_enforced_elsewhere_pointers(scope: list[dict[str, str]], rules: dict
                 enforced_by = entry.get("enforced_by", "<unknown>")
                 pointers.append(
                     f"{row['file']} ({rule_name}) obligates {label!r}, enforced elsewhere by "
-                    f"{enforced_by} -- not a scope-row requirement, see docs/contracts/plan-obligations.yaml"
+                    f"{enforced_by} -- not a scope-row requirement, see {role_rel('plan_obligation_rows')}"
                 )
     return pointers
 
 
 def _derive_lint(data: dict[str, Any], data_root: Path | None, *, report: bool) -> plan_lint.LintResult:
-    data_only: dict[str, Any] = (
-        {} if data_root is None else {"contract_path": _root() / contract_rel("plan-obligations.yaml"), "data_only": True}
-    )
+    data_only: dict[str, Any] = {}
+    if data_root is not None:
+        data_only = {
+            "contract_path": _root() / contract_rel("plan-obligations.yaml"),
+            "rules_root": _root(),
+            "data_only": True,
+        }
     return plan_lint.derive(data, data_root or _root(), report=report, **data_only)
 
 
@@ -372,7 +390,7 @@ def evaluate_plan(path: Path, rules: list[dict[str, Any]] | None = None, *, data
     Grandfathers (returns []) any plan below MIN_SCHEMA_VERSION or not plan_type IMPLEMENTATION.
     An unreadable/unparseable plan becomes a single finding string rather than propagating.
     """
-    data, error = _read_plan_dict(path)
+    data, error = _read_mapping(path)
     if error or data is None:
         return [f"{path.name}: {error}"]
     if _is_grandfathered(data):
@@ -397,7 +415,7 @@ def net_new_v4_implementation_plan_paths() -> list[Path]:
         if status != "A" or not _common.PLAN_PATH_RE.match(rel_path):
             continue
         candidate = _root() / rel_path
-        data, error = _read_plan_dict(candidate)
+        data, error = _read_mapping(candidate)
         if error or data is None or _is_grandfathered(data):
             continue
         paths.append(candidate)
@@ -425,20 +443,12 @@ def build_report(path: Path, *, data_root: Path | None = None) -> str:
         lines = [f"{path}: {len(findings)} unmet registration obligation(s):"]
         lines.extend(f"  - {finding}" for finding in findings)
 
-    data, error = _read_plan_dict(path)
+    data, error = _read_mapping(path)
     if not error and data is not None and not _is_grandfathered(data):
-        rules_path = _contract_path()
-        try:
-            contract_text = rules_path.read_text(encoding="utf-8")
-            contract_data = yaml.safe_load(contract_text)
-        except (OSError, yaml.YAMLError):
-            contract_data = None
-        surfaces = contract_data.get("registration_surfaces") if isinstance(contract_data, dict) else None
-        if isinstance(surfaces, dict) and surfaces:
-            pointers = _derive_enforced_elsewhere_pointers(_scope_rows(data), surfaces)
-            if pointers:
-                lines.append(f"{path}: {len(pointers)} obligation(s) enforced elsewhere (never gating):")
-                lines.extend(f"  - {pointer}" for pointer in pointers)
+        pointers = _derive_enforced_elsewhere_pointers(_scope_rows(data), _load_surfaces(None)[0])
+        if pointers:
+            lines.append(f"{path}: {len(pointers)} obligation(s) enforced elsewhere (never gating):")
+            lines.extend(f"  - {pointer}" for pointer in pointers)
 
     if not error and data is not None and not _is_grandfathered(data):
         advisory = _derive_lint(data, data_root, report=True).advisory

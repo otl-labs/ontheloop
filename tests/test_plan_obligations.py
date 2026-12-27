@@ -129,7 +129,7 @@ class TestEvaluatePlan:
 
     def test_malformed_contract_surfaces_as_finding_never_raises(self, tmp_path: Path) -> None:
         path = _write(tmp_path, _base_scope())
-        with patch.object(plan_obligations, "_CONTRACT_PATH", tmp_path / "absent-contract.yaml"):
+        with patch.object(plan_obligations, "_RULES_PATH", tmp_path / "absent-contract.yaml"):
             findings = plan_obligations.evaluate_plan(path)
         assert findings and "could not read" in findings[0]
 
@@ -273,7 +273,7 @@ class TestEnforcedElsewherePointerEdgeCases:
         plan_data = _base_scope()
         plan_data["scope"] = [{"file": "x/thing.py", "action": "Create", "purpose": "p"}]
         plan_path = _write(tmp_path, plan_data)
-        with patch.object(plan_obligations, "_CONTRACT_PATH", contract_path):
+        with patch.object(plan_obligations, "_RULES_PATH", contract_path):
             report = plan_obligations.build_report(plan_path)
         assert "good enforcer" in report
         assert "good_rule" in report
@@ -282,7 +282,7 @@ class TestEnforcedElsewherePointerEdgeCases:
         bad_contract = tmp_path / "bad-contract.yaml"
         bad_contract.write_text("key: [unterminated", encoding="utf-8")
         plan_path = _write(tmp_path, _base_scope())
-        with patch.object(plan_obligations, "_CONTRACT_PATH", bad_contract):
+        with patch.object(plan_obligations, "_RULES_PATH", bad_contract):
             report = plan_obligations.build_report(plan_path)
         assert "enforced elsewhere" not in report
 
