@@ -76,6 +76,29 @@ def test_ensure_fast_environment_cleans_failed_staging(tmp_path: Path) -> None:
     assert list(cache.iterdir()) == []
 
 
+def test_the_package_joins_the_install_and_ties_the_environment_to_its_checkout(tmp_path: Path) -> None:
+    prints = []
+    for name in ("one", "two"):
+        repo = tmp_path / name
+        _requirements(repo)
+        bare = support.environment_fingerprint(repo)
+        assert support.package_args(repo) == []
+        package = repo / support.PACKAGE
+        package.mkdir(parents=True)
+        (package / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+        assert support.package_args(repo) == ["-e", f"{package}[aws,github]"]
+        prints += [bare, support.environment_fingerprint(repo)]
+
+    assert prints[0] == prints[2]
+    assert len(set(prints)) == 3
+
+    commands: list[list[str]] = []
+    with patch.object(support, "_run_environment_command", side_effect=lambda command, root: commands.append(command)):
+        with pytest.raises(support.HarnessError):
+            support.ensure_fast_environment(repo, tmp_path / "cache")
+    assert commands[-1][-2:] == ["-e", f"{package}[aws,github]"]
+
+
 def test_ensure_fast_environment_rejects_setup_without_interpreter(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     cache = tmp_path / "cache"
