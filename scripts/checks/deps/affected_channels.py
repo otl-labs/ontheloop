@@ -1,6 +1,6 @@
 """Recall channels for the --pre affected-set derivation (Decision 135's strictly-additive union).
 
-Sibling of affected_tests.py, which owns the derivation and the cap; this module owns the three
+Sibling of affected_tests.py, which owns the derivation and the cap; this module owns the
 channels added to close the measured "no-edge" escape class -- 32 of 32 mechanically classified
 post-merge escapes in the 60-day window were `no-edge` (the diff-aware selection had no edge to
 follow at all) and 0 were `capped`, so the gap is in the channels, never the budget.
@@ -28,7 +28,10 @@ follow at all) and 0 were `capped`, so the gap is in the channels, never the bud
     single-segment root (`config`) additionally demands an explicit path context, because the
     bare word is also an ordinary identifier -- see _SINGLE_SEGMENT_CONTEXT.
 
-All three feed the protected (never-capped) set: Decision 135 permits capping only the
+  * ROLE REFERENCES (roles_naming) -- a test that names a file by its path role (role("x"), role_rel("x")) holds neither
+    its path nor its basename, so the call itself is the edge (rec-7152); reported with the precise data-edge hits.
+
+All four feed the protected (never-capped) set: Decision 135 permits capping only the
 transitive import-closure residue, and none of these is transitive residue.
 """
 
@@ -39,7 +42,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
 
 from scripts.checks._source_roots import SourceRoot, prefixes
-from scripts.paths import CONTRACTS_REL
+from scripts.paths import CONTRACTS_REL, current, role, role_table
 
 # Curated roots whose contents are GLOB-SCANNED by a validator, so that adding OR removing one
 # file changes what an existing directory-counting test observes. Evidence (ci-failure recon,
@@ -158,6 +161,30 @@ def new_file_reference_dirs(entries: Iterable[tuple[str, str]], built: tuple[str
     return sorted(dirs)
 
 
+# A test that names a file by its path role: role("x"), paths.role_rel("x"), _role_rel("x"). Literal names only: other quoted
+# role names in the same module are mostly ordinary words ("decisions", "capture"). Only role, role_rel, _role and _role_rel
+# are matched: no test imports them under another name.
+_ROLE_CALL_RE = re.compile(r"\b_?role(?:_rel)?\(\s*['\"](\w+)['\"]")
+
+
+def roles_naming(paths: Iterable[str]) -> frozenset[str]:
+    """The path roles whose file is one of `paths` (project-relative).
+
+    A folder role is left out: like a folder literal it names no file, and nearly every pull request changes a plan or a
+    verification record.
+    """
+    changed = set(paths)
+    active = current()
+    named: set[str] = set()
+    for name, row in role_table(active).items():
+        target = role(name, active)
+        if row.path.endswith("/") or not target.is_relative_to(active.project_root):
+            continue
+        if target.relative_to(active.project_root).as_posix() in changed:
+            named.add(name)
+    return frozenset(named)
+
+
 TEST_MODULE_GLOB = "test_*.py"
 
 
@@ -215,6 +242,7 @@ def scan_reference_channels(
     directory_paths: Sequence[str],
     quoted_needles: Sequence[str] | None = None,
     segment_patterns: Sequence[tuple[str, re.Pattern[str]]] = (),
+    role_names: frozenset[str] = frozenset(),
 ) -> tuple[set[str], set[str], set[str]]:
     """One pass over tests/**/test_*.py: returns (precise, mention, directory_reference) hit sets.
 
@@ -234,6 +262,7 @@ def scan_reference_channels(
     - `quoted_patterns` with `quoted_needles` (one literal every match must contain) keep the `in` pre-filter.
     - a mention basename made only of word, "." and "-" characters is matched by token membership (see
       _mention_tokens); mention_pattern is built only for the other basenames.
+    - `role_names` are the path roles of the changed files (roles_naming); a call that names one is a precise hit.
     """
     if quoted_needles is None:
         quoted_pairs = [("", p) for p in quoted_patterns]
@@ -260,6 +289,7 @@ def scan_reference_channels(
             any(prefix in text and any(literal in text for literal in group) for prefix, group in literal_groups.items())
             or (segment_groups and _segment_hit(text, segment_groups))
             or any(n in text and p.search(text) for n, p in quoted_pairs)
+            or (role_names and not role_names.isdisjoint(_ROLE_CALL_RE.findall(text)))
         ):
             precise.add(rel_test)
         elif (token_names and not token_names.isdisjoint(_mention_tokens(text))) or any(

@@ -16,7 +16,8 @@ can only grow, never shrink):
      generalises and retires scripts/validate.py's old select_roadmap_guard_tests special case --
      PLUS (VTS-02) a structural identifier-boundary dotted-module-token match for D-status .py,
      so a deleted module's importer is selected even when no test text mentions its path/basename
-     -- PLUS extra-tree .py candidates (a changed .py outside every source and test root).
+     -- PLUS extra-tree .py candidates (a changed .py outside every source and test root)
+     -- PLUS a test that calls role("x") or role_rel("x") for the path role of a changed file (affected_channels.roles_naming).
      The text channels scan test modules (tests/**/test_*.py) only (Decision 281 cl.2: edited-set floor unchanged).
   3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use). A changed registered check also maps to
      its registry's mirror tests (affected_graph._registry_dispatching).
@@ -78,6 +79,7 @@ from scripts.checks.deps.affected_channels import (
     distribution_dirs,
     is_extra_tree_py,
     new_file_reference_dirs,
+    roles_naming,
     scan_reference_channels,
 )
 from scripts.checks.deps.affected_graph import (
@@ -217,7 +219,7 @@ def _data_edge_channel(
     precise: the full candidate PATH appears literally in the text, the candidate's basename
     appears as a whole quoted token (never a bare substring, see _quoted_token_pattern), or --
     VTS-02 -- a deleted .py path's dotted module name appears as a structural identifier-boundary
-    token (see _dotted_token_pattern).
+    token (see _dotted_token_pattern), or a call names a changed file's path role.
     mention / directory_reference: see scripts/checks/deps/affected_channels.py.
     """
     candidates = _data_edge_reference_candidates(entries, roots, source)
@@ -237,6 +239,7 @@ def _data_edge_channel(
         directory_paths=directory_paths,
         quoted_needles=[basename for basename, _relpath in other_candidates] + dotted_needles,
         segment_patterns=[(basename, _quoted_token_pattern(basename)) for basename, _relpath in segment_candidates],
+        role_names=roles_naming(relpath for _basename, relpath in candidates),
     )
 
 
