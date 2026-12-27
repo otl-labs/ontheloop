@@ -26,7 +26,7 @@ import yaml
 from scripts.checks import _common, registry
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
+_TERRAFORM_AGENTS_MD_REL_PATH = "terraform/AGENTS.md"
 _NO_DEFAULT_MODULE_REL_DIR = "terraform/personal"
 
 _VARIABLE_BLOCK_RE = re.compile(r'variable\s+"([A-Za-z0-9_-]+)"\s*\{')
@@ -105,16 +105,16 @@ def validate_terraform_cc_web_operations(failed: list[str], *, repo_root: Path |
     root = repo_root if repo_root is not None else _common.ROOT
 
     contract_path = root / _CONTRACT_REL_PATH
-    terraform_claude_md_path = root / _TERRAFORM_CLAUDE_MD_REL_PATH
+    terraform_agents_md_path = root / _TERRAFORM_AGENTS_MD_REL_PATH
 
     if not contract_path.is_file():
         failed.append(f"terraform-cc-web-operations contract: {_CONTRACT_REL_PATH} not found")
         registry.skipped(f"{_CONTRACT_REL_PATH} not found")
         return
 
-    if not terraform_claude_md_path.is_file():
-        failed.append(f"terraform-cc-web-operations contract: {_TERRAFORM_CLAUDE_MD_REL_PATH} not found")
-        registry.skipped(f"{_TERRAFORM_CLAUDE_MD_REL_PATH} not found")
+    if not terraform_agents_md_path.is_file():
+        failed.append(f"terraform-cc-web-operations contract: {_TERRAFORM_AGENTS_MD_REL_PATH} not found")
+        registry.skipped(f"{_TERRAFORM_AGENTS_MD_REL_PATH} not found")
         return
 
     try:
@@ -124,10 +124,10 @@ def validate_terraform_cc_web_operations(failed: list[str], *, repo_root: Path |
         registry.skipped(f"{_CONTRACT_REL_PATH} failed to parse")
         return
 
-    terraform_claude_md_text = terraform_claude_md_path.read_text(encoding="utf-8")
-    if _CONTRACT_REL_PATH not in terraform_claude_md_text:
+    terraform_agents_md_text = terraform_agents_md_path.read_text(encoding="utf-8")
+    if _CONTRACT_REL_PATH not in terraform_agents_md_text:
         failed.append(
-            f"terraform-cc-web-operations contract: {_TERRAFORM_CLAUDE_MD_REL_PATH} no longer points at {_CONTRACT_REL_PATH}"
+            f"terraform-cc-web-operations contract: {_TERRAFORM_AGENTS_MD_REL_PATH} no longer points at {_CONTRACT_REL_PATH}"
         )
 
     named_paths = contract_data.get("referenced_repo_paths") if isinstance(contract_data, dict) else None
@@ -141,9 +141,9 @@ def validate_terraform_cc_web_operations(failed: list[str], *, repo_root: Path |
 
     registry.examined(len(named_paths), unit="named paths")
 
-    if _CONTRACT_REL_PATH in terraform_claude_md_text and not missing and named_paths:
+    if _CONTRACT_REL_PATH in terraform_agents_md_text and not missing and named_paths:
         print(
-            f"  PASS: {_TERRAFORM_CLAUDE_MD_REL_PATH} points at {_CONTRACT_REL_PATH}; "
+            f"  PASS: {_TERRAFORM_AGENTS_MD_REL_PATH} points at {_CONTRACT_REL_PATH}; "
             f"all {len(named_paths)} named path(s) exist."
         )
 

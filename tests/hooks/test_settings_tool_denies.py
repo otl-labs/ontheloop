@@ -35,6 +35,7 @@ SCAN_ROOTS = (
     "AGENTS.md",
     "CLAUDE.md",
     "**/CLAUDE.md",
+    "**/AGENTS.md",
 )
 ARTIFACT_REFERENCE = re.compile(r"`Artifact`|\bArtifact tool\b|\bArtifact\(")
 

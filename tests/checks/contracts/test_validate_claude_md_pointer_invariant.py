@@ -118,11 +118,12 @@ def _entries(*paths: str, mode: str = "100644") -> list[tuple[str, str]]:
 
 
 class TestFolderRulePairs:
-    """Decision table of the interim CLAUDE.md / AGENTS.md pairing guard, tracked-file list injected."""
+    """Decision table of the folder CLAUDE.md / AGENTS.md pointer check, tracked-file list injected."""
 
-    def test_equal_pair_passes(self) -> None:
+    def test_claude_md_that_copies_its_agents_md_fails(self) -> None:
         read = _files({"a/CLAUDE.md": b"rules\n", "a/AGENTS.md": b"rules\n"})
-        assert check_folder_rule_pairs(_entries("a/CLAUDE.md", "a/AGENTS.md"), read) == ([], 1)
+        fails, pairs = check_folder_rule_pairs(_entries("a/CLAUDE.md", "a/AGENTS.md"), read)
+        assert (fails, pairs) == (["a/CLAUDE.md is not exactly '@AGENTS.md\\n'"], 1)
 
     def test_pointer_beside_different_agents_md_passes(self) -> None:
         read = _files({"a/CLAUDE.md": b"@AGENTS.md\n", "a/AGENTS.md": b"other\n"})
@@ -131,7 +132,7 @@ class TestFolderRulePairs:
     def test_differing_pair_fails(self) -> None:
         read = _files({"a/CLAUDE.md": b"one\n", "a/AGENTS.md": b"two\n"})
         fails, _ = check_folder_rule_pairs(_entries("a/CLAUDE.md", "a/AGENTS.md"), read)
-        assert fails == ["a/AGENTS.md differs from a/CLAUDE.md"]
+        assert fails == ["a/CLAUDE.md is not exactly '@AGENTS.md\\n'"]
 
     def test_missing_agents_md_fails(self) -> None:
         fails, _ = check_folder_rule_pairs(_entries("a/CLAUDE.md"), _files({}))
@@ -155,6 +156,21 @@ class TestFolderRulePairs:
         fails, _ = check_folder_rule_pairs(entries, _files({}))
         assert fails == ["a/CLAUDE.md is not a regular file"]
 
+    def test_unmatched_file_that_is_not_regular_reports_both(self) -> None:
+        fails, _ = check_folder_rule_pairs([("120000", "a/AGENTS.md")], _files({}))
+        assert fails == ["a/AGENTS.md has no sibling CLAUDE.md", "a/AGENTS.md is not a regular file"]
+
+    def test_each_file_is_read_once(self) -> None:
+        seen: list[str] = []
+
+        def read(path: str) -> bytes:
+            if path in seen:
+                raise OSError(path)
+            seen.append(path)
+            return b"@AGENTS.md\n"
+
+        assert check_folder_rule_pairs(_entries("a/CLAUDE.md", "a/AGENTS.md"), read) == ([], 1)
+
     def test_unreadable_file_fails(self) -> None:
         read = _files({"a/CLAUDE.md": b"x", "a/AGENTS.md": None})
         fails, _ = check_folder_rule_pairs(_entries("a/CLAUDE.md", "a/AGENTS.md"), read)
@@ -163,7 +179,7 @@ class TestFolderRulePairs:
     def test_non_ascii_directory_pair_is_decided_like_any_other(self) -> None:
         read = _files({"d\u00e9/CLAUDE.md": b"x", "d\u00e9/AGENTS.md": b"y"})
         fails, _ = check_folder_rule_pairs(_entries("d\u00e9/CLAUDE.md", "d\u00e9/AGENTS.md"), read)
-        assert fails == ["d\u00e9/AGENTS.md differs from d\u00e9/CLAUDE.md"]
+        assert fails == ["d\u00e9/CLAUDE.md is not exactly '@AGENTS.md\\n'"]
 
 
 class TestTrackedEntries:
@@ -222,11 +238,21 @@ class TestWrapperEmission:
         (tmp_path / "a/CLAUDE.md").write_text("one\n", encoding="utf-8")
         (tmp_path / "a/AGENTS.md").write_text("two\n", encoding="utf-8")
         failed = self._run(tmp_path, _entries("a/CLAUDE.md", "a/AGENTS.md"))
-        assert failed == ["CLAUDE.md pointer invariant: a/AGENTS.md differs from a/CLAUDE.md"]
+        assert failed == ["CLAUDE.md pointer invariant: a/CLAUDE.md is not exactly '@AGENTS.md\\n'"]
+
+    def test_examined_count_is_the_root_file_plus_each_folder_pair(self, tmp_path: Path) -> None:
+        (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        with patch.object(registry, "examined") as examined:
+            self._run(tmp_path, _entries("a/CLAUDE.md", "a/AGENTS.md", "b/CLAUDE.md", "b/AGENTS.md"))
+        examined.assert_called_once_with(3, unit="claude_md_files")
 
 
-def test_folder_agents_md_matches_its_claude_md_until_flipped() -> None:
-    """Live tree: every tracked folder CLAUDE.md equals its AGENTS.md copy (or is the flipped pointer)."""
-    fails, pairs = check_folder_rule_pairs(_tracked_entries())
-    assert fails == []
-    assert pairs >= 10
+def test_every_tracked_claude_md_is_exact_pointer() -> None:
+    """Live tree, independent of the check: each tracked CLAUDE.md is the pointer and has a tracked sibling AGENTS.md."""
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=_common.ROOT, capture_output=True, check=True).stdout
+    tracked = {name.decode("utf-8") for name in listed.split(b"\0") if name}
+    claude = {p for p in tracked if p.rsplit("/", 1)[-1] == "CLAUDE.md"}
+    agents = {p for p in tracked if p.rsplit("/", 1)[-1] == "AGENTS.md"}
+    assert {p for p in claude if (_common.ROOT / p).read_bytes() != b"@AGENTS.md\n"} == set()
+    assert {p[: -len("CLAUDE.md")] for p in claude} == {p[: -len("AGENTS.md")] for p in agents}
+    assert "CLAUDE.md" in claude and len(claude) >= 11

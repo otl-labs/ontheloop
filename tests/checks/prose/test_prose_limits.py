@@ -51,7 +51,7 @@ class TestValidateProseLimits:
             patch("scripts.checks._common.ROOT", tmp_path),
             _resolved(tmp_path),
             patch(
-                "scripts.preflight.prose_context._resolve_s2_directory_claude_files",
+                "scripts.preflight.prose_context._resolve_s2_directory_agents_files",
                 return_value=s2_files or [],
             ),
         ):
@@ -256,7 +256,7 @@ class TestUnderBudgetFails:
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
             _resolved(tmp_path),
-            patch("scripts.preflight.prose_context._resolve_s2_directory_claude_files", return_value=s2_files or []),
+            patch("scripts.preflight.prose_context._resolve_s2_directory_agents_files", return_value=s2_files or []),
         ):
             validate_prose_limits(failed)
 
@@ -349,7 +349,7 @@ class TestExaminedDeclaration:
             patch("scripts.checks._common.ROOT", tmp_path),
             _resolved(tmp_path),
             patch(
-                "scripts.preflight.prose_context._resolve_s2_directory_claude_files",
+                "scripts.preflight.prose_context._resolve_s2_directory_agents_files",
                 return_value=[tmp_path / "config" / "CLAUDE.md"],
             ),
             registry.outcome_scope("validate_prose_limits"),

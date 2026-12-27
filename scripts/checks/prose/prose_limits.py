@@ -1,7 +1,7 @@
 """Ambient agent-instruction prose byte-budget ratchet (Decision 43/127; realizes rec-432/433).
 
 Gates the permanent prose surface classes over Decision 127's taxonomy: S1 (root ambient
-load-set aggregate: CLAUDE.md + transitive @-imports), S2 (each non-root **/CLAUDE.md), S4 (each
+load-set aggregate: CLAUDE.md + transitive @-imports), S2 (each non-root **/AGENTS.md), S4 (each
 .claude/skills/*/SKILL.md entry file), and S8 (docs/PROJECT_CONTEXT.md). S3
 (.claude/commands/*.md) is measured-only (Decision 127 strongest-layer surface) and carries no
 budget entry here.

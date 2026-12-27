@@ -10,17 +10,17 @@ from scripts.checks.contracts.validate_terraform_personal_cd import validate_ter
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-personal-cd.yaml"
 _SIBLING_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
+_TERRAFORM_AGENTS_MD_REL_PATH = "terraform/AGENTS.md"
 
 
 def _write_repo(
     tmp_path: Path,
     *,
-    claude_md_text: str = f"See `{_CONTRACT_REL_PATH}` for the CD pipeline.\n",
+    agents_md_text: str = f"See `{_CONTRACT_REL_PATH}` for the CD pipeline.\n",
     referenced_repo_paths: list[str] | None = None,
     create_referenced_files: bool = True,
     write_contract: bool = True,
-    write_claude_md: bool = True,
+    write_agents_md: bool = True,
     write_sibling: bool = True,
     contract_sections: dict | None = None,
     sibling_sections: dict | None = None,
@@ -50,9 +50,9 @@ def _write_repo(
             **(sibling_sections if sibling_sections is not None else {"operator_only_break_glass": "y"}),
         }
         (tmp_path / _SIBLING_REL_PATH).write_text(yaml.safe_dump(body), encoding="utf-8")
-    if write_claude_md:
+    if write_agents_md:
         (tmp_path / "terraform").mkdir(parents=True, exist_ok=True)
-        (tmp_path / _TERRAFORM_CLAUDE_MD_REL_PATH).write_text(claude_md_text, encoding="utf-8")
+        (tmp_path / _TERRAFORM_AGENTS_MD_REL_PATH).write_text(agents_md_text, encoding="utf-8")
     return tmp_path
 
 
@@ -73,7 +73,7 @@ def test_contract_missing_fails(tmp_path: Path) -> None:
 
 
 def test_terraform_claude_md_missing_pointer_fails(tmp_path: Path) -> None:
-    failed = _run(_write_repo(tmp_path, claude_md_text="No pointer here.\n"))
+    failed = _run(_write_repo(tmp_path, agents_md_text="No pointer here.\n"))
     assert any("no longer points at" in f for f in failed)
 
 
@@ -107,8 +107,8 @@ def test_live_repository_passes() -> None:
 
 
 def test_claude_md_missing_fails(tmp_path: Path) -> None:
-    failed = _run(_write_repo(tmp_path, write_claude_md=False))
-    assert len(failed) == 1 and _TERRAFORM_CLAUDE_MD_REL_PATH in failed[0]
+    failed = _run(_write_repo(tmp_path, write_agents_md=False))
+    assert len(failed) == 1 and _TERRAFORM_AGENTS_MD_REL_PATH in failed[0]
 
 
 def test_unparseable_contract_fails(tmp_path: Path) -> None:
