@@ -394,6 +394,32 @@ def test_source_roots_come_from_main_never_from_the_change(tmp_path: Path, monke
     assert "[tool.mypy] files is not declared" in str(refused)
 
 
+def test_an_imported_package_file_is_in_the_review_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = "packages/kit/src/kit"
+    head = {
+        "pyproject.toml": '[tool.mypy]\nfiles = ["elsewhere/odd"]\n',
+        "src/sample/mod.py": "import kit\nimport odd.b\nfrom kit.a import A\nfrom kit.sub import deep, gone\n",
+        "src/sample/planned.py": "import kit.planned\n",
+        f"{folder}/__init__.py": "",
+        f"{folder}/a.py": "A = 1\n",
+        f"{folder}/planned.py": "P = 1\n",
+        f"{folder}/sub/__init__.py": "",
+        f"{folder}/sub/deep.py": "from kit import unfollowed\n",
+        f"{folder}/unfollowed.py": "U = 1\n",
+        "kit/a.py": "A = 'not the package'\n",
+        "elsewhere/odd/b.py": "B = 1\n",
+    }
+    body = _build(tmp_path, monkeypatch, _context(), head, plan_paths=[PLAN_REL])
+    imported = {r["path"]: r["why"] for r in json.loads(body["review_scope"])["files"] if r["why"].startswith("imported by")}
+    from_mod = [f"{folder}/{name}" for name in ("__init__.py", "a.py", "sub/__init__.py", "sub/deep.py")]
+    assert imported == {
+        **dict.fromkeys(from_mod, "imported by src/sample/mod.py"),
+        f"{folder}/planned.py": "imported by src/sample/planned.py",
+    }
+    assert f"=== {folder}/a.py ===\nA = 1\n" in body["review_scope_files"]
+    assert "not the package" not in body["review_scope_files"]
+
+
 def test_a_change_cannot_hide_its_own_weakening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     head = {"pyproject.toml": '[tool.mypy]\nfiles = ["elsewhere"]\n', "scripts/a.py": "LIMIT = 9\n"}
     files = [{"filename": n, "status": "modified"} for n in ("scripts/a.py", "pyproject.toml")]

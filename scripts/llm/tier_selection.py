@@ -14,8 +14,9 @@ CLI: python -m scripts.llm.tier_selection --check [--root PATH]
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ _ROLES = ("primary", "warm_fetched_escape_hatch")
 _MEMBERS_ROW = "project.capability_class.members"
 _CLASSES_ROW = "project.capability_class.classes"
 _ENV_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
+_LOG = logging.getLogger("ontheloop.tier_selection")
 
 
 class TierSelectionError(ValueError):
@@ -54,10 +56,11 @@ class Selection:
 
 @dataclass(frozen=True)
 class Capability:
-    """The two project.capability_class settings as the settings loader resolves them."""
+    """The two project.capability_class settings, and where the settings loader found each one."""
 
     members: Any
     classes: Any
+    origins: tuple[str, ...] = field(default=(), compare=False)
 
 
 def _refuse(persona: str, role: str, rule: str, detail: str) -> TierSelectionError:
@@ -379,13 +382,18 @@ def load(root: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def load_capability(root: Path | None = None) -> Capability:
-    """Both settings through the loader, with root as the project and the release that holds the registry."""
+    """Both settings through the loader, with the schema of root's registry; warns when a clone file sets either."""
     base = root if root is not None else _ROOT
     try:
         settings = load_settings(base, schema=load_schema(base))
-        return Capability(settings.get(_MEMBERS_ROW).value, settings.get(_CLASSES_ROW).value)
+        found = {key: settings.get(key) for key in (_MEMBERS_ROW, _CLASSES_ROW)}
     except (SettingsError, ProjectRootNotFound) as exc:
         raise TierSelectionError(f"cannot read the capability class settings: {exc}") from exc
+    for key, got in found.items():
+        if got.layer == "clone_file":
+            _LOG.warning("%s comes from this clone's %s: runs here can differ from the project's", key, got.source)
+    origins = tuple(f"{key} from {got.layer} ({got.source})" for key, got in found.items())
+    return Capability(found[_MEMBERS_ROW].value, found[_CLASSES_ROW].value, origins)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -402,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for s in selections:
         print(f"{s.persona} {s.role} {s.model} thinking={s.thinking} effort={s.effort} key={s.env_name}")
+    for origin in capability.origins:
+        print(origin)
     print("TIER-SELECTION OK")
     return 0
 
