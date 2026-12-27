@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import networkx as nx
+import pytest
 
 from scripts.checks.deps.validate_check_manifests import validate_check_manifests
 
@@ -25,6 +26,8 @@ contract:
   evaluator:
     check: validate_check_manifests
 amendment_log: []
+domains:
+  fake_domain: What a test plants.
 entry_grammar:
   declared_segment_tokens:
     - full_after_lint
@@ -165,6 +168,99 @@ class TestAttrIsTheName:
     def test_a_written_attr_that_is_not_a_literal_fails(self, tmp_path: Path) -> None:
         failed = self._failed(tmp_path, ', attr=f"validate_{1}"')
         assert any("`attr=` is not a bare" in f for f in failed), failed
+
+
+class TestPlacement:
+    """Where an Entry may be written, read from disk: a misplaced one fails and is named (rec-6914)."""
+
+    _ENTRY = 'ENTRIES = (Entry(name="{name}", module="scripts.checks.{package}.validate_x"),)\n'
+    _IMPORT = "from scripts.checks._schema import Entry\n\n"
+
+    def _failed(self, tmp_path: Path, files: dict[str, str], contract: str = _VALID_CONTRACT) -> list[str]:
+        _write_tree(tmp_path, _ENTRY_LITERAL, contract)
+        for rel, body in files.items():
+            path = tmp_path / "scripts" / "checks" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        return _run(tmp_path, ("scripts.checks.fake_domain.validate_x", "scripts.checks.other.validate_x"))
+
+    def _two_domains(self) -> str:
+        return _VALID_CONTRACT.replace("  fake_domain:", "  other: A second one.\n  fake_domain:")
+
+    def test_an_entry_for_another_packages_module_fails(self, tmp_path: Path) -> None:
+        body = self._IMPORT + self._ENTRY.format(name="validate_y", package="fake_domain")
+        failed = self._failed(tmp_path, {"other/_manifest.py": body}, self._two_domains())
+        assert len(failed) == 1 and "not in this manifest's own package, scripts/checks/other/" in failed[0], failed
+
+    def test_a_name_in_two_manifests_fails(self, tmp_path: Path) -> None:
+        body = self._IMPORT + self._ENTRY.format(name="validate_x", package="other")
+        failed = self._failed(tmp_path, {"other/_manifest.py": body}, self._two_domains())
+        assert len(failed) == 1 and "is also declared in scripts/checks/fake_domain/_manifest.py" in failed[0], failed
+
+    def test_a_manifest_outside_the_pattern_fails(self, tmp_path: Path) -> None:
+        entry = self._ENTRY.format(name="validate_y", package="fake_domain")
+        by_module = "from scripts.checks import _schema\n\n" + entry.replace("Entry(", "_schema.Entry(")
+        files = {"fake_domain/_manifest_more.py": self._IMPORT + entry, "fake_domain/deep/_manifest.py": by_module}
+        failed = self._failed(tmp_path, files)
+        assert len(failed) == 2 and all("builds an Entry outside" in message for message in failed), failed
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "from .._schema import Entry\n\nMORE = (Entry(),)\n",
+            "from scripts.checks._schema import *\n\nMORE = (Entry(),)\n",
+            "import scripts.checks._schema as s\n\nMORE = (s.Entry(),)\n",
+            "from scripts.checks import _schema as sch\n\nMORE = (sch.Entry(),)\n",
+            "from scripts.checks import registry\n\nMORE = (registry.Entry(),)\n",
+            "from scripts.checks.registry import Entry\n\nMORE = (Entry(),)\n",
+            "from scripts.checks.fake_domain._manifest import Entry\n\nMORE = (Entry(),)\n",
+        ],
+    )
+    def test_an_entry_reached_by_another_route_fails(self, tmp_path: Path, body: str) -> None:
+        failed = self._failed(tmp_path, {"fake_domain/more.py": body})
+        assert len(failed) == 1 and "builds an Entry outside" in failed[0], failed
+
+    def test_an_entry_bound_to_another_name_fails(self, tmp_path: Path) -> None:
+        body = self._IMPORT + "Other = Entry\nMORE = (Other(),)\n"
+        failed = self._failed(tmp_path, {"fake_domain/more.py": body})
+        assert len(failed) == 1 and "imports Entry under another name" in failed[0], failed
+
+    def test_another_modules_entry_passes(self, tmp_path: Path) -> None:
+        body = "from scripts.roadmap import plan_schema\n\nONE = plan_schema.Entry()\n"
+        assert self._failed(tmp_path, {"fake_domain/more.py": body}) == []
+
+    def test_a_name_twice_in_one_manifest_fails(self, tmp_path: Path) -> None:
+        body = self._IMPORT + self._ENTRY.format(name="validate_y", package="other").replace(
+            "),)\n", '), Entry(name="validate_y", module="scripts.checks.other.validate_x"))\n'
+        )
+        failed = self._failed(tmp_path, {"other/_manifest.py": body}, self._two_domains())
+        assert len(failed) == 1 and "is also declared in scripts/checks/other/_manifest.py" in failed[0], failed
+
+    def test_an_entry_import_under_another_name_fails(self, tmp_path: Path) -> None:
+        body = "from scripts.checks._schema import Entry as E\n\nMORE = (E(),)\n"
+        failed = self._failed(tmp_path, {"fake_domain/more.py": body})
+        assert len(failed) == 1 and "imports Entry under another name" in failed[0], failed
+
+    def test_a_file_that_reads_entries_and_builds_none_passes(self, tmp_path: Path) -> None:
+        assert (
+            self._failed(tmp_path, {"reader.py": self._IMPORT + "def one(entry: Entry) -> str:\n    return entry.name\n"})
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        ("table", "message"),
+        [
+            ("domains: {}\n", "['fake_domain']"),
+            ("domains: {fake_domain: A subject., gone: No package.}\n", "['gone']"),
+            ("domains: {fake_domain: ''}\n", "gives every check domain a subject"),
+            ("", "gives every check domain a subject"),
+            ("domains: {fake_domain: A subject., 1: A number.}\n", "[1]"),
+        ],
+    )
+    def test_a_domain_table_that_differs_from_disk_fails(self, tmp_path: Path, table: str, message: str) -> None:
+        contract = _VALID_CONTRACT.replace("domains:\n  fake_domain: What a test plants.\n", table)
+        failed = self._failed(tmp_path, {}, contract)
+        assert len(failed) == 1 and message in failed[0], failed
 
 
 class TestNoManifestFilesFails:

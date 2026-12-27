@@ -139,6 +139,35 @@ def test_allowlist_reads_the_agent_row_under_the_named_root(monkeypatch: pytest.
     assert resolve_pr.is_allowlisted(REPO, "a", "t", None, root=tmp_path) is False
 
 
+def test_unreadable_role_raises_and_an_unknown_account_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers: list[tuple[int, bytes]] = [
+        (500, b"{}"),
+        (403, b"{}"),
+        (200, b"{}"),
+        (200, b"no json"),
+        (200, b'{"role_name": "write"}'),
+    ]
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: None)
+    for answer in answers:
+        monkeypatch.setattr(resolve_pr, "request", lambda *a, _answer=answer, **k: _answer)
+        with pytest.raises((RuntimeError, ValueError)):
+            resolve_pr.is_recorded_author(REPO, "a", "t", 21)
+        assert resolve_pr.is_allowlisted(REPO, "a", "t", 21) is False
+    monkeypatch.setattr(resolve_pr, "request", lambda *a, **k: (404, b"{}"))
+    assert resolve_pr.is_recorded_author(REPO, "a", "t", 21) is False
+
+
+def test_role_read_keeps_the_login_to_one_path_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role="read", seen=seen))
+    for login in ("a/permission?x=#", "dependabot[bot]"):
+        assert resolve_pr.is_recorded_author(REPO, login, "t") is False
+    assert seen == [
+        f"/repos/{REPO}/collaborators/a%2Fpermission%3Fx%3D%23/permission",
+        f"/repos/{REPO}/collaborators/dependabot[bot]/permission",
+    ]
+
+
 def test_agent_user_id_reads_the_row_and_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from scripts.paths import contract_rel
 
