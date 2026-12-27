@@ -95,6 +95,17 @@ def test_both_lanes_project_rows_and_foreign_app_runs_are_ignored() -> None:
     assert {r.lane for r in both} == {"in_session"} and {r.run_ref for r in both} == {"toolu_1"}
 
 
+@pytest.mark.parametrize(
+    ("event", "read"), [("pull_request", True), ("pull_request_target", True), ("workflow_dispatch", False)]
+)
+def test_a_verdict_the_trusted_plan_started_is_read_like_any_other(event: str, read: bool) -> None:
+    run = {"display_title": f"persona-verdict {event} {HEAD}", "conclusion": "success"}
+    got, _ = findings_read.read_actions(
+        Github({HEAD: [_check(1, text=_line())]}, [run]), "o/r", APP, "2026-11-27", "2026-11-27"
+    )
+    assert bool(got) is read
+
+
 def test_missing_records_are_gaps_and_reruns_dedupe_by_run_ref() -> None:
     checks = {
         HEAD: [

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_refusal
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
 from scripts.ops_portal.registered_probes import registered_probe
 from scripts.preflight.ci_rca_gauges import (
     DEDUP_EFFECTIVENESS_MIN_SAMPLE,
@@ -440,3 +441,28 @@ class TestAssertDedupClearCli:
         over_rows = [_rec("rec-dup-1", "fp-a"), _rec("rec-dup-2", "fp-a"), _rec("rec-dup-3", "fp-a")]
         assert assert_dedup_clear_exit_code(clear_rows, now=NOW) == 0
         assert assert_dedup_clear_exit_code(over_rows, now=NOW) != 0
+
+
+def test_awaiting_proof_close_is_held() -> None:
+    result = escalate_dedup_effectiveness(
+        _gauge(total=10, duplicates=0),
+        open_recs=[_monitor_rec("rec-900")],
+        portal_caller=MagicMock(side_effect=AwaitingProofRefused("no")),
+    )
+    assert result == {"action": "held", "rec_id": "rec-900"}
+
+
+def test_a_held_close_is_named_on_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    line = "held: rec-900 awaits a post-merge proof\n"
+    held = {"action": "held", "rec_id": "rec-900"}
+    recovered, recs = _gauge(total=10, duplicates=0), [_monitor_rec("rec-900")]
+    portal = MagicMock(side_effect=AwaitingProofRefused("no"))
+    assert escalate_dedup_effectiveness(recovered, recs, portal_caller=portal) == held
+    assert capsys.readouterr().err == line
+    with patch("scripts.ops_data_portal.update_rec", side_effect=AwaitingProofRefused("no")):
+        assert escalate_dedup_effectiveness(recovered, recs) == held
+    assert capsys.readouterr().err == line
+    portal = MagicMock(side_effect=AcceptanceVerdictRefused("no record"))
+    with pytest.raises(AcceptanceVerdictRefused, match="no record"):
+        escalate_dedup_effectiveness(recovered, recs, portal_caller=portal)
+    assert "held:" not in capsys.readouterr().err

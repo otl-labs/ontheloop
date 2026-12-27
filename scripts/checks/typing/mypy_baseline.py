@@ -57,10 +57,10 @@ def _parse_error_counts(stdout: str, governed: tuple[str, ...]) -> dict[str, int
 
     Counts only ': error:' lines, never ': note:' lines, and never the trailing
     'Found N errors in M files' summary line (it carries no ':digit:: error:' shape so the
-    regex never matches it). Keys are RESTRICTED to paths under scripts/ or src/ and
-    backslash-normalised before matching baseline keys (harmless on Linux-only CI, correct if
-    this is ever run from Windows) -- mypy follows imports, so an unrelated tests/ or venv path
-    could otherwise surface here despite the invocation only naming scripts/ src/ on argv.
+    regex never matches it). Keys are RESTRICTED to paths under `governed` (the declared source
+    roots) and backslash-normalised before matching baseline keys (harmless on Linux-only CI,
+    correct if this is ever run from Windows) -- mypy follows imports, so an unrelated tests/ or
+    venv path could otherwise surface here despite the invocation only naming those roots on argv.
     """
     counts: dict[str, int] = {}
     for line in stdout.splitlines():
@@ -75,14 +75,14 @@ def _parse_error_counts(stdout: str, governed: tuple[str, ...]) -> dict[str, int
 
 
 def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
-    """Run mypy over scripts/ + src/ and parse its stdout into {path: count}.
+    """Run mypy over every declared source root and parse its stdout into {path: count}.
 
     Invoked as [sys.executable, "-m", "mypy", ...] -- never a bare "mypy" executable -- so a
     missing mypy surfaces as a normal non-zero run with no terminator (the guard below fires)
     rather than an unhandled FileNotFoundError, and so the interpreter always matches the one
     running this check (AGENTS.md: use sys.executable, never the string "python"). Runs with
-    cwd=_common.ROOT so the relative scripts/ src/ argv paths resolve and mypy discovers the
-    pyproject.toml [tool.mypy] block from the repo root.
+    cwd=_common.ROOT so the relative root paths on argv resolve and mypy discovers the
+    pyproject.toml [tool.mypy] block from the repo root. Undeclared roots fail before mypy runs.
 
     PROOF-OF-EXECUTION GUARD, mandatory and load-bearing (Decision 55 fail-loud): requires a
     recognizable terminator line in stdout -- either "Found N errors in M files" or "Success:
@@ -203,7 +203,7 @@ def validate_mypy_baseline_edits(
 
 
 _BASELINE_HEADER = """# Mypy error-count baseline registry (VTS-15, Decision 161).
-# Each entry pins a repo-relative Python file (under scripts/ or src/) to the maximum mypy
+# Each entry pins a repo-relative Python file (under a source root pyproject.toml declares) to the maximum mypy
 # error count it may measure at or below. A file with NO entry carries the default count
 # (DEFAULT_ERROR_COUNT in scripts/checks/typing/mypy_baseline.py).
 # `bin/venv-python -m scripts.checks.typing.mypy_baseline --update` only lowers; `--seed` wrote the first roster.

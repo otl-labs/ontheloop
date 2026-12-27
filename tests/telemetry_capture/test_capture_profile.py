@@ -11,7 +11,9 @@ from typing import Any
 import pytest
 
 from scripts.aws_profile import admin_profile_names
-from scripts.telemetry_capture import transport
+from scripts.telemetry_capture import __main__ as cli
+from scripts.telemetry_capture import read_route, transport, verify
+from scripts.telemetry_capture.runner import PassResult
 from scripts.telemetry_capture.transport import Budget
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
@@ -127,3 +129,65 @@ class TestCaptureSignsAsPlatformDev:
         seen = _fake_boto(monkeypatch)
         transport.make_client({}, None, Budget.start(10.0))
         assert seen["profile"] is None
+
+
+def _probe_boto(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """A boto3 whose Session takes a profile alone, as the credential check calls it; returns the profiles it was given."""
+    seen: list[Any] = []
+
+    class Session:
+        def __init__(self, profile_name: Any) -> None:
+            seen.append(profile_name)
+
+        def get_credentials(self) -> Any:
+            return types.SimpleNamespace(get_frozen_credentials=lambda: object())
+
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(Session=Session))
+    return seen
+
+
+def test_credentials_check_uses_the_pinned_profile(monkeypatch: pytest.MonkeyPatch, fixture_project: Path) -> None:  # noqa: F811
+    _clean_env(monkeypatch)
+    _project(fixture_project, "from_setting")
+    monkeypatch.setenv("AWS_PROFILE", admin_profile_names()[0])
+    seen = _probe_boto(monkeypatch)
+    assert verify.credentials_available() is True and seen == ["from_setting"]
+
+
+@pytest.mark.parametrize("keys", [False, True])
+def test_an_unset_setting_is_no_credentials_unless_the_environment_has_keys(
+    monkeypatch: pytest.MonkeyPatch,
+    fixture_project: Path,  # noqa: F811
+    keys: bool,
+) -> None:
+    _clean_env(monkeypatch)
+    _project(fixture_project, None)
+    monkeypatch.setenv("AWS_PROFILE", "stray")
+    if keys:
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "k")
+    seen = _probe_boto(monkeypatch)
+    assert verify.credentials_available() is keys and seen == ([None] if keys else [])
+
+
+@pytest.mark.parametrize("command", ["run", "verify"])
+@pytest.mark.parametrize("setting", ["from_setting", None, admin_profile_names()[0]])
+def test_the_default_reader_signs_as_the_profile_the_check_tests(
+    monkeypatch: pytest.MonkeyPatch,
+    fixture_project: Path,  # noqa: F811
+    command: str,
+    setting: str | None,
+) -> None:
+    _clean_env(monkeypatch)
+    _project(fixture_project, setting)
+    monkeypatch.setenv("AWS_PROFILE", "stray")
+    built: list[Any] = []
+    result = verify.VerifyResult(status="no_credentials", trigger="detached")
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: built.append(profile))
+    monkeypatch.setattr(verify, "run_verify", lambda *a, **kw: result)
+    monkeypatch.setattr(cli, "run_pass", lambda *a, **kw: PassResult("sent", {"verify_due": True}))
+    argv = {
+        "run": ["run", "--event", "Stop", "--transcript", "/t/s.jsonl", "--session-id", "s"],
+        "verify": ["verify", "--tree", "/t/s.jsonl"],
+    }
+    cli.main(argv[command], env={}, out=lambda line: None)
+    assert built == [setting if setting == "from_setting" else None]

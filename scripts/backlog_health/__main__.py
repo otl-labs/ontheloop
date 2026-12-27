@@ -27,6 +27,7 @@ from scripts.backlog_health import census as census_mod
 from scripts.backlog_health import classify as classify_mod
 from scripts.backlog_health import escalate as escalate_mod
 from scripts.backlog_health import probe as probe_mod
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
 
 _CENSUS_ARTIFACT = "census.json"
 _PROBE_ARTIFACT = "probe.json"
@@ -90,14 +91,18 @@ def cmd_probe(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_episodes(args: argparse.Namespace, *, dry_run: bool) -> dict[str, dict[str, Any]]:
+def _run_episodes(
+    args: argparse.Namespace, *, dry_run: bool, results: dict[str, dict[str, Any]] | None = None
+) -> dict[str, dict[str, Any]]:
     """Classify escalate's own read of the open recs, joined to the probe verdicts, and run the four episodes."""
     handoff = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
     probe_artifact = _read_json(args.artifact_dir / _PROBE_ARTIFACT)
     census_result = census_mod.run_census(repo_root=census_mod.ROOT)
     probe_verdicts = escalate_mod.rejoin_probe_verdicts(handoff, probe_artifact, census_result)
     classification = classify_mod.classify_all(census_result, probe_verdicts)
-    return escalate_mod.run_all_episodes(census_result, classification, census_result["open_rows"], dry_run=dry_run)
+    return escalate_mod.run_all_episodes(
+        census_result, classification, census_result["open_rows"], dry_run=dry_run, results=results
+    )
 
 
 def _assert_clear(args: argparse.Namespace) -> int:
@@ -115,8 +120,12 @@ def _assert_clear(args: argparse.Namespace) -> int:
 def cmd_escalate(args: argparse.Namespace) -> int:
     if args.assert_clear:
         return _assert_clear(args)
-    for source, outcome in _run_episodes(args, dry_run=args.dry_run).items():
-        print(f"{source}: {outcome['count']} findings (action={outcome['action']}, rec_id={outcome.get('rec_id')})")
+    results: dict[str, dict[str, Any]] = {}
+    try:
+        results = _run_episodes(args, dry_run=args.dry_run, results=results)
+    finally:
+        for source, outcome in results.items():
+            print(f"{source}: {outcome['count']} findings (action={outcome['action']}, rec_id={outcome.get('rec_id')})")
     return 0
 
 
@@ -149,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         args.artifact_dir = _default_artifact_dir()
     try:
         return args.handler(args)
-    except RuntimeError as exc:
+    except (RuntimeError, AcceptanceVerdictRefused) as exc:
         print(f"[backlog_health] FAIL: {exc}", file=sys.stderr)
         return 1
 

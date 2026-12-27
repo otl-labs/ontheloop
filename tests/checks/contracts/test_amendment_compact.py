@@ -200,6 +200,16 @@ def test_unreadable_and_malformed_inputs(
     assert "skipped (exempt)" in capsys.readouterr().out
 
 
+def test_an_unreadable_exemption_stops_the_tool(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = make(tmp_path, [block(f"2026-11-0{n}", f"p{n}", n) for n in range(1, 8)], "north-star.yaml")
+    before = path.read_bytes()
+    monkeypatch.setattr(ac, "exemption_problem", lambda: "rows.yaml: broken")
+    for mode in ("--write", "--check"):
+        assert run(mode, str(path)) == 1
+        assert capsys.readouterr().out == "exemption_unreadable: rows.yaml: broken\n"
+    assert path.read_bytes() == before
+
+
 def test_usage_errors_exit_2() -> None:
     for args in (["--write", "--check"], ["--rows", "0"]):
         with pytest.raises(SystemExit) as exc:

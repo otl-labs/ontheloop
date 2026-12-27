@@ -98,6 +98,53 @@ def drift_rows(plan: dict[str, Any]) -> list[tuple[str, list[str]]]:
     return sorted(rows)
 
 
+def _puts_back(drift: dict[str, Any], planned: dict[str, Any]) -> bool:
+    if "delete" in drift["actions"]:
+        return "create" in planned["actions"]
+    if not {"update", "create"} & set(planned["actions"]):
+        return False
+    before, after, unknown = planned.get("before") or {}, planned.get("after") or {}, planned.get("after_unknown") or {}
+    return any(not has_true(unknown.get(n)) and before.get(n) != after.get(n) for n in changed_names(drift))
+
+
+def _feeds_plan(address: str, drift: dict[str, Any], relevant: list[dict[str, Any]]) -> bool:
+    names = set(changed_names(drift))
+    for row in relevant:
+        if normalise_address(row["resource"]) != normalise_address(address):
+            continue
+        attribute = row.get("attribute") or []
+        if not isinstance(attribute, list):
+            raise TypeError("attribute path")
+        if "delete" in drift["actions"] or not attribute or attribute[0] in names:
+            return True
+    return False
+
+
+def acting_drift(plan: dict[str, Any]) -> list[str]:
+    """Addresses whose drift the planned changes put back, recreate or read; an unreadable entry counts."""
+    entries = plan.get("resource_drift") or []
+    if not isinstance(entries, list):
+        return ["unreadable resource_drift"]
+    planned: dict[Any, Any] = {
+        c.get("address"): c.get("change") for c in plan.get("resource_changes") or [] if isinstance(c, dict)
+    }
+    acting = []
+    for entry in entries:
+        address = entry.get("address", "") if isinstance(entry, dict) else ""
+        try:
+            drift = entry["change"]
+            acts = (
+                not drift["actions"]
+                or (address in planned and _puts_back(drift, planned[address]))
+                or _feeds_plan(address, drift, plan.get("relevant_attributes") or [])
+            )
+        except (AttributeError, KeyError, TypeError):
+            acts = True
+        if acts:
+            acting.append(str(address))
+    return sorted(acting)
+
+
 def changed_output_names(plan: dict[str, Any]) -> list[str]:
     names = []
     for name, ch in (plan.get("output_changes") or {}).items():

@@ -56,7 +56,13 @@ class TestWalkStatements:
         assert {ast.match_case, ast.TryStar, ast.AsyncFor, ast.AsyncWith, ast.While} <= {type(node) for node in expected}
         assert list(walk_statements(tree)) == expected
 
-    def test_an_expression_body_is_not_a_block(self) -> None:
+    @pytest.mark.parametrize("source", ["lambda: g", "a if b else c"], ids=["lambda", "conditional"])
+    def test_an_expression_body_is_not_a_block(self, source: str) -> None:
+        expression = ast.parse(source).body[0].value
+        assert isinstance(expression.body, ast.expr)
+        assert list(child_statements(expression)) == []
+
+    def test_an_expression_statement_holds_no_statement(self) -> None:
         call = ast.parse("f(lambda: g)").body[0]
         assert list(child_statements(call)) == []
 

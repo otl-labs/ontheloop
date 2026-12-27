@@ -98,6 +98,47 @@ class TestModuleToRepoPath:
         assert vpgc._module_to_repo_path("scripts.does_not_exist", root) is None
 
 
+class TestSourceRootsReadOnce:
+    """Each read parses pyproject.toml, so a walk over many modules reads the declaration once."""
+
+    @pytest.fixture
+    def reads(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        seen: list[Path] = []
+        real = vpgc.require_source_roots
+
+        def counted(root: Path) -> Any:
+            seen.append(root)
+            return real(root)
+
+        monkeypatch.setattr(vpgc, "require_source_roots", counted)
+        return seen
+
+    @staticmethod
+    def _view() -> nx.DiGraph:
+        graph = nx.DiGraph()
+        graph.add_edge("scripts.checks.fake.validate_thing", "scripts.hublib")
+        graph.add_edge("scripts.checks.fake.validate_thing", "scripts.checks.fake")
+        return graph
+
+    def test_audit_of_one_entry(self, tmp_path: Path, reads: list[Path]) -> None:
+        root = _make_repo(tmp_path)
+        entry = _entry("validate_thing", "scripts.checks.fake.validate_thing")
+        assert vpgc._uncovered_and_suppressed(entry, self._view(), root) == (["scripts/hublib.py"], [])
+        assert reads == [root]
+
+    def test_plan_time_seam(self, tmp_path: Path, reads: list[Path]) -> None:
+        root = _make_repo(tmp_path)
+        entries = [_entry("validate_thing", "scripts.checks.fake.validate_thing")]
+        with (
+            patch.object(vpgc, "_closure_view", return_value=self._view()),
+            patch.object(vpgc, "_gated_entries", return_value=entries),
+        ):
+            edges = [("scripts.checks.fake.validate_thing", "scripts.planned")]
+            found = vpgc.uncovered_after_edges(edges, {"scripts.planned": "scripts/planned.py"}, root)
+        assert found == {"validate_thing": ["scripts/planned.py"]}
+        assert reads == [root, root], "one for the walk and one for the entry's known paths"
+
+
 class TestClosureModules:
     """_closure_modules is REFLEXIVE (the defining module is part of its own audited surface --
     editing a check's own file must select it) and honours _PRUNED_EDGES per edge."""

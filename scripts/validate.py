@@ -23,6 +23,7 @@ import subprocess  # noqa: F401  (back-compat: patch("validate.subprocess.run") 
 import sys
 import time
 from pathlib import Path as _Path
+from typing import TYPE_CHECKING
 
 # Some callers invoke this file as a direct script path (`python scripts/validate.py`,
 # e.g. a hook or CI step) rather than as a
@@ -84,10 +85,10 @@ _FAST_TIER_BUDGET_SECONDS = selection_budget.FLOOR_TOTAL_SECONDS
 _FORCED_FULL_SUITE_CEILING_SECONDS = selection_budget.CEILING_SECONDS
 
 
-def __getattr__(name: str) -> _Path:
-    if name == "ROOT":
-        return _common.ROOT
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+ROOT: _Path
+
+if not TYPE_CHECKING:
+    __getattr__ = _common.root_alias(__name__)
 
 
 def _dispatch_check(name: str, failed: list[str]) -> None:

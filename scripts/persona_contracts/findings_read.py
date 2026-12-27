@@ -27,7 +27,7 @@ from scripts.session import merge_checks
 
 DEFAULT_REPO = "otl-labs/ontheloop"
 WORKFLOW = "persona-verdict.yml"
-TITLE = re.compile(r"^persona-verdict pull_request ([0-9a-f]{40})$")
+TITLE = re.compile(r"^persona-verdict pull_request(?:_target)? ([0-9a-f]{40})$")
 PER_PAGE = 100
 MAX_PAGES = 50
 RESULT_CAP = 1000

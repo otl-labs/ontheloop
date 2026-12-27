@@ -1,0 +1,203 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sdk-boundary-reports-what-did-not-run
+intent: >-
+  The vendor SDK boundary check says so when its last part, the ratchet, did not run (rec-5829), and reports a failed git command in move
+  detection as that failure, not as a moved importer that gained an exception (rec-5830). The release import boundary check, the one other
+  user of that move detection, reports it the same way.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-sdk-boundary-reports-what-did-not-run.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5829 (Medium, primary) with rec-5830 (Medium), both code-review follow-ups of rec-5571 in
+  one check. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:293, dec:170]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    action: Modify
+    purpose: >-
+      On the three paths where the ratchet leg never starts (the boundary files did not load, the import graph could not be built, an earlier leg
+      failed) the check declares skipped with the reason and prints a SKIP line, through a new _skip_ratchet that the two present ratchet skips also
+      use. _moves reads the return codes of its three git calls and returns (moves, error); on an error _leg_ratchet keeps the removal rules, which
+      need no moves, and adds one "move detection failed" error in place of the adapter-location and exception rules. Every present error text stays,
+      and the check fails wherever it failed before.
+    new_imports: []
+  - file: tests/checks/deps/test_validate_vendor_sdk_boundary.py
+    action: Modify
+    purpose: >-
+      Three new tests (7 cases): the skip on each of the three paths; a real git add failure from an empty nested repository; and each of the three git
+      calls failing in turn, with the removal rules still applied. No present test changes.
+    new_imports: []
+  - file: scripts/checks/contracts/release_import_boundary.py
+    action: Modify
+    purpose: >-
+      validate_release_import_boundary takes (moves, error) from _moves. On an error it fails with "move detection failed" and that error, and returns
+      before unfunded(), which would name every moved import as a new one. As today it asks for moves only when the head has an edge that the base
+      lacks. Nothing else changes.
+    new_imports: []
+  - file: tests/checks/contracts/test_release_import_boundary.py
+    action: Modify
+    purpose: >-
+      One new test: a moved importer passes, and beside an empty nested repository the check gives one error that names the git failure and no
+      "ships but imports" error. No present test changes.
+    new_imports: []
+bundled_recommendations: [rec-5829, rec-5830]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check's own reporting; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - When the boundary files do not load, the import graph cannot be built, or an earlier leg fails, the check still fails, declares skipped with that reason, and prints it.
+  - A failed rev-parse, add or diff in move detection gives one error in each of the two checks that use it, which names the command, its exit code and git's last line, and no "gained exception" or "ships but imports" error.
+  - A removed family, name, contract or root package is still reported when move detection fails.
+  - On a healthy repository, and for every present test of both checks, the result does not change.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance test of rec-5829, on its three paths.
+    command: bin/venv-python -m pytest -q tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_ratchet_reported_skipped_when_earlier_leg_fails
+    expected: 3 passed (one test, 3 cases); red before (the test is not found).
+    fix_if: a path declares examined or nothing; correct validate_vendor_sdk_boundary
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The acceptance test of rec-5830, each git call in turn, and the second check.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_move_detection_failure_is_reported
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_every_git_call_of_move_detection_is_checked
+      tests/checks/contracts/test_release_import_boundary.py::test_move_detection_failure_is_reported
+    expected: 5 passed, from three tests (1 + 3 + 1 cases); red before (the tests are not found).
+    fix_if: a return code is not read, or the exception rules still run on an empty move list; correct _moves, _leg_ratchet or validate_release_import_boundary
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: The new tests fail on the merge base's checks for the reason rec-5830 gives, and every present test passes there.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      T="tests/checks/deps/test_validate_vendor_sdk_boundary.py tests/checks/contracts/test_release_import_boundary.py"
+      for f in $T; do cp "$R/$f" "$W/$f"; done; cd "$W"
+      if "$R/bin/venv-python" -m pytest -q -n 4 $T > "$O"; then echo "not red before"; exit 1; fi
+      grep -E "^FAILED" "$O"; grep -c "ailed: git add exited 128 (' in 'Vendor SDK boundary: vendor-sdk-freeze-aws gained exception" "$O"
+      grep -c "ailed: git add exited 128 (' in 'Release import boundary: scripts.renamed ships but imports" "$O"; tail -1 "$O"
+    expected: >-
+      exit 0. The eight cases of steps 1 and 2 fail and no other, and both counts are 1: the old checks answer the git failure with "gained exception"
+      and "ships but imports".
+      Run it on the committed build.
+    fix_if: a new test passes on the old check, then it tests nothing; or a present test fails, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 4
+    phase: pre-deploy
+    action: Each check is fully covered by its own test file, this repository passes both with the ratchet examined, and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/deps/validate_vendor_sdk_boundary.py scripts/checks/contracts/release_import_boundary.py
+      O=$(mktemp -d)
+      cat > "$O/probe.py" <<'EOF'
+      from scripts.checks import registry
+      from scripts.checks.contracts.release_import_boundary import validate_release_import_boundary
+      from scripts.checks.deps.validate_vendor_sdk_boundary import validate_vendor_sdk_boundary
+
+      for check in (validate_vendor_sdk_boundary, validate_release_import_boundary):
+          failed: list[str] = []
+          check(failed)
+          print(failed, registry.pop_declaration())
+      EOF
+      PYTHONPATH="$(pwd)" bin/venv-python "$O/probe.py"
+      test "$(git diff --numstat origin/main...HEAD -- tests | awk '{n += $2} END {print n + 0}')" = 0
+      echo no_test_line_removed
+    expected: >-
+      the first command maps both files and passes at 100%; the probe prints, for each check, an empty list and a declaration of kind examined, and no
+      SKIP line; the last line prints. Run it on
+      the committed build.
+    fix_if: a line is not covered; the ratchet is skipped on a healthy tree; or a present test changed, then restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every full tier runs this check and its tests, and the diff exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree. A run that times out or does not finish is blocked, never a pass; start it again.
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: a ratchet leg that did not run is declared skipped, with the reason
+    verification_step: 1
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_ratchet_reported_skipped_when_earlier_leg_fails
+    red_green_expectation: red before (examined, or nothing declared), green after
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: a git failure in move detection is reported as that, not as a new import
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_move_detection_failure_is_reported
+    red_green_expectation: red before (the moved importer is named as a new import), green after
+constraints:
+  - No present test, assertion, error text or rule is changed or removed (Decisions 181 and 235). No failure becomes a pass.
+  - rec-5831 (malformed inputs) and rec-7342 (the unread return codes in _leg_packages and _read) are not carried.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Consult 2026-12-26 (blind): declare skipped on all three paths; read all three git return codes; keep the removal rules; test with a real git failure; one plan for both recs, as they are the same check's reporting. Adopted."
+  - "One declaration per check: skipped replaces the examined count of the earlier legs when one of them fails. Nothing is lost by it: the row reads failed whatever is declared, and the two present ratchet skips already replace the count."
+  - "Left as they are: a diff base that raises, and boundary files that do not load at the base. There the ratchet leg started and fails with its own error, which names the base."
+  - "The full-tier range runner (_range_legs.py) takes the failures of a leg before its declaration, so a skipped declaration beside a failure stays a failure."
+  - "Second user: release_import_boundary.py imports _moves and has the defect rec-5830 describes. The scout found it. It is in this plan because the two files must change together; rec-6863 later gives the helpers one shared home."
+  - "Order: PLAN-bad-base-archive-is-reported (rec-6862) and PLAN-split-outside-roots-is-paid (rec-6909), both unbuilt, edit release_import_boundary.py and its test in other functions; whichever builds second merges main in."
+  - "What gets stricter: a git failure in move detection fails the vendor SDK check even when nothing moved. Before, it passed unless an importer had moved. git add exits 128 on an empty nested repository in the work tree (git 2.43.0, measured)."
+  - "rec-7342 (Medium, filed with this plan): two more git calls in this check pass when git fails. rec-5831 (Low) replaces a present assertion and gets its own plan afterwards."
+  - "No open pull request touches a file in scope (checked 2026-12-26)."
+  - "Graduated shards kept as they are, each names another test of the two test files: vendor-sdk-exceptions-never-grow, vendor-sdk-new-import-outside-adapter-fails, release-import-boundary-never-grows."
+  - "Decision-scout round 1 FLAGS_FOUND, one WARN (Decision 59: a second caller of _moves was out of scope); fixed by taking that caller in. Round 2 NO_FLAGS; CITE dec:293, dec:170. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.1 2/5."
+  - "red_overlap 2026-12-26 after preflight: verdict clear, no reds."
+  - "Prototype: /mnt/project-files/project-config/rec-5829/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 4 pass on it; the full tier was not run on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:09245c14cd31d6aa7b5e59f9e7e3c9cfe59b8c28737ac9498ebbbdaed09dc325"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:839a8b88006453ab5567a5671d5955f0ac487d91ff7c9564f0db62ce9928d4ee"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160791590667"
+    findings:
+      - {id: "5d:verification_plan[step=3].command", severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "the new tests assert the literal git add exited 128 directly on the one error string, as the prototype does, and not through _fails_with, or step 3's grep finds nothing", disposition: build-note}
+      - {id: "5d:verification_plan[step=3].expected", severity: nit, origin: mechanical, anchor: "verification_plan[step=3].expected", subject: "the faked git calls exit 3, as in the prototype, so that step 3's first count stays 1", disposition: build-note}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "a skipped declaration replaces the examined count, which the row then shows as null; the row's status stays failed", disposition: build-note}
+      - {id: "5d:context[10]", severity: nit, origin: judgement, anchor: "context[10]", subject: "the scout's warning rests on the scope boundary contract (implement-scope-boundary.yaml), which Decision 59 founded, not on that Decision's own text", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the printed SKIP line for a missing diff base becomes its full reason; the declared reasons and every error text stay as they are", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new tests first; see them fail as step 3 says.
+  - scripts/checks/deps/validate_vendor_sdk_boundary.py, _skip_ratchet and its uses, then _git_error, _moves and _leg_ratchet.
+  - scripts/checks/contracts/release_import_boundary.py, the one call of _moves.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-5829 and rec-5830; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

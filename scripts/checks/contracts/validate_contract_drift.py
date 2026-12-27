@@ -24,9 +24,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from scripts.checks import _common, registry
-from scripts.checks.contracts import _amendment_retention, _evaluator_coverage, _population, _shared
+from scripts.checks.contracts import _amendment_retention, _evaluator_coverage, _population, _ratchet, _shared
+from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.contract_rules import parse_yaml
-from scripts.paths import CONTRACTS_REL, contract, current
+from scripts.paths import CONTRACTS_REL, contract, current, role, role_rel
 from scripts.paths import contracts_dir as _contracts_dir
 
 if TYPE_CHECKING:
@@ -45,12 +46,14 @@ def validate_contract_drift(
     failed: list[str],
     contracts_dir: Path | None = None,
     router_path: Path | None = None,
+    rows_path: Path | None = None,
 ) -> None:
     """Gate on contract drift: reject ritual (A/B/C) and Class D contract YAMLs that violate
     CD.25 or the Class D population contract.
 
     contracts_dir / router_path: overrides for test isolation (default to ROOT/docs/contracts
-    and ROOT/docs/contracts/file-router.yaml respectively).
+    and ROOT/docs/contracts/file-router.yaml respectively). rows_path: this project's own rows; an override of
+    contracts_dir without it reads none, never the real file.
     """
     print("\n=== Contract drift gate (CD.25 + T2.56 population gate) ===")
 
@@ -61,6 +64,7 @@ def validate_contract_drift(
         registry.skipped(f"{target_dir} does not exist")
         return
 
+    rows = role(_evaluator_coverage.ROWS_ROLE) if rows_path is None and contracts_dir is None else rows_path
     router = router_path if router_path is not None else contract("file-router.yaml")
 
     root_str = str(project_root)
@@ -161,7 +165,7 @@ def validate_contract_drift(
                 live_table, live_table_ok = loaded_table, True
         coverage_rows: dict[str, _evaluator_coverage.CoverageRow] = {}
         if (target_dir / _CONTRACT_POPULATION).is_file():
-            loaded_rows = _evaluator_coverage.load_coverage_from(target_dir / _CONTRACT_POPULATION)
+            loaded_rows = _evaluator_coverage.combined_coverage(target_dir / _CONTRACT_POPULATION, rows)
             if isinstance(loaded_rows, str):
                 failed.append(f"Contract drift (coverage): {loaded_rows}")
             else:
@@ -428,15 +432,24 @@ def validate_contract_drift(
         else:
             print("  advisory-SKIP: Pass 2 (diff-aware) checks skipped -- origin/main unreachable.")
 
-        # ---- ratchet (contract-population.yaml's two pins: grandfathered_max,
-        # status_active_max) ----
-        pins, pin_errors = _population.validate_ratchet_pins(target_dir)
-        for err in pin_errors:
-            failed.append(f"Contract drift (ratchet): {err}")
-        if baseline_available:
-            for key in pins:
-                for err in _population.check_pin_direction(key, target_dir, pins[key], base_reader=_base_reader):
-                    failed.append(f"Contract drift (ratchet): {err}")
+        # ---- ratchet (the rows file's two pins: grandfathered_max, status_active_max) ----
+        pins, pin_errors = _population.validate_ratchet_pins(rows)
+        pin_errors += _ratchet.pins_in_contract(target_dir / _CONTRACT_POPULATION)
+        if baseline_available and rows is not None:
+            rows_base = role_rel_at_ref(project_root, str(merge_base), _evaluator_coverage.ROWS_ROLE)
+            pin_errors += _ratchet.pins_lost(rows, _base_reader, rows_base)
+            for key, pin in pins.items():
+                pin_errors += _population.check_pin_direction(key, rows, pin, base_reader=_base_reader, base_rel=rows_base)
+        failed.extend(f"Contract drift (ratchet): {err}" for err in pin_errors)
+        if baseline_available and rows is not None and rows.is_file():
+            rows_rel = role_rel(_evaluator_coverage.ROWS_ROLE)
+            try:
+                log_errors = _amendment_retention.rows_file_messages(rows_rel, _base_reader(rows_base), rows.read_bytes())
+            except OSError as exc:
+                log_errors = [f"{rows_rel}: {exc}"]
+            failed.extend(f"Contract drift (amendment): {err}" for err in log_errors)
+        if not pins and not pin_errors:
+            print("  Ratchet: not examined -- no pins are listed for this project.")
 
         # ---- pin-vs-census equality binding: every pin must EQUAL its live census bucket,
         # never merely be >= it (acceptance criterion 4). Suppressed when any contract was

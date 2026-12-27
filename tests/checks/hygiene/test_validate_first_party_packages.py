@@ -43,6 +43,11 @@ def test_root_namespace_directory_fails(tmp_path: Path) -> None:
     assert "tools/x.py" in "\n".join(_run(["tools/x.py"], root=_tmp_root(tmp_path)))
 
 
+def test_the_fix_for_an_unlisted_name_points_at_the_declaration(tmp_path: Path) -> None:
+    (message,) = _run(["newpkg/__init__.py"], root=_tmp_root(tmp_path))
+    assert "pyproject.toml [tool.mypy] files and .importlinter root_packages" in message
+
+
 def test_root_module_file_fails(tmp_path: Path) -> None:
     text = "\n".join(_run(["helper.py", "extra.pth"], root=_tmp_root(tmp_path)))
     assert "helper.py" in text

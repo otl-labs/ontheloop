@@ -42,7 +42,7 @@ import sys
 import xml.etree.ElementTree as ET  # noqa: F401 -- imported-name trap; patch("...ET.parse") test target
 from datetime import date
 from pathlib import Path
-from typing import Optional, cast
+from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
@@ -148,7 +148,7 @@ _LAZY_DECISIONS_NAMES = frozenset(
 )
 
 
-def __getattr__(name: str):
+def _lazy_attr(name: str):
     # PEP 562 lazy re-export (rec-2729): an eager `from ... import name` binds a value once, at
     # this facade's first import -- under pytest-randomly, if that first import lands while a test
     # has mock.patch()-ed the submodule symbol, the facade permanently captures the Mock for the
@@ -157,6 +157,17 @@ def __getattr__(name: str):
     if name in _LAZY_DECISIONS_NAMES:
         return getattr(_decisions, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if TYPE_CHECKING:
+    from scripts.ops_portal.decisions import (  # noqa: F401
+        _fetch_decision_from_reader,
+        backfill_decisions_from_md,
+        file_decision,
+        update_decision,
+    )
+else:
+    __getattr__ = _lazy_attr
 
 
 def _feature_flags_yaml() -> Path:

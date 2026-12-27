@@ -500,3 +500,127 @@ def test_adapter_outside_root_packages_exempts_nothing(repo: Repo, monkeypatch: 
 
 def test_families_leg_needs_a_parsed_config() -> None:
     assert vsb._leg_families(REPO, vsb._Snap()) == []
+
+
+def _break_load(repo: Repo) -> None:
+    repo.write(".importlinter", "not an ini file\n")
+
+
+def _break_graph(repo: Repo) -> None:
+    repo.write("src/core.py", "def (:\n")
+
+
+def _break_families(repo: Repo) -> None:
+    repo.boundary(vendor_families={**_BOUNDARY["vendor_families"], "aws": ["boto3"]})
+
+
+@pytest.mark.parametrize(
+    ("break_it", "reason"),
+    [
+        (_break_load, "the boundary files did not load"),
+        (_break_graph, "the import graph could not be built"),
+        (_break_families, "an earlier leg failed"),
+    ],
+)
+def test_ratchet_reported_skipped_when_earlier_leg_fails(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], break_it: Any, reason: str
+) -> None:
+    break_it(repo)
+    registry.pop_declaration()
+    assert _check(repo, monkeypatch)
+    declared = registry.pop_declaration()
+    assert declared is not None and (declared.kind, declared.reason) == ("skipped", f"{reason}; the ratchet leg did not run")
+    assert f"  SKIP: {reason}; the ratchet leg did not run (ratchet leg)\n" in capsys.readouterr().out
+
+
+def _move_an_importer(repo: Repo) -> None:
+    (repo.path / "scripts/legacy.py").rename(repo.path / "scripts/moved.py")
+    repo.linter({**_EDGES, "aws": ["src.store.adapter -> botocore", "scripts.moved -> boto3"]})
+
+
+def test_move_detection_failure_is_reported(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _move_an_importer(repo)
+    assert _check(repo, monkeypatch) == []
+    repo.git("init", "-q", "nested")
+    (error,) = _check(repo, monkeypatch)
+    assert "move detection failed: git add exited 128 (" in error and "ratchets were not evaluated" in error
+
+
+@pytest.mark.parametrize("command", ["rev-parse", "add", "diff"])
+def test_every_git_call_of_move_detection_is_checked(repo: Repo, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    _move_an_importer(repo)
+    repo.linter(
+        {"aws": ["src.store.adapter -> botocore", "scripts.moved -> boto3"], "llm": []}, fams={"aws": ["boto3", "botocore"]}
+    )
+    real = vsb._run
+
+    def run(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 3, "", "") if args[0] == command else real(root, *args, env=env)
+
+    monkeypatch.setattr(vsb, "_run", run)
+    errors = vsb._leg_ratchet(repo.path, repo.base, vsb._load(repo.path, None), vsb._load(repo.path, repo.base), ["."])
+    assert any("contract vendor-sdk-freeze-llm was removed" in e for e in errors), "removals need no move detection"
+    assert f"move detection failed: git {command} exited 3 (no message); the adapter-location" in errors[-1]
+    assert not any("gained exception" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("ls-files", "the files cannot be listed: git ls-files exited 3 (no message)"),
+        ("ls-tree", "docs/contracts/import-boundary.yaml (BASE) cannot be read: git ls-tree exited 3 (no message)"),
+        ("show", "docs/contracts/import-boundary.yaml (BASE) cannot be read: git show exited 3 (no message)"),
+    ],
+)
+def test_unreadable_git_listing_or_base_fails(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, command: str, expected: str
+) -> None:
+    real = vsb._run
+
+    def run(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 3, "", "") if args[0] == command else real(root, *args, env=env)
+
+    assert _check(repo, monkeypatch) == []
+    monkeypatch.setattr(vsb, "_run", run)
+    failed = _check(repo, monkeypatch)
+    assert failed[0].startswith(f"Vendor SDK boundary: {expected.replace('BASE', repo.base)}")
+    assert len(failed) == (1 if command == "ls-files" else 3), "one entry for each file that cannot be read"
+
+
+def test_a_base_that_git_cannot_find_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.linter({**_EDGES, "aws": [*_EDGES["aws"], "scripts.other -> boto3"]})
+    failed = _check(repo, monkeypatch, base="0" * 40)
+    assert len(failed) == 3 and all("cannot be read: git ls-tree exited " in f for f in failed)
+
+
+@pytest.mark.parametrize(
+    ("rel", "content", "expected"),
+    [
+        ("setup.cfg", b"no section\n", "setup.cfg does not parse, so whether it shadows .importlinter is unknown"),
+        ("setup.cfg", b"\xff", "setup.cfg (HEAD) cannot be read"),
+        ("pyproject.toml", b"a = [", "pyproject.toml does not parse, so whether it shadows .importlinter is unknown"),
+        ("docs/contracts/ports.yaml", b"a: [", "docs/contracts/ports.yaml (HEAD) does not parse"),
+        ("docs/contracts/ports.yaml", b"- 1\n", "docs/contracts/ports.yaml (HEAD) has no ports list"),
+        ("docs/contracts/ports.yaml", b"\xff", "docs/contracts/ports.yaml (HEAD) cannot be read"),
+        ("docs/contracts/ports.yaml", None, "docs/contracts/ports.yaml (HEAD) is absent"),
+        (".importlinter", b"\xff", ".importlinter (HEAD) cannot be read"),
+        ("docs/contracts/import-boundary.yaml", b"\xff", "docs/contracts/import-boundary.yaml (HEAD) cannot be read"),
+    ],
+)
+def test_malformed_inputs_fail_as_entries(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, rel: str, content: bytes | None, expected: str
+) -> None:
+    if content is None:
+        (repo.path / rel).unlink()
+    else:
+        (repo.path / rel).write_bytes(content)
+    (error,) = _check(repo, monkeypatch)
+    assert error.startswith(f"Vendor SDK boundary: {expected}")
+
+
+def test_broken_ports_at_base_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write("docs/contracts/ports.yaml", "a: [")
+    repo.commit()
+    repo.ports(_PORTS)
+    (error,) = _check(repo, monkeypatch)
+    assert error.startswith(f"Vendor SDK boundary: docs/contracts/ports.yaml ({repo.base}) does not parse")

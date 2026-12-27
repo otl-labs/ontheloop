@@ -8,6 +8,7 @@ import yaml
 
 from scripts.checks.verification import _vp_replay_rule_v
 from tests.checks.verification.validate_vp_replay.conftest import _RedBeforeFixture, validate_vp_replay
+from tests.fixtures.contract_comments import comment_above
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -57,10 +58,11 @@ def test_hermetic_whole_directory_in_scope_step_is_refused(tmp_path: Path) -> No
 
 
 def test_contract_names_the_rule_v_lint() -> None:
-    contract = yaml.safe_load((_ROOT / "docs/contracts/vp-red-before.yaml").read_text(encoding="utf-8"))
+    text = (_ROOT / "docs/contracts/vp-red-before.yaml").read_text(encoding="utf-8")
+    contract = yaml.safe_load(text)
     assert "rule_v_lint" in contract
     assert "rule_v_lint" in contract["hermetic_authoring"]
-    assert "validate_hermetic_fast_tier_collectability" in contract["rule_v_lint"]
+    assert "validate_hermetic_fast_tier_collectability" in comment_above(text, "rule_v_lint")
     assert contract["contract"]["contract_version"] >= 10
     assert any("rule_v_lint" in str(entry) for entry in contract["amendment_log"])
 

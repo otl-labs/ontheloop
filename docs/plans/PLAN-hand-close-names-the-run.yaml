@@ -1,0 +1,125 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: hand-close-names-the-run
+intent: >-
+  When the trailer-closure job leaves a rec open and prints the command that closes it by hand, that command names the workflow
+  run it came from. Today it takes the last number of the run's URL, so a URL that ends in a job or an attempt gives a wrong
+  id, and a URL that names no workflow run can give one too (rec-6408).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-hand-close-names-the-run.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6408 (Medium, ws-release-prep), a review finding on the build of rec-3096. No
+  tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:186, dec:201, dec:316, dec:55]
+scope:
+  - file: scripts/ops_portal/closure_refusal.py
+    action: Modify
+    purpose: >-
+      _basis_flags reads the run id as the digits after /actions/runs/ in the path of an http(s) URL, through one module-level
+      pattern, whatever follows them - nothing, a slash, /job/<id>, /attempts/<n>, a query or a fragment. Any other text prints
+      the approval-ref line it already prints: the recover sentence, an id that is not all digits, a check run's page
+      (/<owner>/<repo>/runs/<id>) and a URL that only carries a run's path in its query. The two lines it prints do not change.
+      112 of 500 source lines at planning, 114 in the scratch build.
+  - file: tests/ci_rca/test_trailer_refusal_next_step.py
+    action: Modify
+    purpose: >-
+      Adds rec-6408's acceptance node, test_basis_flags_ignores_job_and_attempt_suffix (eight URL forms of run 123, each compared
+      with the whole printed line), and test_basis_flags_prints_the_approval_ref_when_the_url_names_no_run (eight texts that name
+      no run). The _run helper's input https://x/runs/1 becomes https://x/actions/runs/1, the shape the job writes; no
+      assertion changes.
+bundled_recommendations: [rec-6408]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "For a workflow run's URL, with or without a job, an attempt, a query or a fragment after the id, the printed command carries --verdict-run with exactly that run's id."
+  - "For a text that is not a workflow run's http(s) URL the printed command carries --closure-approval-ref and no --verdict-run."
+  - "For the two texts produced today (the job's run URL and the recover sentence) the printed command is what it is on main."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The printed basis names the run and nothing else. The first node is rec-6408's acceptance.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ci_rca/test_trailer_refusal_next_step.py::test_basis_flags_ignores_job_and_attempt_suffix"
+      "tests/ci_rca/test_trailer_refusal_next_step.py::test_basis_flags_prints_the_approval_ref_when_the_url_names_no_run" -q
+    expected: exit 0; red before (the nodes are absent on main, and against main's closure_refusal.py nine of the sixteen cases fail)
+    fix_if: a case fails; fix the pattern, never the expected line
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: hand-close-names-the-run
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      What the job prints for a refused or failed close still holds, the recover sentence included. hermetic: false because the
+      step re-runs a whole test file this plan changes.
+    command: >-
+      bin/venv-python -m pytest tests/ci_rca/test_trailer_refusal_next_step.py tests/test_trailer_fallback_verdict_bound.py
+      tests/test_ci_rca_lifecycle.py tests/ci_rca/test_close_recs_from_trailer.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the graduated records trailer-refusal-next-step, trailer-fallback-verdict-bound and cli-close-basis-rules already guard these nodes, and the full tier runs the files
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/closure_refusal.py
+    behavior: the hand-close command names the workflow run's own id, or no run id at all
+    verification_step: 1
+    test_selector: tests/ci_rca/test_trailer_refusal_next_step.py::test_basis_flags_ignores_job_and_attempt_suffix
+    red_green_expectation: red before (456 or 2 is printed, or the approval ref for a query), green after
+constraints:
+  - "Nothing is loosened. No assertion changes; the one edit to an existing test is the URL its helper passes in, and the id it expects stays 1."
+  - "The close gate, the CLI and the run reader (closure_gate.py, closure_verdict.py, trailer_run_verdict.py) do not change. The reader already refuses a run that is no push run of ci.yml on main, so a wrong id misleads the reader of the command and closes nothing."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Blind consult 2026-12-26 (digest outside the repository): rec-6408 gets its own plan; the id is read from the /actions/runs/ segment and never guessed. Adapted: whatever follows the id is accepted, because the segment after /actions/runs/ is always the run id, and one pattern does it without urlsplit, which raises on a malformed host."
+  - "Producers of the text, both unchanged: scripts/rec_trailer_acceptance.py cmd_close (https://github.com/<repo>/actions/runs/<id>, or unknown) and scripts/session/merge_step.py cmd_recover (a sentence). Neither has a suffix today, so this is hardening."
+  - "Other readers of a run id stay as they are: scripts/ci/convergence_classify.py (display only, another area's file) and scripts/checks/verification/proof_evidence.py (a whole-URL match that also tells a job apart)."
+  - "Scratch build on main 42942b7d: 100 nodes pass across VP 2's four files. Its diff is a reference outside the repository: /mnt/project-files/ci-red-closure/rec-6408/PROTOTYPE.diff. The full tier was not run on it."
+  - "Breadth: selection_budget reads breadth_waived (129 test files, test half 107 to 405 s), because closure_refusal.py is imported by the trailer closure code; declared here."
+  - "Graduated shards whose test file this plan extends, both kept: trailer-refusal-next-step and cli-close-basis-rules."
+  - "No file is shared with the unbuilt plans PLAN-proof-tag-reads-every-holder (rec-7308) and PLAN-monitor-cleared-needs-a-closer (rec-6944)."
+  - "Decision-scout round 1 NO_FLAGS. CITE 186 201 316, beside the plan's own 55. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 2/5 -- The close command points at the run that holds the proof, so a hand close rests on the right evidence."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:0a46821a3b3f12123b48585fe09f6f17cb8f4315d25773010b1550df9d179cc6"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160678680543
+    findings:
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: judgement, anchor: "verification_plan[0].expected", subject: "run VP 1's nodes against main's closure_refusal.py and report how many cases fail; nine did in the scratch build", disposition: build-note}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the helper's URL has no owner or repo segment, so do not anchor the pattern on /<owner>/<repo>/; re-run the existing node with the new URL to show its assertion holds", disposition: build-note}
+      - {id: "5b:plan_obligations.unbuilt_same_file", severity: nit, origin: judgement, anchor: "context", subject: "if PLAN-monitor-cleared-needs-a-closer has merged by then, run plan_obligations again and confirm that it shares no file", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "print the command for the job's run URL and for the recover sentence on main and after the change, and report that they are the same", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "tests/ci_rca/test_trailer_refusal_next_step.py -- write the two nodes and see VP 1 fail against main's module."
+  - "scripts/ops_portal/closure_refusal.py -- add the pattern and use it in _basis_flags. Change the helper's URL. Run VP 1 and 2."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6408 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the command takes the URL's last number again.

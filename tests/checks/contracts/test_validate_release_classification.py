@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import _structural_assumptions
 from scripts.checks.contracts import validate_release_classification as mod
 
 RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
@@ -289,6 +290,15 @@ def test_live_table_classifies_every_tracked_file() -> None:
     assert declaration is not None and declaration.kind == "examined" and declaration.count > 0
 
 
+def test_session_probes_do_not_ship() -> None:
+    probes = ["scripts/session/deployment_approval_probe.py", "scripts/session/workflow_dispatcher_probe.py"]
+    table = mod.release_table.load()
+    assert [table.resolve(p).bucket for p in probes] == [RO, RO]
+    assert table.resolve("scripts/session/merge_step.py").bucket == CE
+    excused = [row["location"] for row in _structural_assumptions.load_structural_assumptions()]
+    assert excused and not set(probes) & set(excused)
+
+
 def test_live_table_fails_on_new_unclassified_contract() -> None:
     failed: list[str] = []
     mod.validate_release_classification(failed, paths=[*cached_paths(), "docs/contracts/zz-probe.yaml"])
@@ -563,3 +573,47 @@ def test_destinations_count_skips_without_base(tmp_path: Path) -> None:
     no_stays_homes = {"instance": HOMES["instance"], "settings": HOMES["settings"]}
     failed = run(tmp_path, led(small, no_stays_homes), FILES, base_text=led(small))
     assert any("no 'stays' home" in f for f in failed)
+
+
+FALLING = ["src/app/a.py", "src/app/b.py", "src/run.py", "src/z.py"]
+
+
+def shipping(rows: list[Any] | None = None) -> str:
+    dirs, both = {"src/": RO, "src/app/": CE}, {"src/run.py": {"candidate": CE, "rec": "rec-1"}, "src/z.py": split([CE, RO])}
+    return mk(dirs, both, pins={"split_max": 1, "candidate_max": 1}, amendment_log=rows or [])
+
+
+def amended(*summaries: Any) -> list[dict[str, Any]]:
+    return [{"date": "2026-01-01", "semantic_break": False, "change_class": "correction", "summary": s} for s in summaries]
+
+
+def test_demoted_shipping_row_needs_a_reason(tmp_path: Path) -> None:
+    def fallen(log: Any, base_log: list[Any] | None = None) -> list[str]:
+        return run(tmp_path, mk({"src/": RO}, {}, amendment_log=log), FALLING, base_text=shipping(base_log))
+
+    failed = fallen([])
+    one = "(1 path(s), such as src/{0})".format
+    assert len(failed) == 1 and mod.DEMOTED_FIX in failed[0]
+    assert f"src/app/ (2 path(s), such as src/app/a.py), src/run.py {one('run.py')}, src/z.py {one('z.py')}" in failed[0]
+    said = amended("rec-7: src/app/, src/run.py and src/z.py stay out.")
+    assert fallen(said) == []
+    assert fallen([*amended("PLAN-x: src/app/ stays out."), *amended("Decision 9: src/z.py, src/run.py.")]) == []
+    for log in (
+        "x",
+        ["x"],
+        amended(3),
+        amended("src/app/, src/run.py and src/z.py stay out."),
+        amended("rec-7: src/app/a.py, src/run.pyi, docs/src/z.py"),
+    ):
+        assert len(fallen(log)) == 1, log
+    assert len(fallen(said, said)) == 1, "a row the base already holds settles nothing new"
+
+
+def test_a_path_that_keeps_a_row_is_not_demoted(tmp_path: Path) -> None:
+    moved = mk({"src/": RO}, {"src/app/a.py": CE, "src/app/b.py": CE, "src/run.py": CE, "src/z.py": RSD})
+    assert run(tmp_path, moved, FALLING, base_text=shipping()) == []
+    base = mk({"src/": CE}, {})
+    bare = run(tmp_path, reasoned({}), PATHS, base_text=base)
+    assert len(bare) == 1 and "no reason for" in bare[0], "an override row answers to the reasons leg alone"
+    assert run(tmp_path, reasoned(BOTH), PATHS, base_text=base) == []
+    assert run(tmp_path, reasoned(BOTH), PATHS, base_text=mk({}, {})) == []
