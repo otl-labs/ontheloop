@@ -6,7 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.checks.iam_tf.validate_boundary_attached import _resolve_name, validate_boundary_attached
+from scripts.paths import use_project
 from tests.fixtures.declared_outcome import declared
+from tests.fixtures.project_root import make_fixture_project
 
 _BOUNDARY_ARN = '"arn:aws:iam::1234567890:policy/agent-platform-github-ci-apply-boundary"'
 
@@ -109,6 +111,7 @@ resource "aws_iam_role" "platform_admin" {{
   name = "PlatformAdmin"
 }}
 """
-    assert len(_run(tmp_path, tf)) == 1
-    with patch("scripts.checks._common.ROOT", tmp_path):
+    root = make_fixture_project(tmp_path)
+    assert len(_run(root, tf)) == 1
+    with use_project(root):
         assert declared(validate_boundary_attached) == ("examined", 2)
