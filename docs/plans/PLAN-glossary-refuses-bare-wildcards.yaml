@@ -1,0 +1,179 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: glossary-refuses-bare-wildcards
+intent: >-
+  A project's glossary rows file cannot switch the unqualified-word rule off by accident. An identifiers entry that is only the relative word
+  before a wildcard, which today passes and exempts every compound of the word, is refused and named (rec-7231, rec-7194), and each defect of
+  that list has a message of its own that a test pins (rec-7234).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-glossary-refuses-bare-wildcards.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7231 (Low, ws-release-prep), a code review finding of PR 3617 (rec-6774). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235, dec:240]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/_glossary_words.py
+    action: Modify
+    purpose: >-
+      identifiers() drops an entry that is a bare relative word once its trailing wildcard and hyphens are taken off, beside the bare word it
+      drops today. The check and the rec portal's glossary_lint both read the list through it, so neither lets such an entry exempt text. The
+      docstring says so.
+    new_imports: []
+  - file: scripts/checks/contracts/validate_glossary.py
+    action: Modify
+    purpose: >-
+      _identifiers gives each defect its own finding, in place of one sentence for all: a value that is no list, a missing needed name (as
+      today), an entry the shared filter refuses (named), and a name listed twice (named). Every value refused today is still refused.
+    new_imports: []
+  - file: tests/checks/contracts/test_validate_glossary.py
+    action: Modify
+    purpose: >-
+      Two new tests, test_a_wildcard_on_a_bare_word_fails (four spellings) and test_rejects_identifiers_defect_with_its_message (seven cases),
+      each comparing the whole list of identifiers findings. The seven identifiers cases of test_rejects_shape_defect, which ask only that
+      something fails, move into the second one with their values. That move is the size relief too, the file keeps its size.
+  - file: tests/checks/contracts/test__glossary_words.py
+    action: Modify
+    purpose: >-
+      One new test, test_a_wildcard_on_a_relative_word_exempts_nothing, for the shared filter; six spellings exempt nothing, and a wildcard on
+      a longer name keeps its exemption. No existing test changes.
+bundled_recommendations: [rec-7231, rec-7194, rec-7234]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check reads files and reports; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - An identifiers entry that is a relative word (either one, singular or plural, any case) followed only by a hyphen, a wildcard or both fails the check, and the finding quotes the entry.
+  - Through the shared filter such an entry exempts no text, so the rec portal's lint flags the compound as well.
+  - The real rows file with two such entries and its amendment_log row passes the check at the merge base and fails on the build.
+  - Each defect of the identifiers list is tied to its own finding by a test that compares the whole list of findings, and every defect refused today is still refused.
+  - The check is clean on the repository as it stands.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The three new tests; the first is the acceptance of rec-7231 and rec-7194, the second that of rec-7234.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_glossary.py::test_a_wildcard_on_a_bare_word_fails
+      tests/checks/contracts/test_validate_glossary.py::test_rejects_identifiers_defect_with_its_message
+      tests/checks/contracts/test__glossary_words.py::test_a_wildcard_on_a_relative_word_exempts_nothing
+    expected: exit 0 with 17 passed; red before (none of the three is on main)
+    fix_if: a case fails; correct the filter or the finding, never the asserted list
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      On the real files, in a scratch worktree, the rows file gets two bare wildcards and a log row. The merge base passes it, the build names
+      both. Then three faults go into the build one at a time and each turns its own cases red. The project root of each run is the worktree
+      W, never this checkout. Local session, no cloud identity; about 50 seconds.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      BASE=$(git merge-base HEAD origin/main); BUILD=$(git rev-parse HEAD)
+      git worktree add --detach "$W" "$BASE" --quiet
+      V=scripts/checks/contracts/validate_glossary.py; G=scripts/checks/contracts/_glossary_words.py; ROWS=ontheloop/glossary/read_as.yaml
+      T="tests/checks/contracts/test_validate_glossary.py tests/checks/contracts/test__glossary_words.py"
+      py() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" "$@"; }
+      printf '%s\n' 'from scripts.checks.contracts.validate_glossary import validate_glossary' 'validate_glossary([])' > "$O/check.py"
+      WIDE=( "platform-*" "product*" )
+      wide() { sed -i "s/^identifiers:\$/&\n  - ${WIDE[0]}\n  - ${WIDE[1]}/" $ROWS; sed -i 's/^amendment_log:$/&\n  - {date: "2026-12-27", summary: "two wildcards"}/' $ROWS; py "$O/check.py" | tee "$O/out"; git checkout -q -- $ROWS; }
+      red() { sed -i "$2" "$1"; if git diff --quiet; then exit 1; fi; py -m pytest -q -n 4 $T > "$O/log" 2>&1 || true; git checkout -q -- .; grep '^FAILED' "$O/log" | sed 's/.*:://; s/\[.*//; s/ - .*//' | sort | uniq -c | tee "$O/red"; }
+      cd "$W"
+      wide; grep -q '  PASS: ' "$O/out"
+      git checkout -q --detach "$BUILD"
+      wide; for e in "${WIDE[@]}"; do grep -qF "FAIL: identifiers entry '$e' is refused" "$O/out"; done
+      test "$(grep -c 'FAIL: ' "$O/out")" = 2
+      red $G 's/\.rstrip("\*-")//'; grep -q ' 4 test_a_wildcard_on_a_bare_word_fails' "$O/red"; grep -q ' 6 test_a_wildcard_on_a_relative_word_exempts_nothing' "$O/red"
+      red $V 's/^        for entry in listed$/        for entry in []/'; grep -q ' 3 test_rejects_identifiers_defect_with_its_message' "$O/red"
+      red $V 's/ if known\.count(name) > 1\]$/ if False]/'; grep -q ' 1 test_rejects_identifiers_defect_with_its_message' "$O/red"
+      echo wildcards_refused
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: the merge base already refuses the entries, then it has the change; a fault no longer applies, then its sed line has to follow the source; or a count is lower, then a case fails for another reason
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which has the change once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Both changed modules are fully covered, their suites and the portal lint's pass, the check is clean on this repository, and the test file
+      is measured against its size limit. Local session, no cloud identity; about 1 minute.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/validate_glossary.py scripts/checks/contracts/_glossary_words.py
+      bin/venv-python -m pytest -q -n 4 tests/checks/contracts/test_validate_glossary.py tests/checks/contracts/test__glossary_words.py tests/checks/contracts/test__glossary_stock.py tests/ops_data_portal/test_advisory_lints.py
+      bin/venv-python -c "from scripts.checks.contracts.validate_glossary import validate_glossary as v; f = []; v(f); assert f == [], f"
+      N=$(bin/venv-python -m scripts.roadmap.plan_obligations --plan docs/plans/PLAN-glossary-refuses-bare-wildcards.yaml | sed -n 's/.*test_validate_glossary.py: \([0-9]*\) of 500 SLOC.*/\1/p')
+      echo "test file: $N of 500 SLOC"; test "$N" -le 500
+      echo neighbours_hold
+    expected: every command passes and the last line prints. Run it on the committed build and state the printed size in the build report.
+    fix_if: a changed line is not covered, then add its case; a present test fails, then correct the check; or the size is over 500, then all seven old cases have not left _DEFECTS with their functions, never drop a case or raise the limit
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites that every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier on the committed build, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/validate_glossary.py
+    behavior: a wildcard on a bare relative word fails the check and is named
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_glossary.py::test_a_wildcard_on_a_bare_word_fails
+    red_green_expectation: red before (the check passes such an entry), green after
+  - source: scripts/checks/contracts/validate_glossary.py
+    behavior: each defect of the identifiers list gives its own finding
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_glossary.py::test_rejects_identifiers_defect_with_its_message
+    red_green_expectation: red before (one sentence stands for four defects), green after
+  - source: scripts/checks/contracts/_glossary_words.py
+    behavior: a refused entry exempts no text, and a wildcard on a longer name still does
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__glossary_words.py::test_a_wildcard_on_a_relative_word_exempts_nothing
+    red_green_expectation: red before (the entry exempts every compound), green after
+constraints:
+  - No defect that fails today may pass (Decision 235); the seven moved cases keep their values and gain an exact comparison.
+  - No entry of ontheloop/glossary/read_as.yaml and no contract changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Reproduced on main dbf309d7: with the entries `platform-*` and `product*` and a log row in the rows file, validate_glossary passes, and a governed line with `platform-wide` and `product-led` passes with it. Without them it is three findings."
+  - "rec-7194 and rec-7231 are one defect filed twice (two reviews of rec-6774's build, PR 3617). rec-7194's acceptance was repointed on 2026-12-27 from a second test name to the same test as rec-7231's; the behaviour it asks for is unchanged."
+  - "Fork decided with notice, consistency-only: the rule goes into identifiers(), where the bare word is already dropped, not into the check alone, so that the check and the portal keep one filter (that module's own stated purpose)."
+  - "Left alone on purpose: a wildcard after more of a name (`platform-new-*`) stays allowed; test_a_read_as_change_needs_an_amendment_row writes one."
+  - "Size of tests/checks/contracts/test_validate_glossary.py: 496 of 500 SLOC on main and 496 on the trial build. Seven functions and their seven rows leave _DEFECTS (21 lines), the new tests, helper and two constants take the same. Step 3 measures it."
+  - "Weakening candidates: validate_weakening_candidates lists none on the trial build, because no assertion of a kept test changes. If the build's run lists one, it records it as refactor, citing test_rejects_identifiers_defect_with_its_message."
+  - "Graduated shards kept as they are (their tests keep their names and cases): glossary-lint-flags-unqualified-word, glossary-lint-ignores-older-text, glossary-shape-requires-term-fields, glossary-stock-legs-fail-check, glossary-sweep-acceptance."
+  - "Selection budget 2026-12-27: breadth_waived (309 test files, predicted test half 256 to 974 s against 974 s). Declared here; the breadth comes from the shared contracts package, not from this diff."
+  - "Open neighbours that stay out: rec-7385 (date form in a finding), rec-7390 (named attributes), rec-7396 (moved rows file). Each edits validate_glossary.py and none depends on this plan."
+  - "red_overlap 2026-12-27 on dbf309d7: clear. No open pull request and no unbuilt plan edits these four files."
+  - "Prototype: /mnt/project-files/project-config/rec-7231/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Decision-scout: pending"
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The tests first, with the seven cases moved; see step 1 red.
+  - scripts/checks/contracts/_glossary_words.py, the filter and its docstring.
+  - scripts/checks/contracts/validate_glossary.py, the four findings.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7231, rec-7194 and rec-7234; read all three back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
