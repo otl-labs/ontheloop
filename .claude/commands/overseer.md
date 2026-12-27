@@ -30,7 +30,7 @@ Run preflight:
 bin/venv-python -m scripts.session.preflight
 ```
 Apply the same venv/creds/branch/main-freshness constraints as `/plan` and `/implement`'s Preflight
-Constraints (see the `overseer` skill's Behavioural Invariants). Also apply the skill's intake
+Constraints. Also apply the skill's intake
 headroom check (read the live roadmap ceiling/guard state before confirming scope) and create
 exactly one `create_trigger` safety-net watchdog for this run (see the skill's Liveness, Watchdog &
 Safety Net section) -- both fire here, at G0.

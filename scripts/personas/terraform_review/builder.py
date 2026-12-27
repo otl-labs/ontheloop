@@ -21,6 +21,7 @@ from scripts.personas.materialise import Unusable
 
 CONTRACT = "docs/contracts/personas/terraform_plan_reviewer.yaml"
 PERSONA = "terraform_plan_reviewer"
+UPSTREAM = ".github/workflows/terraform-plan-trusted.yml"
 PREPARED = Path("prepared") / "terraform-review.json"
 CONTEXT_LINES = 10
 CHANGE_CAP = 256 * 1024
@@ -29,11 +30,22 @@ NO_CHANGE = "(no Terraform code change is left once comments are removed)"
 
 
 class _Spans(terraform_hcl_lexer._Lexer):  # noqa: SLF001 -- the screen's own reading of a comment, never a second one
-    """The lexer, also recording where each token sits: text outside every token is a comment or blank."""
+    """The lexer, also recording where each token sits: text outside every token is a comment or blank.
+
+    A string is kept whole except inside each ${ }, where only that expression's own tokens are.
+    """
 
     def __init__(self, text: str) -> None:
         super().__init__(text)
         self.kept = [" " if ch != "\n" else ch for ch in text]
+        self.interpolations: list[tuple[int, int]] = []
+
+    def tokens(self, in_interp: bool = False, nested: bool = False) -> list[terraform_hcl_lexer.Token]:
+        begin = self.i
+        out = super().tokens(in_interp, nested)
+        if in_interp:
+            self.interpolations.append((begin, self.i))
+        return out
 
     def _keep(self, begin: int) -> None:
         self.kept[begin : self.i] = self.t[begin : self.i]
@@ -51,9 +63,13 @@ class _Spans(terraform_hcl_lexer._Lexer):  # noqa: SLF001 -- the screen's own re
         return token
 
     def _string(self, nested: bool) -> terraform_hcl_lexer.Token:
-        begin = self.i
+        begin, outer, self.interpolations = self.i, self.interpolations, []
         token = super()._string(nested)
+        inside = [(start, self.kept[start:end]) for start, end in self.interpolations]
         self._keep(begin)
+        for start, kept in inside:
+            self.kept[start : start + len(kept)] = kept
+        self.interpolations = outer
         return token
 
 
@@ -115,6 +131,13 @@ def _provide(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Unusable("input_incomplete", "the trusted plan run's hand-over was not prepared") from exc
     return fields(digest, files, purpose(ctx["base_root"], ctx["plan_paths"]))
+
+
+def route_run(resolution: dict[str, Any], run: dict[str, Any], repo: str, token: str | None) -> int:
+    """The trusted plan run's route step; route.py reaches it here because the registry binds the persona to this module."""
+    from scripts.personas.terraform_review import handover  # noqa: PLC0415 - it imports this module
+
+    return handover.route_run(resolution, run, repo, token)
 
 
 materialise.PROVIDERS[PERSONA] = _provide

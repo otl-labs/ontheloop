@@ -27,14 +27,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, TextIO
 
-from scripts.aws_profile import resolve_aws_profile
+from scripts.aws_profile import AdminProfileRefused, admin_profile_names, resolve_aws_profile
 from scripts.telemetry_verify import session_presence
 from src.common.ducklake_reader_client import ReadDeadlineExceededError, ReaderInvokeError, ResponseTooLargeError
 
 WINDOW_DAYS = 7
 DEFAULT_MAX_WINDOWS = 9
 MAX_CALLS = 32
-PROFILE = "agent_platform"
 VERBS = {
     "models": "model_usage_rollup",
     "tools": "tool_use_rollup",
@@ -424,7 +423,11 @@ def _reader(reader: Any) -> Any:
         return reader
     from scripts.telemetry_capture.read_route import TelemetryReader  # noqa: PLC0415
 
-    return TelemetryReader(profile=resolve_aws_profile(PROFILE))
+    name = resolve_aws_profile()
+    if name in admin_profile_names():
+        # A settings-layer admin name is refused inside the resolver, so this one came from AWS_PROFILE.
+        raise AdminProfileRefused("AWS_PROFILE names an admin profile; this CLI reads only as a non-admin one")
+    return TelemetryReader(profile=name)
 
 
 def _run_plans(args: argparse.Namespace, reader: Any, out: TextIO, err: TextIO, commits: Callable[..., list[Any]]) -> int:
@@ -456,6 +459,14 @@ def run(
 ) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     args = _parser().parse_args(argv)
+    try:
+        return _dispatch(args, reader, out, err, commits)
+    except AdminProfileRefused as exc:
+        print(f"telemetry_usage FAIL {exc}", file=err)
+        return 2
+
+
+def _dispatch(args: argparse.Namespace, reader: Any, out: TextIO, err: TextIO, commits: Callable[..., list[Any]]) -> int:
     if args.workflow is not None and args.command != "friction":
         print("telemetry_usage: --workflow applies to friction only", file=err)
         return 2

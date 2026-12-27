@@ -147,14 +147,34 @@ def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[
     }
 
 
+def trusted_plan_reviewer() -> Any:
+    """The module main's registry binds its one apply_verdict persona to: it names the run that starts it and routes it."""
+    import yaml  # noqa: PLC0415 - keeps the module's import surface stdlib
+
+    from scripts.personas import execute  # noqa: PLC0415
+
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    root = Path(workspace) / "main" if workspace else execute.ROOT
+    names = yaml.safe_load((root / execute.INDEX).read_text(encoding="utf-8")).get("apply_verdict_personas") or []
+    bound = execute.load_bound(root, str(names[0])) if len(names) == 1 else None
+    if bound is None:
+        raise RuntimeError("the trusted plan run has no reviewer: the registry binds no module to its persona")
+    return bound
+
+
+def is_trusted_plan(run: dict[str, Any]) -> bool:
+    """The one pull_request_target run that may start a verdict: the workflow its reviewer names (Decision 317 cl.2)."""
+    return run.get("event") == "pull_request_target" and run.get("path") == trusted_plan_reviewer().UPSTREAM
+
+
 def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, Any]:
     run = event.get("workflow_run") if isinstance(event, dict) else None
     run = run if isinstance(run, dict) else {}
     head_sha = str(run.get("head_sha") or "")
     if run.get("event") == "workflow_dispatch" and run.get("path") == OVERRIDE_WORKFLOW:
         return resolve_override(run, repo, token)
-    if run.get("event") != "pull_request":
-        return _unresolved(head_sha, "the trigger run was not a pull_request event")
+    if run.get("event") != "pull_request" and not is_trusted_plan(run):
+        return _unresolved(head_sha, "the trigger run was neither a pull_request event nor the trusted Terraform plan")
     head_repo = (run.get("head_repository") or {}).get("full_name")
     branch = run.get("head_branch")
     if not (head_sha and head_repo and branch):
