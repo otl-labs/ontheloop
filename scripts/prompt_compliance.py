@@ -16,6 +16,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from scripts.s3_log_store import get_backend, read_jsonl
@@ -175,6 +176,36 @@ def parse_execution_state(state_path: Path) -> dict | None:
     return data
 
 
+def _retro_lite_per_step(retro_entries: list[dict], execution_state: dict) -> list[str]:
+    total_steps = execution_state.get("total_steps")
+    if total_steps is None or len(retro_entries) >= int(total_steps):
+        return []
+    return [f"retro_lite_per_step: expected {total_steps} entries, found {len(retro_entries)}"]
+
+
+def _checkpoint_per_step(retro_entries: list[dict], execution_state: dict) -> list[str]:
+    # Skip mid-session: IN_PROGRESS means the session is still running
+    if execution_state.get("status", "") == "IN_PROGRESS":
+        return []
+    current = execution_state.get("current_step")
+    total = execution_state.get("total_steps")
+    if current is None or total is None or int(current) >= int(total):
+        return []
+    return [f"checkpoint_per_step: execution state shows step {current}/{total}"]
+
+
+# The one list of invariants that a rule reads; every other declared invariant is judged by nothing here.
+_RULES: dict[str, Callable[[list[dict], dict], list[str]]] = {
+    "retro_lite_per_step": _retro_lite_per_step,
+    "checkpoint_per_step": _checkpoint_per_step,
+}
+
+
+def judged_invariants(invariants: dict[str, bool]) -> list[str]:
+    """Return the invariants set to true that a rule reads."""
+    return [name for name in _RULES if invariants.get(name)]
+
+
 def check_retro_lite_compliance(
     invariants: dict[str, bool],
     retro_entries: list[dict],
@@ -189,26 +220,9 @@ def check_retro_lite_compliance(
 
     Returns a list of violation strings (empty = compliant).
     """
-    violations: list[str] = []
-
-    if invariants.get("retro_lite_per_step") and execution_state is not None:
-        total_steps = execution_state.get("total_steps")
-        if total_steps is not None:
-            count = len(retro_entries)
-            if count < int(total_steps):
-                violations.append(f"retro_lite_per_step: expected {total_steps} entries, found {count}")
-
-    if invariants.get("checkpoint_per_step") and execution_state is not None:
-        status = execution_state.get("status", "")
-        # Skip mid-session: IN_PROGRESS means the session is still running
-        if status != "IN_PROGRESS":
-            current = execution_state.get("current_step")
-            total = execution_state.get("total_steps")
-            if current is not None and total is not None:
-                if int(current) < int(total):
-                    violations.append(f"checkpoint_per_step: execution state shows step {current}/{total}")
-
-    return violations
+    if execution_state is None:
+        return []
+    return [v for name in judged_invariants(invariants) for v in _RULES[name](retro_entries, execution_state)]
 
 
 def main() -> None:
