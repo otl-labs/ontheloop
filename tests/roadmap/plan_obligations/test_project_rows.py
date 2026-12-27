@@ -13,6 +13,7 @@ import yaml
 from scripts.paths import PathRoleError, ProjectRootNotFound, contract, role, role_rel
 from scripts.release import shipped_contract
 from scripts.roadmap import plan_lint, plan_obligations
+from scripts.roadmap.plan_lint._rows import load_frozen, load_rows
 from tests.fixtures import plan_lint_fixtures as fx
 
 
@@ -40,6 +41,27 @@ def test_no_other_shape_means_no_rules(tmp_path: Path, text: str) -> None:
     rows = _rows(tmp_path, text)
     assert plan_obligations.load_obligation_map(rows)[1]
     assert plan_obligations.validate_obligation_grammar(rows)
+
+
+@pytest.mark.parametrize(
+    "content", [b"# caf\xe9\n", b"x: 2026-13-45\n", b"x: " + b"[" * 3000], ids=["not-utf8", "no-such-date", "too-deep"]
+)
+def test_a_file_no_reader_can_take_is_a_finding_and_never_raises(tmp_path: Path, content: bytes) -> None:
+    rows = tmp_path / "rows.yaml"
+    rows.write_bytes(content)
+    assert str(rows) in str(plan_obligations.load_obligation_map(rows)[1])
+    assert str(rows) in " ".join(plan_obligations.validate_obligation_grammar(rows))
+    assert str(rows) in str(load_frozen(rows)[1])
+    assert str(rows) in str(load_rows(rows)[1])
+
+
+@pytest.mark.parametrize("key", ["source", "test", "breaks_when"])
+def test_a_freeze_row_without_one_of_its_keys_is_a_finding(tmp_path: Path, key: str) -> None:
+    row = {"source": "scripts/x.py", "test": "tests/t.py", "breaks_when": "w"}
+    for broken in ({k: v for k, v in row.items() if k != key}, {**row, key: ""}, {**row, key: 3}):
+        rows = _rows(tmp_path, yaml.safe_dump({"frozen_companions": [broken]}))
+        assert "frozen_companions" in str(load_frozen(rows)[1])
+    assert load_frozen(_rows(tmp_path, yaml.safe_dump({"frozen_companions": [row]}))) == ([row], None)
 
 
 def test_this_repositorys_rows_are_the_ones_it_has() -> None:

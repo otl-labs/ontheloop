@@ -109,11 +109,11 @@ def _read_mapping(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     """Plain YAML read of a plan or a rows file -- never raises. Returns (data, error)."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return None, f"could not read {path}: {exc}"
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         return None, f"could not parse {path}: {exc}"
     if not isinstance(data, dict):
         return None, f"{path} is not a YAML mapping"
