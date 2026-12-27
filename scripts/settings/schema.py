@@ -24,6 +24,8 @@ _PORT_SEGMENT = re.compile(r"^[a-z0-9_]+$")
 _VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _NAMED_TYPES = ("string", "integer", "boolean", "list", "mapping")
 _MERGE_TAG = "tag:yaml.org,2002:merge"
+# What PyYAML's own constructors let through for a value that does not fit its tag, such as the date 2026-13-45.
+_BAD_VALUE = (ValueError, LookupError, ArithmeticError, AttributeError, TypeError)
 
 
 class SettingsError(Exception):
@@ -124,7 +126,7 @@ def load_schema(release_root: Path) -> Schema:
     try:
         body = yaml.safe_load(path.read_text(encoding="utf-8"))
         return schema_from_contract(body)
-    except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, yaml.YAMLError, RecursionError, *_BAD_VALUE) as exc:
         raise SettingsError(f"cannot read the settings schema from {path}: {type(exc).__name__}") from exc
 
 
@@ -152,7 +154,16 @@ def describe_type(row_type: Any) -> str:
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """SafeLoader that rejects a duplicate mapping key and refuses a << merge key."""
+    """SafeLoader that rejects a duplicate mapping key, refuses a << merge key and says where a value cannot be built."""
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            return super().construct_object(node, deep=deep)
+        except _BAD_VALUE:
+            kind = str(node.tag).rpartition(":")[2]
+            raise yaml.constructor.ConstructorError(
+                None, None, f"not a valid {kind} (quote the value if it is text)", node.start_mark
+            ) from None
 
     def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict[Any, Any]:
         if isinstance(node, yaml.MappingNode):
@@ -183,6 +194,8 @@ def parse_text(text: str, label: str) -> tuple[Any, list[str]]:
         where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark is not None else ""
         problem = getattr(exc, "problem", None) or "invalid YAML"
         return None, [f"{label}: cannot parse{where}: {problem}"]
+    except RecursionError:
+        return None, [f"{label}: cannot parse: nested too deeply"]
 
 
 def _version_findings(data: Mapping[Any, Any], spec: SettingsFileSpec) -> list[str]:

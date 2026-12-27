@@ -39,11 +39,8 @@ wrong or empty -- which is exactly what the declarative channel exists to make v
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-from scripts.checks import registry
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+from scripts.checks import _common, registry
 
 _LICENSE = "LICENSE"
 _LICENSE_APACHE = "LICENSE-APACHE"
@@ -95,7 +92,7 @@ _LICENSED_WORK_MARK = re.compile(r"^Licensed Work: +" + re.escape(_RATIFIED_MARK
 
 
 def _read(rel: str) -> str | None:
-    path = _REPO_ROOT / rel
+    path = _common.ROOT / rel
     if not path.is_file():
         return None
     return path.read_text(encoding="utf-8")

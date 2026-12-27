@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Single source of truth for dependency sync: fingerprints requirements.txt +
-# requirements-dev.txt against .venv/.requirements-fingerprint and reinstalls via
+# requirements-dev.txt (and the ontheloop package's pyproject.toml) against .venv/.requirements-fingerprint and
+# reinstalls, the ontheloop package included as an editable install (Decision 292 cl.3), via
 # uv (pip fallback) only on drift. When INSTALL_TERRAFORM=1 also self-heals
 # terraform binary drift against config/terraform-version.
 #
@@ -35,7 +36,13 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 FINGERPRINT_FILE=".venv/.requirements-fingerprint"
-REQ_FILES=(requirements.txt requirements-dev.txt)
+PACKAGE_DIR="packages/ontheloop-py"
+REQ_FILES=(requirements.txt requirements-dev.txt "$PACKAGE_DIR/pyproject.toml")
+
+# scripts.* code moves into this package (rec-5593); without the install, `import ontheloop` binds the root content folder.
+package_missing() {
+    [ -f "$PACKAGE_DIR/pyproject.toml" ] && ! compgen -G ".venv/lib/python*/site-packages/__editable__.ontheloop-*.pth" >/dev/null
+}
 
 compute_fingerprint() {
     sha256sum "${REQ_FILES[@]}" 2>/dev/null | sha256sum | awk '{print $1}'
@@ -48,7 +55,7 @@ if [ -f "$FINGERPRINT_FILE" ]; then
 fi
 
 py_drift=0
-if [ -z "$stored_fp" ] || [ "$current_fp" != "$stored_fp" ]; then
+if [ -z "$stored_fp" ] || [ "$current_fp" != "$stored_fp" ] || package_missing; then
     py_drift=1
 fi
 
@@ -139,6 +146,9 @@ if [ "$py_drift" = "1" ]; then
                     fail=1
                 fi
             fi
+            if [ "$fail" = "0" ] && [ -f "$PACKAGE_DIR/pyproject.toml" ]; then
+                uv pip install --python .venv/bin/python -q --no-deps -e "${PACKAGE_DIR}[aws,github]" || fail=1
+            fi
         else
             log "uv unavailable -- falling back to pip"
             if ! .venv/bin/python -m pip install --quiet -r requirements.txt; then
@@ -149,10 +159,16 @@ if [ "$py_drift" = "1" ]; then
                     fail=1
                 fi
             fi
+            if [ "$fail" = "0" ] && [ -f "$PACKAGE_DIR/pyproject.toml" ]; then
+                .venv/bin/python -m pip install --quiet --no-deps -e "${PACKAGE_DIR}[aws,github]" || fail=1
+            fi
         fi
 
         if [ "$fail" = "1" ]; then
             log "WARNING: requirements install failed (non-fatal)"
+            if package_missing; then
+                log "WARNING: the ontheloop package is not installed, so code that imports it fails; re-run: bash bin/sync-deps.sh"
+            fi
         fi
     fi
 fi

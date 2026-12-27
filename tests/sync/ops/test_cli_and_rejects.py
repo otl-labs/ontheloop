@@ -69,7 +69,10 @@ class TestCheckSso:
         from scripts.sync.ops import check_sso
 
         mock_result = MagicMock(returncode=0)
-        with patch("scripts.sync.ops.subprocess.run", return_value=mock_result) as mock_run:
+        with (
+            patch("scripts.sync.ops.resolve_aws_profile", side_effect=lambda profile: profile),
+            patch("scripts.sync.ops.subprocess.run", return_value=mock_result) as mock_run,
+        ):
             result = check_sso("agent_platform")
 
         assert result is True
@@ -81,10 +84,24 @@ class TestCheckSso:
         from scripts.sync.ops import check_sso
 
         mock_result = MagicMock(returncode=1)
-        with patch("scripts.sync.ops.subprocess.run", return_value=mock_result):
+        with (
+            patch("scripts.sync.ops.resolve_aws_profile", side_effect=lambda profile: profile),
+            patch("scripts.sync.ops.subprocess.run", return_value=mock_result),
+        ):
             result = check_sso("agent_platform")
 
         assert result is False
+
+    def test_check_sso_without_a_name_omits_the_profile_flag(self):
+        from scripts.sync.ops import check_sso
+
+        with (
+            patch("scripts.sync.ops.resolve_aws_profile", return_value=None),
+            patch("scripts.sync.ops.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run,
+        ):
+            assert check_sso() is True
+
+        assert mock_run.call_args[0][0] == ["aws", "sts", "get-caller-identity"]
 
     def test_returns_false_and_logs_on_exception(self):
         """check_sso() catches any exception (e.g. timeout) and returns False."""
@@ -131,7 +148,7 @@ class TestMainCli:
         finally:
             sys.argv = old_argv
 
-        mock_sync.assert_called_once_with(sync_ops._SSO_PROFILE)
+        mock_sync.assert_called_once_with(None)
         printed = json.loads(capsys.readouterr().out)
         assert printed == fake_result
 
