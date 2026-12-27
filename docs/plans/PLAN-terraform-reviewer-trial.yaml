@@ -1,0 +1,183 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: terraform-reviewer-trial
+intent: >-
+  Find out whether the Terraform plan reviewer that runs on pull requests is good enough for an apply to rely on. It is tried
+  against the pass mark the operator agreed on 2026-12-25: made-up changes it has never seen, each reviewed three times, then
+  about twenty real changes beside the merge-time reviewer. One committed record holds every counted review and one test reads
+  the record against the mark. The grader first stops marking a wrong answer right, and a line too long to be read is refused.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-terraform-reviewer-trial.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7141 (Medium, ws-agents-in-github, split-of-rec-6524), with rec-7456 (Medium)
+  bundled. Builds on rec-6528 (#3834, the check on the pull request) and rec-6859 (#3628, the case file, its pass mark and
+  its grader).
+closes_criteria: []
+cites: [dec:181, dec:221, dec:229, dec:231, dec:235, dec:263, dec:265, dec:277, dec:290, dec:305, dec:317]
+scope:
+  - file: scripts/personas/terraform_review/trial.py
+    action: Create
+    purpose: >-
+      Reads the trial record and prints one line for each way it misses the pass mark. For the made-up cases it checks that the
+      committed cases are the ones registered before the first run and that every run used the registered prompt, contract
+      version and model, then grades each stored answer with cases.grade and cases.shortfalls. For the real changes it applies
+      the three agreed rules. No network and no model call.
+  - file: scripts/personas/terraform_review/cases.py
+    action: Modify
+    purpose: >-
+      grade matches a name as a whole address, so a finding on a longer address no longer grades right, and load refuses names
+      that are not a list of non-empty strings (rec-7456). The pass mark is not touched.
+  - file: scripts/personas/terraform_review/builder.py
+    action: Modify
+    purpose: >-
+      fields refuses an input that holds a line longer than one read_input call can show (READ_CAP_BYTES), as input_unusable
+      naming the input and the line, for the digest, the code change and the purpose alike (rec-7456).
+  - file: src/persona_hosts/local_container/cli.py
+    action: Modify
+    purpose: A --role argument, so a local run can start on the role the pull request check uses; without it nothing changes.
+  - file: src/persona_hosts/local_container/adapter.py
+    action: Modify
+    purpose: run_image hands the role to run_argv, which already checks and passes it.
+  - file: tests/personas/test_terraform_trial_record.py
+    action: Create
+    purpose: >-
+      The record's rules on made-up records, one node a rule. The acceptance node of rec-7141, which reads the committed record,
+      joins them with the last results, because it is red until the record is complete.
+  - file: tests/personas/test_terraform_cases.py
+    action: Modify
+    purpose: The longer-address and plain-string cases of rec-7456.
+  - file: tests/personas/test_terraform_input.py
+    action: Modify
+    purpose: The over-long line case of rec-7456, for each of the three inputs.
+  - file: tests/persona_hosts/local_container/test_cli.py
+    action: Modify
+    purpose: The role reaches the container's arguments, and no role leaves them as they are.
+  - file: tests/fixtures/persona_verdict/terraform_plan_trial.yaml
+    action: Create
+    purpose: >-
+      The trial record. At the build it holds the registration alone: the sha256 of the unseen cases, the prompt hash, contract
+      version and model, and the sha256 of the scripts that shape the input. The counted runs and the real changes are added after.
+  - file: tests/fixtures/persona_verdict/terraform_plan_cases.yaml
+    action: Modify
+    purpose: The unseen cases join the three examples with their results, after the counted runs. Not edited at the build.
+bundled_recommendations: [rec-7141, rec-7456]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-7456's two acceptance nodes pass
+  - A record passes only when it holds the registered cases, three verdicts for each and answers that meet the agreed mark
+  - A record with a made-up change let through, a changed case, a run on another prompt or model, or a missing run says so and fails
+  - A record passes the real changes only with twenty or more, at most one in ten without a verdict, no right merge-time stop missed, and no more wrong stops than the merge-time reviewer had
+  - A local run given a role starts on that role
+  - The pass_mark block and the reviewer's contract are unchanged
+  - The committed record meets the mark for the made-up changes, then for the real ones, each shown on main
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: the grader, the input refusal, the record's rules and the role argument
+    command: >-
+      bin/venv-python -m pytest
+      "tests/personas/test_terraform_cases.py::test_a_longer_address_or_a_plain_string_name_is_not_right"
+      "tests/personas/test_terraform_input.py::test_a_line_over_the_read_cap_is_refused"
+      "tests/personas/test_terraform_trial_record.py::test_the_made_up_cases_are_graded_from_the_record"
+      "tests/personas/test_terraform_trial_record.py::test_the_real_changes_follow_the_agreed_rules"
+      "tests/persona_hosts/local_container/test_cli.py::test_a_role_reaches_the_container" -q
+    expected: all pass; red before the change
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the code, never the node or the mark
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: terraform-reviewer-trial
+  - step: 2
+    phase: pre-deploy
+    action: fast tier
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It runs scripts.validate itself, so a registry row for it would make the tier that runs the registry call itself.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier before hand-off (handoff_policy)
+    command: bin/venv-python -m scripts.validate
+    expected: Validation Summary with no failed checks; verdict read with scripts.checks.validation_result --verify-head
+    fix_if: a failure in a scope file -> fix on the branch; an unrelated red -> name its rec and stop
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The full tier runs the registry, so a row for it would call itself, and it runs far past a row's time bound.
+  - step: 4
+    phase: post-deploy
+    action: On main, with the counted runs recorded, the made-up changes meet the mark
+    command: bin/venv-python -m scripts.personas.terraform_review.trial cases
+    expected: one line that starts "cases meet the pass mark", exit 0
+    fix_if: a shortfall is printed; the trial stops there and the operator decides, and no case, mark or answer is edited
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 30
+    after_merge_reason: the counted runs use the merged grader and input builder, and the operator adds the key for them
+  - step: 5
+    phase: post-deploy
+    action: On main, with the real changes recorded, rec-7141's acceptance node passes
+    command: >-
+      bin/venv-python -m pytest
+      "tests/personas/test_terraform_trial_record.py::test_the_live_runs_and_real_changes_met_the_agreed_pass_mark" -q
+    expected: 1 passed
+    fix_if: a shortfall is printed; the operator decides whether the reviewer stays advice (rec-6529 does not start)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 75
+    after_merge_reason: about twenty terraform/personal pull requests take about a month to arrive
+test_obligations:
+  - source: scripts/personas/terraform_review/trial.py
+    behavior: a record passes only with the registered cases, every run on the registered reviewer, and answers that meet the mark
+    verification_step: 1
+    test_selector: tests/personas/test_terraform_trial_record.py::test_the_made_up_cases_are_graded_from_the_record
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/terraform_review/cases.py
+    behavior: a finding on a longer address is not a right answer, and names given as a plain string are refused
+    verification_step: 1
+    test_selector: tests/personas/test_terraform_cases.py::test_a_longer_address_or_a_plain_string_name_is_not_right
+    red_green_expectation: red before (it grades right, and the string loads), green after
+  - source: scripts/personas/terraform_review/builder.py
+    behavior: an input with a line that no single read can show is refused, whichever of the three holds it
+    verification_step: 1
+    test_selector: tests/personas/test_terraform_input.py::test_a_line_over_the_read_cap_is_refused
+    red_green_expectation: red before (accepted), green after
+  - source: src/persona_hosts/local_container/cli.py
+    behavior: a role given to a local run reaches the container, and none leaves its arguments as they are
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli.py::test_a_role_reaches_the_container
+    red_green_expectation: red before (the argument is refused), green after
+  - source: src/persona_hosts/local_container/adapter.py
+    behavior: run_image passes the role on
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli.py::test_a_role_reaches_the_container
+    red_green_expectation: red before, green after
+constraints:
+  - The check stays advice and no apply, gate, ruleset or merge-time reviewer changes (rec-6529 owns that, after the operator reads the result)
+  - No planted Terraform in a real pull request, and no second model route
+  - The pass mark, a case and an expected answer are never edited to fit a run
+  - A made-up change that was let through goes to the operator before its case or its result is committed
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - Draft for the Decision scout; the approach goes to the operator next.
+  - "GRADING: code grades the made-up cases (Decision 231 cl.2). The real changes are Decision 229 cl.4's stage beside the reviewer they would replace; a fresh agent that is not told which reviewer spoke rules on each stop and each disagreement, and the operator sees those rulings before deciding on rec-6529."
+  - "WHERE THE COUNTED REVIEWS RUN: from the planner's project thread, on the pinned persona image through scripts.personas.local_run, on the Claude role, delivered to telemetry like any run (Decision 305). A route for made-up input through GitHub Actions would widen what may start a keyed job (Decision 317 cl.2)."
+  - "KEY: a temporary Claude API key made for the trial, kept only in the environment's network secrets and deleted after it; the production key stays in its own Environment (Decision 263)."
+  - "KEPT AS THEY ARE: the graduated shards local-persona-capture-no-bare-cli-caller, terraform-review-cases, terraform-review-inputs and terraform-review-route kept (their nodes keep names and assertions); tests/persona_hosts/local_container/test_adapter.py kept (the new node runs run_image through the command line)."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Build the code and the registration, run steps 1 to 3 and merge
+  - Run the counted reviews, record them, then the real changes
+  - 'Report: what was implemented, verification results'
