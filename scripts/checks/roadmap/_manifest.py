@@ -146,6 +146,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_plan_amendment_provenance",
+        module="scripts.checks.roadmap.validate_plan_amendment_provenance",
+        attr="validate_plan_amendment_provenance",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_fallback_reevaluation",
         module="scripts.checks.roadmap.validate_fallback_reevaluation",
         attr="validate_fallback_reevaluation",
