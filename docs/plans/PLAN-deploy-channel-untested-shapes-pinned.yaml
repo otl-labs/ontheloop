@@ -1,0 +1,164 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deploy-channel-untested-shapes-pinned
+intent: >-
+  A rule of the deploy-channel check about the DuckLake deploy map, its awaiting entries, a name declared twice or an empty class cannot be
+  loosened without a red test (rec-7033). The check itself does not change.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deploy-channel-untested-shapes-pinned.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7033 (Medium), review findings on the build of rec-6907. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      One new line in _DUCKLAKE_CASES after awaiting-no-rec, the case awaiting-extra-key (rec-7033's acceptance): an awaiting entry with a third key
+      gives _BAD_ENTRY. The file goes from 497 to 498 of 500 SLOC, so nothing else is added here.
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    action: Modify
+    purpose: >-
+      (1) test_ducklake_target_of_the_wrong_shape_is_reported, five cases: the deploy map empty, the deploy map a list, the awaiting section a list,
+      an awaiting entry null, an awaiting entry a list; the first failure names the problem. (2)
+      test_absent_ducklake_file_leaves_the_prod_class_compared: with no ducklake function, a stale prod_class and a stray prod function, the three
+      failures appear in order. (3) The case one-name-in-two-files of test_stray_function_in_another_file_fails: an unlisted name declared in two
+      ducklake files gives exactly one failure; which file it names is left open. That test's one-line ids list gains the id, the only present
+      line that is edited.
+bundled_recommendations: [rec-7033]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Tests of one check; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Each of the eight loosened rules in VP 2 turns exactly its own new cases red; on main at 7b3fa49c each left all 148 tests green.
+  - The new cases pass on the unchanged check (VP 1).
+  - The check and its reader are not edited, and no present assertion, case or test is removed, renamed or changed (VP 3).
+  - Both test files stay within 500 SLOC (VP 3).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new cases, rec-7033's acceptance first.
+    command: >-
+      bin/venv-python -m pytest -q
+      'tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract[awaiting-extra-key]'
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_ducklake_target_of_the_wrong_shape_is_reported
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_absent_ducklake_file_leaves_the_prod_class_compared
+      'tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_stray_function_in_another_file_fails[one-name-in-two-files]'
+    expected: 8 passed; red before only because the cases do not exist, since the check is already right; VP 2 shows what they catch
+    fix_if: a case fails; correct the case, and stop if the check itself is wrong
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: every full tier runs both test files, and the registry entry deploy-channel-conformance-unit-tests runs the first one whole
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Eight rules of the check are loosened in a scratch worktree, one at a time; each turns exactly its own cases red. Local, no cloud identity;
+      about 1 minute.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d)/w; git worktree add -q --detach "$W" HEAD
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      cd "$W"
+      F=scripts/checks/ops_governance/validate_deploy_channel_conformance.py; T=tests/checks/ops_governance/test_validate_deploy_channel_conformance
+      red() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q -n 4 ${T}.py ${T}_prod_files.py > ../log 2>&1 || true; tail -n 1 ../log | grep -q " passed"; grep '^FAILED' ../log | sed 's/.*:://; s/ - .*//; s/.*\[//; s/\]$//' | sort | paste -sd' '; }
+      loosened() { sed -i "$2" $F; if git diff --quiet -- $F; then echo "no change: $1"; exit 1; fi; got=$(red); git checkout -q -- $F; echo "$1: $got"; test "$got" = "$1"; }
+      test -z "$(red)"
+      loosened awaiting-extra-key 's/set(entry) != {"rec", "declared"}/not {"rec", "declared"} <= set(entry)/'
+      loosened empty-map 's/ or not mapped or / or /'
+      loosened map-is-a-list 's/if not isinstance(mapped, dict) or not mapped/if not mapped/'
+      loosened awaiting-is-a-list 's/or not isinstance(awaiting, dict)/or awaiting is None/'
+      loosened "entry-is-a-list entry-is-null" 's/not isinstance(entry, dict) or set(entry)/set(entry)/'
+      loosened one-name-in-two-files 's/^        names\[name\] = file_name$/        if name in names:\n            return None\n&/'
+      loosened test_absent_ducklake_file_leaves_the_prod_class_compared 's/^        _check_prod_name_copies(failed, contract)$/        if actual is not None:\n    &/'
+      loosened test_absent_ducklake_file_leaves_the_prod_class_compared 's/^    prod_taxonomy_state = _taxonomy_state(/    actual_prod = None if actual is None else actual_prod\n&/'
+      echo shapes_pinned
+    expected: exit 0; eight lines name the red cases and the last line prints. Run it on the committed build.
+    fix_if: >-
+      a rule's line shows no or other cases, then the new case does not pin the rule, so correct the case; or "no change", then the check's source
+      moved and the sed line has to follow it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time mutation check in a scratch worktree
+  - step: 3
+    phase: pre-deploy
+    action: Only the two test files changed, no present test line is lost beside the ids list that gains an id, and both files fit the size limit.
+    command: |-
+      set -e
+      git fetch -q origin main; B=$(git merge-base HEAD origin/main); D=tests/checks/ops_governance
+      test -z "$(git diff --name-only "$B" -- scripts src config terraform)"
+      test "$(git diff "$B" -- $D | grep -E '^-[^-]' | grep -vc '^-    ids=\["coupled", "literal", "local-in-another-file"' || true)" = 0
+      for f in $D/test_validate_deploy_channel_conformance.py $D/test_validate_deploy_channel_conformance_prod_files.py; do N=$(grep -cvE '^\s*(#|$)' $f); echo "$f $N"; test "$N" -le 500; done
+      echo only_tests_added
+    expected: exit 0 and the last line prints. Run it on the committed build.
+    fix_if: a present line is missing, then restore it; a file is over 500, then move a helper to _deploy_channel_trees.py word for word, never a test node
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 4
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+      timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check or raise a budget
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    behavior: an awaiting entry holds exactly rec and declared; a third key is a failure
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_ducklake_function_names_equal_contract[awaiting-extra-key]
+    red_green_expectation: red before (the case does not exist) and red under VP 2's first loosened rule, green after
+  - source: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    behavior: a deploy map or awaiting section that is no non-empty mapping, or an entry that is no mapping, is a named failure and never a crash
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_ducklake_target_of_the_wrong_shape_is_reported
+    red_green_expectation: red before (the test does not exist) and red under four of VP 2's loosened rules, green after
+  - source: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    behavior: an empty ducklake class leaves the prod coupling and the prod names compared
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_absent_ducklake_file_leaves_the_prod_class_compared
+    red_green_expectation: red before (the test does not exist) and red under VP 2's last two loosened rules, green after
+  - source: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    behavior: an unlisted name declared in two ducklake files is still reported, once
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_stray_function_in_another_file_fails[one-name-in-two-files]
+    red_green_expectation: red before (the case does not exist) and red under VP 2's sixth loosened rule, green after
+constraints:
+  - Tests are added; nothing is loosened or removed (Decision 235), and the check is not edited.
+  - No budget raise.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout verdict + CITE list: recorded after round 1."
+  - "What rec-7033 lists and main 7b3fa49c already covers: the unquoted YAML date (case awaiting-plain-date) and an empty prod class (case no-prod-function). The other five shapes are uncovered: with each rule loosened, all 148 tests of the three test files stay green."
+  - "Two shapes beyond the rec's list are in because loosening them lets a list of names pass or crashes the check: the deploy map as a list, the awaiting section as a list. Left out: awaiting entries checked when the class is empty (the run is red anyway) and the end anchor of _REC_ID_RE."
+  - "One name in two files stays allowed when the name is listed; no test says it is right. A rule that refuses it would change the check and is not this plan."
+  - "rec-3430 (duplicate _write and _run wrappers in the larger test file) stays open: about 40 call lines change there, which would hide that no assertion moved here."
+  - "Scope and placement were settled by a blind consult, 2026-12-27: /mnt/project-files/project-config/rec-7033/advisor-brief/."
+  - "Prototype on 7b3fa49c, passing all 156 nodes: /mnt/project-files/project-config/rec-7033/PROTOTYPE.diff."
+  - "No unbuilt plan and no open PR edits the two test files; checked 2026-12-27. PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb."
+  - "Registry entries kept, their nodes unchanged: deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-failures-name-the-file, deploy-channel-impossible-date-is-a-failure, deploy-channel-locals-come-from-locals-blocks, deploy-channel-nameless-blocks-are-compared, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests."
+  - "Selection breadth on this scope: within_budget (predicted test half 3.1-7.2s). red_overlap 2026-12-27 at 7b3fa49c: clear."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - 1. Add the case and the tests as the scope rows say; run VP 1.
+  - 2. Commit, then run VP 2 and 3 on the committed build; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+  - 3. Set implementation_declared true in this plan in the build PR, commit, then run VP 4.
+  - '4. Report: what was added and the verification results. The merge body carries "Resolves: rec-7033"; read it back closed after the next main full tier.'
+rollback: Revert the merge commit; tests only, nothing deploys.
