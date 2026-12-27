@@ -5,8 +5,8 @@ channels added to close the measured "no-edge" escape class -- 32 of 32 mechanic
 post-merge escapes in the 60-day window were `no-edge` (the diff-aware selection had no edge to
 follow at all) and 0 were `capped`, so the gap is in the channels, never the budget.
 
-  * EXTRA-TREE .py CANDIDATES (is_extra_tree_py) -- a changed .py outside src/|scripts/|tests/
-    (setup.py, .claude/hooks/*.py, .claude/statusline.py) is invisible to the import graph AND
+  * EXTRA-TREE .py CANDIDATES (is_extra_tree_py) -- a changed .py outside every declared source
+    and test root (setup.py, .claude/hooks/*.py, .claude/statusline.py) is invisible to the import graph AND
     was skipped outright by the data-edge candidate filter, so it selected ZERO tests. Its
     mirror tests do quote its basename (tests/test_edit_scope_guard.py literally contains
     "edit_scope_guard.py"), so admitting it as a data-edge candidate is all that is needed.
@@ -96,7 +96,7 @@ _SINGLE_SEGMENT_CONTEXT = r"(?=/(?:\*|['\"]))"
 
 
 def is_extra_tree_py(path: str, roots: tuple[str, ...], source: tuple[SourceRoot, ...]) -> bool:
-    """A .py file outside src/|scripts/|the declared test roots -- no graph node, no mirror-map entry, no
+    """A .py file outside the declared source and test roots -- no graph node, no mirror-map entry, no
     conftest channel; its only edge to a test is textual."""
     return path.endswith(".py") and not path.startswith(prefixes(source) + tuple(root + "/" for root in roots))
 
@@ -146,6 +146,9 @@ def new_file_reference_dirs(entries: Iterable[tuple[str, str]], built: tuple[str
 
     The parent, not the root, so `config/agent/data_quality/x.yaml` matches the tests that scan
     that leaf directory rather than every test that mentions `config`.
+
+    `built` is distribution_dirs()'s answer: the folders that build a declared source root. Any change below one
+    adds that folder, whatever the change's status or suffix.
     """
     dirs: set[str] = set()
     for status, path in entries:
