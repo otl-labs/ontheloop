@@ -1,46 +1,32 @@
-# GitHub Actions OIDC pipeline roles (planner dual-sub speculative-plan/drift + governed
+# GitHub Actions OIDC pipeline roles (planner, drift detection only + governed
 # Lambda deploy) -- split from oidc.tf (Decision 166 terraform-class grandfather drain,
 # PLAN-terraform-decompose-oidc-rename).
 #
 # ---------------------------------------------------------------------------
-# Planner role (dual-sub speculative-plan + drift, T2.49 c2 / DEP-12 / Decision 144): merges
-# github_ci_plan (PR-sub, CD.35 Wave 2 / T2.21) + github_ci_drift (main-sub, CD.35 Wave 5 /
-# T2.24) into ONE identity trusting BOTH subs, partitioned by sts:RoleSessionName so
-# convergence-write stays fail-closed and non-spoofable (Decision 92 pt2).
+# Planner role (scheduled drift detection, Decision 144; Decision 238 cl.6): one identity with ONE trust
+# statement, the drift workflow on main. The PR-time plan runs under oidc_trusted_plan_role.tf and the
+# DuckLake artifact build under github_ci_pr.
 #
-# This role is IAM-SENSITIVE -- the deterministic guard (scripts/terraform_apply_guard.py)
-# BLOCKS its creation (exit 2) and it lands via the human-gated tf-gated-apply Environment
-# (Decision 77/92). The speculative-plan job's assume-role step carries continue-on-error to
-# cover any residual bootstrap window; the drift workflow's assume-role step does the same.
+# Trust: sub=refs/heads/main AND sts:RoleSessionName StringEquals the RESERVED session-name
+# (local.convergence_writer_session_name), which only terraform-drift.yml sets. No pull request, branch or
+# Environment subject. The permission half (below) repeats the reserved name as an aws:userid condition on
+# ConvergenceRecordWrite and DriftSessionSecretParameterRead, so both stay fail-closed if a trust statement
+# is ever added (Decision 92 pt2).
 #
-# Trust partition (the fail-closed discriminator, Decision 92 pt2):
-#   - MAIN-sub statement: sub=refs/heads/main AND sts:RoleSessionName StringEquals the
-#     RESERVED session-name (local.convergence_writer_session_name) -- ONLY the scheduled
-#     drift workflow (which sets this exact role-session-name) can satisfy this statement.
-#   - PR-sub statement: sub in {pull_request, ref:refs/pull/*} AND sts:RoleSessionName
-#     StringNotEquals the reserved name -- a PR-context assumption can NEVER present the
-#     reserved session-name, so it structurally cannot satisfy the main-sub statement either.
-#     No workflow uses this statement since the ducklake-artifacts job moved to github_ci_pr (rec-6599).
-# A PR-context assumption therefore cannot obtain the reserved session-name under ANY
-# statement -- the trust half of the fail-closed guarantee. The permission half (below) adds
-# the aws:userid condition on ConvergenceRecordWrite so even a hypothetical main-sub session
-# that omits the reserved name gains no convergence-write eligibility.
+# This role is IAM-SENSITIVE: its creation routes to the human-gated tf-gated-apply Environment (Decision
+# 77/92), and a later trust edit is an admin split-apply, since the CI apply role may not update it
+# (Decision 143 cl.1, Decision 223 cl.4).
 #
-# Capability union (plan + drift, unconditioned except ConvergenceRecordWrite):
-#   from github_ci_plan  -- DucklakeBuildInputsRead, DucklakeLambdaPackagesWrite (the saved-plan write moved to the
-#                            trusted plan role, Decision 238).
-#   from github_ci_drift -- TfstateNativeLockFile, DuckLakeWriterInvoke (writer-only, Decision
-#                            84 closed boundary), ConvergenceRecordWrite (now FAIL-CLOSED,
-#                            aws:userid-conditioned -- see validate_convergence_writer_isolation
-#                            for the standing semantic check).
-#   plus DriftSessionSecretParameterRead -- the only secret value read on the Neon key and catalog
-#                            DSN parameters, aws:userid-conditioned on the reserved drift session (site 5/5).
+# Capabilities: TfstateNativeLockFile, DuckLakeWriterInvoke with DuckLakeWriterInvokeViaUrlOnly (writer-only,
+# Decision 84 closed boundary), ConvergenceRecordWrite (see validate_convergence_writer_isolation for the
+# standing semantic check) and DriftSessionSecretParameterRead, the only secret value read on the Neon key and
+# catalog DSN parameters (site 5/5).
 # Refresh-read surface: ci_full_refresh_read, composed below (metadata reads plus the tfvars value read).
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role" "github_ci_planner" {
   name                 = "agent-platform-github-ci-planner"
-  description          = "GitHub Actions dual-sub planner (T2.49 c2 / DEP-12): merges speculative-plan (PR) + drift (main) via OIDC"
+  description          = "GitHub Actions planner: hourly Terraform drift detection from main via OIDC"
   permissions_boundary = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
 
   assume_role_policy = jsonencode({
@@ -72,65 +58,15 @@ resource "aws_iam_role" "github_ci_planner" {
             ])
           }
         }
-      },
-      {
-        # PR-sub: the speculative-plan job. Trust mirrors github_ci_pr's sub condition, PLUS
-        # StringNotEquals the reserved session-name (site 2/5) -- a PR-context assumption can
-        # never present the one session-name that satisfies the main-sub statement above or the
-        # ConvergenceRecordWrite permission condition below (non-spoofable, Decision 92 pt2).
-        Sid    = "AssumePrNonReservedSession"
-        Effect = "Allow"
-        Principal = {
-          Federated = aws_iam_openid_connect_provider.github_actions.arn
-        }
-        Action = "sts:AssumeRoleWithWebIdentity"
-        Condition = {
-          StringEquals = {
-            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          }
-          StringNotEquals = {
-            "sts:RoleSessionName" = local.convergence_writer_session_name
-          }
-          StringLike = {
-            # Dual-slug transition (Decision 171): flatten over local.github_repos so both slugs
-            # are trusted for each PR-context sub pattern.
-            "token.actions.githubusercontent.com:sub" = flatten([
-              for repo in local.github_repos : [
-                "repo:${repo}:pull_request",
-                "repo:${repo}:ref:refs/pull/*"
-              ]
-            ])
-          }
-        }
       }
     ]
   })
 }
 
 data "aws_iam_policy_document" "github_ci_planner" {
-  # DRY composition (T2.34): the shared 17-statement refresh-read surface, not re-declared
-  # inline -- identical to the pre-merge plan/drift roles. ci_full_refresh_read itself
-  # composes ci_ssm_refresh_read.
+  # DRY composition (T2.34): the shared refresh-read surface, not re-declared inline.
+  # ci_full_refresh_read itself composes ci_ssm_refresh_read.
   source_policy_documents = [data.aws_iam_policy_document.ci_full_refresh_read.json]
-
-  statement {
-    # From github_ci_plan: vendored DuckLake build inputs (read-only, rec-2512).
-    sid     = "DucklakeBuildInputsRead"
-    effect  = "Allow"
-    actions = ["s3:GetObject"]
-    resources = [
-      "${aws_s3_bucket.data_lake.arn}/ducklake-pgclient/*",
-      "${aws_s3_bucket.data_lake.arn}/ducklake-extensions/*"
-    ]
-  }
-
-  statement {
-    # From github_ci_plan: upload the rebuilt DuckLake zips (rec-2512). No DeleteObject.
-    sid       = "DucklakeLambdaPackagesWrite"
-    effect    = "Allow"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.data_lake.arn}/lambda-packages/*"]
-  }
 
   statement {
     # From github_ci_drift: native S3 locking coexistence. Scoped to the EXACT lock object key
@@ -141,16 +77,6 @@ data "aws_iam_policy_document" "github_ci_planner" {
     resources = [
       "${aws_s3_bucket.data_lake.arn}/tfstate/personal/${var.environment}/terraform.tfstate.tflock"
     ]
-  }
-
-  statement {
-    # rec-4335: the PR-time terraform/github plan (terraform-github-plan.yml) reads that root's
-    # state. GetObject on the ONE state object only -- no PutObject (the plan runs -lock=false, so
-    # no .tflock write) and no other key under tfstate/github/.
-    sid       = "TfstateGithubRead"
-    effect    = "Allow"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.data_lake.arn}/tfstate/github/terraform.tfstate"]
   }
 
   statement {
@@ -187,9 +113,8 @@ data "aws_iam_policy_document" "github_ci_planner" {
     # c2 FAIL-CLOSED convergence write (Decision 92 pt2, hardening item 1): the SOLE allow on
     # convergence/personal/* in this policy, conditioned on aws:userid matching the RESERVED
     # session (site 3/5, local.convergence_writer_session_name) -- default-deny for every other
-    # session identity. Combined with the trust partition above, a PR-context assumption can
-    # neither obtain the reserved session-name nor satisfy this condition. Standing semantic
-    # check: scripts/checks/iam_tf/validate_convergence_writer_isolation.py asserts this is the
+    # session identity. The trust above admits no other session, so this is the second of two
+    # independent locks. Standing semantic check: scripts/checks/iam_tf/validate_convergence_writer_isolation.py asserts this is the
     # ONLY convergence-write Allow and that it carries this exact condition (grep-presence
     # cannot see a second, unconditioned Allow added alongside this one -- the semantic check
     # can). Drift NEVER writes the record green -- green is written solely by a converged apply

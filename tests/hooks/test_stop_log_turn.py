@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -165,7 +166,9 @@ def test_malformed_input_and_switch_off_are_inert(tmp_path: Path, capfd: pytest.
     assert calls == [["--event", "StopFailure", "--transcript", str(root), "--session-id", SID, "--lock-wait", "120"]]
     assert capfd.readouterr() == ("", (WITNESS_LINE + "\n") * 8)
     source = SHIM.read_text(encoding="utf-8")
-    assert shim.RUNNER_MODULE == "scripts.telemetry_capture" and "getenv" not in source and "environ.get" not in source
+    assert shim.RUNNER_MODULE == "scripts.telemetry_capture" and "getenv" not in source
+    names = re.findall(r"environ(?:\.get\(|\[)([^,)\]]*)", source)
+    assert names == ['"CLAUDE_PROJECT_DIR"']
 
 
 FAKE_RUNNER = """
@@ -242,6 +245,7 @@ def test_the_default_detach_uses_the_runner_module_and_puts_the_repo_on_the_path
     monkeypatch.setattr(package, "detach_runner", lambda *a, **kw: seen.append((a, kw)))
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(ROOT)])
     root, repo_root = tmp_path / f"{SID}.jsonl", on_repo(tmp_path)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ROOT))
     assert shim.main(stop_stdin(root), env=ON, repo_root=repo_root) == 0
     args = ["--event", "Stop", "--transcript", str(root), "--session-id", SID, "--lock-wait", "120"]
     assert seen == [(("scripts.telemetry_capture", args, repo_root), {"env": ON})] and str(ROOT) in sys.path

@@ -26,6 +26,11 @@ class TestEntryFieldGrammar:
         assert entry.attr == "validate_x"
         assert ":" not in entry.module
 
+    def test_attr_reads_as_the_name_when_left_out(self) -> None:
+        entry = Entry(name="validate_x", module="scripts.checks.misc.validate_x")
+        assert entry.attr == "validate_x"
+        assert dataclasses.replace(entry, pre=True).attr == "validate_x"
+
     def test_defaults(self) -> None:
         entry = Entry(name="validate_x", module="scripts.checks.misc.validate_x", attr="validate_x")
         assert entry.owner == "platform"

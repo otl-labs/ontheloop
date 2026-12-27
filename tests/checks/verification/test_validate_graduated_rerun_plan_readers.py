@@ -1,6 +1,7 @@
 """Mirror of scripts/checks/verification/validate_graduated_rerun_plan_readers.py (fast-tier plan-reader re-run)."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,11 +9,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.checks import registry
+from scripts.checks import _common, registry
 from scripts.checks.verification import validate_graduated_rerun as rerun
 from scripts.checks.verification import validate_graduated_rerun_plan_readers as readers
 from scripts.checks.verification.validate_known_red_shrinks import known_red_rel
-from scripts.verification_graduation import shard_path_for
+from scripts.verification_graduation import load_entries, shard_path_for
 from tests.fixtures.project_root import make_fixture_project
 
 GREEN = ["bash", "-c", "exit 0"]
@@ -171,3 +172,43 @@ def test_load_sensitive_record_is_reported_not_red(tmp_path: Path, capsys: pytes
     _listed(tmp_path, [])
     assert _run(tmp_path) == []
     assert "load-sensitive" in capsys.readouterr().out
+
+
+_REFUSE_PURE_PLAN_LOADS = """
+import yaml
+
+real = yaml.SafeLoader.__init__
+
+
+def refuse(self, stream):
+    text = stream if isinstance(stream, (str, bytes)) else stream.read()
+    if "plan-corpus-fixture" in str(text):
+        raise RuntimeError("a plan reached the pure YAML loader")
+    real(self, text)
+
+
+yaml.SafeLoader.__init__ = refuse
+"""
+_CORPUS_RECORD = "vp-replay-pr-relative-predicate-population"
+
+
+def test_plan_corpus_record_parses_through_libyaml(tmp_path: Path) -> None:
+    """The record that parses every plan (rec-6962), run as stored over a small corpus, never uses the pure loader."""
+    repo = _common.ROOT
+    for name in ("bin", "scripts"):
+        (tmp_path / name).symlink_to(repo / name)
+    plans = tmp_path / "docs" / "plans"
+    plans.mkdir(parents=True)
+    step = {"step": 1, "phase": "pre-deploy", "hermetic": True, "command": "git diff origin/main...HEAD"}
+    for number in range(9):
+        plan = {"slug": f"plan-corpus-fixture-{number}", "verification_plan": [step]}
+        (plans / f"PLAN-{number}.yaml").write_text(yaml.safe_dump(plan), encoding="utf-8")
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(_REFUSE_PURE_PLAN_LOADS, encoding="utf-8")
+    command = next(row for row in load_entries(repo) if row["check_id"] == _CORPUS_RECORD)["check_spec"]["command"]
+    env = {**os.environ, "PYTHONPATH": str(hook), "OTL_VENV_PYTHON": sys.executable}
+
+    done = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+
+    assert (done.returncode, done.stdout) == (0, "PR_RELATIVE_PREDICATE_SEES 9\n"), done.stderr

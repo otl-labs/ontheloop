@@ -1,0 +1,232 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: merge-step-reads-the-given-root
+intent: >-
+  The merge step (scripts.session.merge_step: premerge, readback, recover) judges the project it is given with --root. It finds the
+  plan where the judged commit's own role table keeps plans, not where the project around the caller keeps them (rec-6989).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-merge-step-reads-the-given-root.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6989 (Medium), found in review of the path resolver work. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:295]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/merge_step.py
+    action: Modify
+    purpose: >-
+      _plan_rel takes the root and the ref, and asks role_rel_at_ref for the plans role of the project at that root. Its callers pass the ref
+      they judge: HEAD, the merge commit, or origin/main in _late_readback. main() sends an explicit --root through paths.resolve, so a root
+      without a project file stops with exit 2; a missing --root still comes from paths.current(), which honours use_project. main() then runs the
+      command inside paths.use_project(args.root), so every leg that asks for the running project (decision_renumber, the closure gate's contract, the
+      rec closer) gets the given one. A new _judged_plan_rel raises PlanElsewhere when that place differs
+      from proof_file.plan_rel, because the proof and approved-text legs read one fixed folder and would find nothing owed; main() prints it
+      as "<MODE> ERROR ..." and returns 2. The "no readable" lines name the place tried.
+    new_imports: [scripts.checks.verification._role_at_ref, scripts.checks.verification.proof_file]
+  - file: scripts/checks/verification/_role_at_ref.py
+    action: Modify
+    purpose: >-
+      role_rel_at_ref takes an optional project (ProjectPaths). It gives the instance folder and the fallback place; without it the running
+      project is used, so its two present callers see no change.
+    new_imports: []
+  - file: tests/fixtures/merge_step_repos.py
+    action: Modify
+    purpose: >-
+      make_repo's first commit holds a project file and docs/contracts/ops_recommendations.yaml, which the closure leg reads from the running
+      project, now the given root. New helper move_plans commits the real role table with
+      the plans role at another folder and moves the plans there.
+    new_imports: [scripts.paths, scripts.paths.roles, tests.fixtures.project_root]
+  - file: tests/test_session_merge_step.py
+    action: Modify
+    purpose: >-
+      The acceptance test, test_plan_path_comes_from_the_given_root. No present test changes. NEAR_CAP: 484 of 500 counted lines, 491 with the test
+      (measured on the prototype); execution_steps[1] holds the measured relief step.
+  - file: tests/test_session_merge_step_root.py
+    action: Create
+    purpose: >-
+      The rest of the promise, all with the caller in a folder that is in no project: the given root is the running project (3 modes); premerge passes
+      end to end; a root without a project file; a ref with no role table or an unreadable one (2 cases); a merge from before the plans moved; the
+      place named in the error (2 modes); and the refusal of moved plans (3 modes). It imports the merge_step module, never a new name from it, so it
+      also loads on the old code. Its own file because the mirror test file is close to its size limit.
+    new_imports: [scripts.paths, scripts.paths.roles, scripts.session.merge_step, tests.fixtures.merge_step_repos]
+  - file: tests/checks/verification/test__role_at_ref.py
+    action: Modify
+    purpose: One new test, a given project is used and the running one is not looked up. No present test changes.
+bundled_recommendations: [rec-6989]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A path lookup inside an existing command; nothing new takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - plan_at finds a plan in the root it is given, at the folder that ref's own role table names, whatever project surrounds the caller.
+  - With --root, the given project is the running project for the whole command, so the three commands work from a folder that is in no project. A root without a project file stops with exit 2 and a message that names it.
+  - A ref with no role table, or an unreadable one, falls back to the place the running release's own role table gives.
+  - When the plans are kept outside docs/plans/ at the judged ref, all three commands exit 2 and name both places; none passes on proof or approved text that was never looked for.
+  - In this repository the results do not change, and role_rel_at_ref answers its two present callers as before.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance test of rec-6989.
+    command: bin/venv-python -m pytest -q tests/test_session_merge_step.py::test_plan_path_comes_from_the_given_root
+    expected: 1 passed; red before (the test is not found).
+    fix_if: plan_at returns None, then the folder still comes from the project around the caller; or readback does not refuse the moved plan
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The running project, the refusal in each mode, the error text, the older merge, the fallback, and the helper's new argument.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_session_merge_step_root.py::test_the_given_root_is_the_running_project_for_the_whole_command
+      tests/test_session_merge_step_root.py::test_premerge_passes_from_outside_any_project
+      tests/test_session_merge_step_root.py::test_a_root_without_a_project_file_exits_two
+      tests/test_session_merge_step_root.py::test_a_ref_without_a_usable_table_uses_the_default_place
+      tests/test_session_merge_step_root.py::test_a_merge_from_before_the_move_is_read_at_its_own_place
+      tests/test_session_merge_step_root.py::test_a_missing_plan_names_the_place_it_was_looked_for
+      tests/test_session_merge_step_root.py::test_moved_plans_are_refused_not_passed_on_nothing
+      tests/checks/verification/test__role_at_ref.py::test_a_given_project_is_used_and_the_running_one_is_not_looked_up
+    expected: 14 passed, from eight tests (3 + 1 + 1 + 2 + 1 + 2 + 3 + 1 cases); red before (the tests are not found).
+    fix_if: a mode passes on moved plans, or a ref's own table is not used; correct merge_step.py or _role_at_ref.py, never the test's inputs
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier, so a registry entry would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: Every new test fails on the merge base's code, and every present test passes there with the changed fixture.
+    command: |-
+      set -e
+      R=$(pwd); W=$(mktemp -d); O=$(mktemp); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      for f in tests/fixtures/merge_step_repos.py tests/test_session_merge_step.py tests/test_session_merge_step_root.py tests/checks/verification/test__role_at_ref.py; do cp "$R/$f" "$W/$f"; done
+      cd "$W"
+      if "$R/bin/venv-python" -m pytest -q -n 4 tests/test_session_merge_step.py tests/test_session_merge_step_root.py tests/checks/verification/test__role_at_ref.py > "$O"; then echo "not red before"; exit 1; fi
+      grep -E "^FAILED|None is not None" "$O"; tail -1 "$O"
+    expected: >-
+      exit 0. The FAILED lines are the 15 cases of steps 1 and 2 and no other, and the acceptance test fails on "None is not None", not on a missing
+      project. Run it on the committed build.
+    fix_if: a new test passes on the old code, then it tests nothing; or a present test fails, then the fixture changed more than it should
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which is empty once the build is on main.
+  - step: 4
+    phase: pre-deploy
+    action: The real command reads back a real merge from a folder outside any project.
+    command: |-
+      set -e
+      R=$(pwd); cd "$(mktemp -d)"
+      env -u OTL_PROJECT_ROOT PYTHONPATH="$R" "$R/bin/venv-python" -m scripts.session.merge_step readback --slug triage-scan-reports-undeclared-roots --root "$R" --sha 8499126b161688403811096c9313223b8afeee3c
+    expected: >-
+      READBACK OK, recs=['rec-7126'], exit 0. On main it ends in a ProjectRootNotFound traceback. The commit is on main (PR 3715) and its message
+      carries "Resolves: rec-7126".
+    fix_if: ProjectRootNotFound, then a path still comes from the caller's folder; or the commit is unknown, then fetch main in full
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It fetches origin and names one past merge; step 2 keeps the same promise on a fixture.
+  - step: 5
+    phase: pre-deploy
+    action: Both modules are fully covered by their own test files, every suite that uses the fixture passes, and no present test line changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/session/merge_step.py scripts/checks/verification/_role_at_ref.py
+      bin/venv-python -m pytest -q -n 4 $(git grep -lE "merge_step|late_closure_repos|proof_repos|_role_at_ref" -- 'tests/**/test_*.py' 'tests/test_*.py')
+      test "$(git diff --numstat origin/main...HEAD -- tests | awk '{n += $2} END {print n + 0}')" = 0
+      echo no_test_line_removed
+    expected: both commands pass, the first with both modules at 100%, and the last line prints. Run it on the committed build.
+    fix_if: >-
+      a line is not covered by the module's own test file; or a present test fails or changed, then restore it. If the relief step of
+      execution_steps[1] was used, the count is the lines it moved and nothing else
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, and a diff that exists only in the build's own pull request.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/session/merge_step.py
+    behavior: the plan is found in the given root at the place the judged ref names, and a place the other legs cannot read is refused
+    verification_step: 1
+    test_selector: tests/test_session_merge_step.py::test_plan_path_comes_from_the_given_root
+    red_green_expectation: red before (plan_at returns None), green after
+  - source: scripts/checks/verification/_role_at_ref.py
+    behavior: a given project is used and the running one is not looked up
+    verification_step: 2
+    test_selector: tests/checks/verification/test__role_at_ref.py::test_a_given_project_is_used_and_the_running_one_is_not_looked_up
+    red_green_expectation: red before (TypeError, no such argument), green after
+constraints:
+  - No present test, assertion, rule or exception is changed or removed (Decision 235).
+  - proof_file.py, the approved-text modules and decision_renumber.py stay as they are; rec-7341 and rec-7339 hold them.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Consult 2026-12-26 (blind): read the place from the ref's own role table through role_rel_at_ref, with the project of --root for the fallback; refuse a root without a project file; give the fixture repository a project file. Adopted. The consult would have named moved plans with proof or approved text as a known limit; the plan refuses them instead (_judged_plan_rel), so no leg passes on a file it never looked for."
+  - "Why a refusal: proof_file.py and the approved-text modules write docs/plans/ by hand, and an absent proof file or sidecar reads as nothing owed. rec-7341 (Low, filed with this plan) makes them follow the role and then removes the refusal."
+  - "rec-7339 (Low, filed with this plan): decision_renumber takes a root but names the decision files from the running project, and not by the judged ref's table. use_project makes the running project right for premerge; its other callers and the ref stay with that rec."
+  - "Fixture: make_repo's repositories had no project file, so on the merge base's fixture 56 of the 59 tests in tests/test_session_merge_step.py fail with the new code (ProjectRootNotFound). Two files in make_repo repair them; no assertion changes. With them, 838 tests in every file that names merge_step or uses the fixtures passed on the prototype."
+  - "Not carried: rec-5223, rec-4862 and rec-4796 (open, same module, other faults)."
+  - "Order: PLAN-resolver-tables-ship (rec-6813, unbuilt) also edits _role_at_ref.py and its test, where the role table ships; whichever builds second merges main in and keeps the project argument. No open pull request touches a file in scope (checked 2026-12-26)."
+  - "Prototype: /mnt/project-files/project-config/rec-6989/PROTOTYPE.diff (outside the repo; the steps above prove its claims). Steps 1 to 5 pass on it; the full tier was not run on it."
+  - "Graduated shards kept as they are, each names another test of the test file: late-closure-merge-step-session, merge-step-verb-tests, session-reads-through-resolver."
+  - "Decision-scout round 1 FLAGS_FOUND, two NOTEs. Decision 159 cl.2 (100% coverage through the mapped test file): the acceptance test also runs the refusal in main(), and step 5 measures 100% from tests/test_session_merge_step.py alone. Decision 211 cl.2 (house layout is never an adoption precondition): the refusal is interim, and rec-7341 removes it. CITE: dec:295 (cl.3, a project root is found by its settings file). Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 2/5 -- Judging the project named by --root, by its own layout, is a small step towards a core that attaches to an adopter's repository as it is."
+  - "red_overlap 2026-12-26: clear, on main at 9e965f23."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:854ca0c0e5a32e890d1380bff137b9ef69ef5625c5a174a10b64f3b52d9ec8f0"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160754597880"
+    findings:
+      - {id: "5d:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "premerge and recover call code that asks for the running project, so --root alone did not make them work outside one", disposition: fixed}
+      - {id: "12n:scope[3]", severity: blocking, origin: mechanical, anchor: "scope[3]", subject: "a near-cap test file gained a test with no relief step", disposition: fixed}
+      - {id: "5d:verification_plan[step=2].expected", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].expected", subject: "the expected count did not say which tests have several cases", disposition: fixed}
+      - {id: "5d:verification_plan[step=3].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=3].expected", subject: "a module-level import of a new name would turn the red cases into one collection error", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=4].expected", subject: "the commit and its trailer could not be traced", disposition: fixed}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "a missing --root must still come from paths.current(), and step 5 did not select the test that shows it", disposition: fixed}
+      - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the fallback is the running release's role table", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160761029999"
+    findings:
+      - {id: "5d:verification_plan[step=4].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=4].expected", subject: "before step 4, see that git log -1 --format=%B of the named commit carries Resolves: rec-7126", disposition: build-note}
+      - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "if the relief of execution_steps[1] is used, step 5's count is not 0 but the lines that it moved; read the diff and see that nothing else was removed", disposition: build-note}
+      - {id: "5d:verification_plan[step=3].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=3].expected", subject: "every test of the new file stands outside any project and asserts the place named, not only exit 2, as the prototype does", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the lookup at origin/main in _late_readback uses _plan_rel, not _judged_plan_rel: the refusal covers only the judged ref", disposition: build-note}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the fixture may write a contract that holds only fields.status.status_sets.resolved, its one reader's need, if every suite of step 5 still passes; the prototype copies the real file", disposition: build-note}
+      - {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "_plan_rel passes project=paths.resolve(root) to role_rel_at_ref, so plan_at works when it is called directly", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The fixture change first; tests/test_session_merge_step.py still passes on the old code.
+  - The new tests; see them fail as step 3 says. tests/test_session_merge_step.py is 484 of 500 counted lines at 9e965f23, and 491 with the acceptance test, so only that test goes there. Measure it with plan_obligations --plan after adding the test. If main has grown it past 500, move the helpers _decision_text and _decisions_branch whole to tests/fixtures/merge_step_repos.py and import them back under the same names; every test keeps its node id.
+  - scripts/checks/verification/_role_at_ref.py, the optional project.
+  - scripts/session/merge_step.py, _plan_rel and its callers, _judged_plan_rel and PlanElsewhere, and main().
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6989; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
+implementation_declared: true

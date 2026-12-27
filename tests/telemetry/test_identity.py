@@ -25,6 +25,7 @@ from src.telemetry.identity import (
     derive_event_id,
     identity_hash,
 )
+from tests.fixtures.contract_comments import comment_above
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "identity_vectors.yaml"
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # pragma: allowlist secret
@@ -272,8 +273,8 @@ class TestUlidCrossCheck:
 class TestEnvelopeContractPointer:
     def test_envelope_contract_references_golden_vectors(self) -> None:
         envelope_path = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "telemetry-event-envelope.yaml"
-        contract = yaml.safe_load(envelope_path.read_text(encoding="utf-8"))
-        governance_notes = contract["governance_notes"]
-        assert "tests/telemetry/fixtures/identity_vectors.yaml" in governance_notes
+        text = envelope_path.read_text(encoding="utf-8")
+        assert "identity_vectors.yaml is the committed golden-vector" in yaml.safe_load(text)["governance_notes"]
+        assert "tests/telemetry/fixtures/identity_vectors.yaml" in comment_above(text, "governance_notes")
         assert _FIXTURES.exists()
         assert _load_vectors()  # parses

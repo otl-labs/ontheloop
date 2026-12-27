@@ -416,6 +416,19 @@ class AcceptanceVerdictRefused(ValueError):
     keeps a trailer-named rec with no verdict out of update_rec, one layer up."""
 
 
+AWAITING_PROOF_TAG = "awaiting-proof"
+
+
+def awaits_proof(row: dict) -> bool:
+    """True when the row's tags hold AWAITING_PROOF_TAG (scripts.ops_portal.awaiting_proof_tag is its one writer)."""
+    return AWAITING_PROOF_TAG in (row.get("tags") or [])
+
+
+class AwaitingProofRefused(AcceptanceVerdictRefused):
+    """The STORED row still owes a post-merge proof, so no record of any kind may close it. Writes nothing. A held close is
+    a monitor's to report, never to retry around."""
+
+
 def holds_record_for(record: Optional[dict], rec_id: str, acceptance: Optional[str]) -> bool:
     """True iff record is a holds verdict keyed to rec_id and the sha256 of the CURRENT acceptance text."""
     if not isinstance(record, dict):
@@ -470,10 +483,19 @@ def assert_closure_basis(
     *,
     now: Optional[datetime] = None,
 ) -> None:
-    """update_rec's one acceptance-side gate. A verdict record or no record takes assert_acceptance_verdict (Decision
+    """update_rec's one acceptance-side gate. A row whose stored tags await proof is first refused any move into a bound
+    status (AwaitingProofRefused), whatever the record; that refusal comes before the record kinds but after update_rec's
+    Decision 186 obligation. A verdict record or no record takes assert_acceptance_verdict (Decision
     201 cl.2). A basis or attested record licenses only a close and is checked on every write into a bound status. A
     basis is recomputed from the STORED row, never from the write, so a context_v2_json in the same write cannot supply
     its own proof. An absent record is refused on a move into a bound status."""
+    status = merged.get("status")
+    if awaits_proof(existing) and status in _bound_statuses() and status != existing.get("status"):
+        raise AwaitingProofRefused(
+            f"{rec_id}: PROOF-GATED: a move into {status!r} is refused while the rec awaits a post-merge proof "
+            "(docs/contracts/post-merge-proof.yaml closer). `bin/venv-python -m scripts.ops_portal.awaiting_proof_tag list` "
+            "names the plan. It closes on that plan's all-PASS proof merge, or a plan amendment unbundles it."
+        )
     if not isinstance(record, dict) or not {"basis", "attested"} & set(record):
         assert_acceptance_verdict(
             existing.get("status"), merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, record

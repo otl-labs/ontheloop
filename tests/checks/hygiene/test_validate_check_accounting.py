@@ -20,11 +20,13 @@ from unittest.mock import patch
 from scripts.checks import _common, registry
 from scripts.checks.hygiene._declaring_coverage import is_fully_declared, measure_check
 from scripts.checks.hygiene.validate_check_accounting import (
+    _BASELINE_SEED,
     _check_module_rel_path,
     _load_baseline_entries,
     _module_declares,
     validate_check_accounting,
 )
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _BASELINE_REL_PATH = "config/check_accounting_baseline.yaml"
 
@@ -166,6 +168,7 @@ class TestBaselineGrowthFails:
         baseline_path.write_text("entries:\n  - validate_placement\n", encoding="utf-8")
 
         with (
+            patch("scripts.checks.hygiene.validate_check_accounting._BASELINE_SEED", frozenset({"validate_placement"})),
             patch("scripts.checks._common.ROOT", tmp_path),
             patch.object(registry, "all_checks", return_value={}),
             patch("scripts.checks._marker_guard.default_base_reader", return_value="entries: []\n"),
@@ -183,6 +186,7 @@ class TestBaselineGrowthFails:
         baseline_path.write_text("entries: []\n", encoding="utf-8")
 
         with (
+            patch("scripts.checks.hygiene.validate_check_accounting._BASELINE_SEED", frozenset({"validate_placement"})),
             patch("scripts.checks._common.ROOT", tmp_path),
             patch.object(registry, "all_checks", return_value={}),
             patch("scripts.checks._marker_guard.default_base_reader", return_value="entries:\n  - validate_placement\n"),
@@ -205,6 +209,7 @@ class TestTouchItFixIt:
         checks = {"validate_placement": registry.Check(name="validate_placement")}
 
         with (
+            patch("scripts.checks.hygiene.validate_check_accounting._BASELINE_SEED", frozenset({"validate_placement"})),
             patch("scripts.checks._common.ROOT", tmp_path),
             patch.object(registry, "all_checks", return_value=checks),
             patch.object(registry, "resolve", return_value=module.fake_check),
@@ -228,6 +233,7 @@ class TestTouchItFixIt:
         checks = {"validate_placement": registry.Check(name="validate_placement")}
 
         with (
+            patch("scripts.checks.hygiene.validate_check_accounting._BASELINE_SEED", frozenset({"validate_placement"})),
             patch("scripts.checks._common.ROOT", tmp_path),
             patch.object(registry, "all_checks", return_value=checks),
             patch.object(registry, "resolve", return_value=module.fake_check),
@@ -333,6 +339,29 @@ class TestCheckModuleRelPathDirect:
             patch("scripts.checks._common.ROOT", tmp_path),
         ):
             assert _check_module_rel_path("some_check") is None
+
+
+class TestRosterIsPaidDown:
+    """Every registered check declares, so neither the shipped seed nor this repository's roster names one (rec-6799)."""
+
+    def test_the_seed_and_the_roster_are_empty(self) -> None:
+        roster = _load_baseline_entries((_common.ROOT / _BASELINE_REL_PATH).read_text(encoding="utf-8"))
+        assert _BASELINE_SEED == frozenset() and roster == []
+
+    def test_a_former_name_is_refused_with_no_base_to_compare(self, fixture_project: Path) -> None:
+        """The old seed admitted it whenever the base was unreadable."""
+        _write_contract(fixture_project)
+        baseline_path = fixture_project / _BASELINE_REL_PATH
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text("entries:\n  - validate_placement\n", encoding="utf-8")
+        with (
+            patch.object(registry, "all_checks", return_value={}),
+            patch("scripts.checks._marker_guard.default_base_reader", return_value=None),
+            patch("scripts.checks._common.get_changed_files", return_value=[]),
+        ):
+            failed: list[str] = []
+            validate_check_accounting(failed)
+        assert failed == ["Check-accounting declaration ratchet"]
 
 
 class TestRosterCarriesNoFullyDeclaringModule:

@@ -187,6 +187,12 @@ def test_join_forms_that_do_not_count(tmp_path: Path) -> None:
     assert leg.module_sites("def (\n", None, None) is None  # type: ignore[arg-type]
 
 
+def test_a_folder_role_join_counts_in_a_keyword_and_under_another_import_name(tmp_path: Path) -> None:
+    text = 'import os.path as osp\nlog.error(msg, path=role("dq") / "ops.yaml")\nX = osp.join(role("dq"), "ops.yaml")\n'
+    failed, _ = _run(_repo(tmp_path, {}, {"scripts/m.py": text}))
+    assert len(failed) == 1 and "2 sites" in failed[0]
+
+
 def test_folder_role_join_to_own_role_counts(tmp_path: Path) -> None:
     root = _repo(tmp_path, {}, {"scripts/m.py": 'X = role("dq") / "ops.yaml"\n'})
     failed, _ = _run(root)

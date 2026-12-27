@@ -25,10 +25,8 @@ from typing import Callable, Optional
 
 from scripts.checks import _common, _marker_guard, registry
 
-_BUDGETS_REL_PATH = "config/sloc_budgets.yaml"
-
 _SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BUDGETS_REL_PATH,
+    role="sloc_budgets",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
@@ -50,14 +48,17 @@ def validate_sloc_budget_raises(
     which the diff leg judged against its base value.
     """
     print(f"\n=== {_SPEC.label} ===")
-    current_path = _common.ROOT / _SPEC.rel_path
+    registry_path = _marker_guard.registry_rel(_SPEC)
+    current_path = _common.ROOT / registry_path
     if not current_path.exists():
-        print(f"  {_SPEC.rel_path} not found -- nothing to check.")
-        registry.skipped(f"{_SPEC.rel_path} not found")
+        print(f"  {registry_path} not found -- nothing to check.")
+        registry.skipped(f"{registry_path} not found")
         return
 
-    base_text = (base_reader or _marker_guard.default_base_reader)(_SPEC.rel_path)
-    diff_violations = _marker_guard.check_diff(_SPEC, base_reader=lambda _rel: base_text)
+    outer = base_reader or _marker_guard.default_base_reader
+    key = _marker_guard.base_registry_rel(_SPEC, outer)
+    base_text = outer(key)
+    diff_violations = _marker_guard.check_diff(_SPEC, base_reader=lambda rel: base_text if rel == key else outer(rel))
     violations = diff_violations + _marker_guard.check_present_markers(_SPEC)
 
     if violations:

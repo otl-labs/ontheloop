@@ -127,16 +127,13 @@ class TestSegmentTokenMismatchFails:
 
 
 class TestMissingFieldFails:
-    def test_entry_missing_attr_kwarg_fails(self, tmp_path: Path) -> None:
-        """An Entry() call that omits `attr=` entirely (not merely a non-literal value) exercises
+    def test_entry_missing_module_kwarg_fails(self, tmp_path: Path) -> None:
+        """An Entry() call that omits `module=` entirely (not merely a non-literal value) exercises
         _kwarg_value's not-found return distinctly from the wrong-type branch above."""
-        body = (
-            "from scripts.checks._schema import Entry\n\n"
-            'ENTRIES = (Entry(name="validate_x", module="scripts.checks.fake_domain.validate_x"),)\n'
-        )
+        body = 'from scripts.checks._schema import Entry\n\nENTRIES = (Entry(name="validate_x"),)\n'
         _write_tree(tmp_path, body)
         failed = _run(tmp_path)
-        assert any("is missing `attr=`" in f for f in failed), failed
+        assert any("is missing `module=`" in f for f in failed), failed
 
     def test_unnamed_entry_uses_placeholder_display_name(self, tmp_path: Path) -> None:
         """An Entry() with no `name=` kwarg still produces a readable failure message via the
@@ -146,7 +143,28 @@ class TestMissingFieldFails:
         )
         _write_tree(tmp_path, body)
         failed = _run(tmp_path)
-        assert any("<unnamed>" in f and "is missing `attr=`" in f for f in failed), failed
+        assert any("<unnamed>" in f and "`name=` is not a string literal" in f for f in failed), failed
+
+
+class TestAttrIsTheName:
+    def _failed(self, tmp_path: Path, attr: str) -> list[str]:
+        body = (
+            "from scripts.checks._schema import Entry\n\n"
+            f'ENTRIES = (Entry(name="validate_x", module="scripts.checks.fake_domain.validate_x"{attr}),)\n'
+        )
+        _write_tree(tmp_path, body)
+        return _run(tmp_path)
+
+    def test_an_omitted_attr_passes(self, tmp_path: Path) -> None:
+        assert self._failed(tmp_path, "") == []
+
+    def test_a_written_attr_that_differs_from_the_name_fails(self, tmp_path: Path) -> None:
+        failed = self._failed(tmp_path, ', attr="validate_y"')
+        assert len(failed) == 1 and "attr='validate_y' is not its name" in failed[0], failed
+
+    def test_a_written_attr_that_is_not_a_literal_fails(self, tmp_path: Path) -> None:
+        failed = self._failed(tmp_path, ', attr=f"validate_{1}"')
+        assert any("`attr=` is not a bare" in f for f in failed), failed
 
 
 class TestNoManifestFilesFails:
@@ -296,3 +314,16 @@ class TestTierFieldGrammar:
         star.mkdir()
         failed = self._failed(star, _entry_src(_BASE_FIELDS + ', **{"pre_globs": ()}'))
         assert any("`**`" in f for f in failed), failed
+
+
+class TestManifestIsData:
+    def test_code_beside_the_entries_fails(self, tmp_path: Path) -> None:
+        _write_tree(tmp_path, _ENTRY_LITERAL + "ENTRIES = ENTRIES[:0]\n")
+        failed = _run(tmp_path)
+        assert any("scripts/checks/fake_domain/_manifest.py: line 4: code beyond" in f for f in failed), failed
+        assert any("single ENTRIES tuple" in f for f in failed), failed
+
+    def test_code_inside_an_entry_fails(self, tmp_path: Path) -> None:
+        _write_tree(tmp_path, _ENTRY_LITERAL.replace("Entry(name", 'Entry(owner="a".upper(), name'))
+        failed = _run(tmp_path)
+        assert any("scripts/checks/fake_domain/_manifest.py: line 3: code beyond" in f for f in failed), failed

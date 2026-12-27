@@ -55,11 +55,12 @@ def test_observations_declares_the_status_rows() -> None:
         "reason is never stored",
         "192 characters is dropped and counted",
         "echoed or printed whole STATUS line",
-        "rec-4605",
         "reported_skip",
         "reported_failure",
     ):
         assert token in semantics, token
+    text = (CONTRACTS / "telemetry_observations.yaml").read_text(encoding="utf-8")
+    assert "rec-4605" in comment_above(text, "fields", "name", "semantics")
     entries = logged(name["amendment_log"])
     assert len(entries) == 1
     entry = entries[0]
@@ -112,7 +113,10 @@ def test_joins_names_no_live_legacy_minter() -> None:
     join = contract["joins"]["planning_session_id_join_execution_plans_to_sessions"]
     text = flat(join["description"])
     assert "legacy" not in text and "live UUID4" not in text
-    assert "executor's Claude CLI session id" in text and "rec-4030 owns" in text
+    assert "opaque session id" in text and "tolerates dangling references" in text
+    raw = (CONTRACTS / "_joins.yaml").read_text(encoding="utf-8")
+    note = comment_above(raw, "joins", "planning_session_id_join_execution_plans_to_sessions")
+    assert "rec-4030 owns" in note and "executor's Claude CLI session ids" in note
     entries = logged(contract["amendment_log"])
     assert len(entries) == 1 and entries[0]["semantic_break"] is False
 

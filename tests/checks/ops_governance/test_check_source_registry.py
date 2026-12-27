@@ -162,6 +162,42 @@ class TestCheckSourceRegistry:
             if not ok:
                 assert "doc-freshness" in out and "--assert-x" in out
 
+    @pytest.mark.parametrize(
+        "closes, needle",
+        [
+            (["--assert-x"], None),
+            (["--assert-x one"], None),
+            (["--assert-x", "--assert-x"], "repeats item '--assert-x'"),
+            (["--assert-y"], "0 registered probe(s) carrying '--assert-y'"),
+            ([""], "is not a non-empty string"),
+            ([7], "is not a non-empty string"),
+            ([], "value is not a non-empty list"),
+            ("--assert-x", "value is not a non-empty list"),
+            (None, "value is not a non-empty list"),
+        ],
+    )
+    def test_monitor_closes_names_a_registered_probe(
+        self, fixture_project: Path, capsys, closes: object, needle: str | None
+    ) -> None:
+        """Every monitor_closes item names one probe of its own entry, once; anything else fails and is named."""
+
+        root = fixture_project
+        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+        entry = _mk_entry("doc-freshness") | {
+            "acceptance_probes": ["bin/venv-python -m a --assert-x"],
+            "monitor_closes": closes,
+        }
+        (root / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
+            yaml.dump({"entries": [entry]}), encoding="utf-8"
+        )
+        failed: list[str] = []
+        check_source_registry(failed)
+        assert (failed == []) is (needle is None)
+        if needle:
+            assert "doc-freshness monitor_closes: " in (out := capsys.readouterr().out) and needle in out
+
     def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
         """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""
 

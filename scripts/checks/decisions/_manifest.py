@@ -1,6 +1,6 @@
 """Entry literals for the decisions domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 Every gated Entry's pre_globs must cover the check's whole transitive first-party import closure,
@@ -21,28 +21,24 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_decisions_size",
         module="scripts.checks.decisions.validate_decisions_size",
-        attr="validate_decisions_size",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_delegated_key_changes",
         module="scripts.checks.decisions.validate_delegated_key_changes",
-        attr="validate_delegated_key_changes",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decisions_index_freshness",
         module="scripts.checks.decisions.validate_decisions_index_freshness",
-        attr="validate_decisions_index_freshness",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decision_entry_conformance",
         module="scripts.checks.decisions.validate_decision_entry_conformance",
-        attr="validate_decision_entry_conformance",
         pre=True,
         pre_globs=(
             "docs/DECISIONS.md",
@@ -62,7 +58,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_decision_append_only",
         module="scripts.checks.decisions.append_only_rule",
-        attr="validate_decision_append_only",
         pre=True,
         pre_globs=(
             "docs/DECISIONS.md",
@@ -83,7 +78,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_supersession_annotations",
         module="scripts.checks.decisions.validate_supersession_annotations",
-        attr="validate_supersession_annotations",
         # Promoted into --pre; this Entry is the authority.
         pre=True,
         pre_globs=(
@@ -101,7 +95,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_decision_currency",
         module="scripts.checks.decisions.validate_decision_currency",
-        attr="validate_decision_currency",
         pre=True,
         pre_globs=(
             "docs/DECISIONS.md",
@@ -119,7 +112,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_decision_reads_through_fixture",
         module="scripts.checks.decisions.decision_reads_through_fixture",
-        attr="validate_decision_reads_through_fixture",
         pre=True,
         pre_globs=(
             "tests/*.py",

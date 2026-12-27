@@ -47,7 +47,6 @@ from scripts.postflight import _common, housekeeping, remote
 # imports).
 from scripts.postflight._common import (  # noqa: F401
     _PRUNE_SKIP_NAMES,
-    _SSO_PROFILE,
     CI_POLL_INTERVAL_SECONDS,
     CI_POLL_TIMEOUT_SECONDS,
     DEFAULT_MAX_AGE_DAYS,

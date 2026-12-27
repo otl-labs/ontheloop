@@ -13,6 +13,7 @@ from scripts.decisions.ids import (
     DecisionId,
     IdGrammarError,
     authored_decision_id,
+    decision_number,
     load_id_grammar,
     parse_decision_id,
 )
@@ -82,6 +83,21 @@ def test_otl_id_is_authored_upstream_only() -> None:
     with pytest.raises(TypeError):
         authored_decision_id("otl-196")  # type: ignore[call-arg]
     assert parse_decision_id("otl-196") == DecisionId("otl", 196)
+
+
+@pytest.mark.parametrize(
+    ("ref", "number"),
+    [("dec-184", 184), ("otl-184", 184), ("otl-184#c9", None), ("dec-84", None), ("dec:184", None), ("Decision 184", None)],
+)
+def test_only_the_id_of_a_whole_decision_has_a_number(ref: str, number: int | None) -> None:
+    assert decision_number(ref) == number
+
+
+def test_a_number_is_read_with_the_grammar_the_caller_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = r"id_grammar: {pattern: '(?P<issuer>adr)/(?P<number>\d+)(?:[.](?P<clause>\d+))?'}"
+    grammar = load_id_grammar(_grammar_file(tmp_path, body))
+    monkeypatch.setattr("scripts.decisions.ids.contract_schema", lambda name: tmp_path / "absent.yaml")
+    assert [decision_number(ref, grammar=grammar) for ref in ("adr/7", "adr/7.2", "dec-184")] == [7, None, None]
 
 
 @pytest.mark.parametrize(

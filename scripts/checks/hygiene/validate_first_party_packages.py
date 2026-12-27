@@ -3,8 +3,11 @@
 Holds four rules over tracked and untracked-not-ignored files: no repository-root import name beyond the
 import-linter root packages and the pytest test roots, the build root packages/ontheloop-py/src holding only the
 regular ontheloop package, no Python under the root ontheloop/ instance folder, and no second ontheloop package.
-Never raises. The wheel-contents leg is rec-5593's and the import-graph legs are rec-5571's and rec-5814's. A nested
-git repository that is untracked is listed as name/ and treated as a link; it is named by git once staged as a gitlink.
+A live run also holds the declared source roots (pyproject.toml [tool.mypy] files, rec-6814) to three: the same names
+as the import-linter root packages, each root a regular package, and no Python file with its own list or regex that
+names two roots and leaves another out. Never raises. The wheel-contents leg is rec-5593's and the import-graph legs
+are rec-5571's and rec-5814's. A nested git repository that is untracked is listed as name/ and treated as a link; it is
+named by git once staged as a gitlink.
 """
 
 from __future__ import annotations
@@ -26,8 +29,6 @@ BUILD_ROOT = "packages/ontheloop-py/src"
 PACKAGE = "ontheloop"
 PARTIAL_LIST_EXEMPT = {
     "scripts/checks/deps/fast_tier_harness.py": "the pinned historical corpus names the trees its cases were chosen from",
-    "scripts/personas/reference_hits.py": "rec-6820",
-    "scripts/personas/review_context.py": "rec-6820",
 }
 
 
@@ -213,7 +214,7 @@ def validate_first_party_packages(
     _leg(
         "unlisted top-level import name",
         (p for n, p in root_hits.items() if n not in root_names - {PACKAGE}),
-        "move the code under scripts/ or src/, or declare it in .importlinter root_packages first (Decision 292 cl.2)",
+        f"move the code under a source root, or declare it in {DECLARATION} and .importlinter root_packages first (cl.2)",
     )
     build_hits = top_level_names(paths, BUILD_ROOT, links)
     _leg(

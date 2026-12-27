@@ -20,13 +20,14 @@ def load(name: str) -> dict[str, Any]:
 
 def test_envelope_declares_parser_version_9_after_8_and_before_r8() -> None:
     text = (CONTRACTS / "telemetry-event-envelope.yaml").read_text(encoding="utf-8")
-    v8, v9, r8 = (text.index(token) for token in ("  PARSER_VERSION 8 (", "  PARSER_VERSION 9 (", "  R8: non-replayable"))
+    v8, v9, r8 = (text.index(token) for token in ("  PARSER_VERSION 8:", "  PARSER_VERSION 9:", "  R8: non-replayable"))
     assert v8 < v9 < r8
     line = text[v9:r8]
-    for token in (PLAN, "rec-4939", "P-2", "PV-1", "WT-2", "H-1", "pin_ref_disagreement", "capture pin project_ref="):
+    for token in ("P-2", "PV-1", "WT-2", "H-1", "pin_ref_disagreement", "capture pin project_ref="):
         assert token in line, token
     assert len(line) < 2000
     entry = next(e for e in load("telemetry-event-envelope.yaml")["amendment_log"] if PLAN in str(e.get("summary")))
+    assert f"{PLAN} (parser_version 9, rec-4939)" in entry["summary"]
     assert str(entry["date"]) == "2026-11-07" and entry["semantic_break"] is True
 
 

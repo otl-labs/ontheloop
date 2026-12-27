@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from tests.fixtures.contract_comments import comment_above
+
 ENVELOPE = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "telemetry-event-envelope.yaml"
 PLAN = "PLAN-litellm-producer-envelope"
 
@@ -25,12 +27,13 @@ def _flat(value: str) -> str:
 
 def test_envelope_declares_litellm_line_before_dq_intents() -> None:
     text = _text()
-    v11, line, dq = (text.index(token) for token in ("  PARSER_VERSION 11 (", "  LITELLM PARSER_VERSION 1 (", "DQ intents"))
+    v11, line, dq = (text.index(token) for token in ("  PARSER_VERSION 11:", "  LITELLM PARSER_VERSION 1:", "DQ intents"))
     assert v11 < line < dq
     between = _flat(text[line:dq])
+    owners = comment_above(text, "governance_notes")
+    for token in ("rec-5338 cold-start probe", "rec-5352 usage of failed attempts"):
+        assert token in owners, token
     for token in (
-        PLAN,
-        "rec-4028",
         "LL-1",
         "LL-2",
         "LL-3",
@@ -46,8 +49,6 @@ def test_envelope_declares_litellm_line_before_dq_intents() -> None:
         "'<session ref>/end#0/close'",
         "'<session ref>/end#0/run_close'",
         "outside R10",
-        "rec-5338",
-        "rec-5352",
     ):
         assert token in between, token
 
@@ -75,27 +76,29 @@ def test_r10_is_stated_on_stored_session_refs() -> None:
         "of any input that has stored rows",
         "nor is a ref for an input that never produced a row",
         "A registered host_run_ref prefix never changes",
-        "tests/telemetry/test_session_ref_stability.py",
     ):
         assert token in description, token
+    holder = comment_above(_text(), "fields", "parser_version", "description")
+    assert "tests/telemetry/test_session_ref_stability.py holds R10" in holder
 
 
 def test_ll1_names_no_r10_change() -> None:
     text = _text()
-    between = _flat(text[text.index("  LITELLM PARSER_VERSION 1 (") : text.index("DQ intents")])
+    between = _flat(text[text.index("  LITELLM PARSER_VERSION 1:") : text.index("DQ intents")])
     assert "Its root composes the host_run_ref registry" in between
     assert "declaring one later is an R10 change" not in between
 
 
 def test_litellm_line_states_the_decision_228_deviation() -> None:
     text = _text()
-    between = _flat(text[text.index("  LITELLM PARSER_VERSION 1 (") : text.index("DQ intents")])
+    between = _flat(text[text.index("  LITELLM PARSER_VERSION 1:") : text.index("DQ intents")])
     assert "It emits no turn rows" in between and "Decision 228 cl.1" in between and "Decision 228 cl.3" in between
 
 
 def test_top_level_amendment_entry_is_a_semantic_break() -> None:
     entry = next(e for e in _load()["amendment_log"] if PLAN in e["summary"])
-    assert "LITELLM PARSER_VERSION 1" in entry["summary"] and entry["semantic_break"] is True
+    assert f"{PLAN} (rec-4028" in entry["summary"] and "LITELLM PARSER_VERSION 1" in entry["summary"]
+    assert entry["semantic_break"] is True
 
 
 def test_envelope_stays_within_the_size_limit() -> None:

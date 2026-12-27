@@ -85,7 +85,7 @@ def _load_json(path: Path) -> Optional[dict]:
 
 
 def _tracked_added_lines(root: Path, base: str) -> dict[str, set[int]]:
-    """{repo-relative src/scripts .py path: {added/modified line numbers in the NEW file}} vs
+    """{repo-relative source-root .py path: {added/modified line numbers in the NEW file}} vs
     `base`, via ONE `git diff -U0` invocation (never one subprocess per changed file). Zero
     context lines means every body line in a hunk is a `+` or `-`; `-` lines never advance the
     new-file line counter, so only `+` lines are recorded. Covers tracked (A/M) paths only --
@@ -128,7 +128,7 @@ def _tracked_added_lines(root: Path, base: str) -> dict[str, set[int]]:
 
 
 def _untracked_added_lines(root: Path) -> dict[str, set[int]]:
-    """Every line of a brand-new, untracked src/scripts .py file counts as added (rec-2638
+    """Every line of a brand-new, untracked source-root .py file counts as added (rec-2638
     precedent: `git diff <base>` is blind to untracked paths -- mirrors
     scripts.checks._common.get_status_aware_diff's separate `git ls-files --others` leg for the
     exact same reason). A local session's own newly-created files would otherwise vanish from
@@ -158,7 +158,7 @@ def _untracked_added_lines(root: Path) -> dict[str, set[int]]:
 
 
 def added_line_numbers_by_file(root: Path, base: str) -> dict[str, set[int]]:
-    """{repo-relative src/scripts .py path: {added/modified line numbers in the NEW file}} vs
+    """{repo-relative source-root .py path: {added/modified line numbers in the NEW file}} vs
     `base`, unioning the tracked (A/M, via `git diff -U0`) and untracked (new, via `git ls-files
     --others`) legs -- see _tracked_added_lines / _untracked_added_lines for why both are needed."""
     out = _tracked_added_lines(root, base)
@@ -255,7 +255,7 @@ def _replay_history(n: int, *, root: Optional[Path] = None) -> int:
 
     True per-commit diff-coverage ground truth would require re-running the full historical test
     suite with coverage at each replayed commit -- session-budget-infeasible (VP step 3 fix_if).
-    This instead reports, per src/scripts .py file touched in each of the last `n` commits,
+    This instead reports, per source-root .py file touched in each of the last `n` commits,
     whether map_source_to_test resolves a covering test in the CURRENT tree -- a coarse existence
     proxy, not a coverage measurement -- and explicitly recommends the FORWARD ARM rather than
     fabricating a false-positive/DEFERRED rate from it (Decision 55: no fabricated rates).
@@ -304,7 +304,7 @@ def _replay_history(n: int, *, root: Optional[Path] = None) -> int:
                 unmapped_total += 1
 
     print(f"REPLAY-HISTORY (proxy measurement, {len(commits)} commit(s) from origin/main):")
-    print(f"  touched src/scripts .py files: {touched_total}")
+    print(f"  touched source-root .py files: {touched_total}")
     print(f"  with a mapped covering test (current tree): {mapped_total}")
     print(f"  with NO mapped covering test (current tree -- Decision 124-style carve-outs etc.): {unmapped_total}")
     print(

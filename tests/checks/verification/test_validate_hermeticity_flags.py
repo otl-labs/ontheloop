@@ -1,7 +1,9 @@
 """Tests for validate_hermeticity_flags() and _build_unit_test_cmd() (VTS-10/13/rec-2052,
 audit validate-test-suite-4df4d48)."""
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +14,7 @@ from scripts.checks.verification.validate_hermeticity_flags import (
     _read_pyproject_addopts,
     validate_hermeticity_flags,
 )
+from tests.fixtures.declared_outcome import declared
 
 _FIXED_SEED_FLAG = f"--randomly-seed={_PYTEST_RANDOMLY_SEED}"
 
@@ -74,6 +77,18 @@ class TestBuildUnitTestCmd:
         run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         assert run.returncode == 1 and "where 800 = Plan(" in run.stdout, run.stdout[-2000:] + run.stderr[-2000:]
         assert max(map(len, run.stdout.splitlines())) < 10_000
+
+    def test_coverage_measures_on_the_sysmon_core(self) -> None:
+        """Asks coverage.py which core it starts from the config this command reads: an unusable sysmon only warns."""
+        overrides = ("--cov-config", "--cov-branch", "--cov-context", "-c", "--rootdir")
+        after_pytest = _build_unit_test_cmd()[3:]
+        assert not [arg for arg in after_pytest if arg.split("=")[0] in overrides]
+        probe = (
+            "from coverage import Coverage as C; c = C(data_file=None); c.start(); c.stop(); print(dict(c.sys_info())['core'])"
+        )
+        env = {key: value for key, value in os.environ.items() if key != "COVERAGE_CORE"}
+        run = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+        assert run.stdout.strip() == "SysMonitor", run.stdout + run.stderr
 
 
 class TestValidateHermeticityFlags:
@@ -161,3 +176,17 @@ class TestWidenedGuardFastTierAndAddopts:
         addopts = _read_pyproject_addopts()
         assert "--disable-socket" in addopts
         assert any(a.startswith("--allow-hosts") for a in addopts)
+
+
+def test_declares_the_flags_it_held() -> None:
+    assert declared(validate_hermeticity_flags) == ("examined", 5)
+
+
+def test_declared_count_follows_the_guards_held() -> None:
+    module = "scripts.checks.verification.validate_hermeticity_flags"
+    _, held = declared(validate_hermeticity_flags)
+    assert isinstance(held, int)
+    with patch(f"{module}._UNIT_TEST_HERMETICITY_FLAGS", (*_UNIT_TEST_HERMETICITY_FLAGS, "--one-more")):
+        assert declared(validate_hermeticity_flags) == ("examined", held + 1)
+    with patch(f"{module}._read_pyproject_addopts", side_effect=OSError("unreadable")):
+        assert declared(validate_hermeticity_flags) == ("examined", held - 2)

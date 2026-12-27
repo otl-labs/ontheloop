@@ -19,12 +19,16 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_MODULE = "scripts.telemetry_capture"
 WITNESS_LINE = "[stop_log_turn] turn witness"
 LOCK_WAIT_S = "120"
 PROMPT_EVENT = "UserPromptSubmit"
 _PROMPT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
 
 
 def _hook_fields(payload: object) -> tuple[str, str, str] | None:
@@ -48,7 +52,7 @@ def main(
     stdin_text: str | None = None,
     *,
     env: Mapping[str, str] | None = None,
-    repo_root: Path = REPO_ROOT,
+    repo_root: Path | None = None,
     detach: Callable[[Sequence[str], Mapping[str, str]], object] | None = None,
 ) -> int:
     _witness()
@@ -60,8 +64,13 @@ def main(
         event, transcript, session_id = fields
         args = ["--event", event, "--transcript", transcript, "--session-id", session_id, "--lock-wait", LOCK_WAIT_S]
         environ = os.environ if env is None else env
-        if str(REPO_ROOT) not in sys.path:
-            sys.path.insert(0, str(REPO_ROOT))
+        engine = _project_dir()
+        repo_root = engine if repo_root is None else repo_root
+        if repo_root is None:
+            sys.stderr.write("[stop_log_turn] capture skipped: CLAUDE_PROJECT_DIR is unset or not an absolute path\n")
+            return 0
+        if engine is not None and str(engine) not in sys.path:
+            sys.path.insert(0, str(engine))
         if event == PROMPT_EVENT:
             try:
                 from scripts.telemetry_capture import capture_warning  # noqa: PLC0415

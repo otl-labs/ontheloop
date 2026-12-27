@@ -216,13 +216,13 @@ class TestCollectionHint:
     def test_module_level_skip_node_selector(self) -> None:
         out = "ERROR: found no collectors for x::test_thing\n\n1 skipped in 0.00s\n"
         assert classify.collection_hint("pytest x::test_thing -q", 4, out) == (
-            "module-level skip -- e.g. a dependency absent from requirements-fast.txt (rec-2809)"
+            "module-level skip -- e.g. a dependency absent from requirements-fast.txt"
         )
 
     def test_module_level_skip_whole_file_selector(self) -> None:
         out = "1 skipped in 0.01s\n"
         assert classify.collection_hint("pytest x.py -q", 5, out) == (
-            "module-level skip -- e.g. a dependency absent from requirements-fast.txt (rec-2809)"
+            "module-level skip -- e.g. a dependency absent from requirements-fast.txt"
         )
 
     def test_collection_error_never_module_level_skip(self) -> None:

@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts import _glossary_stock
 from scripts.checks.contracts import validate_glossary as vg
 from scripts.checks.decisions.consolidation_inventory import _structured as inventory
 
@@ -39,6 +40,8 @@ _BASE_FILES = {
 }
 _ENTRY = f"{_HEADER}\n\n**Decision:** names.\n"
 _NOTE_DATE = "2026-11-02"
+_NEEDED = ["agent-platform-*", "platform-security-*"]
+_REFUSED = "is refused: platform or product stands inside a longer name, not alone before a wildcard"
 
 
 def _git(root: Path, *args: str) -> str:
@@ -106,14 +109,17 @@ def _dump(root: Path, rel: str, data: dict[str, Any]) -> None:
 
 
 def _contract(root: Path) -> dict[str, Any]:
-    """The contract with the instance's read_as rows in place of its pointer, as the check reads them."""
-    return {**_load(root, "docs/contracts/glossary.yaml"), "read_as": _load(root, _ROWS)["read_as"]}
+    """The contract with the instance's identifiers, and its read_as rows in place of the pointer, as the check reads them."""
+    rows = _load(root, _ROWS)
+    return {**_load(root, "docs/contracts/glossary.yaml"), "read_as": rows["read_as"], "identifiers": rows["identifiers"]}
 
 
 def _save(root: Path, data: dict[str, Any]) -> None:
-    pointer = _load(root, "docs/contracts/glossary.yaml")["read_as"]
-    _dump(root, _ROWS, {**_load(root, _ROWS), "read_as": data["read_as"]})
-    _dump(root, "docs/contracts/glossary.yaml", {**data, "read_as": pointer})
+    pointer, log = _load(root, "docs/contracts/glossary.yaml")["read_as"], _load(root, _ROWS)["amendment_log"]
+    contract = {k: v for k, v in data.items() if k != "identifiers"}
+    log = [{"date": "2026-12-27", "summary": "a test's own change"}, *log]
+    _dump(root, _ROWS, {"amendment_log": log, "identifiers": data["identifiers"], "read_as": data["read_as"]})
+    _dump(root, "docs/contracts/glossary.yaml", {**contract, "read_as": pointer})
 
 
 _PASSING = [
@@ -210,9 +216,26 @@ def test_untracked_governed_file_is_linted(repo: Path, capsys: pytest.CaptureFix
     assert failed == ["Glossary"] and "docs/contracts/new.yaml:1" in out
 
 
-def test_defining_entry_exempt_when_its_header_is_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_a_ratified_via_that_opens_with_no_decision_id_is_a_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _build(tmp_path, entry_on_base=True)
+    data = _contract(tmp_path)
+    data["contract"]["ratified_via"] = "see Decision 240"
+    _save(tmp_path, data)
+    assert _run(tmp_path) == ["Glossary"]
+    assert "'see Decision 240' names no existing Decision header" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ratified_via", ["Decision 240 / PLAN-glossary", "otl-240"])
+def test_defining_entry_exempt_when_its_header_is_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, ratified_via: str
+) -> None:
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     _build(tmp_path, entry_on_base=False)
+    data = _contract(tmp_path)
+    data["contract"]["ratified_via"] = ratified_via
+    _save(tmp_path, data)
     _append(tmp_path, "docs/DECISIONS.md", _ENTRY + "The platform is named here.\n---")
     failed = _run(tmp_path)
     out = capsys.readouterr().out
@@ -276,7 +299,7 @@ def _no_say_instead(d: dict[str, Any]) -> None:
     del d["relative_words"]["product"]["say_instead"]
 
 
-def _no_identifiers(d: dict[str, Any]) -> None:
+def _no_identifiers_rule(d: dict[str, Any]) -> None:
     d["relative_words"]["identifiers"] = ""
 
 
@@ -297,10 +320,6 @@ def _no_do_not_use_for(d: dict[str, Any]) -> None:
     del d["terms"]["core"]["do_not_use_for"]
 
 
-def _lost_identifier(d: dict[str, Any]) -> None:
-    d["relative_words"]["identifiers"] = d["relative_words"]["identifiers"].replace("platform-security-*", "x")
-
-
 _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "extra_key": _extra_key,
     "wrong_subject": _wrong_subject,
@@ -309,12 +328,11 @@ _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "fifteenth_term": _fifteenth_term,
     "duplicate_written": _duplicate_written,
     "no_say_instead": _no_say_instead,
-    "no_identifiers": _no_identifiers,
+    "no_identifiers_rule": _no_identifiers_rule,
     "row_without_reads_as": _row_without_reads_as,
     "duplicate_phrase": _duplicate_phrase,
     "no_rows": _no_rows,
     "no_do_not_use_for": _no_do_not_use_for,
-    "lost_identifier": _lost_identifier,
 }
 
 
@@ -326,6 +344,31 @@ def test_rejects_shape_defect(repo: Path, capsys: pytest.CaptureFixture[str], de
     failed = _run(repo)
     out = capsys.readouterr().out
     assert failed == ["Glossary"] and "FAIL" in out, out
+
+
+def _identifiers_findings(repo: Path, capsys: pytest.CaptureFixture[str], listed: Any) -> list[str]:
+    _save(repo, {**_contract(repo), "identifiers": listed})
+    assert _run(repo) == ["Glossary"]
+    return re.findall(r"FAIL: identifiers (.*)", capsys.readouterr().out)
+
+
+@pytest.mark.parametrize(
+    "listed, findings",
+    [
+        ([], ["lacks agent-platform-*", "lacks platform-security-*"]),
+        (_NEEDED[:1], ["lacks platform-security-*"]),
+        (" ".join(_NEEDED), ["must be a list of names"]),
+        ([*_NEEDED, _NEEDED[0]], ["lists 'agent-platform-*' more than once"]),
+        *(([*_NEEDED, entry], [f"entry {entry!r} {_REFUSED}"]) for entry in ("*", "Platform", 1)),
+    ],
+)
+def test_rejects_identifiers_defect_with_its_message(repo: Path, capsys, listed: Any, findings: list[str]) -> None:
+    assert _identifiers_findings(repo, capsys, listed) == findings
+
+
+@pytest.mark.parametrize("entry", ["platform-*", "platform*", "Products-*", "product-"])
+def test_a_wildcard_on_a_bare_word_fails(repo: Path, capsys: pytest.CaptureFixture[str], entry: str) -> None:
+    assert _identifiers_findings(repo, capsys, [*_NEEDED, entry]) == [f"entry {entry!r} {_REFUSED}"]
 
 
 def test_rejects_term_missing_do_not_use_for(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -373,13 +416,14 @@ def test_guidance_mismatch_fails(repo: Path, capsys, monkeypatch: pytest.MonkeyP
     assert failed == ["Glossary"] and "guidance" in out, out
 
 
-def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
-    (repo / "docs/contracts/glossary.yaml").write_text("terms: [unclosed\n", encoding="utf-8")
+@pytest.mark.parametrize("rel, raw", [("docs/contracts/glossary.yaml", b"terms: [unclosed\n"), ("docs/AGENTS.md", b"\xff")])
+def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch, rel: str, raw: bytes) -> None:
+    (repo / rel).write_bytes(raw)
     skipped: list[str] = []
     monkeypatch.setattr(registry, "skipped", skipped.append)
     failed = _run(repo)
     out = capsys.readouterr().out
-    assert failed == ["Glossary"] and "FAIL" in out and len(skipped) == 1
+    assert failed == ["Glossary"] and "FAIL" in out and skipped == [f"{Path(rel).name} not loadable"]
 
 
 @pytest.mark.parametrize(
@@ -388,7 +432,60 @@ def test_unloadable_contract_fails_and_skips(repo: Path, capsys, monkeypatch: py
 def test_an_absent_or_malformed_rows_file_fails(repo: Path, capsys: pytest.CaptureFixture[str], text: str | None) -> None:
     (repo / _ROWS).unlink() if text is None else (repo / _ROWS).write_text(text, encoding="utf-8")
     failed = _run(repo)
-    assert failed == ["Glossary"] and "read_as" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert failed == ["Glossary"] and _ROWS in out and "docs/contracts/glossary.yaml:" not in out, out
+
+
+@pytest.mark.parametrize("rows", [{}, {"rows": None}])
+def test_a_rows_file_with_no_rows_list_fails_without_raising(repo: Path, capsys, rows: dict[str, Any]) -> None:
+    data = _load(repo, _ROWS)
+    del data["read_as"]["rows"]
+    _dump(repo, _ROWS, {**data, "read_as": {**data["read_as"], **rows}})
+    assert _run(repo) == ["Glossary"] and "FAIL: read_as.rows is missing or empty" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rel", ["docs/AGENTS.md", "docs/DECISIONS.md"])
+def test_an_undecodable_document_is_named(repo: Path, capsys: pytest.CaptureFixture[str], rel: str) -> None:
+    (repo / rel).write_bytes(b"\xff")
+    failed = _run(repo)
+    assert failed == ["Glossary"] and f"FAIL: {repo / rel}: " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("key, value", [("terms", [1]), ("terms", None), ("contract", [1]), ("relative_words", [1])])
+def test_a_malformed_contract_is_reported_against_the_contract(repo: Path, capsys, key: str, value: Any) -> None:
+    _dump(repo, "docs/contracts/glossary.yaml", {**_load(repo, "docs/contracts/glossary.yaml"), key: value})
+    failed = _run(repo)
+    out = capsys.readouterr().out
+    assert failed == ["Glossary"] and _ROWS not in out, out
+    assert "docs/contracts/glossary.yaml: " in out or "FAIL: terms keys differ" in out, out
+
+
+@pytest.mark.parametrize("log", [None, "text", [1], [{"date": "2026-12-26"}]])
+def test_the_rows_files_log_states_a_date_and_a_summary(repo: Path, capsys, log: Any) -> None:
+    _dump(repo, _ROWS, {**_load(repo, _ROWS), "amendment_log": log})
+    failed = _run(repo)
+    assert failed == ["Glossary"] and f"{_ROWS} amendment_log must be a list" in capsys.readouterr().out
+
+
+def test_a_read_as_change_needs_an_amendment_row(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rows, new = _load(repo, _ROWS), {"date": "2026-12-26", "summary": "an identifier"}
+    wider = {**rows, "identifiers": [*rows["identifiers"], "platform-new-*"]}
+    _dump(repo, _ROWS, wider)
+    assert _run(repo) == ["Glossary"]
+    assert f"FAIL: {_ROWS}: content changed but no new amendment_log row" in capsys.readouterr().out
+    _dump(repo, _ROWS, {**wider, "amendment_log": [new, *rows["amendment_log"]]})
+    assert _run(repo) == []
+    _dump(repo, _ROWS, {**wider, "amendment_log": [new]})
+    assert _run(repo) == ["Glossary"] and "an old row stays as it was written" in capsys.readouterr().out
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    assert _run(repo) == [] and "SKIP: the lint and amendment-row legs" in capsys.readouterr().out
+
+
+def test_the_amendment_finding_stands_beside_a_shape_finding(repo: Path, capsys) -> None:
+    _dump(repo, _ROWS, {**_load(repo, _ROWS), "identifiers": []})
+    assert _run(repo) == ["Glossary"]
+    out = capsys.readouterr().out
+    assert "FAIL: identifiers lacks" in out and f"FAIL: {_ROWS}: content changed but no new amendment_log row" in out, out
 
 
 @pytest.mark.parametrize(
@@ -405,7 +502,10 @@ def test_the_contract_holds_a_pointer_and_no_rows(repo: Path, capsys, change: di
 def test_a_key_beside_the_rows_fails(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _dump(repo, _ROWS, {**_load(repo, _ROWS), "extra": 1})
     failed = _run(repo)
-    assert failed == ["Glossary"] and "keys ['amendment_log', 'extra', 'read_as'] differ" in capsys.readouterr().out
+    assert (
+        failed == ["Glossary"]
+        and "keys ['amendment_log', 'extra', 'identifiers', 'read_as'] differ" in capsys.readouterr().out
+    )
 
 
 def test_the_inventory_notes_a_missing_rows_file(tmp_path: Path) -> None:
@@ -421,14 +521,10 @@ def test_entry_resolves_and_is_sequenced() -> None:
 
 
 def test_older_decisions_carry_reads_through_note() -> None:
-    from scripts.checks.contracts import _glossary_stock
-
     assert _glossary_stock.unnoted(_REPO, _contract(_REPO)) == []
 
 
 def test_live_surfaces_use_glossary_names() -> None:
-    from scripts.checks.contracts import _glossary_stock
-
     plan = vg._plan_lines_at(_REPO, "HEAD")
     hits, _ = _glossary_stock.live_hits(_REPO, _contract(_REPO), vg._pathspecs(_REPO), lambda text: vg._in_plan(text, plan))
     assert hits == []
@@ -443,19 +539,14 @@ def _note(d: dict[str, Any], value: str) -> None:
 
 
 _ROSTER_FINDING = "read_as.noted_decisions must be a non-empty list of distinct integers below 240"
+_NOTE_FINDING = "read_as.note must start with > **Update ( and carry the literal DATE"
 _STOCK_DEFECTS: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "empty_roster": (lambda d: _roster(d, []), _ROSTER_FINDING),
     "non_integer_roster": (lambda d: _roster(d, [27, "75"]), _ROSTER_FINDING),
     "duplicate_roster": (lambda d: _roster(d, [27, 27]), _ROSTER_FINDING),
     "roster_at_or_above_240": (lambda d: _roster(d, [27, 240]), _ROSTER_FINDING),
-    "note_without_prefix": (
-        lambda d: _note(d, "Update (DATE): x"),
-        "read_as.note must start with > **Update ( and carry the literal DATE",
-    ),
-    "note_without_date": (
-        lambda d: _note(d, "> **Update (2026-11-02):** x"),
-        "read_as.note must start with > **Update ( and carry the literal DATE",
-    ),
+    "note_without_prefix": (lambda d: _note(d, "Update (DATE): x"), _NOTE_FINDING),
+    "note_without_date": (lambda d: _note(d, "> **Update (2026-11-02):** x"), _NOTE_FINDING),
     "records_live_file": (
         lambda d: d["read_as"]["records"].append("docs/PROJECT_CONTEXT.md"),
         "read_as.records entry docs/PROJECT_CONTEXT.md lies outside the record classes",

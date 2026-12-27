@@ -1,0 +1,157 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: shipped-evaluators-in-shares
+intent: >-
+  The test that runs every shipped contract's own check runs them in six shares instead of one long run, so that no part comes near
+  the per-test time limits (60 s on a pull request, 120 s on main) that end the test worker (rec-7220). It also closes the second CI
+  record of rec-7209's red (rec-7219).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-shipped-evaluators-in-shares.yaml
+phase: >-
+  ci_rca (soft-warn exception category): rec-7219 (Critical, source ci_rca) is a red on main; rec-7220 (High) is the same failure in the
+  next slowest test of the file, seen on PR 3608. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:186, dec:226, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      test_every_shipped_contract_passes_its_own_evaluator takes a share from 0 to 5 and runs evaluators[share::SHARES] in the shipped
+      tree, by the tree's own code, as today. Each case asserts what the one test asserted, for its share: exit 0, the tree judged
+      itself, every check of the share reported, none failed, and a STRICT check in the share is enforced. Each also asserts that all
+      of STRICT is among the evaluators. The slices cover the list by construction, so a new evaluator joins a share by itself.
+      _evaluators reads the contracts with contract_rules.parse_yaml (the same safe load through libyaml), and shipped_tree adds its
+      files to its throwaway repository without compression; both only take time off each case. test_decisions_are_cited_by_otl_id gains
+      one comment line, saying that the id pattern is loaded once because parse_decision_id otherwise reads it on every call (a Low note
+      of the CI review of PR 3610).
+    new_imports: [scripts.contract_rules]
+bundled_recommendations: [rec-7220, rec-7219]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test is split into cases; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every evaluator the one test ran is run by exactly one share, on the shipped tree and by the tree's own code.
+  - A failing evaluator, or a STRICT evaluator that is not enforced, still fails a case.
+  - Each case ends inside 30 s when run on its own, the fixture included.
+  - No timeout is raised, nothing is skipped or moved to another tier, and no file outside tests/ changes but the plan.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      Run the real test function for every share with the subprocess replaced by a recorder; the shares together ask for each evaluator
+      once, and one unenforced STRICT check or one failure makes exactly one share fail.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import json, pathlib, types
+      import tests.release.test_shipped_contract_form as t
+
+      ran, bad = [], {}
+      def fake(argv, **kw):
+          ran.extend(argv[3:])
+          out = {n: bad.get(n, ["enforced", []]) for n in argv[3:]}
+          return types.SimpleNamespace(returncode=0, stdout=json.dumps([str(pathlib.Path.cwd()), out]), stderr="")
+      t.subprocess = types.SimpleNamespace(run=fake)
+      def refused():
+          hits = 0
+          for share in range(t.SHARES):
+              try:
+                  t.test_every_shipped_contract_passes_its_own_evaluator(share, pathlib.Path.cwd())
+              except AssertionError:
+                  hits += 1
+          return hits
+      assert refused() == 0 and sorted(ran) == t._evaluators()
+      bad[t.STRICT[0]] = ["skipped", []]
+      assert refused() == 1
+      bad.clear()
+      bad["validate_contract_drift"] = ["enforced", ["broken"]]
+      assert refused() == 1
+      print("shares hold", len(set(ran)), "evaluators")
+      EOF
+    expected: exit 0 and the literal printed; red before (AttributeError, the module has no SHARES).
+    fix_if: the sorted names differ from _evaluators (a share is dropped or doubled), or a planted failure is not refused
+    hermetic: true
+    expected_literals: ["shares hold 18 evaluators"]
+    graduation: waive
+    graduation_waiver_reason: The slices cover the list by construction, and the cases themselves run in every full tier; a registry entry would guard a list slice.
+  - step: 2
+    phase: pre-deploy
+    action: Every case passes with half of a pull request's time limit, and the whole file passes.
+    command: |-
+      set -e
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_every_shipped_contract_passes_its_own_evaluator -q --timeout=30 --timeout-method=thread --durations=8
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py -q
+    expected: both runs pass; red before (the one test with its fixture took 38 s here, so the 30 s limit ends it). Seconds are from one machine.
+    fix_if: the first run ends with "Timeout"; read the durations and find which share holds two slow checks
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A wall-clock bound depends on the machine, so it is a check for this build and no lasting oracle.
+  - step: 3
+    phase: pre-deploy
+    action: rec-7219's test passes as that rec asks, on four workers.
+    command: bin/venv-python -m pytest tests/release/test_shipped_contract_form.py::test_decisions_are_cited_by_otl_id -n 4 -q
+    expected: 1 passed. It passes before this change too, because rec-7209's fix is what repaired it.
+    fix_if: the worker crashes; rec-7209's cause was not the whole cause, so stop and report
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The test runs in every full tier.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: tests/release/test_shipped_contract_form.py
+    behavior: every evaluator still judges the shipped tree, in cases that each end inside the time limit
+    verification_step: 2
+    test_selector: tests/release/test_shipped_contract_form.py::test_every_shipped_contract_passes_its_own_evaluator
+    red_green_expectation: red before (ended by the step's 30 s limit), green after
+constraints:
+  - Raising a timeout, skipping a check or moving the test to another tier is the operator's decision and is not done here.
+  - Nothing the test asserts is loosened (Decision 235); the STRICT assertion moves from one set over all checks to the share that holds each.
+  - rec-7028 (pin which evaluators skip) stays its own rec; it edits the same test afterwards.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "PR 3608's pr-validate (job 160219313404) failed on a dead worker in this test; 7,584 others passed. The fast tier passes --timeout 60 --timeout-method=thread (scripts/checks/_pytest_diff.py), which ends the worker. That the limit did it is inferred: the log prints pytest's output at the end, so it has no start time."
+  - "Time of the one test: 31 to 34 s alone, 53 s and 36 s in two full runs on main (runs 51806429009 and 51816003584), plus about 6 s for the fixture. CPU seconds per check: validate_check_manifests 9.4, validate_contract_drift 6.1, validate_glossary 3.5, validate_ports_contract 2.3, the other fourteen 0.1 to 1.9; starting one more process costs 0.2 s."
+  - "Six shares put the two slowest checks in different ones (validate_check_manifests with validate_persona_contracts). Each xdist worker that gets a case builds the fixture, about 4 s with this change, so the split costs up to 12 s of CPU time over four workers."
+  - "rec-7219 is CI's second record of rec-7209's red: main at 77dde126 (run 51817980574), before rec-7209's fix. rec-7209's plan was merged before rec-7219 was filed, and a trailer may name only the plan's own recs, so rec-7219 closes here. Step 3 is its acceptance. It is escape-classified (Decision 186): before the merge stamp closure_artifact pytest:tests/release/test_shipped_contract_form.py::test_decisions_are_cited_by_otl_id on it with correct_rec_context; this change touches that file."
+  - "Decision 186 cl.4-5: rec-7219 duplicates rec-7209 and the repairing commit is 8a42db3b (PR 3610). This build's merge is only the closing commit; its closing note on the rec says so."
+  - "Decision-scout round 1 FLAGS_FOUND, one NOTE: Decision 186's fix-commit binding for rec-7219; taken, see the line above. CITE 186, 226, 235. Decisions triaged: 265 of 265. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: none 1/5, CI test reliability."
+  - "rec-7220's acceptance was filed with a 20 s limit, set before anything was measured. Planning corrected it to 30 s, half of a pull request's limit, and added a check that the test is split, since a fast machine passes a time limit without the change."
+  - "Prototype, one file, on rec-7209's build, without the comment line: /mnt/project-files/installable-package/rec-7220/PROTOTYPE.diff (outside the repo). The full tier was not run on it."
+  - "red_overlap 2026-12-25 19:22Z on 8a42db3b: clear (this plan bundles rec-7219; rec-7209's fix is merged)."
+  - "Overlap: PR 3604 (rec-7174), PR 3608 (rec-6773) and the unbuilt PLAN-content-reader-contract-ships, -decision-and-read-contracts-ship, -glossary-ships and -table-contracts-ship edit other parts of this test file; whichever lands second takes main in."
+  - "Graduated shard shipped-contract-reads-declared-source-roots is kept as it is: it names another test of this file, which does not change."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+implementation_declared: true
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:da8df08c4993fef1f733111bd300ad1cc68bd6d84eab217fc1597170257d9afd"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160260640419", findings: [{id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Pass -c core.looseCompression=0 on the shipped_tree fixture's git add only; it changes nothing the fixture holds.", disposition: build-note}, {id: "5d:verification_plan[0].command", severity: nit, origin: mechanical, anchor: "verification_plan[0].command", subject: "Write the test as (share: int, shipped_tree: Path), in that order, because step 1 calls it positionally.", disposition: build-note}, {id: "5d:scope[0].purpose#2", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Shares 1, 3 and 4 hold no STRICT check today: assert that every STRICT name in the share is enforced (true when there is none).", disposition: build-note}, {id: "12o:verification_plan[2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[2].graduation_waiver_reason", subject: "Nothing to build: the test is itself the closure artifact of rec-7219 and runs in every full tier.", disposition: build-note}, {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Nothing to build: pytest-timeout counts fixture setup unless func_only is set, so step 2's limit covers the fixture.", disposition: build-note}, {id: "10:context", severity: nit, origin: mechanical, anchor: "context", subject: "Nothing to build: the named plan is already built (PR 3610, 8a42db3b) and adds no comment line, so nothing conflicts.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Start from a main that holds rec-7209's fix (8a42db3b, PR 3610).
+  - tests/release/test_shipped_contract_form.py, the parts scope names only.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Stamp the closure_artifact named in context on rec-7219 with correct_rec_context, with 8a42db3b named in its corrective_action
+    as the repair, and read it back, before the merge.
+  - Merge per git-ops.yaml with the Resolves trailer for both recs; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/release/test_shipped_contract_form.py::test_every_shipped_contract_passes_its_own_evaluator", disposition: refactor, cite: "tests/release/test_shipped_contract_form.py::test_every_shipped_contract_passes_its_own_evaluator"}

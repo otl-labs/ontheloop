@@ -11,6 +11,10 @@ from pathlib import Path
 
 import yaml
 
+from scripts.paths import contract_rel
+from scripts.paths.roles import ROLES_REL
+from tests.fixtures.project_root import project_file_rel
+
 REAL_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -35,6 +39,9 @@ def make_repo(tmp_path: Path) -> Path:
     git(work, "init", "-b", "main")
     git(work, "remote", "add", "origin", str(origin))
     write(work, "README.md", "seed\n")
+    write(work, project_file_rel(), "schema_version: 1\n")
+    statuses = contract_rel("ops_recommendations.yaml")
+    write(work, statuses, (REAL_ROOT / statuses).read_text(encoding="utf-8"))
     git(work, "add", "-A")
     git(work, "commit", "-m", "seed")
     git(work, "push", "-u", "origin", "main")
@@ -64,6 +71,17 @@ def branch(repo: Path, name: str = "feature") -> None:
 
 def plan_rel(slug: str) -> str:
     return f"docs/plans/PLAN-{slug}.yaml"
+
+
+def move_plans(repo: Path, folder: str = "docs/plans2/") -> None:
+    """Commit the real role table with the plans role at `folder`, and move every plan there."""
+    real = (REAL_ROOT / ROLES_REL).read_text(encoding="utf-8")
+    row = "  plans: {root: project, path: docs/plans/,"
+    assert row in real
+    write(repo, ROLES_REL, real.replace(row, row.replace("docs/plans/", folder)))
+    (repo / "docs/plans").rename(repo / folder)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "move the plans")
 
 
 def plan_text(slug: str, bundled: list[str], declared: bool) -> str:

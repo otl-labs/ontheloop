@@ -1,18 +1,21 @@
 """Class D evaluator for docs/contracts/check-manifest.yaml (Decision 168/169).
 
 Asserts, by AST over all 18 domain manifests (scripts/checks/*/_manifest.py), that every
-Entry.module/Entry.attr is a plain ast.Constant str (never an f-string, a computed constant, or a
-"module:attr" colon form); that every Entry.module resolves to a real
-scripts.dependency_graph node; and that scripts.checks._schema.SEGMENT_TOKENS equals
+Entry.module is a plain ast.Constant str (never an f-string, a computed constant, or a
+"module:attr" colon form) that resolves to a real scripts.dependency_graph node; that an attr, which an
+Entry may leave out, is a plain ast.Constant str equal to the Entry's name; and that
+scripts.checks._schema.SEGMENT_TOKENS equals
 check-manifest.yaml's declared_segment_tokens (derive-and-assert, so contract and dataclass
 cannot drift with both gates green). It also asserts the tier-field rule (scripts/checks/_manifest_globs.py): every
 Entry's name, pre, product_coupled, full_segment and pre_globs are literals or proven _schema splats, with no
-positional or `**` arguments and no marker escape.
+positional or `**` arguments and no marker escape, and that a manifest is data: a docstring, its _schema imports and one
+ENTRIES tuple of Entry calls (manifest_shape_violations).
 """
 
 from __future__ import annotations
 
 import ast
+from collections.abc import Container
 
 import yaml
 
@@ -48,6 +51,32 @@ def _entry_display_name(call: ast.Call) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     return "<unnamed>"
+
+
+def _callable_field_violations(call: ast.Call, entry_name: str, graph: Container[str]) -> list[str]:
+    """What is wrong with the module/attr pair that names the check's function; `name=` itself is a tier-field rule."""
+    found: list[str] = []
+    for field in ("module", "attr"):
+        value_node = _kwarg_value(call, field)
+        if value_node is None:
+            if field == "module":
+                found.append(" is missing `module=`.")
+            continue
+        if not (isinstance(value_node, ast.Constant) and isinstance(value_node.value, str)):
+            found.append(
+                f"'s `{field}=` is not a bare string-literal constant (f-string, computed value, or non-string constant)."
+            )
+        elif field == "attr" and value_node.value != entry_name:
+            found.append(
+                f"'s attr={value_node.value!r} is not its name -- a check's name is its function's name, so leave `attr=` out."
+            )
+        elif field == "module" and ":" in value_node.value:
+            found.append(
+                f"'s module={value_node.value!r} uses a colon 'module:attr' form -- name and module are two separate fields."
+            )
+        elif field == "module" and value_node.value not in graph:
+            found.append(f"'s module={value_node.value!r} does not resolve to a real scripts.dependency_graph node.")
+    return found
 
 
 def _head_schema_tuples() -> dict[str, tuple[str, ...]]:
@@ -92,36 +121,16 @@ def validate_check_manifests(failed: list[str]) -> None:
             failed.append(f"Check-manifest grammar: {rel}: {exc}")
             continue
 
+        for message in _manifest_globs.manifest_shape_violations(tree):
+            failed.append(f"Check-manifest grammar: {rel}: {message}.")
         bindings = _manifest_globs.schema_bindings(tree)
         for call in _entry_calls(tree):
             entries_examined += 1
             entry_name = _entry_display_name(call)
             for message in _manifest_globs.tier_field_violations(call, bindings, schema_tuples):
                 failed.append(f"Check-manifest grammar: {rel}: Entry {entry_name!r}: {message}.")
-            for field in ("module", "attr"):
-                value_node = _kwarg_value(call, field)
-                if value_node is None:
-                    failed.append(f"Check-manifest grammar: {rel}: Entry {entry_name!r} is missing `{field}=`.")
-                    continue
-                if not (isinstance(value_node, ast.Constant) and isinstance(value_node.value, str)):
-                    failed.append(
-                        f"Check-manifest grammar: {rel}: Entry {entry_name!r}'s `{field}=` is not a bare "
-                        "string-literal constant (f-string, computed value, or non-string constant)."
-                    )
-                    continue
-                if field == "module":
-                    module_value = value_node.value
-                    if ":" in module_value:
-                        failed.append(
-                            f"Check-manifest grammar: {rel}: Entry {entry_name!r}'s module={module_value!r} uses "
-                            "a colon 'module:attr' form -- module and attr must be two separate fields."
-                        )
-                        continue
-                    if module_value not in graph:
-                        failed.append(
-                            f"Check-manifest grammar: {rel}: Entry {entry_name!r}'s module={module_value!r} does "
-                            "not resolve to a real scripts.dependency_graph node."
-                        )
+            for message in _callable_field_violations(call, entry_name, graph):
+                failed.append(f"Check-manifest grammar: {rel}: Entry {entry_name!r}{message}")
     registry.examined(entries_examined, unit="manifest_entries")
 
     try:
