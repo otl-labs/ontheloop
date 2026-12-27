@@ -61,6 +61,7 @@ def test_shared_globs_carry_resolver() -> None:
 
     assert _schema.COMMON_GLOBS == (
         "scripts/checks/_common.py",
+        "scripts/checks/_enforces.py",
         "scripts/checks/_source_roots.py",
         "scripts/checks/_testpaths.py",
         "scripts/paths/**",

@@ -122,4 +122,10 @@ ENTRIES: tuple[Entry, ...] = (
         ),
         full_segment="full_after_lint",
     ),
+    Entry(
+        name="validate_tier_b_membership",
+        module="scripts.checks.decisions.validate_tier_b_membership",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
 )
