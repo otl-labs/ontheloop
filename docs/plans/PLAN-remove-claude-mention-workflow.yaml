@@ -1,0 +1,148 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: remove-claude-mention-workflow
+intent: >-
+  Delete the @claude mention workflow, which has run three times and is unused, together with its row in the agent list and its by-name
+  exemption in the persona trigger check, so that check covers every workflow with no exception and every agent surface left in the list is
+  one the project uses (rec-6093).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-remove-claude-mention-workflow.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6093 (Medium, ws-release-prep). No tier_item is claimed; T4.2 c10 and T4.26 c4 get a dated
+  bracket because they name the deleted file.
+closes_criteria: []
+cites: [dec:184, dec:205, dec:235, dec:305, dec:306]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/claude.yml
+    action: Delete
+    purpose: The unused workflow.
+  - file: config/agents.yaml
+    action: Modify
+    purpose: Remove the claude_mention row (pending, owner rec-6093). The surface no longer exists; no other row changes.
+  - file: scripts/checks/ci_guards/validate_persona_trigger_policy.py
+    action: Modify
+    purpose: Remove the EXEMPT constant and its use in rule_problems, and say in the module docstring that no workflow is exempt. Nothing else changes.
+  - file: tests/checks/ci_guards/test_validate_persona_trigger_policy.py
+    action: Modify
+    purpose: >-
+      RED_EXPECT gains claude-yml-not-exempt, expecting "claude.yml: LLM workflow trigger 'issue_comment' is not allowed".
+  - file: tests/checks/ci_guards/fixtures/persona_trigger_policy/green/claude-yml-exempt/.github/workflows/claude.yml
+    action: Delete
+    purpose: Moved, bytes unchanged, to the red case below (git mv).
+  - file: tests/checks/ci_guards/fixtures/persona_trigger_policy/red/claude-yml-not-exempt/.github/workflows/claude.yml
+    action: Create
+    purpose: The former green fixture. A model step on a comment trigger in a file named claude.yml is now refused.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: Remove the workflow row "Claude Code", which names the deleted workflow. No check reports a row left behind.
+  - file: docs/contracts/account-credential-inventory.yaml
+    action: Modify
+    purpose: >-
+      Location fields only. GH-10 reads cloud sessions; ANT-04's workflow list drops claude. One amendment_log row. The dated evidence_ledger
+      entry of 2026-10-24 stays.
+  - file: docs/contracts/github-org-transfer.yaml
+    action: Modify
+    purpose: >-
+      breakage_map.claude_github_app: binding, locations and failure_mode drop the workflow. One amendment_log row. The phases.prove gate and
+      the evidence_ledger stay, as the record of what was proven in October.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      Two dated brackets, each on a criterion that names the file. T4.2 c10 (met) ends with "[Amendment <build date>, rec-6093: claude.yml, unused,
+      is deleted, so the check exempts no workflow]". T4.26 c4 (open) drops "(claude.yml)" and ends with "[Amendment <build date>, rec-6093:
+      claude.yml, the one consumer named here, is deleted]". No status changes.
+bundled_recommendations: [rec-6093]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Deletes a workflow and its mentions; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - .github/workflows/claude.yml is gone and config/agents.yaml has no row for it.
+  - validate_persona_trigger_policy holds no exemption, and refuses a workflow named claude.yml that calls a model on a comment trigger.
+  - No file under .github, config, scripts, src, .claude or ontheloop/ci_rca names the workflow.
+  - No other agent row, check rule, workflow, permission or AWS resource changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The former exempt fixture is refused, the live tree passes with no exemption, and the agent list still matches the repository.
+    command: >-
+      bin/venv-python -m pytest -q
+      "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_red_fixture_is_refused_for_its_branch[claude-yml-not-exempt]"
+      tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_every_red_fixture_has_an_expectation
+      tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_live_tree_is_green
+      tests/checks/misc/test_validate_capture_coverage.py::test_repository_registry_passes
+    expected: exit 0; red before (the first case is not on main)
+    fix_if: the fixture passes, then the exemption is still read; the registry test fails, then the row and the workflow did not go together
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The graduated entry persona-trigger-policy already runs the whole of this test file, the new case included.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Stale-reference sweep. No live file names the workflow, its job row or its taxonomy row. git grep exits 1 when it finds nothing, and any
+      other exit fails the step.
+    command: |-
+      set -u
+      rc=0
+      git grep -nE 'claude\.yml|claude_mention|^  Claude Code: ' -- .github config scripts src .claude ontheloop/ci_rca || rc=$?
+      test "$rc" = 1 && test ! -e .github/workflows/claude.yml && echo no_live_reference
+    expected: exit 0; red before (the workflow, its agent row, its exemption and its taxonomy row are on main)
+    fix_if: a file is listed, then remove that mention; never narrow the paths
+    hermetic: true
+    expected_literals: [no_live_reference]
+    graduation: waive
+    graduation_waiver_reason: A one-time cleanup claim; the lasting rule is the trigger check, already graduated as persona-trigger-policy.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/ci_guards/validate_persona_trigger_policy.py
+    behavior: No workflow is exempt by name from the persona trigger rules.
+    verification_step: 1
+    test_selector: "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_red_fixture_is_refused_for_its_branch[claude-yml-not-exempt]"
+    red_green_expectation: red before (with the exemption the fixture has no problem), green after
+constraints:
+  - The check only tightens; no rule, test or assertion is removed or loosened (Decision 235).
+  - docs/DECISIONS.md is not edited. Decision 205 clause 1 permits the exemption and does not require one.
+  - Describe the change on GitHub only as removing an unused workflow.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Usage read 2026-12-27: rec-6093 records three runs ever, the last on 2026-10-24; the 100 newest of the workflow's 1178 listed runs were all skipped."
+  - "The row leaves config/agents.yaml because its surface is deleted, so Decision 306 clause 1 (moving a row out of captured, or a review-by date later) does not apply: the row was pending and neither its state nor its date moves."
+  - "Read, no change needed: no path in scope is in .github/CODEOWNERS or in approval-routing.yaml's gated set; no file under terraform/ names the workflow and it assumed no AWS role."
+  - "Kept on purpose: Decision 205 and T4.2 c10 must go on containing the literal claude.yml, since registry entries persona-event-origin-decision-recorded and t42-persona-host-split-verdict-chain assert it. T3.20's progress_note quotes old wording. audits/, docs/plans/ and docs/audit-prompts/ are history."
+  - "Kept on purpose: claude-code-action stays a model-call signature in _persona_llm_signatures.py and check_workflow_agent_safety.py, so a new workflow using it is still seen. tests/test_check_workflow_agent_safety.py and test_validate_claude_p_retry_wrapper.py use claude.yml only as a file name in a temporary tree."
+  - "Prototype on main 4c13a542: /mnt/project-files/project-config/rec-6093/PROTOTYPE.diff."
+  - "Overlap: PR 3834 (Agents in GitHub) edits other lines of validate_persona_trigger_policy.py and its test; PRs 3839 and 3792 edit other rows of taxonomy.yaml. Whichever merges second takes main in; no order is needed."
+  - "red_overlap 2026-12-27 on 4c13a542: blocked by rec-7469 (rule overlap: three shared test modules, not yet past its SLO). Deferred: the red is a missing package install in deploy-telemetry-content.yml, which this plan does not touch, and PR 3847 repairs it. The build re-runs red_overlap before it starts."
+  - "Size: account-credential-inventory.yaml has 482 bytes of room and this change adds about 200. If main has used it, compact its oldest amendment_log rows first; no raise."
+  - "After the merge the exemption half of rec-5101 is moot, and so is rec-5507's sentence on this workflow; the build tells the coordinator."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Delete the workflow and its config/agents.yaml row.
+  - Remove the exemption from the check, move the fixture from green to red with git mv, add its RED_EXPECT entry.
+  - Remove the taxonomy row; edit the two contracts, each with an amendment_log row; add the two roadmap brackets.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6093; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the workflow, its row and its exemption return together.
