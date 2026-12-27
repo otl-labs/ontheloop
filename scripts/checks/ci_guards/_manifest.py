@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -124,6 +124,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/persona_hosts/**",
             "scripts/checks/ci_guards/validate_persona_github_agnosticism.py",
             *CHECKS_TOP_GLOBS,
+            *PACKAGE_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -273,6 +274,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/ci/terraform_hcl_screen_policy.py",
             "scripts/verify_ci_workflow/**",
             *CHECKS_TOP_GLOBS,
+            *PACKAGE_GLOBS,
             ".github/CODEOWNERS",
         ),
         full_segment="full_after_lint",

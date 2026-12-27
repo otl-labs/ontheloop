@@ -20,6 +20,7 @@ RED_EXPECT = {
     "trigger-repository_dispatch": "trigger 'repository_dispatch' is not allowed",
     "trigger-pull_request_target": "trigger 'pull_request_target' is not allowed",
     "trigger-issue_comment": "trigger 'issue_comment' is not allowed",
+    "claude-yml-not-exempt": "claude.yml: LLM workflow trigger 'issue_comment' is not allowed",
     "trigger-workflow_call": "trigger 'workflow_call' is not allowed",
     "dispatch-ungated": "lacks a top-level persona_gate",
     "gate-behind-or": "has a || or a status function",
