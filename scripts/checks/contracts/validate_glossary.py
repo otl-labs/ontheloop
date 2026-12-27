@@ -1,9 +1,10 @@
 """Glossary check (Decision 240): shape of docs/contracts/glossary.yaml, its guidance projection, and three text legs.
 
 SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as pointer and the ambient pointer in
-docs/AGENTS.md; and in the file of role glossary_read_as, the identifiers and the read_as rows, records, note and
-roster. GUIDANCE: get_rec_write_guidance() carries the contract's terms and say_instead values. When both are clean,
-three legs run and none gates another. NOTE: each Decision in read_as.noted_decisions carries the reads-through note.
+docs/AGENTS.md; and in the file of role glossary_read_as, the identifiers, the read_as rows, records, note and
+roster, and an amendment_log whose rows state a date and a summary. GUIDANCE: get_rec_write_guidance() carries the
+contract's terms and say_instead values. When both are clean, three legs run and none gates another. NOTE: each Decision
+in read_as.noted_decisions carries the reads-through note.
 WHOLE-FILE: no live governed file (the lint pathspecs minus read_as.records) uses "platform" or "product" unqualified.
 LINT: a governed line added on this branch (never text already on the base) fails the same rule. The token rule and span
 exemptions live in _glossary_words, shared with the rec portal; the first two legs' helpers live in _glossary_stock.
@@ -73,14 +74,14 @@ def _text(value: object) -> bool:
 
 
 class _BadDocument(ValueError):
-    """A document beside the two glossary files that does not decode; the message opens with its path."""
+    """A document beside the two glossary files that does not decode; its args are the path and the cause."""
 
 
 def _document(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
-        raise _BadDocument(f"{path}: {exc}") from exc
+        raise _BadDocument(str(path), str(exc)) from exc
 
 
 def _contract_shape(data: dict[str, Any], root: Path) -> list[str]:
@@ -318,7 +319,8 @@ def _lint(data: dict[str, Any], root: Path, base: str) -> tuple[list[str], int]:
 
 @registry.register("validate_glossary", owner="platform")
 def validate_glossary(failed: list[str], root: Path | None = None) -> None:
-    """Fail if the glossary is malformed, a roster Decision lacks its note, or a live or added line uses a word."""
+    """Fail if the glossary is malformed, a roster Decision lacks its note, a live or added line uses a word, or the
+    glossary_read_as file changed with no new amendment_log row."""
     print("\n=== Glossary (glossary.yaml) ===")
     base_dir = root if root is not None else current().project_root
     path, rows_rel = base_dir / contract_rel(_CONTRACT), role_rel("glossary_read_as")
@@ -336,7 +338,8 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
             findings += _guidance(data, path)
     except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
         failed.append(_LABEL)
-        print(f"  FAIL: {exc}" if isinstance(exc, _BadDocument) else f"  FAIL: {reading}: {exc}")
+        reading, cause = exc.args if isinstance(exc, _BadDocument) else (reading, exc)
+        print(f"  FAIL: {reading}: {cause}")
         registry.skipped(f"{Path(reading).name} not loadable")
         return
     items = noted = scanned = files = 0
