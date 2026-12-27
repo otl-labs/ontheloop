@@ -44,6 +44,9 @@ _FUNCTION_MANIFEST_SLUG: dict[str, str] = {
     "ducklake-reader.zip": "ducklake_reader",
     "ducklake-maintenance.zip": "ducklake_maintenance",
     "ducklake-catalog-dr.zip": "ducklake_catalog_dr",
+    "ducklake-maintenance-smoke.zip": "ducklake_maintenance_smoke",
+    "ducklake-telemetry-writer.zip": "ducklake_telemetry_writer",
+    "ducklake-telemetry-reader.zip": "ducklake_telemetry_reader",
 }
 
 

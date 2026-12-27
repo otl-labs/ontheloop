@@ -10,11 +10,13 @@ import yaml
 
 from scripts.checks.misc import validate_ci_rca_coverage
 from scripts.ci_rca import coverage
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 WORKFLOW = {"jobs": {"j": {"steps": [{"id": "a", "run": "echo hi"}, {"name": "Do B", "run": "echo config/x.yaml"}]}}}
 
 
 def _tree(tmp_path: Path, rows: dict, workflow: dict = WORKFLOW, extra_text: str = "") -> None:
+    declare_source_roots(tmp_path)
     (tmp_path / ".github/workflows").mkdir(parents=True)
     (tmp_path / ".github/workflows/ci-rca.yml").write_text(yaml.safe_dump(workflow), encoding="utf-8")
     (tmp_path / coverage.table_rel()).parent.mkdir(parents=True)

@@ -5,6 +5,13 @@ from pathlib import Path
 import pytest
 
 from tests.fixtures.coverage_checker_module import checker
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _SOURCE = "src/lambdas/zz_fixture/search.py"
 _FLAT = "tests/test_zz_fixture_handler.py"

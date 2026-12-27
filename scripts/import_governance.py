@@ -25,6 +25,7 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
+from scripts.checks._source_roots import import_env, require_source_roots
 from scripts.paths import role_rel
 
 ROOT = Path(__file__).parent.parent
@@ -52,6 +53,10 @@ def run_import_contracts() -> tuple[bool, str]:
     Uses the lint-imports entry point installed alongside this interpreter
     so the correct venv binary is always selected.
     """
+    roots = require_source_roots(ROOT)
+    namespace = [r.directory for r in roots if not (ROOT / r.directory / "__init__.py").is_file()]
+    if namespace:
+        return False, f"source root(s) without an __init__.py, which the import graph reads as empty: {', '.join(namespace)}\n"
     lint_imports_bin = Path(sys.executable).parent / "lint-imports"
     cmd: list[str] = [str(lint_imports_bin)] if lint_imports_bin.exists() else ["lint-imports"]
     try:
@@ -62,6 +67,7 @@ def run_import_contracts() -> tuple[bool, str]:
             encoding="utf-8",
             errors="replace",
             cwd=ROOT,
+            env=import_env(ROOT, roots, "PYTHONPATH"),
         )
     except FileNotFoundError:
         return False, "lint-imports not found: install import-linter (requirements.txt) and ensure the venv is active.\n"

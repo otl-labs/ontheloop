@@ -321,7 +321,7 @@ resource "aws_iam_role" "github_ci_pr" {
             # the pull_request sub MUST be trusted. refs/pull/* is retained for any ref-scoped or
             # customized-sub consumer. The role reads the convergence record, the provider mirror and
             # the DuckLake build inputs, and its only S3 write is that build's own object names under
-            # lambda-packages/ (rec-6598). It reads no tfstate.
+            # lambda-packages/pr/ (rec-6662). It reads no tfstate.
             # Dual-slug transition (Decision 171): flatten over local.github_repos so both the
             # pre- and post-rename slugs are trusted for each PR-context sub pattern.
             "token.actions.githubusercontent.com:sub" = flatten([
@@ -382,15 +382,14 @@ data "aws_iam_policy_document" "github_ci_pr" {
   }
 
   statement {
-    # The same build's upload (rec-6598, Decision 143 cl.1): only the object names it writes, which are
-    # each ducklake-*.zip at the fixed key and under the PR head sha, and that sha's inputs.json.
+    # The same build's upload (rec-6598, rec-6662, Decision 143 cl.1): only the object names it writes, all under
+    # lambda-packages/pr/<PR head sha>/. Every other key under lambda-packages/ is written by main's jobs.
     sid     = "DucklakeLambdaPackagesWrite"
     effect  = "Allow"
     actions = ["s3:PutObject"]
     resources = [
-      "${aws_s3_bucket.data_lake.arn}/lambda-packages/ducklake-*.zip",
-      "${aws_s3_bucket.data_lake.arn}/lambda-packages/*/ducklake-*.zip",
-      "${aws_s3_bucket.data_lake.arn}/lambda-packages/*/inputs.json"
+      "${aws_s3_bucket.data_lake.arn}/lambda-packages/pr/*/ducklake-*.zip",
+      "${aws_s3_bucket.data_lake.arn}/lambda-packages/pr/*/inputs.json"
     ]
   }
 
@@ -449,5 +448,5 @@ resource "aws_iam_role_policy" "github_ci_pr" {
 }
 
 # github_ci_apply role and policy migrated to terraform/bootstrap/ (CD.35 Wave 4 / T2.23).
-# github_ci_planner (T2.49 / DEP-12: the merged dual-sub speculative-plan + drift role) lives in
+# github_ci_planner (T2.49 / DEP-12: the drift detection role, trusted from main only) lives in
 # oidc_pipeline_roles.tf, alongside github_ci_deploy.

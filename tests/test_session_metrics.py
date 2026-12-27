@@ -215,5 +215,16 @@ class TestStepCounterArgs:
 def test_log_paths_sit_under_the_project_root(tmp_path: Path) -> None:
     root = make_fixture_project(tmp_path)
     with use_project(root):
-        paths = {_metrics.metrics_log_path(), _metrics.preflight_report_path()}
-    assert {path.parent for path in paths} == {root / "logs"} and len(paths) == 2
+        assert _metrics.metrics_log_path() == root / "ontheloop" / ".local" / "logs" / ".session-metrics-log.jsonl"
+        assert _metrics.preflight_report_path() == root / "ontheloop" / ".local" / "logs" / ".preflight-report.json"
+
+
+def test_a_configured_bucket_takes_the_record_under_the_same_key(tmp_path: Path) -> None:
+    log = tmp_path / ".session-metrics-log.jsonl"
+    with (
+        patch("session_metrics.get_backend", return_value="s3"),
+        patch("session_metrics.s3_append_jsonl") as store,
+    ):
+        _metrics.append_jsonl({"n": 1}, log)
+    store.assert_called_once_with(".session-metrics-log.jsonl", {"n": 1})
+    assert not log.exists()

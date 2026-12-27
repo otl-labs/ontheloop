@@ -3,9 +3,8 @@
 # complexity-waiver: decision-43
 """Pre-session environment and context check.
 
-Thin CLI facade over the scripts/preflight package (T-sloc decomposition). Outputs JSON to
-logs/.preflight-report.json for use by plan.prompt.md. Exits 1 on critical failure (wrong venv),
-0 otherwise.
+Thin CLI facade over the scripts/preflight package (T-sloc decomposition). Writes its JSON report through
+scripts/session/preflight_report.py, which names the place. Exits 1 on critical failure (wrong venv), 0 otherwise.
 
 Usage:
     bin/venv-python -m scripts.session.preflight
@@ -14,15 +13,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess  # noqa: F401  (tests/session/preflight/test_env_git.py patches session_preflight.subprocess.run)
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path  # noqa: F401  (kept for back-compat test patch targets, e.g. session_preflight.Path.cwd)
+from typing import Any, Callable
 
 from scripts import paths
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
 from scripts.preflight import (
     alerts,
     awaiting_proof,
@@ -150,11 +150,21 @@ from scripts.preflight.recs_cache import (  # noqa: F401
 from scripts.preflight.recs_signals_source import RecsSignalInputs, ci_rca_open_total, fetch_recs_signal_inputs  # noqa: F401
 from scripts.preflight.summary import _format_preflight_summary  # noqa: F401
 from scripts.roadmap import platform_roadmap
+from scripts.session.preflight_report import report_path, write_report  # noqa: F401  (report_path: the name tests and tools read)
 from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F401  (kept for back-compat test patch targets)
 
 
-def report_path() -> Path:
-    return paths.current().project_root / "logs" / ".preflight-report.json"
+def _past_refused_close(escalate: Callable[..., dict[str, Any] | None], *args: Any) -> dict[str, Any] | None:
+    """escalate(*args), with a close the gate refuses named and returned as action "refused"; main then exits 1. A close
+    held for a post-merge proof is returned as "held", which leaves the exit code alone."""
+    try:
+        return escalate(*args)
+    except AwaitingProofRefused as exc:
+        print(f"held: {exc}", file=sys.stderr)
+        return {"action": "held", "reason": str(exc)}
+    except AcceptanceVerdictRefused as exc:
+        print(f"REFUSED CLOSE {exc}", file=sys.stderr)
+        return {"action": "refused", "reason": str(exc)}
 
 
 def main(roadmap_detail: str = "slim") -> int:
@@ -301,8 +311,8 @@ def main(roadmap_detail: str = "slim") -> int:
         print("\n--- CI-RCA signals UNAVAILABLE (reader unreachable) -- hard block at plan commitment ---\n")
 
     ci_rca_abstention_gauge = ci_rca_gauges._compute_ci_rca_abstention(recs_rows_cache)
-    ci_rca_probe_health_escalation = ci_rca_gauges._escalate_ci_rca_probe_health(
-        creds_status, recs_rows_cache, ci_rca_abstention_gauge
+    ci_rca_probe_health_escalation = _past_refused_close(
+        ci_rca_gauges._escalate_ci_rca_probe_health, creds_status, recs_rows_cache, ci_rca_abstention_gauge
     )
     ci_rca_gauges.print_ci_rca_abstention_gauge(ci_rca_abstention_gauge)
 
@@ -315,8 +325,8 @@ def main(roadmap_detail: str = "slim") -> int:
     ci_rca_gauges.print_ci_rca_back_validation(ci_rca_back_validation)
 
     dedup_effectiveness_gauge = ci_rca_gauges._compute_dedup_effectiveness(recs_rows_cache)
-    dedup_effectiveness_escalation = ci_rca_gauges._escalate_dedup_effectiveness(
-        creds_status, recs_rows_cache, dedup_effectiveness_gauge
+    dedup_effectiveness_escalation = _past_refused_close(
+        ci_rca_gauges._escalate_dedup_effectiveness, creds_status, recs_rows_cache, dedup_effectiveness_gauge
     )
     ci_rca_gauges.print_dedup_effectiveness_gauge(dedup_effectiveness_gauge)
 
@@ -428,14 +438,11 @@ def main(roadmap_detail: str = "slim") -> int:
     report["prose_context"] = prose_context.measure_prose_context()
     prose_context.print_prose_context_report(report["prose_context"])
 
-    # Ensure logs/ directory exists
-    report_file = report_path()
-    report_file.parent.mkdir(parents=True, exist_ok=True)
-    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_file = write_report(report)
 
     print(summary._format_preflight_summary(report, report_file))
 
-    return 0 if venv_ok else 1
+    return 0 if venv_ok and not summary.refused_closes(report) else 1
 
 
 def _slim_roadmap_state(state: dict, full: bool = False) -> dict:

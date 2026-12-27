@@ -15,6 +15,7 @@ from scripts.checks.contracts import release_table
 from scripts.checks.deps import validate_pre_glob_closure as closure
 from scripts.checks.deps import validate_range_legs as v
 from scripts.checks.hygiene import _repo_paths
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 _ROOT = Path(__file__).resolve().parents[3]
 _MIN_BLOCK = {
@@ -51,6 +52,7 @@ def _synth(
         {n: Entry(name=n, module=m, attr=n, full_segment="full_after_lint") for n, m in checks.items()},
     )
     monkeypatch.setattr(v, "_base_per_commit", lambda root: base)
+    declare_source_roots(tmp_path)
     return tmp_path
 
 
@@ -328,3 +330,19 @@ def test_declared_dynamic_target_already_in_the_closure_is_walked_once(
     view = closure._closure_view(root)
     declared = {"pkg.dyn": "tools.cov"}
     assert v._walk_check(view, "pkg.dyn", root, declared) == (False, False, [])
+
+
+def test_a_walk_reads_the_source_roots_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    edges = [("pkg.a", "pkg.b"), ("pkg.b", "pkg.c")]
+    root = _synth(tmp_path, monkeypatch, {f"pkg.{n}": "" for n in "abc"}, edges, _block(), {})
+    reads: list[Path] = []
+    real = v.require_source_roots
+
+    def counted(project_root: Path) -> object:
+        reads.append(project_root)
+        return real(project_root)
+
+    monkeypatch.setattr(v, "require_source_roots", counted)
+    monkeypatch.setattr(closure, "require_source_roots", counted)
+    assert v._walk_check(closure._closure_view(root), "pkg.a", root, {}) == (False, False, [])
+    assert reads == [root]

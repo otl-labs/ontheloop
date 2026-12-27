@@ -206,25 +206,31 @@ def run_all_episodes(
     *,
     dry_run: bool = False,
     profile: Optional[str] = None,
+    results: Optional[dict[str, dict[str, Any]]] = None,
 ) -> dict[str, dict[str, Any]]:
     """One rec_episode.run_episode call per defect class. In dry-run mode, no portal write
     happens (build_fields()/build_update()/build_close() are never invoked by run_episode when
-    dry_run short-circuits before dispatch) -- only the finding counts are reported."""
+    dry_run short-circuits before dispatch) -- only the finding counts are reported.
+
+    A refused close does not stop the later classes; after the last one it raises (rec_episode.past_refused_closes).
+    `results`, when given, is filled in place, so a caller can still report the classes that ran."""
     findings = build_findings(census_result, classification, fresh_open_rows)
-    results: dict[str, dict[str, Any]] = {}
-    for source in ALL_SOURCES:
-        ids = findings[source]
-        if dry_run:
-            results[source] = {"action": "dry_run", "rec_id": None, "count": len(ids)}
-            continue
-        result = rec_episode.run_episode(
-            source=source,
-            over_threshold=bool(ids),
-            build_fields=_build_fields_factory(source, ids),
-            build_update=build_update(source, ids),
-            build_close=build_close,
-            rows=fresh_open_rows,
-            profile=profile,
-        )
-        results[source] = {**result, "count": len(ids)}
+    results = {} if results is None else results
+    with rec_episode.past_refused_closes() as step:
+        for source in ALL_SOURCES:
+            ids = findings[source]
+            if dry_run:
+                results[source] = {"action": "dry_run", "rec_id": None, "count": len(ids)}
+                continue
+            with step(source):
+                result = rec_episode.run_episode(
+                    source=source,
+                    over_threshold=bool(ids),
+                    build_fields=_build_fields_factory(source, ids),
+                    build_update=build_update(source, ids),
+                    build_close=build_close,
+                    rows=fresh_open_rows,
+                    profile=profile,
+                )
+                results[source] = {**result, "count": len(ids)}
     return results

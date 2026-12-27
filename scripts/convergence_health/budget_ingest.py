@@ -387,9 +387,6 @@ def _fetch_resolved_budget_recs(branch: str, profile: Optional[str] = None) -> l
     Two named verbs, because no single verb returns non-open recs WITH their context:
     `recs_by_title_prefix` (id/title/status/source, any status) narrows to this branch's budget
     recs, then `rec_by_id` pulls the full row -- context included -- for each resolved candidate.
-    Precedent: scripts/ops_portal/maintenance_ops.purge_postmortems_for does the same any-status
-    prefix sweep plus exact client-side re-filter.
-
     The LIKE pattern is a bound param, never interpolated SQL, and an over-broad match (a `_` in a
     branch name is a LIKE wildcard) is harmless -- the caller re-filters on the exact markers.
     """

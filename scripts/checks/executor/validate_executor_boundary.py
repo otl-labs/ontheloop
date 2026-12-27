@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import current
 
 
 # File patterns that mark executor boundary files (Decision 44).
@@ -10,17 +12,22 @@ from scripts.checks import _common, registry
 def _load_boundary_patterns() -> tuple[str, ...]:
     import yaml  # noqa: PLC0415
 
-    from scripts.paths import current  # noqa: PLC0415
-
     capabilities_path = current().project_root / "config" / "agent" / "executor" / "capabilities.yaml"
     data = yaml.safe_load(capabilities_path.read_text(encoding="utf-8"))
     return tuple(data["boundary_patterns"])
 
 
-def __getattr__(name: str) -> tuple[str, ...]:
+_EXECUTOR_BOUNDARY_PATTERNS: tuple[str, ...]
+
+
+def _lazy_attr(name: str) -> tuple[str, ...]:
     if name == "_EXECUTOR_BOUNDARY_PATTERNS":
         return _load_boundary_patterns()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 @registry.register("validate_executor_boundary", owner="platform")
@@ -39,7 +46,7 @@ def validate_executor_boundary(failed: list[str]) -> None:
     print("\n=== Executor boundary validation ===")
     import json
 
-    recs_jsonl = _common.ROOT / "logs" / ".recommendations-log.jsonl"
+    recs_jsonl = current().project_root / "logs" / ".recommendations-log.jsonl"
 
     if not recs_jsonl.exists():
         print("logs/.recommendations-log.jsonl not found — skipping.")

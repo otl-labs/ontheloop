@@ -45,6 +45,12 @@ class Entry:
     full_segment: str | None = None
 
 
-COMMON_GLOBS: tuple[str, ...] = ("scripts/checks/_common.py", "scripts/paths/**")
+PACKAGE_GLOBS: tuple[str, ...] = ("packages/ontheloop-py/src/**", "pyproject.toml")
+COMMON_GLOBS: tuple[str, ...] = (
+    "scripts/checks/_common.py",
+    "scripts/checks/_source_roots.py",
+    "scripts/checks/_testpaths.py",
+    "scripts/paths/**",
+)
 CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**", "scripts/settings/**")
 CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "scripts/paths/**")

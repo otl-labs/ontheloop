@@ -1,4 +1,7 @@
-"""Fixture trees for test_validate_deploy_channel_conformance.py: Terraform, contract and workflow text that agree."""
+"""Fixture trees for test_validate_deploy_channel_conformance.py: Terraform, contract and workflow text that agree.
+
+Only that module uses them, so they sit beside it; a helper that a second module needs goes to tests/fixtures.
+"""
 
 from __future__ import annotations
 
@@ -120,11 +123,13 @@ _BUILD_HEAD = """lambda_runtime: python3.12
 deploy_targets:
   prod_functions:
     - agent-platform-workflow-dispatcher
+  ducklake_function_zip_keys:
+    agent-platform-ducklake-writer: lambda-packages/ducklake-writer.zip
+    agent-platform-ducklake-reader: lambda-packages/ducklake-reader.zip
+  ducklake_awaiting_wiring: {}
 """
 
-_BUILD_LAMBDA_CHANNELS_COMPLETE = (
-    _BUILD_HEAD
-    + """
+_CHANNELS_COMPLETE = """
 deploy_channels:
   ducklake_functions:
     root: terraform/personal
@@ -135,12 +140,11 @@ deploy_channels:
     governed_channel: .github/workflows/deploy-prod-lambdas.yml
     break_glass_only: "bin/venv-python -m scripts.build_lambda --deploy"
 """
-)
 
-_BUILD_LAMBDA_DECOUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(
+_BUILD_LAMBDA_DECOUPLED = _BUILD_HEAD + _CHANNELS_COMPLETE.format(
     ducklake_channel_class="terraform_personal_ignore_changes_decoupled"
 )
-_BUILD_LAMBDA_COUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(ducklake_channel_class="terraform_personal_filemd5_coupled")
+_BUILD_LAMBDA_COUPLED = _BUILD_HEAD + _CHANNELS_COMPLETE.format(ducklake_channel_class="terraform_personal_filemd5_coupled")
 
 _BUILD_LAMBDA_PROD_CHANNELS_INCOMPLETE = (
     _BUILD_HEAD
@@ -204,3 +208,20 @@ def _write_tree(tmp_path: Path, tf: str, build_lambda: str, taxonomy: str, prod_
     workflow_dir = tmp_path / ".github" / "workflows"
     workflow_dir.mkdir(parents=True, exist_ok=True)
     (workflow_dir / "deploy-prod-lambdas.yml").write_text(_WORKFLOW, encoding="utf-8")
+
+
+def _agreeing(tmp_path: Path) -> None:
+    _write_tree(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+
+
+def _put(tmp_path: Path, rel: Path | str, text: str) -> None:
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _sub(tmp_path: Path, rel: Path | str, old: str, new: str) -> None:
+    path = tmp_path / rel
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")

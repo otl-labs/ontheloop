@@ -21,7 +21,7 @@ contract:
   evaluator:
     check: validate_presubmit_tool_pin_escalation
 mechanism:
-  lint_targets: [src/, tests/, scripts/]
+  lint_targets: [src/, tests/, scripts/, packages/]
   precommit_config_path: .pre-commit-config.yaml
   baseline_per_file_key: results
   baseline_ignored_keys: [generated_at]
@@ -43,7 +43,7 @@ class TestValidatePresubmitToolPinEscalation:
         assert failed == []
 
     def test_fails_on_lint_targets_drift(self, tmp_path: Path) -> None:
-        drifted = _GOOD_CONTRACT.replace("lint_targets: [src/, tests/, scripts/]", "lint_targets: [src/, tests/]")
+        drifted = _GOOD_CONTRACT.replace("lint_targets: [src/, tests/, scripts/, packages/]", "lint_targets: [src/, tests/]")
         _write_contract(tmp_path, drifted)
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []

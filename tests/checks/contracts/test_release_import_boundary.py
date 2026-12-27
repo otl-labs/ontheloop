@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -11,6 +13,7 @@ from scripts.checks import _common
 from scripts.checks.contracts import _manifest as contracts_manifest
 from scripts.checks.contracts import release_import_boundary as rib
 from scripts.checks.contracts import release_table
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 _BODY = "\n".join(f"x{i} = {i}" for i in range(30)) + "\n"
 _TABLE = """\
@@ -116,6 +119,17 @@ def test_split_rows_and_shipped_files_outside_the_roots_are_importers(repo: Repo
     _one(repo.check(), importer, "scripts.own.other")
 
 
+def test_a_declared_root_in_a_nested_folder_is_read_on_both_sides(repo: Repo) -> None:
+    repo.write(".importlinter", "[importlinter]\nroot_packages =\n    src\n    scripts\n    lib\n")
+    declare_source_roots(repo.path, "scripts", "src", "packages/dist/src/lib")
+    assert repo.check() == []
+    repo.write("packages/dist/src/lib/fresh.py", "import scripts.own.other\n")
+    _one(repo.check(), "lib.fresh", "scripts.own.other")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert repo.check() == []
+
+
 def test_edge_already_at_the_base_passes_and_cannot_return(repo: Repo) -> None:
     repo.write("scripts/legacy.py", f"from scripts.own import tool\nY = 1\n{_BODY}")
     assert repo.check() == []
@@ -154,6 +168,14 @@ def test_moved_importer_and_target_carry_their_edge(repo: Repo) -> None:
     repo.write("scripts/cand.py", f"import scripts.own.kit\n{_BODY}")
     repo.write("scripts/own/other.py", "OTHER = 2\n")
     assert repo.check() == []
+
+
+def test_move_detection_failure_is_reported(repo: Repo) -> None:
+    repo.move("scripts/legacy.py", "scripts/renamed.py")
+    assert repo.check() == []
+    repo.git("init", "-q", "nested")
+    (error,) = repo.check()
+    assert "move detection failed: git add exited 128 (" in error and "ships but imports" not in error
 
 
 def test_copy_that_keeps_the_old_importer_fails(repo: Repo) -> None:
@@ -252,6 +274,54 @@ def test_a_base_without_an_input_fails(repo: Repo, missing: str, says: str) -> N
     repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
     failed = repo.check()
     assert len(failed) == 1 and "diff base" in failed[0] and says in failed[0], failed
+
+
+def _links_out_of_the_tree(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo.path / "tools/link.py").symlink_to("/nowhere/x.py")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def _exports(change: Callable[[bytes], bytes]) -> Callable[[Repo, pytest.MonkeyPatch], None]:
+    def arrange(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+        real = _common.run
+
+        def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+            result = real(command, **kwargs)
+            if command[:2] == ["git", "archive"]:
+                result.stdout = change(result.stdout)
+            return result
+
+        monkeypatch.setattr(rib._common, "run", run)
+
+    return arrange
+
+
+def _has_no_room(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*args: Any, **kwargs: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(rib.tarfile.TarFile, "extractall", full)
+
+
+@pytest.mark.parametrize(
+    ("arrange", "says"),
+    [
+        (_links_out_of_the_tree, "AbsoluteLinkError: 'tools/link.py' is a link to an absolute path"),
+        (_exports(lambda data: b""), "ReadError: empty file"),
+        (_exports(lambda data: data[: len(data) // 2 + 100]), "ReadError: unexpected end of data"),
+        (_exports(lambda data: b"not an archive" * 100), "ReadError: invalid header"),
+        (_has_no_room, "OSError: [Errno 28] No space left on device"),
+    ],
+    ids=["link-out-of-the-tree", "empty", "cut-short", "not-an-archive", "disk-full"],
+)
+def test_a_bad_base_archive_is_reported(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[Repo, pytest.MonkeyPatch], None], says: str
+) -> None:
+    arrange(repo, monkeypatch)
+    failed = repo.check()
+    assert len(failed) == 1 and ": diff base " in failed[0], failed
+    assert failed[0].endswith(f": the tree cannot be unpacked: {says}")
 
 
 def test_a_base_resolver_error_is_reported(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:

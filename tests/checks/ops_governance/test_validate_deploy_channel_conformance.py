@@ -15,14 +15,15 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.checks.ops_governance._deploy_channel_tf import lambda_functions
 from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
     _actual_decoupled_state,
     _doc_state_from_channel_class,
-    _extract_function_blocks,
     _prod_channels_complete,
     _taxonomy_state,
     validate_deploy_channel_conformance,
 )
+from scripts.ci.terraform_hcl_lexer import lex
 from tests.checks.ops_governance._deploy_channel_trees import (
     _BUILD_LAMBDA_COUPLED,
     _BUILD_LAMBDA_DECOUPLED,
@@ -42,6 +43,9 @@ from tests.checks.ops_governance._deploy_channel_trees import (
     _TF_MIXED,
     _TF_MIXED_COUPLED_FIRST,
     _TF_NESTED_BLOCK_DECOUPLED,
+    _agreeing,
+    _put,
+    _sub,
     _write_tree,
 )
 
@@ -121,6 +125,15 @@ class TestValidateDeployChannelConformance:
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "partial rollout" in failed[0]
+
+    def test_comment_only_ignore_changes_not_counted_as_decoupled(self, tmp_path: Path) -> None:
+        """A comment or a string that names ignore_changes does not decouple the function it sits in (rec-2662)."""
+        for line in ("# TODO: add ignore_changes = [source_code_hash]", 'description = "ignore_changes = [source_code_hash]"'):
+            tf = _TF_COUPLED.replace("  source_code_hash = try", f"  {line}\n  source_code_hash = try")
+            self._write(tmp_path, tf, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+            failed = self._run(tmp_path)
+            assert len(failed) == 2, failed
+            assert all("terraform/personal is actually coupled" in f for f in failed)
 
     # --- prod class (T2.43) ---
 
@@ -274,16 +287,15 @@ class TestDeployChannelBlockExtraction:
         assert "partial rollout" in failed[0]
 
     def test_nested_block_does_not_truncate_the_resource_block(self) -> None:
-        """The extracted block spans to the OUTER closing brace, so text sitting after an
+        """The block spans to the OUTER closing brace, so a lifecycle block sitting after an
         inner block that closes first is still part of it."""
-        blocks = _extract_function_blocks(_TF_NESTED_BLOCK_DECOUPLED)
-        assert sorted(blocks) == ["writer"]
-        assert "ignore_changes = [source_code_hash]" in blocks["writer"]
+        assert [(f.label, f.decoupled) for f in lambda_functions(lex(_TF_NESTED_BLOCK_DECOUPLED))] == [("writer", True)]
 
     def test_nested_block_resource_reads_as_decoupled_end_to_end(self, tmp_path: Path) -> None:
         """End-to-end companion: the nested-block resource still reads as decoupled, so the
         structural claim above is tied to the conformance verdict it feeds."""
         self._write(tmp_path, _TF_NESTED_BLOCK_DECOUPLED)
+        _sub(tmp_path, _BL, f"    {_READER}: lambda-packages/ducklake-reader.zip\n", "")
         assert self._run(tmp_path) == []
 
     def test_agreeing_state_prints_the_pass_line(self, tmp_path: Path, capsys) -> None:
@@ -297,23 +309,6 @@ class TestDeployChannelBlockExtraction:
 _PERSONAL = Path("terraform") / "personal"
 _WF = Path(".github") / "workflows" / "deploy-prod-lambdas.yml"
 _DISP = "agent-platform-workflow-dispatcher"
-
-
-def _agreeing(tmp_path: Path) -> None:
-    _write_tree(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
-
-
-def _put(tmp_path: Path, rel: Path | str, text: str) -> None:
-    path = tmp_path / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
-def _sub(tmp_path: Path, rel: Path | str, old: str, new: str) -> None:
-    path = tmp_path / rel
-    text = path.read_text(encoding="utf-8")
-    assert old in text
-    path.write_text(text.replace(old, new), encoding="utf-8")
 
 
 _RT = _PERSONAL / "runtime_copies.tf"
@@ -375,6 +370,7 @@ _NAME_CASES = [
     ("local-resolves", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TF), None),
     ("local-twice", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TWICE_TF), "unresolved or ambiguous"),
     ("manifest-unparseable", lambda t: _put(t, _MANIFEST_PATH, "functions: [unterminated"), "cannot read/parse"),
+    ("workflow-not-utf8", lambda t: (t / _WF).write_bytes(b"\xff\n"), "missing or unreadable"),
     ("workflow-missing", lambda t: (t / _WF).unlink(), "missing or unreadable"),
     ("no-freshness-line", lambda t: _put(t, _WF, "jobs: {}\n"), "no 'deploy_gate freshness"),
     ("empty", lambda t: _sub(t, _BL, "  prod_functions:\n    - " + _DISP + "\n", "  prod_functions: []\n"), "prod_functions"),
@@ -400,6 +396,99 @@ def _list_everywhere(tmp_path: Path, name: str) -> None:
 
 
 _X = "agent-platform-extra"
+_READER = "agent-platform-ducklake-reader"
+_NEW_TF = _PERSONAL / "ducklake_new.tf"
+_NONE_WAIT = "  ducklake_awaiting_wiring: {}\n"
+_NEITHER = "declared in Terraform but in neither ducklake_function_zip_keys nor ducklake_awaiting_wiring"
+
+
+def _new(name_expr: str = f'"{_X}"') -> str:
+    return _PROD_TF_DECOUPLED.replace(f'"{_DISP}"', name_expr).replace("scheduled_agent_dispatcher", "extra")
+
+
+def _wait(tmp_path: Path, name: str = _X, entry: str = '{rec: rec-1, declared: "2026-12-24"}') -> None:
+    _sub(tmp_path, _BL, _NONE_WAIT, f"  ducklake_awaiting_wiring:\n    {name}: {entry}\n")
+
+
+def _map(tmp_path: Path, name: str = _X) -> None:
+    _sub(tmp_path, _BL, _NONE_WAIT, f"    {name}: lambda-packages/x.zip\n{_NONE_WAIT}")
+
+
+def _all(*steps):
+    return lambda t: [step(t) for step in steps]
+
+
+def _add(t: Path) -> None:
+    _put(t, _NEW_TF, _new())
+
+
+_BAD_ENTRY = f"{_X} (ducklake_new.tf) must hold exactly rec"
+_BAD_SHAPE = "ducklake_awaiting_wiring mapping"
+_DUCKLAKE_CASES = [
+    ("agree", lambda t: None, []),
+    ("stray-in-terraform", _add, [f"{_X} (ducklake_new.tf) is {_NEITHER}"]),
+    ("mapped", _all(_add, _map), []),
+    ("missing-from-terraform", _map, [f"{_X} is in ducklake_function_zip_keys but declared in no ducklake*.tf"]),
+    (
+        "listed-as-prod",
+        _all(_add, lambda t: _list_everywhere(t, _X)),
+        ["prod Terraform function_names", f"{_X} (ducklake_new.tf) is"],
+    ),
+    ("prod-name-mapped", lambda t: _map(t, _DISP), [f"{_DISP} is in ducklake_function_zip_keys but"]),
+    (
+        "local-in-another-file",
+        _all(
+            lambda t: _put(t, _NEW_TF, _new("local.x")),
+            lambda t: _put(t, _PERSONAL / "ducklake_names.tf", f'locals {{\n  x = "{_X}"\n}}\n'),
+            _map,
+        ),
+        [],
+    ),
+    ("unresolved", lambda t: _put(t, _NEW_TF, _new("local.x")), ["ducklake Terraform function_name 'local.x' is unresolved"]),
+    ("awaiting", _all(_add, _wait), []),
+    (
+        "awaiting-and-mapped",
+        _all(
+            _add,
+            _wait,
+            lambda t: _sub(
+                t, _BL, "  ducklake_awaiting_wiring:", f"    {_X}: lambda-packages/x.zip\n  ducklake_awaiting_wiring:"
+            ),
+        ),
+        ["so remove it from ducklake_awaiting_wiring"],
+    ),
+    ("awaiting-not-in-terraform", _wait, [f"{_X} is in ducklake_awaiting_wiring but declared in no ducklake*.tf"]),
+    ("awaiting-prod-name", lambda t: _wait(t, _DISP), [f"{_DISP} is in ducklake_awaiting_wiring but"]),
+    ("awaiting-no-date", _all(_add, lambda t: _wait(t, entry="{rec: rec-1}")), [_BAD_ENTRY]),
+    ("awaiting-bad-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "soon"}')), [_BAD_ENTRY]),
+    ("awaiting-compact-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "20261224"}')), [_BAD_ENTRY]),
+    ("awaiting-week-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "2026-W52-4"}')), [_BAD_ENTRY]),
+    ("awaiting-impossible-date", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "2026-02-30"}')), [_BAD_ENTRY]),
+    ("awaiting-plain-date", _all(_add, lambda t: _wait(t, entry="{rec: rec-1, declared: 2026-12-24}")), []),
+    ("awaiting-no-rec", _all(_add, lambda t: _wait(t, entry='{rec: later, declared: "2026-12-24"}')), [_BAD_ENTRY]),
+    ("awaiting-extra-key", _all(_add, lambda t: _wait(t, entry='{rec: rec-1, declared: "2026-12-24", x: 1}')), [_BAD_ENTRY]),
+    ("no-awaiting-key", lambda t: _sub(t, _BL, _NONE_WAIT, ""), [_BAD_SHAPE]),
+    (
+        "map-not-a-mapping",
+        lambda t: _sub(t, _BL, "  ducklake_function_zip_keys:\n", "  ducklake_function_zip_keys: []\n  other:\n"),
+        [_BAD_SHAPE],
+    ),
+    (
+        "no-prod-function",
+        _all(_add, lambda t: (t / _PROD_TF_PATH).unlink()),
+        ["terraform/personal's prod files", f"{_X} (ducklake_new.tf) is"],
+    ),
+]
+
+
+@pytest.mark.parametrize(("mutate", "expected"), [c[1:] for c in _DUCKLAKE_CASES], ids=[c[0] for c in _DUCKLAKE_CASES])
+def test_ducklake_function_names_equal_contract(tmp_path: Path, mutate, expected: list[str]) -> None:
+    """ducklake*.tf function names equal the deploy map plus the declared, not yet wired functions (rec-6907)."""
+    _agreeing(tmp_path)
+    mutate(tmp_path)
+    failed = _run_check(tmp_path)
+    assert len(failed) == len(expected), failed
+    assert all(text in failure for text, failure in zip(expected, failed, strict=True)), failed
 
 
 @pytest.mark.parametrize(
@@ -414,12 +503,47 @@ def test_prod_function_names_terraform_two_way(tmp_path: Path, in_terraform: lis
     _put(tmp_path, _PROD_TF_PATH, _PROD_TF_DECOUPLED + (extra if _X in in_terraform else ""))
     if _X in in_contract:
         _list_everywhere(tmp_path, _X)
-    differ = f"prod Terraform function_names {in_terraform} differ from prod_functions {in_contract}."
+    differ = f"prod Terraform function_names {sorted(in_terraform)} differ from prod_functions {sorted(in_contract)}."
+    if _X not in in_contract:
+        differ += f" {_X} is in {_PROD_TF_PATH.name}."
     expected = [] if in_terraform == in_contract else [f"Deploy-channel conformance: {differ}"]
     assert _run_check(tmp_path) == expected
 
 
-@pytest.mark.parametrize("name", ["runtime_copies.tf", "scheduled_workflow_dispatch.tf"])
+@pytest.mark.parametrize("files", [[_PROD_TF_PATH], [_PERSONAL / "ducklake_lambdas.tf"]], ids=["prod", "ducklake"])
+def test_empty_class_signal_survives_a_reworded_message(tmp_path: Path, monkeypatch, files: list[Path]) -> None:
+    """An empty class is one failure, whatever that failure says (rec-7034)."""
+    _agreeing(tmp_path)
+    for path in files:
+        (tmp_path / path).unlink()
+
+    def reworded(failed: list[str], class_label: str = "ducklake") -> bool | None:
+        own: list[str] = []
+        state = _actual_decoupled_state(own, class_label)
+        failed.extend("reworded" for _ in own)
+        return state
+
+    monkeypatch.setattr(f"{_actual_decoupled_state.__module__}._actual_decoupled_state", reworded)
+    assert _run_check(tmp_path) == ["reworded"]
+
+
+def test_a_mistyped_class_is_never_read_as_prod() -> None:
+    """The state reader refuses a class label it does not know (rec-6961)."""
+    with pytest.raises(ValueError, match="unknown Lambda class 'ducklak'"):
+        _actual_decoupled_state([], "ducklak")
+
+
+@pytest.mark.parametrize("label", ['"ducklake-ninth"', "ducklake_ninth", "ducklake-ninth"])
+def test_a_function_with_a_hyphenated_or_unquoted_label_is_reported(tmp_path: Path, label: str) -> None:
+    """An unlisted function is reported whatever Terraform label it carries (rec-7149)."""
+    _agreeing(tmp_path)
+    _put(tmp_path, _NEW_TF, _new().replace('"extra"', label))
+    failed = _run_check(tmp_path)
+    assert len(failed) == 1, failed
+    assert f"{_X} (ducklake_new.tf) is {_NEITHER}" in failed[0]
+
+
+@pytest.mark.parametrize("name", ["runtime_copies.tf", "scheduled_workflow_dispatch.tf", "ducklake_lambdas.tf"])
 def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypatch, name: str) -> None:
     _agreeing(tmp_path)
     real = Path.read_text
@@ -431,3 +555,41 @@ def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(Path, "read_text", read_text)
     assert any("cannot read" in f and name in f for f in _run_check(tmp_path))
+
+
+def test_terraform_that_does_not_lex_is_reported(tmp_path: Path) -> None:
+    _agreeing(tmp_path)
+    _put(tmp_path, _NEW_TF, "locals {\n  x = <<EOT\nEOT\n}\n")
+    assert any("cannot parse ducklake_new.tf:2 (heredoc)" in failure for failure in _run_check(tmp_path))
+
+
+@pytest.mark.parametrize("rel", [_NEW_TF, Path("terraform") / "bootstrap" / "x.tf"], ids=["class-files", "runtime-leg"])
+def test_terraform_that_is_not_utf8_is_reported(tmp_path: Path, rel: Path) -> None:
+    """A Terraform file that is not UTF-8 is a failure that names it, never a crash (rec-7352)."""
+    _agreeing(tmp_path)
+    _put(tmp_path, rel, "")
+    (tmp_path / rel).write_bytes(b"# \xff\n")
+    failed = _run_check(tmp_path)
+    assert failed
+    assert all(f"cannot read {tmp_path / rel}: " in failure for failure in failed), failed
+
+
+def test_a_class_of_nameless_blocks_is_still_compared(tmp_path: Path) -> None:
+    """Blocks that all lack a function_name are an empty set of names, which is compared, not skipped (rec-7365)."""
+    _agreeing(tmp_path)
+    for rel in (_PROD_TF_PATH, _PERSONAL / "ducklake_lambdas.tf"):
+        _put(tmp_path, rel, _DISPATCHER_TF_DECOUPLED)
+    failed = _run_check(tmp_path)
+    assert len(failed) == 3, failed
+    assert f"prod Terraform function_names [] differ from prod_functions {[_DISP]}." in failed[0]
+    assert all("in ducklake_function_zip_keys but declared in no ducklake*.tf" in failure for failure in failed[1:])
+
+
+@pytest.mark.parametrize("rel", [_BL, _BL.with_name("environment-taxonomy.yaml"), _MANIFEST_PATH], ids=lambda rel: rel.stem)
+def test_impossible_contract_date_is_reported_as_a_failure(tmp_path: Path, rel: Path) -> None:
+    """YAML raises a bare ValueError for 2026-13-01; the check names the file instead of crashing (rec-7053)."""
+    _agreeing(tmp_path)
+    _put(tmp_path, rel, (tmp_path / rel).read_text(encoding="utf-8") + "reviewed: 2026-13-01\n")
+    failed = _run_check(tmp_path)
+    assert failed
+    assert all(f"cannot read/parse {tmp_path / rel}: month must be in 1..12" in f for f in failed), failed

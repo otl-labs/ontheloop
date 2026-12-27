@@ -8,7 +8,16 @@ tests/test_coverage_checker_*.py file resolves against -- see that fixture's doc
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from tests.fixtures.coverage_checker_module import ROOT, checker
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 get_changed_source_files = checker.get_changed_source_files
 measure_per_file_coverage = checker.measure_per_file_coverage

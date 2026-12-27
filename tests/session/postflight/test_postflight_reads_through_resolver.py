@@ -13,6 +13,7 @@ from scripts.checks.hygiene.validate_file_location_roots import root_sites
 from scripts.paths import ProjectRootNotFound
 from scripts.postflight import _common, housekeeping
 from scripts.session import postflight as facade
+from scripts.session.session_logs import METRICS_LOG_NAME, log_path
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[3]
@@ -54,14 +55,14 @@ def test_run_defaults_to_the_project_root(fixture_project: Path, outside: Path) 
 
 
 def test_logs_and_max_age_follow_the_project(fixture_project: Path, outside: Path) -> None:  # noqa: F811
-    logs = fixture_project / "logs"
-    logs.mkdir()
-    (logs / ".t.jsonl").write_text(json.dumps({"date": "2020-01-01"}) + "\n", encoding="utf-8")
+    log = log_path(METRICS_LOG_NAME)
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"date": "2020-01-01"}) + "\n", encoding="utf-8")
     (fixture_project / "config").mkdir()
     (fixture_project / "config" / "config.yaml").write_text("telemetry:\n  max_age_days: 45\n", encoding="utf-8")
     assert housekeeping._load_max_age_days() == 45
-    assert housekeeping.prune_telemetry_logs()["pruned"] == [".t.jsonl"]
-    assert len(list((logs / "archive").glob("*.jsonl"))) == 1
+    assert housekeeping.prune_telemetry_logs()["pruned"] == [METRICS_LOG_NAME]
+    assert len(list((fixture_project / "ontheloop" / ".local" / "logs" / "archive").glob("*.jsonl"))) == 1
     assert not (outside / "logs").exists()
 
 

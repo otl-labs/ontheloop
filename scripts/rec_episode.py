@@ -22,6 +22,8 @@ This module is the one scoped-read primitive every rec-governance monitor now ca
                              re-exports this).
   run_episode(...)        -- the file/update/close orchestration escalate() and the two
                              code_drift sensors previously duplicated by hand.
+  past_refused_closes()   -- lets a run with several episodes go on past a close that
+                             update_rec's gate refuses, and end red naming every refusal.
 
 `current_state` (not a new NAMED_READS verb) is the deliberate choice: it is an already-sanctioned
 structural read that returns every column of ops_recommendations, so no NAMED_READS_VERSION bump
@@ -30,15 +32,14 @@ or Lambda-manifest change is needed, and a narrowed verb can never reintroduce t
 `named()` verbs that DO narrow).
 
 No destructive verb lives here -- main() below exposes ONLY read-only --probe/--count
-diagnostics. The one-time duplicate-rec cleanup this migration also needs lives in the sibling
-module scripts/rec_episode_dedupe.py, deliberately kept out of this primitive (see that module's
-docstring for why).
+diagnostics.
 """
 
 from __future__ import annotations
 
 import sys
-from typing import Any, Callable, Optional
+from contextlib import AbstractContextManager, contextmanager
+from typing import Any, Callable, Iterator, Optional
 
 _OPS_RECOMMENDATIONS_TABLE = "ops_recommendations"
 
@@ -182,7 +183,7 @@ def run_episode(
     guard, T2.37 c4) -- an already-open rec still updates/closes normally; refreshing an existing
     rec is not a double-file.
 
-    Returns {"action": "file"|"update"|"unchanged"|"close"|"none"|"skipped"|"skipped_suppressed",
+    Returns {"action": "file"|"update"|"unchanged"|"close"|"held"|"none"|"skipped"|"skipped_suppressed",
     "rec_id": str|None}.
     """
     existing = find_rec(
@@ -226,22 +227,57 @@ def run_episode(
 
     if action == "close" and existing is not None:
         updates = build_close(existing)
-        if portal_caller is not None:
-            portal_caller("close", {"id": existing["id"], **updates})
-        else:
-            from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
 
-            update_rec(existing["id"], updates, profile=profile)
+        try:
+            if portal_caller is not None:
+                portal_caller("close", {"id": existing["id"], **updates})
+            else:
+                from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+                from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
+                record = basis_record_for(existing["id"], MONITOR_CLEARED)
+                update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
+        except AwaitingProofRefused:
+            print(f"held: {existing['id']} awaits a post-merge proof", file=sys.stderr)
+            return {"action": "held", "rec_id": existing["id"]}
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}  # pragma: no cover -- decide() is exhaustive
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    """Read-only CLI diagnostics: --probe <source> and --count. No destructive verb lives here --
-    see scripts/rec_episode_dedupe.py for the one-time duplicate-rec cleanup.
+@contextmanager
+def past_refused_closes() -> Iterator[Callable[[str], AbstractContextManager[None]]]:
+    """Let one run go on past a close that update_rec's gate refuses, and still fail.
 
-        python -m scripts.rec_episode --probe <source> [--count] [--profile PROFILE]
+    Yields step(label), a context manager for one episode. A refusal inside it is printed and kept, and the code after
+    the step runs. On a normal exit from the outer block, one AcceptanceVerdictRefused names every refusal. Any other
+    exception leaves at once: only a refused close is known to have written nothing and to concern one rec. A close held
+    for a post-merge proof is no refusal: it is printed as held and not kept, as run_episode reports it.
+    """
+    from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused  # noqa: PLC0415
+
+    refused: list[str] = []
+
+    @contextmanager
+    def step(label: str) -> Iterator[None]:
+        try:
+            yield
+        except AwaitingProofRefused as exc:
+            print(f"held: {label}: {exc}", file=sys.stderr)
+        except AcceptanceVerdictRefused as exc:
+            refused.append(f"{label}: {exc}")
+            print(f"REFUSED CLOSE {refused[-1]}", file=sys.stderr)
+
+    yield step
+    if refused:
+        raise AcceptanceVerdictRefused(f"{len(refused)} refused close(s): {'; '.join(refused)}")
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Read-only CLI diagnostics: --probe <source> and --count. No destructive verb lives here.
+
+    python -m scripts.rec_episode --probe <source> [--count] [--profile PROFILE]
     """
     args = list(argv if argv is not None else sys.argv[1:])
     if "--probe" not in args:

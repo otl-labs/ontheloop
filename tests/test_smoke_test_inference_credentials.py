@@ -18,6 +18,7 @@ from scripts.llm import tier_selection
 from scripts.llm.litellm_cold_start import ColdStartResult
 from scripts.llm.litellm_wire import CallRecord
 from scripts.settings import load
+from scripts.settings.current_homes import current_home
 
 ROLES = ("primary", "warm_fetched_escape_hatch")
 VALUE = "smoke-test-sentinel-9876"
@@ -109,7 +110,7 @@ class TestRun:
         monkeypatch.delenv(row["variable"], raising=False)
         client, cold = _client(), MagicMock(return_value=_result(role, "asserted"))
         assert _run(role, client, cold) == 0
-        client.get_parameter.assert_called_once_with(Name=row["this_repository"]["current_home"], WithDecryption=True)
+        client.get_parameter.assert_called_once_with(Name=current_home(row["id"]), WithDecryption=True)
         cold.assert_called_once_with(role)
         assert os.environ[row["variable"]] == VALUE
         out = capsys.readouterr()

@@ -45,7 +45,7 @@ def _run_main_under_seams(preflight_report: Path) -> None:
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
         patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-        patch("session_preflight.report_path", return_value=preflight_report),
+        patch("session_preflight.write_report", return_value=preflight_report),
         patch("builtins.print"),
     ):
         _preflight.main()

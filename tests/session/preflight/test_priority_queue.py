@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts import paths
+from scripts.sync.ops import cache_path
 
 boto3 = pytest.importorskip("boto3")
 
@@ -31,7 +31,7 @@ class TestReadPriorityQueueDegraded:
 
     def test_cache_fallback_returns_rows_when_creds_unavailable(self, tmp_path: Path) -> None:
         """creds_status != 'ok' -> rows from the local cache, the reader never queried."""
-        cache = paths.current().project_root / "logs" / "priority-queue" / ".priority-queue.jsonl"
+        cache = cache_path("ops_priority_queue")
         cache.parent.mkdir(parents=True)
         cache.write_text(
             '{"rec_id": "rec-9", "rank": "1", "rationale": "cached", "north_star_impact": "high"}\n'

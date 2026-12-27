@@ -31,12 +31,29 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
-def _plan_rel(slug: str) -> str:
-    return f"{paths.role_rel('plans')}PLAN-{slug}.yaml"
+def _plan_rel(slug: str, root: Path, ref: str) -> str:
+    """Where `ref` keeps the plan, by its own role table, else by the place the project at `root` has."""
+    from scripts.checks.verification._role_at_ref import role_rel_at_ref  # noqa: PLC0415
+
+    return f"{role_rel_at_ref(root, ref, 'plans', paths.resolve(root))}PLAN-{slug}.yaml"
+
+
+class PlanElsewhere(Exception):
+    """`ref` keeps the plan where the proof and approved-text legs, which read one fixed folder, would find nothing."""
+
+
+def _judged_plan_rel(slug: str, root: Path, ref: str) -> str:
+    """_plan_rel, refused when the other legs cannot read that place."""
+    from scripts.checks.verification import proof_file  # noqa: PLC0415
+
+    here, fixed = _plan_rel(slug, root, ref), proof_file.plan_rel(slug)
+    if here != fixed:
+        raise PlanElsewhere(f"{ref} keeps the plan at {here}; the proof and approved-text legs read only {fixed}")
+    return here
 
 
 def plan_at(ref: str, slug: str, root: Path) -> dict[str, Any] | None:
-    result = _git(root, "show", f"{ref}:{_plan_rel(slug)}")
+    result = _git(root, "show", f"{ref}:{_plan_rel(slug, root, ref)}")
     if result.returncode != 0:
         return None
     try:
@@ -81,7 +98,7 @@ def _late_route(slug: str, root: Path, base: str, head: str) -> Any:
     """The late-closure ImplementationMerge for `slug` at base..head, else None. LateClosureError propagates."""
     from scripts.checks.verification import _implementation_merge as im  # noqa: PLC0415
 
-    return im.late_closure_route(_plan_rel(slug), root, base, head)
+    return im.late_closure_route(_plan_rel(slug, root, head), root, base, head)
 
 
 def _late_recs_closed(bundled: list[str], merge_sha: str) -> bool:
@@ -220,9 +237,10 @@ def cmd_premerge(args: argparse.Namespace) -> int:
     _git(root, "fetch", "origin", "main")
     head = _rev(root, "HEAD")
     print(f"PREMERGE HEAD {head}")
+    rel = _judged_plan_rel(args.slug, root, "HEAD")
     plan = plan_at("HEAD", args.slug, root)
     if plan is None:
-        print(f"PREMERGE ERROR no readable {_plan_rel(args.slug)} at HEAD")
+        print(f"PREMERGE ERROR no readable {rel} at HEAD")
         return 2
     from scripts.session import merge_step_proof  # noqa: PLC0415
 
@@ -284,14 +302,15 @@ def _late_readback(args: argparse.Namespace, root: Path, expected: list[str], ex
     from scripts.checks.verification import _implementation_merge as im  # noqa: PLC0415
 
     sha = _rev(root, args.sha) or args.sha
+    main_rel = _plan_rel(args.slug, root, "origin/main")
     try:
         if expected and not extra:
             merge = _late_route(args.slug, root, f"{sha}^", sha)
             if merge is not None:
                 print(f"READBACK OK {args.sha} recs={expected} late-closure satisfied-by={merge.sha}")
                 return 0
-        elif extra and not declared and _common._plan_declared_at_ref(_plan_rel(args.slug), root, "origin/main"):
-            merge = im.find_implementation_merge(_plan_rel(args.slug), root, "origin/main")
+        elif extra and not declared and _common._plan_declared_at_ref(main_rel, root, "origin/main"):
+            merge = im.find_implementation_merge(main_rel, root, "origin/main")
             if merge is not None and merge.sha == sha:
                 print(f"READBACK OK {args.sha} recs={extra} late-closed")
                 return 0
@@ -304,9 +323,10 @@ def _late_readback(args: argparse.Namespace, root: Path, expected: list[str], ex
 def cmd_readback(args: argparse.Namespace) -> int:
     root = args.root
     _git(root, "fetch", "origin", "main")
+    rel = _judged_plan_rel(args.slug, root, args.sha)
     state = _readback_state(args.slug, args.sha, root)
     if state is None:
-        print(f"READBACK ERROR no readable {_plan_rel(args.slug)} at {args.sha}")
+        print(f"READBACK ERROR no readable {rel} at {args.sha}")
         return 2
     expected, missing, extra, declared = state
     if not missing and not extra:
@@ -328,8 +348,8 @@ def cmd_recover(args: argparse.Namespace) -> int:
     root = args.root
     from scripts.checks import _common  # noqa: PLC0415
 
-    rel = _plan_rel(args.slug)
     sha = _rev(root, args.sha) or args.sha
+    rel = _judged_plan_rel(args.slug, root, sha)
     try:
         late = _late_route(args.slug, root, f"{sha}^", sha)
     except Exception:  # noqa: BLE001 -- an ambiguous anchor is not a closure merge; the checks below decide
@@ -394,10 +414,15 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--sha", required=True)
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     try:
-        args.root = args.root or paths.current().project_root
+        args.root = paths.resolve(args.root).project_root if args.root else paths.current().project_root
     except paths.ProjectRootNotFound as exc:
         parser.error(str(exc))
-    return args.handler(args)
+    try:
+        with paths.use_project(args.root):
+            return args.handler(args)
+    except PlanElsewhere as exc:
+        print(f"{args.command.upper()} ERROR {exc}")
+        return 2
 
 
 if __name__ == "__main__":

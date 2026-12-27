@@ -5,14 +5,15 @@ Extracted from the "Build DuckLake lambda packages" step duplicated 5x across
 terraform-apply-sandbox.yml (apply-sandbox, ducklake-artifacts, gated-apply) and reconcile.yml
 (apply-reconcile, gated-apply-reconcile). The .github/actions/build-ducklake-artifacts composite
 action is the caller for its 'assert' and 'skip-assert' modes: it runs `python -m
-scripts.build_lambda --ducklake-only --skip-upload` to produce the seven zips under
+scripts.build_lambda --ducklake-only --skip-upload` to produce the ten zips under
 lambda-packages/, then calls assert_and_upload() below to byte-check (push path only) and
-dual-write them to S3. The action's third mode, 'upload-only' (the PR ducklake-artifacts job's
-first-upload path, which also builds three more artifacts -- ducklake-maintenance-smoke.zip,
-ducklake-telemetry-writer.zip and ducklake-telemetry-reader.zip -- not in DUCKLAKE_ARTIFACT_NAMES below), does not
-call this module at all: it runs `build_lambda
---ducklake-only` WITHOUT --skip-upload and lets build_lambda's own internal upload_to_s3 (already
-a fixed+per-sha dual-write, scripts/build_lambda_deploy.py) handle the upload directly.
+dual-write them to S3. The action's third mode, 'upload-only' (the PR ducklake-artifacts job), builds
+the same zips and uploads them under lambda-packages/pr/<PR head sha>/ alone.
+
+rec-6662: two writers, two places. A pull request's build writes only lambda-packages/pr/<sha>/, which
+the push path reads for its comparison and nothing installs from. Main's jobs are the only writers of
+every other key under lambda-packages/: the fixed keys Terraform's s3_key names and the per-commit keys
+fetch_reviewed() copies from, both filled from the push or dispatch job's own build.
 
 event_name convention (matches the original inline bash's `if [ "${{ github.event_name }}" =
 "push" ]` gate): pass the literal string "push" to run the byte-identity assert before uploading
@@ -39,13 +40,13 @@ rec-4372 (Decision 154 Update, 2026-10-17): the push-path assert's PR-time refer
 -- its window runs from the PR's last speculative plan to its own merge, with no upper bound, and
 main can edit a packaged file in between. The 'upload-only' mode (the PR ducklake-artifacts job's
 first-upload path above) now also records scripts/ci/ducklake_inputs.record_inputs() as
-lambda-packages/<artifact_sha>/inputs.json alongside the ten built zips. On a push-path mismatch,
+lambda-packages/pr/<artifact_sha>/inputs.json alongside the ten built zips. On a push-path mismatch,
 assert_and_upload reads that record, computes the current tree's own record, and calls
 scripts.ci.ducklake_inputs.attribute() to check whether every differing artifact's difference
 traces to a tracked input that moved on main between the PR's last plan and its merge. When it
 does, the push run applies the already-reviewed saved plan.bin unchanged: it uploads the rebuilt
 (merge-tree) zips to the fixed key and to lambda-packages/<merge sha>/, and leaves a
-superseded-by.json pointer beside the untouched PR-time zips so fetch_reviewed() (below) can
+lambda-packages/<artifact_sha>/superseded-by.json pointer so fetch_reviewed() (below) can
 follow it one hop. Any difference attribute() cannot explain -- including a missing or
 non-describing inputs.json, a schema mismatch, or an unset merge sha -- still raises
 DucklakeArtifactError exactly as before, with no upload (fail closed).
@@ -72,10 +73,18 @@ DUCKLAKE_ARTIFACT_NAMES: tuple[str, ...] = (
     "ducklake-reader.zip",
     "ducklake-maintenance.zip",
     "ducklake-catalog-dr.zip",
+    "ducklake-maintenance-smoke.zip",
+    "ducklake-telemetry-writer.zip",
+    "ducklake-telemetry-reader.zip",
     "ducklake-deps-layer.zip",
     "ducklake-extensions-layer.zip",
     "ducklake-pgclient-layer.zip",
 )
+
+
+def _pr_key(sha: str, name: str) -> str:
+    """Key of a pull request's own upload: the merge-time comparison reads it, and nothing installs from it."""
+    return f"lambda-packages/pr/{sha}/{name}"
 
 
 class DucklakeArtifactError(RuntimeError):
@@ -144,7 +153,7 @@ def _mismatch_error(name: str, local_bytes: bytes, remote_bytes: bytes, reason: 
 
 
 def _read_inputs_record(s3_client: Any, bucket: str, artifact_sha: str) -> dict[str, Any]:
-    response = s3_client.get_object(Bucket=bucket, Key=f"lambda-packages/{artifact_sha}/inputs.json")
+    response = s3_client.get_object(Bucket=bucket, Key=_pr_key(artifact_sha, "inputs.json"))
     return json.loads(response["Body"].read())
 
 
@@ -258,16 +267,12 @@ def upload_only(
     root: str | Path = ".",
     s3_client: Any = None,
 ) -> None:
-    """PR ducklake-artifacts first-upload path: run build_lambda's own build+dual-write unchanged
-    (all ten zips, including the three outside DUCKLAKE_ARTIFACT_NAMES), then record and upload
-    scripts.ci.ducklake_inputs.record_inputs() as lambda-packages/<artifact_sha>/inputs.json.
-    Never calls assert_and_upload. Raises DucklakeArtifactError (fail loud, before merge) if the
+    """PR ducklake-artifacts path: build, then upload every zip and scripts.ci.ducklake_inputs.record_inputs()
+    (inputs.json) under lambda-packages/pr/<artifact_sha>/ only (rec-6662). Never writes a key Terraform or
+    fetch_reviewed reads, and never calls assert_and_upload. Raises DucklakeArtifactError (fail loud, before merge) if the
     record cannot be computed or uploaded -- rec-4372's push-path attribution has nothing to
     compare against without it."""
-    subprocess.run(
-        [sys.executable, "-m", "scripts.build_lambda", "--ducklake-only", "--profile", "", "--bucket", bucket],
-        check=True,
-    )
+    build_ducklake_only()
 
     if s3_client is None:
         import boto3  # noqa: PLC0415
@@ -276,13 +281,14 @@ def upload_only(
 
     try:
         record = record_inputs(packages_dir, list(DUCKLAKE_ARTIFACT_NAMES), root)
-        s3_client.put_object(
-            Bucket=bucket, Key=f"lambda-packages/{artifact_sha}/inputs.json", Body=json.dumps(record).encode()
-        )
+        for name in DUCKLAKE_ARTIFACT_NAMES:
+            s3_client.upload_file(str(Path(packages_dir) / name), bucket, _pr_key(artifact_sha, name))
+        s3_client.put_object(Bucket=bucket, Key=_pr_key(artifact_sha, "inputs.json"), Body=json.dumps(record).encode())
     except Exception as exc:  # noqa: BLE001 -- recording/uploading the record must fail loud before merge
         raise DucklakeArtifactError(
-            f"DUCKLAKE_INPUTS_RECORD_FAILED: could not record or upload inputs.json for {artifact_sha}: {exc}"
+            f"DUCKLAKE_INPUTS_RECORD_FAILED: could not record or upload the packages for {artifact_sha}: {exc}"
         ) from exc
+    print(f"DUCKLAKE_PR_UPLOAD_OK: {len(DUCKLAKE_ARTIFACT_NAMES)} packages and inputs.json at {_pr_key(artifact_sha, '')}")
 
 
 def assert_and_upload(
@@ -305,8 +311,8 @@ def assert_and_upload(
     Upload always dual-writes BOTH the fixed key (lambda-packages/<name>, keeps terraform's
     static s3_key genuine-republish read fed) AND the per-sha key -- artifact_sha's when every
     zip matched, merge_sha's (resolved from GITHUB_SHA when not passed explicitly) when every
-    mismatch traced to a moved input, leaving a superseded-by.json pointer beside the untouched
-    PR-time zips either way the original per-sha prefix is never overwritten.
+    mismatch traced to a moved input, leaving a superseded-by.json pointer under artifact_sha's key.
+    The reference is the pull request's own upload under lambda-packages/pr/, never written here.
 
     s3_client is injected for testability (boto3.client("s3", region_name=region) when None) --
     mirrors the injection pattern in scripts/ci/reconcile_target.py.
@@ -328,7 +334,7 @@ def assert_and_upload(
         for name in names:
             data = (packages_root / name).read_bytes()
             local_bytes[name] = data
-            key = f"lambda-packages/{artifact_sha}/{name}"
+            key = _pr_key(artifact_sha, name)
             try:
                 response = s3_client.get_object(Bucket=bucket, Key=key)
                 remote_bytes = response["Body"].read()
@@ -348,12 +354,14 @@ def assert_and_upload(
                     "every rebuilt zip is byte-identical to the per-sha reference; refusing to upload over a "
                     "pointer a prior moved-input push wrote (only the moved branch may create one)."
                 )
+            record = record_inputs(packages_root, names, Path.cwd())
             for name in names:
                 s3_client.upload_file(str(packages_root / name), bucket, f"lambda-packages/{name}")
                 s3_client.upload_file(str(packages_root / name), bucket, f"lambda-packages/{artifact_sha}/{name}")
-            print(
-                "DUCKLAKE_ZIP_IDEMPOTENT_OK: all seven rebuilt zips are byte-identical to the PR-uploaded per-sha artifacts."
+            s3_client.put_object(
+                Bucket=bucket, Key=f"lambda-packages/{artifact_sha}/inputs.json", Body=json.dumps(record).encode()
             )
+            print("DUCKLAKE_ZIP_IDEMPOTENT_OK: all rebuilt zips are byte-identical to the PR-uploaded per-sha artifacts.")
             return
 
         _push_attribute_and_apply(
@@ -454,8 +462,8 @@ def main(argv: list[str] | None = None) -> int:
     --mode build (default): build (unless --skip-build) then assert_and_upload() -- the existing
     rebuild path (the composite action's 'assert' / 'skip-assert' modes).
     --mode upload-only: upload_only() -- the composite action's 'upload-only' mode (the PR
-    ducklake-artifacts job's first upload): build_lambda's own build+dual-write, unchanged, then
-    record and upload inputs.json. Never calls assert_and_upload.
+    ducklake-artifacts job's upload): build, then upload every zip and inputs.json under
+    lambda-packages/pr/<artifact_sha>/. Never calls assert_and_upload.
     --mode fetch: fetch_reviewed() -- downloads the reviewed per-sha artifacts (following a
     superseded-by.json pointer one hop when one exists, rec-4372) and server-side copies them
     onto the fixed key, with no rebuild.
@@ -478,8 +486,8 @@ def main(argv: list[str] | None = None) -> int:
         choices=("build", "upload-only", "fetch"),
         default="build",
         help=(
-            "'build' rebuilds and asserts/uploads (default); 'upload-only' builds+dual-writes via build_lambda "
-            "and records inputs.json; 'fetch' downloads the reviewed per-sha artifacts instead."
+            "'build' rebuilds and asserts/uploads (default); 'upload-only' builds and uploads to the pull "
+            "request's own prefix with inputs.json; 'fetch' downloads the reviewed per-sha artifacts instead."
         ),
     )
     args = parser.parse_args(argv)

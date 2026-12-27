@@ -43,7 +43,7 @@ def _run(verdict, existing=None, stamp=None) -> int:
         return close_recs_from_trailer(
             ["rec-1"],
             _FIX,
-            "https://x/runs/1",
+            "https://x/actions/runs/1",
             {"rec-1": row},
             acceptance_verdicts={"rec-1": verdict} if verdict else {},
             require_acceptance_verdict=False,
@@ -110,3 +110,45 @@ def test_recover_refusal_prints_approval_ref_basis(capsys) -> None:
     out = capsys.readouterr().out
     assert "--closure-verdict satisfied --closure-approval-ref <operator approval ref>" in out
     assert "--verdict-run" not in out
+
+
+_RUN = "https://github.com/o/r/actions/runs/123"
+_APPROVAL = "--closure-verdict satisfied --closure-approval-ref <operator approval ref>"
+
+
+@pytest.mark.parametrize(
+    "run_url",
+    [
+        _RUN,
+        f"{_RUN}/",
+        f"{_RUN}/job/456",
+        f"{_RUN}/attempts/2",
+        f"{_RUN}/attempts/2/",
+        f"{_RUN}/attempts/2#summary-456",
+        f"{_RUN}?pr=7",
+        f"{_RUN}/job/456?pr=7#step:3:9",
+    ],
+)
+def test_basis_flags_ignores_job_and_attempt_suffix(run_url: str) -> None:
+    from scripts.ops_portal.closure_refusal import _basis_flags
+
+    assert _basis_flags(run_url) == "--closure-verdict satisfied --verdict-run 123"
+
+
+@pytest.mark.parametrize(
+    "run_url",
+    [
+        "",
+        "https://github.com/o/r/runs/456",
+        "https://github.com/o/r/actions/runs/unknown",
+        "https://github.com/o/r/actions/runs/12x",
+        "https://github.com/o/r/pull/12",
+        "https://github.com/o/r/pull/12?next=/actions/runs/123",
+        "merge_step recover (operator session, no workflow run)",
+        "ftp://github.com/o/r/actions/runs/123",
+    ],
+)
+def test_basis_flags_prints_the_approval_ref_when_the_url_names_no_run(run_url: str) -> None:
+    from scripts.ops_portal.closure_refusal import _basis_flags
+
+    assert _basis_flags(run_url) == _APPROVAL

@@ -16,12 +16,14 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 boto3 = pytest.importorskip("boto3")
 
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused  # noqa: E402
+from scripts.preflight import summary  # noqa: E402
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
 
 
@@ -264,3 +266,82 @@ class TestCiRcaLivenessRenderer:
         self._run_main(tmp_path, liveness_alert=None)
         err = capsys.readouterr().err
         assert "CI-RCA liveness alert" not in err
+
+
+class TestRefusedClose:
+    def _main(self, probe_health: dict[str, object], dedup: dict[str, object]) -> tuple[int, dict, dict[str, MagicMock]]:
+        with (
+            patch("scripts.preflight.env_git.check_venv", return_value=True),
+            patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
+            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
+            patch(
+                "scripts.preflight.session_history.read_session_history",
+                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
+            ),
+            patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
+            patch("scripts.preflight.context_docs.read_context_files", return_value={}),
+            patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
+            patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
+            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.preflight.ci_rca_gauges._escalate_ci_rca_probe_health", **probe_health) as first,
+            patch("scripts.preflight.ci_rca_gauges._escalate_dedup_effectiveness", **dedup) as second,
+        ):
+            code = _preflight.main()
+        report = json.loads(_preflight.report_path().read_text(encoding="utf-8"))
+        return code, report, {"probe_health": first, "dedup": second}
+
+    def test_a_refused_close_is_named_and_the_run_finishes_red(self, capsys: pytest.CaptureFixture[str]) -> None:
+        refusal = {"side_effect": AcceptanceVerdictRefused("rec-77: acceptance is no registered probe")}
+        closed = {"return_value": {"action": "close", "rec_id": "rec-78"}}
+        for probe_health, dedup, key in (
+            (refusal, closed, "ci_rca_probe_health_escalation"),
+            (closed, refusal, "dedup_effectiveness_escalation"),
+        ):
+            code, report, called = self._main(probe_health, dedup)
+            out, err = capsys.readouterr()
+            assert code == 1
+            assert report[key] == {"action": "refused", "reason": "rec-77: acceptance is no registered probe"}
+            called["dedup"].assert_called_once()
+            assert f"refused_closes={key}" in out and "REFUSED CLOSE rec-77" in err
+
+    def test_both_refused_closes_are_named(self, capsys: pytest.CaptureFixture[str]) -> None:
+        reasons = {
+            "ci_rca_probe_health_escalation": "rec-77: acceptance is no registered probe",
+            "dedup_effectiveness_escalation": "rec-78: acceptance is no registered probe",
+        }
+        code, report, _ = self._main(*({"side_effect": AcceptanceVerdictRefused(reason)} for reason in reasons.values()))
+        out, err = capsys.readouterr()
+        assert code == 1
+        assert {key: report[key] for key in reasons} == {k: {"action": "refused", "reason": r} for k, r in reasons.items()}
+        assert f"refused_closes={','.join(reasons)}" in out
+        assert all(f"REFUSED CLOSE {reason}" in err for reason in reasons.values())
+
+    def test_a_held_close_that_reaches_the_wrapper_is_not_a_refusal(self, capsys: pytest.CaptureFixture[str]) -> None:
+        held = {"side_effect": AwaitingProofRefused("rec-77: PROOF-GATED")}
+        code, report, called = self._main(held, {"return_value": None})
+        out, err = capsys.readouterr()
+        assert code == 0
+        assert report["ci_rca_probe_health_escalation"] == {"action": "held", "reason": "rec-77: PROOF-GATED"}
+        called["dedup"].assert_called_once()
+        assert "refused_closes" not in out
+        assert "held: rec-77: PROOF-GATED" in err and "REFUSED CLOSE" not in err
+
+    def test_no_refusal_exits_zero_and_other_errors_still_raise(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for outcome in ({"action": "held", "rec_id": "rec-77"}, None):
+            code, _, _ = self._main({"return_value": outcome}, {"return_value": None})
+            assert code == 0
+            assert "refused_closes" not in capsys.readouterr().out
+        with pytest.raises(ValueError, match="bad field"):
+            self._main({"side_effect": ValueError("bad field")}, {"return_value": None})
+
+    def test_the_summary_without_a_refusal_is_the_text_it_always_was(self) -> None:
+        report = {"venv_ok": True, "creds_status": "ok", "branch": "b", "open_recommendations": 3}
+        report["ci_rca_unresolved_recs"] = []
+        report["dedup_effectiveness_escalation"] = {"action": "held"}
+        assert summary._format_preflight_summary(report, Path("r.json")) == (
+            "Preflight OK -> r.json\n"
+            "  venv=True creds=ok branch=b main=(? behind, ? ahead)\n"
+            "  open_recs=3 non_automatable=None ci_rca=0 ci_rca_open_total=None\n"
+            "  Read the report file for full constraint detail."
+        )

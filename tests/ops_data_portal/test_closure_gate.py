@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
 
-from scripts.ops_portal.closure_basis import SYNTHETIC_PROBE, SYNTHETIC_PROBE_FINGERPRINT, attested_record_for
+from scripts.ops_portal.closure_basis import MONITOR_CLEARED, SYNTHETIC_PROBE, SYNTHETIC_PROBE_FINGERPRINT, attested_record_for
 from scripts.ops_portal.closure_gate import (
     ACCEPTANCE_VERDICTS,
     ARTIFACT_KINDS,
@@ -181,7 +182,7 @@ class TestStampApplicability:
 
 class TestAcceptanceVerdict:
     """Decision 201: assert_acceptance_verdict refuses every non-holds or mis-keyed record, and
-    passes an absent one -- the predicate half of the single update_rec enforcement site."""
+    an absent one on a move into a bound status -- the predicate half of the single update_rec enforcement site."""
 
     _REC_ID = "rec-1234"
     _ACCEPTANCE = "grep -q foo bar.py"
@@ -200,10 +201,10 @@ class TestAcceptanceVerdict:
         record.update(overrides)
         return record
 
-    def test_absent_record_returns_none(self) -> None:
-        # No-op proven by absence of AcceptanceVerdictRefused, not a return-value comparison
-        # (assert_acceptance_verdict's return type is None; mypy flags `is None` on it).
-        assert_acceptance_verdict("open", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
+    def test_absent_record_refused_on_first_close(self) -> None:
+        for status in sorted(_bound_statuses()):
+            with pytest.raises(AcceptanceVerdictRefused, match="carries no record"):
+                assert_acceptance_verdict("open", status, self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
 
     def test_holds_record_correctly_keyed_passes(self) -> None:
         assert_acceptance_verdict("open", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record())
@@ -247,6 +248,7 @@ class TestAcceptanceVerdict:
 
     def test_status_preserving_write_with_absent_record_is_a_noop(self) -> None:
         assert_acceptance_verdict("open", "open", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
+        assert_acceptance_verdict("closed", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
 
     def test_invalid_record_refused_on_reclose(self) -> None:
         with pytest.raises(AcceptanceVerdictRefused):
@@ -585,7 +587,28 @@ def test_verdict_record_path_unchanged() -> None:
     existing = _stored()
     with pytest.raises(AcceptanceVerdictRefused, match="acceptance_verdict record"):
         assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, {"verdict": HOLDS, "rec_id": "rec-1"})
-    assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, None)
+    with pytest.raises(AcceptanceVerdictRefused, match="carries no record"):
+        assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, None)
+
+
+@pytest.mark.parametrize("before,after", list(itertools.permutations(sorted(_bound_statuses()), 2)))
+def test_absent_record_refused_between_bound_statuses(before: str, after: str) -> None:
+    existing = {**_stored(), "status": before}
+    with pytest.raises(AcceptanceVerdictRefused, match="carries no record"):
+        assert_closure_basis(existing, {**existing, "status": after}, "rec-1", None, None)
+
+
+def test_monitor_cleared_ignores_write_supplied_acceptance() -> None:
+    probe = "bin/venv-python -m scripts.backlog_health escalate --dry-run --assert-clear backlog_health_premise_dead"
+    existing = {**_stored(source="backlog_health_premise_dead"), "acceptance": "grep -q x y"}
+    with pytest.raises(AcceptanceVerdictRefused, match="registered"):
+        assert_closure_basis(
+            existing,
+            {**existing, "status": "closed", "acceptance": probe},
+            "rec-1",
+            None,
+            basis_record_for("rec-1", MONITOR_CLEARED),
+        )
 
 
 def test_closure_bases_disjoint_from_acceptance_verdicts() -> None:

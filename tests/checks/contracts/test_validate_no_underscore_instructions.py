@@ -4,6 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.checks.contracts.validate_no_underscore_instructions import validate_no_underscore_instructions
+from tests.fixtures.declared_outcome import declared
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 class TestValidateNoUnderscoreInstructions:
@@ -33,3 +35,7 @@ class TestValidateNoUnderscoreInstructions:
             validate_no_underscore_instructions(failed)
 
         assert "Underscore instruction file check" in failed
+
+
+def test_declares_the_one_path_it_looks_at(fixture_project: Path) -> None:
+    assert declared(validate_no_underscore_instructions) == ("examined", 1)

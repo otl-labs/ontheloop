@@ -5,6 +5,16 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
+
 _SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "dead_code_detector.py"
 _spec = importlib.util.spec_from_file_location("dead_code_detector", _SCRIPT_PATH)
 _dc = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -272,8 +282,8 @@ class TestCoverageGaps:
         graph.add_node("scripts.a.fn", kind="symbol")
         graph.add_node("scripts.pkg_marker", kind="package")
         monkeypatch.setattr(_dc, "roots", lambda g: set())
-        assert _candidates(graph, "module") == [("scripts.a", "module")]
-        assert ("scripts.a.fn", "symbol") in _candidates(graph, "symbol")
+        assert _candidates(graph, "module", {"scripts"}) == [("scripts.a", "module")]
+        assert ("scripts.a.fn", "symbol") in _candidates(graph, "symbol", {"scripts"})
 
     def test_main_prints_detect_json_for_the_granularity(self, monkeypatch, capsys) -> None:
         seen: dict[str, str] = {}

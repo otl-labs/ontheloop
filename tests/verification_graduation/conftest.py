@@ -31,6 +31,8 @@ _GRADUATION_DEPS = (
         "scripts/verification_checks.py",
         "scripts/checks/__init__.py",
         "scripts/checks/_common.py",
+        "scripts/checks/_source_roots.py",
+        "scripts/checks/_testpaths.py",
         "scripts/checks/_scaffolding.py",
         "scripts/checks/_precommit_scope.py",
         "scripts/checks/_pytest_diff.py",

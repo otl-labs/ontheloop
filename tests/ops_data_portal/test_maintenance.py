@@ -1,5 +1,5 @@
 """Tests for the scripts/ops_portal/maintenance_ops.py surface: enqueue_findings,
-find_open_postmortem_for / purge_postmortems_for (SCD2 supersede flow), and the
+find_open_postmortem_for, and the
 --selftest-read / --selftest-roundtrip portal probes.
 
 Split out of the former tests/test_ops_data_portal.py monolith (rec-2709 Wave 3).
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -79,7 +79,7 @@ class TestEnqueueFindings:
 
 
 class TestPostmortems:
-    """Tests for find_open_postmortem_for and the SCD2 purge (supersede) flow."""
+    """Tests for find_open_postmortem_for."""
 
     def test_find_open_postmortem_for_returns_match(self, tmp_path: Path) -> None:
         recs_file = tmp_path / "recs.jsonl"
@@ -124,90 +124,6 @@ class TestPostmortems:
             result = find_open_postmortem_for("rec-100")
 
         assert result is None
-
-    @staticmethod
-    def _reader_with_rows(rows: list[dict]) -> MagicMock:
-        reader = MagicMock()
-        reader.named.return_value = rows
-        return reader
-
-    def test_purge_postmortems_dry_run_matches_without_writing(self) -> None:
-        """dry_run reports the matched (non-superseded executor-postmortem) recs and writes nothing."""
-        rows = [
-            {
-                "id": "rec-529",
-                "source": "executor-postmortem",
-                "status": "open",
-                "title": "Investigate executor failure for rec-100 (attempt 2)",
-            },
-            {
-                "id": "rec-530",
-                "source": "executor-postmortem",
-                "status": "superseded",
-                "title": "Investigate executor failure for rec-100",
-            },
-            {"id": "rec-531", "source": "code-review", "status": "open", "title": "Investigate executor failure for rec-100"},
-            {
-                "id": "rec-532",
-                "source": "executor-postmortem",
-                "status": "open",
-                "title": "Investigate executor failure for rec-1001",
-            },
-        ]
-        reader = self._reader_with_rows(rows)
-
-        with (
-            patch("src.common.ducklake_reader_client.make_reader", return_value=reader),
-            patch("scripts.ops_data_portal.update_rec") as mock_update,
-        ):
-            from scripts.ops_data_portal import purge_postmortems_for
-
-            result = purge_postmortems_for("rec-100", dry_run=True)
-
-        assert result == {"matched": ["rec-529"], "superseded": 0}
-        reader.named.assert_called_once_with("recs_by_title_prefix", title_prefix="Investigate executor failure for rec-100%")
-        mock_update.assert_not_called()
-
-    def test_purge_postmortems_supersedes_and_declines(self) -> None:
-        """Each matched postmortem becomes status=superseded via update_rec; the failed rec is declined."""
-        rows = [
-            {
-                "id": "rec-529",
-                "source": "executor-postmortem",
-                "status": "open",
-                "title": "Investigate executor failure for rec-100",
-            },
-            {
-                "id": "rec-533",
-                "source": "executor-postmortem",
-                "status": "open",
-                "title": "Investigate executor failure for rec-100 (attempt 2)",
-            },
-        ]
-        reader = self._reader_with_rows(rows)
-
-        with (
-            patch("src.common.ducklake_reader_client.make_reader", return_value=reader),
-            patch("scripts.ops_data_portal.update_rec") as mock_update,
-        ):
-            from scripts.ops_data_portal import purge_postmortems_for
-
-            result = purge_postmortems_for("rec-100", dry_run=False)
-
-        assert result["matched"] == ["rec-529", "rec-533"]
-        assert result["superseded"] == 2
-        statuses = {call.args[0]: call.args[1]["status"] for call in mock_update.call_args_list}
-        assert statuses["rec-529"] == "superseded"
-        assert statuses["rec-533"] == "superseded"
-        assert statuses["rec-100"] == "declined"
-        assert mock_update.call_count == 3
-
-    def test_purge_postmortems_invalid_rec_id_raises(self) -> None:
-        """Malformed rec id raises ValueError before any reader call."""
-        from scripts.ops_data_portal import purge_postmortems_for
-
-        with pytest.raises(ValueError, match="Invalid rec ID"):
-            purge_postmortems_for("'; DROP TABLE ops_recommendations; --")
 
 
 class TestSelftests:

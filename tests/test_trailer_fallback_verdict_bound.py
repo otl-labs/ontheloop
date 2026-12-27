@@ -30,7 +30,7 @@ def _verdict(kind: str = "holds") -> dict:
     return {"rec_id": "rec-1", "sha": _FIX, "acceptance_sha256": _ACCEPTANCE_SHA, "verdict": kind}
 
 
-def _run(capsys, verdict: dict | None, row: dict | None = None):
+def _run(capsys, verdict: dict | None, row: dict | None = None, run_url: str = _RUN):
     from scripts.ops_portal.ci_rca_lifecycle import close_recs_from_trailer
 
     row = row if row is not None else reader_rec_row(id="rec-1")
@@ -38,7 +38,7 @@ def _run(capsys, verdict: dict | None, row: dict | None = None):
         rc = close_recs_from_trailer(
             ["rec-1"],
             _FIX,
-            _RUN,
+            run_url,
             {"rec-1": row},
             acceptance_verdicts={"rec-1": verdict} if verdict else {},
         )
@@ -75,6 +75,7 @@ class TestFallbackVerdictBound:
         _rc, out, _err = _run(capsys, _verdict(), row)
         assert "--closure-artifact <kind:ref the fix added or changed>" in out
         assert f"--closure-fix-sha {_FIX}" in out
+        assert "then stamp" not in out
 
     def test_range_bound_transport_error_prints_no_hand_close(self, capsys, monkeypatch) -> None:
         monkeypatch.setenv("GITHUB_SHA", "f" * 40)
@@ -104,4 +105,14 @@ class TestFallbackVerdictBound:
         ):
             assert main(argv) == 0
         mock_write.assert_called_once()
-        assert "closed" in json.dumps(mock_write.call_args, default=str)
+        assert mock_write.call_args.args[1]["status"] == "closed"
+
+    def test_non_ci_rca_blob_less_hand_close_has_no_stamp_line(self, capsys) -> None:
+        _rc, out, _err = _run(capsys, _verdict(), reader_rec_row(id="rec-1", source="planning"))
+        assert "rec-autoclose: next step for rec-1: " in out and "--closure-fix-sha" not in out
+        assert "then stamp" not in out
+
+    def test_non_https_run_url_says_re_run_the_recover_command(self, capsys) -> None:
+        by_hand = "merge_step recover (operator session, no workflow run)"
+        _rc, out, _err = _run(capsys, _verdict("fails"), run_url=by_hand)
+        assert "current acceptance; re-run the recover command so the gate decides again" in out
