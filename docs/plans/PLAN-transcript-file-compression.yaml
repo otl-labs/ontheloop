@@ -1,0 +1,73 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transcript-file-compression
+intent: >-
+  Reading one session's transcript downloads much less of its day. The scheduled telemetry merge writes the transcripts table
+  with stronger compression (zstd) in files of about 64 MB, so single-session reads take about 40% less time locally and the
+  table about 40% less storage, while day-wide listings keep today's speed within about 0.2 s (rec-7439, NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-transcript-file-compression.yaml
+phase: >-
+  T2.36 (telemetry on DuckLake): rec-7439, the layout of the files the scheduled merge writes; closes no criterion.
+closes_criteria: []
+cites: [dec:191, dec:236, dec:284, dec:79, dec:88]
+amends: []
+introduces: []
+scope:
+  - file: src/lambdas/ducklake_maintenance/bounded_merge.py
+    action: Modify
+    purpose: >-
+      BOUNDED_TABLES sets telemetry_transcripts to 64MB, FINISHED_FILE_BYTES becomes 40_000_000, and merge_table sets the table's
+      parquet_compression option to zstd beside target_file_size, before the first merge call. Nothing else in the loop changes.
+  - file: docs/contracts/ducklake_maintenance.yaml
+    action: Modify
+    purpose: merge_ops's sentence on the bounded table names zstd and about 64 MB; one terse amendment_log row, paid for by an older row.
+  - file: tests/lambdas/ducklake_maintenance/test_bounded_merge.py
+    action: Modify
+    purpose: The options and the finished size are asserted before the first merge call.
+  - file: tests/lambdas/ducklake_maintenance/test_bounded_merge_engine.py
+    action: Modify
+    purpose: >-
+      Merged files are zstd with every row kept, an idle second pass rewrites nothing, and the maintenance login may set both
+      options on the local Neon-shaped stage with no snapshot for either.
+bundled_recommendations: [rec-7439]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The change sets the codec and size of the files an existing merge writes; which tables a pass takes, its schedule, its budget
+    and its failure handling are untouched.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A merged transcripts file is zstd-compressed and about 64 MB, with every row kept.
+  - An idle pass rewrites nothing, and a file of 40 MB or more is left alone.
+  - Every other table merges exactly as before.
+  - In production, scheduled telemetry merges keep finishing and a single-session read of a day written after the deploy is faster than one of a comparable day before it.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The merge sets the codec, target and finished size before its first call.
+    command: bin/venv-python -m pytest tests/lambdas/ducklake_maintenance/test_bounded_merge.py -q
+    expected: exit 0; red before
+    fix_if: an option is set after the merge or on another table
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: transcripts-merge-writes-zstd-files
+constraints:
+  - No agent invokes the deployed function or runs maintenance on a real catalog (Decision 284 cl.4).
+  - The build lands after rec-6630, rec-6670, rec-6438 and rec-6276 are live.
+  - This repository is public; no transcript text in tests, logs, evidence or comments.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Draft for the decision scout; completed after sign-off. Measurements and scripts: /mnt/project-files/transcript-clustering-rec-7439/."
+  - "Registry shard telemetry-merge-is-memory-bounded is kept: its selectors keep their names, and its assertions follow the new values."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+execution_steps:
+  - The two test files, then bounded_merge.py, then the contract.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
