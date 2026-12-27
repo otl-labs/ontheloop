@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Optional
 
 from scripts.ops_portal.inactivity_predicate import INACTIVITY_MIN_AGE_DAYS, INACTIVITY_WINDOW_DAYS, is_inactive
-from scripts.ops_portal.registered_probes import starts_with_registered_probe
+from scripts.ops_portal.registered_probes import starts_with_monitor_closed_probe
 
 STALE_NO_RECURRENCE = "stale_no_recurrence"
 MONITOR_CLEARED = "monitor_cleared"
@@ -63,16 +63,19 @@ def attested_refusal(record: dict) -> Optional[str]:
 def basis_refusal(basis: object, existing: dict, stored_ctx: dict, *, now: Optional[datetime] = None) -> Optional[str]:
     """Why the stored row does not support `basis`, or None when it does.
 
-    monitor_cleared needs a stored acceptance that starts with a probe registered for the stored source (and the
-    monitor's own file for ci_rca). synthetic_probe asks only that the row has the dedup probe's recorded shape
+    monitor_cleared needs a stored acceptance that starts with a probe the source registry lists as one a monitor closes
+    for the stored source (and the monitor's own file for ci_rca). synthetic_probe asks only that the row has the dedup
+    probe's recorded shape
     (source ci_rca and its fixed fingerprint)."""
     source = existing.get("source")
     if not isinstance(basis, str) or basis not in CLOSURE_BASES:
         return f"unknown basis {basis!r}"
     if basis == MONITOR_CLEARED:
         acceptance = existing.get("acceptance")
-        if not (isinstance(source, str) and isinstance(acceptance, str) and starts_with_registered_probe(acceptance, source)):
-            return f"the stored acceptance does not start with a probe registered for source {source!r}"
+        if not (
+            isinstance(source, str) and isinstance(acceptance, str) and starts_with_monitor_closed_probe(acceptance, source)
+        ):
+            return f"the stored acceptance does not start with a registered probe that a monitor closes for source {source!r}"
         if source == "ci_rca" and existing.get("file") != CI_RCA_MONITOR_FILE:
             return f"the stored ci_rca row names {existing.get('file')!r}, not {CI_RCA_MONITOR_FILE}"
         return None
