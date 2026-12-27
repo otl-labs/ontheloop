@@ -9,7 +9,6 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import _population
-from scripts.checks.contracts.validate_contract_drift import validate_contract_drift
 
 ROW: dict[str, Any] = {
     "path": "sub/",
@@ -94,7 +93,5 @@ def test_real_population_declares_the_personas_subtree() -> None:
     assert [r["path"] for r in rows] == ["personas/"]
 
 
-def test_real_tree_passes() -> None:
-    failed: list[str] = []
-    validate_contract_drift(failed)
-    assert failed == []
+def test_real_tree_passes(real_tree_run) -> None:
+    assert real_tree_run.failed == ()

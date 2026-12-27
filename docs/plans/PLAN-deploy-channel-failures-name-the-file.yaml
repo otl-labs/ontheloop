@@ -1,0 +1,153 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deploy-channel-failures-name-the-file
+implementation_declared: true
+intent: >-
+  A failure of the deploy-channel check says which Terraform file, and which resource or function, to look at, and whether a class has no
+  function is a fact the check passes on, not words it looks for in its own message (rec-6951, rec-7034, rec-6961).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deploy-channel-failures-name-the-file.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6951 (Low), a review finding on the build of rec-6213. No criterion is claimed.
+closes_criteria: []
+cites: [dec:125, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      The partial-rollout message ends "Without it: <label> (<file>), ...", listing the functions that lack ignore_changes. The unresolved-name
+      message ends "(<file>, resource <label>)". The prod name mismatch adds " <name> is in <file>." for each name Terraform has and the contract
+      lacks. _tf_names returns None when the class has no function block, so _none_found and its two calls go. _class_tf_paths raises
+      ValueError for a label that is neither ducklake nor prod. Every message keeps its present words, and what passes and fails does not change.
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    action: Modify
+    purpose: Adds test_failure_names_the_offending_file (rec-6951's acceptance, two cases) and test_unknown_class_label_is_refused (rec-6961's).
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      Adds test_empty_class_signal_survives_a_reworded_message (rec-7034's acceptance, one case per class), which rewords the message
+      _actual_decoupled_state appends and expects that one failure alone. test_prod_function_names_terraform_two_way sorts both lists itself
+      in place of relying on the order of its cases (rec-6961), and expects the file of the stray function.
+  - file: tests/checks/ops_governance/_deploy_channel_trees.py
+    action: Modify
+    purpose: Its docstring says why it sits beside its one test module and not in tests/fixtures (rec-6961).
+bundled_recommendations: [rec-6951, rec-7034, rec-6961]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One check's messages change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The partial-rollout, unresolved-name and prod name-mismatch failures each name the file, and the resource or function, at fault (VP 1, 2).
+  - Rewording the message for a class with no function changes no other leg - each class gives that one failure (VP 2).
+  - An unknown class label raises ValueError, and never reads as the prod class (VP 2).
+  - The check passes on this repository's own Terraform and contract, and passes and fails exactly the trees it did; the one existing expected text that changes is test_prod_function_names_terraform_two_way's, which gets longer (VP 2, 3, 4).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each failure about a function names its file, which is rec-6951's acceptance.
+    command: bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_failure_names_the_offending_file
+    expected: exit 0; red before (the test does not exist, and on the unchanged check both cases fail)
+    fix_if: a message does not end as the case says; correct the message, never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: deploy-channel-failures-name-the-file
+  - step: 2
+    phase: pre-deploy
+    action: The acceptances of rec-7034 and rec-6961, the two-way name comparison, and the check on the real tree.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_empty_class_signal_survives_a_reworded_message
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_unknown_class_label_is_refused
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_names_terraform_two_way
+      && bin/venv-python -c "from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v; f = []; v(f); print('real tree', len(f))"
+    expected: exit 0; red before (the first two nodes do not exist; the stray-in-terraform case fails on the unchanged check)
+    fix_if: a second failure appears beside the reworded one, or the real tree fails; correct the check, never edit Terraform here
+    hermetic: true
+    expected_literals: ["real tree 0"]
+    graduation: waive
+    graduation_waiver_reason: the registry entry deploy-channel-conformance-unit-tests already runs the first file whole, and every full tier runs both files and the check
+  - step: 3
+    phase: pre-deploy
+    action: No existing assertion goes; one expected text gets longer.
+    command: >-
+      git fetch origin main --quiet
+      && git diff "$(git merge-base HEAD origin/main)" -- tests/checks/ops_governance
+      | grep -E '^-.*(assert|def test_|parametrize|expected|differ)'
+    expected: exactly one line, the `differ = ...` line of test_prod_function_names_terraform_two_way
+    fix_if: any other line; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 4
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+      timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a failure about a function names its file and resource
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_failure_names_the_offending_file
+    red_green_expectation: red before (no message names a file), green after
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: an empty class is one failure whatever its message says
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_empty_class_signal_survives_a_reworded_message
+    red_green_expectation: red before (a second failure appears once the message is reworded), green after
+constraints:
+  - Nothing is loosened (Decision 235); every tree that fails today still fails, with the same words and more.
+  - No Terraform, workflow or contract value changes; nothing deploys.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout round 1 NO_FLAGS (verbatim ids to CITE: 125, 235). Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.4 2/5 -- A failure that names its file and resource lets an agent retrieve only the context it needs."
+  - "Builds after PLAN-deploy-channel-check-reads-terraform-as-code (rec-6949, merged as a plan in PR 3719), whose reader gives each function its file and label. A third plan, for rec-7053, edits other functions of the same file and builds after this one."
+  - "Prototype on top of that build, passing all 113 nodes of the three test files and the real tree: /mnt/project-files/project-config/rec-6951/PROTOTYPE.diff. On the check without this change six cases fail."
+  - "Boundaries settled by a blind consult, 2026-12-26: /mnt/project-files/project-config/rec-6949/advisor-brief/ADVICE.md."
+  - "_tf_names may return None silently only for a class with no block at all, which _actual_decoupled_state always reports. A class whose blocks all lack a function_name still gives an empty mapping and is compared, as today."
+  - "rec-6961's third nit is settled by a note, not a move: only one test module imports the fixture text, and tests/AGENTS.md puts shared helpers in tests/fixtures."
+  - "Weakening candidate to expect, not a weakening: the changed expected text of test_prod_function_names_terraform_two_way (planned-change, the fourth acceptance criterion, VP 3); it still compares the whole failure list and asks for more."
+  - "Registry entries kept, their nodes unchanged: deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests, deploy-channel-conformance-guard-passes, deploy-channel-locals-come-from-locals-blocks."
+  - "The unbuilt PLAN-lambda-runtime-prod-names-one-home (rec-6163, held for the operator) adds legs to the same check and test file; whichever lands second takes main in."
+  - "Selection breadth on this scope: breadth_waived declared (predicted test half 193.5-734.5s), driven by scripts/checks importers, not by the edit. red_overlap 2026-12-26 at 55a479c4: clear."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2c3169b183b6baad4e0e239d3ededa26dc508d2122d1677955fa0b5247a9f2d1"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160768664051
+    findings:
+      - {id: "12n:scope[tests/checks/ops_governance/test_validate_deploy_channel_conformance.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/ops_governance/test_validate_deploy_channel_conformance.py]", subject: "the prototype leaves this file at 466 of 500 SLOC after both builds; count it again, and past 500 put the new test in the prod_files module, never raise the budget", disposition: build-note}
+      - {id: "5d:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "step 2 covers the other two changes: the prod mismatch text (test_prod_function_names_terraform_two_way) and the ValueError (test_unknown_class_label_is_refused)", disposition: build-note}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "cut the branch from main after rec-6949's build; if main then changes these test files, merge main in before step 3", disposition: build-note}
+      - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "deploy-channel-locals-come-from-locals-blocks is created by rec-6949's build; list the deploy-channel entries again on the tree the build starts from", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "before editing, confirm that _tf_names, _none_found and _class_tf_paths are still there after rec-6949's build, as in the prototype; if not, stop and report", disposition: build-note}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "no change here: functions in module blocks, subfolders and .tf.json files stay outside the check, as before", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - 0. Start only when rec-6949's build is on main.
+  - 1. Tests first, as their scope rows say; run VP 1 and 2 and see them fail.
+  - 2. The check, then the fixture note, as their scope rows say.
+  - 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+  - 4. Set implementation_declared true in this plan in the build PR, and record the weakening disposition the context names.
+  - '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-6951, rec-7034, rec-6961"; read the three back closed after the next main full tier.'
+rollback: Revert the merge commit; one check's messages and tests, nothing deploys.

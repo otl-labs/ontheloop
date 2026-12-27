@@ -28,6 +28,17 @@ def test_identifiers_lists_the_rows_files_names() -> None:
     assert words.identifiers({}) == ()
 
 
+@pytest.mark.parametrize("entry", ["platform-*", "platform*", "Platforms-*", "product*", "products-*", "product-"])
+def test_a_wildcard_on_a_relative_word_exempts_nothing(entry: str) -> None:
+    known = words.identifiers({"identifiers": [entry, "platform-new-*"]})
+    assert known == ("platform-new-*",)
+    found = words.unqualified_uses(
+        "platform-wide, platforms-only, product-led, products-first", yaml_keys=False, identifiers=known
+    )
+    assert [word for _, word in found] == ["platform", "platforms", "product", "products"]
+    assert words.unqualified_uses("the platform-new-thing", yaml_keys=False, identifiers=known) == []
+
+
 @pytest.mark.parametrize(
     "text",
     [

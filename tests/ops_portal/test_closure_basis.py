@@ -7,7 +7,8 @@ import json
 import re
 import subprocess  # noqa: S404 -- one read-only git ls-files
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from typing import Callable
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -116,6 +117,102 @@ _PROBE_ROWS = [
 def test_monitor_cleared_accepts_a_registered_probe_row(source: str, acceptance: str) -> None:
     row = {"source": source, "acceptance": acceptance, "file": CI_RCA_MONITOR_FILE}
     assert basis_refusal(MONITOR_CLEARED, row, {}) is None
+
+
+def _file_backlog() -> None:
+    from scripts.backlog_health import escalate as mod
+
+    with patch.object(mod, "build_findings", return_value={source: ["rec-1"] for source in mod.ALL_SOURCES}):
+        mod.run_all_episodes({}, {}, [])
+
+
+def _file_probe_health() -> None:
+    from scripts.ci_rca import probe_health as mod
+
+    mod.escalate(100, 100, 1.0, [])
+
+
+def _file_dedup_gauge() -> None:
+    from scripts.preflight import ci_rca_gauges as mod
+
+    with patch.object(mod, "_build_dedup_effectiveness_context", return_value="c"):
+        mod.escalate_dedup_effectiveness({"total_fingerprinted": 100, "effectiveness": 0.0}, [])
+
+
+def _file_capacity() -> None:
+    from scripts.ci import actions_capacity_alarm as mod
+
+    contract = MagicMock(trigger_response="r")
+    contract.validity.min_evaluated_hours_24h = 1
+    mod.act(MagicMock(verdict="red_measured"), [], contract, datetime.now(timezone.utc), "u", rows=[])
+
+
+def _file_convergence() -> None:
+    from scripts.convergence_health.escalate import escalate
+
+    with (
+        patch("scripts.convergence_health.escalate.over_threshold", return_value=True),
+        patch("scripts.convergence_health.escalate._build_context", return_value="c"),
+    ):
+        escalate(MagicMock(), open_recs=[])
+
+
+def _file_code_drift() -> None:
+    from scripts.convergence_health import code_drift as mod
+
+    with (
+        patch.object(mod, "ducklake_stale_functions", return_value=(["f"], "sha", "")),
+        patch.object(mod, "prod_stale_functions", return_value=(["f"], "sha", "")),
+    ):
+        mod.detect_ducklake_code_drift(open_recs=[])
+        mod.detect_prod_code_drift(open_recs=[])
+
+
+def _file_dispatch() -> None:
+    from scripts.convergence_health import dispatch_integrity as mod
+
+    with patch.object(mod, "assess", return_value={cls: ("blind", []) for cls in mod.BREACH_CLASSES}):
+        mod.run_tick(MagicMock(), "u", rows=[])
+
+
+def _file_cost() -> None:
+    from scripts import cost_reconciliation as mod
+
+    with patch.object(mod, "find_open_cost_rec_for", return_value=None):
+        mod.reconcile("tests/fixtures/cost_reconciliation/snapshot_tripped.json", "2026-06")
+
+
+def _file_decision_census() -> None:
+    from scripts.checks.decisions import append_only_census_recs as mod
+
+    entry = {"merge": "a" * 40, "pr": None, "decisions": []}
+    mod.run({"open": [entry], "replayed": [], "ledger_defects": ["d"]}, [])
+
+
+# One driver per monitor the census lists: it takes the monitor's own file path, so each row is the one the monitor files.
+_FILERS: dict[str, Callable[[], None]] = {
+    "scripts/backlog_health/escalate.py": _file_backlog,
+    "scripts/ci_rca/probe_health.py": _file_probe_health,
+    "scripts/preflight/ci_rca_gauges.py": _file_dedup_gauge,
+    "scripts/ci/actions_capacity_alarm.py": _file_capacity,
+    "scripts/convergence_health/escalate.py": _file_convergence,
+    "scripts/convergence_health/code_drift.py": _file_code_drift,
+    "scripts/convergence_health/dispatch_integrity.py": _file_dispatch,
+    "scripts/cost_reconciliation.py": _file_cost,
+    "scripts/checks/decisions/append_only_census_recs.py": _file_decision_census,
+}
+
+
+def test_each_monitor_filing_passes_monitor_cleared() -> None:
+    census = _census_monitor_sources()
+    assert set(_FILERS) == set(census)
+    for module, file_recs in _FILERS.items():
+        with patch("scripts.ops_data_portal.file_rec", return_value="rec-1") as filed:
+            file_recs()
+        rows = [call.args[0] for call in filed.call_args_list]
+        assert {row["source"] for row in rows} == set(census[module]), module
+        for row in rows:
+            assert basis_refusal(MONITOR_CLEARED, row, {}) is None, f"{module} files {row['acceptance']!r}"
 
 
 @pytest.mark.parametrize("acceptance", [None, "", "grep -q x y", "true && false"])

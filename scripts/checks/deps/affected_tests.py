@@ -8,7 +8,7 @@ by a change it does not itself contain -- is caught pre-merge.
 Unions the channels named in CHANNEL_NAMES over the edited-set, STRICTLY ADDITIVELY (selection
 can only grow, never shrink):
   1. import-closure reverse-deps (a BFS over scripts.dependency_graph.build_graph() reversed) --
-     candidates are a changed non-test .py under src/|scripts/ OR a non-test, non-conftest .py
+     candidates are a changed non-test .py under a source root OR a non-test, non-conftest .py
      under tests/ (VTS-01: tests/fixtures/** shared helpers are graph nodes too, so their direct
      importers must be candidates, not silently invisible).
   2. data-edge PRECISE match (path or quoted-token reference, never a bare substring) over
@@ -16,7 +16,8 @@ can only grow, never shrink):
      generalises and retires scripts/validate.py's old select_roadmap_guard_tests special case --
      PLUS (VTS-02) a structural identifier-boundary dotted-module-token match for D-status .py,
      so a deleted module's importer is selected even when no test text mentions its path/basename
-     -- PLUS extra-tree .py candidates (a changed .py outside src/|scripts/|tests/).
+     -- PLUS extra-tree .py candidates (a changed .py outside every source and test root)
+     -- PLUS a test that calls role("x") or role_rel("x") for the path role of a changed file (affected_channels.roles_naming).
      The text channels scan test modules (tests/**/test_*.py) only (Decision 281 cl.2: edited-set floor unchanged).
   3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use). A changed registered check also maps to
      its registry's mirror tests (affected_graph._registry_dispatching).
@@ -63,7 +64,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from scripts.checks import _common
 from scripts.checks._source_roots import SourceRoot, require_source_roots
@@ -78,6 +79,7 @@ from scripts.checks.deps.affected_channels import (
     distribution_dirs,
     is_extra_tree_py,
     new_file_reference_dirs,
+    roles_naming,
     scan_reference_channels,
 )
 from scripts.checks.deps.affected_graph import (
@@ -133,10 +135,17 @@ CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",)
 # inline expression previously computed.
 
 
-def __getattr__(name: str) -> Path:
+DEBUG_MANIFEST_PATH: Path
+
+
+def _lazy_attr(name: str) -> Path:
     if name == "DEBUG_MANIFEST_PATH":
         return _common.ROOT / "logs" / "debug" / "selection-manifest.json"
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 _ADDED_OR_MODIFIED = ("A", "M", "??")
@@ -148,7 +157,7 @@ def _data_edge_reference_candidates(
     """(basename, relpath) candidates for the data-edge channel: any changed non-.py file
     (added/modified/untracked), any DELETED .py file (Incident B: a deleted test file's bytes are
     referenced, by basename, from a surviving meta-test), and any EXTRA-TREE .py file -- one
-    outside src/|scripts/|the declared test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
+    outside the declared source and test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
     no graph node and no mirror-map entry, so a text edge is its only edge to a test at all."""
     candidates: list[tuple[str, str]] = []
     for status, path in entries:
@@ -210,7 +219,7 @@ def _data_edge_channel(
     precise: the full candidate PATH appears literally in the text, the candidate's basename
     appears as a whole quoted token (never a bare substring, see _quoted_token_pattern), or --
     VTS-02 -- a deleted .py path's dotted module name appears as a structural identifier-boundary
-    token (see _dotted_token_pattern).
+    token (see _dotted_token_pattern), or a call names a changed file's path role.
     mention / directory_reference: see scripts/checks/deps/affected_channels.py.
     """
     candidates = _data_edge_reference_candidates(entries, roots, source)
@@ -230,6 +239,7 @@ def _data_edge_channel(
         directory_paths=directory_paths,
         quoted_needles=[basename for basename, _relpath in other_candidates] + dotted_needles,
         segment_patterns=[(basename, _quoted_token_pattern(basename)) for basename, _relpath in segment_candidates],
+        role_names=roles_naming(relpath for _basename, relpath in candidates),
     )
 
 

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
 
+from scripts import test_coverage_checker
+from scripts.checks import _common
 from scripts.checks import _source_roots as sr
 from tests.fixtures.declared_testpaths import declare_source_roots
 
@@ -76,3 +79,39 @@ def test_files_on_disk(tmp_path: Path) -> None:
     assert sr.resolve_module("pkg", tmp_path, ROOTS) == tmp_path / NESTED / "__init__.py"
     assert sr.resolve_module("pkg.b", tmp_path, ROOTS) == tmp_path / NESTED / "b.py"
     assert sr.resolve_module("pkg.gone", tmp_path, ROOTS) is None
+
+
+_FIXED_PAIR = re.compile(
+    r"""\b(?:scripts|src)/{0,2}["'`]?(?:\s*[|+,&/]\s*|\s+(?:and|or|nor)\s+|\s+)["'`]?(?:scripts|src)(?:/(?!\w)|\b(?!/))"""
+)
+
+
+@pytest.mark.parametrize(
+    "text", ["scripts/ or src/", "src/scripts .py", "src//scripts", "src/|scripts/|tests/", "scripts/ src/ argv"]
+)
+def test_the_fixed_pair_is_recognised(text: str) -> None:
+    assert _FIXED_PAIR.search(text)
+
+
+@pytest.mark.parametrize("text", ["src/lambdas/x.py and scripts/ci", "scripts/checks", "the declared source roots"])
+def test_a_named_folder_is_no_fixed_pair(text: str) -> None:
+    assert not _FIXED_PAIR.search(text)
+
+
+def test_readers_of_the_declared_roots_do_not_name_a_fixed_pair() -> None:
+    readers = [p for p in sr.python_files(_common.ROOT) if "_source_roots import" in p.read_text(encoding="utf-8")]
+    assert len(readers) > 15
+    named = [
+        f"{p.relative_to(_common.ROOT)}:{n}"
+        for p in readers
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        if _FIXED_PAIR.search(line)
+    ]
+    assert named == [], "say the declared source roots (pyproject.toml [tool.mypy] files); a fixed pair leaves a root out"
+
+
+def test_a_path_outside_the_source_roots_skips_with_both_reasons() -> None:
+    assert test_coverage_checker.check_test_file_exists(_common.ROOT / "setup.py") == (
+        True,
+        "skipped: outside the source roots, or no test home is mapped",
+    )

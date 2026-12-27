@@ -71,6 +71,23 @@ def test_settings_come_from_capability_class(real) -> None:
     assert _resolve(real, "decision_scout", "primary").effort == "high"
 
 
+def test_only_the_terraform_plan_reviewer_starts_on_the_claude_role(real) -> None:
+    provider, _ = real
+    block = provider["model_id_formats"]["litellm_persona_selection"]
+    got = {persona: ts.first_role(persona, provider) for persona in block["personas"]}
+    assert got.pop("terraform_plan_reviewer") == "warm_fetched_escape_hatch" and set(got.values()) == {"primary"}
+    with pytest.raises(ts.TierSelectionError, match="unknown_persona"):
+        ts.first_role("ghost", provider)
+    block["first_role"]["terraform_plan_reviewer"] = "tier_9"
+    with pytest.raises(ts.TierSelectionError, match="unknown_role"):
+        ts.first_role("terraform_plan_reviewer", provider)
+    block["first_role"] = "warm_fetched_escape_hatch"
+    with pytest.raises(ts.TierSelectionError, match="malformed_map"):
+        ts.first_role("terraform_plan_reviewer", provider)
+    del block["first_role"]
+    assert ts.first_role("terraform_plan_reviewer", provider) == "primary"
+
+
 def test_real_tree_resolves_every_persona_and_role(real) -> None:
     provider, config = real
     selections = ts.resolve_all(inference_provider=provider, project_configuration=config)
@@ -412,3 +429,19 @@ def test_load_capability_reads_the_project_file_and_refuses_an_unusable_one(tmp_
     settings.unlink()
     with pytest.raises(ts.TierSelectionError, match="cannot read the capability class settings"):
         ts.load_capability(root)
+
+
+def test_load_capability_names_a_clone_file_that_sets_a_class(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    root = cap.contracts_copy(tmp_path)
+    built_in = ts.load_capability(root)
+    assert [o.split(" from ")[1] for o in built_in.origins] == ["built_in_default (registry)"] * 2
+    assert not caplog.records
+    clone = resolve(root, release_root=root).runtime_root / "config.yaml"
+    clone.parent.mkdir(parents=True)
+    members = {**built_in.members, "plan_critic": built_in.members["decision_scout"]}
+    body = {"schema_version": 1, "project": {"capability_class": {"members": members}}}
+    clone.write_text(yaml.safe_dump(body), encoding="utf-8")
+    loaded = ts.load_capability(root)
+    assert loaded.members == members
+    assert loaded.origins[0] == f"project.capability_class.members from clone_file ({clone})"
+    assert [r.levelname for r in caplog.records] == ["WARNING"] and str(clone) in caplog.text

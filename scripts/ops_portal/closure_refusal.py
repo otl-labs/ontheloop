@@ -9,12 +9,15 @@ rec, and, only when the rec's acceptance verdict holds, the exact sanctioned han
 from __future__ import annotations
 
 import os
+import re
 import sys
 from typing import Callable, Optional
 
 from scripts.ops_portal import closure_gate
 
 ESCAPE_CLOSURE_REFUSAL_MARKER = "[REC-AUTOCLOSE] Decision 186 closure refusal"
+# The run id is the segment after /actions/runs/; a job, an attempt, a query or a fragment may follow it.
+_WORKFLOW_RUN_URL = re.compile(r"https?://[^?#]*/actions/runs/([0-9]+)(?=[/?#]|$)")
 
 
 def mirror_refusal_to_step_summary(heading: str, marker: str) -> None:
@@ -62,10 +65,10 @@ def report_closure_refusal(
 
 
 def _basis_flags(run_url: str) -> str:
-    """The closure basis (rec-3096): a main CI run id when run_url is an http(s) URL ending in digits, else an approval ref."""
-    last = run_url.rstrip("/").rsplit("/", 1)[-1]
-    if run_url.startswith(("https://", "http://")) and last.isdigit():
-        return f"--closure-verdict satisfied --verdict-run {last}"
+    """The closure basis (rec-3096): the run id when run_url is a workflow run's http(s) URL, else an approval ref."""
+    run = _WORKFLOW_RUN_URL.match(run_url)
+    if run:
+        return f"--closure-verdict satisfied --verdict-run {run.group(1)}"
     return "--closure-verdict satisfied --closure-approval-ref <operator approval ref>"
 
 

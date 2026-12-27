@@ -158,7 +158,6 @@ def test_record_carries_reads_and_not_examined(tmp_path: Path, monkeypatch: pyte
             ("src/a.py", False), ("src/b.py", False), ("src/c.py", False), ("src/d.py", False), ("src/e.py", True)
         ),
     }
-    body["reference_hits"] = json.loads(body["reference_hits"])
     got = _record_reads(tmp_path / "b", monkeypatch, {"turns": [{"reads": reads[:2]}, {"reads": reads[2:]}]}, body)
     assert len(got["reads"]) == 4 and got["not_examined"] == ["src/b.py", "src/c.py", "src/d.py"]
     many = [{"tree": "head", "op": "list", "path": str(i), "result": "ok"} for i in range(keyed_run.MAX_READS + 5)]
