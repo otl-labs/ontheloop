@@ -1,0 +1,189 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deploy-channel-check-bad-input-pinned
+intent: >-
+  Terraform the deploy-channel check cannot use, because no function in it is named or because the file is not UTF-8, is a reported failure and
+  never a skipped comparison or a crash, and tests hold that (rec-7365, rec-7352, rec-7379).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deploy-channel-check-bad-input-pinned.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7365 (Medium), a review finding on the build of rec-6951. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      The three reads that catch only OSError also catch UnicodeDecodeError: _class_tokens and _check_runtime_copies ("cannot read <path>: <reason>")
+      and _check_workflow_names ("... is missing or unreadable."). No message text changes. One comment above _DATE_RE says why it exists -
+      date.fromisoformat also accepts 20261224 and 2026-W52-4. _tf_names is not changed; it is already right.
+  - file: scripts/checks/ops_governance/_deploy_channel_tf.py
+    action: Modify
+    purpose: A one-line docstring on lambda_functions, saying that name is None where a block has no function_name. No behaviour changes.
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      Adds test_a_class_of_nameless_blocks_is_still_compared (rec-7365's acceptance; both classes hold only blocks without a function_name, and the
+      prod and both ducklake differences are reported), test_terraform_that_is_not_utf8_is_reported (rec-7352's acceptance; one file of a class, one
+      under terraform/bootstrap that only the runtime leg reads) and the case workflow-not-utf8 of
+      test_prod_function_name_copies_equal_contract. _agreeing, _put and _sub move out, word for word, and are imported.
+  - file: tests/checks/ops_governance/_deploy_channel_trees.py
+    action: Modify
+    purpose: Receives _agreeing, _put and _sub, so that the test file stays under 500 SLOC (486 today, 497 in the prototype).
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    action: Modify
+    purpose: >-
+      Adds test_nested_section_of_the_wrong_kind_is_reported (rec-7379's acceptance): deploy_channels.ducklake_functions and prod_functions, each
+      null and a list, give exactly one failure that names the entry.
+  - file: tests/checks/ops_governance/test__deploy_channel_tf.py
+    action: Modify
+    purpose: >-
+      Adds the case quoted to test_decoupled_only_by_its_own_lifecycle_block: ignore_changes = ["source_code_hash"] counts as decoupled, as Terraform
+      reads it. Its id joins the one-line ids list, the only present test line that is edited.
+bundled_recommendations: [rec-7365, rec-7352, rec-7379]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One check reads files and compares names; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    When every aws_lambda_function block of a class lacks function_name the check still compares names and fails, and a _tf_names that returns None
+    for an empty mapping makes that test fail (VP 1, 4).
+  - A Terraform file or the prod workflow that is not UTF-8 is a failure naming the file, and the check runs to its end (VP 2).
+  - deploy_channels.ducklake_functions or prod_functions as null or a list is one failure naming the entry (VP 3).
+  - A quoted source_code_hash in ignore_changes still counts as decoupled (VP 3).
+  - No assertion or case is removed or changed, no test is renamed, and every test file stays within 500 SLOC (VP 5, 6).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A class of nameless blocks is compared, which is rec-7365's acceptance.
+    command: bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_a_class_of_nameless_blocks_is_still_compared
+    expected: exit 0; red before only because the test does not exist, since the check is already right; VP 4 shows what the test catches
+    fix_if: the test fails; correct the test, and stop if the check itself skips the comparison
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: deploy-channel-nameless-blocks-are-compared
+  - step: 2
+    phase: pre-deploy
+    action: Files that are not UTF-8 are named failures, which is rec-7352's acceptance, and the check passes on the real tree.
+    command: >-
+      bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_terraform_that_is_not_utf8_is_reported
+      tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_name_copies_equal_contract
+      && bin/venv-python -c "from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance as v; f = []; v(f); print('real tree', len(f))"
+    expected: exit 0; red before (UnicodeDecodeError gets out in both cases of the first test and in workflow-not-utf8)
+    fix_if: an exception gets out; correct the except clause, never the case
+    hermetic: true
+    expected_literals: ["real tree 0"]
+    graduation: waive
+    graduation_waiver_reason: the registry entry deploy-channel-conformance-unit-tests already runs this file whole, and every full tier runs it and the check
+  - step: 3
+    phase: pre-deploy
+    action: A nested section of the wrong kind (rec-7379's acceptance), the quoted ignore_changes element, the docstring and the comment.
+    command: >-
+      bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_nested_section_of_the_wrong_kind_is_reported
+      tests/checks/ops_governance/test__deploy_channel_tf.py::test_decoupled_only_by_its_own_lifecycle_block
+      && bin/venv-python -c "from scripts.checks.ops_governance._deploy_channel_tf import lambda_functions as f; assert f.__doc__; print('docstring present')"
+      && grep -B1 "^_DATE_RE = " scripts/checks/ops_governance/validate_deploy_channel_conformance.py | grep -q "^# .*fromisoformat"
+    expected: exit 0; red before (the first test and the case quoted do not exist, and the docstring and the comment are missing)
+    fix_if: a new case fails; correct the test, since the check already handles both, and stop if it does not
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: every full tier runs both test files; the docstring and the comment guard nothing
+  - step: 4
+    phase: pre-deploy
+    action: The nameless test fails when an empty mapping of names is treated as nothing to compare.
+    command: >-
+      W="$(mktemp -d)/w"; git worktree add -q --detach "$W" HEAD && ln -s "$PWD/.venv" "$W/.venv"
+      && sed -i 's/^    return names$/    return names or None/' "$W/scripts/checks/ops_governance/validate_deploy_channel_conformance.py"
+      && test "$(git -C "$W" diff --numstat -- scripts | cut -f1)" = 1
+      && (cd "$W" && bin/venv-python -m pytest -q tests/checks/ops_governance/test_validate_deploy_channel_conformance.py | grep -E "^FAILED|passed");
+      git worktree remove --force "$W"
+    expected: >-
+      one FAILED line, naming test_a_class_of_nameless_blocks_is_still_compared, and "1 failed" in the summary; run it on the committed build
+    fix_if: no test fails; the new test does not pin the boundary, so correct it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time mutation check in a scratch worktree
+  - step: 5
+    phase: pre-deploy
+    action: No present test line is lost - each removed line is in the shared trees module, or is the ids list that gains one id.
+    command: >-
+      git fetch origin main --quiet;
+      git diff "$(git merge-base HEAD origin/main)" -- tests/checks/ops_governance | grep -E '^-[^-]' | cut -c2-
+      | grep -vxFf tests/checks/ops_governance/_deploy_channel_trees.py | grep -v 'ids=\["block", "one-line", "list",' | wc -l
+    expected: prints 0; run it on the committed build
+    fix_if: a number above 0; restore the lines
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 6
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+      timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check or raise a budget
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a class whose blocks all lack function_name is compared as an empty set of names
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_a_class_of_nameless_blocks_is_still_compared
+    red_green_expectation: red before (the test does not exist) and red under VP 4's change, green after
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a Terraform file that is not UTF-8 is a failure naming the file, in the class reader and in the runtime leg
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_terraform_that_is_not_utf8_is_reported
+    red_green_expectation: red before (UnicodeDecodeError gets out), green after
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a prod workflow that is not UTF-8 is a failure naming the workflow
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_name_copies_equal_contract
+    red_green_expectation: red before (the case workflow-not-utf8 raises), green after
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: a deploy_channels entry that is null or a list is one failure naming it
+    verification_step: 3
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py::test_nested_section_of_the_wrong_kind_is_reported
+    red_green_expectation: red before (the test does not exist; the check already does this), green after
+  - source: scripts/checks/ops_governance/_deploy_channel_tf.py
+    behavior: a quoted source_code_hash in ignore_changes counts, as Terraform reads it
+    verification_step: 3
+    test_selector: tests/checks/ops_governance/test__deploy_channel_tf.py::test_decoupled_only_by_its_own_lifecycle_block
+    red_green_expectation: red before (the case does not exist; the reader already does this), green after
+constraints:
+  - Nothing is loosened (Decision 235); a crash becomes a failure and four behaviours gain a test.
+  - No budget raise; a test file over 500 SLOC is relieved by moving a helper, never a test node, because two acceptance commands name nodes in it.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Points of the bundled recs left as they are, on purpose. rec-7352 (2): the quoted element counts because Terraform 1.10.5 rewrites it to the same reference with a deprecation warning (internal/configs/resource.go, shimTraversalInString); it gains a test. rec-7352 (3): the message already names the file and the resource, and a test pins the rendered form. rec-7379 (2): the assertion on 'month must be in 1..12' stays, since dropping it loosens a test and newer Python only appends 'not 13' to it."
+  - "rec-7366 stays open: style only, and its third point removes an assertion."
+  - "Prototype on a194a8d1, passing all 148 nodes of the three test files and the real tree: /mnt/project-files/project-config/rec-7365/PROTOTYPE.diff. The check stays at 394 SLOC, the larger test file ends at 497."
+  - "What goes in the plan was settled by a blind consult, 2026-12-27: /mnt/project-files/project-config/rec-7365/advisor-brief/ADVICE.md."
+  - "Registry entries kept, their nodes unchanged: deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-failures-name-the-file, deploy-channel-impossible-date-is-a-failure, deploy-channel-locals-come-from-locals-blocks, deploy-channel-pass-line-only-when-clean, deploy-channel-conformance-unit-tests, deploy-channel-conformance-guard-passes."
+  - "PLAN-lambda-runtime-prod-names-one-home reads as unbuilt but was built in 7aabcdbb (PR 2950), so no unbuilt plan and no open PR edits these files; checked 2026-12-27."
+  - "Selection breadth on this scope: breadth_waived declared (predicted test half 194.8-739.4s), driven by scripts/checks importers, not by the edit. red_overlap 2026-12-27 at a194a8d1: clear."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - 1. Move the three helpers, then add the tests as their scope rows say; run VP 1 to 3 and see VP 2 and 3 fail.
+  - 2. The check and the reader, as their scope rows say.
+  - 3. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).
+  - 4. Set implementation_declared true in this plan in the build PR.
+  - '5. Report: what was implemented and the verification results. The merge body carries "Resolves: rec-7365, rec-7352, rec-7379"; read the three back closed after the next main full tier.'
+rollback: Revert the merge commit; one check and its tests, nothing deploys.
