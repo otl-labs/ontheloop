@@ -9,7 +9,7 @@ graph rather than from test text:
     transitive residue, and the import distance the residue's cap ranks on.
   * TESTS-TREE DIRECT-IMPORTER SCAN (_tests_tree_import_closure_channel, VTS-01) -- the same
     "direct importer" signal for changed tests/**-tree helper modules, which build_graph()'s
-    roots=("src", "scripts") extraction never gives predecessors for.
+    source-root extraction never gives predecessors for.
   * MIRROR MAP (_mirror_map_channel, roster item 3) -- read-only use of
     scripts.test_coverage_checker.map_source_to_test().
 
@@ -58,7 +58,7 @@ def _dotted_name(path: str) -> str | None:
 
 
 def _is_changed_source_py(path: str, roots: tuple[str, ...], source: tuple[SourceRoot, ...]) -> bool:
-    """A non-test .py file under src/ or scripts/ -- the import-closure/mirror-map channels'
+    """A non-test .py file under a declared source root -- the import-closure/mirror-map channels'
     candidate set."""
     return path.endswith(".py") and path.startswith(prefixes(source)) and not edited_test_re(roots).match(path)
 
@@ -148,7 +148,7 @@ def _tests_tree_import_closure_channel(
     tests/fixtures/**, Decision 131's sanctioned shared-helper home).
 
     scripts.dependency_graph.build_graph()'s first-party import extraction
-    (extract_first_party_imports roots=("src", "scripts")) never targets "tests." modules, so a
+    (extract_first_party_imports over the declared source roots) never targets "tests." modules, so a
     tests/fixtures/x.py file IS a graph node but graph.predecessors() on it is always empty --
     _import_closure_channel above cannot see these edges no matter how its candidate set is
     widened. Fixing that root cause lives in scripts/dependency_graph.py, outside this plan's

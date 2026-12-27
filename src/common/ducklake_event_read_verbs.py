@@ -445,7 +445,8 @@ EVENT_READS: dict[str, EventRead] = {
                 "One stored transcript row's exact payload bytes by its full grain key (session_id, producer, event_id, "
                 "parser_version), as standard base64 pages of at most 3 MiB: loop while offset + length < content_bytes, "
                 "concatenate the decoded pages, then check the length and SHA-256 against the row. Storage omitted carries "
-                "no data. Served by no deployed function: production serves no transcript content (Decision 236 cl.3)."
+                "no data. Served by no deployed function (otl-239#c3): the masked content reader serves transcript text, "
+                "through its own masked verbs."
             ),
         ),
         EventRead(

@@ -6,11 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .conftest import validate_contract_drift
-
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _REAL_CONTRACTS_DIR = _REPO_ROOT / "docs" / "contracts"
-_REAL_ROWS = _REAL_CONTRACTS_DIR.parents[1] / "ontheloop" / "contracts" / "population.yaml"
 
 # The 20 seedable free-form files migration-step-3-grandfathering (PLAN-migration-step-3-
 # grandfathering) converted to Class D -- see that plan's scope. exit-criteria-ledger.yaml was
@@ -42,21 +39,21 @@ _SEEDED_CONTRACT_FILES = [
 
 
 class TestRealPopulationRegression:
-    def test_real_population_passes_with_baseline_legs_enabled(self) -> None:
-        failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
-        assert failed == [], failed
+    def test_the_shared_run_read_this_repository_and_its_pins(self, real_tree_run) -> None:
+        assert real_tree_run.contracts_dir == _REAL_CONTRACTS_DIR
+        assert real_tree_run.rows_path == _REPO_ROOT / "ontheloop" / "contracts" / "population.yaml"
+        assert "Ratchet: not examined" not in real_tree_run.output
 
-    def test_real_population_census_counts_are_derived_and_nonzero(self, capsys) -> None:
-        failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
-        out = capsys.readouterr().out
-        census_line = next(line for line in out.splitlines() if line.strip().startswith("Census:"))
+    def test_real_population_passes_with_baseline_legs_enabled(self, real_tree_run) -> None:
+        assert real_tree_run.failed == (), real_tree_run.failed
+
+    def test_real_population_census_counts_are_derived_and_nonzero(self, real_tree_run) -> None:
+        census_line = next(line for line in real_tree_run.output.splitlines() if line.strip().startswith("Census:"))
         counts = dict(pair.split("=") for pair in census_line.strip().removeprefix("Census:").split())
         assert int(counts["scanned"]) > 0
         assert int(counts["ritual"]) > 0
         assert int(counts["skipped"]) == 0
-        assert failed == []
+        assert real_tree_run.failed == ()
 
     def test_every_seeded_contract_declares_a_resolving_evaluator(self) -> None:
         """Each of the 20 seeded files (migration-step-3-grandfathering) declares a valid Class D
@@ -71,6 +68,7 @@ class TestRealPopulationRegression:
         from scripts.checks.contracts import _population
         from scripts.contracts import load_contract_meta
 
+        index = _population.check_module_index(_REPO_ROOT)
         for name in _SEEDED_CONTRACT_FILES:
             path = _REAL_CONTRACTS_DIR / name
             assert path.is_file(), f"{name}: not found under {_REAL_CONTRACTS_DIR}"
@@ -79,7 +77,9 @@ class TestRealPopulationRegression:
             assert meta.subject, f"{name}: subject is empty"
             assert meta.evaluator is not None, f"{name}: evaluator is absent"
 
-            resolves, detail = _population.resolve_evaluator(name, meta.evaluator, root=_REPO_ROOT)
+            resolves, detail = _population.resolve_evaluator(
+                name, meta.evaluator, root=_REPO_ROOT, check_module_resolver=index.get
+            )
             assert resolves, f"{name}: evaluator does not resolve -- {detail}"
 
 
@@ -105,10 +105,8 @@ class TestExitCriteriaLedgerIsClassA:
 
 
 class TestContractPopulationSelfHosting:
-    def test_contract_population_yaml_passes_the_gate_it_defines(self) -> None:
-        failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
-        assert not any("contract-population.yaml" in f for f in failed), failed
+    def test_contract_population_yaml_passes_the_gate_it_defines(self, real_tree_run) -> None:
+        assert not any("contract-population.yaml" in f for f in real_tree_run.failed), real_tree_run.failed
 
     def test_contract_population_yaml_is_ratified_with_a_resolving_evaluator(self) -> None:
         from scripts.contracts import load_contract_meta

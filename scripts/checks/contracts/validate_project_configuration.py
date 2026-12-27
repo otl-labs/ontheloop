@@ -237,13 +237,15 @@ def _check_variables(body: ProjectConfigurationBody) -> list[str]:
     return findings
 
 
-def _check_readers(body: ProjectConfigurationBody, root: Path, items: dict[str, set[str]], decs: set[int]) -> list[str]:
+def _check_readers(
+    body: ProjectConfigurationBody, root: Path, items: dict[str, set[str]], decs: set[int], grammar: re.Pattern[str]
+) -> list[str]:
     findings: list[str] = []
     for row in body.settings:
         for reader in row.readers:
             if (root / reader).exists():
                 continue
-            if _resolves(reader, items, decs):
+            if _resolves(reader, items, decs, grammar):
                 continue
             findings.append(f"setting {row.id}: reader {reader!r} is neither an existing path nor a resolvable owning item")
     return findings
@@ -476,15 +478,15 @@ def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str
 
 
 def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) -> list[str]:
-    items, decs = _roadmap_criteria(root), _dec_numbers(root)
+    items, decs, grammar = _roadmap_criteria(root), _dec_numbers(root), load_id_grammar()
     homes, home_findings = read_homes(root, {row.id for row in body.settings})
     return [
         *_check_homes(body),
         *_check_applies_when(body, _ports_map(root)),
         *_check_variables(body),
-        *_check_readers(body, root, items, decs),
+        *_check_readers(body, root, items, decs, grammar),
         *home_findings,
-        *check_homes(body.settings, homes, _local_home_paths(body), items, decs),
+        *check_homes(body.settings, homes, _local_home_paths(body), items, decs, grammar),
         *_check_enforcement(body),
         *_check_semantics(body),
         *_check_trigger(body, root),

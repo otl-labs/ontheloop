@@ -1,4 +1,5 @@
-"""The source registry's closable probes and the quote-aware command split they are matched with."""
+"""The source registry's closable probes, the quote-aware command split they are matched with, and the one test for a
+command segment that runs pytest itself."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from typing import Optional
 
 CONTROL_OPERATORS = frozenset({"&&", "||", "|", ";"})
 ASSERT_FLAG_RE = re.compile(r"^--assert-[\w-]+$")
+_PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
 
 
 def control_segments(cmd: str) -> list[list[str]]:
@@ -34,6 +36,14 @@ def control_segments(cmd: str) -> list[list[str]]:
     if current:
         segments.append(current)
     return segments
+
+
+def pytest_in_command_position(tokens: list[str]) -> bool:
+    """True when the segment's command is pytest: `pytest` leads it, or a Python interpreter's `-m pytest` does."""
+    if not tokens:
+        return False
+    head = tokens[0].rsplit("/", 1)[-1]
+    return head == "pytest" or (bool(_PYTHON_RE.match(head)) and tokens[1:3] == ["-m", "pytest"])
 
 
 def registered_probe_error(probe: object) -> Optional[str]:

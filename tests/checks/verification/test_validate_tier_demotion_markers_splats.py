@@ -127,3 +127,30 @@ def test_unresolvable_head_message_names_the_entry(tmp_path: Path, capsys) -> No
     head = {_MANIFEST: _manifest("(*MISSING,)")}
     assert _run(_repo(tmp_path, {}, head)) != []
     assert "synthetic_check_a" in capsys.readouterr().out
+
+
+def test_manifest_that_runs_code_fails(tmp_path: Path, capsys) -> None:
+    """The manifest that rewrites the shared tuple splats nothing itself, so only its own shape can show it."""
+    schema = {_SCHEMA: _schema("src/a/**")}
+    base = {_MANIFEST: _manifest('("src/a/**",)'), **schema}
+    write = 'from scripts.checks import _schema\nsetattr(_schema, "CORE", ())\n'
+    head = {_MANIFEST: _manifest('("src/a/**",)', imports=write + _IMPORT), **schema}
+    assert _run(_repo(tmp_path, base, head)) != []
+    assert f"{_MANIFEST}: line 2: code beyond" in capsys.readouterr().out
+
+
+def test_code_inside_an_entry_fails(tmp_path: Path, capsys) -> None:
+    """`owner` decides no tier, so no field rule reads it; the shape rule does."""
+    schema = {_SCHEMA: _schema("src/a/**")}
+    imports = "from scripts.checks import _schema\n" + _IMPORT
+    clean = _manifest('("src/a/**",)', imports=imports, trailer=' Entry(name="b", module="m", attr="b", owner="x"),')
+    head = {_MANIFEST: clean.replace('owner="x"', 'owner=setattr(_schema, "CORE", ())'), **schema}
+    assert _run(_repo(tmp_path, {_MANIFEST: clean, **schema}, head)) != []
+    assert "code beyond the _schema imports" in capsys.readouterr().out
+
+
+def test_deleted_manifest_is_not_judged_for_its_shape(tmp_path: Path) -> None:
+    unsequenced = _manifest("None").replace("        pre=True,\n", "")
+    repo = _repo(tmp_path, {_MANIFEST: unsequenced}, {"src/d/w.py": ""})
+    (repo / _MANIFEST).unlink()
+    assert _run(repo) == []

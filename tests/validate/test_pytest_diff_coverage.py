@@ -225,7 +225,7 @@ class TestTracedRunWithoutAnArtifact:
 
         self._run_traced(tmp_path, mock_run).assert_called_once_with(STATE_OK, {})
 
-    def test_untraced_run_over_an_empty_domain_stays_ok(self, tmp_path) -> None:
+    def test_untraced_run_over_an_empty_domain_stays_ok(self, tmp_path, capsys) -> None:
         """An absent artifact after an UNTRACED run whose derivation resolved an empty domain is
         not a missing measurement -- there was nothing to classify either way."""
         with (
@@ -236,6 +236,7 @@ class TestTracedRunWithoutAnArtifact:
         ):
             run_pytest_diff(["tests/test_a.py"], [])
         mock_write.assert_called_once_with(STATE_OK, {})
+        assert "no changed source-root .py file" in capsys.readouterr().out
 
 
 class TestWriteDeferralMapLoudSkip:
@@ -472,7 +473,7 @@ class TestCoverageFlagConstruction:
         assert state in NO_ARTIFACT_STATES
         out = capsys.readouterr().out
         assert "degraded" in out
-        assert "no changed src/scripts .py file" not in out
+        assert "no changed source-root .py file" not in out
 
 
 class TestPrimaryInvocationCarriesCoverageFlags:

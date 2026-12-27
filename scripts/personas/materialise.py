@@ -2,7 +2,8 @@
 
 Data only: no network call, no token, and nothing under the snapshot is imported, executed or added to sys.path; snapshot
 files are read as bytes through snapshot.read_bytes. Names no registered persona id or contract path. A later add plan
-registers its persona's own fields in PROVIDERS. Guidance slots a route's contract declares are filled by
+registers its persona's own fields in PROVIDERS; a builder that does not ship is loaded from the module the project's registry
+binds its persona to (execute.load_bound), never imported here. Guidance slots a route's contract declares are filled by
 guidance.fill at base_root, the trusted main checkout (default execute.ROOT, resolved at call time), never the head
 snapshot. A fixture route's notes may carry one "GUIDANCE-CASE: <name>" line naming a case committed on main; the head
 selects the case and never supplies a value. Stdlib only.
@@ -104,6 +105,13 @@ def _fixture(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     return {"notes": notes, CASE_KEY: cases[0] if cases else None}
 
 
+def _provider(base: Path, route_id: str) -> Provider | None:
+    """The registered builder, loading the module the registry at base_root binds this persona to when none is yet."""
+    if route_id not in PROVIDERS:
+        execute.load_bound(base, route_id)
+    return PROVIDERS.get(route_id)
+
+
 def build_input(
     root: Path,
     route_id: str,
@@ -116,7 +124,7 @@ def build_input(
     base = base_root if base_root is not None else execute.ROOT
     fields = shared_fields(root, resolution, plan_paths)
     is_fixture = route_id in execute.fixture_personas(base)
-    provider = PROVIDERS.get(route_id)
+    provider = _provider(base, route_id)
     if provider is None and is_fixture:
         provider = _fixture
     if provider is None:

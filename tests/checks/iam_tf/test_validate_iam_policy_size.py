@@ -16,7 +16,9 @@ import pytest
 
 from scripts.checks.iam_tf import validate_iam_policy_size as policy_size
 from scripts.checks.iam_tf.validate_iam_policy_size import POLICY_SIZE_LIMITS, validate_iam_policy_size
+from scripts.paths import use_project
 from tests.fixtures.declared_outcome import declared
+from tests.fixtures.project_root import make_fixture_project
 
 _INLINE_LIMIT = POLICY_SIZE_LIMITS["aws_iam_role_policy"]
 _MANAGED_LIMIT = POLICY_SIZE_LIMITS["aws_iam_policy"]
@@ -378,3 +380,13 @@ def test_condition_expressions_skips_a_precondition_block_it_cannot_extract(monk
 def test_declares_the_policies_it_judged() -> None:
     kind, count = declared(validate_iam_policy_size)
     assert kind == "examined" and count
+
+
+def test_counts_only_the_policy_resources(tmp_path: Path) -> None:
+    held = _policy_resource("aws_iam_role_policy", "apply", _precondition(_INLINE_LIMIT, "apply"))
+    broken = _policy_resource("aws_iam_policy", "reads", "")
+    outside = _policy_resource("aws_iam_role_policy_attachment", "reads", "") + '# resource "aws_iam_policy" "old" {\n'
+    root = make_fixture_project(tmp_path)
+    assert len(_run(root, held + broken + outside)) == 1
+    with use_project(root):
+        assert declared(validate_iam_policy_size) == ("examined", 2)

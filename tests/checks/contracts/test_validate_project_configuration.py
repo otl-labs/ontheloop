@@ -18,6 +18,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
+from scripts.decisions import ids
 from scripts.session.merge_checks import positive_int_row
 from tests.fixtures.settings_registry import CONTRACT as _CONTRACT
 from tests.fixtures.settings_registry import REPO as _REPO
@@ -575,3 +576,13 @@ def test_unreadable_settings_file_is_one_finding(
     boom = lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")) if self == target else real(self, *a, **k)  # noqa: E731
     monkeypatch.setattr(Path, "read_text", boom)
     _expect_failure(root, capsys, "cannot be read (PermissionError)")
+
+
+def test_the_release_id_grammar_is_read_once_per_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _mutate(root, lambda d: [row.update(readers=["otl-224"]) for row in d["settings"][:2]])
+    opened: list[str] = []
+    real = ids.contract_schema
+    monkeypatch.setattr(ids, "contract_schema", lambda name: opened.append(name) or real(name))
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert (failed, opened) == ([], [ids.GRAMMAR_CONTRACT])

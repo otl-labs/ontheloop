@@ -330,3 +330,19 @@ def test_declared_dynamic_target_already_in_the_closure_is_walked_once(
     view = closure._closure_view(root)
     declared = {"pkg.dyn": "tools.cov"}
     assert v._walk_check(view, "pkg.dyn", root, declared) == (False, False, [])
+
+
+def test_a_walk_reads_the_source_roots_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    edges = [("pkg.a", "pkg.b"), ("pkg.b", "pkg.c")]
+    root = _synth(tmp_path, monkeypatch, {f"pkg.{n}": "" for n in "abc"}, edges, _block(), {})
+    reads: list[Path] = []
+    real = v.require_source_roots
+
+    def counted(project_root: Path) -> object:
+        reads.append(project_root)
+        return real(project_root)
+
+    monkeypatch.setattr(v, "require_source_roots", counted)
+    monkeypatch.setattr(closure, "require_source_roots", counted)
+    assert v._walk_check(closure._closure_view(root), "pkg.a", root, {}) == (False, False, [])
+    assert reads == [root]

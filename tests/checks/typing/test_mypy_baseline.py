@@ -2,13 +2,13 @@
 parser, the proof-of-execution guard, validate_mypy_ratchet(), validate_mypy_baseline_edits()
 (Decision 161 tamper guard), and the --seed/--update CLI modes."""
 
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from scripts.checks import registry
-from scripts.checks._source_roots import require_source_roots
 from scripts.checks.typing import mypy_baseline
 from scripts.checks.typing.mypy_baseline import _SPEC
 from tests.fixtures.declared_testpaths import declare_source_roots
@@ -66,6 +66,22 @@ class TestParseErrorCounts:
         assert mypy_baseline._parse_error_counts(stdout, ("scripts/", "src/")) == {"scripts/windows/x.py": 1}
 
 
+def test_invocation_pins_name_the_declared_folders_literally(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    declare_source_roots(project, "scripts", "packages/x/src/pkg")
+    monkeypatch.setattr(mypy_baseline._common, "ROOT", project)
+    monkeypatch.setenv("MYPYPATH", "/own")
+    stdout = "packages/x/src/pkg/a.py:1: error: bad  [misc]\nsrc/b.py:1: error: bad  [misc]\nFound 2 errors in 2 files\n"
+    with patch("scripts.checks._common.run", return_value=MagicMock(stdout=stdout)) as mock_run:
+        failed: list[str] = []
+        assert mypy_baseline._run_mypy(failed) == {"packages/x/src/pkg/a.py": 1}
+    assert failed == []
+    called_args, called_kwargs = mock_run.call_args
+    assert called_args[0] == [mypy_baseline._common.PYTHON, "-m", "mypy", "scripts", "packages/x/src/pkg"]
+    assert called_kwargs["env"]["MYPYPATH"].split(os.pathsep) == [str(project), f"{project}/packages/x/src", "/own"]
+    assert called_kwargs["cwd"] == project
+
+
 class TestRunMypy:
     def test_found_errors_terminator_parses_and_invokes_correctly(self) -> None:
         stdout = "scripts/x.py:1: error: bad  [assignment]\nFound 1 error in 1 file (checked 1 source file)\n"
@@ -77,9 +93,7 @@ class TestRunMypy:
         assert result == {"scripts/x.py": 1}
         assert failed == []
         called_args, called_kwargs = mock_run.call_args
-        declared = [r.directory for r in require_source_roots(mypy_baseline._common.ROOT)]
-        assert called_args[0] == [mypy_baseline._common.PYTHON, "-m", "mypy", *declared]
-        assert "packages/ontheloop-py/src" in called_kwargs["env"]["MYPYPATH"]
+        assert called_args[0][:3] == [mypy_baseline._common.PYTHON, "-m", "mypy"]
         assert called_kwargs["cwd"] == mypy_baseline._common.ROOT
 
     def test_undeclared_source_roots_fail_by_name_and_never_run_mypy(self, tmp_path: Path) -> None:

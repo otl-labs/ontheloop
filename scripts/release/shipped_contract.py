@@ -9,13 +9,16 @@ The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own ar
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
 own_names does not judge paths outside bin/, tests/ and the declared source roots: those are cross-references, not code an
-adopter would run.
+adopter would run. Before such a path, ./ or one shell expansion ($ROOT/) stands for the project root; any other folder makes
+it a path elsewhere, which is not read. A path with a wildcard or a placeholder is judged by the folder before the first one,
+and one with `*` also by each file row it matches: all of them have to ship.
 
 A path is dotted keys from the top of the file; `*` is every value of a mapping or a list.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -44,6 +47,7 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
         "amendment_log_retention.exempt_files_reason",
     ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
+    "decision-entry.yaml": ("field_grammar.projection_residue",),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
 # When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
@@ -85,9 +89,19 @@ _OWN_NAMES = (
     ("a plan", re.compile(r"\bPLAN-[a-z0-9][a-z0-9-]*")),
     ("a roadmap item", re.compile(r"\bT-?\d+\.\d+[a-z]?\b")),
     ("a candidate decision", re.compile(r"\bCD\.\d+\b")),
+    ("a work label", re.compile(r"\b(?:slice|plan)s? \d[\w-]*", re.IGNORECASE)),
     ("this repository", re.compile(r"\bthis repo(?:sitory)?\b", re.IGNORECASE)),
 )
+# The label is slice(s) or plan(s), one space and a digit, in any case: a number in words, slice-2 and floorplan 3 pass.
+# A rule says what holds, so a date in one is when this repository measured or changed something. Elsewhere a date can be data.
+# _DATE ends on (?!\d), not \b: a time may follow the day directly (2026-10-09T11:00:00Z).
+_RULES, _DATE = "audit_invariants.", re.compile(r"\b20\d\d-\d\d-\d\d(?!\d)")
 _WORD = re.compile(r"(?<![\w./-])\w+")
+# A path may hold wildcards and placeholders, but not end on one of ./- or be nothing else: tests/** is the bare folder.
+_OPEN = r"\*|\{[\w,]*\}|<[\w-]+>"
+_PATH_REST = rf"(?:[./-]|{_OPEN})*\w(?:[\w./-]|{_OPEN})*(?<![./-])"
+# What stands for the project root before a path: ./, or one shell expansion. A named folder there is another folder.
+_AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
 
@@ -130,14 +144,14 @@ def _stray_history(node: Any, at: str = "") -> Iterator[str]:
 
 
 def _strings(node: Any, at: str = "") -> Iterator[tuple[str, str]]:
-    """(path, text) of every key and every string value."""
-    if isinstance(node, str):
-        yield at, node
+    """(path, text) of every key and every value that is a string, or a date, which YAML reads from bare text."""
+    if isinstance(node, str | dt.date):
+        yield at, str(node)
     items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
     for key, value in items:
         path = f"{at}.{key}" if at else str(key)
-        if isinstance(key, str):
-            yield path, key
+        if isinstance(key, str | dt.date):
+            yield path, str(key)
         yield from _strings(value, path)
 
 
@@ -148,13 +162,26 @@ def _deployed(active: ProjectPaths) -> re.Pattern[str]:
         names = [n for row in listed["frozen_identifiers"]["families"] for n in row["family"].split(", ")]
     except (yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
         raise NotShippable(f"public-identity.yaml: frozen_identifiers.families cannot be read ({exc!r})") from exc
-    open_ended = [re.escape(n.rstrip("*")) + r"[\w/-]*" for n in names if n.endswith(("*", "/"))]
-    exact = [re.escape(n) + r"(?![\w-])" for n in names if not n.endswith(("*", "/"))]
-    return re.compile(r"(?<![\w-])(?:" + "|".join(open_ended + exact) + ")")
+    return re.compile("|".join(map(_family, names)))
+
+
+def _family(name: str) -> str:
+    """The pattern of one frozen name. A path's own slash is where it starts, also in an ARN (parameter/agent-platform/x).
+    Any other name starts a word, and an exact one may go on as a longer name (agent_platform_admin), not as another word
+    (agent_platforms)."""
+    stem = re.escape(name.rstrip("*"))
+    start = "" if name.startswith("/") else r"(?<!\w)(?<!\w-)"
+    return start + stem + (r"[\w/-]*" if name.endswith(("*", "/")) else r"(?:[A-Z\d_-][\w-]*)?(?![\w-])")
 
 
 def _code_ships(name: str, table: release_table.Table) -> bool:
     """Whether a path or a dotted name (a package, a module or an attribute of one) is classified as shipping."""
+    if opened := re.search(_OPEN, name):
+        # A wildcard names files that exist, so a row it matches counts too; a placeholder stands for a name still to choose.
+        pattern = _wildcard(name)
+        named = [path for path in table.files if "*" in name and pattern.fullmatch(path)]
+        folder = name[: opened.start()].rstrip("./-") + "/"
+        return _is_shipping(table.resolve(folder)) and all(_is_shipping(table.files[path]) for path in named)
     parts = name.split(".")
     stems = [name] if "/" in name else ["/".join(parts[:n]) for n in range(len(parts), 1, -1)]
     path = name if "/" in name else f"{stems[0]}.py"
@@ -162,8 +189,19 @@ def _code_ships(name: str, table: release_table.Table) -> bool:
         if f"{stem}.py" in table.files or f"{stem}/" in table.directories:
             path = f"{stem}.py" if f"{stem}.py" in table.files else f"{stem}/__init__.py"
             break
-    row = table.resolve(path)
+    return _is_shipping(table.resolve(path))
+
+
+def _is_shipping(row: release_table.Row | None) -> bool:
+    """Whether code under the row reaches an adopter, in any bucket that does. _ships asks for a contract's one bucket."""
     return row is not None and row.kind == "bucket" and row.bucket != "repository_only"
+
+
+def _wildcard(name: str) -> re.Pattern[str]:
+    """`*` and a placeholder stay inside one folder; `**` does not, and `**/` may be no folder at all."""
+    crossing = {"**/": "(?:.*/)?", "**": ".*"}
+    parts = re.split(rf"(\*\*/?|{_OPEN})", name)
+    return re.compile("".join(crossing.get(p, "[^/]*") if n % 2 else re.escape(p) for n, p in enumerate(parts)))
 
 
 def _own_check(name: str, table: release_table.Table) -> bool:
@@ -180,12 +218,19 @@ def _code_pattern(project_root: Path) -> re.Pattern[str]:
         raise NotShippable(f"code names cannot be judged: {exc}") from exc
     paths = "|".join(map(re.escape, ("bin", *roots, "tests")))
     dotted = "|".join(map(re.escape, (*(d for d in roots if "/" not in d), "tests")))
-    return re.compile(rf"(?<![\w./-])(?:(?:{paths})/[\w./-]*\w|(?:{dotted})(?:\.[a-z_]\w*)+)")
+    return re.compile(rf"(?<![\w.-])(?:(?:{paths})/{_PATH_REST}|(?:{dotted})(?:\.[a-z_]\w*)+)")
+
+
+def _code_names(value: str, code: re.Pattern[str]) -> list[str]:
+    """The paths and dotted names of repository code in a value: each stands alone or straight after the project root."""
+    found = [(m.group(), value[: m.start()]) for m in code.finditer(value)]
+    return [name for name, before in found if not before.endswith("/") or _AT_ROOT.search(before)]
 
 
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
-    """Each place a shipped form still names something only this repository has, code that does not ship included. name is
-    the contract's, for MENTIONED."""
+    """Each place a shipped form still names something only this repository has, code that does not ship included, and
+    each date in a rule (audit_invariants). A date is found as 2026-10-09, not as 2026-10-9 or 2026/10/09. name is the
+    contract's, for MENTIONED."""
     active = paths if paths is not None else current()
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)
@@ -193,8 +238,9 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
+        asked += [("a date", _DATE)] if path.startswith(_RULES) else []
         out += [f"{path} names {what} ({hit})" for what, pattern in asked for hit in pattern.findall(value)]
-        out += [f"{path} names code that does not ship ({n})" for n in code.findall(value) if not _code_ships(n, table)]
+        out += [f"{path} names code that does not ship ({n})" for n in _code_names(value, code) if not _code_ships(n, table)]
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
     return out
 

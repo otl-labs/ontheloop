@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 MAX_READS = 2000
@@ -34,7 +35,13 @@ def clean_path(value: Any) -> str:
 
 
 def not_examined(body: Any, read_rows: list[dict[str, Any]]) -> list[str] | None:
+    """The files reference_hits lists outside the bundle that no head read opened, best-placed in any term's hits first."""
     hits = body.get("reference_hits") if isinstance(body, dict) else None
+    if isinstance(hits, str):
+        try:
+            hits = json.loads(hits)
+        except (ValueError, RecursionError):
+            return None
     if not isinstance(hits, dict):
         return None
     read = {
@@ -42,10 +49,10 @@ def not_examined(body: Any, read_rows: list[dict[str, Any]]) -> list[str] | None
         for r in read_rows
         if r.get("tree") == "head" and r.get("op") == "read" and r.get("result") == "ok"
     }
-    out: set[str] = set()
+    place: dict[str, int] = {}
     for term in hits.get("terms") or []:
-        for hit in (term.get("hits") or []) if isinstance(term, dict) else []:
+        for index, hit in enumerate((term.get("hits") or []) if isinstance(term, dict) else []):
             path = clean_path(hit.get("path")) if isinstance(hit, dict) else ""
             if path and hit.get("in_bundle") is False and path not in read:
-                out.add(path)
-    return sorted(out)
+                place[path] = min(index, place.get(path, index))
+    return sorted(place, key=lambda path: (place[path], path))
