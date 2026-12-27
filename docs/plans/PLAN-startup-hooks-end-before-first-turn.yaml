@@ -21,14 +21,15 @@ scope:
     action: Modify
     purpose: >-
       On a shallow clone the hook first fetches the last 7 days (git fetch --shallow-since, cut at 6 s, skipped when the
-      clone already reaches back that far, since the flag also cuts) while session start waits. If the clone is still shallow it starts itself again with --wait, detached (setsid where present) with stdin,
-      stdout and stderr closed to it, prints one line saying how many commits it holds, that the rest is being fetched, how
-      to tell when it is complete and where the outcome is, and exits 0. The --wait child is today's body unchanged (single
-      --unshallow, 120 s bound, exit 0 on every branch, WARNING lines); its lines are appended to
+      clone already reaches back that far, since the flag also cuts) while session start waits. If the clone is still
+      shallow it starts itself again with --wait, detached (setsid where present) with stdin, stdout and stderr closed to
+      it, prints one line saying how many commits it holds, that the rest is being fetched, how to tell when it is complete
+      and where the outcome is, and exits 0. The --wait child is today's body (single --unshallow, 120 s bound, exit 0 on
+      every branch, WARNING lines), its completed line now ending in the seconds it took; its lines are appended to
       ontheloop/.local/logs/session_start_deepen_history.log (the clone's own ignored folder, Decision 295 cl.2, made if
       missing), or dropped when that file cannot be written. Before any fetch it removes a shallow.lock older than any fetch
       of its own can run, and logs that. The not-a-repository and already-complete branches answer as today. The header
-      gives the reasons and today's timings.
+      gives the reasons, today's timings and when to revisit the background part (over 15 s, rec-5076).
   - file: .claude/hooks/session_start_log_turn.sh
     action: Modify
     purpose: >-
@@ -40,10 +41,10 @@ scope:
     purpose: >-
       New node test_startup_returns_before_a_slow_history_fetch_finishes (rec-7249 acceptance): with a git that sleeps 4 s
       before --unshallow, the hook returns in under 3 s with its pipes closed, holding exactly the last week's commits, and
-      the child then completes the clone. New nodes test_a_slow_first_fetch_is_cut_and_the_rest_still_arrives,
+      the child then completes the clone and logs its seconds. New nodes test_a_slow_first_fetch_is_cut_and_the_rest_still_arrives,
       test_a_clone_that_already_reaches_back_a_week_is_not_cut and test_a_lock_left_by_a_killed_fetch_is_removed (an old
-      lock goes, a young one stays). The two nodes that read the
-      fetch's own outcome call the hook with --wait; their assertions are unchanged.
+      lock goes, a young one stays). The two nodes that read the fetch's own outcome call the hook with --wait; their
+      assertions are unchanged.
   - file: tests/telemetry/test_session_start_log_turn_base.py
     action: Modify
     purpose: >-
@@ -196,12 +197,13 @@ constraints:
   - Never weaken an existing assertion to land the change (Decision 235).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "APPROVAL: the coordinator asked for this draft on 2026-12-26 and asks Benjamin for the go-ahead; the PR stays a draft and is not merged before that answer arrives. Their rule of 2026-12-24 makes capture failures critical."
+  - "APPROVAL: Benjamin approved the approach, 7 days first and then the rest, on 2026-12-27 15:06Z, and asked that the plan record when to revisit the full fetch. Their rule of 2026-12-24 makes capture failures critical."
   - "MECHANISM, shown by Claude Code's own startup timing (new_plugin_hooks_join_ms, 2.1.358) in two real sessions of 2026-12-26. Fast: slowest hook, the history fetch, 7,975 ms; join 7,981 ms; pin before the first turn; stored normally. Slow: fetch 11,445 ms; join exactly 10,000 ms; every hook record after the first turn; two Stop passes with no pin; nothing stored for 88 minutes. So the join follows the slowest hook and is cut at 10 s."
   - "SPREAD (telemetry reader, 2026-12-26): late sessions 0 of 41 sampled on 18-20 Dec, 4 of 24 on 25 Dec, 1 of 6 on 26 Dec. On 24-26 Dec each late one had a fetch over 10.0 s (10,023 to 15,848 ms) and each on-time one a shorter fetch. The second-slowest startup hook peaks at 4,980 ms over 126 sessions; the pin hook at 1,300 ms."
   - "NOT EXPLAINED: one session of 25 Dec 11:00Z has no startup hook records at all and was stored only after a resume 46 minutes later. A slow fetch is likely (a session started 4 s earlier took 10,023 ms) but not shown; step 6 counts such a session as late."
-  - "FORK, put to Benjamin 2026-12-27: they agreed to a hybrid and asked what the first part should be. 7 days before the first turn, the rest behind it. Measured: 7 days 2.6 s (633 commits), 14 days 3.2 s, 30 days 4.0-4.4 s (1,181), everything 9.0-10.0 s. The last week ran at 90 merges a day, so a 30-day first part would soon hold 2,700 commits and take about 7 s. Git keeps nothing of a fetch cut at 3 s, and small steps got 250 commits in 3.2 s, so a time-boxed fetch is out. Blob-less: 2 s, then git blame 31 s or more."
-  - "WHY THE REST STILL COMES: recs_related and the dual-run registration refuse any shallow clone, preflight's awaiting_proof reads plans up to 90 days old, and four tests read older commits. recs_related was used in 4 of 9 sampled sessions of 26 Dec, git blame in 0 of 11. rec-5076 owns the next step: tools and tests fetch what they need, then the background part goes. Anthropic's Scion does this server-side (anthropic.com/research/redesigning-source-control)."
+  - "FORK, settled by Benjamin 2026-12-27: 7 days before the first turn, the rest behind it. Measured: 7 days 2.6 s (633 commits), 14 days 3.2 s, 30 days 4.0-4.4 s (1,181), everything 9.0-10.0 s. The last week ran at 90 merges a day, so a 30-day first part would soon hold 2,700 commits and take about 7 s. Git keeps nothing of a fetch cut at 3 s, and small steps got 250 commits in 3.2 s, so a time-boxed fetch is out. Blob-less: 2 s, then git blame 31 s or more."
+  - "WHY THE REST STILL COMES: recs_related (used in 4 of 9 sampled sessions of 26 Dec) and the dual-run registration refuse any shallow clone, four tests read older commits, and preflight's awaiting_proof is silently wrong on 7 days of history: 12 of 28 plans get the wrong merge date and 5 of 25 overdue ones go missing."
+  - "REVISIT, asked for by Benjamin: once the background part regularly takes over 15 s, history is fetched on demand instead. Over 60 s was their guess; preflight first ran 18 to 32 s after the start in 7 sampled sessions of 26 Dec, so by 18 s the history must be there. Today it is there at 12 to 13 s. At 40 to 90 merges a day 15 s comes at about 5,000 to 5,800 commits, mid-January to late February. rec-5076 owns the step and carries a review date. Anthropic's Scion works on demand (anthropic.com/research/redesigning-source-control)."
   - "Blind consult 2026-12-27 (advisor-brief/ in the folder below): full fetch, all in the background, no bound. Adapted: the same background fetch, but 7 days first, because that keeps a useful clone if the background part fails and costs 3 s inside the 5 s other hooks already take. Adopted: stale shallow.lock (a SIGKILLed fetch left it and every later fetch failed, reproduced). Not adopted: a guard that holds agents' git log until the fetch ends; the window is about 8 s."
   - "Decision 100: Claude Code's async hook setting would deliver a message once the fetch ends but none at the start, needs the test that forbids async hooks loosened (Decision 235) and waits on the plugin copy. The cost: a failed background fetch is in the log, not in the conversation."
   - "DECIDED WITH NOTICE: pin wait 6 s. Past 10 s the pin is late and its base is lost anyway (rec-4641), so the cost is only an unknown base on a stale branch whose fetch ends between 6 and 10 s."
@@ -233,7 +235,7 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - tests -- the five new nodes and the --wait calls; show the new nodes red first (step 2).
-  - .claude/hooks/session_start_deepen_history.sh -- the first 7 days, the stale lock, the detached --wait child, the startup line, the log file and the header.
+  - .claude/hooks/session_start_deepen_history.sh -- the first 7 days, the stale lock, the detached --wait child and its seconds, the startup line, the log file and the header with its revisit note.
   - .claude/hooks/session_start_log_turn.sh -- the 6 s default and its header line.
   - Execute Verification Plan steps 1 to 5 -- run each; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - After the merge, run step 6 once 15 sessions have started and open the proof PR.
