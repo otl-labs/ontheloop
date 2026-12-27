@@ -60,6 +60,18 @@ def test_capability_classes_read_through_loader(tmp_path: Path, capsys: pytest.C
     assert re.search(rf"^{cap.PERSONA} primary .* effort=low ", capsys.readouterr().out, re.M)
 
 
+def test_an_undecodable_settings_file_refuses_by_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = cap.contracts_copy(tmp_path)
+    path = resolve(root, release_root=root).project_file
+    path.write_bytes(path.read_bytes() + b"# caf\xe9\n")
+    with pytest.raises(
+        tier_selection.TierSelectionError, match=re.escape(f"{path.name}: cannot be read (UnicodeDecodeError)")
+    ):
+        tier_selection.load_capability(root)
+    assert tier_selection.main(["--check", "--root", str(root)]) == 1
+    assert f"{path.name}: cannot be read" in capsys.readouterr().out
+
+
 def test_cold_start_reads_the_settings_file(tmp_path: Path) -> None:
     root = cap.contracts_copy(tmp_path)
     before = litellm_cold_start._resolve("primary", "on_the_loop", root)
