@@ -58,7 +58,7 @@ acceptance_criteria:
     bin/venv-python -m pytest
     tests/hooks/test_session_start_deepen_history.py::test_startup_returns_before_a_slow_history_fetch_finishes -q passes,
     and fails with main's hook.
-  - The last 7 days of commits are there when session start ends, the full history still arrives in every shallow clone, also after a fetch that was killed, and a failed fetch is still reported, in the log file the hook names.
+  - The last 7 days of commits are there when session start ends, if that fetch ends inside its 6 s; the full history still arrives in the background, also after a fetch that was cut; and a background fetch that fails is reported in the log file the hook names, and the next session tries again.
   - The capture pin hook's default wait ends before Claude Code's 10 s, shown by a test that fails with main's hook.
   - "Live: among at least 15 sessions started after the merge, none has its first capture pin after its first turn or no startup pin at all, no startup hook takes 8 s or more, and every session named by a commit merged to main has arrived."
 verification_plan:
@@ -105,7 +105,7 @@ verification_plan:
     fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+    graduation_waiver_reason: a regression sweep over existing suites, which main's full tier runs after the merge; two graduated shards already guard the two changed test files
   - step: 4
     phase: pre-deploy
     action: >-
@@ -206,7 +206,7 @@ context:
   - "REVISIT, asked for by Benjamin: once the background part regularly takes over 15 s, history is fetched on demand instead. Over 60 s was their guess; preflight first ran 18 to 32 s after the start in 7 sampled sessions of 26 Dec, so by 18 s the history must be there. Today it is there at 12 to 13 s. At 40 to 90 merges a day 15 s comes at about 5,000 to 5,800 commits, mid-January to late February. rec-5076 owns the step and carries a review date. Anthropic's Scion works on demand (anthropic.com/research/redesigning-source-control)."
   - "Blind consult 2026-12-27 (advisor-brief/ in the folder below): full fetch, all in the background, no bound. Adapted: the same background fetch, but 7 days first, because that keeps a useful clone if the background part fails and costs 3 s inside the 5 s other hooks already take. Adopted: stale shallow.lock (a SIGKILLed fetch left it and every later fetch failed, reproduced). Not adopted: a guard that holds agents' git log until the fetch ends; the window is about 8 s."
   - "Decision 100: Claude Code's async hook setting would deliver a message once the fetch ends but none at the start, needs the test that forbids async hooks loosened (Decision 235) and waits on the plugin copy. The cost: a failed background fetch is in the log, not in the conversation."
-  - "DECIDED WITH NOTICE: pin wait 6 s. Past 10 s the pin is late and its base is lost anyway (rec-4641), so the cost is only an unknown base on a stale branch whose fetch ends between 6 and 10 s."
+  - "DECIDED WITH NOTICE: pin wait 6 s. The cost: base reads unknown whenever a new container opens a branch that has its own commits and is behind main, because the full history lands at about 12 s. Today such a start waits up to 10 s, and past that the pin is late. Capture is unaffected, checkout_base_unknown counts it (src/turn_capture/provenance.py), and rec-4641 owns recovering the facts."
   - "COST ACCEPTED: for about the first 12 s git log and git blame can be wrong for a file last changed over 7 days ago; the startup line says so. merge_gate.py's own deepen fails if it runs in that window; it then refuses, never passes. rec-3191 owns the reader that does not check is-shallow."
   - "TESTS THAT NEED OLD HISTORY (211 git-related files run at 50 and at 1,000 commits, 2026-12-27; full clone as control): four fail at 1,000 and five at 50, all reading fixed old commits. rec-3938 (two of them) and rec-5076 own the change to saved inputs; not needed here, since the full history still arrives."
   - "A trial with a detached 13 s child under Claude Code 2.1.358 (claude -p): the hook recorded 15 ms, the turn started at once and the child outlived the process."
@@ -227,6 +227,22 @@ gate_rounds:
     round: 2
     verdict: FLAGS_FOUND
     scout_input_fingerprint: "v1:f230e1043faba6e1aea073fd113ed53874bd6039101f6f0048b94c36a90ef689"
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161192552374"
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan.4", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "BUILD NOTE: a slow network fires the 6 s cut and hook_ms reads 6,000 to 6,500 with commits=50: the cut works. Run step 4 again; a second such result, or one over 8,000, is a defect", disposition: build-note}
+      - {id: "5d:verification_plan.6", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "BUILD NOTE: if step 6 stops on response_too_large or a row without source_ordinal, use telemetry_verify.rows.read_tree and decode_rows, leave such rows out of min(), say so in the proof", disposition: build-note}
+      - {id: "5d:acceptance_criteria.1", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the criterion says what holds when the first fetch is cut or the background one fails", disposition: applied-wording}
+      - {id: "5d:verification_plan.2", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "BUILD NOTE: each new node asserts what main's hook cannot produce; the prototype's five failed on main's hooks on 2026-12-27, and step 2 shows it again", disposition: build-note}
+      - {id: "5d:context.pin_wait_cost", severity: nit, origin: judgement, anchor: "context", subject: "the pin wait's cost names every branch with its own commits behind main, not only fetches that end between 6 and 10 s", disposition: applied-wording}
+      - {id: "5c:scope.0", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "BUILD NOTE: the header states the lock age (3 minutes by default), that a fetch ended by timeout leaves no lock (3 real cuts on 2026-12-27), and that a malformed timeout ends in WARNING, exit 0", disposition: build-note}
+      - {id: "12c-1:test_obligations.0", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "BUILD NOTE: the cut, the week guard and the stale lock are guarded by step 1's other three nodes; the graduated shard keeps all five", disposition: build-note}
+      - {id: "12o:verification_plan.3", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "the waiver rests on main's full tier and the two graduated shards", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
