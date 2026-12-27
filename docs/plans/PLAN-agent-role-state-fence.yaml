@@ -1,0 +1,273 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "agent-role-state-fence"
+intent: >-
+  A standing check holds Decision 238 cl.1 for every identity an agent can use without review: none reaches Terraform state,
+  saved plans or plan-review transcripts. One simulation pass confirms it against live AWS, and PlatformDev's unused
+  AgentPlatformRuntime policy is deleted (rec-6601, last of rec-4640's four ordered children).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-agent-role-state-fence.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6601,
+  the last of rec-4640's four ordered children. Closes no roadmap criterion.
+cites: [dec:143, dec:223, dec:235, dec:237, dec:238, dec:244, dec:247, dec:256, dec:277, dec:283]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: scripts/checks/iam_tf/validate_agent_role_state_fence.py
+    action: Create
+    purpose: >-
+      The check, over every Terraform root. It sorts each role by its trust; a trust it cannot read counts as agent-reachable. An
+      agent-reachable role carries the CI boundary, is named in the boundary's DenyCiAgentRoleStatePlanAndTranscriptIO, and has no
+      Allow that reaches a protected place past its own unconditioned Denies. PlatformDev and the agent session user are held by
+      name on their own Denies. A policy resource that names its role any other way than by reference is a finding (rec-5600's
+      second half). It reads Terraform through the existing reader in validate_telemetry_writer_principals; it adds no parser.
+    new_imports: [scripts.checks.iam_tf.validate_ci_branch_state_fence, scripts.checks.iam_tf.validate_secret_parameter_grants, scripts.checks.iam_tf.validate_telemetry_writer_principals]
+  - file: scripts/checks/iam_tf/validate_secret_parameter_grants.py
+    action: Modify
+    purpose: The shared statement parser also says whether a statement has a condition. One added key; no existing reader changes. tests/checks/iam_tf/test_validate_secret_parameter_grants.py kept.
+  - file: scripts/checks/iam_tf/_manifest.py
+    action: Modify
+    purpose: Registers the check in the fast tier, ungated, because it reads every Terraform root in about 0.2 s.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The check's failure class, iam_gap.
+  - file: scripts/ci/iam_simulate.py
+    action: Modify
+    purpose: >-
+      A fixture row may name its own principal from the fixture's principals map; the runner then simulates as that identity and
+      sends its ARN as aws:PrincipalArn. A row that names an unknown one is refused. Rows without the key behave as before.
+  - file: docs/contracts/iam-simulate-agent-fixture.yaml
+    action: Create
+    purpose: >-
+      32 rows, eight for each of the pull request role, the CI branch role, PlatformDev and the agent session user: read and write
+      on the three protected places and read on the bootstrap state are denied, and one control is allowed. A sibling file because
+      iam-simulate-fixture.yaml is at its size cap.
+  - file: scripts/checks/contracts/validate_iam_simulate_fixture_shape.py
+    action: Modify
+    purpose: Holds both fixtures to the same shape; either one missing fails. The records iam-simulate-fixture-multi-resource-companions and iam-simulate-fixture-shape-prints-pass-line are kept.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: One repository_only row for the new fixture and one terse amendment_log row (at most 160 characters).
+  - file: terraform/CLAUDE.md
+    action: Modify
+    purpose: The approved words of docs/plans/approved/agent-role-state-fence.yaml. PlatformDev has no policy outside code any more. The file shrinks, so its config/prose_budgets.yaml entry goes down with it (sanctioned companion).
+  - file: terraform/AGENTS.md
+    action: Modify
+    purpose: The same edit; the two files are byte-identical.
+  - file: tests/checks/iam_tf/test_validate_agent_role_state_fence.py
+    action: Create
+    purpose: rec-6601's acceptance. The real tree passes; each changed trust, grant, boundary, Deny and policy reference is red.
+  - file: tests/test_iam_simulate.py
+    action: Modify
+    purpose: A row is simulated as the principal it names; the new fixture covers every identity and protected place.
+  - file: tests/checks/contracts/test_validate_iam_simulate_fixture_shape.py
+    action: Modify
+    purpose: The new fixture is held to the shape and must exist; the helper writes both files.
+bundled_recommendations: [rec-6601]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    No .tf file changes. The one live change is step 4's deletion of PlatformDev's AgentPlatformRuntime inline policy, which no
+    Terraform root holds (terraform/CLAUDE.md), so there is no state to update and no apply to queue. It is an operator act in
+    CloudShell (Decision 256 cl.3, deploy-paths.yaml admin_out_of_band), on the operator's own words naming it, before the merge.
+  - "Live read 2026-12-27 (agent_platform profile): PlatformDev's inline policies are AgentPlatformRuntime and DailyOps, and it has no attached policy."
+  - "UNPROVEN: that CloudShell's python3 runs scripts.ci.iam_simulate (rec-6601 owns the proof; step 4 is it). AWS lists Boto3 as preinstalled there and does not list PyYAML, so the block installs a hash-pinned wheel when it is absent. The block stops with nothing changed when either is missing."
+  - No Lambda-packaged file is in scope, so no code deploy.
+acceptance_criteria:
+  - The check runs in the fast tier and passes on the real tree; a new role that pull requests can use fails it until the role is fenced.
+  - All 32 simulation rows match live AWS before and after the deletion.
+  - PlatformDev's live inline policies are DailyOps alone.
+  - No live document says a PlatformDev policy sits outside code.
+  - rec-6601's acceptance command passes (step 1).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance test and its red cases.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_real_tree_passes
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_pull_request_role_that_reads_state_fails
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_only_an_unconditioned_own_deny_clears_an_allow
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_a_role_outside_the_boundary_list_or_without_the_boundary_fails
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_a_trust_that_is_not_plainly_reviewed_counts_as_agent_reachable
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_a_policy_resource_that_names_its_role_indirectly_fails
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_an_unreadable_policy_or_role_block_fails
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_platform_dev_and_the_session_user_keep_their_own_denies
+      tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_check_is_registered_and_reports -q
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: A real-tree failure - find which open change added the identity or grant and fix that, never the rule. A changed copy that stays green means the rule is too loose.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: agent-role-state-fence
+  - step: 2
+    phase: pre-deploy
+    action: Run the simulation runner's and the fixtures' new tests.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_iam_simulate.py::test_a_row_is_simulated_as_the_principal_it_names
+      tests/test_iam_simulate.py::test_agent_fixture_covers_every_identity_and_protected_place
+      tests/checks/contracts/test_validate_iam_simulate_fixture_shape.py::TestAgentFixture -q
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: A failure - fix the runner or the fixture, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: iam-simulate-agent-fixture-covers-identities
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Run the fast tier (advisory locally; PR CI is authoritative, Decision 281), then the full tier before hand-off, as a tracked
+      background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      ADMIN BLOCK, operator-run in AWS CloudShell as the break-glass user, on the operator's own words that name it, once the build PR is
+      green and its code review has passed. The build fills SRC with that head. The block runs the 32 rows, stops with nothing
+      changed unless all match, checks that PlatformDev's policies and the text to delete are what this plan read, saves a copy in
+      the operator's CloudShell home folder, deletes the one policy and runs the rows again. It prints markers, row ids, policy
+      names and one undo line, never an ARN, an account id or a policy's text; errors go to $HOME/arf.err, read in CloudShell only.
+    command: |-
+      ( set -o pipefail; SRC=FULL_BUILD_PR_HEAD_SHA; WANT=1; G=https://github.com/otl-labs/ontheloop.git
+      W="${TMPDIR:-/tmp}/arf"; L="$HOME/arf.err"; K="$HOME/AgentPlatformRuntime.json"; rm -rf "$W"; mkdir -p "$W/py"; : > "$L"; trap 'rm -rf "$W"' EXIT
+      stop() { echo "$1"; exit 1; }; unset AWS_PROFILE; R="--role-name PlatformDev"; P="--policy-name AgentPlatformRuntime"
+      case "$SRC" in *[!0-9a-f]*|"") stop BLOCK_NOT_FILLED ;; esac
+      [ "$(aws configure get cli_history 2>> "$L")" != enabled ] || stop CLI_HISTORY_ON
+      aws sts get-caller-identity --query Arn --output text 2>> "$L" | grep -q ':user/platform-breakglass$' || stop ADMIN_CHAIN_ABSENT
+      names() { aws iam list-role-policies $R --query 'sort(PolicyNames)' --output text 2>> "$L" | tr '\t' ' '; }
+      digest() { jq -cS . "$1" 2>> "$L" | sed -E 's/[0-9]{12}/ACCT/g' | sha256sum | cut -d' ' -f1; }
+      if [ "$WANT" = 2 ]; then test -s "$K" || stop COPY_MISSING; aws iam put-role-policy $R $P --policy-document "file://$K" 2>> "$L" || stop UNDO_FAILED; echo "UNDONE policies: $(names)"; exit 0; fi
+      git init -q "$W/repo" 2>> "$L"; cd "$W/repo" || stop CLONE_FAILED
+      { git fetch -q --depth 1 "$G" "$SRC" && git checkout -q --detach FETCH_HEAD; } 2>> "$L" || stop CLONE_FAILED
+      python3 -c 'import boto3' 2>> "$L" || stop BOTO3_ABSENT
+      export PYTHONPATH="$W/py" PYTHONDONTWRITEBYTECODE=1
+      python3 -c 'import yaml' 2>> "$L" || { printf '%s' 'pyyaml==6.0.3 b30236e45cf30d2b8e7b3e85881719e98507abed1011bf463a8fa23e9c3e98a8 9c7708761fccb9397fe64bbc0395abcae8c4bf7b0eac081e12b809bf47700d0b 10892704fc220243f5305762e276552a0395f7beb4dbf9b14ec8fd43b57f126c b8bb0864c5a28024fac8a632c443c87c5aa6f215c0b126c449ae1a150412f31d 9149cad251584d5fb4981be1ecde53a1ca46c891a79788c0df828d2f166bda28 ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c 0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6 501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7 c458b6d084f9b935061bc36216e8a69a7e293a2f1e68bf956dcd9e6cbcd143f5 3c5677e12444c15717b902a5798264fa7909e41153cdf9ef7ad571b704a63dd9 0150219816b6a1fa26fb4699fb7daa9caf09eb1999f3b70fb6e786805e80375a' | sed 's/ / --hash=sha256:/g' > "$W/req.txt"
+        python3 -m pip install -q --disable-pip-version-check --target "$W/py" --no-deps --only-binary=:all: --require-hashes -r "$W/req.txt" >> "$L" 2>&1 && python3 -c 'import yaml' 2>> "$L" || stop PYYAML_ABSENT; }
+      F=docs/contracts/iam-simulate-agent-fixture.yaml; REGION=$(sed -nE 's/^    region: *([a-z]{2}(-[a-z]+)+-[0-9]) *(#.*)?$/\1/p' ontheloop/project.yaml); [ -n "$REGION" ] || stop REGION_MISSING
+      rows() { python3 -m scripts.ci.iam_simulate --region "$REGION" --fixture "$F" > "$W/rows.txt" 2>> "$L"; local rc=$?; grep -E '^  MISMATCH  ' "$W/rows.txt" | cut -c1-200; echo "$1 $(grep -E 'triples simulated' "$W/rows.txt" || echo NO_RESULT)"; return $rc; }
+      echo "ROWS $(sha256sum "$F" | cut -c1-16)"; rows BEFORE || stop SIM_MISMATCH_NOTHING_CHANGED
+      [ "$(names)" = "AgentPlatformRuntime DailyOps" ] || stop "POLICY_LIST_CHANGED: $(names)"
+      ( umask 077; aws iam get-role-policy $R $P --query PolicyDocument --output json > "$K" 2>> "$L" ) && test -s "$K" || stop COPY_FAILED
+      [ "$(digest "$K")" = 6829449c565d8e2a20c33218c977c856de881b2932a1274bd875b2ffdc1c8f37 ] || stop POLICY_TEXT_CHANGED; echo COPY_SAVED
+      aws iam delete-role-policy $R $P 2>> "$L" || stop DELETE_FAILED; echo "DELETED $(date -u +%H:%MZ)"; sleep "${WAIT:-15}"
+      rows AFTER || echo SIM_MISMATCH_AFTER_DELETE; echo "POLICIES $(names)"; echo "UNDO: paste this block again with WANT=2" )
+    expected: >-
+      ROWS and 16 characters of the fixture's sha256; BEFORE 32 triples simulated, 0 mismatch(es).; COPY_SAVED; DELETED with the
+      time; AFTER 32 triples simulated, 0 mismatch(es).; POLICIES DailyOps; the undo line.
+    fix_if: >-
+      CLI_HISTORY_ON or a setup marker (an ABSENT or FAILED line before COPY_SAVED): nothing changed; the plan owner fixes the
+      block. SIM_MISMATCH_NOTHING_CHANGED or NO_RESULT before the deletion: nothing changed; report the printed row ids to the
+      plan owner and do not merge. POLICY_LIST_CHANGED or POLICY_TEXT_CHANGED: nothing changed; someone edited the role, so ask
+      the operator. DELETE_FAILED: nothing changed. SIM_MISMATCH_AFTER_DELETE on a control row: paste the block again with WANT=2,
+      which puts the saved copy back, and tell the plan owner; on any other row, tell the plan owner before anything else.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: After the block and before the merge, read PlatformDev's policies from the session and confirm the head to merge carries the fixture the block ran.
+    command: |-
+      N=<build PR number>; ROWS=<the 16 characters the block printed>; A=repos/otl-labs/ontheloop; H=$(gh api "$A/pulls/$N" --jq .head.sha)
+      aws iam list-role-policies --profile agent_platform --role-name PlatformDev --query 'join(`,`, PolicyNames)' --output text | sed 's/^/POLICIES /'
+      gh api -H "Accept: application/vnd.github.raw" "$A/contents/docs/contracts/iam-simulate-agent-fixture.yaml?ref=$H" | sha256sum | grep -q "^$ROWS" && echo SAME_ROWS
+    expected: POLICIES DailyOps, then SAME_ROWS.
+    fix_if: Another policy listed - do not merge; the deletion did not take or was undone. No SAME_ROWS - the fixture changed after the block, so the operator pastes the block's simulation again before the merge.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: The old sentences are gone and the twin files still match. The fast tier's approved-text binding holds the new words.
+    command: >-
+      ! grep -rn AgentPlatformRuntime terraform docs/contracts .claude scripts src && cmp terraform/CLAUDE.md terraform/AGENTS.md && echo OLD_WORDS_GONE
+    expected: exit 0 and the line OLD_WORDS_GONE.
+    expected_literals: ["OLD_WORDS_GONE"]
+    fix_if: A printed line - apply the approved words; never reword them.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: A one-time sweep of wording about a deleted policy; the check and step 2's record hold what lasts.
+test_obligations:
+  - source: scripts/checks/iam_tf/validate_agent_role_state_fence.py
+    behavior: a role agents can use without review that reads state is a finding, and the real tree has none
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_pull_request_role_that_reads_state_fails
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/checks/iam_tf/validate_secret_parameter_grants.py
+    behavior: the statement parser reports a condition, so a conditioned Deny does not clear an Allow
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_only_an_unconditioned_own_deny_clears_an_allow
+    red_green_expectation: red before (no such key), green after
+  - source: scripts/checks/iam_tf/_manifest.py
+    behavior: the check is registered in the fast tier
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_agent_role_state_fence.py::test_check_is_registered_and_reports
+    red_green_expectation: red before (not registered), green after
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: the check has a failure class
+    verification_step: 3
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: One data row; the existing taxonomy check already fails a registered check that has no class.
+  - source: scripts/ci/iam_simulate.py
+    behavior: a row that names a principal is simulated as it, with aws:PrincipalArn sent
+    verification_step: 2
+    test_selector: tests/test_iam_simulate.py::test_a_row_is_simulated_as_the_principal_it_names
+    red_green_expectation: red before (the key is ignored), green after
+  - source: docs/contracts/iam-simulate-agent-fixture.yaml
+    behavior: every identity has a denied read and write row on every protected place and one allowed control
+    verification_step: 2
+    test_selector: tests/test_iam_simulate.py::test_agent_fixture_covers_every_identity_and_protected_place
+    red_green_expectation: red before (no such file), green after
+  - source: scripts/checks/contracts/validate_iam_simulate_fixture_shape.py
+    behavior: the new fixture is held to the shape and must exist
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_iam_simulate_fixture_shape.py::TestAgentFixture
+    red_green_expectation: red before (one file is read), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the new fixture is classified
+    verification_step: 3
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: One data row; the existing classification check already fails a new contract that has no row.
+constraints:
+  - >-
+    Two things need Benjamin: his approval of the sidecar's wording (this plan's approval run), and on the build PR his own words
+    naming step 4's block. The approval of this plan does not cover the block. No code-owner file is in scope.
+  - No step signs in to AWS with a CI role from a branch; step 4 is the operator's and step 5 uses the session's own user.
+  - "The check never reads or prints a value: findings carry a root, a resource address and an action only."
+  - The boundary's list is held as a subset, not an exact set, so rec-4480's and later role changes need no edit here.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout verdict + CITE list: round 1 pending."
+  - "Start only when rec-6600 and rec-7435 are closed and PR 3566 (rec-4480) is merged or parked by the coordinator; rec-7435's build edits files beside these and its guard refuses new lines that call the drift-check AWS role the planner."
+  - "Prototype: a patch over main d945488b, handed over with the plan, with the block and its stand-in tests (12 cases on Python 3.9). It also passes merged with PR 3566's tree. Fit it to main at build time."
+  - "Unbuilt or open work near these files: PR 3566 (branch role trust), rec-6855 (terraform/personal), PR 3537 (telemetry alarms), PR 3530 (rec-6371: CLAUDE.md becomes a pointer; whoever merges second fits the approved words to the file that holds the text), PR 3511 (manifest entries). None changes a line this plan edits except PR 3530."
+  - "rec-5600: its first half is held by test_planner_has_no_pr_trust.py since rec-6600, its second half by this check; the build closes it as superseded after the merge (approved by the operator with this plan, 2026-12-22). rec-4043 stays open."
+  - "rec-5174 (run the simulation in CI) stays open; the build adds the new fixture to its context. Until it lands the static check guards every change and the fixture's header says when the operator runs it again. deploy-paths.yaml stays as it is: it is 4 bytes under its budget."
+  - "Design settled by a blind consult, 2026-12-27: tie each role's trust to the boundary's Deny, reuse the existing reader, run the live pass before the merge from the PR's head."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-6600 and rec-7435 are closed
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Read HANDOFF-implementation.md in the project folder; apply prototype.patch over main and fit it to what has merged since.
+  - Run the check on the merged tree first. If it names an identity, stop and tell the plan owner; never widen the rule.
+  - Apply the approved words from the sidecar, byte for byte, to both files; date the new fixture's and release-classification.yaml's amendment rows with the build's day.
+  - Run steps 1 to 3 and 6, graduate steps 1 and 2, open the build PR with Resolves rec-6601, and get it green and reviewed.
+  - Ask Benjamin once, on one card, for his words naming step 4's block; post the block with SRC filled in.
+  - Run step 5, then merge. Close rec-5600 as superseded through the ops portal and read both recs back.
+  - "Report: what was implemented, verification results"
+work_areas: []
+rollback: >-
+  Before or after the merge, the operator pastes step 4's block with WANT=2 to restore the policy from the saved copy. Reverting the
+  merge removes the check and the rows; nothing live depends on them.
