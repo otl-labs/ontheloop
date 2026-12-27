@@ -53,6 +53,7 @@ class Entry:
 PACKAGE_GLOBS: tuple[str, ...] = ("packages/ontheloop-py/src/**", "pyproject.toml")
 COMMON_GLOBS: tuple[str, ...] = (
     "scripts/checks/_common.py",
+    "scripts/checks/_enforces.py",
     "scripts/checks/_source_roots.py",
     "scripts/checks/_testpaths.py",
     "scripts/paths/**",
