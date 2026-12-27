@@ -35,8 +35,11 @@ _LITERAL_READERS = (
     ".pre-commit-config.y*ml",
 )
 _NOT_READ_RE = re.compile(r"\s*(?:#|//|description +=)")
-_ROOT_PREFIX = r"(?:(?<![\w./$}~*-])/?|(?<![\w./])\./|\.\./|\$\w+/|\$\{\w+\}/|\$\{\{ *github\.workspace *\}\}/)"
-_CONFIG_PATH_RE = re.compile(_ROOT_PREFIX + r"(?P<path>(?:config|ontheloop)/[\w./-]*)(?P<cut>[*?\[{$<\\]?)")
+_ROOT_PREFIX = (
+    r"(?:(?<![\w./$}~*-])/?|(?<![\w./])\./|\.\./|\$\w+/|\$\{\w+(?::?-[^}]*|%/)?\}/|\$\{(?:local|var)\.\w+\}/"
+    r"|\$\{\{ *(?:github\.workspace|env\.GITHUB_WORKSPACE) *\}\}/)"
+)
+_CONFIG_PATH_RE = re.compile(_ROOT_PREFIX + r"(?P<path>(?:config|ontheloop)/[\w./-]*)(?P<cut>[*?\[{$<%\\]?)")
 
 
 def _load_router(path: Path) -> list | str:
@@ -222,7 +225,8 @@ def _named_config_paths(text: str) -> list[tuple[int, str, bool]]:
             continue
         for match in _CONFIG_PATH_RE.finditer(line):
             partial = bool(match["cut"])
-            found.append((number, match["path"] if partial else match["path"].rstrip("./"), partial))
+            path = re.sub(r"/(?:\.?/)+", "/", match["path"])
+            found.append((number, path if partial else path.rstrip("./"), partial))
     return found
 
 

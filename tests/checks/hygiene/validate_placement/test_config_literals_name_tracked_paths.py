@@ -48,6 +48,10 @@ def _run(tmp_path: Path, files: dict[str, str]) -> list[str]:
         ("scripts/ci/a.sh", 'cat "$1/config/feature_flags.yaml"  # trailing'),
         ("scripts/ci/b.sh", 'cat "${ROOT}/config/feature_flags.yaml"'),
         ("bin/tool", 'cat "$(git rev-parse --show-toplevel)/config/feature_flags.yaml"'),
+        ("scripts/ci/c.sh", 'cat "${ROOT:-.}/config/feature_flags.yaml"'),
+        ("scripts/ci/d.sh", 'cat "${ROOT%/}/config/feature_flags.yaml"'),
+        ("terraform/personal/local.tf", 'x = file("${local.repo_root}/config/feature_flags.yaml")'),
+        (".github/workflows/c.yml", "run: cat ${{ env.GITHUB_WORKSPACE }}/config/feature_flags.yaml"),
         ("src/lambdas/a/manifest.yaml", "  - config/feature_flags.yaml"),
         (".pre-commit-config.yaml", "files: '^config/feature_flags\\.yaml$'"),
     ],
@@ -71,6 +75,9 @@ def test_reader_of_a_moved_config_file_fails(tmp_path: Path, reader: str, line: 
         "ls config/ ontheloop/areas",
         "cat config/kept_*.yaml ontheloop/${AREA}/x.yaml",
         "See config/kept_one.yaml.",
+        "cat config//./kept_one.yaml",
+        "cat config/kept_%s.yaml",
+        'file("${path.module}/config/gone.yaml")',
     ],
 )
 def test_mention_that_reads_no_missing_file_passes(tmp_path: Path, line: str) -> None:
