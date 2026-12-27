@@ -197,15 +197,23 @@ def test_deny_message_names_class_target_control_and_line() -> None:
     )
     assert "-chdir" in ap.deny_message(cwd_only)
     ambient = [ap.Denial(hit("admin-credential", "p", ambient_only=True), "approve admin-credential p")]
-    assert "AWS_PROFILE=agent_platform" in ap.deny_message(ambient)
+    assert "AWS_PROFILE=agent_platform" in ap.deny_message(ambient, on_deny_hint="agent_platform")
     default = [ap.Denial(hit("admin-credential", "p", default_only=True), "approve admin-credential p")]
-    assert "-var aws_profile=agent_platform" in ap.deny_message(default)
+    assert "-var aws_profile=agent_platform" in ap.deny_message(default, on_deny_hint="agent_platform")
     both = [*ambient, *default, ap.Denial(hit(target="/x"), "approve secret-read /x")]
-    text = ap.deny_message(both)
+    text = ap.deny_message(both, on_deny_hint="agent_platform")
     assert "AWS_PROFILE=agent_platform" not in text and "-var aws_profile" not in text
     assert text.count("approve line:") == 3
     mixed = ap.deny_message([ambient[0], default[0]])
     assert "Self-serve" not in mixed
+
+
+@pytest.mark.parametrize("hint", [None, "", ["agent_platform"]])
+def test_deny_message_without_a_hint_names_the_contract_key(hint: object) -> None:
+    ambient = [ap.Denial(hit("admin-credential", "p", ambient_only=True), "approve admin-credential p")]
+    text = ap.deny_message(ambient, on_deny_hint=hint)  # type: ignore[arg-type]
+    fix = next(line for line in text.splitlines() if line.startswith("Self-serve fix"))
+    assert "self_serve_profile" in fix and "protected-actions.yaml" in fix and "agent_platform" not in fix
 
 
 @pytest.mark.parametrize("n", [0])

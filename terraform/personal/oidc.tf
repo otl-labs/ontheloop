@@ -6,7 +6,7 @@
 # feasibility probe under agent_platform_admin).
 #
 # Two roles, split by trust:
-#   branch (write) -- refs/heads/main + refs/heads/agent/*  -> main-validate / ci-rca portal writes
+#   branch (write) -- refs/heads/main                       -> main-validate / ci-rca portal writes
 #   pr (read-only)  -- refs/pull/*                          -> PR-context read queries
 #   trusted-plan    -- tf-trusted-plan Environment + job_workflow_ref -> speculative plan (oidc_trusted_plan_role.tf)
 #   trusted-github-plan -- same Environment, github-plan workflow ref -> terraform/github plan (oidc_trusted_github_plan_role.tf)
