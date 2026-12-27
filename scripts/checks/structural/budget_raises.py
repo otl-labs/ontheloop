@@ -4,7 +4,7 @@ scripts/checks/_marker_guard.py, never a sixth copy.
 config/structural_size_budgets.yaml mixes an ordered `classes:` table (carrying scalar
 keys like `limit`/`max_line_chars`) with two flat per-file rosters (`budgets:` and
 `long_line_budgets:`), so this module declares TWO section-scoped RegistrySpecs over the
-SAME rel_path -- THE CRITICAL SEAM: make_section_extractor anchors each spec on its own
+SAME registry -- THE CRITICAL SEAM: make_section_extractor anchors each spec on its own
 top-level section and ends it at the next column-0 non-comment line, so neither
 extraction ever captures a `classes:` block scalar as a budget entry (a flat extractor
 would). Contains no local Decision-header regex, no local base reader, and no local
@@ -26,10 +26,8 @@ import yaml
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.structural import _byte_raises
 
-_REGISTRY_REL_PATH = "config/structural_size_budgets.yaml"
-
 _BUDGET_SPEC = _marker_guard.RegistrySpec(
-    rel_path=_REGISTRY_REL_PATH,
+    role="structural_size_budgets",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_section_extractor("budgets", token="raise-approved", value_type=int),
@@ -38,7 +36,7 @@ _BUDGET_SPEC = _marker_guard.RegistrySpec(
 )
 
 _LONG_LINE_SPEC = _marker_guard.RegistrySpec(
-    rel_path=_REGISTRY_REL_PATH,
+    role="structural_size_budgets",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_section_extractor("long_line_budgets", token="raise-approved", value_type=int),
@@ -93,7 +91,8 @@ def frozen_base_violations(base_text: str, current_text: str) -> list[str]:
         base_budgets, base_notes, base_deferred = _sections(base_text)
         cur_budgets, cur_notes, cur_deferred = _sections(current_text)
     except yaml.YAMLError as exc:
-        return [f"E4: {_REGISTRY_REL_PATH} did not parse as YAML ({type(exc).__name__}) -- the frozen legs could not run."]
+        where = _marker_guard.registry_rel(_BUDGET_SPEC)
+        return [f"E4: {where} did not parse as YAML ({type(exc).__name__}) -- the frozen legs could not run."]
 
     violations: list[str] = []
     for key in sorted(_frozen(base_notes)):
@@ -148,18 +147,25 @@ def validate_structural_size_budget_raises(
     "entries"), each of which a diff leg judged against its base value.
     """
     print(f"\n=== {_BUDGET_SPEC.label} ===")
-    current_path = _common.ROOT / _REGISTRY_REL_PATH
+    registry_path = _marker_guard.registry_rel(_BUDGET_SPEC)
+    current_path = _common.ROOT / registry_path
     if not current_path.exists():
-        print(f"  {_REGISTRY_REL_PATH} not found -- nothing to check.")
-        registry.skipped(f"{_REGISTRY_REL_PATH} not found")
+        print(f"  {registry_path} not found -- nothing to check.")
+        registry.skipped(f"{registry_path} not found")
         return
 
-    base_text = (base_reader or _marker_guard.default_base_reader)(_REGISTRY_REL_PATH)
+    outer = base_reader or _marker_guard.default_base_reader
+    key = _marker_guard.base_registry_rel(_BUDGET_SPEC, outer)
+    base_text = outer(key)
+
+    def reader(rel: str) -> Optional[str]:
+        return base_text if rel == key else outer(rel)
+
     current_text = current_path.read_text(encoding="utf-8")
     violations = (
-        _marker_guard.check_diff(_BUDGET_SPEC, base_reader=lambda _rel: base_text)
+        _marker_guard.check_diff(_BUDGET_SPEC, base_reader=reader)
         + _marker_guard.check_present_markers(_BUDGET_SPEC)
-        + _marker_guard.check_diff(_LONG_LINE_SPEC, base_reader=lambda _rel: base_text)
+        + _marker_guard.check_diff(_LONG_LINE_SPEC, base_reader=reader)
         + _marker_guard.check_present_markers(_LONG_LINE_SPEC)
         + _frozen_leg(base_text, current_text)
         + _byte_raises.violations(base_text, base_reader)
