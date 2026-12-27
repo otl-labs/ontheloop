@@ -1,0 +1,183 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: glossary-check-gaps-are-pinned
+intent: >-
+  A rule of the glossary check cannot be lost without a red test: the two behaviours that no test asserts get one, and ten defect cases that
+  have proved nothing since the amendment rule came in prove their defect again (rec-7376). The check's skip reason, its docstrings and the
+  rows file's rule say what the check does (rec-7377).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-glossary-check-gaps-are-pinned.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7376 (Medium), a follow-up of rec-7035 and rec-7338. No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/validate_glossary.py
+    action: Modify
+    purpose: >-
+      (1) When docs/AGENTS.md or a Decision file does not decode, the skip reason names that document, as the FAIL line already does;
+      _BadDocument carries the path and the cause as its two args, and the printed line keeps its form. (2) The module docstring's SHAPE
+      part names the amendment_log rule, and validate_glossary's docstring names the amendment-row leg. No rule changes.
+    new_imports: []
+  - file: tests/checks/contracts/test_validate_glossary.py
+    action: Modify
+    purpose: >-
+      Two new tests, a rows file with no rows list (missing, null) fails without raising, and the amendment finding stands beside a shape
+      finding. test_unloadable_contract_fails_and_skips also takes an undecodable docs/AGENTS.md and compares the skip reason, where it
+      counted one. The helper _save adds its own amendment_log row, so that a defect case fails for its defect alone. The finding that two
+      rows of _STOCK_DEFECTS repeat becomes one constant, which makes room. No case is removed.
+  - file: ontheloop/glossary/read_as.yaml
+    action: Modify
+    purpose: >-
+      read_as.rule says that a contract's amendment_log row may be compacted, where it says any row may: the check refuses it for this file.
+      One new amendment_log row for that change.
+bundled_recommendations: [rec-7376, rec-7377]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A check, its tests and one sentence of a data file; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A rows file whose read_as has no rows list, missing or null, fails with its finding and does not raise; a test drives both.
+  - A shape finding does not hide the finding on a change with no new amendment_log row; a test asserts both in one run.
+  - With the identifiers and read_as rules taken out of the check, ten cases of test_rejects_shape_defect fail; at the merge base none does.
+  - When docs/AGENTS.md does not decode, the recorded skip reason names AGENTS.md, not glossary.yaml.
+  - read_as.rule allows compaction for a contract's amendment_log row only, and the check passes on the changed file.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Both recs' acceptance tests.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_glossary.py::test_a_rows_file_with_no_rows_list_fails_without_raising
+      tests/checks/contracts/test_validate_glossary.py::test_the_amendment_finding_stands_beside_a_shape_finding
+      && bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_glossary.py::test_unloadable_contract_fails_and_skips -k AGENTS
+    expected: 3 passed, then 1 passed; red before (the first two tests are not found, the third has no such case).
+    fix_if: a case fails; correct the check or the case, never the asserted finding
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Three faults are put into the check in a scratch worktree, one at a time. At the merge base two of them leave the defect cases or the
+      whole suite green; on the build each turns its own cases red. Local session, no cloud identity; about 2 minutes.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      F=scripts/checks/contracts/validate_glossary.py; T=tests/checks/contracts/test_validate_glossary.py
+      suite() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q -n 4 $T > "$O/log" 2>&1 || true; grep '^FAILED' "$O/log" | sed 's/.*:://; s/ - .*//' | sort > "$O/red"; tail -n 1 "$O/log" | grep " passed"; }
+      broken() { sed -i "$1" $F; if git diff --quiet -- $F; then exit 1; fi; suite; git checkout -q -- $F; }
+      no_rows_rules='s/^    return out + _identifiers(rows) + _read_as(.*$/    return out/'
+      only_when_clean='s/^        findings += _amendment_retention/        findings += [] if not clean else _amendment_retention/'
+      counts_anyway='0,/^    if clean:$/s//    if True:/'
+      cd "$W"
+      broken "$no_rows_rules"; if grep -q test_rejects_shape_defect "$O/red"; then exit 1; fi
+      broken "$only_when_clean"; test ! -s "$O/red"
+      git checkout -q --detach "$(git -C "$R" rev-parse HEAD)"
+      suite; test ! -s "$O/red"
+      broken "$no_rows_rules"; test "$(grep -c test_rejects_shape_defect "$O/red")" = 10
+      broken "$only_when_clean"; grep -qx test_the_amendment_finding_stands_beside_a_shape_finding "$O/red"
+      broken "$counts_anyway"; test "$(grep -c test_a_rows_file_with_no_rows_list_fails_without_raising "$O/red")" = 2
+      echo gaps_pinned
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: the merge base already turns red for a fault, then it has the change; a fault no longer applies, then its sed line has to follow the source; or a build run stays green, then the case still fails for another reason
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which has the change once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The changed module is fully covered, and its suite and its neighbours pass. Local session, no cloud identity; about 1 minute.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files scripts/checks/contracts/validate_glossary.py
+      bin/venv-python -m pytest -q -n 4 tests/checks/contracts/test_validate_glossary.py tests/checks/contracts/test__glossary_stock.py tests/checks/contracts/test__glossary_words.py tests/ops_data_portal/test_advisory_lints.py
+      echo neighbours_hold
+    expected: both commands pass and the last line prints. Run it on the committed build.
+    fix_if: a changed line is not covered, then add its case; or a present test fails, then correct the check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites that every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: The rule of the rows file allows compaction for a contract's row only.
+    command: >-
+      bin/venv-python -c "import yaml; rule = yaml.safe_load(open('ontheloop/glossary/read_as.yaml', encoding='utf-8'))['read_as']['rule'];
+      assert \"except that a contract's may be compacted to a terse row under Decision 275 clause 4\" in rule"
+    expected: exit 0; red before.
+    fix_if: the sentence reads otherwise; write it as the command has it
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: One sentence of prose; a standing check on it would only pin its wording.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/contracts/validate_glossary.py
+    behavior: the skip reason names the document that does not decode
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_glossary.py::test_unloadable_contract_fails_and_skips
+    red_green_expectation: red before for the new AGENTS.md case (the reason names glossary.yaml), green after
+  - source: scripts/checks/contracts/validate_glossary.py
+    behavior: a rows file with no rows list fails without raising
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_glossary.py::test_a_rows_file_with_no_rows_list_fails_without_raising
+    red_green_expectation: green on the present check, which already behaves so; red under step 2's third fault
+  - source: scripts/checks/contracts/validate_glossary.py
+    behavior: the amendment finding is reported beside a shape finding
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_glossary.py::test_the_amendment_finding_stands_beside_a_shape_finding
+    red_green_expectation: green on the present check, which already behaves so; red under step 2's second fault
+  - source: ontheloop/glossary/read_as.yaml
+    behavior: the rule allows compaction for a contract's amendment_log row only
+    verification_step: 4
+    command: >-
+      bin/venv-python -c "import yaml; rule = yaml.safe_load(open('ontheloop/glossary/read_as.yaml', encoding='utf-8'))['read_as']['rule'];
+      assert \"except that a contract's may be compacted to a terse row under Decision 275 clause 4\" in rule"
+    red_green_expectation: red before (any top-level row may be compacted), green after
+constraints:
+  - No test case, assertion or exception is removed or loosened (Decision 235); the one changed assertion compares the reason where it counted one.
+  - No rule of the check changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Reproduced on main af0201aa: with _identifiers and _read_as taken out of _rows_shape, all 19 cases of test_rejects_shape_defect pass. Ten of them change the rows file through _save, which adds no log row, so the amendment finding of rec-7338 fails the check for them."
+  - "rec-7377 item 3: rows_file_messages refuses any rewrite of an old row in this file and in the population rows file (Decision 275 clause 4 speaks of contracts). The sentence now says contracts, so both files follow without being named."
+  - "Size: the test file is at 489 of 500 lines and the trial build measured 497. A build that needs more folds cases; no budget raise. The next plan that adds to this file has to split it first."
+  - "The changed assertion is a weakening candidate: the build records test_unloadable_contract_fails_and_skips as refactor, citing itself, in weakening_dispositions."
+  - "rec-7234 (each identifiers defect tied to its own message) stays open: step 2 shows that the cases catch the lost rules again, and the message table it asks for does not fit under the size limit."
+  - "Graduated shards kept as they are (their tests keep their names and cases): glossary-lint-flags-unqualified-word, glossary-lint-ignores-older-text, glossary-shape-requires-term-fields, glossary-stock-legs-fail-check, glossary-sweep-acceptance."
+  - "red_overlap 2026-12-27 on a194a8d1: clear. No open pull request and no other unbuilt plan edits these three files."
+  - "Beside the running build of PLAN-broken-rows-file-is-named (rec-7228): no shared file. It makes a log row's date a real YYYY-MM-DD, which every row written here has; it runs this test file as a neighbour. Either may merge first."
+  - "Prototype: /mnt/project-files/project-config/rec-7376/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The tests and the helper first; see the AGENTS.md case fail.
+  - scripts/checks/contracts/validate_glossary.py, the skip reason and the docstrings.
+  - ontheloop/glossary/read_as.yaml, the sentence and its log row.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7376 and rec-7377; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
