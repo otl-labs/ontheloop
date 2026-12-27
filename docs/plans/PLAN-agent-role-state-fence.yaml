@@ -21,7 +21,10 @@ scope:
   - file: scripts/checks/iam_tf/validate_agent_role_state_fence.py
     action: Create
     purpose: >-
-      The check, over every Terraform root. It sorts each role by its trust; a trust it cannot read counts as agent-reachable. An
+      The check, over every Terraform root. It sorts each role by its trust; a trust it cannot read (a templatefile, a
+      local, a wildcard or group principal) counts as agent-reachable. Three operator identities are a closed list by address, not by
+      their trust: bootstrap's platform_admin, and organization's organization_admin and org_admin_operator (the operator
+      tier of Decisions 202 and 256). Any other role there is sorted like the rest. An
       agent-reachable role carries the CI boundary, is named in the boundary's DenyCiAgentRoleStatePlanAndTranscriptIO, and has no
       Allow that reaches a protected place past its own unconditioned Denies. PlatformDev and the agent session user are held by
       name on their own Denies. A policy resource that names its role any other way than by reference is a finding (rec-5600's
@@ -82,7 +85,7 @@ acceptance_criteria:
   - The check runs in the fast tier and passes on the real tree; a new role that pull requests can use fails it until the role is fenced.
   - All 32 simulation rows match live AWS before and after the deletion.
   - PlatformDev's live inline policies are DailyOps alone.
-  - No live document says a PlatformDev policy sits outside code.
+  - AgentPlatformRuntime is named nowhere under terraform, docs/contracts, .claude, scripts or src (step 6's search).
   - rec-6601's acceptance command passes (step 1).
 verification_plan:
   - step: 1
@@ -136,7 +139,7 @@ verification_plan:
       green and its code review has passed. The build fills SRC with that head. The block runs the 32 rows, stops with nothing
       changed unless all match, checks that PlatformDev's policies and the text to delete are what this plan read, saves a copy in
       the operator's CloudShell home folder, deletes the one policy and runs the rows again. It prints markers, row ids, policy
-      names and one undo line, never an ARN, an account id or a policy's text; errors go to $HOME/arf.err, read in CloudShell only. The deletion, and the undo, send the IAM-change alert email (Decision 202); tell the operator it is expected.
+      names and one undo line, never an ARN (an error's text is masked), an account id or a policy's text; errors go to $HOME/arf.err, read in CloudShell only. The deletion, and the undo, send the IAM-change alert email (Decision 202); tell the operator it is expected.
     command: |-
       ( set -o pipefail; SRC=FULL_BUILD_PR_HEAD_SHA; WANT=1; G=https://github.com/otl-labs/ontheloop.git
       W="${TMPDIR:-/tmp}/arf"; L="$HOME/arf.err"; K="$HOME/AgentPlatformRuntime.json"; rm -rf "$W"; mkdir -p "$W/py"; : > "$L"; trap 'rm -rf "$W"' EXIT
@@ -149,12 +152,12 @@ verification_plan:
       if [ "$WANT" = 2 ]; then test -s "$K" || stop COPY_MISSING; aws iam put-role-policy $R $P --policy-document "file://$K" 2>> "$L" || stop UNDO_FAILED; echo "UNDONE policies: $(names)"; exit 0; fi
       git init -q "$W/repo" 2>> "$L"; cd "$W/repo" || stop CLONE_FAILED
       { git fetch -q --depth 1 "$G" "$SRC" && git checkout -q --detach FETCH_HEAD; } 2>> "$L" || stop CLONE_FAILED
-      python3 -c 'import boto3' 2>> "$L" || stop BOTO3_ABSENT
+      command -v jq > /dev/null || stop JQ_ABSENT; python3 -c 'import boto3' 2>> "$L" || stop BOTO3_ABSENT
       export PYTHONPATH="$W/py" PYTHONDONTWRITEBYTECODE=1
       python3 -c 'import yaml' 2>> "$L" || { printf '%s' 'pyyaml==6.0.3 b30236e45cf30d2b8e7b3e85881719e98507abed1011bf463a8fa23e9c3e98a8 9c7708761fccb9397fe64bbc0395abcae8c4bf7b0eac081e12b809bf47700d0b 10892704fc220243f5305762e276552a0395f7beb4dbf9b14ec8fd43b57f126c b8bb0864c5a28024fac8a632c443c87c5aa6f215c0b126c449ae1a150412f31d 9149cad251584d5fb4981be1ecde53a1ca46c891a79788c0df828d2f166bda28 ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c 0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6 501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7 c458b6d084f9b935061bc36216e8a69a7e293a2f1e68bf956dcd9e6cbcd143f5 3c5677e12444c15717b902a5798264fa7909e41153cdf9ef7ad571b704a63dd9 0150219816b6a1fa26fb4699fb7daa9caf09eb1999f3b70fb6e786805e80375a' | sed 's/ / --hash=sha256:/g' > "$W/req.txt"
         python3 -m pip install -q --disable-pip-version-check --target "$W/py" --no-deps --only-binary=:all: --require-hashes -r "$W/req.txt" >> "$L" 2>&1 && python3 -c 'import yaml' 2>> "$L" || stop PYYAML_ABSENT; }
       F=docs/contracts/iam-simulate-agent-fixture.yaml; REGION=$(sed -nE 's/^    region: *([a-z]{2}(-[a-z]+)+-[0-9]) *(#.*)?$/\1/p' ontheloop/project.yaml); [ -n "$REGION" ] || stop REGION_MISSING
-      rows() { python3 -m scripts.ci.iam_simulate --region "$REGION" --fixture "$F" > "$W/rows.txt" 2>> "$L"; local rc=$?; grep -E '^  MISMATCH  ' "$W/rows.txt" | cut -c1-200; echo "$1 $(grep -E 'triples simulated' "$W/rows.txt" || echo NO_RESULT)"; return $rc; }
+      rows() { python3 -m scripts.ci.iam_simulate --region "$REGION" --fixture "$F" > "$W/rows.txt" 2>> "$L"; local rc=$?; grep -E '^  MISMATCH  ' "$W/rows.txt" | sed -E 's/arn:[^ ,;)]*/ARN/g' | cut -c1-200; echo "$1 $(grep -E 'triples simulated' "$W/rows.txt" || echo NO_RESULT)"; return $rc; }
       echo "ROWS $(sha256sum "$F" | cut -c1-16)"; rows BEFORE || stop SIM_MISMATCH_NOTHING_CHANGED
       [ "$(names)" = "AgentPlatformRuntime DailyOps" ] || stop "POLICY_LIST_CHANGED: $(names)"
       ( umask 077; aws iam get-role-policy $R $P --query PolicyDocument --output json > "$K" 2>> "$L" ) && test -s "$K" || stop COPY_FAILED
@@ -247,16 +250,30 @@ context:
   - "Decision-scout round 1: FLAGS_FOUND, no BLOCK. CITE: 143, 202, 223, 235, 237, 238, 244, 246, 247, 256, 257, 277, 283, 285. Decisions triaged: 266 of 266. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5."
   - "NOTE 258 (cl.3, with 273 cl.6): folded. Naming a new role in the boundary's Deny grows the boundary, which is the operator's decision (rec-6090 owns the split), so the finding text says so. This plan does not touch the boundary."
   - "NOTE 275 (cl.3): folded. The new fixture is a second subject, what the identities agents use may do, beside the apply role's own grants; its envelope says so."
-  - "Start only when rec-6600 and rec-7435 are closed and PR 3566 (rec-4480) is merged or parked by the coordinator; rec-7435's build edits files beside these and its guard refuses new lines that call the drift-check AWS role the planner."
-  - "Prototype: a patch over main d945488b, handed over with the plan, with the block and its stand-in tests (12 cases on Python 3.9). It also passes merged with PR 3566's tree. Fit it to main at build time."
+  - "Start only when rec-6600 and rec-7435 are closed and PR 3566 (rec-4480) is merged or parked by the coordinator. If rec-6371's build (plan PR 3530, CLAUDE.md becomes a pointer) lands first, the approved words move to another file, so the plan owner re-anchors the sidecar and the operator approves it again (Decision 246 cl.2). rec-7435's build edits files beside these and its guard refuses new lines that call the drift-check AWS role the planner."
+  - "Prototype: a patch over main d945488b, handed over with the plan, with the block and its stand-in tests (14 cases on Python 3.9). It also passes merged with PR 3566's tree. Fit it to main at build time."
   - "Prototype fast tier, 2026-12-27: clean; it selected 420 test modules, so breadth is breadth_waived (708 s locally, non-test half 138 s)."
-  - "Unbuilt or open work near these files: PR 3566 (branch role trust), rec-6855 (terraform/personal), PR 3537 (telemetry alarms), PR 3530 (rec-6371: CLAUDE.md becomes a pointer; whoever merges second fits the approved words to the file that holds the text), PR 3511 (manifest entries). None changes a line this plan edits except PR 3530."
+  - "Unbuilt or open work near these files: PR 3566 (branch role trust), rec-6855 (terraform/personal), PR 3537 (telemetry alarms), PR 3530 (above), PR 3511 (manifest entries). None changes a line this plan edits except PR 3530."
   - "rec-5600: its first half is held by test_planner_has_no_pr_trust.py since rec-6600, its second half by this check; the build closes it as superseded after the merge (approved by the operator with this plan, 2026-12-22). rec-4043 stays open."
   - "rec-5174 (run the simulation in CI) stays open; the build adds the new fixture to its context. Until it lands the static check guards every change and the fixture's header says when the operator runs it again. deploy-paths.yaml stays as it is: it is 4 bytes under its budget."
   - "Design settled by a blind consult, 2026-12-27: tie each role's trust to the boundary's Deny, reuse the existing reader, run the live pass before the merge from the PR's head."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:99b4993084dd80762be2007776644fafc7f58dfd71a89db5a3c5da404d68c6df"}
   - {gate: wording-check, round: 1, verdict: PASS, digest: a4fbd2bc35f22ca9b41e680c0ca3722483208f7c281c906f602acaaed6e69ae4, base: 6cd4b9726aad716c652ed013cf70eff8925957c3, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161232443631"
+    findings:
+      - {id: "5d:scope[scripts/checks/iam_tf/validate_agent_role_state_fence.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_agent_role_state_fence.py].purpose", subject: "The row names the three operator identities held by address, organization_admin among them; red cases cover a templatefile trust and a wildcard principal", disposition: fixed}
+      - {id: "5d:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "The two graduated records and the examined() declaration are named", disposition: fixed}
+      - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "The start condition says a re-anchored sidecar needs a fresh approval", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "The criterion is now the search step 6 runs", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].action", severity: nit, origin: judgement, anchor: "verification_plan[step=4].action", subject: "The block masks ARNs in error text and stops with JQ_ABSENT when jq is missing", disposition: fixed}
+      - {id: "12n:scope[docs/contracts/release-classification.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/release-classification.yaml].purpose", subject: "The build measures the file before adding its rows", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-6600 and rec-7435 are closed
@@ -268,7 +285,9 @@ execution_steps:
   - Read HANDOFF-implementation.md in the project folder; apply prototype.patch over main and fit it to what has merged since.
   - Run the check on the merged tree first. If it names an identity, stop and tell the plan owner; never widen the rule.
   - Apply the approved words from the sidecar, byte for byte, to both files; date the new fixture's and release-classification.yaml's amendment rows with the build's day.
-  - Run steps 1 to 3 and 6, graduate steps 1 and 2, open the build PR with Resolves rec-6601, and get it green and reviewed.
+  - Measure release-classification.yaml (48,251 of 49,152 bytes on 2026-12-27) before adding its two rows; if they do not fit, compact its amendment_log with scripts.checks.contracts.amendment_compact, never a raise.
+  - The check declares what it examined through registry.examined (Decision 170). Steps 1 and 2 graduate to ontheloop/verification_registry/entries/agent-role-state-fence.yaml and iam-simulate-agent-fixture-covers-identities.yaml.
+  - Run steps 1 to 3 and 6, write those two records, open the build PR with Resolves rec-6601, and get it green and reviewed.
   - Ask Benjamin once, on one card, for his words naming step 4's block; post the block with SRC filled in.
   - Run step 5, then merge. Close rec-5600 as superseded through the ops portal and read both recs back.
   - "Report: what was implemented, verification results"
