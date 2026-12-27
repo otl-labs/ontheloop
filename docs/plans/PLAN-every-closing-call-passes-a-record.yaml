@@ -1,0 +1,130 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: every-closing-call-passes-a-record
+intent: >-
+  The census of machine closers judges every update_rec call, so a module that closes one rec with its record cannot also close another without
+  one, and the synthetic-rec workflow is read as Python, not searched for words. Today one recorded call hides every other call in its module
+  (rec-6946, rec-7024).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-every-closing-call-passes-a-record.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6946 and rec-7024 (Low, ws-release-prep), code review findings of PR 3541. No tier_item is
+  claimed.
+closes_criteria: []
+cites: [dec:201, dec:235, dec:308, dec:316]
+amends: []
+introduces: []
+scope:
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: >-
+      test_every_closing_call_passes_a_record judges each update_rec call of a bound module. A call that passes no record is accepted only when
+      its update is a literal dict with no status key, in the call or last assigned before it. An acceptance_verdict of None is no record. The two
+      calls whose update the source cannot show are listed in UNREAD_UPDATES by module and function, compared exactly, a duplicate included.
+      test_a_call_without_a_record_is_judged pins the rule on short sources. test_workflow_pin_checks_the_passed_record parses the Python in
+      dedup-probe.yml. test_every_closer_is_verdict_bound asserts its three conditions itself in place of calling two other tests. The parsed
+      trees are read once per run. Every other test stays as it is.
+bundled_recommendations: [rec-6946, rec-7024]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Tests that read source files; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A second update_rec call that writes status with no record, added to a bound module that already passes one, fails test_every_closing_call_passes_a_record.
+  - FINGERPRINT set to another value in dedup-probe.yml, or a close there without the synthetic-probe record, fails test_workflow_pin_checks_the_passed_record.
+  - No existing assertion is removed or loosened, and only tests/test_machine_closer_census.py changes, beside step 1's registry shard.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two recs' acceptance tests by node id, with the rule's own cases.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_machine_closer_census.py::test_every_closing_call_passes_a_record
+      tests/test_machine_closer_census.py::test_a_call_without_a_record_is_judged
+      tests/test_machine_closer_census.py::test_workflow_pin_checks_the_passed_record
+    expected: exit 0; red before (none of the three is on main)
+    fix_if: a real call is reported, then pass its record or write its update as a literal; never widen UNREAD_UPDATES to get green
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: every-closing-call-passes-a-record
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Four faults, one at a time, in a scratch worktree of the committed build. Each turns exactly the named test red. Local session, no cloud
+      identity; about two minutes.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d)
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"
+      T=tests/test_machine_closer_census.py; P=scripts/ci_rca/probe_health.py; Y=.github/workflows/dedup-probe.yml
+      run() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q "$T" -k "closing_call or workflow or verdict_bound" > "$O/log" 2>&1 || true; tail -n 1 "$O/log"; }
+      fault() { if git diff --quiet; then echo "fault not applied"; exit 1; fi; run; git checkout -q -- .; test "$(grep -c '^FAILED' "$O/log")" = 1; grep -q "^FAILED $T::$1" "$O/log"; }
+      run; test "$(grep -c '^FAILED' "$O/log")" = 0; grep -q '6 passed' "$O/log"
+      sed -i 's/^            update_rec(existing\["id"\], updates, profile=profile)$/&\n            update_rec(existing["id"], {"status": "closed"}, profile=profile)/' $P; fault test_every_closing_call_passes_a_record
+      sed -i 's/^            update_rec(existing\["id"\], updates, profile=profile)$/            updates["status"] = "closed"\n&/' $P; fault test_every_closing_call_passes_a_record
+      sed -i 's/FINGERPRINT = SYNTHETIC_PROBE_FINGERPRINT$/FINGERPRINT = "x"  # SYNTHETIC_PROBE_FINGERPRINT/' $Y; fault test_workflow_pin_checks_the_passed_record
+      sed -i 's/acceptance_verdict=basis_record_for(rec_id, SYNTHETIC_PROBE))/acceptance_verdict=None)/' $Y; fault test_workflow_pin_checks_the_passed_record
+      echo every_call_judged
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: a fault is not applied, then its sed line has to follow the source; or it turns another test red or none, then the test does not prove its rule
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations: []
+constraints:
+  - No file under scripts/, src/ or .github/ changes, and no assertion is removed or loosened (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 6df3c8a5: a recordless close added to probe_health.py leaves all 19 census tests green, and FINGERPRINT set to a literal leaves the 51 tests of test_closure_basis.py green."
+  - "At run time update_rec refuses such a close (closure_gate.assert_closure_basis), so today the fault is a red scheduled job, not a wrong close. This check moves the red to the pull request."
+  - "Fork settled by a blind consult 2026-12-27: judge the update from the source and pin only what cannot be read, over counting calls or pinning every one. Brief: /mnt/project-files/project-config/rec-6946/advisor-brief/BRIEF.md."
+  - "Not caught, by design: update_rec under another name, a record that is None at run time, cli.py's double-star argument (test_closure_verdict.py proves it). The run-time gate holds those."
+  - "Prototype: /mnt/project-files/project-config/rec-6946/PROTOTYPE.diff. On it all census tests passed and steps 1 and 2 held; validate_weakening_candidates lists nothing."
+  - "Reading the trees once cuts the file's run from about 60 s to about 27 s on this container, with the new tests in."
+  - "Kept shards, nodes unchanged: closure-basis-gate-and-census, every-close-carries-a-record, every-close-carries-a-record-gate, rec-pause-and-blockers, refused-close-ends-red."
+  - "Open work on the same file: the rec-5501 build (PR 2897) adds one CLOSERS row; whichever merges second takes main in. PLAN-closable-workflow-filings and PLAN-package-installed-everywhere edit dedup-probe.yml but neither its close nor its FINGERPRINT line. Draft plan PR 3673 edits test_closure_basis.py, so the workflow test lives here."
+  - "red_overlap 2026-12-27 on 6df3c8a5: clear, no reds."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 201, 235, 308, 316. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.8 2/5 -- Autonomy rises with measured verification coverage, and this closes a blind spot in the check on unattended closers. It is a small tightening of an existing test behind a runtime gate that already refuses, not a step on the ladder."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7ce28386cc0f7d42647d93c5c9ae99e4f2553a2a551c52b70ab34bed644a4de5"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161054074484"
+    findings:
+      - {id: "5d:scope[tests/test_machine_closer_census.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/test_machine_closer_census.py].purpose", subject: "A key stored on the update variable, a method call on it, a spread or a branch that assigns it makes the update unreadable, so the call is reported; the prototype and its cases do this", disposition: build-note}
+      - {id: "5d:scope[tests/test_machine_closer_census.py].purpose:cli", severity: nit, origin: judgement, anchor: "scope[tests/test_machine_closer_census.py].purpose", subject: "cli.py's call is not in UNREAD_UPDATES: it is of the attested class, whose double-star argument counts as the record, as _carries_record already reads it", disposition: build-note}
+      - {id: "5d:scope[tests/test_machine_closer_census.py].purpose:verdict-bound", severity: nit, origin: judgement, anchor: "scope[tests/test_machine_closer_census.py].purpose", subject: "The three conditions: no caller unlisted or stale in CLOSERS, every bound module passes a record, and update_rec refuses a close with no record (already asserted there)", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Before the push, read git diff --stat against main and run validate_weakening_candidates on the build diff; it lists no candidate", disposition: build-note}
+      - {id: "10:context:unread-updates", severity: nit, origin: judgement, anchor: "context[9]", subject: "UNREAD_UPDATES lists updates, not closers without a record; say in its comment that neither call is known to close", disposition: build-note}
+      - {id: "5d:context:untraced", severity: nit, origin: judgement, anchor: "context[0]", subject: "The timings and the green counts are measurements on 6df3c8a5, not pins", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_machine_closer_census.py, the per-call rule with its cases, the workflow test, and the direct assertions.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6946 and rec-7024; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; only one test file and its registry shard change.
