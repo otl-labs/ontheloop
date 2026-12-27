@@ -48,10 +48,11 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.hygiene._declaring_coverage import CheckCoverage, is_fully_declared, measure_check
+from scripts.paths import contract_rel
 
 _GRAMMAR_FIELDS: tuple[str, ...] = ("checks", "success_exits", "declared", "undeclared", "undecidable")
 _TRIAL_VALUES: dict[str, int] = dict.fromkeys(_GRAMMAR_FIELDS, 0)
-_CONTRACT_REL_PATH = "docs/contracts/check-accounting.yaml"
+_CONTRACT_NAME = "check-accounting.yaml"
 _CONTRACT_KEY = "path_aware_declaring_coverage"
 _GRAMMAR_FIELD = "fleet_line_grammar"
 _OUTSIDE_BOUND_NOTE = "-- outside the measured bound, no declared/undeclared figures"
@@ -95,7 +96,7 @@ def report_grammar(contract_path: Path | None = None) -> str | None:
     Only named exception classes are caught, never a bare except. The caller then declares
     skipped(reason) rather than inventing a fallback template.
     """
-    path = contract_path if contract_path is not None else _common.ROOT / _CONTRACT_REL_PATH
+    path = contract_path if contract_path is not None else _common.ROOT / contract_rel(_CONTRACT_NAME)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -150,10 +151,10 @@ def validate_declaring_coverage(
     `rows` / `contract_path` are injection seams: `rows` substitutes a synthetic fleet for the
     live walk, `contract_path` repoints the grammar read at a fixture contract.
     """
-    print(f"\n=== Path-aware declaring coverage ({_CONTRACT_REL_PATH}, report-only) ===")
+    print(f"\n=== Path-aware declaring coverage ({contract_rel(_CONTRACT_NAME)}, report-only) ===")
     grammar = report_grammar(contract_path)
     if grammar is None:
-        reason = f"{_CONTRACT_REL_PATH}: {_CONTRACT_KEY}.{_GRAMMAR_FIELD} unavailable -- no report line emitted"
+        reason = f"{contract_rel(_CONTRACT_NAME)}: {_CONTRACT_KEY}.{_GRAMMAR_FIELD} unavailable -- no report line emitted"
         print(f"  SKIP: {reason}")
         registry.skipped(reason)
         return
