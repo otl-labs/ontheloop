@@ -19,15 +19,20 @@ scope:
   - file: .github/workflows/persona-verdict.yml
     action: Modify
     purpose: >-
-      terraform-plan-trusted joins the workflow_run upstreams; the concurrency group gains the upstream's event, so a Terraform
-      review and the other personas' run never cancel each other; run-fallback also accepts a pull_request_target upstream. The
-      run job does not. No line is added.
+      terraform-plan-trusted joins the workflow_run upstreams. run-fallback starts on a pull_request_target upstream, and that
+      event is a third way to meet its last condition, beside primary_outage and fallback_drill, because the run job keeps its
+      own condition and so is skipped on that event and writes no output. The concurrency group already holds the upstream's
+      path, which keeps a Terraform review and the other personas' run apart; its branch part now covers pull_request_target as
+      well as pull_request, so a newer plan run of a branch replaces the older review. No line is added.
   - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
     action: Modify
     purpose: The pinned upstream list and concurrency group say the same.
   - file: scripts/checks/ci_guards/_persona_verdict_fallback.py
     action: Modify
-    purpose: The pinned run-fallback condition gains the trusted plan's event; the run job's pinned condition is unchanged.
+    purpose: >-
+      The pinned run-fallback condition gains the trusted plan's event in both places. run_fallback_condition swaps the
+      pull_request term in the keyed_if string it is handed for the pair, and OUTAGE_DISJUNCT gains pull_request_target, so the
+      constants in _persona_verdict_keyed.py, the run job's pinned condition among them, stay as they are.
   - file: scripts/checks/ci_guards/validate_persona_trigger_policy.py
     action: Modify
     purpose: >-
@@ -51,8 +56,9 @@ scope:
   - file: scripts/personas/post_verdict.py
     action: Modify
     purpose: >-
-      The summary carries the reviewer's one-sentence reason. When the route step left a binding, the check text starts with one
-      machine line, clear of the 60,000 character cap: the binding, a SHA-256 of each input, the contract version and the image digest, which rec-6529 will read.
+      The summary carries the reviewer's one-sentence reason. When the route step left a binding, one machine line,
+      persona-verdict-binding, is among the check text's first two lines (only the findings line may stand above it), clear of the
+      60,000 character cap: the binding, a SHA-256 of each input, the contract version and the image digest, which rec-6529 will read.
       A verdict whose first role is the fallback one is not marked as a fallback.
   - file: scripts/personas/terraform_review/handover.py
     action: Create
@@ -79,10 +85,12 @@ scope:
     purpose: The one admitted upstream, its near misses, and a second file with an upstream's name.
   - file: tests/checks/ci_guards/test__persona_verdict_fallback.py
     action: Modify
-    purpose: A run-fallback condition without the trusted plan, and a run job that takes it, each fail.
+    purpose: >-
+      A run-fallback condition without the trusted plan, and a run job that takes it, each fail. The live conditions are worked
+      out for a trusted plan run, whose run job is skipped, for one that handed nothing over, and for a pull_request run.
   - file: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py
     action: Modify
-    purpose: The trusted plan among the upstreams, and the event in the concurrency group.
+    purpose: The trusted plan among the upstreams, and its branch in the concurrency group.
   - file: tests/persona_contracts/test_terraform_plan_reviewer_contract.py
     action: Modify
     purpose: The node that said nothing starts the reviewer becomes the one that says only the trusted plan does.
@@ -95,7 +103,7 @@ acceptance_criteria:
   - A digest an earlier attempt of the same plan run left behind is never read (rec-7070)
   - No other pull_request_target workflow can start a verdict job, and the primary run job never accepts that event
   - The check is not required, has no gates row and no override route, and the merge-time reviewer is unchanged
-  - The check text names the saved plan, the digest, each input, the contract version and the image the verdict came from
+  - The check text's persona-verdict-binding line names the saved plan, the digest, each input, the contract version and the image the verdict came from
   - The two upstream nodes and the no-route node are replaced by nodes that assert the new upstream, event and route
   - The first terraform/personal pull request after the merge shows the check, and its run is in telemetry with full text, with at most 8 model calls of its 10 turns and a job of at most 8 minutes against its 600 seconds
   - No comment in a changed .tf file reaches the reviewer, wherever Terraform reads one; a file whose comments cannot be removed is refused (rec-7259)
@@ -127,9 +135,11 @@ verification_plan:
       bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_the_trusted_plan_is_the_one_pull_request_target_upstream"
       "tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_a_second_file_with_an_upstreams_name_is_refused"
       "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_the_live_file_takes_the_trusted_terraform_plan"
-      "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_event_group_are_required"
+      "tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_branch_group_are_required"
+      "tests/checks/ci_guards/test__persona_verdict_fallback.py::test_the_trusted_plan_starts_only_the_run_fallback_job"
+      "tests/checks/ci_guards/test__persona_verdict_fallback.py::test_run_fallback_shape_is_closed"
       "tests/persona_contracts/test_terraform_plan_reviewer_contract.py::test_only_the_trusted_plan_starts_it" -q
-    expected: all pass; red before the change (the nodes are new)
+    expected: all pass; red before the change (every node but test_run_fallback_shape_is_closed is new, and that one gains two cases)
     expected_literals: [" passed"]
     fix_if: a rule admits more than the one workflow; narrow it
     hermetic: true
@@ -233,15 +243,17 @@ test_obligations:
     test_selector: tests/checks/ci_guards/test_validate_persona_trigger_policy.py::test_the_trusted_plan_is_the_one_pull_request_target_upstream
     red_green_expectation: red before (none is admitted), green after
   - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
-    behavior: a dropped upstream fails, and so does a concurrency group without the path or the event
+    behavior: a dropped upstream fails, and so does a concurrency group without the path or without the trusted plan's branch
     verification_step: 2
-    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_event_group_are_required
-    red_green_expectation: red before (three upstreams, no event), green after
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py::test_every_upstream_and_the_path_and_branch_group_are_required
+    red_green_expectation: red before (three upstreams, pull_request alone keeps its branch), green after
   - source: scripts/checks/ci_guards/_persona_verdict_fallback.py
-    behavior: run-fallback must accept the trusted plan and run must not
-    verification_step: 4
-    command: bin/venv-python -m scripts.validate --pre
-    waiver_reason: two new cases of an existing parametrized node, which the fast tier selects from the test file's own edit
+    behavior: >-
+      run-fallback starts on a trusted plan run although the run job is skipped, and run does not start; the pinned shape
+      refuses the cases condition-without-the-trusted-plan and run-takes-the-trusted-plan (test_run_fallback_shape_is_closed)
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test__persona_verdict_fallback.py::test_the_trusted_plan_starts_only_the_run_fallback_job
+    red_green_expectation: red before (its trusted-plan case starts no job with main's workflow, and the two shape cases do not exist), green after
   - source: .github/workflows/persona-verdict.yml
     behavior: the live file has the four upstreams, the group and the two job conditions
     verification_step: 2
@@ -356,7 +368,7 @@ gate_rounds:
         severity: nit
         origin: judgement
         anchor: "verification_plan[6]"
-        subject: "the machine line comes first in the text, so no cap cuts it; the step says the 14 days run from the plan run"
+        subject: "the machine line is at the top of the text, so no cap cuts it; the step says the 14 days run from the plan run"
         disposition: fixed
       - id: "11:acceptance_criteria[7]"
         severity: nit
@@ -369,6 +381,43 @@ gate_rounds:
         origin: judgement
         anchor: "verification_plan[2].graduation"
         subject: "the obligation and the context line describe what must be present"
+        disposition: fixed
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/161168966002
+    findings:
+      - id: "5d:scope[.github/workflows/persona-verdict.yml].purpose"
+        severity: blocking
+        origin: judgement
+        anchor: "scope[.github/workflows/persona-verdict.yml].purpose"
+        subject: "the row says the event is a third way to meet run-fallback's last condition, and a new node in step 2 works the live conditions out for a trusted plan run with the run job skipped"
+        disposition: fixed
+      - id: "5d:scope[scripts/personas/post_verdict.py].purpose"
+        severity: nit
+        origin: judgement
+        anchor: "scope[scripts/personas/post_verdict.py].purpose"
+        subject: "the row and criterion 5 name persona-verdict-binding, and the row says it is among the first two lines"
+        disposition: fixed
+      - id: "5d:scope[scripts/checks/ci_guards/_persona_verdict_fallback.py].purpose"
+        severity: nit
+        origin: judgement
+        anchor: "scope[scripts/checks/ci_guards/_persona_verdict_fallback.py].purpose"
+        subject: "the row says run_fallback_condition swaps the term in the string it is handed, so the keyed constants stay"
+        disposition: fixed
+      - id: "5d:scope[.github/workflows/persona-verdict.yml].concurrency_group"
+        severity: nit
+        origin: judgement
+        anchor: "scope[.github/workflows/persona-verdict.yml].purpose"
+        subject: "the path already separates the runs, so the event term is dropped from the group and the branch part covers both events"
+        disposition: fixed
+      - id: "12c-1:test_obligations[7]"
+        severity: nit
+        origin: mechanical
+        anchor: "test_obligations[7]"
+        subject: "the waiver is replaced by a node; the row names the shape node, its two new case ids and what is red before"
         disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
