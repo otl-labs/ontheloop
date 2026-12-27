@@ -94,3 +94,21 @@ def test_no_tf_files_fails_loud(tmp_path: Path) -> None:
 def test_declares_the_roles_it_judged() -> None:
     kind, count = declared(validate_boundary_attached)
     assert kind == "examined" and count
+
+
+def test_counts_only_the_roles_in_the_prefix_scope(tmp_path: Path) -> None:
+    tf = f"""
+resource "aws_iam_role" "one" {{
+  name                 = "agent-platform-one"
+  permissions_boundary = {_BOUNDARY_ARN}
+}}
+resource "aws_iam_role" "two" {{
+  name = "agent-platform-two"
+}}
+resource "aws_iam_role" "platform_admin" {{
+  name = "PlatformAdmin"
+}}
+"""
+    assert len(_run(tmp_path, tf)) == 1
+    with patch("scripts.checks._common.ROOT", tmp_path):
+        assert declared(validate_boundary_attached) == ("examined", 2)

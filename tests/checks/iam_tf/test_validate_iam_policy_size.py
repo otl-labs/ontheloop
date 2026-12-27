@@ -378,3 +378,12 @@ def test_condition_expressions_skips_a_precondition_block_it_cannot_extract(monk
 def test_declares_the_policies_it_judged() -> None:
     kind, count = declared(validate_iam_policy_size)
     assert kind == "examined" and count
+
+
+def test_counts_only_the_policy_resources(tmp_path: Path) -> None:
+    held = _policy_resource("aws_iam_role_policy", "apply", _precondition(_INLINE_LIMIT, "apply"))
+    broken = _policy_resource("aws_iam_policy", "reads", "")
+    outside = _policy_resource("aws_iam_role_policy_attachment", "reads", "") + '# resource "aws_iam_policy" "old" {\n'
+    assert len(_run(tmp_path, held + broken + outside)) == 1
+    with patch("scripts.checks._common.ROOT", tmp_path):
+        assert declared(validate_iam_policy_size) == ("examined", 2)
