@@ -109,7 +109,9 @@ def test_each_firing_is_recorded_once_per_alarm(capsys: pytest.CaptureFixture[st
     before = [dict(r) for r in world.recs]
     assert world.run() == 0 and world.recs == before
     world.fired[ERRORS].append("2027-01-10T10:00:00Z")
+    capsys.readouterr()
     assert world.run() == 0
+    assert f"TELEMETRY-ALARM alarm={ERRORS} action=update times=2027-01-10T10:00:00Z" in capsys.readouterr().out.splitlines()
     assert world.times()[0] == (ERRORS, "2027-01-10T09:00:00Z,2027-01-10T10:00:00Z") and len(world.recs) == 2
     assert world.recs[0]["context"].endswith("ROOT CAUSE: found by a session.")
 
@@ -160,6 +162,32 @@ def test_a_failed_read_or_write_is_red_and_prints_no_error_text(capsys: pytest.C
         capsys.readouterr()
         assert mod.record(PREFIX, [], NOW) == 1
         assert capsys.readouterr().out == f"TELEMETRY-ALARMS status=unreadable read=alarms class={shown}\n"
+
+    def denied_history(args: Any) -> dict[str, Any]:
+        if args[1] == "describe-alarm-history":
+            raise mod.ReadFailed("AccessDenied")
+        return world.aws(args)
+
+    def no_store() -> list[dict[str, Any]]:
+        raise RuntimeError(PLANTED)
+
+    monkeypatch.undo()
+    for aws, rows, shown in (
+        (denied_history, list, "read=history class=AccessDenied"),
+        (world.aws, no_store, "read=recs class=RuntimeError"),
+    ):
+        assert mod.record(PREFIX, [], NOW, aws, rows, world.portal) == 1
+        assert capsys.readouterr().out == f"TELEMETRY-ALARMS status=unreadable {shown}\n"
+
+
+def test_earlier_recs_are_named_newest_by_number() -> None:
+    world = _World([_alarm(ERRORS)], {ERRORS: ["2027-01-10T09:00:00Z"]})
+    world.run()
+    old = {**world.recs[0], "status": "closed"}
+    world.recs[:] = [{**old, "id": f"rec-{n}"} for n in (9998, 9999, 10000, 10001)]
+    world.fired[ERRORS].append("2027-01-10T10:00:00Z")
+    assert world.run() == 0
+    assert "Earlier recs of this alarm: rec-9999, rec-10000, rec-10001." in world.recs[-1]["context"]
 
 
 def test_only_the_last_14_days_are_read() -> None:

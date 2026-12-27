@@ -8,7 +8,8 @@ too. The recs are the only state, so a missed run, a failed write or a repeat is
 rec here.
 
 --assert-settled NAME, the acceptance of its rec, exits 0 when the alarm has been OK for QUIET and its newest rec holds a
-ROOT CAUSE line, 1 when either is missing, 2 when one cannot be read.
+ROOT CAUSE line, 1 when the quiet time or that line is missing, 2 when the alarm or its rec cannot be read or is not found:
+with either gone nothing was measured, and an empty store answer must not read as a verdict on the work.
 
 The log is public: it carries alarm names, times, counts and an error's class or AWS code, never its text (Decision 290 cl.2).
 """
@@ -34,12 +35,14 @@ QUIET = timedelta(hours=24)
 KEPT = timedelta(days=30)
 _AWS_CODE = re.compile(r"An error occurred \(([A-Za-z.]{1,60})\)")
 _HEADER = re.compile(r"^alarm=(\S+) function=(\S+) times=(\S+)$", re.MULTILINE)
+# The length floor keeps a placeholder ("ROOT CAUSE: TBD") from settling the rec; _NOTE tells the session.
 _ROOT_CAUSE = re.compile(r"^ROOT CAUSE: \S.{20,}$", re.MULTILINE)
 _NOTE = (
     "This telemetry alarm fired, so telemetry capture or its read path may be failing. Find the root cause in a project "
     "session, whose AWS reads the session proxy signs: read the alarm's metric around each time above and, when a function "
     "is named, its log group /aws/lambda/<function>, which keeps 14 days. Fix the cause and the gap that let it through. "
-    "A quiet alarm alone does not settle this: add a line here that starts with ROOT CAUSE: and names the cause and its fix. "
+    "A quiet alarm alone does not settle this: add a line here that starts with ROOT CAUSE: and names, "
+    "in a full sentence, the cause and its fix. "
     "Times are UTC, newest last, and the check that filed this adds new ones, so leave the first line as it is. Keep log "
     "lines, caller names and transcript text off GitHub and out of this rec."
 )
@@ -105,6 +108,10 @@ def _listed(rec: dict[str, Any], name: str) -> Optional[list[str]]:
     return header.group(3).split(",") if header and header.group(1) == name else None
 
 
+def _number(rec_id: str) -> int:
+    return int(rec_id.split("-")[1])
+
+
 def _header(name: str, function: str, times: Sequence[str]) -> str:
     kept = [z for z in times if _instant(z) >= _instant(times[-1]) - KEPT]
     return f"alarm={name} function={function} times={','.join(kept)}"
@@ -161,7 +168,7 @@ def record_one(
     result = run_episode(
         source=SOURCE,
         over_threshold=True,
-        build_fields=lambda: build_fields(name, function, new, sorted(mine)[-3:], tags),
+        build_fields=lambda: build_fields(name, function, new, sorted(mine, key=_number)[-3:], tags),
         build_update=build_update,
         build_close=lambda existing: {},
         sub_key=lambda rec: rec["id"] in mine,
@@ -221,7 +228,7 @@ def assert_settled(
     try:
         (alarm,) = aws(["cloudwatch", "describe-alarms", "--alarm-names", name])["MetricAlarms"]
         since = _instant(alarm["StateTransitionedTimestamp"])
-        newest = max((r for r in (read_rows or _rows)() if _listed(r, name)), key=lambda r: int(r["id"].split("-")[1]))
+        newest = max((r for r in (read_rows or _rows)() if _listed(r, name)), key=lambda r: _number(r["id"]))
     except Exception as exc:  # noqa: BLE001
         print(f"UNMEASURABLE class={_class(exc)}")
         return 2
