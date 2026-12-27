@@ -1,0 +1,217 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: check-counts-follow-what-was-judged
+intent: >-
+  The number a check declares is the number of things it judged. Four small gaps from the rec-6799 review close: the hermeticity check adds a
+  literal 3, the composite-action check leaves out thin adapters that it looked at and passed, the dependency-graph check reads a private name to
+  learn whether an export exists, and two Terraform checks have a test that accepts any count above zero (rec-7198). No verdict on the real tree changes.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-check-counts-follow-what-was-judged.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7198 (Medium), a follow-up of rec-6799. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:170]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/validate_hermeticity_flags.py
+    action: Modify
+    purpose: >-
+      The check builds one list of guards, each a held flag and its finding, reports the ones not held and declares the length of the list, so no
+      number is written by hand. When pyproject.toml does not parse, the two addopts guards are not in the list: the check still fails with
+      today's message and now declares the guards it did judge, where it declared nothing. The five guards and their messages stay as they are;
+      only the order changes in one case, a parse failure is reported before a missing flag instead of after it. One docstring sentence says what the count is.
+    new_imports: []
+  - file: scripts/checks/ci_guards/validate_composite_action_shell_bodies.py
+    action: Modify
+    purpose: >-
+      scan_repository returns a fourth map, r3_exempt_adapters, for the thin adapters that produce no output, which it skipped without a trace. The
+      declared count is the sum of the scan's maps, so it now covers every inline composite body (15 on main, declared as 11). R1, R2 and R3 read
+      the same three maps as before. The two docstrings say so.
+    new_imports: []
+  - file: scripts/dependency_graph.py
+    action: Modify
+    purpose: >-
+      New public function export_is_committed, the one test of whether an export file exists; check_export_freshness calls it. The module docstring's
+      list of functions names it.
+    new_imports: []
+  - file: scripts/checks/deps/validate_dependency_graph_freshness.py
+    action: Modify
+    purpose: Imports export_is_committed where it imported the private _EXPORT_PATH, inside the same try, so the import-failure arm stays.
+    new_imports: []
+  - file: tests/checks/verification/test_validate_hermeticity_flags.py
+    action: Modify
+    purpose: >-
+      New node test_declared_count_follows_the_guards_held (rec-7198's acceptance): one more flag raises the count by one, and an unreadable
+      pyproject.toml lowers it by the two guards that were not judged.
+  - file: tests/checks/ci_guards/test_validate_composite_action_shell_bodies.py
+    action: Modify
+    purpose: >-
+      New node test_counts_every_inline_body_thin_adapters_included: the count equals the inline bodies counted straight from the manifests, without
+      the classifier. Relief for the size limit, first and in this file: the four lines of the fixture manifest in the last test of
+      TestKnownViolatorBaselineRegistration, from runs to id, become one string with the same text. No case or assertion changes.
+  - file: tests/checks/deps/test_validate_dependency_graph_freshness.py
+    action: Modify
+    purpose: New node test_the_declaration_asks_the_graph_module_whether_an_export_is_committed, for both answers.
+  - file: tests/checks/iam_tf/test_validate_boundary_attached.py
+    action: Modify
+    purpose: New node test_counts_only_the_roles_in_the_prefix_scope, two agent-platform roles (one without the boundary) and one other role, count 2.
+  - file: tests/checks/iam_tf/test_validate_iam_policy_size.py
+    action: Modify
+    purpose: >-
+      New node test_counts_only_the_policy_resources, one correct policy, one without a precondition, one attachment and one commented-out policy, count 2.
+bundled_recommendations: [rec-7198]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Checks read files and declare a count; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The hermeticity count rises by one with one more guarded flag and falls by two when pyproject.toml cannot be read (VP 1).
+  - The composite-action count equals the number of inline bash or sh bodies in the composite manifests, counted without the classifier (VP 1).
+  - validate_dependency_graph_freshness imports no private name of scripts.dependency_graph and declares what export_is_committed answers (VP 1).
+  - A count that is one too high turns a test red in both Terraform checks; at the merge base it turns none red (VP 2).
+  - No existing assertion or case is removed or changed, and every touched test file stays within 500 SLOC (VP 3).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7198's acceptance test and the other new nodes.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/verification/test_validate_hermeticity_flags.py::test_declared_count_follows_the_guards_held
+      tests/checks/ci_guards/test_validate_composite_action_shell_bodies.py::test_counts_every_inline_body_thin_adapters_included
+      tests/checks/deps/test_validate_dependency_graph_freshness.py::test_the_declaration_asks_the_graph_module_whether_an_export_is_committed
+      tests/checks/iam_tf/test_validate_boundary_attached.py::test_counts_only_the_roles_in_the_prefix_scope
+      tests/checks/iam_tf/test_validate_iam_policy_size.py::test_counts_only_the_policy_resources
+      && test "$(grep -c _EXPORT_PATH scripts/checks/deps/validate_dependency_graph_freshness.py)" = 0
+    expected: exit 0; red before (the nodes do not exist, and the first three fail on main's checks)
+    fix_if: a node fails; correct what the check declares, never the count in the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The tests already run in every full tier.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Both Terraform checks declare one too many in a scratch worktree. At the merge base their tests stay green, on the build the new node of each
+      goes red. Local session, no cloud identity; under a minute.
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp -d); git fetch -q origin main
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+      S=scripts/checks/iam_tf; T=tests/checks/iam_tf
+      suite() { env -u OTL_PROJECT_ROOT PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q $T/test_validate_boundary_attached.py $T/test_validate_iam_policy_size.py > "$O/log" 2>&1 || true; grep '^FAILED' "$O/log" | sed 's/.*:://; s/ - .*//' | sort > "$O/red"; tail -n 1 "$O/log" | grep " passed"; }
+      one_too_many() { sed -i 's/registry.examined(checked,/registry.examined(checked + 1,/' $S/validate_boundary_attached.py $S/validate_iam_policy_size.py; test "$(git diff --name-only | wc -l)" = 2; suite; git checkout -q -- $S; }
+      cd "$W"
+      one_too_many; test ! -s "$O/red"
+      git checkout -q --detach "$(git -C "$R" rev-parse HEAD)"
+      suite; test ! -s "$O/red"
+      one_too_many; test "$(tr '\n' ' ' < "$O/red")" = "test_counts_only_the_policy_resources test_counts_only_the_roles_in_the_prefix_scope "
+      echo counts_pinned
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: the merge base already turns red, then it has the change; or a build run stays green, then the node does not pin the count
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A comparison with this branch's own merge base, which has the change once the build is on main.
+  - step: 3
+    phase: pre-deploy
+    action: The changed modules are covered, their suites and neighbours pass, the five checks pass on the real tree, no old test line but the relief goes, and the near-cap test file is measured. Local session, no cloud identity; about a minute.
+    command: |-
+      set -e
+      C="scripts/checks/verification/validate_hermeticity_flags.py scripts/checks/ci_guards/validate_composite_action_shell_bodies.py scripts/checks/deps/validate_dependency_graph_freshness.py scripts/dependency_graph.py"
+      bin/venv-python -m scripts.test_coverage_checker --check-coverage --files $C
+      bin/venv-python -m pytest -q -n 4 tests/checks/verification/test_validate_hermeticity_flags.py tests/checks/ci_guards/test_validate_composite_action_shell_bodies.py tests/checks/deps/test_validate_dependency_graph_freshness.py tests/checks/iam_tf/test_validate_boundary_attached.py tests/checks/iam_tf/test_validate_iam_policy_size.py tests/test_dependency_graph.py tests/test_materialise_tfvars_delegate.py
+      bin/venv-python -c "
+      from scripts.checks.verification.validate_hermeticity_flags import validate_hermeticity_flags as a
+      from scripts.checks.ci_guards.validate_composite_action_shell_bodies import validate_composite_action_shell_bodies as b
+      from scripts.checks.deps.validate_dependency_graph_freshness import validate_dependency_graph_freshness as c
+      f = []; a(f); b(f); c(f); assert f == [], f"
+      test "$(git diff "$(git merge-base HEAD origin/main)" HEAD -- tests | grep -c '^-[^-]')" = 4
+      N=$(grep -vcE '^\s*(#|$)' tests/checks/ci_guards/test_validate_composite_action_shell_bodies.py)
+      echo "test file: $N of 500 SLOC"; test "$N" -le 500
+      echo neighbours_hold
+    expected: every command passes and the last line prints. Run it on the committed build and state the printed size in the build report.
+    fix_if: a changed line is not covered, then add its case; an existing test fails, then correct the check; or the size is over 500, then apply the scope's relief in full, never drop a case or raise the limit
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites that every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session with no cloud identity, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/verification/validate_hermeticity_flags.py
+    behavior: the declared count is the guards judged, with one more flag and with an unreadable pyproject.toml
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_hermeticity_flags.py::test_declared_count_follows_the_guards_held
+    red_green_expectation: red before (an unreadable pyproject.toml declares nothing), green after
+  - source: scripts/checks/ci_guards/validate_composite_action_shell_bodies.py
+    behavior: the declared count covers every inline composite body, thin adapters included
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_composite_action_shell_bodies.py::test_counts_every_inline_body_thin_adapters_included
+    red_green_expectation: red before (11 declared, 15 bodies), green after
+  - source: scripts/checks/deps/validate_dependency_graph_freshness.py
+    behavior: the declaration follows the graph module's public answer
+    verification_step: 1
+    test_selector: tests/checks/deps/test_validate_dependency_graph_freshness.py::test_the_declaration_asks_the_graph_module_whether_an_export_is_committed
+    red_green_expectation: red before (the function does not exist), green after
+  - source: scripts/dependency_graph.py
+    behavior: the check's declaration follows export_is_committed (its line in check_export_freshness is run by tests/test_dependency_graph.py)
+    verification_step: 1
+    test_selector: tests/checks/deps/test_validate_dependency_graph_freshness.py::test_the_declaration_asks_the_graph_module_whether_an_export_is_committed
+    red_green_expectation: red before (the function does not exist), green after
+constraints:
+  - No test case, assertion or exception is removed or loosened (Decision 235).
+  - No guard, rule or finding text of any check changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured on main 7b3fa49c: scan_repository returns 2 + 2 + 7 = 11 bodies and the composite manifests hold 15. The missing four are thin adapters with no output (materialise-tfvars, subagent-plan-review, telemetry-ci-capture, terraform-init-retry)."
+  - "Size of the composite test file: 496 of 500 SLOC on main, 499 measured on the prototype (added 6, taken back 3). No budget raise: the next change that adds to this file has to split it, and so does this build if it lands above 500 (Decision 128; the scout's one flag, a NOTE, accepted as it is)."
+  - "tests/test_dependency_graph.py kept: it is at 498 of 500 SLOC, and its present tests run export_is_committed through check_export_freshness (step 3 measures the coverage)."
+  - "Graduated shards kept as they are (their tests keep their names and cases): composite-action-baseline-ratchet-fails-on-growth, composite-action-shell-body-rules, marker-guard-composite-key-authorization, dependency-graph-import-failure-appends, dependency-graph-pass-summary-printed, full-tier-failure-lines-bounded."
+  - "Fast-tier breadth: selection_budget predicts breadth_waived (76 of 1662 test files, test half 73 to 276 s against 275 s), because many tests reach scripts/dependency_graph.py; expected, no split."
+  - "red_overlap 2026-12-27 on 7b3fa49c: clear. No open pull request edits these files."
+  - "Fork, decided with notice (reversible, no contract): a public predicate, not a bool returned by check_export_freshness. The return value would add a changed line on the unreadable-export arm, whose test does not fit in that file."
+  - "Not in this plan: other checks that declare a written number (validate_full_tier_range, validate_trusted_plan_environment, validate_dispatch_gated_apply_topology and five more). rec-7198 names four findings and none of these."
+  - "rec-3038 asks that the composite check's docstring name workflow bodies. It has done so since rec-6799; only the test its acceptance names is missing. Not bundled."
+  - "The graduated entry materialise-tfvars-adapter-is-thin-delegate reads scan_repository()['r3_bodies'], which does not change."
+  - "Decision-scout round 1 FLAGS_FOUND (SPIRIT NOTE 128 only). CITE: 170. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 2/5 -- A declared count that equals what was judged makes check evidence more trustworthy, but the change is small accounting hygiene and moves no pre-registered metric."
+  - "Prototype: /mnt/project-files/project-config/rec-7198/PROTOTYPE.diff (outside the repo; the steps above prove its claims)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:acf316ff4ecb707fd49a61849d79b61deca43fff571971111bbd34f43c86da0a"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160962730808"
+    findings:
+      - {id: "12o:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3].graduation", subject: "Step 3 needs no registry row under either disposition; state in the build report that its coverage, real-tree, deleted-line and size commands serve this build only", disposition: build-note}
+      - {id: "12c-1:test_obligations[4]", severity: nit, origin: judgement, anchor: "test_obligations[4]", subject: "The obligation claimed both callers, the selector asserts one; reworded", disposition: applied-wording}
+      - {id: "12c:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "Add lines to the test files and rewrite none but the four relief lines, or step 3's count fails; in step 1 a node that does not exist yet exits 4", disposition: build-note}
+      - {id: "10:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "Measure the composite test file with step 3's command before the full tier; keep the new node as short as the prototype's", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Relief first, in tests/checks/ci_guards/test_validate_composite_action_shell_bodies.py, as its scope row says; the suite stays green.
+  - The five new nodes; see the first three fail on main's checks.
+  - The four source files.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7198; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
