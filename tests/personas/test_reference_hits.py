@@ -8,6 +8,7 @@ from typing import Any
 
 from scripts.checks._source_roots import SourceRoot, require_source_roots
 from scripts.personas import reference_hits as R
+from src.persona_backends import read_input
 
 ROOTS = tuple(SourceRoot(d) for d in ("scripts", "src", "packages/ontheloop-py/src/ontheloop"))
 
@@ -96,6 +97,69 @@ def test_code_callers_survive_plan_history(tmp_path: Path, monkeypatch: Any) -> 
     assert hits and sum(p.startswith("docs/plans/") for p in paths) <= 1
 
 
+def test_dropped_terms_are_counted_and_old_names_are_kept_first(tmp_path: Path, monkeypatch: Any) -> None:
+    fresh = "class FreshName:\n    def fresh_method(self):\n        return 1\n"
+    _write(tmp_path / "snap", {"src/edited.py": NEW, "src/fresh.py": fresh, "src/new.py": "", "src/broken.py": "def (\n"})
+    files = [
+        {"filename": "src/a_gone.py", "status": "removed"},
+        {"filename": "docs/guide.md", "status": "modified"},
+        {"filename": "src/broken.py", "status": "modified"},
+        {"filename": "src/edited.py", "status": "modified"},
+        {"filename": "src/fresh.py", "status": "added"},
+        {"filename": "src/new.py", "previous_filename": "src/old.py", "status": "renamed"},
+        {"filename": "src/z_gone.py", "status": "removed"},
+    ]
+    base = {
+        "src/edited.py": OLD,
+        "src/a_gone.py": "def went_with_its_file():\n    return 1\n\n\ndef changed_function():\n    return 1\n",
+        "src/old.py": "",
+        "src/z_gone.py": "def changed_function():\n    return 1\n",
+    }
+    full = _run(tmp_path / "snap", files, base)
+    assert full["terms_not_searched"] == {}
+    order = [t["term"] for t in full["terms"]]
+    assert (order[0], order[-1]) == ("src/a_gone.py", "fresh_method")
+    best_first = [
+        ["removed_helper"],
+        ["src/a_gone.py", "src.a_gone", "src/old.py", "src/z_gone.py", "src.z_gone"],
+        ["changed_function"],
+        ["docs/guide.md", "src/broken.py", "src.broken", "src/edited.py", "src.edited", "src/new.py", "src.new"],
+        ["src/fresh.py", "src.fresh"],
+        ["went_with_its_file"],
+        ["FreshName", "fresh_method"],
+    ]
+    assert sorted(order) == sorted(t for group in best_first for t in group)
+    kinds = {t["term"]: t["kind"] for t in full["terms"]}
+    kept: list[str] = []
+    for group in best_first:
+        kept += group
+        monkeypatch.setattr(R, "MAX_TERMS", len(kept))
+        doc = _run(tmp_path / "snap", files, base)
+        assert [t["term"] for t in doc["terms"]] == [t for t in order if t in kept]
+        left = [kinds[t] for t in order if t not in kept]
+        assert doc["terms_not_searched"] == {k: left.count(k) for k in set(left)}
+
+
+def test_a_list_over_the_read_limit_can_be_read_in_full(tmp_path: Path) -> None:
+    names = [f"changed_function_{i:03d}" for i in range(R.MAX_TERMS + 50)]
+    _write(tmp_path / "snap", {"src/mod.py": "".join(f"def {n}():\n    return 1\n\n\n" for n in names)})
+    _write(tmp_path / "snap", {f"tests/{'long_folder_name_' * 4}/test_{i}.py": "\n".join(names) for i in range(20)})
+    files = [{"filename": "src/mod.py", "status": "added"}]
+    text = R.reference_hits(tmp_path / "snap", files, {}, "", ROOTS)
+    assert len(text) > 2 * read_input.READ_CAP_BYTES
+    served: list[str] = []
+    while True:
+        ask = {"blob": "reference_hits", "mode": "lines", "start": len(served) + 1}
+        *rows, last = read_input.serve(json.dumps(ask), {"reference_hits": text}).split("\n")
+        cut = rows[-1].startswith("[truncated:")
+        assert not cut or len(rows) > 1, "a line is over the read limit"
+        served += [row.split(": ", 1)[1] for row in (rows[:-1] if cut else rows)]
+        if not cut:
+            break
+    assert "\n".join(served) == text
+    assert len(served) == R.MAX_TERMS + 2 and json.loads(text)["terms_not_searched"] == {"symbol": 52}
+
+
 def test_a_package_file_is_named_by_its_import_name(tmp_path: Path) -> None:
     rel = "packages/ontheloop-py/src/ontheloop/paths/roots.py"
     init = "packages/ontheloop-py/src/ontheloop/paths/__init__.py"
@@ -112,6 +176,34 @@ def test_a_package_file_is_named_by_its_import_name(tmp_path: Path) -> None:
     named = {t["term"]: t["source"] for t in doc["terms"] if t["kind"] == "module"}
     assert named == {"ontheloop.paths.roots": rel, "ontheloop.paths": init}
     assert [h["path"] for h in _terms(doc)["ontheloop.paths.roots"]["hits"]] == ["scripts/user.py"]
+
+
+def test_a_from_package_import_counts_as_a_caller(tmp_path: Path) -> None:
+    callers = {
+        "scripts/plain.py": "x = 1\nfrom src.pkg import mod\n",
+        "scripts/many_lines.py": "from src.pkg import (\n    other,\n    mod as renamed,\n)\n",
+        "src/pkg/__init__.py": "def load():\n    from . import mod\n    return mod\n",
+        "src/pkg/sibling.py": "from . import mod\n",
+        "src/pkg/deep/below.py": "from .. import mod\n",
+        "src/pkg/deep/across.py": "from ...pkg import mod\n",
+        "tests/broken.py": "from src.pkg import mod\nsrc.pkg.mod\ndef (\n",
+    }
+    others = {
+        "scripts/other_package.py": "from src.elsewhere import mod\n",
+        "scripts/a_name_in_it.py": "from src.pkg.other import mod\n",
+        "src/pkg/deep/same_name.py": "from . import mod\n",
+        "src/pkg/too_far.py": "from .....src.pkg import mod\n",
+        "tests/no_root.py": "from . import mod\n",
+        "docs/guide.md": "from src.pkg import mod\n",
+    }
+    _write(tmp_path / "snap", {"src/pkg/mod.py": "LIMIT = 2\n", **callers, **others})
+    files = [{"filename": "src/pkg/mod.py", "status": "modified"}, {"filename": "src/pkg/__init__.py", "status": "modified"}]
+    doc = _run(tmp_path / "snap", files, {"src/pkg/mod.py": "LIMIT = 1\n"}, "=== scripts/plain.py ===\n")
+    hits = {h["path"]: h["line"] for h in _terms(doc)["src.pkg.mod"]["hits"]}
+    lines = [2, 3, 2, 1, 1, 1, 2]
+    assert hits == dict(zip(callers, lines, strict=True))
+    assert [h["in_bundle"] for h in _terms(doc)["src.pkg.mod"]["hits"] if h["path"] == "scripts/plain.py"] == [True]
+    assert [t["term"] for t in doc["terms"]] == ["src/pkg/mod.py", "src.pkg.mod", "src/pkg/__init__.py", "src.pkg"]
 
 
 def test_callers_rank_in_the_declared_order_with_the_package_after_src(tmp_path: Path) -> None:

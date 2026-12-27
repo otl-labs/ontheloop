@@ -163,12 +163,15 @@ def _base_side(root: Path, base: str) -> Side:
     if packed.returncode != 0:
         raise BoundaryError("the tree cannot be exported")
     declared = _common.run(["git", "show", f"{base}:{PYPROJECT_REL}"], capture_output=True, cwd=root)
-    with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
-            tar.extractall(tmp, filter="data")
-        tree = Path(tmp).resolve()
-        (tree / PYPROJECT_REL).write_bytes(declared.stdout)
-        return read_side(tree, sorted(f.relative_to(tree).as_posix() for f in tree.rglob("*.py")))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(fileobj=io.BytesIO(packed.stdout), mode="r:") as tar:
+                tar.extractall(tmp, filter="data")
+            tree = Path(tmp).resolve()
+            (tree / PYPROJECT_REL).write_bytes(declared.stdout)
+            return read_side(tree, sorted(f.relative_to(tree).as_posix() for f in tree.rglob("*.py")))
+    except (tarfile.TarError, OSError) as exc:
+        raise BoundaryError(f"the tree cannot be unpacked: {type(exc).__name__}: {exc}") from exc
 
 
 def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[Edge]:
@@ -223,7 +226,11 @@ def validate_release_import_boundary(failed: list[str], root: Path | None = None
     except BoundaryError as exc:
         failed.append(f"{name}: diff base {base}: {exc}")
         return
-    new = unfunded(head, before, _moves(root, base)) if head.edges - before.edges else []
+    moves, error = _moves(root, base) if head.edges - before.edges else ([], None)
+    if error:
+        failed.append(f"{name}: move detection failed: {error}; a new import cannot be told from a moved one")
+        return
+    new = unfunded(head, before, moves)
     for importer, target in new:
         failed.append(f"{name}: {importer} ships but imports {target}, which is repository_only; {FIX}")
         print(f"  FAIL: {importer} -> {target}")

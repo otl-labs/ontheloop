@@ -93,6 +93,13 @@ def test_only_the_id_of_a_whole_decision_has_a_number(ref: str, number: int | No
     assert decision_number(ref) == number
 
 
+def test_a_number_is_read_with_the_grammar_the_caller_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = r"id_grammar: {pattern: '(?P<issuer>adr)/(?P<number>\d+)(?:[.](?P<clause>\d+))?'}"
+    grammar = load_id_grammar(_grammar_file(tmp_path, body))
+    monkeypatch.setattr("scripts.decisions.ids.contract_schema", lambda name: tmp_path / "absent.yaml")
+    assert [decision_number(ref, grammar=grammar) for ref in ("adr/7", "adr/7.2", "dec-184")] == [7, None, None]
+
+
 @pytest.mark.parametrize(
     ("body", "reason"),
     [

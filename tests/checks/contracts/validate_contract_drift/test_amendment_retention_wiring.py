@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import _amendment_retention, _population, amendment_compact
+from scripts.contract_rules import parse_yaml
 
 from .conftest import validate_contract_drift
 
@@ -208,7 +209,7 @@ def _held_contracts() -> list[str]:
     names: list[str] = []
     for path in sorted((_REPO / "docs" / "contracts").glob("*.yaml")):
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = parse_yaml(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         log = data.get("amendment_log") if isinstance(data, dict) else None
@@ -224,12 +225,12 @@ class TestRealTree:
         monkeypatch.setattr(_amendment_retention, "load_retention", _REAL_LOAD_RETENTION)
         path = _REPO / "docs" / "contracts" / name
         text = path.read_text(encoding="utf-8")
-        base_data = yaml.safe_load(text)
+        base_data = parse_yaml(text)
         for summary in ("PLAN-ratchet-probe: probe", "PLAN-ratchet-probe: " + "long wording " * 30):
             head = _with_row(text, summary)
             if head is None:
                 break
-            msgs = _amendment_retention.pass2_messages(name, base_data, yaml.safe_load(head), False, text, head)
+            msgs = _amendment_retention.pass2_messages(name, base_data, parse_yaml(head), False, text, head)
             asked = re.search(r"--rows (\d+)", " ".join(msgs))
             if asked:
                 scratch = tmp_path / name
@@ -237,7 +238,7 @@ class TestRealTree:
                 code = amendment_compact.main(["--write", "--rows", asked.group(1), str(scratch)])
                 assert code == 0, f"{name}: the tool failed"
                 head = scratch.read_text(encoding="utf-8")
-                msgs = _amendment_retention.pass2_messages(name, base_data, yaml.safe_load(head), False, text, head)
+                msgs = _amendment_retention.pass2_messages(name, base_data, parse_yaml(head), False, text, head)
             terse = summary.endswith("probe")
             assert not msgs or (not terse and all("by hand" in m or "selects no row" in m for m in msgs)), (name, msgs)
 

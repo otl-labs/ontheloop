@@ -17,6 +17,7 @@ import pytest
 
 from scripts.checks._testpaths import TestRootsError
 from scripts.checks.deps import affected_tests as at
+from scripts.paths import role_rel
 from tests.fixtures.affected_tests_helpers import write_file as _write
 from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 
@@ -481,6 +482,13 @@ def test_requirements_lock_selects_mcp_server_tests_through_data_edge() -> None:
 
     assert "tests/test_agent_sdk_mcp_server.py" in result["selected"]
     assert result["manifest"]["provenance"]["tests/test_agent_sdk_mcp_server.py"] == "data_edge"
+
+
+def test_the_arrival_declarations_select_the_litellm_scoping_test() -> None:
+    result = at.derive_affected_tests([("M", role_rel("arrival_declarations"))])
+
+    assert "tests/telemetry_verify/test_litellm_scoping.py" in result["selected"]
+    assert result["manifest"]["provenance"]["tests/telemetry_verify/test_litellm_scoping.py"] == "data_edge"
 
 
 @pytest.fixture

@@ -1,0 +1,261 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: lazy-attributes-are-typed
+intent: >-
+  Ten modules that serve attributes lazily through a module-level __getattr__ declare those names and hide the hook from mypy, so a
+  misspelt attribute read on them fails the type check again; the executor boundary check reads its pattern list and its
+  recommendations log from the same project root (rec-5846, serving the T4.40 work that moved these modules onto the resolver).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-lazy-attributes-are-typed.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5846 (Medium, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:104, dec:117, dec:124, dec:161, dec:208, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_common.py
+    action: Modify
+    purpose: >-
+      The form every module below takes: a bare annotation per lazy name (ROOT: Path), the hook renamed _lazy_attr with its body
+      unchanged, and `if not TYPE_CHECKING:` binding `__getattr__ = _lazy_attr`. Adds root_alias(module), which returns the hook of a
+      module that re-exports ROOT and serves nothing else lazily. The module docstring states the rule: scripts.paths.current()
+      is the one source of the project root and ROOT is its alias; code that calls current() does not read ROOT, so its tests select
+      a project with use_project.
+  - file: scripts/validate.py
+    action: Modify
+    purpose: >-
+      Declares ROOT and binds `__getattr__ = _common.root_alias(__name__)` in place of its own function. No net line growth:
+      the file holds 497 of 500 SLOC and PR 3540 adds 3.
+  - file: scripts/checks/validation_result.py
+    action: Modify
+    purpose: The same form for RESULT_PATH.
+  - file: scripts/roadmap/plan_obligations.py
+    action: Modify
+    purpose: The same form for ROOT and _CONTRACT_PATH. Both already resolve through current(); no root change.
+  - file: scripts/checks/deps/affected_tests.py
+    action: Modify
+    purpose: The same form for DEBUG_MANIFEST_PATH.
+  - file: scripts/checks/contracts/validate_maintenance_policy_matrix.py
+    action: Modify
+    purpose: The same form for _SIDECAR_PATH.
+  - file: scripts/checks/executor/validate_executor_boundary.py
+    action: Modify
+    new_imports: [scripts.paths]
+    purpose: >-
+      The same form for _EXECUTOR_BOUNDARY_PATTERNS; the recommendations log is read under current().project_root, where the
+      pattern list already comes from, instead of _common.ROOT.
+  - file: scripts/verification_graduation.py
+    action: Modify
+    purpose: The same form for REGISTRY_DIR_REL and REGISTRY_ENTRIES_REL.
+  - file: scripts/schema_to_field_semantics.py
+    action: Modify
+    purpose: The same form for _SIDECAR_PATH and _OUTPUT_PATH.
+  - file: scripts/ops_data_portal.py
+    action: Modify
+    purpose: >-
+      Its four lazy names are functions, so mypy gets them from `if TYPE_CHECKING:` imports of scripts.ops_portal.decisions and the
+      runtime gets the hook in the else branch. The comment on why the re-export is lazy (rec-2729) stays.
+  - file: tests/checks/_common/test_project_resolver.py
+    action: Modify
+    new_imports: [scripts.ops_data_portal, scripts.checks._source_roots]
+    purpose: >-
+      Three new tests. test_lazy_attributes_are_typed finds every module under the declared source roots that binds a module-level
+      __getattr__ (a def or an assignment, inside an if or not) and has one real mypy run read an unknown attribute and every
+      declared name of each: mypy must refuse exactly the unknown reads, and any error outside the probe file fails the test.
+      Declared names are the module's bare annotations plus, for the portal, _LAZY_DECISIONS_NAMES. src.common.ducklake_runtime is the one entry of
+      _SEEN_BY_MYPY, with rec-7357 as its owner, and the test fails once that entry is no longer needed.
+      test_declared_lazy_attributes_are_served requires the runtime to serve each declared name and refuse an unknown one.
+      test_lazy_hook_finder_sees_each_form covers the finder's forms.
+  - file: tests/checks/executor/test_validate_executor_boundary.py
+    action: Modify
+    new_imports: [scripts.paths, tests.fixtures.project_root]
+    purpose: >-
+      The eight patches of _common.ROOT become one project fixture (make_fixture_project, use_project, a copy of the real
+      capabilities.yaml); every assertion stays. Adds test_list_and_log_are_read_from_one_root, which points _common.ROOT elsewhere
+      and still expects the violation from the project's log.
+bundled_recommendations: [rec-5846]
+followon_recs: [rec-7357, rec-7358]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Type declarations on existing modules and a test; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed passes, and mypy refuses an unknown attribute on each of the ten modules.
+  - A new module-level __getattr__ that mypy can see, anywhere under the declared source roots, fails that test.
+  - Each declared lazy name is served at run time, and an unknown one still raises AttributeError.
+  - validate_executor_boundary reads the pattern list and the recommendations log from one root, scripts.paths.current().project_root.
+  - No assertion of an existing test is removed or loosened, and the mypy ratchet's baseline is not raised.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5846's acceptance node, the runtime half of the same promise and the finder's own test.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed"
+      "tests/checks/_common/test_project_resolver.py::test_declared_lazy_attributes_are_served"
+      "tests/checks/_common/test_project_resolver.py::test_lazy_hook_finder_sees_each_form" -q
+    expected: exit 0; red before (the three tests are absent on main)
+    fix_if: mypy accepts an unknown read (a hook is still visible) or refuses a declared one (a name is missing its annotation); never add a module to _SEEN_BY_MYPY
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: lazy-module-attributes-are-typed
+  - step: 2
+    phase: pre-deploy
+    action: The executor boundary check reads both its inputs from one root, with _common.ROOT pointing elsewhere.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/executor/test_validate_executor_boundary.py::test_list_and_log_are_read_from_one_root" -q
+    expected: exit 0; red before (absent on main, and with main's module the check skips the log and reports nothing)
+    fix_if: the log is still read under _common.ROOT
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: It covers the read of the retired local recommendations log, which rec-4236 removes; a standing record would pin code due for deletion.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The guard fails when a hook becomes visible again. On a committed tree, the command shows mypy the hook of
+      validation_result.py, runs the acceptance node, puts the file back from HEAD, and passes only when the failure named that
+      module. An uncommitted edit to the file fails the step before anything is touched.
+    command: >-
+      F=scripts/checks/validation_result.py;
+      T=tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed;
+      git diff --quiet HEAD -- "$F" && {
+      sed -i 's/^if not TYPE_CHECKING:/if True:/' "$F";
+      O=$(bin/venv-python -m pytest "$T" -q 2>&1); git checkout -q HEAD -- "$F";
+      echo "$O" | grep -E "^E .*scripts[.]checks[.]validation_result"; }
+    expected: exit 0, printing the assertion line that lacks or names scripts.checks.validation_result
+    fix_if: nothing is printed; the guard is blind, or the sed matched nothing because the form was written differently
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The suites of the edited modules pass. hermetic false because it re-runs whole files this plan edits.
+    command: >-
+      bin/venv-python -m pytest tests/checks/_common tests/checks/executor tests/checks/test_validation_result.py
+      tests/test_plan_obligations.py tests/roadmap/plan_obligations tests/checks/deps/affected_tests
+      tests/checks/contracts/test_validate_maintenance_policy_matrix.py tests/verification_graduation
+      tests/test_schema_to_field_semantics.py tests/test_schema_to_field_semantics_roles.py tests/test_ops_portal_facade.py
+      tests/validate -q -n 4
+    expected: exit 0
+    fix_if: a caller patched or read a lazy name in a way the renamed hook does not serve
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites every full tier already runs.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier (the mypy ratchet included), then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/checks/_common.py
+    behavior: mypy refuses an unknown attribute; ROOT and root_alias still serve the resolved root
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/validate.py
+    behavior: mypy refuses an unknown attribute; ROOT is still served
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_declared_lazy_attributes_are_served
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/checks/validation_result.py
+    behavior: mypy refuses an unknown attribute
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/roadmap/plan_obligations.py
+    behavior: mypy refuses an unknown attribute
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/checks/deps/affected_tests.py
+    behavior: mypy refuses an unknown attribute
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/checks/contracts/validate_maintenance_policy_matrix.py
+    behavior: mypy refuses an unknown attribute
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/checks/executor/validate_executor_boundary.py
+    behavior: the pattern list and the log come from one root
+    verification_step: 2
+    test_selector: tests/checks/executor/test_validate_executor_boundary.py::test_list_and_log_are_read_from_one_root
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/verification_graduation.py
+    behavior: mypy refuses an unknown attribute
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/schema_to_field_semantics.py
+    behavior: mypy refuses an unknown attribute
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_lazy_attributes_are_typed
+    red_green_expectation: red before (the test is absent on main), green after
+  - source: scripts/ops_data_portal.py
+    behavior: the four lazy functions are typed for mypy and still served lazily
+    verification_step: 1
+    test_selector: tests/checks/_common/test_project_resolver.py::test_declared_lazy_attributes_are_served
+    red_green_expectation: red before (the test is absent on main), green after
+constraints:
+  - "No mypy setting, ignore or baseline row changes. An error the declarations uncover is fixed at its line."
+  - "src/common/ducklake_runtime.py is not touched: an edit redeploys the DuckLake Lambdas and PR 3539 edits it (rec-7357)."
+  - "No raise of config/sloc_budgets.yaml; scripts/validate.py must not grow."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Reproduced on main 159438a1: a probe reading an unknown attribute passes mypy on all eleven modules with a module-level __getattr__ (the rec names six); with the change all ten in scope refuse it, and the mypy ratchet shows no change against its baseline."
+  - "Decided with notice, after a blind consult: scripts.paths.current() is the one source of the root and _common.ROOT its alias. The other way round (every read through resolve(_common.ROOT)) broke eight existing tests that select a project with use_project."
+  - "Decided with notice, same consult: the bare annotation with a hidden hook, not an @overload or a stub file, because it keeps the hook's own body type-checked."
+  - "rec-7357 (filed 2026-12-26) owns the eleventh module, src/common/ducklake_runtime.py: an edit redeploys the DuckLake Lambdas, and PR 3539 edits it."
+  - "Reference diff outside the repository: /mnt/project-files/project-config/rec-5846/PROTOTYPE.diff."
+  - "Selection breadth, declared: 626 test modules, predicted test half 636 to 2441 s against 1110 s, printed breach. scripts/checks/_common.py alone prints a breach (467 to 1785 s), so no split clears it; PR 3128 edited that file and its real test half was 557 s (480 modules). The reference diff's own fast tier, run locally on 4 cores beside other work, took 750 s for that half: 15,300 passed, none failed. If the build PR's real test half still breaches, the build stops and reports it; it never raises a budget or skips a test."
+  - "Open PRs on the same files, none on the same lines: 3540 (scripts/validate.py, +3 SLOC, so this plan adds none there) and 3548 (one line each in affected_tests.py and ops_data_portal.py). Whichever merges second takes main in. PLAN-ci-rca-taxonomy-split is built already."
+  - "NEAR_CAP relief measured on the reference diff: validate.py stays at 497, affected_tests.py and ops_data_portal.py stay under 500; the SLOC check passes."
+  - "Existing tests reach the renamed hooks: tests/validate kept, tests/checks/test_validation_result.py kept, tests/test_plan_obligations.py kept, tests/checks/deps/affected_tests kept, tests/checks/contracts/test_validate_maintenance_policy_matrix.py kept, tests/verification_graduation kept, tests/test_schema_to_field_semantics.py kept, tests/ops_data_portal kept."
+  - "Graduated records kept and unedited: executor-boundary-appends-on-unreadable-log (its test keeps its name and assertions), rec-2729-facade-getattr-dict-absence (the hook is still bound as __getattr__ in the portal)."
+  - "The fast tier's dependency closure already reaches every new import; no pre_globs change."
+  - "rec-4236 owns moving the executor boundary check off the retired local log; this plan only changes which root the log is read under."
+  - "Related-work check: red_overlap clear, no open reds."
+  - "Decision-scout round 1 FLAGS_FOUND. Decisions triaged: 266 of 266. Roadmap items intersected: 26; CONFLICT: 0; RELATED: 26. Serves: NS.4 2/5. CITE: dec:104, dec:117, dec:124, dec:161, dec:208, dec:292."
+  - "Scout flag, Decision 104 WARN, accepted with a deferral: its clause names _common.ROOT the sole root and the one patch point. Decision 292 cl.5 moved the code behind the resolver, several checks on main already read current(), and _common.ROOT keeps steering every reader of it. rec-7358 owns the dated note on Decision 104, which needs the operator's approval run."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c7a945d59329d068dd63937c9c91407879cec166792efbebf7a4433283da4432"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/160841462426
+    findings:
+      - {id: "12c-1:test_obligations[source=scripts/checks/_common.py]", severity: nit, origin: mechanical, anchor: "test_obligations[source=scripts/checks/_common.py]", subject: "test_declared_lazy_attributes_are_served is what proves ROOT and root_alias are served and an unknown name refused; both tests run in step 1", disposition: build-note}
+      - {id: "5d:verification_plan[step=3].command", severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "run step 3 without set -e (pytest exits 1 by design there), and check git status is clean after it; the failing assertion must print the module name, as the reference diff's does", disposition: build-note}
+      - {id: "5d:scope[tests/checks/_common/test_project_resolver.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/_common/test_project_resolver.py].purpose", subject: "the scope row now says where declared names come from and that errors outside the probe fail the test", disposition: applied-wording}
+      - {id: "10:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "run the mypy ratchet (validate_mypy_ratchet) before the full tier; a new error in a file outside scope is a build stop to report, never an edit outside scope", disposition: build-note}
+      - {id: "12n:scope[scripts/validate.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/validate.py].purpose", subject: "run validate_sloc_limits with step 4, before the full tier; scripts/validate.py must read 497 SLOC, or 500 once PR 3540 is on main", disposition: build-note}
+      - {id: "12o:verification_plan[step=2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation_waiver_reason", subject: "the waiver reason now leads with the retired log that rec-4236 removes", disposition: applied-wording}
+      - {id: "5c:scope[scripts/checks/executor/validate_executor_boundary.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/executor/validate_executor_boundary.py].purpose", subject: "malformed capabilities or log input raises today and still will; leave it for rec-4236 and say so in the build report", disposition: build-note}
+      - {id: "6:context[21]", severity: nit, origin: judgement, anchor: "context[21]", subject: "the docstring sentence is now about code that calls current(), not about patching ROOT; name rec-7358 in the build PR body", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "_common.py first (form, root_alias, docstring), then the other nine modules, then the two test files. Commit, then run VP 1 to 4."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-5846 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the runtime serves the same names with or without it.

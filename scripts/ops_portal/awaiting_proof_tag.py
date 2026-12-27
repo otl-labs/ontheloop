@@ -19,11 +19,11 @@ import yaml
 from scripts import paths
 from scripts.checks.verification import proof_file
 from scripts.ops_portal.closure_gate import AWAITING_PROOF_TAG, bound_statuses
+from scripts.ops_portal.recs_by_tag import recs_by_tag
 from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
 
 _NEEDLES = ("after_merge_due_days", "implementation_declared: true")
 _BATCH = 50
-_PAGE = 100
 _LIVE = "open,failed"
 
 
@@ -94,19 +94,7 @@ def _rows_by_id(reader: Any, ids: Sequence[str]) -> dict[str, dict]:
 
 
 def _holders(reader: Any) -> list[str]:
-    rows = reader.named(
-        "recs_by_tag",
-        tag=AWAITING_PROOF_TAG,
-        status=_LIVE,
-        since_ts="",
-        priority="",
-        source="",
-        before="",
-        max_rows=str(_PAGE),
-    )
-    if rows and rows[0]["total"] > len(rows):
-        raise RuntimeError(f"recs_by_tag {AWAITING_PROOF_TAG}: {rows[0]['total']} holders, only {len(rows)} returned")
-    return [r["id"] for r in rows]
+    return [r["id"] for r in recs_by_tag(reader, AWAITING_PROOF_TAG, _LIVE)]
 
 
 def _wanted_tags(row: dict, awaiting: bool) -> list[str] | None:
@@ -135,6 +123,7 @@ def _plan_changes(root: Path) -> tuple[str, dict[str, list[tuple[str, list[int]]
     return sha, awaiting, reader, changes, missing, unchanged
 
 
+# The writer is handed in: .importlinter keeps scripts.ops_portal below scripts.ops_data_portal, so no import of it here.
 def reconcile(root: Path, update_rec: Callable[..., Any]) -> int:
     """Make the tag agree with main's plans and proof files. Never raises; 1 when anything could not be read or written."""
     try:

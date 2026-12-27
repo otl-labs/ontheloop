@@ -12,14 +12,17 @@ from __future__ import annotations
 import itertools
 import json
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts.ops_portal.closure_gate import ACCEPTANCE_VERDICTS, FAILS, HOLDS, UNMEASURABLE
+from scripts.ops_portal.closure_gate import ACCEPTANCE_VERDICTS, FAILS, HOLDS, OUT_OF_GRAMMAR, UNMEASURABLE
+from scripts.rec_trailer_acceptance import census, evaluate
 from scripts.rec_trailer_acceptance_junit import (
     GRAMMAR_ARMS,
     GRAMMAR_MIXED_CONJUNCTION,
     GRAMMAR_MIXED_OTHER_OPERATOR,
     GRAMMAR_NEGATED_SEGMENT,
     GRAMMAR_NO_NODE_ID,
+    GRAMMAR_NOT_A_PYTEST_COMMAND,
     GRAMMAR_SELECTOR_FLAG,
     GRAMMAR_SINGLE_NODE_CHAIN,
     GRAMMAR_UNPARSEABLE,
@@ -388,3 +391,30 @@ class TestJunitVerdictCli:
         assert rc == 0
         written = json.loads((tmp_path / "junit_verdict.json").read_text(encoding="utf-8"))
         assert written["report_available"] is False
+
+
+def test_pytest_mention_outside_command_position_is_not_a_node_chain() -> None:
+    for cmd in (
+        "grep -q pytest tests/x.py::test_y",
+        "echo pytest tests/x.py::test_y",
+        "grep -q tests/x.py::test_y pytest.log",
+        "FOO=1 bin/venv-python -m pytest tests/x.py::test_y",
+        "timeout 60 pytest tests/x.py::test_y",
+        "uv run pytest tests/x.py::test_y",
+        "pytest-3 tests/x.py::test_y",
+        "`pytest tests/x.py::test_y`",
+    ):
+        result = classify_grammar(cmd)
+        assert (result.arm, result.route, result.node_ids) == (GRAMMAR_NOT_A_PYTEST_COMMAND, ROUTE_REFUSE, ()), cmd
+
+
+def test_a_command_that_only_mentions_pytest_is_never_run_and_never_closes(tmp_path: Path) -> None:
+    node = "tests/test_rec_trailer_acceptance_junit.py::TestJunitGrammar"
+    commands = [f"grep -q pytest {node}", f"grep -q {node} pytest.log", f"echo pytest {node}", f"echo pytest {node} && true"]
+    entries = census([], rows=[{"id": cmd, "acceptance": cmd} for cmd in commands])
+    assert ROUTE_JUNIT not in [e["route"] for e in entries]
+    with patch("scripts.rec_trailer_acceptance.probe_mod.run_all") as run_all:
+        run_all.return_value = {"main_sha": "deadbeef", "isolation_available": True, "verdicts": {}}
+        doc = evaluate(entries, tmp_path, "deadbeef")
+    run_all.assert_called_once_with([], repo_root=tmp_path, main_sha="deadbeef")
+    assert [r["verdict"] for r in doc["records"]] == [OUT_OF_GRAMMAR] * len(commands)
