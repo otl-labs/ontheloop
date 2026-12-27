@@ -59,7 +59,8 @@ def test_contract_is_registered_and_outside_the_merge_gate() -> None:
     assert PERSONA in execute.keyed_personas(ROOT)
 
 
-def test_only_the_trusted_plan_starts_it() -> None:
+def test_only_the_trusted_plan_starts_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_WORKSPACE", raising=False)
     assert _row(_index())["implementation"]["status"] == "implemented"
     assert PERSONA not in route.bound_personas(ROOT)
     upstream = resolve_pr.trusted_plan_reviewer().UPSTREAM

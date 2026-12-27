@@ -206,6 +206,7 @@ def test_only_the_trusted_plan_resolves_from_pull_request_target(
         return 200, json.dumps({"role_name": "admin"} if "/permission" in url else [row]).encode()
 
     monkeypatch.setattr(resolve_pr, "request", request)
+    monkeypatch.delenv("GITHUB_WORKSPACE", raising=False)
     run = {**RUN, "head_sha": HEAD, "head_repository": {"full_name": REPO}, "head_branch": "feat", **over}
     assert resolve_pr.resolve({"workflow_run": run}, REPO, "t")["resolved"] is resolved
 
