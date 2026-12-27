@@ -63,7 +63,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from scripts.checks import _common
 from scripts.checks._source_roots import SourceRoot, require_source_roots
@@ -133,10 +133,17 @@ CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",)
 # inline expression previously computed.
 
 
-def __getattr__(name: str) -> Path:
+DEBUG_MANIFEST_PATH: Path
+
+
+def _lazy_attr(name: str) -> Path:
     if name == "DEBUG_MANIFEST_PATH":
         return _common.ROOT / "logs" / "debug" / "selection-manifest.json"
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
 
 
 _ADDED_OR_MODIFIED = ("A", "M", "??")

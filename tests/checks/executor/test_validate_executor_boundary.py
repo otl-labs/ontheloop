@@ -1,11 +1,27 @@
 """Tests for validate_executor_boundary() -- Decision 44 enforcement (mirror of
 scripts/checks/executor/validate_executor_boundary.py, rec-2709 Wave 1)."""
 
+import json
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import patch
 
-from scripts.checks import registry
+import pytest
+
+from scripts.checks import _common, registry
 from scripts.checks.executor.validate_executor_boundary import validate_executor_boundary
+from scripts.paths import current, use_project
+from tests.fixtures.project_root import make_fixture_project
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Iterator[Path]:
+    root = make_fixture_project(tmp_path)
+    capabilities = Path("config/agent/executor/capabilities.yaml")
+    (root / capabilities).parent.mkdir(parents=True)
+    shutil.copy(current().project_root / capabilities, root / capabilities)
+    with use_project(root):
+        yield root
 
 
 class TestValidateExecutorBoundary:
@@ -26,70 +42,61 @@ class TestValidateExecutorBoundary:
         "acceptance": "`python -m pytest tests/test_llm_client.py -x -q`",
     }
 
-    def _write_jsonl(self, tmp_path: Path, entries: list[dict]) -> Path:
-        import json
-
-        log_dir = tmp_path / "logs"
+    def _write_jsonl(self, project: Path, entries: list[dict]) -> Path:
+        log_dir = project / "logs"
         log_dir.mkdir(parents=True)
         recs_path = log_dir / ".recommendations-log.jsonl"
         recs_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
         return recs_path
 
-    def test_boundary_violation_detected(self, tmp_path: Path) -> None:
+    def test_boundary_violation_detected(self, project: Path) -> None:
         """Open rec with boundary file + automatable:true is reported as a violation."""
         import copy
 
         rec = copy.deepcopy(self._VALID_REC)
         # file matches the "scripts/llm/client.py" pattern, automatable:True, status:open
-        self._write_jsonl(tmp_path, [rec])
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        self._write_jsonl(project, [rec])
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert "Executor boundary validation" in failed
 
-    def test_boundary_compliant_passes(self, tmp_path: Path) -> None:
+    def test_boundary_compliant_passes(self, project: Path) -> None:
         """Open rec with boundary file but automatable:false passes."""
         import copy
 
         rec = copy.deepcopy(self._VALID_REC)
         rec["automatable"] = False
-        self._write_jsonl(tmp_path, [rec])
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        self._write_jsonl(project, [rec])
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert failed == []
 
-    def test_non_boundary_file_ignored(self, tmp_path: Path) -> None:
+    def test_non_boundary_file_ignored(self, project: Path) -> None:
         """Open rec targeting a non-boundary file with automatable:true passes."""
         import copy
 
         rec = copy.deepcopy(self._VALID_REC)
         rec["file"] = "scripts/session/postflight.py"
         rec["acceptance"] = "`python -m pytest tests/test_session_postflight.py -x -q`"
-        self._write_jsonl(tmp_path, [rec])
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        self._write_jsonl(project, [rec])
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert failed == []
 
-    def test_closed_rec_ignored(self, tmp_path: Path) -> None:
+    def test_closed_rec_ignored(self, project: Path) -> None:
         """Closed rec with boundary file + automatable:true is not flagged."""
         import copy
 
         rec = copy.deepcopy(self._VALID_REC)
         rec["status"] = "closed"
-        self._write_jsonl(tmp_path, [rec])
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        self._write_jsonl(project, [rec])
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert failed == []
 
-    def test_missing_jsonl_skips_gracefully(self, tmp_path: Path) -> None:
+    def test_missing_jsonl_skips_gracefully(self, project: Path) -> None:
         """Missing JSONL file does not raise, does not append to failed, and declares skipped() (Decision 170)."""
-        with (
-            patch("scripts.checks._common.ROOT", tmp_path),
-            registry.outcome_scope("validate_executor_boundary"),
-        ):
+        with registry.outcome_scope("validate_executor_boundary"):
             failed: list[str] = []
             validate_executor_boundary(failed)
             declaration = registry.pop_declaration()
@@ -99,7 +106,7 @@ class TestValidateExecutorBoundary:
         assert "Decision 215" in declaration.reason
         assert "rec-4236" in declaration.reason
 
-    def test_boundary_pattern_in_acceptance_only_not_flagged(self, tmp_path: Path) -> None:
+    def test_boundary_pattern_in_acceptance_only_not_flagged(self, project: Path) -> None:
         """A boundary pattern in the acceptance command but NOT the file is not a violation.
 
         Regression for the rec-2048 false positive: validate_executor_boundary previously
@@ -113,10 +120,9 @@ class TestValidateExecutorBoundary:
         rec = copy.deepcopy(self._VALID_REC)
         rec["file"] = "docs/ROADMAP-PLATFORM.yaml"
         rec["acceptance"] = "`grep -c 'does NOT touch DECISIONS.md' docs/ROADMAP-PLATFORM.yaml`"
-        self._write_jsonl(tmp_path, [rec])
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        self._write_jsonl(project, [rec])
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert failed == []
 
 
@@ -124,13 +130,12 @@ class TestUnreadableRecommendationsLog:
     """The OSError arm of validate_executor_boundary (validate_executor_boundary.py:64-67):
     a path that exists but cannot be read must be reported, never silently treated as clean."""
 
-    def test_unreadable_jsonl_appends_a_failure(self, tmp_path: Path, capsys) -> None:
+    def test_unreadable_jsonl_appends_a_failure(self, project: Path, capsys) -> None:
         # A directory at the JSONL path: exists() is True, read_text() raises IsADirectoryError
         # (an OSError) -- no mock needed, so the arm is driven by the real filesystem.
-        (tmp_path / "logs" / ".recommendations-log.jsonl").mkdir(parents=True)
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        (project / "logs" / ".recommendations-log.jsonl").mkdir(parents=True)
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert failed == ["Executor boundary validation"]
         assert "ERROR: Could not read JSONL file:" in capsys.readouterr().out
 
@@ -140,22 +145,30 @@ class TestLineLevelTolerance:
     JSON) are skipped rather than raised on -- and skipping them is not a silent pass: the one
     well-formed boundary rec in the same file is still reported."""
 
-    def test_blank_comment_and_malformed_lines_are_skipped(self, tmp_path: Path) -> None:
-        import json
-
+    def test_blank_comment_and_malformed_lines_are_skipped(self, project: Path) -> None:
         rec = {
             "id": "rec-002",
             "status": "open",
             "automatable": True,
             "file": "scripts/llm/client.py",
         }
-        log_dir = tmp_path / "logs"
+        log_dir = project / "logs"
         log_dir.mkdir(parents=True)
         (log_dir / ".recommendations-log.jsonl").write_text(
             "\n# a comment line\n{ not json at all\n" + json.dumps(rec) + "\n",
             encoding="utf-8",
         )
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
+        failed: list[str] = []
+        validate_executor_boundary(failed)
         assert failed == ["Executor boundary validation"]
+
+
+def test_list_and_log_are_read_from_one_root(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = {"id": "rec-003", "status": "open", "automatable": True, "file": "scripts/llm/client.py"}
+    log = project / "logs" / ".recommendations-log.jsonl"
+    log.parent.mkdir()
+    log.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    monkeypatch.setattr(_common, "ROOT", tmp_path / "elsewhere")
+    failed: list[str] = []
+    validate_executor_boundary(failed)
+    assert failed == ["Executor boundary validation"]
