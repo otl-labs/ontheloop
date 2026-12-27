@@ -1,0 +1,239 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: full-tier-sysmon-core
+intent: >-
+  main's full-tier unit-test step measures coverage on coverage.py's sysmon core instead of its default C tracer, so the slowest part of
+  every full run on main takes about half the time, with the same coverage floor, measured files, report and failure rules (rec-7431).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-full-tier-sysmon-core.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7431 (High, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:159, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: pyproject.toml
+    action: Modify
+    purpose: >-
+      [tool.coverage.run] gains one line, core = "sysmon". omit, fail_under, show_missing, exclude_also and every other table stay as they are.
+      The unit-test argv (scripts/checks/_scaffolding.py _build_unit_test_cmd) and its launch are not touched.
+  - file: tests/checks/verification/test_validate_hermeticity_flags.py
+    action: Modify
+    purpose: >-
+      TestBuildUnitTestCmd gains test_coverage_measures_on_the_sysmon_core. It asserts that the built command passes no option that would replace
+      the repository config or make sysmon unusable (--cov-config, --cov-branch, --cov-context, -c, --rootdir, after the pytest token), then
+      starts and stops coverage.py in a child process at the repository root, with COVERAGE_CORE removed from its environment and data_file=None, and
+      asserts that sys_info() names SysMonitor as the core that really started. So a config that asks for sysmon but falls back fails too.
+  - file: scripts/checks/misc/coverage_baseline.py
+    action: Modify
+    purpose: >-
+      Comment above COVERAGE_CORE only. It says never to set the core in pyproject.toml because that would also move the whole-tree run; this
+      plan makes that move, so the comment now says pyproject.toml sets the same core for every other --cov run and the variable keeps the
+      child on it whatever config or root it reads. No code line changes.
+bundled_recommendations: [rec-7431]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A coverage setting and its test; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - coverage.py started from the repository config that the full-tier unit-test command reads runs on SysMonitor, and the new test fails when it does not.
+  - >-
+    The coverage floor, omit and exclude lists, the unit-test argv, its launch and every CI job and limit are unchanged, shown by the diff.
+  - >-
+    The build's own full tier on sysmon reports the same statements, missing lines and percentage for every measured file as main's newest full run
+    on the C tracer, except files changed between the two commits.
+  - >-
+    On main, the first three full runs after the merge pass the floor on sysmon, match the C tracer line for line on unchanged files, and spend at
+    most 0.75 of the earlier test time, each measured against the rest of its own run.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7431's acceptance test, with the existing test that keeps the per-file child on its own variable.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/verification/test_validate_hermeticity_flags.py::TestBuildUnitTestCmd::test_coverage_measures_on_the_sysmon_core
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_child_runs_on_the_sysmon_core
+    expected: exit 0; red before (the test is not on main, and coverage.py starts on CTracer there)
+    fix_if: the output names CTracer, then the config line is missing or something made sysmon unusable; read the CoverageWarning printed with it
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: full-tier-sysmon-core
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Three faults in a scratch worktree of the committed build, each with COVERAGE_CORE=sysmon exported so an inherited variable cannot hide it:
+      the line removed, the line naming ctrace, and branch measurement added (sysmon cannot do it on Python 3.12, so coverage.py falls back).
+    command: |-
+      set -e
+      R=$(git rev-parse --show-toplevel); W=$(mktemp -d); O=$(mktemp)
+      trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git worktree add --detach "$W" HEAD --quiet; cd "$W"; export COVERAGE_CORE=sysmon
+      T=tests/checks/verification/test_validate_hermeticity_flags.py::TestBuildUnitTestCmd::test_coverage_measures_on_the_sysmon_core
+      run() { PYTHONPATH="$W" "$R/bin/venv-python" -m pytest -q "$T" > "$O" 2>&1; }
+      fault() { if git diff --quiet; then echo "fault not applied"; exit 1; fi; if run; then echo "fault passed"; exit 1; fi; grep -q CTracer "$O"; git checkout -q -- .; }
+      run
+      sed -i '/^core = "sysmon"$/d' pyproject.toml; fault
+      sed -i 's/^core = "sysmon"$/core = "ctrace"/' pyproject.toml; fault
+      sed -i 's/^core = "sysmon"$/&\nbranch = true/' pyproject.toml; fault
+      echo every_fault_seen
+    expected: exit 0; the last line prints. Run it on the committed build.
+    fix_if: a fault passes, then the test does not read the core that really started
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Full tier with its output kept, then HEAD attestation, before the push; from the top-level session, backgrounded with a 2 h limit. Never export
+      COVERAGE_FILE around it.
+    command: >-
+      set -o pipefail; bin/venv-python -m scripts.validate 2>&1 | tee logs/debug/full-tier-sysmon.log &&
+      bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Line-for-line parity before the merge: step 3's per-file rows (sysmon, this tree) against the newest green full run on main (C tracer).
+    command: |-
+      git fetch -q origin main && bin/venv-python - <<'PY'
+      import json, re, subprocess, sys
+      def sh(*a):
+          r = subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace")
+          if r.returncode: sys.exit(f"read failed: {a} {r.stderr[:200]}")
+          return r.stdout
+      ROW = re.compile(r"^(?:\S+Z )?((?:src|packages)/\S+\.py) +(\d+) +(\d+) +(\d+%) *(.*?)\r?$", re.M)
+      rows = lambda text: {m[1]: m.groups()[1:] for m in ROW.finditer(text)}
+      here = rows(open("logs/debug/full-tier-sysmon.log", encoding="utf-8", errors="replace").read())
+      runs = json.loads(sh("gh", "api", "repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100"))["workflow_runs"]
+      for run in (r for r in runs if r["conclusion"] == "success"):
+          jobs = json.loads(sh("gh", "api", f"repos/otl-labs/ontheloop/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
+          job = next((j for j in jobs if j["name"] == "main-validate" and j["conclusion"] == "success"), None)
+          there = rows(sh("gh", "api", f"repos/otl-labs/ontheloop/actions/jobs/{job['id']}/logs")) if job else {}
+          if there: break
+      else: sys.exit("no green full run on the first page")
+      changed = set(sh("git", "diff", "--name-only", run["head_sha"], "HEAD").split())
+      differ = sorted(f for f in (here.keys() | there.keys()) - changed if here.get(f) != there.get(f))
+      print(run["head_sha"][:8], job["html_url"], "files here", len(here), "there", len(there), "differ", differ)
+      sys.exit(bool(differ) or len(here) <= 100)
+      PY
+    expected: exit 0, more than 100 files, an empty differ list; the pull request body carries the printed line
+    fix_if: >-
+      a file differs, then find whether a test changed between the two commits explains it; if not, stop and report it as a plan defect, since a line one
+      core records and the other misses would move a coverage verdict
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The first three full runs on main after the merge against the last three before it: the floor held, the new test passed on that runner with no
+      fallback warning, unchanged files match line for line, and test time fell against the rest of the same run (which cancels runner speed).
+    after_merge: true
+    after_merge_due_days: 3
+    after_merge_reason: Needs three full runs on main that contain the build.
+    command: |-
+      git fetch -q origin main && BUILD=${BUILD:-$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-full-tier-sysmon-core.yaml)} && test -n "$BUILD" && export BUILD && bin/venv-python - <<'PY'
+      import json, os, re, statistics, subprocess, sys
+      from datetime import datetime
+      def sh(*a):
+          r = subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace")
+          if r.returncode: sys.exit(f"read failed: {' '.join(a)[:120]} {r.stderr[:200]}")
+          return r.stdout
+      def api(path): return json.loads(sh("gh", "api", "repos/otl-labs/ontheloop/" + path))
+      def after_build(sha): return subprocess.run(["git", "merge-base", "--is-ancestor", os.environ["BUILD"], sha]).returncode == 0
+      NODE = "test_validate_hermeticity_flags.py::TestBuildUnitTestCmd::test_coverage_measures_on_the_sysmon_core"
+      ROW = re.compile(r"^\S+Z ((?:src|packages)/\S+\.py) +(\d+) +(\d+) +(\d+%) *(.*?)\r?$", re.M)
+      before, after = [], []
+      for page in range(1, 6):
+          for run in api(f"actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100&page={page}")["workflow_runs"]:
+              side = after if after_build(run["head_sha"]) else before
+              if run["status"] != "completed" or (side is before and len(before) == 3): continue
+              for job in api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]:
+                  if job["name"] != "main-validate" or job["conclusion"] not in ("success", "failure"): continue
+                  log = sh("gh", "api", f"repos/otl-labs/ontheloop/actions/jobs/{job['id']}/logs")
+                  done = re.search(r"passed.* in ([\d.]+)s \(", log.split("=== Unit tests + coverage ===")[-1]) if "=== Unit tests + coverage ===" in log else None
+                  if not done: continue
+                  span = [datetime.fromisoformat(job[k]) for k in ("started_at", "completed_at")]
+                  tests = float(done[1]); rest = (span[1] - span[0]).total_seconds() - tests
+                  side.append(dict(url=job["html_url"], sha=run["head_sha"], concl=job["conclusion"], tests=tests, rest=rest, ratio=tests / rest, rows={m[1]: m.groups()[1:] for m in ROW.finditer(log)},
+                      floor="Required test coverage of 37.0% reached" in log, fell_back="no-sysmon" in log, core=bool(re.search(r"PASSED \S*" + re.escape(NODE), log))))
+          if len(before) == 3: break
+      after = after[-3:]
+      for name, side in (("before", before), ("after", after)):
+          for r in side: print(name, r["sha"][:8], r["concl"], f"tests {r['tests']:.0f}s rest {r['rest']:.0f}s ratio {r['ratio']:.2f} files {len(r['rows'])} floor {r['floor']} core_test {r['core']} fell_back {r['fell_back']}", r["url"])
+      if len(before) < 3 or len(after) < 3: sys.exit("WAIT: fewer than three full runs on one side")
+      def unexplained(b, a):
+          changed = set(sh("git", "diff", "--name-only", b["sha"], a["sha"]).split())
+          return sorted(f for f in (b["rows"].keys() | a["rows"].keys()) - changed if b["rows"].get(f) != a["rows"].get(f))
+      pairs = sorted(((unexplained(b, a), b["sha"][:8], a["sha"][:8]) for b in before for a in after), key=lambda p: len(p[0]))
+      print("rows that differ in unchanged files, best pair:", pairs[0])
+      drop = statistics.median(r["ratio"] for r in after) / statistics.median(r["ratio"] for r in before)
+      print(f"tests-to-rest ratio, after over before: {drop:.2f}")
+      ok = not pairs[0][0] and min(len(r["rows"]) for r in before + after) > 100 and drop <= 0.75 and all(r["floor"] and r["core"] and not r["fell_back"] for r in after)
+      print("SYSMON-PROOF", "PASS" if ok else "FAIL"); sys.exit(not ok)
+      PY
+    expected: >-
+      One line per run, then SYSMON-PROOF PASS and exit 0. The proof row cites the first green run after the merge. WAIT means fewer than three
+      full runs have finished; it is not a failure.
+    fix_if: >-
+      FAIL with a differing file no test change explains, a fallback, or a ratio above 0.75: take the rollback, then find the cause. A run that failed for
+      another reason is that failure's own work.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: pyproject.toml
+    behavior: the full-tier unit-test command measures coverage on the core that the repository config names, with no silent fallback
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_hermeticity_flags.py::TestBuildUnitTestCmd::test_coverage_measures_on_the_sysmon_core
+    red_green_expectation: red before, green after
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: the per-file child still runs on sysmon through its own variable
+    verification_step: 1
+    test_selector: tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_child_runs_on_the_sysmon_core
+    waiver_reason: Only the comment changes; the existing test already pins the behaviour, green before and after.
+constraints:
+  - No check, floor, omit rule, test or assertion is removed or loosened (Decision 235). No CI job, job limit or test timeout changes.
+  - COVERAGE_CORE is never set in the environment of the unit-test step; there it would reach every test and hide what test_pytest_diff_coverage.py asserts.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why: 296 main-validate logs, 13 Nov to 27 Dec 2026: the step is 73% of a full run (40 to 90 min); 21 of 81 runs since 26 Dec took 82 min or more; run 52010241100 hit the 90 min limit."
+  - "Speed, 40-file sample here: C tracer 150 and 139 s, sysmon 80 s, no coverage 72 s. Whole suite here on sysmon at 77cbd5db: 1,062 s. Not yet timed on a GitHub runner; step 5 is that proof."
+  - "Parity: whole suite at 77cbd5db, sysmon here against CI's C tracer job 161092196625: 156 of 156 rows equal (statements, missing lines, percent), 13,480 statements, 79 missed."
+  - "Not measured by sysmon on Python 3.12, and not used here: branch coverage, dynamic contexts, file tracer plugins, greenlet, eventlet or gevent. coverage.py then warns and uses the C tracer; step 1 turns that into a failure."
+  - "Threads and children, tried on one module under both cores, with and without xdist: threading threads measured by both; forked and subprocess children by neither (pytest-cov 7). sysmon also records threads started through _thread and lines after sys.settrace(None), which the C tracer misses, so it can only add true lines."
+  - "Fork settled by a blind consult 2026-12-27: [run] core in pyproject.toml, over a variable (reaches every test) and a --cov-config file (a second home for the floor)."
+  - "Consumers of the key: _pytest_diff.py drops pyproject's core and sets its own; coverage_baseline.py's variable overrides it. Any hand-run --cov command moves to sysmon too."
+  - "Left out: rec-4371 (a standing two-core fixture test and an unrelated PyYAML probe) and rec-4370 (a runtime gauge), both open and untagged."
+  - "Trap: with COVERAGE_FILE exported around the suite the total read 70%, since test runs started by tests write to the same file."
+  - "Breadth: selection_budget reads breadth_waived (253 modules, 211 to 801 s against 801 s allowed), all from the comment in coverage_baseline.py, which main's text would otherwise leave false."
+  - "Step 5 dry run 2026-12-27 with an older commit as the build: 36 s, 156 files a run, an equal pair found, ratio 1.01, FAIL as it must. In the last 60 runs, three-run medians never moved below 0.83 by chance."
+  - "Open work: PR 3548 edits _scaffolding.py, not this plan's files. PR 2897 (rec-5501) batches main's runs; step 5 reads whichever full runs exist."
+  - "Kept shards, nodes unchanged: full-tier-failure-lines-bounded, coverage-child-sysmon-core."
+  - "red_overlap 2026-12-27 on 847deb22: clear, no reds."
+  - "Prototype: /mnt/project-files/project-config/rec-7431/PROTOTYPE.diff."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - pyproject.toml, the one core line; then the test; then the comment in coverage_baseline.py.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - >-
+    Merge per git-ops.yaml. The plan is proof-gated, so the build merge carries no Resolves trailer; after three full runs on main, run step 5 and open the
+    proof pull request (docs/plans/proof/full-tier-sysmon-core.yaml) with the Resolves trailer for rec-7431.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Delete the core line and its test in one revert pull request (git revert of the build commit). The next full run on main is back on the C tracer; no
+  state, artifact or stored result depends on the core.
