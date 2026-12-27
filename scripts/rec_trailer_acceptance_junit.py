@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from scripts.ops_portal.closure_gate import FAILS, HOLDS, UNMEASURABLE
+from scripts.ops_portal.registered_probes import pytest_in_command_position
 from scripts.ops_portal.trailer_rejoin import ROUTE_JUNIT, SOURCE_JUNIT
 
 # --- JUNIT_ARMS: the total outcome vocabulary a report lookup resolves to -------------------
@@ -86,18 +87,19 @@ GRAMMAR_MIXED_CONJUNCTION = "mixed_conjunction"
 GRAMMAR_MIXED_OTHER_OPERATOR = "mixed_other_operator"
 GRAMMAR_NEGATED_SEGMENT = "negated_segment"
 GRAMMAR_NO_NODE_ID = "no_node_id"
+GRAMMAR_NOT_A_PYTEST_COMMAND = "not_a_pytest_command"
 GRAMMAR_SELECTOR_FLAG = "selector_flag"
 
 # TOTAL over every arm classify_grammar() can return -- (route, reason). The residual default
 # (no ::node_id found in an otherwise-ordinary single segment, e.g. a bare `pytest <path>`) is
 # GRAMMAR_NO_NODE_ID, routed to STATIC: slice A's existing behaviour, no regression (Decision 191
-# spirit: the destination is this declared cell, never a silent absence). GRAMMAR_UNPARSEABLE is
-# the one fail-closed arm: a command whose segments cannot be enumerated must never reach an
-# executor, so it refuses rather than falling to the probe.
+# spirit: the destination is this declared cell, never a silent absence). Two arms fail closed rather
+# than falling to the probe: GRAMMAR_UNPARSEABLE, whose segments cannot be enumerated, and
+# GRAMMAR_NOT_A_PYTEST_COMMAND, where a bare `echo pytest x.py::t` would exit 0 and close the rec.
 GRAMMAR_ARMS: dict[str, tuple[str, str]] = {
     GRAMMAR_SINGLE_NODE_CHAIN: (
         ROUTE_JUNIT,
-        "a pure single-segment command naming one or more pytest ::node_id targets",
+        "a pure single-segment pytest command naming one or more ::node_id targets",
     ),
     GRAMMAR_UNPARSEABLE: (
         ROUTE_REFUSE,
@@ -124,6 +126,10 @@ GRAMMAR_ARMS: dict[str, tuple[str, str]] = {
     GRAMMAR_SELECTOR_FLAG: (
         ROUTE_STATIC,
         "a -k/-m/--deselect selector's selection cannot be keyed against the junit report",
+    ),
+    GRAMMAR_NOT_A_PYTEST_COMMAND: (
+        ROUTE_REFUSE,
+        "a node id is named outside a pytest command, so neither one's result speaks for the other",
     ),
     GRAMMAR_NO_NODE_ID: (
         ROUTE_STATIC,
@@ -211,6 +217,8 @@ def _classify_arm(cmd: str) -> tuple[str, tuple[str, ...]]:
     node_ids = tuple(token for token in segment if _NODE_ID_RE.match(token))
     if not node_ids:
         return GRAMMAR_NO_NODE_ID, ()
+    if not pytest_in_command_position(segment):
+        return GRAMMAR_NOT_A_PYTEST_COMMAND, ()
     return GRAMMAR_SINGLE_NODE_CHAIN, node_ids
 
 
@@ -340,8 +348,8 @@ def junit_verdict(census_doc: dict[str, Any], junit_path: Path, sha: str) -> dic
 # Invoked DIRECTLY as `python -m scripts.rec_trailer_acceptance_junit` (never via
 # scripts.rec_trailer_acceptance's own subparser) so that validate_sandbox_runner_test_deps's
 # M2 marker -- which arms on any job whose step bodies invoke scripts.backlog_health.probe or
-# any module importing it -- never arms on this job: this module imports neither probe nor
-# census, only stdlib. The routing that DOES import probe stays in the census stage, where M2
+# any module importing it -- never arms on this job: this module and what it imports load neither probe
+# nor census. The routing that DOES import probe stays in the census stage, where M2
 # arming is correct.
 
 _CENSUS_ARTIFACT = "trailer_census.json"

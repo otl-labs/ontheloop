@@ -6,10 +6,12 @@ name: terraform-drift
 # (and on demand via workflow_dispatch) to surface out-of-band infra drift without auto-applying.
 #
 # Exit-code semantics:
-#   0 = no change  -> no-op; cycle is clean.
-#   2 = drift      -> convergence record flipped red + tf_drift rec filed via ops portal (ONLY
-#                     on a green->red transition; already-red record is not re-written and no
-#                     duplicate rec is filed -- "one red = one signal").
+#   0 = no planned change -> the record is not turned red; a pending_codification marker self-clears.
+#   2 = planned changes   -> the plan is classified. Only acting drift (a change Terraform would make because
+#                     something moved outside it) flips the record red and files a tf_drift rec (ONLY on a
+#                     green->red transition; "one red = one signal"). Otherwise a pending_codification marker.
+#   0 and 2        -> every other difference made outside Terraform that no routine change explains is emailed
+#                     to the operator once (scripts.ci.unexpected_drift); it files no rec.
 #   1 = error      -> if stderr matches "Error acquiring the state lock", the cycle is skipped
 #                     (an in-flight apply holds the lock; exit 0, no alarm, no rec, record untouched).
 #                     Any other error fails the run LOUDLY (no rec filed, no red flip, no masking).
@@ -216,14 +218,9 @@ jobs:
 
           echo "plan_ec=${PLAN_EC}" >> "$GITHUB_OUTPUT"
 
-          if [ "$PLAN_EC" -eq 0 ]; then
-            echo "Drift check: no changes detected (exit 0); cycle is clean."
-            exit 0
-          fi
-
-          if [ "$PLAN_EC" -eq 2 ]; then
+          if [ "$PLAN_EC" -eq 0 ] || [ "$PLAN_EC" -eq 2 ]; then
             terraform show -json tfplan.bin > tfplan.json
-            echo "Drift check: changes detected (exit 2); rendered tfplan.json for classification."
+            echo "Drift check: exit ${PLAN_EC} (0 no planned change, 2 planned changes); rendered tfplan.json."
             exit 0
           fi
 
@@ -254,7 +251,7 @@ jobs:
 
           # MEASUREMENT always runs and is always logged, even when the write below is deduped
           # away below -- narrowing the dedup invariant to TICKETING only (Decision 190).
-          VERDICT=$(PLAN_JSON="$(cat terraform/personal/tfplan.json)" python3 -m scripts.ci.convergence_classify --classify-plan)
+          VERDICT=$(python3 -m scripts.ci.convergence_classify --classify-plan < terraform/personal/tfplan.json)
           echo "Measured verdict this cycle: ${VERDICT} (never inferred from the bare exit code)."
 
           if [ "$PRIOR_STATUS" = "unknown" ]; then
@@ -319,7 +316,7 @@ jobs:
             esac
             file_rec --priority Medium --risk low \
               --title "Terraform drift check found a pending-codification delta (state ahead of code, not drift)" \
-              --context "Scheduled terraform plan (T2.24) measured resource_changes with NO resource_drift -- a benign code-behind-state delta (e.g. an operator-sanctioned split-apply), not out-of-band infra drift (Decision 190). Status stays at its PRIOR value with a pending_codification marker; a plan_ec==0 cycle self-clears it, and one left unresolved past its bounded age escalates to red automatically." \
+              --context "Scheduled terraform plan (T2.24) measured resource_changes with no out-of-band drift behind it -- a benign code-behind-state delta (e.g. an operator-sanctioned split-apply), not out-of-band infra drift (Decision 190). Status stays at its PRIOR value with a pending_codification marker; a plan_ec==0 cycle self-clears it, and one left unresolved past its bounded age escalates to red automatically." \
               --acceptance "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - | grep -qv pending_codification"
             echo "pending_codification tf_drift rec filed via ops portal."
             exit 0
@@ -376,3 +373,20 @@ jobs:
             exit 1
           fi
           echo "Convergence record read-back verified: pending_codification marker cleared."
+
+      - name: Configure AWS credentials for the alert (branch role, own profile)
+        # The planner role cannot put a metric; the branch role can, in this one namespace.
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' && (steps.plan.outputs.plan_ec == '0' || steps.plan.outputs.plan_ec == '2') }}
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        env:
+          MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-branch
+          aws-region: ${{ env.AWS_REGION }}
+          aws-profile: drift-alert
+          output-env-credentials: false
+
+      - name: Alert on changes made outside Terraform
+        id: unexpected_drift
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' && (steps.plan.outputs.plan_ec == '0' || steps.plan.outputs.plan_ec == '2') }}
+        run: python3 -m scripts.ci.unexpected_drift terraform/personal/tfplan.json

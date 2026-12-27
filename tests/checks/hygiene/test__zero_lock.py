@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -197,7 +199,10 @@ def test_base_blob_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest
 
 @pytest.mark.parametrize(
     ("cause", "said", "then"),
-    [("classification", "", "scripts/zero held no module-location roots"), ("ls-tree", "boom", "zero lock: git ls-tree")],
+    [
+        ("classification", "expected ',' or ']'", "scripts/zero held no module-location roots"),
+        ("ls-tree", "boom", "zero lock: git ls-tree"),
+    ],
 )
 def test_a_gated_count_that_cannot_be_made_is_a_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, said: str, then: str
@@ -235,6 +240,45 @@ def test_a_base_file_the_tree_lacks_is_read_from_git(tmp_path: Path) -> None:
     _git(root, "update-index", "--skip-worktree", "scripts/zero/far.py")
     (root / "scripts/zero/far.py").unlink()
     assert _locks(_run(root)) == []
+
+
+def test_every_helper_states_its_types() -> None:
+    source = Path(lock.__file__).read_text(encoding="utf-8")
+    functions = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef)]
+    untyped = [
+        f"{f.name}:{a.arg}"
+        for f in functions
+        for a in (*f.args.posonlyargs, *f.args.args, *f.args.kwonlyargs, f.args.vararg, f.args.kwarg)
+        if a is not None and a.annotation is None and a.arg != "self"
+    ]
+    assert functions and not untyped and all(f.returns is not None for f in functions)
+    assert "type: ignore" not in source
+
+
+def test_directories_are_listed_once_however_many_are_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    changed = {f"scripts/{d}/{f}.py": "x = 2\n" for d, f in (("zero", "z"), ("gone", "g"), ("paths", "other"))}
+    root = _repo(tmp_path, changed)
+    base = lock._common.status_diff_base(root)
+    real, placed = lock._dir, Counter[str]()
+
+    def counted(rel: str) -> str:
+        placed[rel] += 1
+        return real(rel)
+
+    monkeypatch.setattr(lock, "_dir", counted)
+    failed: list[str] = []
+    pairs = [(rel, rel) for rel in changed]
+    lock.check_zero_dirs(
+        root, base, pairs, failed, roots_of=lambda _t: [], gated_of=lambda _m, _t, _s: [], trees=host.TREES, exempt=()
+    )
+    assert failed == [] and placed["scripts/cold/c.py"] == 2
+
+
+def test_an_unchanged_module_that_does_not_parse_leaves_its_directory_locked(tmp_path: Path) -> None:
+    base: dict[str, str | None] = {"scripts/zero/broken.py": "def broken(:\n"}
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE}, base)
+    (finding,) = _run(root)
+    assert finding.startswith("zero lock: scripts/zero held no gated") and "scripts/zero/z.py:1" in finding
 
 
 def test_lock_is_classified_repository_only() -> None:

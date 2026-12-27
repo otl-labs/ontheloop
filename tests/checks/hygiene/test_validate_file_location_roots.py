@@ -491,3 +491,9 @@ def test_a_gated_count_that_cannot_be_made_leaves_the_root_half_of_the_lock(
     unheld, held = _run(root)
     assert unheld.startswith("zero lock: gated repository paths cannot be counted") and unheld.endswith("boom")
     assert "scripts/b held no module-location roots" in held
+
+
+def test_the_docstring_names_the_stopped_check() -> None:
+    text = " ".join((mod.__doc__ or "").split())
+    assert "stops the check with one finding that names the file" in text
+    assert "at the base it is not compared, so a repair of a broken module stays mergeable" in text

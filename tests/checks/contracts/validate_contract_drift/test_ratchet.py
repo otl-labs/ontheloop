@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.checks.contracts import _population, _ratchet
+from scripts.checks.verification import _role_at_ref
+from scripts.paths.roles import ROLES_REL
 
 from .conftest import validate_contract_drift
 
@@ -226,6 +228,31 @@ def test_a_rows_file_change_needs_an_amendment_row(tmp_path, install_fake_git, w
         assert "no new amendment_log row" in error
     assert gate(rows(new + old, exempt="b.yaml"), base) == []
     assert gate(rows(old, exempt="b.yaml"), {}) == []
+
+
+def test_a_rows_file_moved_with_its_role_is_held_to_its_base(
+    tmp_path, install_fake_git, write_contract, FakeGit, monkeypatch
+) -> None:
+    old = "ontheloop/elsewhere/population.yaml"
+    log = 'amendment_log:\n  - {date: "2026-12-25", summary: moved}\n'
+    table = "roots: {instance: instance_root}\nroles:\n  contract_population_rows: "
+    base = {ROLES_REL: table + "{root: instance, path: elsewhere/population.yaml, required: true}\n", old: log + _rows_yaml(0)}
+
+    def gate() -> list[str]:
+        fake = install_fake_git(FakeGit(merge_base_rc=0, ls_tree=[], show_map=base))
+        monkeypatch.setattr(_role_at_ref, "_git", lambda root, *args: fake(["git", *args]))
+        failed: list[str] = []
+        validate_contract_drift(failed, contracts_dir=tmp_path, rows_path=tmp_path / _OWN / _ROWS)
+        return [f for f in failed if f.startswith(("Contract drift (ratchet)", "Contract drift (amendment)"))]
+
+    _tree(tmp_path, write_contract, log + _rows_yaml(5))
+    failed = gate()
+    assert any("grandfathered_max: unauthorized increase 0 -> 5" in f for f in failed), failed
+    assert any(f.startswith(f"Contract drift (amendment): {_ROWS_REL}: ") and "no new" in f for f in failed), failed
+    (tmp_path / _OWN / _ROWS).write_text(log + _rows_yaml(0), encoding="utf-8")
+    assert gate() == []
+    (tmp_path / _OWN / _ROWS).unlink()
+    assert len([f for f in gate() if "the base has this pin" in f]) == 2
 
 
 def test_an_unreadable_rows_file_is_a_finding(tmp_path, install_fake_git, write_contract, FakeGit, monkeypatch) -> None:

@@ -161,7 +161,7 @@ def _decide(payload: dict[str, Any], root: Path) -> int:
     )
     if not denials:
         return 0
-    _err(approvals.deny_message(denials))
+    _err(approvals.deny_message(denials, on_deny_hint=(contract.get("gate") or {}).get("self_serve_profile")))
     return 2
 
 

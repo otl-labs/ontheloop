@@ -9,12 +9,15 @@ left with rec-6403.
 from __future__ import annotations
 
 import ast
+import functools
+import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, assert_closure_basis, bound_statuses
 from scripts.ops_portal.registered_probes import _registered_probes
@@ -82,8 +85,15 @@ RECORD_BUILDERS: dict[str, set[str]] = {
     "scripts/checks/decisions/append_only_census_recs.py": {"basis_record_for"},
 }
 
+# Calls in a bound module that pass no record and build their update where the source can't show it leaves the status alone.
+# This lists updates the source can't show, not closes without a record: neither call is known to close.
+UNREAD_UPDATES: list[tuple[str, str]] = [
+    ("scripts/ops_portal/ci_rca_lifecycle.py", "correct_rec_context"),
+    ("scripts/rec_episode.py", "run_episode"),
+]
 
-def _parse(path: Path) -> ast.AST | None:
+
+def _parse(path: Path) -> ast.Module | None:
     try:
         return ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, UnicodeDecodeError):
@@ -101,8 +111,9 @@ def _calls(tree: ast.AST) -> list[ast.Call]:
     return [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
 
 
-def _trees() -> dict[str, ast.AST]:
-    trees: dict[str, ast.AST] = {}
+@functools.cache
+def _trees() -> dict[str, ast.Module]:
+    trees: dict[str, ast.Module] = {}
     for base in ("scripts", "src"):
         for path in sorted((ROOT / base).rglob("*.py")):
             tree = _parse(path)
@@ -111,7 +122,7 @@ def _trees() -> dict[str, ast.AST]:
     return trees
 
 
-def _census() -> dict[str, ast.AST]:
+def _census() -> dict[str, ast.Module]:
     return {
         rel: tree
         for rel, tree in _trees().items()
@@ -130,9 +141,64 @@ def _carries_record(tree: ast.AST, kind: str) -> bool:
     return any(k.arg in accepted for c in direct for k in c.keywords)
 
 
-def test_census_matches_pinned_closers() -> None:
+def _statements_before(body: list[ast.stmt], call: ast.Call) -> list[ast.stmt]:
+    """The statements that precede the call in each block that holds it, nearest first."""
+    for i, stmt in enumerate(body):
+        if any(node is call for node in ast.walk(stmt)):
+            blocks = [value for _, value in ast.iter_fields(stmt) if isinstance(value, list)]
+            blocks += [part.body for field in ("handlers", "cases") for part in getattr(stmt, field, [])]
+            inner = [
+                found
+                for block in blocks
+                if block and isinstance(block[0], ast.stmt)
+                for found in _statements_before(block, call)
+            ]
+            return [*inner, *reversed(body[:i])]
+    return []
+
+
+def _leaves_status_alone(tree: ast.Module, call: ast.Call) -> bool:
+    """True when the call's update is a literal dict with no status key, written in the call or last assigned before it."""
+    updates: ast.AST | None = call.args[1] if len(call.args) > 1 else None
+    if isinstance(updates, ast.Name):
+        name = updates.id
+        mentions = (
+            stmt
+            for stmt in _statements_before(tree.body, call)
+            if any(isinstance(node, ast.Name) and node.id == name for node in ast.walk(stmt))
+        )
+        last = next(mentions, None)
+        assigned = isinstance(last, ast.Assign) and [getattr(target, "id", None) for target in last.targets] == [name]
+        updates = last.value if assigned else None
+    return isinstance(updates, ast.Dict) and all(isinstance(k, ast.Constant) and k.value != "status" for k in updates.keys)
+
+
+def _passes_record(call: ast.Call, kind: str) -> bool:
+    explicit = any(
+        k.arg == "acceptance_verdict" and not (isinstance(k.value, ast.Constant) and k.value.value is None)
+        for k in call.keywords
+    )
+    return explicit or (kind == ATTESTED and any(k.arg is None for k in call.keywords))
+
+
+def _unrecorded(tree: ast.Module, kind: str) -> list[str]:
+    """The function around each update_rec call that passes no record and is not seen to leave the status alone."""
+    functions = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    found: list[str] = []
+    for call in _calls(tree):
+        if _is_update_rec(call) and not _passes_record(call, kind) and not _leaves_status_alone(tree, call):
+            around = [f.name for f in functions if any(node is call for node in ast.walk(f))]
+            found.append(around[-1] if around else "<module>")
+    return found
+
+
+def _unlisted_and_stale() -> tuple[list[str], list[str]]:
     found = set(_census())
-    unlisted, stale = sorted(found - set(CLOSERS)), sorted(set(CLOSERS) - found)
+    return sorted(found - set(CLOSERS)), sorted(set(CLOSERS) - found)
+
+
+def test_census_matches_pinned_closers() -> None:
+    unlisted, stale = _unlisted_and_stale()
     assert not unlisted and not stale, (
         f"update_rec callers not listed in CLOSERS: {unlisted}; listed but no longer calling: {stale}. "
         "Classify a new closer by the record it passes (verdict_bound, basis_bound or attested), or non_closing."
@@ -144,6 +210,41 @@ def test_verdict_bound_closers_pass_a_record() -> None:
     for rel, kind in CLOSERS.items():
         if kind != NON_CLOSING:
             assert _carries_record(trees[rel], kind), f"{rel} is pinned {kind} but passes no acceptance_verdict record"
+
+
+def test_every_closing_call_passes_a_record() -> None:
+    trees = _census()
+    found = [(rel, name) for rel, kind in CLOSERS.items() if kind != NON_CLOSING for name in _unrecorded(trees[rel], kind)]
+    assert sorted(found) == sorted(UNREAD_UPDATES), (
+        "an update_rec call in a bound module passes no acceptance_verdict and may write a status: pass its record, or write "
+        "its update as a literal dict with no status key"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "closes"),
+    [
+        pytest.param('update_rec(i, {"status": "closed"})', True, id="literal-close"),
+        pytest.param('update_rec(i, {"status": "closed"}, acceptance_verdict=r)', False, id="recorded-close"),
+        pytest.param('update_rec(i, {"status": "closed"}, acceptance_verdict=None)', True, id="none-is-no-record"),
+        pytest.param('update_rec(i, {"status": "closed"}, **kw)', True, id="double-star-is-no-record"),
+        pytest.param('ops.update_rec(i, {"context": c})', False, id="literal-update"),
+        pytest.param('update_rec(i, {"context": c, **more})', True, id="spread"),
+        pytest.param('u = {"context": c}\n    if x:\n        update_rec(i, u)', False, id="outer-block"),
+        pytest.param('u = {"context": c}\n    u["status"] = s\n    update_rec(i, u)', True, id="key-added"),
+        pytest.param('u = {"context": c}\n    u.update(more)\n    update_rec(i, u)', True, id="updated"),
+        pytest.param('u = {"status": s}\n    if x:\n        u = {"context": c}\n    update_rec(i, u)', True, id="one-branch"),
+        pytest.param('u = {"context": c}\n    v = {"context": u}\n    update_rec(i, v)', False, id="other-name"),
+        pytest.param("u = build(i)\n    update_rec(i, u)", True, id="built-elsewhere"),
+        pytest.param("update_rec(i, u)", True, id="parameter"),
+        pytest.param(
+            'try:\n        pass\n    except E:\n        u = {"status": s}\n        update_rec(i, u)', True, id="handler"
+        ),
+    ],
+)
+def test_a_call_without_a_record_is_judged(body: str, closes: bool) -> None:
+    tree = ast.parse(f"def close(i, u, **kw):\n    {body}\n")
+    assert _unrecorded(tree, BASIS_BOUND) == (["close"] if closes else [])
 
 
 def test_non_closing_callers_write_no_bound_status() -> None:
@@ -167,8 +268,9 @@ def test_non_closing_callers_write_no_bound_status() -> None:
 def test_every_closer_is_verdict_bound() -> None:
     assert set(CLOSERS.values()) <= CLASSES
     assert "RESIDUAL" not in globals()
-    test_census_matches_pinned_closers()
-    test_verdict_bound_closers_pass_a_record()
+    trees = _census()
+    assert _unlisted_and_stale() == ([], [])
+    assert all(_carries_record(trees[rel], kind) for rel, kind in CLOSERS.items() if kind != NON_CLOSING)
     with pytest.raises(AcceptanceVerdictRefused):
         assert_closure_basis({"status": "open"}, {"status": "closed"}, "rec-1", None, None)
 
@@ -188,6 +290,42 @@ def test_workflow_closers_are_pinned() -> None:
     callers = {name for name, text in texts.items() if "update_rec(" in text}
     assert callers == {"dedup-probe.yml"}
     assert "acceptance_verdict" in texts["dedup-probe.yml"]
+
+
+def _dedup_probe() -> ast.Module:
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "dedup-probe.yml").read_text(encoding="utf-8"))
+    scripts = [
+        step["run"].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+        if "update_rec(" in step.get("run", "")
+    ]
+    assert len(scripts) == 1
+    return ast.parse(textwrap.dedent(scripts[0]))
+
+
+def _names_stored(tree: ast.AST, name: str) -> int:
+    return sum(isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store) for n in ast.walk(tree))
+
+
+def test_workflow_pin_checks_the_passed_record() -> None:
+    tree = _dedup_probe()
+    calls = [call for call in _calls(tree) if _is_update_rec(call)]
+    assert calls
+    for call in calls:
+        records = [ast.unparse(k.value) for k in call.keywords if k.arg == "acceptance_verdict"]
+        assert records == [f"basis_record_for({ast.unparse(call.args[0])}, SYNTHETIC_PROBE)"]
+    assert "FINGERPRINT = SYNTHETIC_PROBE_FINGERPRINT" in [ast.unparse(stmt) for stmt in tree.body]
+    assert _names_stored(tree, "FINGERPRINT") == 1
+    imported = {
+        alias.name
+        for stmt in tree.body
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "scripts.ops_portal.closure_basis"
+        for alias in stmt.names
+        if alias.asname is None
+    }
+    names = {"SYNTHETIC_PROBE", "SYNTHETIC_PROBE_FINGERPRINT", "basis_record_for"}
+    assert names <= imported and not any(_names_stored(tree, name) for name in names)
 
 
 def test_monitor_sources_have_a_registered_probe() -> None:

@@ -19,6 +19,7 @@ from typing import Any
 from scripts.paths import roots
 from scripts.settings.schema import (
     FILE_HOMES,
+    FileRole,
     Row,
     Schema,
     SettingsError,
@@ -44,6 +45,8 @@ class Resolved:
 
 @dataclass(frozen=True)
 class Settings:
+    """One load's settings. The files, the flags and the environment are read by load(); get() reads none of them again."""
+
     schema: Schema
     substrate: str
     project_file: Path
@@ -112,14 +115,14 @@ class Settings:
         aw = row.applies_when
         if aw == "always":
             why = "it is required"
-        elif "cloud" in aw:
+        elif isinstance(aw, Mapping) and "cloud" in aw:
             vendor = aw["cloud"]
             if _selected_cloud(self._project, vendor):
                 why = f"it is required because cloud {vendor} is selected"
             else:
                 hint = f"add `clouds: {{{vendor}: {{}}}}`"
                 why = f"it is required only when cloud {vendor} is selected; cloud {vendor} is not selected ({hint})"
-        else:
+        elif isinstance(aw, Mapping) and {"port", "adapter"} <= set(aw):
             port, adapter = aw["port"], aw["adapter"]
             try:
                 chosen = self.get(f"ports.{port}.adapter").value
@@ -131,6 +134,8 @@ class Settings:
                 why = (
                     f"it is not required unless adapter {adapter} is selected for port {port}, and that selection is not made"
                 )
+        else:
+            why = "its registry row does not say when it is required (applies_when)"
         return f"{key}: no value; set it in {where}; {why}"
 
 
@@ -164,23 +169,20 @@ def _coerce(name: str, row: Row, text: str) -> Any:
 
 
 def _paths(project_root: str | os.PathLike[str] | None, env: Mapping[str, str] | None) -> roots.ProjectPaths:
-    if project_root is not None:
-        return roots.resolve(project_root, env=env)
-    override = roots._override.get()
-    if override is not None:
-        return roots.resolve(override, env=env)
-    return roots.current() if env is None else roots.resolve(env=env)
+    return roots.current(env=env) if project_root is None else roots.resolve(project_root, env=env)
 
 
-def _read(path: Path, role: str, schema: Schema, required: bool) -> tuple[dict[str, Any], list[str], list[str]]:
-    if not path.is_file():
-        if required:
-            return {}, [f"{path}: settings file not found"], []
-        return {}, [], []
-    data, parse_findings = parse_text(path.read_text(encoding="utf-8"), path.name)
+def _read(path: Path, role: FileRole, schema: Schema, required: bool) -> tuple[dict[str, Any], list[str], list[str]]:
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else None
+    except (OSError, UnicodeDecodeError) as exc:
+        return {}, [f"{path.name}: cannot be read ({type(exc).__name__})"], []
+    if text is None:
+        return {}, [f"{path}: settings file not found"] if required else [], []
+    data, parse_findings = parse_text(text, path.name)
     if parse_findings:
         return {}, parse_findings, []
-    findings, warnings = validate_document(data, role, schema)  # type: ignore[arg-type]
+    findings, warnings = validate_document(data, role, schema)
     label = path.name
     return (data if isinstance(data, dict) else {}), [f"{label}: {f}" for f in findings], [f"{label}: {w}" for w in warnings]
 
