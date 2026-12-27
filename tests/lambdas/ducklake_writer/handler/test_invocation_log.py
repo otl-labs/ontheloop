@@ -13,6 +13,7 @@ from tests.fixtures.ducklake_writer_handler import FakeCon
 pytestmark = pytest.mark.unit
 
 _FIXED = {"event", "function", "action", "status", "connect_ms", "connect_reused", "reopened", "elapsed_ms"}
+_FAILURE = {"_aws", "FunctionName", "HandledFailures"}
 
 
 def _lines(out: str) -> list[dict]:
@@ -23,7 +24,8 @@ def _one(capsys, event) -> dict:
     capsys.readouterr()
     h.handler(event)
     lines = _lines(capsys.readouterr().out)
-    assert len(lines) == 1 and set(lines[0]) == _FIXED and lines[0]["function"] == "writer"
+    assert len(lines) == 1 and lines[0]["function"] == "writer"
+    assert set(lines[0]) == (_FIXED | _FAILURE if lines[0]["status"] >= 500 else _FIXED)
     return lines[0]
 
 

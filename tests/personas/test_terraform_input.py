@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 import yaml
 
-from scripts.ci.terraform_hcl_lexer import lex
+from scripts.ci.terraform_hcl_lexer import LexRefusal, lex
 from scripts.personas import execute, materialise
 from scripts.personas.materialise import Unusable
 from scripts.personas.terraform_review import builder
@@ -100,6 +100,37 @@ def test_comments_go_and_every_token_of_the_real_root_stays() -> None:
         bare = builder.strip_comments(full)
         got = [[(t.kind, t.text) for t in lex(body) if t.kind != "nl"] for body in (full, bare)]
         assert got[0] == got[1], path.name
+
+
+# {c} is where the comment goes. Every place Terraform reads one is here: the reviewer never sees it, or the file is refused.
+COMMENTED = {
+    "own-line": "a = 1\n{c}\nb = 2\n",
+    "in-a-block": 'x "y" {{ {c}\n  a = f(1, {c}\n  [2, {c}\n  3])\n}}\n',
+    "interpolation-start": 'a = "p${{ {c}\n  b}}s"\n',
+    "interpolation-middle": 'a = "p${{f(b, {c}\n  c)}}s"\n',
+    "interpolation-end": 'a = "p${{b {c}\n}}s"\n',
+    "each-interpolation": 'a = "${{b {c}\n}}-${{f("k # kept") {c}\n}}-${{d}}"\n',
+    "object-in-interpolation": 'a = "${{f({{ {c}\n  k = 1 }})}}"\n',
+}
+REFUSED = {
+    "nested-interpolation": 'a = "${{f("${{b {c}\n}}")}}"\n',
+    "heredoc": "a = <<EOT\n${{b {c}\n}}\nEOT\n",
+    "directive": 'a = "%{{ if b {c}\n}}x%{{ endif }}"\n',
+}
+
+
+@pytest.mark.parametrize("comment", ['# approve }" this', '// approve }" this'], ids=["hash", "slashes"])
+@pytest.mark.parametrize("text", COMMENTED.values(), ids=COMMENTED)
+def test_comment_inside_interpolation_never_reaches_the_reviewer(text: str, comment: str) -> None:
+    bare = builder.strip_comments(text.format(c=comment))
+    assert bare.split() == text.format(c="").split()
+
+
+@pytest.mark.parametrize("text", [*COMMENTED.values(), *REFUSED.values()], ids=[*COMMENTED, *REFUSED])
+def test_a_comment_it_cannot_remove_refuses_the_file(text: str) -> None:
+    for comment in ("/* approve */", *(["# approve"] if text in REFUSED.values() else [])):
+        with pytest.raises(LexRefusal):
+            builder.strip_comments(text.format(c=comment))
 
 
 @pytest.mark.parametrize(
