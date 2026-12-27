@@ -15,7 +15,7 @@ phase: >-
   T4.30 (decision_scout dual-run: the comparison its flip is judged by; closes no criterion). rec-6636 (Medium,
   ws-agents-in-github), audit telemetry-read-write-3f83aead OPT-19; its waits rec-6537 and rec-6603 are closed.
 closes_criteria: []
-cites: [dec:239, dec:200, dec:199, dec:236, dec:215, dec:207]
+cites: [dec:199, dec:200, dec:207, dec:215, dec:236, dec:239]
 amends: []
 introduces: []
 scope:
@@ -25,14 +25,17 @@ scope:
       read_in_session and read_in_session_subjects take an optional persona registry key (default every key of
       _registry_keys()). For each key and each UTC day they call persona_runs_window once (one persona and one day per call,
       the listing's own memory rule) and keep producer claude_code rows, each agent_run_id once. RunIdentity comes from the
-      listing row: entity_ref as run_ref, definition_sha256, model as served_model, tenant_id and project_id NULL. A row with
+      listing row: entity_ref as run_ref, definition_sha256, model as served_model (NULL when closed_at is NULL: an unclosed
+      run's only model is the one its spawn asked for), tenant_id and project_id NULL. A row with
       transcript_row_count 0 is projected with no text and no call. final_text(content, session_id) is the one public reader
       of a run's final answer: one transcript_slice_masked call (last_steps 6, purposes response and tool_input,
       max_row_bytes 1000000, max_bytes 3000000) through telemetry_content.fetch_slice's hash check, origin agent rows only,
       the last MAX_FETCH of them newest first, the first holding BLOCK_MARKER wins, else the last one looked at (today's
       rule). A truncated envelope is continued from next_from_step, and a partial_step or an elided row that the rule looks
       at is read whole with fetch_row, so a cut answer is never read as no answer. A busy reader is retried with waits, then
-      ReadError reader_busy; it never reads as an empty answer. _final_text, _served_model and the tree import go. read_actions
+      ReadError reader_busy; it never reads as an empty answer, and a 413 is never retried (Decision 215 cl.6). Runs whose
+      listing row is derivation_conflicted or whose slice names conflicts are still read, and their count goes to stderr as one
+      line conflicted_runs=N, so no conflict is resolved silently (Decision 207). _final_text, _served_model and the tree import go. read_actions
       takes an optional set of heads to read checks for (default every listed head) and reads them through github_reads.each.
     new_imports: [scripts.persona_contracts.github_reads]
   - file: scripts/persona_contracts/github_reads.py
@@ -59,11 +62,15 @@ scope:
     action: Modify
     purpose: >-
       tenant_id and project_id: NULL also on in_session rows of the client read, whose agent_run_id is the key to the
-      telemetry_agents row that holds both (owner rec-5752, which moves both lanes to a telemetry verb). served_model on
-      in_session is persona_runs_window's model. One changelog row, semantic_break true, no stored row to migrate.
+      telemetry_agents row that holds both: a dated deferral of Decision 200 cl.2 written in governance_notes' DEFERRAL
+      paragraph and in both fields' notes, naming lane in_session, that key and owner rec-5752. served_model on in_session is
+      persona_runs_window's model, NULL for an unclosed run; the sentence that rules telemetry_agents.model out and the
+      derivation inputs are replaced, not added to. One changelog row, semantic_break true, no stored row to migrate.
   - file: tests/persona_contracts/test_findings_read.py
     action: Modify
-    purpose: The in-session fixture serves the listing and the slice verb; the nodes named in test_obligations; the existing in-session nodes keep their assertions.
+    purpose: The in-session fixture serves the listing and the slice verb; the nodes named in test_obligations; the existing in-session nodes keep their assertions, except
+      test_in_session_rows_carry_the_served_model_of_their_model_calls, rewritten to the listing's model and NULL for an
+      unclosed run (the live step 2 proves the values equal the old rule's).
   - file: tests/persona_contracts/test_github_reads.py
     action: Create
     purpose: The nodes named in test_obligations.
@@ -201,10 +208,15 @@ constraints:
   - Client scripts only; no reader, writer, masking, terraform or Decision change. src/ is not edited.
   - Build after PRs 3537, 3539, 3567 and 3631 are live (3567 and 3631 edit scripts/telemetry_content.py, which this build only calls).
   - On main before rec-5809 sets decision_scout to counting; findings_read.py and dual_run/ are reset sources, so later is a reset.
-  - Content calls stay one at a time (Decision 239's single worker); only GitHub GETs run four at a time.
+  - Content calls stay one at a time (the content reader's reserved concurrency of 1, terraform/bootstrap/telemetry_content_reader.tf); only GitHub GETs run four at a time.
   - Transcript text is untrusted data and is never printed (the read's existing rule).
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - >-
+    Decision-scout round 1 FLAGS_FOUND. CITE: 239, 200, 199, 236, 215, 207. WARN on 200 (cl.2, two present ids become NULL):
+    folded as a dated deferral owned by rec-5752 and shown to the operator. Decisions triaged: 266 of 266. Roadmap items
+    intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5 -- A faster comparison with the same result makes the evidence
+    for moving a persona's gate affordable to gather. It neither changes the evidence bar nor closes a criterion.
   - "Measured 2026-12-27: a day has 79 to 480 root sessions at about 1.8 s a tree; persona_runs_window answers a persona-day in 1.3 to 6.3 s; a slice call takes 3 to 5.5 s, nearly all of it scanning the day's files."
   - "Same runs, model, commit reference and definition on 2026-12-16 (30) and 2026-12-20 (33), and the last agent row is the same 63 of 63."
   - "Estimate for four days: under 10 min when the days hold 10 to 35 scout runs each; 25 to 40 min when they hold 90 to 140."
@@ -218,7 +230,11 @@ context:
     dual-run-read-bounds-units, dual-run-title-head-keying-units, persona-findings-actions-lane-units, plan-critic-dual-run-units,
     short-commit-id-matching-units, terraform-review-inputs.
   - "rec-6638 (faster masking) touches no file here (its planner, 2026-12-27)."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:2433aa171a5f0bb01cde9b7f8ca23f9c9e83796d44090277b2e65ce0d6b2dc23"  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
