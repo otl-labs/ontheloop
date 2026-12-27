@@ -289,6 +289,27 @@ class TestParseInvariants:
         assert parse_invariants(prompt) == {}
 
 
+class TestReaderFallbacks:
+    """Tests for the reader's fallbacks on unusable inputs."""
+
+    def test_a_contract_that_is_not_a_mapping_returns_fallback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        contract = tmp_path / "list.yaml"
+        contract.write_text("- a\n", encoding="utf-8")
+        monkeypatch.setattr(_compliance, "_INSTRUCTION_ARCH_PATH", contract)
+        assert _load_instruction_architecture() == {
+            "behavioural_invariant_sources": [".claude/skills/*/SKILL.md"],
+            "layers": [],
+        }
+
+    def test_without_pyyaml_the_stand_in_says_what_to_install(self) -> None:
+        with patch.dict(sys.modules, {"yaml": None}):
+            spec = importlib.util.spec_from_file_location("prompt_compliance_no_yaml", _SCRIPT_PATH)
+            module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+            spec.loader.exec_module(module)  # type: ignore[union-attr]
+        with pytest.raises(ImportError, match="pip install pyyaml"):
+            module.yaml.safe_load("a: 1")
+
+
 class TestHasInvariantsBlock:
     """Tests for has_invariants_block()."""
 
