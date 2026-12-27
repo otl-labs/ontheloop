@@ -23,7 +23,7 @@ def load_frozen(rules_path: Path) -> tuple[list[dict[str, Any]], str | None]:
         return [], f"frozen_companions: could not read {rules_path}: {exc}"
     frozen = data.get("frozen_companions") if isinstance(data, dict) else None
     if not isinstance(frozen, list) or not all(map(_is_frozen_row, frozen)):
-        shape = f"no list of rows with {', '.join(_FROZEN_KEYS)} under that key ([] when the project has none)"
+        shape = f"no list of mappings under that key, each with {', '.join(_FROZEN_KEYS)} ([] when the project has none)"
         return [], f"frozen_companions: {rules_path} holds {shape}"
     return frozen, None
 
