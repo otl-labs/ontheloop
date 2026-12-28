@@ -7,11 +7,13 @@ import subprocess
 
 from scripts.checks import _common, registry
 
-_BLOCK_RE = re.compile(r'^resource "(aws_lambda_layer_version|aws_lambda_function)" "(\w+)" \{\n(.*?)^\}', re.S | re.M)
+_BLOCK_RE = re.compile(r'^resource "(aws_lambda_layer_version|aws_lambda_function)" "([\w-]+)" \{\n(.*?)^\}', re.S | re.M)
 _OPENING_RE = re.compile(r'^\s*resource\s+"?aws_lambda_(?:layer_version|function)"?\s', re.M)
 _ENGINE_KEY_RE = re.compile(r"lambda-packages/ducklake-(?:deps|extensions)-([0-9a-z-]+)-[0-9a-f]{8}-layer\.zip")
 _PGCLIENT_OBJECT = "lambda-packages/ducklake-pgclient-layer.zip"
-_ENGINE_ENV_RE = re.compile(r"^\s*DUCKLAKE_ENGINE_VERSION\s*=\s*local\.ducklake_engine_version\s*$", re.M)
+_ENGINE_ENV_RE = re.compile(r'^\s*"?DUCKLAKE_ENGINE_VERSION"?\s*=\s*local\.ducklake_engine_version\s*$', re.M)
+# A quoted string is kept, so a "//" or "/*" inside one is no comment; a block comment counts only at the start of a line.
+_COMMENT_RE = re.compile(r'("(?:\\.|[^"\\\n])*")|(?<!\S)(?:#|//)[^\n]*|^[ \t]*/\*.*?\*/', re.M | re.S)
 _KINDS = ("deps", "extensions")
 
 
@@ -21,7 +23,7 @@ def _attribute(block: str, name: str) -> str | None:
 
 
 def _blocks(texts: dict[str, str]) -> tuple[str, dict[str, str], dict[str, str]]:
-    hcl = "\n".join(re.sub(r"(?m)^\s*#.*\n?", "", text) for text in texts.values())
+    hcl = "\n".join(_COMMENT_RE.sub(lambda found: found.group(1) or "", text) for text in texts.values())
     rows: dict[str, str] = {}
     functions: dict[str, str] = {}
     for kind, name, body in _BLOCK_RE.findall(hcl):
@@ -66,7 +68,8 @@ def _key_problems(name: str, key: str, description: str) -> list[str]:
         known = key == _PGCLIENT_OBJECT
         return [] if known else [f"layer row {name}: s3_key {key} is neither an engine layer's nor the pgclient layer's"]
     engine = built_for.group(1).replace("-", ".")
-    return [] if engine in description else [f"layer row {name}: description does not name engine {engine} of its s3_key"]
+    named = re.search(rf"(?<![\d.]){re.escape(engine)}(?!\.?\d)", description)
+    return [] if named else [f"layer row {name}: description does not name engine {engine} of its s3_key"]
 
 
 def _row_problems(rows: dict[str, str]) -> tuple[list[str], dict[str, str]]:
@@ -77,10 +80,11 @@ def _row_problems(rows: dict[str, str]) -> tuple[list[str], dict[str, str]]:
             problems.append(
                 f"layer row {name} lacks prevent_destroy = true: an edit would delete a version live functions use"
             )
-        if "source_code_hash" not in (_attribute(body, "ignore_changes") or ""):
+        ignored = re.search(r"^\s*ignore_changes\s*=\s*\[([^\]]*)\]", body, re.M)
+        if not ignored or "source_code_hash" not in ignored.group(1):
             problems.append(f"layer row {name} lacks the ignore_changes = [source_code_hash] marker (Decision 283)")
         for attribute in ("description", "s3_key"):
-            if "${" in (_attribute(body, attribute) or "${"):
+            if not re.fullmatch(r'"(?:(?!\$\{)[^"])*"', _attribute(body, attribute) or ""):
                 problems.append(f"layer row {name}: {attribute} must be a literal, so no other file can replace the row")
         key = (_attribute(body, "s3_key") or "").strip('"')
         if key in keys.values():
@@ -137,6 +141,13 @@ def layer_row_problems(texts: dict[str, str], *, wanted_keys: dict[str, str], pi
     return problems + _selection_problems(hcl, keys, wanted_keys, pinned, verified) + _function_problems(functions)
 
 
+def _verified_list(version: dict) -> list[str]:
+    verified = version["verified_engine_versions"]
+    if not isinstance(verified, list):
+        raise ValueError(f"verified_engine_versions must be a list, got {verified!r}")
+    return verified
+
+
 @registry.register("validate_ducklake_layer_rows", owner="platform")
 def validate_ducklake_layer_rows(failed: list[str]) -> None:
     """Fail when a layer row could be replaced, the current pins have no row, or a function's layers and engine disagree."""
@@ -154,7 +165,7 @@ def validate_ducklake_layer_rows(failed: list[str]) -> None:
             texts,
             wanted_keys={kind: ducklake_layer_key(f"ducklake-{kind}-layer.zip") for kind in _KINDS},
             pinned=version["duckdb_version"],
-            verified=version["verified_engine_versions"],
+            verified=_verified_list(version),
         ) + edited_row_problems(
             _base_texts([name for name, text in texts.items() if "aws_lambda_layer_version" in text]), texts
         )

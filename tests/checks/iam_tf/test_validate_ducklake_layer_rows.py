@@ -74,6 +74,36 @@ def test_layer_republish_never_destroys_a_live_version() -> None:
     assert [p for p in _problems(_tree(), wanted=bumped) if "no layer row" in p and bumped["deps"] in p]
 
 
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ('"engine 1.5.4"', '"engine 1.5.40"'),
+        ('"engine 1.5.4"', '"engine 11.5.4"'),
+        ('"engine 1.5.4"', "var.description"),
+        ("    prevent_destroy = true", "    /*\n    prevent_destroy = true\n    */"),
+    ],
+)
+def test_a_lookalike_row_is_refused(old: str, new: str) -> None:
+    assert old in _tree()
+    assert _problems(_tree().replace(old, new)) != []
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("prevent_destroy = true", "prevent_destroy = true # keep"),
+        ('= "1.5.4"', '= "1.5.4" // live'),
+        ("[source_code_hash]", "[\n      source_code_hash,\n    ]"),
+        ("DUCKLAKE_ENGINE_VERSION =", '"DUCKLAKE_ENGINE_VERSION" ='),
+        ('"ducklake_f"', '"ducklake-f"'),
+        ("locals {", '/*\nresource "aws_lambda_layer_version" "old" {\n}\n*/\nlocals {\n  arn = "a/*"'),
+    ],
+)
+def test_the_same_tree_written_another_way_passes(old: str, new: str) -> None:
+    assert old in _tree()
+    assert _problems(_tree().replace(old, new)) == []
+
+
 def test_a_published_row_is_never_edited_only_added_or_removed() -> None:
     base = {"a.tf": _tree()}
     rekeyed = {"a.tf": _tree().replace("aaaaaaaa", "cccccccc")}
@@ -137,7 +167,12 @@ def test_an_unreadable_tree_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         assert [p for p in _problems(broken) if "could not be read" in p]
     monkeypatch.setattr(_common, "ROOT", tmp_path)
     version = tmp_path / "config/lambda/ducklake/version.yaml"
-    for content in (None, "duckdb_version: [", 'duckdb_version: "1.5.4"\n'):
+    for content in (
+        None,
+        "duckdb_version: [",
+        'duckdb_version: "1.5.4"\n',
+        'duckdb_version: "1.5.4"\nverified_engine_versions: "1.5.4"\n',
+    ):
         if content is not None:
             version.parent.mkdir(parents=True, exist_ok=True)
             version.write_text(content, encoding="utf-8")
