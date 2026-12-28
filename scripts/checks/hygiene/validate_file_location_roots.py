@@ -49,7 +49,7 @@ repository_only, so scripts/ is gated-zero by construction and every new shippin
 gated-locked from creation, not only migrated packages.
 
 Fourth counter (rec-6110, scripts/checks/hygiene/_config_role_reads.py): per changed module, literal reads of roled
-config files (path-roles.yaml project roles under config/, instance and release roles) and folder-role joins landing on
+config files (project roles under config/, instance and release roles) and folder-role joins landing on
 a file with its own role never rise against the base, both sides counted under head's role table. Blind spots: those of
 _repo_paths (f-strings, + concatenation, variable indirection, messages); folder-role joins written as f-strings, with +
 over role_rel, through a join _repo_paths._operands does not flatten (a chained joinpath whose receiver is itself a
@@ -72,7 +72,7 @@ from collections import Counter
 from pathlib import Path
 
 from scripts.checks import _common, registry
-from scripts.checks.hygiene import _config_role_reads, _repo_paths, _zero_lock
+from scripts.checks.hygiene import _config_role_reads, _repo_paths, _role_homes, _zero_lock
 
 TREES = _repo_paths.TREES
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
@@ -417,6 +417,7 @@ def _scan(failed: list[str], root: Path | None) -> None:
         exempt=EXEMPT,
     )
     scanned += _config_role_reads.check_config_role_reads(tree, base, failed)
+    _role_homes.check_role_homes(tree, failed)
     changes = _test_changes(tree, base, failed)
     if changes is None:
         registry.examined(scanned, unit="source_files")

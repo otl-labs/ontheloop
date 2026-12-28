@@ -27,6 +27,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             ".claude/skills/**",
             "docs/contracts/instruction-architecture.yaml",
             "scripts/contract_rules.py",
@@ -47,6 +48,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             "docs/contracts/instruction-architecture.yaml",
             "scripts/contract_rules.py",
             "scripts/prompt_compliance.py",
@@ -216,7 +218,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_telemetry_field_realization",
         pre=True,
         pre_globs=(
-            "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             "docs/contracts/telemetry_*.yaml",
             "docs/contracts/*.yaml",
             "scripts/contracts.py",
@@ -238,7 +240,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.contracts.validate_telemetry_metadata_keys",
         pre=True,
         pre_globs=(
-            "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             "scripts/checks/_decision_chain.py",
             "docs/contracts/telemetry_*.yaml",
             "docs/contracts/*.yaml",
@@ -309,6 +311,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             "docs/contracts/ports.yaml",
             "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",
@@ -444,6 +447,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "config/ops_verbs/field_semantics.static.yaml",
             "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             "src/common/ducklake_maintenance_scope.py",
             "src/common/ducklake_scd2_schema.py",
             "src/common/ducklake_named_reads.py",

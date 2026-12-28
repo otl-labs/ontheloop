@@ -133,7 +133,7 @@ def _would_run(pre_globs: tuple[str, ...], paths: list[str]) -> bool:
     )
     proc = subprocess.run(
         [sys.executable, "-c", code, json.dumps([list(pre_globs), paths])],
-        cwd=str(rerun.HEAD_ROOT),
+        cwd=str(rerun.head_root()),
         capture_output=True,
         text=True,
         encoding="utf-8",

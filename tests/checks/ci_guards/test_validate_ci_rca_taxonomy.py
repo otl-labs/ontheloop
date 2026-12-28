@@ -6,6 +6,8 @@ import pytest
 
 from scripts.checks._common import ROOT
 from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy
+from scripts.paths import resolve
+from tests.fixtures.project_root import make_fixture_project
 
 
 class TestValidateCiRcaTaxonomy:
@@ -169,6 +171,18 @@ class TestValidateCiRcaTaxonomy:
         findings, rows = _partition_findings()
         assert findings == []
         assert rows > 0
+
+    def test_the_shipped_part_is_named_by_its_role_row(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from scripts.checks.ci_guards.validate_ci_rca_taxonomy import _part_names
+
+        tables = tmp_path / "tables"
+        tables.mkdir()
+        for name in ("files.yaml", "roles.yaml"):
+            text = (ROOT / "scripts/paths" / name).read_text(encoding="utf-8")
+            (tables / name).write_text(text.replace("config/ci_rca/taxonomy.yaml", "elsewhere/t.yaml"), encoding="utf-8")
+        paths = resolve(make_fixture_project(tmp_path), env={}, release_root=tmp_path / "release", tables=tables)
+        monkeypatch.setattr("scripts.paths.roles.current", lambda: paths)
+        assert _part_names() == ("elsewhere/t.yaml", "ontheloop/ci_rca/taxonomy.yaml")
 
     def test_repository_only_row_in_the_shipped_part_is_red(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from scripts.checks.ci_guards.validate_ci_rca_taxonomy import _partition_findings

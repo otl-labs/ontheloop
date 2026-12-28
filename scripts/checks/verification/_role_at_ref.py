@@ -7,7 +7,6 @@ from pathlib import Path
 
 from scripts.paths import ProjectPaths, current, role_rel
 from scripts.paths.at_ref import candidates_at
-from scripts.paths.roles import ROLES_REL
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -21,11 +20,14 @@ def role_rel_at_ref(root: Path, ref: str, name: str, project: ProjectPaths | Non
 
     `project` gives the instance folder and the fallback place; None means the running project.
     """
-    shown = _git(root, "show", f"{ref}:{ROLES_REL}")
-    roles_text = shown.stdout if shown.returncode == 0 else None
+
+    def read(rel: str) -> str | None:
+        shown = _git(root, "show", f"{ref}:{rel}")
+        return shown.stdout if shown.returncode == 0 else None
+
     paths = project if project is not None else current()
     instance_rel = Path(paths.instance_root).resolve().relative_to(Path(paths.project_root).resolve()).as_posix()
-    candidates = candidates_at(name, roles_text, "" if instance_rel == "." else instance_rel, role_rel(name, paths), ref)
+    candidates = candidates_at(name, read, "" if instance_rel == "." else instance_rel, role_rel(name, paths), ref)
     for candidate in candidates:
         if _git(root, "cat-file", "-e", f"{ref}:{candidate.rstrip('/')}").returncode == 0:
             return candidate

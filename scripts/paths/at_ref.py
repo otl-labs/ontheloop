@@ -1,16 +1,17 @@
 """Where a role's path sat at another commit (rec-6113).
 
-Pure, no subprocess: callers read the commit's role table text themselves. FORMER holds each moved role's path before
-its move, the one home of an old path in code; a ref whose table is missing or unparseable falls back to it, then to
-head's path, so a tree without a role table (a fixture repository) still finds its files.
+Pure, no subprocess: callers pass a reader of one commit's text. FORMER holds each moved role's path before its move; the
+role table's own old path is roles.FORMER_TABLE. A ref whose table is missing or unparseable falls back to FORMER, then
+to head's path, so a tree without a role table (a fixture repository) still finds its files.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from types import MappingProxyType
 
-from scripts.paths.roles import PathRoleError, RoleTable, parse_roles
+from scripts.paths.roles import FORMER_TABLE, PathRoleError, RoleTable, table_from
 
 FORMER: Mapping[str, str] = MappingProxyType(
     {
@@ -18,6 +19,16 @@ FORMER: Mapping[str, str] = MappingProxyType(
         "known_red": "config/agent/verification_registry/known_red.yaml",
     }
 )
+
+
+def tree_reader(root: Path) -> Callable[[str], str | None]:
+    """A reader over a working tree, for table_from."""
+
+    def read(rel: str) -> str | None:
+        path = root / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    return read
 
 
 def rel_in_table(table: RoleTable, name: str, instance_rel: str) -> str | None:
@@ -34,14 +45,17 @@ def rel_in_table(table: RoleTable, name: str, instance_rel: str) -> str | None:
     return None
 
 
-def candidates_at(name: str, roles_text: str | None, instance_rel: str, head_rel: str, label: str) -> list[str]:
+def candidates_at(name: str, read: Callable[[str], str | None], instance_rel: str, head_rel: str, label: str) -> list[str]:
     """The ref's own row alone when its table parses and holds the role, else [FORMER path, head_rel]."""
-    if roles_text:
-        try:
-            own = rel_in_table(parse_roles(roles_text, label), name, instance_rel)
-        except PathRoleError:
-            own = None
-        if own is not None:
-            return [own]
+    try:
+        table = table_from(read, instance_rel, label)
+    except PathRoleError:
+        table = None
+    own = rel_in_table(table, name, instance_rel) if table is not None else None
+    if own is not None:
+        return [own]
     former = FORMER.get(name)
     return [former, head_rel] if former is not None else [head_rel]
+
+
+__all__ = ["FORMER", "FORMER_TABLE", "candidates_at", "rel_in_table", "table_from", "tree_reader"]
