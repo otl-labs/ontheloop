@@ -299,6 +299,13 @@ CONFORMING_SITES = [
     ("reversal_review", lambda: __import__("scripts.preflight.reversal_reviews", fromlist=["x"]).acceptance_for(5)),
     ("actions_capacity", lambda: __import__("scripts.ci.actions_capacity_alarm", fromlist=["x"]).acceptance_for("cls")),
     ("telemetry_verify", lambda: __import__("scripts.ci.telemetry_alarm_recs", fromlist=["x"]).acceptance_for("alarm")),
+    *(
+        (
+            "full_tier_batch_alarm",
+            lambda cls=cls: __import__("scripts.ci.batch_alarm", fromlist=["x"]).acceptance_for(cls, "a" * 40),
+        )
+        for cls in ("batch_aborted", "last_green_stale")
+    ),
     ("ci_rca", lambda: _dedup_acceptance()),
     (
         "ci_rca_probe_health",

@@ -13,9 +13,8 @@ from scripts.checks.ops_governance.check_source_registry import SCANNED_PATHS, _
 from scripts.ops_portal import source_registry
 from scripts.ops_portal.rec_write_guidance import load_source_registry, registry_ids
 from scripts.ops_portal.source_registry import part_paths
-from scripts.paths import contract_rel, role_rel, use_project
+from scripts.paths import contract_rel, role_rel
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
-from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.source_registry import write_registry
 
 
@@ -59,6 +58,7 @@ class TestScannedPaths:
             "scripts/telemetry_verify/alarms.py",
             "scripts/ci/actions_capacity_alarm.py",
             "scripts/ci/telemetry_alarm_recs.py",
+            "scripts/ci/batch_alarm.py",
             "scripts/convergence_health/dispatch_integrity.py",
             "scripts/preflight/reversal_reviews.py",
             "scripts/feedback_loop/proposals.py",
@@ -221,21 +221,6 @@ class TestCheckSourceRegistry:
             failed: list[str] = []
             check_source_registry(failed)
         assert "Source registry CI guard" in failed
-
-    def test_the_telemetry_alarm_recorder_is_read(self, tmp_path: Path) -> None:
-        # The real recorder's source literal passes while its id is registered and fails once the registry lacks it.
-        root, module = make_fixture_project(tmp_path), "scripts/ci/telemetry_alarm_recs.py"
-        (root / module).parent.mkdir(parents=True)
-        (root / module).write_text((_common.ROOT / module).read_text(encoding="utf-8"), encoding="utf-8")
-
-        failed: list[str] = []
-        with use_project(root):
-            write_registry(root, [_mk_entry("telemetry_verify")])
-            check_source_registry(failed)
-            assert failed == []
-            write_registry(root, [_mk_entry("doc-freshness")])
-            check_source_registry(failed)
-        assert failed == ["Source registry CI guard"]
 
     def test_producer_module_with_registered_literal_passes(self, tmp_path: Path) -> None:
         """The mirror-image positive case: a producer module hardcoding an ALREADY-registered

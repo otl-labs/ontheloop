@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GitHub Actions capacity gauge (rec-5022): pure computation plus the CLI.
 
-Measures this repository's slot demand and main-validate queue wait per closed UTC hour from the Actions API, chains an
+Measures this repository's slot demand and pr-validate queue wait per closed UTC hour from the Actions API, chains an
 hourly table across ticks through an artifact, projects the planned-load ledger and reads one verdict against
 docs/contracts/actions-capacity.yaml. Alarm, never a gate: exit 0 on every verdict and GitHub or warehouse read failure.
 """
@@ -22,7 +22,7 @@ from scripts import repo_identity
 from scripts.ci import actions_capacity_github as gh
 from scripts.ci.actions_capacity_contract import Contract, JobRef, load_contract
 
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 BLOCKING = frozenset({"queued", "requested", "in_progress"})
 FILLED_OF_168 = 144
 

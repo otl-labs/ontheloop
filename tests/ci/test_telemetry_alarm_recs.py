@@ -13,10 +13,14 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.checks.ops_governance.check_source_registry import check_source_registry
 from scripts.ci import telemetry_alarm_recs as mod
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.paths import use_project
 from tests.checks.iam_tf._ci_platform_role_iam import _hcl_statement_blocks, _parse_hcl_statement
 from tests.fixtures.portal_gate import assert_portal_gate_clean
+from tests.fixtures.project_root import make_fixture_project
+from tests.fixtures.source_registry import write_registry
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2027, 1, 10, 12, tzinfo=timezone.utc)
@@ -152,7 +156,12 @@ def test_a_failed_read_or_write_is_red_and_prints_no_error_text(capsys: pytest.C
     world.refuse = ERRORS
     assert world.run() == 1 and [n for n, _ in world.times()] == [SLOW]
     out = capsys.readouterr().out
-    assert f"alarm={ERRORS} action=failed class=RuntimeError" in out and "status=failed" in out and PLANTED not in out
+    assert (
+        f"alarm={ERRORS} action=failed class=RuntimeError" in out
+        and "status=failed" in out
+        and "status=ok" not in out
+        and PLANTED not in out
+    )
     world.refuse = ""
     assert world.run() == 0 and [n for n, _ in world.times()] == [SLOW, ERRORS]
     assert mod.record(["none-"], [], NOW, world.aws, list, world.portal) == 1
@@ -214,6 +223,20 @@ def test_a_filed_rec_passes_the_portal_gate() -> None:
     assert "add a line here that starts with ROOT CAUSE:" in fields["context"]
     first = f"alarm={ERRORS} function=agent-platform-ducklake-telemetry-reader times=2027-01-10T09:00:00Z"
     assert fields["context"].splitlines()[0] == first and fields["source"] == mod.SOURCE
+
+
+def test_the_source_check_reads_the_recorder(tmp_path: Path) -> None:
+    root = make_fixture_project(tmp_path)
+    copy = root / mod.MODULE_FILE
+    copy.parent.mkdir(parents=True)
+    copy.write_text((ROOT / mod.MODULE_FILE).read_text(encoding="utf-8"), encoding="utf-8")
+    for cid, verdict in ((mod.SOURCE, []), ("another-source", ["Source registry CI guard"])):
+        row = {"canonical_id": cid, "description": "d", "signal_interpretation": "s", "added_date": "2026-01-01"}
+        write_registry(root, [row])
+        failed: list[str] = []
+        with use_project(root):
+            check_source_registry(failed)
+        assert failed == verdict
 
 
 def test_a_rec_is_settled_by_a_day_of_ok_and_a_written_root_cause() -> None:
