@@ -234,22 +234,13 @@ def test_facade_reexports_complete():
     import scripts.build_lambda_packaging as bm
 
     identity_checked = {
-        "_DUCKLAKE_CATALOG_DR_FUNCTION": bl_config,
-        "_DUCKLAKE_FUNCTION_ZIP_KEYS": bl_config,
-        "_DUCKLAKE_MAINTENANCE_FUNCTION": bl_config,
-        "_DUCKLAKE_READER_FUNCTION": bl_config,
-        "_DUCKLAKE_WRITER_FUNCTION": bl_config,
-        "_LAMBDA_FUNCTION_NAMES": bl_config,
         "_LAMBDA_SCRIPTS": bl_config,
         "_aws_profile_args": bl_config,
         "_build_ducklake_function_zip_keys": bl_config,
         "_build_ducklake_layer_names": bl_config,
         "_build_prod_function_names": bl_config,
         "_build_size_limit_bytes": bl_config,
-        "DUCKLAKE_LAYER_NAMES": bl_config,
         "LAMBDA_FILE_PATTERNS": bl_config,
-        "LAMBDA_SIZE_LIMIT_BYTES": bl_config,
-        "LAMBDA_SIZE_WARN_BYTES": bl_config,
         "PINNED_DUCKDB_VERSION": bl_config,
         "PINNED_PG_MAJOR": bl_config,
         "OUTPUT_DIR": bm,

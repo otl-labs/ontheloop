@@ -8,6 +8,11 @@ import pytest
 import scripts.build_lambda as bl
 import scripts.build_lambda_config as bl_config
 from scripts.build_lambda_config import (
+    _LAMBDA_SCRIPTS,
+    PINNED_DUCKDB_VERSION,
+)
+from src.common.ducklake_version import pinned_duckdb_version
+from tests.fixtures.ducklake_function_names import (
     _DUCKLAKE_CATALOG_DR_FUNCTION,
     _DUCKLAKE_MAINTENANCE_FUNCTION,
     _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION,
@@ -16,10 +21,7 @@ from scripts.build_lambda_config import (
     _DUCKLAKE_TELEMETRY_WRITER_FUNCTION,
     _DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION,
     _DUCKLAKE_WRITER_FUNCTION,
-    _LAMBDA_SCRIPTS,
-    PINNED_DUCKDB_VERSION,
 )
-from src.common.ducklake_version import pinned_duckdb_version
 
 pytestmark = pytest.mark.unit
 
@@ -56,30 +58,15 @@ class TestPinnedConstants:
         assert stems["postgres"] == "postgres_scanner"
 
     def test_ducklake_function_zip_keys(self):
-        assert bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_WRITER_FUNCTION] == "lambda-packages/ducklake-writer.zip"
-        assert bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_READER_FUNCTION] == "lambda-packages/ducklake-reader.zip"
-        assert (
-            bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_MAINTENANCE_FUNCTION] == "lambda-packages/ducklake-maintenance.zip"
-        )
-        assert (
-            bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION]
-            == "lambda-packages/ducklake-maintenance-smoke.zip"
-        )
-        assert (
-            bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_CATALOG_DR_FUNCTION] == "lambda-packages/ducklake-catalog-dr.zip"
-        )
-        assert (
-            bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_TELEMETRY_WRITER_FUNCTION]
-            == "lambda-packages/ducklake-telemetry-writer.zip"
-        )
-        assert (
-            bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION]
-            == "lambda-packages/ducklake-telemetry-writer.zip"
-        )
-        assert (
-            bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS[_DUCKLAKE_TELEMETRY_READER_FUNCTION]
-            == "lambda-packages/ducklake-telemetry-reader.zip"
-        )
+        zip_keys = bl_config._build_ducklake_function_zip_keys()
+        assert zip_keys[_DUCKLAKE_WRITER_FUNCTION] == "lambda-packages/ducklake-writer.zip"
+        assert zip_keys[_DUCKLAKE_READER_FUNCTION] == "lambda-packages/ducklake-reader.zip"
+        assert zip_keys[_DUCKLAKE_MAINTENANCE_FUNCTION] == "lambda-packages/ducklake-maintenance.zip"
+        assert zip_keys[_DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION] == "lambda-packages/ducklake-maintenance-smoke.zip"
+        assert zip_keys[_DUCKLAKE_CATALOG_DR_FUNCTION] == "lambda-packages/ducklake-catalog-dr.zip"
+        assert zip_keys[_DUCKLAKE_TELEMETRY_WRITER_FUNCTION] == "lambda-packages/ducklake-telemetry-writer.zip"
+        assert zip_keys[_DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION] == "lambda-packages/ducklake-telemetry-writer.zip"
+        assert zip_keys[_DUCKLAKE_TELEMETRY_READER_FUNCTION] == "lambda-packages/ducklake-telemetry-reader.zip"
 
 
 class TestLambdaScriptsAndSdkConfig:
@@ -153,16 +140,6 @@ class TestBuildLambdaContract:
         contract.write_text("lambda_runtime: python3.99\n", encoding="utf-8")
         assert bl_config._build_lambda_python_version() == "3.99"
 
-    def test_anti_drift(self):
-        """YAML registry equals in-code FALLBACK_* constants (no silent divergence)."""
-        import yaml
-
-        d = yaml.safe_load(bl_config._BUILD_CONTRACT_PATH.read_text(encoding="utf-8"))
-        assert bl_config.LAMBDA_SIZE_LIMIT_BYTES == d["size_limit_bytes"]
-        assert set(bl_config._LAMBDA_FUNCTION_NAMES) == set(d["deploy_targets"]["prod_functions"])
-        assert bl_config._DUCKLAKE_FUNCTION_ZIP_KEYS == d["deploy_targets"]["ducklake_function_zip_keys"]
-        assert list(bl_config.DUCKLAKE_LAYER_NAMES) == list(d["deploy_targets"]["ducklake_layer_names"])
-
     def test_cli_flag_equivalence(self):
         """YAML cli_flags match build_parser() option strings (excluding --help).
 
@@ -176,26 +153,63 @@ class TestBuildLambdaContract:
         flags = {s for s in p._option_string_actions if s.startswith("--")} - {"--help"}
         assert flags == set(d["cli_flags"])
 
-    def test_absent_yaml_fallback(self, tmp_path):
-        """Returns fallback constants when the contract file does not exist."""
+    def test_absent_yaml_fails_closed(self, tmp_path):
+        """Every accessor raises, naming the file, when the contract file does not exist, and nothing is cached."""
         bl_config._BUILD_CONTRACT_PATH = tmp_path / "does-not-exist.yaml"
-        assert bl_config._build_size_limit_bytes() == bl_config.LAMBDA_SIZE_LIMIT_BYTES
-        assert set(bl_config._build_prod_function_names()) == set(bl_config._LAMBDA_FUNCTION_NAMES)
+        for accessor in (
+            bl_config._build_size_limit_bytes,
+            bl_config._build_prod_function_names,
+            bl_config._build_ducklake_function_zip_keys,
+            bl_config._build_ducklake_layer_names,
+        ):
+            with pytest.raises(bl_config.BuildContractError, match="does-not-exist.yaml"):
+                accessor()
+        assert bl_config._BUILD_CONTRACT_REGISTRY is None
 
-    def test_unparseable_yaml_fallback(self, tmp_path):
-        """Returns fallback constants when the contract file contains invalid YAML."""
+    def test_unparseable_yaml_fails_closed(self, tmp_path):
+        """Raises when the contract file contains invalid YAML."""
         contract = tmp_path / "build-lambda.yaml"
         contract.write_text("}{invalid yaml{", encoding="utf-8")
         bl_config._BUILD_CONTRACT_PATH = contract
-        assert bl_config._build_size_limit_bytes() == bl_config.LAMBDA_SIZE_LIMIT_BYTES
+        with pytest.raises(bl_config.BuildContractError, match="build-lambda.yaml"):
+            bl_config._build_size_limit_bytes()
 
-    def test_yaml_import_unavailable_fallback(self, tmp_path):
-        """Returns fallback constants when yaml is unavailable (simulates missing pyyaml)."""
-        contract = tmp_path / "build-lambda.yaml"
-        contract.write_text("size_limit_bytes: 999", encoding="utf-8")
-        bl_config._BUILD_CONTRACT_PATH = contract
+    def test_yaml_import_unavailable_fails_closed(self):
+        """Raises when yaml is unavailable (simulates missing pyyaml), although the contract is readable."""
         with patch.dict(sys.modules, {"yaml": None}):
-            assert bl_config._build_size_limit_bytes() == bl_config.LAMBDA_SIZE_LIMIT_BYTES
+            with pytest.raises(bl_config.BuildContractError, match="yaml"):
+                bl_config._build_size_limit_bytes()
+
+    @pytest.mark.parametrize(
+        ("path", "value"),
+        [
+            (("size_limit_bytes",), None),
+            (("size_limit_bytes",), "262144000"),
+            (("size_limit_bytes",), 0),
+            (("size_limit_bytes",), True),
+            (("deploy_targets",), None),
+            (("deploy_targets", "prod_functions"), []),
+            (("deploy_targets", "prod_functions"), "agent-platform-workflow-dispatcher"),
+            (("deploy_targets", "prod_functions"), [None]),
+            (("deploy_targets", "ducklake_layer_names"), [1]),
+            (("deploy_targets", "ducklake_function_zip_keys"), ["agent-platform-ducklake-writer"]),
+            (("deploy_targets", "ducklake_function_zip_keys"), {"agent-platform-ducklake-writer": None}),
+        ],
+    )
+    def test_malformed_value_fails_closed(self, tmp_path, path, value):
+        """A missing, empty or wrongly typed value raises instead of building from a guess."""
+        import yaml
+
+        data = yaml.safe_load(bl_config._BUILD_CONTRACT_PATH.read_text(encoding="utf-8"))
+        node = data
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+        contract = tmp_path / "build-lambda.yaml"
+        contract.write_text(yaml.safe_dump(data), encoding="utf-8")
+        bl_config._BUILD_CONTRACT_PATH = contract
+        with pytest.raises(bl_config.BuildContractError, match="build-lambda.yaml"):
+            bl_config._build_prod_function_names()
 
     def test_lazy_import_safety(self):
         """Registry is None immediately after import (no I/O at module import time)."""
