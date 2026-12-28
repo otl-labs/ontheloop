@@ -1,0 +1,266 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: mask-literal-skip
+intent: >-
+  Reading and searching masked transcripts gets faster, with the same masked text: the masker runs a pattern only when the text
+  holds a literal that pattern cannot match without. Nothing is cached, so there is no second copy of transcript text to govern
+  and a changed masking rule applies to the very next read (rec-6638).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-mask-literal-skip.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6638 (Low, ws-agents-in-github), improvement OPT-20 of the telemetry read/write
+  audit. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:239, dec:272]
+amends: []
+introduces: []
+scope:
+  - file: src/sensitive_values/literals.py
+    action: Create
+    purpose: >-
+      required_literals(pattern, flags) derives, from the class row's own pattern through re's parse tree, texts of which every
+      match holds at least one (three characters or more), or None when it finds none; fold(text) lower-cases a text the way
+      Python's re folds it (U+0130, U+0131, U+017F and U+212A included). Assertions are ignored, an unknown construct only ends a
+      literal run, and a pattern whose tree carries flags the row does not declare gives None. Computed on first call and cached
+      per (pattern, flags), never at import. Nothing is hand-listed, so a pattern change cannot leave a stale literal behind.
+  - file: src/sensitive_values/engine.py
+    action: Modify
+    purpose: >-
+      mask() skips a class on a pass when required_literals gives texts and none is in the current text (folded text for an
+      IGNORECASE row, recomputed after any replacement). None means the pattern runs as today. Text, counts, pass rule and
+      fingerprint() are unchanged.
+  - file: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    action: Modify
+    purpose: The bundle includes src/sensitive_values/literals.py.
+  - file: src/lambdas/ducklake_telemetry_writer/manifest.yaml
+    action: Modify
+    purpose: The bundle includes src/sensitive_values/literals.py (the staged-transcript check masks with the same engine).
+  - file: tests/sensitive_values/test_literals.py
+    action: Create
+    purpose: >-
+      The masked result equals running every pattern on every pass, on the whole corpus, on random joins of corpus cases and on
+      8,000 random texts built from the literals, their near misses and folding characters; plus the derivation, folding, changed
+      pattern, marker-exposure and patterns-run nodes.
+  - file: tests/sensitive_values/test_engine.py
+    action: Modify
+    purpose: >-
+      test_clean_text_takes_one_pass gets a made-up pattern with no literal, so it still counts passes.
+      test_a_second_mask_counts_nothing turns the skip off (required_literals patched to None) where it counts pattern runs, so
+      its pass-cap assertion keeps its power; its fixed-point assertion runs with the skip on. No assertion in the file changes.
+bundled_recommendations: [rec-6638]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - For every profile, mask() returns the same text and counts as running every pattern on every pass.
+  - Plain text runs only the patterns that have no literal (today the account id alone).
+  - On the prototype's measuring script, masking takes at most half the time per MB it takes on the merge base (it took 22 percent).
+  - A changed class pattern takes effect on the next call, with no list to update and nothing stored to expire.
+  - The telemetry writer and the content reader are live with the change, and a live session read holds nothing the full pattern set would still mask.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Skipping never changes the result, each literal is derived from its pattern, and plain text runs only the patterns without one.
+    command: >-
+      bin/venv-python -m pytest tests/sensitive_values/test_literals.py::test_skipping_a_pattern_never_changes_the_masked_text
+      tests/sensitive_values/test_literals.py::test_only_the_account_id_has_no_literal
+      tests/sensitive_values/test_literals.py::test_fold_covers_every_character_the_patterns_fold
+      tests/sensitive_values/test_literals.py::test_a_pattern_with_no_sure_literal_is_always_run
+      tests/sensitive_values/test_literals.py::test_a_changed_pattern_masks_the_next_call
+      tests/sensitive_values/test_literals.py::test_a_marker_is_searched_by_the_patterns_after_it
+      tests/sensitive_values/test_literals.py::test_plain_text_runs_only_the_pattern_without_a_literal -q
+    expected: >-
+      exit 0 with every test passing; red before (the file is absent). On the prototype four planted faults each turned at least
+      one node red: a branch without a literal ignored, folding left out, the fold not refreshed after a replacement, no skip.
+    fix_if: the masked text or counts differ from running every pattern, or a pattern without a sure literal is skipped
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: mask-literal-skip-changes-nothing
+  - step: 2
+    phase: pre-deploy
+    action: The masking, content reader, writer and capture suites pass, both edited sources are fully covered, and both bundles import.
+    command: |
+      bin/venv-python -m pytest tests/sensitive_values tests/lambdas/ducklake_telemetry_content_reader tests/lambdas/ducklake_telemetry_writer tests/common/test_ducklake_telemetry_ingest.py -q || exit 1
+      bin/venv-python - <<'PY' || exit 1
+      import sys
+      from scripts import test_coverage_checker as checker
+      errors = checker.check_per_file_coverage([checker.ROOT / "src/sensitive_values" / name for name in ("literals.py", "engine.py")])
+      print(errors or "coverage_full")
+      sys.exit(bool(errors))
+      PY
+      bin/venv-python -m scripts.lambda_manifest --check-bundles
+    expected: the suites exit 0, then coverage_full, then every bundle OK, exit 0
+    fix_if: an existing node fails (fix the code, never loosen an assertion), a line is uncovered, or a bundle misses the module
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The suites, the coverage rule and the bundle check already run in the fast and full tiers; step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 4
+    phase: post-deploy
+    action: The telemetry writer, which bundles the masker, was redeployed with the change and passed its smoke gate.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-mask-literal-skip.yaml) && test -n "$build" || exit 1
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build")
+      ok=
+      for row in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[] | "\(.created_at)|\(.id)"'); do
+        IFS='|' read -r at id <<<"$row"; [[ "$at" > "$since" ]] || continue
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure.'
+    fix_if: telemetry-smoke is red on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The content reader is deployed with the change through deploy-telemetry-content.yml. Benjamin approves its
+      telemetry-content-deploy Environment (an admin step that needs their words naming it), shared with the next content reader
+      change that waits; the deploy job reads back the live digest.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-mask-literal-skip.yaml) && test -n "$build" || exit 1
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build")
+      ok=
+      for row in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=completed&per_page=100' --jq '.workflow_runs[] | "\(.created_at)|\(.id)|\(.head_sha)"'); do
+        IFS='|' read -r at id sha <<<"$row"; [[ "$at" > "$since" ]] && git merge-base --is-ancestor "$build" "$sha" || continue
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id'); test -n "$job" || continue
+        log=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs")
+        echo "run $id"
+        echo "$log" | grep -q 'OK readback: live CodeSha256 equals the built digest' && echo readback_ok && ok=1 && break
+      done
+      test -n "$ok"
+    expected: '"run <id>" then readback_ok, exit 0. Non-zero while the run waits for approval, or before it exists, is a wait.'
+    fix_if: >-
+      the run waits for approval: ask Benjamin by name through the coordinator. A readback mismatch: stop and find the cause, never
+      redeploy by hand
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The content channel deploys only main commits, after the operator approves the run (Decision 272).
+    after_merge_due_days: 21
+  - step: 6
+    phase: post-deploy
+    action: >-
+      A live slice still masks, and running every pattern with no skipping over the text it served finds nothing left to mask. The
+      session is one whose text holds account ids; only counts are printed, never text.
+    command: |
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
+      from scripts.telemetry_capture.read_route import content_reader
+      from tests.sensitive_values.test_literals import _every_pattern
+      reader = content_reader("agent_platform")
+      sid = "01MA2VHEF1QJH3AF1REGC9H430"
+      (hits,) = reader.named("transcript_search_masked", session_id=sid, pattern="[REDACTED:ACCOUNT_ID]", max_hits=1)
+      assert hits["hits"], "pick a session whose text holds a masked account id"
+      (env,) = reader.named("transcript_slice_masked", session_id=sid, around_event_id=hits["hits"][0]["event_id"], radius=1)
+      texts = [row["text"] for row in env["rows"] if row["text"]]
+      assert any(row["mask_counts"].get("ACCOUNT_ID") for row in env["rows"]), "no masked account id in the slice"
+      left = [_every_pattern(text, "read_masked").counts for text in texts]
+      assert texts and not any(left), left
+      print("rows", len(texts), "NOTHING_LEFT_TO_MASK")
+      PY
+    expected: '"rows <n> NOTHING_LEFT_TO_MASK", exit 0'
+    fix_if: >-
+      a class is left to mask: ask Benjamin at once for a deploy of the commit before this one, then RCA (Decision 55). An
+      outside_read_window answer or no hit: use a newer session that holds a masked account id
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed content reader (step 5).
+    after_merge_due_days: 21
+test_obligations:
+  - source: src/sensitive_values/literals.py
+    behavior: every match of a pattern holds one of its derived literals, else the pattern is always run
+    verification_step: 1
+    test_selector: tests/sensitive_values/test_literals.py::test_a_pattern_with_no_sure_literal_is_always_run
+    red_green_expectation: red before (the module is absent), green after
+  - source: src/sensitive_values/engine.py
+    behavior: masking with skips returns what masking with every pattern returns
+    verification_step: 1
+    test_selector: tests/sensitive_values/test_literals.py::test_skipping_a_pattern_never_changes_the_masked_text
+    red_green_expectation: red before (the node is absent), green after; red under each planted fault named in step 1
+  - source: src/sensitive_values/engine.py
+    behavior: plain text runs only the patterns without a literal
+    verification_step: 1
+    test_selector: tests/sensitive_values/test_literals.py::test_plain_text_runs_only_the_pattern_without_a_literal
+    red_green_expectation: red before (all 21 patterns run), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    behavior: the staged bundle imports the masker
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete
+    red_green_expectation: red with engine.py importing literals.py and no manifest row, green with it
+  - source: src/lambdas/ducklake_telemetry_writer/manifest.yaml
+    behavior: the staged bundle imports the masker
+    verification_step: 2
+    command: bin/venv-python -m scripts.lambda_manifest --check-bundles
+    red_green_expectation: red with engine.py importing literals.py and no manifest row (seen on the prototype), green with it
+constraints:
+  - Masked text, counts, class patterns, profiles and the detector fingerprint do not change (Decision 239 cl.2).
+  - No transcript text, masked or raw, is kept between calls (operator 2026-12-22; Decision 318 cl.6 on PR 3631).
+  - Nobody dispatches a deploy by hand; the content reader ships only on the operator's approval (Decision 272).
+  - This repository is public; no transcript text in tests, logs, evidence or comments.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator: Benjamin chose masking without a cache on 2026-12-27 14:44Z, on a card saying the plan is then finished and built. The build merges on green after his code-owner review; the content reader deploy (step 5) still needs his approval."
+  - "The cache rec-6638 first asked for is not built. A row's page is up to 3 MiB, so few rows have a second page; a cache helps only a repeat search on the same warm worker, takes memory from a function measured at up to 870 of 1,024 MB on a busy day (PLAN-transcript-reader-memory), and is a kept copy of the text."
+  - "Measured on the prototype, on 4.8 MB of this container's transcripts and repo files, single thread: 336 ms per MB before, 73 after (rows up to 4 KB 308 to 77, up to 64 KB 301 to 61, larger 296 to 69). One 4.6 MB text that names every kind of secret does not gain (643 to 655): each skip needs its literal absent from that row."
+  - "UNPROVEN: masking's share of a live read. The function ran 2,343 s in the week to 2026-12-27 (CloudWatch, 2,991 calls); the audit puts masking between under 1 percent and about half. The function's log is closed to sessions, so no step claims a live saving."
+  - "The capture hook and the writer's staged-transcript check use the same engine and gain too, with no edit there."
+  - "Order: builds after PR 3631 (rec-6276) is on main. It adds src/sensitive_values/gate.py and a manifest line beside this plan's, and its window search calls mask(), so it gains as well. PR 3567 shares no file. rec-6636 edits client scripts only, no shared file."
+  - "gate.py derives a superset pattern for SQL; literals.py derives required texts for Python. Both read the same class rows, so the patterns keep one home; neither replaces the other (the gate covers inline rows of one verb and is RE2 syntax)."
+  - "rec-4721 (a paged row refetches its object) stays open: only its masking half gets cheaper here. rec-6622 stays its own rec: its third part changes a pattern."
+  - "CODEOWNERS: src/sensitive_values, its tests and the content reader need Benjamin's review approval on the build PR."
+  - "Prototype: /mnt/project-files/masked-text-cache-rec-6638/prototype.patch, on main dee2c91e; the masking and content reader suites pass on it and both sources are fully covered."
+  - "Decision-scout r1: FLAGS_FOUND; CITE 239, 272. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 2/5. WARN Decision 235 resolved: with the skip on, test_a_second_mask_counts_nothing could no longer see a mask that uses its last pass, so the test turns the skip off where it counts; with the cap forced to 1, 2 and 3 it is red each time, as on main. NOTE NS.6 resolved: the criteria carry a threshold for the masking time, and the live share is marked UNPROVEN."
+  - "If PR 3631 reaches main before this plan does, its Decision amends 239, the fingerprint moves and the scout runs again before the merge (Decision 288)."
+  - "Kept graduated shards on the edited files: sensitive-values-second-mask-stable, sensitive-values-write-time-identity, write-time-holds-every-secret-class."
+  - "red_overlap 2026-12-27 14:14Z: clear, no reds."
+  - "Data-Model Assessment: no table, column, key or write path changes."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:09609c6c4a8397428c417b9648aee5c0474fe0409b9a0857b998ff050aeacd4d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161182613715"
+    findings:
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "Expand a literal character class inside a run (at most 8 members, 32 texts in all; else the run ends), as the prototype does: gh[pousr]_ gives ghp_ and its siblings, so only the account id lacks one.", disposition: build-note}
+      - {id: "5d:verification_plan[6].command", severity: nit, origin: mechanical, anchor: "verification_plan[6].command", subject: "Keep the prototype's _every_pattern(text, profile) -> MaskResult in test_literals.py under that name: it runs every pattern on every pass, and step 6 imports it.", disposition: build-note}
+      - {id: "12c-1:verification_plan[2].action", severity: nit, origin: mechanical, anchor: "verification_plan[2].action", subject: "Step 2 runs the ingest mirror, not the capture suite; also run tests/turn_capture before step 3, since src/turn_capture/scrub.py calls mask().", disposition: build-note}
+      - {id: "12n:scope[tests/sensitive_values/test_literals.py]", severity: nit, origin: mechanical, anchor: "scope[tests/sensitive_values/test_literals.py]", subject: "Keep both new files under the 500-SLOC default; the prototype's are 96 and 106 lines.", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - PR 3631 is on main
+execution_steps:
+  - Take PR 3631 in from main, then apply the prototype patch; re-run red_overlap. Run bench.py beside the patch on both trees and put both figures in the PR; above half, stop and report.
+  - Create src/sensitive_values/literals.py and edit mask() in src/sensitive_values/engine.py; add the module to both manifests.
+  - Create tests/sensitive_values/test_literals.py; give test_clean_text_takes_one_pass its literal-free pattern.
+  - Execute the Verification Plan, steps 1 to 3 before the PR; on an unrecoverable V3 failure stop and RCA (Decision 55).
+  - After the merge run steps 4 to 6 and land the proof PR, which carries the Resolves trailer.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit; the masker runs every pattern again. Nothing is stored, so there is nothing to clean up. The content
+  reader needs one more operator-approved deploy to follow.

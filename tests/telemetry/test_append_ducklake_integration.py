@@ -20,6 +20,7 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 
 from src.telemetry.append import EventTableSpec, append_events  # noqa: E402
+from tests.fixtures.duckdb_profile import ducklake_scans, statement_text  # noqa: E402
 
 TENANT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
@@ -127,14 +128,6 @@ class _ProfileCapturingConnection:
         return result
 
 
-def _find_total_files_read(node: dict[str, Any], acc: list[int]) -> None:
-    extra = node.get("extra_info") or {}
-    if "Total Files Read" in extra:
-        acc.append(int(extra["Total Files Read"]))
-    for child in node.get("children") or []:
-        _find_total_files_read(child, acc)
-
-
 @pytest.mark.integration
 class TestSingleSessionBatchOneFile:
     def test_single_session_batch_adds_exactly_one_data_file(self, tmp_path: Path, _skip_if_no_extension: None) -> None:
@@ -199,9 +192,8 @@ class TestDayBoundedMergeReadsExactlyOneFile:
 
         assert result.inserted == 1
         assert recorder.captured_profile is not None
-        assert recorder.captured_profile["query_name"].strip().upper().startswith("MERGE")
-        found: list[int] = []
-        _find_total_files_read(recorder.captured_profile, found)
+        assert statement_text(recorder.captured_profile).strip().upper().startswith("MERGE")
+        found = [int(scan["Total Files Read"]) for scan in ducklake_scans(recorder.captured_profile)]
         assert found, "no DuckLake scan node reported Total Files Read in the captured profile"
         assert found == [1], found
 
@@ -274,8 +266,8 @@ class TestCalendarDayCompactionGuarantee:
         assert _file_count(con) == 2 * len(dates)
 
         con.execute("SET TimeZone='UTC'")
-        con.execute("CALL ducklake_merge_adjacent_files('lake')")
-        con.execute("CALL ducklake_cleanup_old_files('lake', cleanup_all => true)")
+        con.execute("CALL ducklake_merge_adjacent_files('lake')").fetchall()
+        con.execute("CALL ducklake_cleanup_old_files('lake', cleanup_all => true)").fetchall()
 
         remaining = con.execute("SELECT data_file FROM ducklake_list_files('lake', 'telemetry_sessions')").fetchall()
         assert len(remaining) == len(dates)

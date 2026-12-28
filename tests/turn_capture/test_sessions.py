@@ -6,8 +6,7 @@ import dataclasses
 from collections import Counter
 from pathlib import Path
 
-import yaml
-
+from scripts.ops_portal import source_registry
 from src.turn_capture.record_turn import record_turn
 from src.turn_capture.sessions import AGENT_TYPE, WORKFLOW_SKILLS, WORKFLOWS, build_agents, build_sessions
 from src.turn_capture.transcript import MemTree
@@ -36,7 +35,7 @@ from tests.fixtures.turn_capture_v6_cases import (
     workflow_from_skill_files,
 )
 
-REGISTRY = Path(__file__).resolve().parents[2] / "config" / "agent" / "data_quality" / "source_registry.yaml"
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def sessions(root, children=None, final=True):
@@ -278,9 +277,7 @@ def test_agent_close_outcomes_and_background_rules() -> None:
 
 
 def test_agent_type_is_registered_source() -> None:
-    registry = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
-    ids = {entry["canonical_id"] for entry in registry["entries"]}
-    assert AGENT_TYPE in ids
+    assert AGENT_TYPE in {entry["canonical_id"] for entry in source_registry.load_entries(ROOT)}
     assert {r["agent_type"] for r in agents(_sync_root(), {"ag1": _child()})} == {AGENT_TYPE}
 
 

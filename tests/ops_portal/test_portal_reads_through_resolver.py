@@ -15,6 +15,7 @@ from scripts.ops_portal import (
     execution_plans,
     rec_write_guidance,
     risk_scoring,
+    source_registry,
     write_validators,
 )
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
@@ -48,7 +49,7 @@ def test_portal_and_sync_resolve_under_fixture_project(
     import scripts.ops_data_portal as odp
 
     paths = [
-        rec_write_guidance._default_registry(),
+        source_registry.part_paths()[1],
         rec_write_guidance._default_ops_yaml(),
         rec_write_guidance._default_rec_contract(),
         rec_write_guidance._default_glossary(),

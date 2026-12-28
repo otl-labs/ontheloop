@@ -55,14 +55,19 @@ def _write_base(root: Path, base: str, rels: Iterable[str], dest: Path) -> dict[
 def _base_snapshot(root: Path, base: str, dest: Path) -> None:
     """Materialise the merge-base's field_semantics, source registry, every in-scope contract and its $ref targets.
 
-    Three git processes whatever the table count: the scope file, the contracts it names, the targets those name."""
+    Three git processes whatever the table count: the scope file and source-lineage, the registry files and contracts
+    those name, the targets the contracts name."""
     semantics = _rule_ratchet.field_semantics_rel()
-    text = _write_base(root, base, (_rule_ratchet.registry_rel(), semantics), dest).get(semantics)
+    first = _write_base(root, base, (_rule_ratchet.LINEAGE_REL, semantics), dest)
+    lineage, text = first.get(_rule_ratchet.LINEAGE_REL), first.get(semantics)
+    registry_files = contract_rules.registry_rels(contract_rules.parse_yaml(lineage) or {}) if lineage else []
     doc = contract_rules.parse_yaml(text) if text else None
     tables = ((doc or {}).get("ops_tables") or {}) if isinstance(doc, dict) else {}
-    bodies = _write_base(root, base, (f"{CONTRACTS_REL}/{table}.yaml" for table in tables), dest)
+    contracts = [f"{CONTRACTS_REL}/{table}.yaml" for table in tables]
+    named = _write_base(root, base, (*registry_files, *contracts), dest)
+    bodies = [named[rel] for rel in contracts if rel in named]
     refs: list[str] = []
-    for body in bodies.values():
+    for body in bodies:
         contract = contract_rules.parse_yaml(body)
         for spec in ((contract or {}).get("fields") or {}).values() if isinstance(contract, dict) else ():
             ref = spec.get("$ref") if isinstance(spec, dict) else None

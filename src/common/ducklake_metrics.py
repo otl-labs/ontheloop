@@ -7,10 +7,14 @@ ducklake_scd2_schema or any other DuckLake module -- this is a pure AWS-emission
 from __future__ import annotations
 
 import json
+import os
+import time
 from typing import Any, Callable
 
 # CloudWatch metric namespace for OCC-retry + commit-latency emission (EC9).
 CLOUDWATCH_NAMESPACE = "DuckLakeWriter"
+INVOCATION_NAMESPACE = "DuckLakeInvocation"
+HANDLED_FAILURES = "HandledFailures"
 
 
 def emit_metric(
@@ -57,6 +61,27 @@ def make_metric_sink(
     return _sink
 
 
+def add_handled_failure(line: dict[str, Any], status: int) -> None:
+    """Add the HandledFailures count to a log line that answers 500 or above; any other line is left as it is.
+
+    A handler that answers its own 5xx returns normally, so AWS/Lambda Errors stays zero. CloudWatch extracts the count
+    from the line (Embedded Metric Format, Text log format), so the role needs no metrics grant. FunctionName is the
+    function's own name, never a caller value, so a smoke twin has its own series.
+    """
+    if status < 500:
+        return
+    block = line.setdefault("_aws", {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": []})
+    block["CloudWatchMetrics"].append(
+        {
+            "Namespace": INVOCATION_NAMESPACE,
+            "Dimensions": [["FunctionName"]],
+            "Metrics": [{"Name": HANDLED_FAILURES, "Unit": "Count"}],
+        }
+    )
+    line["FunctionName"] = os.environ.get("AWS_LAMBDA_FUNCTION_NAME") or "unknown"
+    line[HANDLED_FAILURES] = 1
+
+
 def log_invocation(
     function: str,
     action: str,
@@ -72,7 +97,8 @@ def log_invocation(
 
     Fixed fields only: never a payload value, table row, host or error message. The caller passes a registered
     action name or the fixed token "unknown". `response_bytes` (the measured Function-URL envelope size) is
-    emitted only when passed, so a call without it keeps the original eight-key line.
+    emitted only when passed, so a call without it keeps the original eight-key line. An answer of 500 or above also
+    carries the HandledFailures count.
     """
     line: dict[str, Any] = {
         "event": "ducklake_invocation",
@@ -86,4 +112,5 @@ def log_invocation(
     }
     if response_bytes is not None:
         line["response_bytes"] = response_bytes
+    add_handled_failure(line, status)
     print(json.dumps(line, separators=(",", ":")))

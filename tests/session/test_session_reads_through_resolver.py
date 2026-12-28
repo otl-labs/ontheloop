@@ -65,6 +65,20 @@ def test_session_modules_hold_zero_sites() -> None:
     assert gated == []
 
 
+def test_no_file_location_root_in_session_and_preflight() -> None:
+    """rec-5576: the three sibling areas hold no module-location root between them."""
+    areas = ("scripts/session/*.py", "scripts/preflight/**/*.py", "scripts/postflight/**/*.py")
+    matched = {area: sorted(_CHECKOUT.glob(area)) for area in areas}
+    assert [area for area, files in matched.items() if not files] == []
+    roots = {
+        path.relative_to(_CHECKOUT).as_posix(): sites
+        for files in matched.values()
+        for path in files
+        if (sites := validate_file_location_roots.root_sites(path.read_text(encoding="utf-8"))[0])
+    }
+    assert roots == {}
+
+
 def test_deleted_location_constants_absent() -> None:
     assert [(m.__name__, n) for m, names in _DELETED.items() for n in names if hasattr(m, n)] == []
 

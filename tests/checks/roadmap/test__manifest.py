@@ -9,6 +9,7 @@ import pytest
 
 from scripts.checks import registry
 from scripts.checks.roadmap import _manifest
+from scripts.paths import role_rel
 
 
 class TestRoadmapManifest:
@@ -102,7 +103,9 @@ class TestGatedEntryInputClosures:
         } <= self._globs(name)
 
     def test_plan_scope_closure_covers_its_obligation_map(self) -> None:
-        assert "docs/contracts/plan-obligations.yaml" in self._globs("validate_plan_scope_closure")
+        assert {"docs/contracts/plan-obligations.yaml", role_rel("plan_obligation_rows")} <= self._globs(
+            "validate_plan_scope_closure"
+        )
 
     def test_tier_floor_covers_lambda_artifact_state(self) -> None:
         """_lambda_code_files() reads every src/lambdas/*/manifest.yaml through
@@ -174,6 +177,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     ),
     "validate_plan_scope_closure": (
         "docs/contracts/plan-obligations.yaml",
+        "docs/contracts/path-roles.yaml",
         "scripts/roadmap/plan_obligations.py",
         "scripts/roadmap/plan_decision_drafts.py",
         "scripts/roadmap/approved_text.py",

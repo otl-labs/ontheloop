@@ -14,9 +14,13 @@ STATUS=2
 trap '[ "$STATUS" -eq 2 ] && echo "HOOK-BLOCK v1 hook=merge_gate" >&2; exit $STATUS' EXIT
 
 ROOT="${CLAUDE_PROJECT_DIR:-}"
-if [ -z "$ROOT" ]; then
-    ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-fi
+case "$ROOT" in
+    /*) ;;
+    *)
+        echo "merge-gate unavailable (CLAUDE_PROJECT_DIR unset)" >&2
+        exit 2
+        ;;
+esac
 
 if [ ! -f "$ROOT/.claude/hooks/merge_gate.py" ]; then
     echo "merge-gate unavailable (missing adapter)" >&2

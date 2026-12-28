@@ -512,6 +512,22 @@ class TestAssertProbeRoutes:
         esc.assert_not_called()
         episode.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("argv", "state"),
+        [
+            (["--assert-record", "green"], "green"),
+            (["--assert-record"], None),
+            (["--assert-record", "green", "no-pending-gated"], None),
+        ],
+    )
+    def test_assert_record_routes_one_state_with_a_client(self, argv: list[str], state: str | None) -> None:
+        with (
+            patch("boto3.Session") as session,
+            patch("scripts.convergence_health.assert_probes.main_assert_record", return_value=1) as probe,
+        ):
+            assert _dispatch(argv) == 1
+        probe.assert_called_once_with(state, s3_client=session.return_value.client.return_value)
+
     def test_client_construction_failure_is_unmeasurable(self, capsys: pytest.CaptureFixture[str]) -> None:
         with patch("boto3.Session", side_effect=RuntimeError("no creds")):
             assert _dispatch(["--assert-converged"]) == 2

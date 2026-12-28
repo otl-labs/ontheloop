@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import pytest
+
+from scripts.paths import role_rel
 from scripts.roadmap import plan_lint
 from tests.fixtures.plan_lint_fixtures import make_plan, write, write_contract
 
@@ -66,13 +69,19 @@ def test_non_boolean_gating_flag_is_a_finding(tmp_path: Path) -> None:
     assert "size_headroom" in plan_lint.derive(_plan(), tmp_path).gating[0]
 
 
-def test_malformed_frozen_companions_is_a_finding(tmp_path: Path) -> None:
-    write(
-        tmp_path,
-        "docs/contracts/plan-obligations.yaml",
-        "derived_findings:\n  rows:\n    size_headroom: {gating: false}\nfrozen_companions: 3\n",
-    )
-    assert "frozen_companions" in plan_lint.derive(_plan(), tmp_path).gating[0]
+@pytest.mark.parametrize(
+    "text", [None, "- 1\n", "a: [\n", "registration_surfaces: {}\n", "frozen_companions:\n", "frozen_companions: 3\n"]
+)
+def test_malformed_frozen_companions_is_a_finding(tmp_path: Path, text: str | None) -> None:
+    write_contract(tmp_path)
+    rows = tmp_path / role_rel("plan_obligation_rows")
+    assert plan_lint.derive(_plan(), tmp_path).gating == []
+    rows.unlink() if text is None else rows.write_text(text, encoding="utf-8")
+    ran = Mock(return_value=[])
+    with patch.dict(plan_lint._DISPATCH, dict.fromkeys(plan_lint._DISPATCH, ran)):
+        (finding,) = plan_lint.derive(_plan(), tmp_path, report=True).gating
+    assert finding.startswith("frozen_companions: ") and str(rows) in finding
+    ran.assert_not_called()
 
 
 def test_advisory_rows_do_not_run_without_report(tmp_path: Path) -> None:

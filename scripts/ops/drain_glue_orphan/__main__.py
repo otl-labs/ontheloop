@@ -4,8 +4,9 @@
 -- the agent makes any needed mcp__github__ call BETWEEN invocations (a Python process cannot call
 an MCP tool itself) and hands this CLI the raw payload plus the previous step's on-disk record.
 --phase close takes no --step. Two AWS profile flags carry the per-leg identity split (Decision
-143 / VP5): --profile (default agent_platform) builds the client used for the convergence record,
-the DuckLake reader and the portal write; --state-profile (default agent_platform_admin) builds
+143 / VP5): --profile (default: AWS_PROFILE, then clouds.aws.profile; an admin name is refused)
+builds the client used for the convergence record, the DuckLake reader and the portal write;
+--state-profile (default agent_platform_admin) builds
 the client used ONLY for the raw tfstate read.
 """
 
@@ -18,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from scripts.aws_profile import admin_profile_names, resolve_aws_profile
 from scripts.ci import reconcile_target
 from scripts.ops.drain_glue_orphan._phases import (
     PhaseOutcome,
@@ -51,7 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m scripts.ops.drain_glue_orphan")
     parser.add_argument("--phase", choices=("remove", "converge", "close"), required=True)
     parser.add_argument("--step", choices=("gate", "correlate", "verify"), default=None)
-    parser.add_argument("--profile", default="agent_platform")
+    parser.add_argument("--profile", default=None)
     parser.add_argument("--state-profile", default="agent_platform_admin")
     parser.add_argument("--runs-json", default=None, help="gate: agent-fetched actions_list(list_workflow_runs) payload")
     parser.add_argument("--gate-record", default=None, help="correlate: this phase's own --out record from --step gate")
@@ -150,6 +152,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.error(f"--phase {args.phase} requires --step")
     if args.phase == "close" and args.step is not None:
         parser.error("--phase close does not take --step")
+
+    # correlate and remove's verify read only fetched payloads and records, so they need no profile.
+    if args.phase == "close" or args.step == "gate" or (args.phase, args.step) == ("converge", "verify"):
+        # A given name is kept: the resolver drops it under environment credentials, and boto3 would then use those.
+        args.profile = args.profile or resolve_aws_profile()
+        if args.profile in admin_profile_names():
+            print("drain_glue_orphan: --profile (or AWS_PROFILE) names an admin profile; nothing was done", file=sys.stderr)
+            return 1
 
     try:
         outcome = _dispatch(args)

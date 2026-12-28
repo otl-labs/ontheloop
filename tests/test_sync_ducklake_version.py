@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import scripts.sync.ducklake_version as sdv
+from src.common.ducklake_version import pinned_duckdb_version
 from tests.fixtures.portal_project import use_project_at
 
 _PIN = "1.5.4"
@@ -20,7 +21,7 @@ def _mock_version(monkeypatch, version: str = _PIN):
 def test_get_pinned_version_real():
     """Exercises _get_pinned_version() via importlib.util (the actual non-mocked path)."""
     version = sdv._get_pinned_version()
-    assert version == _PIN, f"Expected {_PIN!r}, got {version!r}"
+    assert version == pinned_duckdb_version()
 
 
 def test_get_pinned_version_reads_the_loader(monkeypatch):

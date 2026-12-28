@@ -15,22 +15,33 @@ phase: >-
   rec-4874 (ad_hoc_rec; no tier_item names it). Part A of rec-5107's split (rec-5501), after build plans 1 (#1998),
   2a (#2184) and 2b (#2359). Closes no exit criterion.
 closes_criteria: []
-cites: [dec:159, dec:254, dec:279, dec:281, dec:283, dec:308]
+cites: [dec:159, dec:201, dec:210, dec:224, dec:244, dec:254, dec:279, dec:281, dec:283, dec:292, dec:298, dec:301, dec:308, dec:316, dec:318]
 amends: []
 introduces: []
 scope:
   - file: .github/workflows/ci.yml
     action: Modify
     purpose: >-
-      main-validate only, plus two read-only steps in the trailer jobs. (1) main-validate gains job-level concurrency:
+      main-validate, plus three steps in the trailer jobs (two read-only downloads and the alarm step). (1) main-validate gains job-level concurrency:
       group "${{ github.run_attempt == '1' && 'main-pipeline' || format('main-pipeline-rerun-{0}-{1}', github.run_id,
       github.run_attempt) }}", cancel-in-progress: false, queue: single; and permission actions: read. (2) A new first
-      step after checkout, named "Resolve batch range", id range, runs "python3 -m scripts.ci.batch_range resolve --out
-      /tmp/full-tier-range/full-tier-range.json" with GH_TOKEN: github.token; it has no if. (3) The classify step's
+      step after checkout, named "Resolve batch range", id range, runs "PYTHONPATH=packages/ontheloop-py/src python3 -m
+      scripts.ci.batch_range resolve --out /tmp/full-tier-range/full-tier-range.json" with GH_TOKEN: github.token; it has
+      no if. The import path is there because validate_workflow_dependency_install (since #3540) asks every step whose
+      import closure reaches moving code to find the ontheloop package, and deploy_gate's closure does, although nothing
+      batch_range runs loads it. The check passes an import path on any step, but its docstring means that form for a
+      step that runs a second checkout, which this one does not. So it is an exception with a reason of its own, the
+      third to Decision 292 cl.3's editable install after the two PLAN-package-installed-everywhere names (the persona
+      launcher and the recorded-baseline build): the step runs before setup-python, so there is no environment to
+      install into, and it loads the standard library and scripts modules alone. (3) The classify step's
       BEFORE env becomes "${{ steps.range.outputs.prev }}" (AFTER and FORCED unchanged). (4) main-validate gains job
-      outputs prev, head and range_status from steps.range.outputs, and plans_only from steps.scope.outputs. (5) An always() step "Upload full-tier range record"
-      uploads /tmp/full-tier-range/full-tier-range.json as artifact full-tier-range (if-no-files-found ignore,
-      retention-days 14), beside the existing uploads. (6) trailer-census gains a continue-on-error download of
+      outputs prev, head and range_status from steps.range.outputs, and plans_only from steps.scope.outputs. (5) An always() step "Upload full-tier range record",
+      directly after the range step, uploads /tmp/full-tier-range/full-tier-range.json as artifact full-tier-range
+      (if-no-files-found ignore, retention-days 14, overwrite true, so a re-run attempt's record replaces the first
+      attempt's). It stands before the full tier, not beside the existing uploads,
+      because a run that a frozen runner holds to the job limit is killed with no later step run, always() included: nine
+      runs on 2026-12-22 ended that way, and the eight that were not re-run list no artifact at all. That run's own alarm
+      reads the record. (6) trailer-census gains a continue-on-error download of
       full-tier-range to /tmp/full-tier-range before its census step, and the census step's env gains
       FULL_TIER_RANGE_RECORD: /tmp/full-tier-range/full-tier-range.json. (7) trailer-closure gains the same download and,
       after its close step, a step "File batch alarms" (if: always(), continue-on-error: true) running
@@ -50,39 +61,52 @@ scope:
       contract evaluator): GROUP "main-pipeline", RECORD_ARTIFACT "full-tier-range", RECORD_ENV "FULL_TIER_RANGE_RECORD",
       ALARM_SOURCE "full_tier_batch_alarm", ALARM_CLASSES ("batch_aborted", "last_green_stale"), STALE_AFTER_S 21600,
       RECORD_FIELDS (the record's keys, in order). resolve(api, git, head, now) returns the record dict. Range leg: head, prev, range_status, commits and prs come
-      from range_context.compute_range(api, git, head, CI_SLUG) with no recorded range, the one derivation of the
-      resolved -> widened -> unresolved ladder (Decision 104; never a second copy): prev = last_green.resolve_prev(head)
-      when a strict ancestor (resolved), else last_green_sha(ref=head) when a strict ancestor (widened), else
-      unresolved, and compute_range already maps a GateError in that ladder to unresolved. Alarm leg, read in its own
+      from range_context.compute_range(api, git, head, CI_SLUG, settled=True) with no recorded range, the one derivation
+      of the resolved -> widened -> unresolved ladder (Decision 104; never a second copy): prev =
+      last_green.resolve_prev(head, settled=True) when a strict ancestor (resolved), else last_green_sha(ref=head) when a
+      strict ancestor (widened), else unresolved, and compute_range already maps a GateError in that ladder to
+      unresolved. settled (#3228, rec-6468) counts only a completed full-tier step as started, so a run still in flight
+      (a re-run, in its own group) is passed over and the range keeps the commits that run may yet leave uncovered; the
+      range is never narrower than Decision 254 cl.1's (full-tier-range.yaml terms.settled_prev). Alarm leg, read in its own
       try after the range leg: last_green = last_green_sha(ref=head) (None when unresolved past its 50-commit walk);
       aborted = the range commits other than head whose latest-attempt main-validate job started its full-tier step and
-      whose job or full-tier step concluded timed_out or cancelled (read through last_green's existing run and job
+      whose job or full-tier step concluded timed_out or cancelled, a step a frozen runner left in_progress with no
+      conclusion under a cancelled job included (step 5's second run; read through last_green's existing run and job
       readers, no second reader); oldest_uncovered = the oldest first-parent commit after last_green up to head whose
       own push_scope.classify(parent, commit, "false")[0] is not true (a plans-only merge needs no full tier, Decision 254
       cl.4, so it never starts the stale clock), oldest_uncovered_age_s = now minus its committer time (both None when
       none is uncovered or last_green is None); alarm_fields "readable". Any exception in the alarm leg (except Exception, the push_scope.py
-      fail-open precedent, so a GateError, KeyError, IndexError or AttributeError in a run or step parse alike) sets alarm_fields "unreadable" and last_green, aborted, oldest_uncovered and oldest_uncovered_age_s null, keeps the range leg and
-      its exit code, and prints one "::warning title=full-tier-range::" line: an alarm input never reds main (constraint
+      fail-open precedent, so a GateError, KeyError, IndexError or AttributeError in a run or step parse alike) sets alarm_fields "unreadable", aborted empty and last_green, oldest_uncovered and oldest_uncovered_age_s null, keeps the
+      range leg and its exit code, and prints one "::warning title=full-tier-range::" line: an alarm input never reds main (constraint
       3). CLI resolve --out PATH writes the JSON record, appends prev, head, range_status and last_green to GITHUB_OUTPUT
       and FULL_TIER_PREV and FULL_TIER_LAST_GREEN to GITHUB_ENV, prints one "::notice title=full-tier-range::" line, and
       only when range_status is unresolved writes the record, prints "::error title=full-tier-range::" and exits 1 (fail
       red, never HEAD~1; Decision 254 cl.1). check --assert-covered SHA (exit 0 when last_green.covered(SHA)) and check
       --assert-fresh HOURS (exit 0 when no non-plans-only commit after last green is older than HOURS) are the alarm
-      recs' acceptance commands, in the actions_capacity_gauge --assert-clear form. observe --since ISO prints, for
-      ci.yml push runs on main created since then,
-      started (runs whose full tier started and did not abort, the terms.prev set resolve_prev walks; plans-only and
-      aborted runs are counted apart as plans_only_runs and aborted_runs), batched_out (main-validate cancelled with no
-      runner) and max_overlap (most attempt-1 main-validate jobs
-      running at one instant), prev_chain_ok (each started run's recorded prev is the previous started run's head; plans-only and aborted runs, and re-run
-      attempts (outside the group), sit inside a chain link and never break it; the chain is ordered by attempt-1 records),
-      merges (first-parent commits pushed in the window), median_batch (commits per started job) and
-      runner_minutes_per_merge (main-validate runner minutes in the window divided by merges), multi_merge_runs (each
-      started run whose range holds more than one commit, with its commit count and full-tier step conclusion; any
-      non-success is printed as a line naming the run), and full-tier step minutes p50 and max by commits per batch
-      (informational, Decision 235; it shows how rec-5987's per-commit legs grow under the 90-minute timeout);
-      --until ISO bounds the
-      window (default now); exit 0 when max_overlap <= 1 and prev_chain_ok. Before rec-5501 every push is its own batch,
-      so prev_chain_ok is reported but not required on a window that ends before the merge (--baseline). observe --first
+      recs' acceptance commands, in the actions_capacity_gauge --assert-clear form. observe --since ISO [--until ISO,
+      default now] reads ci.yml's push runs on main created in that window, a day at a time (GitHub lists at most 1000
+      results a query; a day that fills the list is an error, never a short count) and eight runs at once, and prints
+      started (attempt-1 runs whose full tier started and did not abort, the terms.prev set resolve_prev walks),
+      plans_only_runs, aborted_runs (each also as an "aborted_run run= head=" line; a job cancelled on a runner that lists
+      no steps at all counts here, because GitHub drops the steps of a job it killed at the limit after seven days, and step
+      9 reads runs that old) and batched_out (main-validate cancelled with no runner); max_overlap (most attempt-1 main-validate jobs running at one instant); merges (push
+      runs in the window), median_batch and largest_batch (commits per started run) and runner_minutes_per_merge
+      (attempt-1 main-validate runner minutes divided by merges); a multi_merge_run line for each started run whose range
+      holds more than one commit, with its commit count and full-tier step conclusion, and a multi_merge_non_success line
+      for each of those that did not succeed; and full-tier step minutes p50 and max by commits per batch (informational,
+      Decision 235; it shows how rec-5987's per-commit legs grow under the 90-minute timeout). prev_chain_ok: each started
+      run recorded the prev a settled read saw while its range step ran (at the step's start or its end), which is the
+      nearest earlier run whose newest attempt by then had finished its full tier without aborting. Plans-only, aborted and
+      batched-out runs sit inside a link. A link that attempt-1 order alone would not give, because a re-run was in flight
+      or had finished first, prints chain_moved and is no break; any other difference prints chain_break with the run, its
+      recorded prev and the expected one. Then the count Decision 298 cl.4 wants from outside the pipeline: items=
+      passed= red= unaccounted= over main's own first-parent commits (git rev-list) from the first recorded prev to the
+      last finished head, each placed by the first finished run, re-run attempts included, whose recorded range holds it;
+      passed and red read that run's full-tier step, and a commit that no finished run holds is unaccounted and printed as
+      "unaccounted_merge commit=". A run whose head the local origin/main lacks prints observe=error and exits 1. Exit 0
+      when max_overlap <= 1, prev_chain_ok and unaccounted is 0. --baseline, for a window from before the merge (each push
+      is its own batch and records no range), skips the chain and the count and prints SHORTFALL under 50 started runs.
+      observe --first
       reads only the oldest run in the window whose main-validate started and prints its run id, the "Resolve batch
       range" step's conclusion and notice, whether artifact full-tier-range is listed, and trailer-closure's "File batch
       alarms" step conclusion; exit 0 when the step succeeded, the artifact is listed and the alarm step completed.
@@ -97,9 +121,11 @@ scope:
       Only attempt 1 evaluates the classes: a run with RUN_ATTEMPT above 1 sits outside the group and may target an older
       merge commit, so its record is read at a stale ref; it prints one line and files and closes nothing. Attempt-1 runs
       in the group complete in push order, so their heads advance along first parent. When this run's own
-      MAIN_VALIDATE_RESULT is "cancelled" and the record exists (the range step ran, so the job held a runner and its full
-      tier was cut off, the timeout shape VP 5 reads), head joins the aborted list, so an aborted run on an idle main is
-      alarmed by its own trailer-closure, not the next push's (Decision 254 cl.1). covered_now = MAIN_VALIDATE_RESULT ==
+      MAIN_VALIDATE_RESULT is "cancelled" and the record exists (the range step ran, so the job held a runner), head joins
+      the aborted list, so an aborted run on an idle main is alarmed by its own trailer-closure, not the next push's
+      (Decision 254 cl.1). The record cannot say whether the full tier was cut off (the timeout shape VP 5 reads) or a cancel
+      by hand fell in the setup minutes before it. Both are filed: head has no passed full tier either way, and all 34
+      main-validate jobs cancelled on a runner in main's 961 push runs of 2026-12-08 to 12-28 had run 90 minutes or more. covered_now = MAIN_VALIDATE_RESULT ==
       "success" and PLANS_ONLY != "true" and range_status is not unresolved: this
       run's full tier passed, so head and every range commit are covered (Decision 254 cl.2: only a passed full tier
       covers). A plans-only success is never covered_now (resolve_prev counts a failed full tier as started, so a
@@ -109,33 +135,59 @@ scope:
       auto-closed only on the first run with covered_now, whose context names the covering head; a run that is neither
       over nor covered_now leaves batch_aborted untouched (run_episode is not called for it), so a later run whose range
       holds no aborted commit cannot close it while its acceptance still fails; a rec filed on an idle main stays open
-      after a passing re-run attempt until the next attempt-1 covered_now or a manual close on the acceptance's exit 0; acceptance "bin/venv-python
-      -m scripts.ci.batch_range check --assert-covered <newest aborted sha>"). last_green_stale (High; over when not
+      after a passing re-run attempt until the next attempt-1 covered_now; acceptance the registered --assert-covered
+      probe followed by the newest aborted sha). last_green_stale (High; over when not
       covered_now and oldest_uncovered_age_s exceeds STALE_AFTER_S, or last_green is None while range_status is not
-      unresolved; closed when clear, and covered_now is clear; acceptance "bin/venv-python -m scripts.ci.batch_range
-      check --assert-fresh 6"). Both classes close through their episode, never a Resolves trailer: the acceptance
-      commands read the GitHub API, so the trailer probe buckets them as not probeable, and a manual close is
-      update_rec with the acceptance's exit 0 as evidence. A record with alarm_fields "unreadable" evaluates neither
-      class (no file, no close; one line printed). A missing or unparseable record prints one line and exits 0 (a
-      batched-out run has none). Both recs carry file scripts/ci/batch_range.py, automatable false. A write failure
-      propagates (Decision 84 I-4); the workflow step is continue-on-error, so an alarm never reds main.
-    new_imports: [scripts.rec_episode, scripts.ci.batch_range]
+      unresolved; closed when clear, and covered_now is clear, but an unresolved range is never clear: it files on a known
+      age over the limit and otherwise leaves the class alone, because its last green may be unknown (scope amendment
+      2026-12-28); acceptance the registered --assert-fresh probe followed by
+      6). Each acceptance is built from scripts.ops_portal.acceptance_lint.registered_probe (imported inside the
+      function), never a restated command, so the stored text starts with a probe source_registry.yaml lists for the
+      source. Every close carries a record the closure gate checks (Decisions 308, 316 and 318; scope amendment
+      2026-12-27): batch_alarm passes no portal_caller in production, so run_episode closes with
+      basis_record_for(id, monitor_cleared), and update_rec accepts it only because the stored acceptance starts with a
+      probe the source registry lists as one this monitor closes. A close is never a
+      Resolves trailer (the probes read the GitHub API, so the trailer probe buckets them as not probeable), and a close
+      by hand needs the operator's approval (Decision 316 cl.2): the acceptance's exit 0 is evidence, not a record. Both
+      classes run inside scripts.rec_episode.past_refused_closes, batch_aborted as a named step (#3676's
+      actions_capacity_alarm precedent): a refused close is printed with its rec id, the other class still runs, the rec
+      stays open, and the module ends non-zero naming each refusal. A record whose alarm_fields is not "readable" (unreadable,
+      absent or any other value) evaluates neither class (no file, no close; one line printed). A missing or unparseable record prints one line and exits 0 (a
+      batched-out run has none). An empty RUN_ATTEMPT reads as 1; a non-integer one raises, so nothing is filed or closed.
+      Both recs carry file scripts/ci/batch_range.py, automatable false. A write failure
+      propagates (Decision 84 I-4); the workflow step is continue-on-error, so neither it nor a refused close reds main.
+    new_imports: [scripts.rec_episode, scripts.ci.batch_range, scripts.ops_portal.acceptance_lint]
   - file: scripts/ci/trailer_range.py
     action: Modify
     purpose: >-
-      range_merges passes recorded_range=os.environ.get(batch_range.RECORD_ENV) to range_context.compute_range, so
-      trailer-census reads main-validate's recorded prev first (full-tier-range.yaml read_order), and its skip of an
-      earlier merge whose own full tier started no longer depends on range_status "widened" (a recorded range reports
-      "recorded", so the old test could never fire on one): on a recorded or widened range every earlier merge whose
-      full_tier_state is started is skipped, which matches trailer_census.census ("each earlier merge whose own full tier
-      did not start"); a resolved range makes no such read, since its earlier commits by definition did not start.
+      range_merges passes recorded_range=os.environ.get(batch_range.RECORD_ENV) to range_context.compute_range beside the
+      settled=True it passes since #3228, so trailer-census reads main-validate's recorded prev first (full-tier-range.yaml
+      read_order), and its skip of an earlier merge whose own full tier started no longer depends on range_status "widened"
+      (a recorded range reports "recorded", so the old test could never fire on one): on a recorded or widened range every
+      earlier merge whose full_tier_state(settled=True) is started is skipped, which matches trailer_census.census ("each
+      earlier merge whose own full tier did not start or has not settled"); a resolved range makes no such read, since its
+      earlier commits by definition did not start. A recorded prev is read once more before the walk: when
+      full_tier_state(prev, settled=True) is no longer started (a re-run of it began after the record was written, and can
+      still abort), the range is computed again without the record, so the census never starts at a commit whose coverage
+      is back in doubt. A GateError in that read returns range_status unresolved, as today. PLAN-trailer-census-settled-prev
+      asked this build for the settled read in all three places (the recorded prev, this skip and batch_range).
     new_imports: [scripts.ci.batch_range]
-  - file: config/agent/data_quality/source_registry.yaml
+  - file: ontheloop/agents/source_registry.yaml
     action: Modify
     purpose: >-
-      New canonical_id full_tier_batch_alarm (description: the batch vehicle's aborted-run and stale-last-green alarms,
+      The registry's instance part, since #3905 split it (scope amendment 2026-12-28). A row stands in the shipped part,
+      config/agents/source_registry.yaml, only when a file that ships writes its id, and names that file in shipped_by;
+      batch_alarm.py writes this one and scripts/ci/ does not ship. check_source_registry refuses the row there, and refuses
+      a shipped_by key here. So the row goes after its sibling actions_capacity, with no shipped_by. New canonical_id
+      full_tier_batch_alarm (description: the batch vehicle's aborted-run and stale-last-green alarms,
       Decision 254 cl.1; signal_interpretation: alarm-not-gate, one deduped rec per class episode, Priority High, not
-      source=ci_rca, does NOT hard-block the /plan queue; added_date the build date). The actions_capacity row's
+      source=ci_rca, does NOT hard-block the /plan queue, closed by the next attempt-1 main run whose full tier passes,
+      a refused close leaving the rec open, and a rec filed later for a newly aborted commit or a newly stale last green a
+      new episode, not a false clear of the one before (what Decision 316's monitor-close-false-clear counts); added_date
+      the build date; acceptance_probes "bin/venv-python -m
+      scripts.ci.batch_range check --assert-covered" and "bin/venv-python -m scripts.ci.batch_range check
+      --assert-fresh"; monitor_closes ["--assert-covered", "--assert-fresh"], the two checks batch_alarm closes by itself,
+      without which the gate refuses both closes (Decision 318, #3843)). The actions_capacity row's
       description says "pr-validate queue p90" in place of "main-validate queue p90", following the contract move below.
   - file: config/ops_verbs/field_semantics.yaml
     action: Modify
@@ -150,28 +202,40 @@ scope:
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
-      The required-paths assertion in TestScannedPaths gains scripts/ci/batch_alarm.py; no other assertion changes. The
+      The required-paths assertion in TestScannedPaths gains scripts/ci/batch_alarm.py; no other assertion changes. That one
+      set entry is the whole edit: the file goes from 485 to 486 of its 500 SLOC. The
       graduated shard source-registry-guard-producer-scan is kept: its nodes and command are unchanged. The graduated
       shards source-registry-probe-shape and source-registry-probe-token-unique (graduated after this plan merged) are
-      kept: their TestCheckSourceRegistry nodes and commands are unchanged (scope amendment 2026-12-21).
+      kept: their TestCheckSourceRegistry nodes and commands are unchanged (scope amendment 2026-12-21). The graduated
+      shards agent-ids-registry-references-resolve and monitor-closes-list-shape are kept: their nodes and commands are
+      unchanged (scope amendment 2026-12-27). The graduated shard backlog-health-package-suite, which runs this whole file,
+      is kept: its command is unchanged (scope amendment 2026-12-28).
   - file: docs/contracts/full-tier-range.yaml
     action: Modify
     purpose: >-
       contract_version 1 -> 2 with an amendment_log row. New top-level key vehicle (never under variables, whose three
       names validate_full_tier_range pins): group (the string main-pipeline) with group_rules (attempt-keyed re-runs, queue
       single, cancel-in-progress false), record (artifact full-tier-range, env FULL_TIER_RANGE_RECORD; fields head, prev,
-      range_status, commits, prs, last_green, aborted, oldest_uncovered, oldest_uncovered_age_s, alarm_fields),
+      range_status, commits, prs, last_green, aborted, oldest_uncovered, oldest_uncovered_age_s, alarm_fields; rule: prev
+      holds terms.settled_prev, never terms.prev, and the record is uploaded before the full tier starts, so a run that is
+      cut off has left it),
       job_outputs (prev, head, range_status, plans_only) for later deploy stages, and alarms (source
       full_tier_batch_alarm, classes batch_aborted and last_green_stale, stale_after_hours 6, filed from trailer-closure
       on attempt 1 only; a run's own cancel after its range step files its head as aborted; covered_now needs a passed
-      full tier). variables.FULL_TIER_PREV names batch_range as its setter.
+      full tier; an unresolved range never closes last_green_stale; an idle main files no last_green_stale
+      until its next push, the gap rec-7523 owns). variables.FULL_TIER_PREV names batch_range as its setter, and terms.settled_prev says main-validate's
+      range step uses it too, no longer the trailer census alone.
       dormant_until_rec_5107 is renamed dormant_until_rec_5502 and narrows to ci-rca's read of the record, its
       culprit-based anchor and selection manifest, and the workflow_dispatch trigger. Every other rec-5107 mention is
       brought current: read_order ("rec-5107 adds the record" becomes main-validate's range step writes it),
-      trailer_census.census (prev is the recorded prev, read first, else resolve_prev; the "once rec-5107 serialises"
-      clause goes) and ci_rca.escape_attribution (rec-5107's culprit job becomes rec-5502's). trailer_census.missed
-      narrows the serialisation residual to its one remaining case: a re-run attempt, in its own group, that a covering
-      run's census read as started and that then aborts. Notice-class wording.
+      trailer_census.census (it walks the range its run recorded, whose prev the range step read as settled, or
+      settled_prev..HEAD when there is no record or the recorded prev no longer reads settled; the "once rec-5107
+      serialises" clause becomes: an earlier run's attempt 1 is final too, since the group serialises main-validate, while
+      a re-run attempt can still be in flight) and ci_rca.escape_attribution (rec-5107's culprit job becomes rec-5502's).
+      trailer_census.missed keeps its text and gains the one remaining case of the serialisation residual: a re-run
+      attempt, in its own group, whose completed full-tier step the census read as started, cancelled before its own trailer
+      jobs bound its recs (one that aborts inside its full tier never reads settled). Every amendment_log row
+      on main at build time stays. Notice-class wording.
   - file: scripts/checks/ci_guards/validate_full_tier_range.py
     action: Modify
     purpose: >-
@@ -180,21 +244,31 @@ scope:
       must equal batch_range's GROUP, RECORD_ARTIFACT, RECORD_ENV, RECORD_FIELDS (the record dict's keys, which resolve
       builds from that tuple), ALARM_SOURCE, ALARM_CLASSES and STALE_AFTER_S (classes compared as sorted
       lists; stale_after_hours must be an int or float, a string is an error), and vehicle.alarms.source must be a
-      canonical_id in config/agent/data_quality/source_registry.yaml (read under the evaluator's root; an unreadable
-      registry is a labelled error). A missing vehicle key, or a vehicle, record or alarms value that is not a mapping,
+      live id of the source registry, both parts read under the evaluator's root through scripts/ops_portal/source_registry.py
+      (load_entries, then registry_ids; scope amendment 2026-12-28). The loader's ValueError (a part it cannot read, an id in
+      both) is a labelled error; a missing instance part reads as empty there, so the id is then not registered, an error
+      too. A missing vehicle key, or a vehicle, record or alarms value that is not a mapping,
       or classes or record.fields that are not a list of strings, is a labelled error, never an uncaught exception. The Entry's pre_globs
-      (ci_guards/_manifest.py) are unchanged: a registry-only edit skips this leg in --pre, and check_source_registry,
-      which runs on every tier, still catches a removed id. ci.yml's side of the group, artifact and env is pinned by
+      gain the registry and its loader (the _manifest.py row), so an edit to either runs this check in --pre. ci.yml's side of the group, artifact and env is pinned by
       test_batch_vehicle against the same constants. Existing assertions unchanged.
-    new_imports: [scripts.ci.batch_range]
+    new_imports: [scripts.ci.batch_range, scripts.ops_portal.source_registry]
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-28. The pre_globs of the validate_full_tier_range Entry gain "*/agents/source_registry.yaml"
+      and "scripts/ops_portal/**", the pair #3905 gave validate_actions_capacity's Entry for the same reads.
+      validate_pre_glob_closure fails a check whose globs miss a module it imports, and it named the loader when this was
+      tried without them. No other Entry changes.
   - file: tests/checks/ci_guards/test_validate_full_tier_range.py
     action: Modify
     purpose: >-
       New nodes test_vehicle_drift_is_red (a renamed group, artifact, env, source or class, a changed threshold, a
       string threshold, or a source absent from source_registry, each fails; reordered classes pass) and
       test_missing_vehicle_is_red (a missing vehicle, and a vehicle, record or alarms that is not a mapping, each
-      fails, as do classes None or an int); the _tree helper also copies config/agent/data_quality/source_registry.yaml
-      so test_tmp_copy_is_green stays green (a helper edit; no assertion changes); existing nodes unchanged. The graduated shard full-tier-range-trailer-census-markers is kept:
+      fails, as do classes None or an int); the _tree helper also copies both registry parts
+      (source_registry.part_rels()) so test_tmp_copy_is_green stays green (a helper edit; no assertion changes); and
+      test_pre_globs_wake_on_the_source_registry (each registry part and the loader matches a glob of the Entry). Existing
+      nodes unchanged. The graduated shard full-tier-range-trailer-census-markers is kept:
       its nodes and command are unchanged.
   - file: docs/contracts/actions-capacity.yaml
     action: Modify
@@ -205,7 +279,9 @@ scope:
       github-full-tier-per-ready-pr changes from source analog (batched main-validate, which now understates a per-PR
       full tier) to source assumed, job_minutes_per_unit 49.0, basis an assumed per-merge figure seeded from the
       median full-tier main-validate job 2026-11-27..12-03 (73 runs), no longer measured here because batching hides
-      it (the telemetry-content row's precedent); live_signal unchanged. amendment_log row (semantic_break true);
+      it (the telemetry-content row's precedent); live_signal unchanged, its analog and multiplier keys dropped (the
+      projection ignores them on an assumed row, and the evaluator would still check main-validate's display name through
+      them). amendment_log row (semantic_break true);
       contract_version 2 -> 3: stored hour rows sampled main-validate's queue, so a version-2 table is not chained into
       a version-3 reading (the 2026-11-21 1 -> 2 precedent), and scripts/ci/actions_capacity_gauge.py's CONTRACT_VERSION
       follows. Notice-class wording.
@@ -283,21 +359,81 @@ scope:
     purpose: >-
       New node test_breach_title_names_no_job (the capacity_breach title holds neither "main-validate" nor the job
       CONTRACT.trigger.queue_p90.job names, so a later job move cannot stale it); existing nodes unchanged. The graduated shards
-      actions-capacity-budgets-and-episodes and producer-rec-templates-clear-glossary are kept: their nodes and commands
-      are unchanged.
+      actions-capacity-budgets-and-episodes, producer-rec-templates-clear-glossary and refused-close-keeps-going are
+      kept: their nodes and commands are unchanged.
   - file: tests/test_machine_closer_census.py
     action: Modify
     purpose: >-
-      One CLOSERS row, "scripts/ci/batch_alarm.py": RESIDUAL, right after "scripts/ci/actions_capacity_alarm.py":
-      RESIDUAL (scope amendment 2026-12-21). The census (rec-6403's, Release Prep) lists every module whose calls pass
-      update_rec or build_close; batch_alarm.py passes build_close to run_episode and closes with no acceptance_verdict
-      record, so it is residual like its actions_capacity_alarm.py precedent, as the census's own failure message
-      directs (owner rec-6403). Decision 308 cl.3 says that residual list shrinks, never grows (reversal condition
-      census-residual-grows, review_by 2027-06-25), so this row is a +1 that rec-6446 (ws-ci-reform) owns taking back
-      off by making batch_alarm's close pass a holds acceptance_verdict record and reclassifying the row VERDICT_BOUND
-      after this build. batch_alarm.py's census coverage is the existing node test_census_matches_pinned_closers;
-      no node, assertion or other row changes. The graduated shard closure-basis-gate-and-census is kept: its nodes
-      and command are unchanged.
+      Scope amendment 2026-12-27, replacing the 2026-12-21 residual row (main no longer has a residual class). Three
+      entries, each after its actions_capacity_alarm.py neighbour: CLOSERS "scripts/ci/batch_alarm.py": BASIS_BOUND;
+      MONITOR_SOURCES "scripts/ci/batch_alarm.py": ("full_tier_batch_alarm",); and a REFUSED_CLOSE_DRIVERS driver that
+      calls batch_alarm.act with a covered attempt-1 record and one refused batch_aborted row, so
+      test_a_refused_close_ends_red_and_named covers the module. No RECORD_BUILDERS row: the record is built by
+      run_episode, not by batch_alarm. No node or assertion changes. The graduated shards closure-basis-gate-and-census,
+      every-close-carries-a-record, every-close-carries-a-record-gate, every-closing-call-passes-a-record,
+      rec-pause-and-blockers and refused-close-ends-red are kept: their nodes and commands are unchanged.
+  - file: tests/ops_portal/test_closure_basis.py
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27. One _FILERS driver for scripts/ci/batch_alarm.py that files both classes in one act
+      call (a record with one aborted sha and no last green, MAIN_VALIDATE_RESULT failure), so
+      test_each_monitor_filing_passes_monitor_cleared proves the gate accepts each filed rec's own close, and
+      test_monitor_cleared_breadth_is_decided that batch_alarm files a rec under each check its registry row lists. No node
+      or assertion changes. The graduated shards attested-builder-scan, closure-record-kinds, closure-record-refusals,
+      every-close-carries-a-record-gate, monitor-cleared-needs-a-closer, monitor-closes-list-shape and
+      monitor-filings-pass-their-close are kept: their nodes and commands are unchanged.
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27. Two CONFORMING_SITES rows for full_tier_batch_alarm, after their actions_capacity
+      neighbour, one for each alarm class and each sampling batch_alarm.acceptance_for, which
+      test_no_machine_filer_is_pending demands of every source that registers acceptance_probes. They stay out of
+      SELF_CLOSING_SITES: the graduated shard self-closing-sensor-probes-closable pins that list's count, so a row there
+      turns main red (Decision 244 cl.1). No node or assertion changes. The graduated shards
+      budget-audit-fallback-closable, capture-verify-latest-tree, closable-acceptance-rule,
+      machine-filer-acceptance-closable, registered-probe-helper, registered-probe-not-restated,
+      self-closing-sensor-probes-closable and telemetry-security-cost-closable are kept: their nodes and commands are
+      unchanged.
+  - file: scripts/checks/_range_legs.py
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27. _ensure_run runs the per-commit legs three at a time (LEG_WORKERS = 3, one thread pool)
+      instead of in turn. A real leg is already its own clone and its own subprocess, so legs share nothing they write. Each
+      leg still reads what is left of the run's 40 minutes when it starts, a setup error still stays with its own commit,
+      and the results keep commit order. LEG_TIMEOUT_S, RUN_DEADLINE_S, the checks a leg runs and what a verdict means are
+      unchanged, and no job or runner is added: the legs run inside main-validate's full-tier step, as now. The reason and
+      the measurements are in the 2026-12-27 amendment line. The graduated shard range-legs-per-merge-verdicts is kept: its
+      nodes and command are unchanged.
+  - file: tests/checks/test__range_legs.py
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27. New node test_legs_run_three_at_once_and_keep_each_commits_result: six pairs whose fake
+      legs wait for each other in threes, so legs run in turn time out; one leg's setup error stays with its commit, and the
+      results keep commit order. Existing nodes unchanged.
+  - file: tests/checks/verification/validate_scope_boundary/test_range_legs.py
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27, a helper edit and no assertion. This file's fake legs check out one shared repository in
+      turn and patch this process's environment, which a real leg never does, so its two _ensure_run calls run with
+      LEG_WORKERS patched to 1. Without that edit three of its four nodes fail under the pool (tried 2026-12-27). The
+      graduated shard range-legs-per-merge-verdicts is kept: its node and command are unchanged. It then judges legs run
+      in turn; the pool is judged by test__range_legs.py's new node and by step 14, which runs one real window both ways.
+  - file: docs/contracts/environment-reads.yaml
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27 (validate_environment_reads: every environment name the code reads has a row).
+      process_handoff gains FULL_TIER_RANGE_RECORD, MAIN_VALIDATE_RESULT, PLANS_ONLY and RUN_ATTEMPT, each set by
+      .github/workflows/ci.yml, and FULL_TIER_PREV and FULL_TIER_LAST_GREEN name scripts/ci/batch_range.py, their setter
+      in main-validate; computed gains batch_range.py's one writer of GITHUB_ENV and GITHUB_OUTPUT, with those two names,
+      since it takes the variable's name as a parameter (a writer that reads each by its literal name needs no row, and
+      the check refuses one). One field_add amendment_log row; contract_version unchanged (this file's field_add rows do
+      not bump it).
+  - file: .github/workflows/convergence-health.yml
+    action: Modify
+    purpose: >-
+      Scope amendment 2026-12-27, one header comment only: the Actions capacity gauge reads the "pr-validate queue p90" in
+      place of the "main-validate queue p90", following the actions-capacity.yaml move above. No trigger, permission or step
+      changes.
   - file: docs/contracts/fast-tier.yaml
     action: Modify
     purpose: >-
@@ -317,7 +453,8 @@ scope:
       rec-5501's acceptance node test_batched_push_validates_prev_to_head_in_one_group, over the real ci.yml and a temp
       git chain c0..c4 with a fake GitHub API (c1 started, c2 and c3 cancelled while pending, head c4): main-validate's
       concurrency group renders main-pipeline on attempt 1 with cancel-in-progress false and queue single; the first
-      step after checkout is the range step and precedes classify; classify's BEFORE is steps.range.outputs.prev;
+      step after checkout is the range step, carries the ontheloop import path and precedes classify; classify's BEFORE is
+      steps.range.outputs.prev;
       batch_range.resolve returns prev c1 and commits [c2, c3, c4]; push_scope.classify(prev, head, "false") with c2 touching
       src/ and c3, c4 only docs/plans/ returns (False, reason) (the whole range is read); and push_context_base under
       GITHUB_EVENT_NAME push with the exported FULL_TIER_PREV returns c1, not c3. Further nodes:
@@ -325,7 +462,8 @@ scope:
       test_no_job_added_and_no_dispatch_trigger (ci.yml's job set and on: keys equal literal sets
       written in the test, with a comment naming rec-5502 as the plan that adds workflow_dispatch and edits the set;
       never a comparison with origin, which is vacuous once merged), test_trailer_jobs_read_the_record
-      (main-validate's upload names batch_range.RECORD_ARTIFACT, both trailer downloads name it, the census env key is
+      (main-validate's upload names batch_range.RECORD_ARTIFACT and stands directly after the range step, both trailer
+      downloads name it, the census env key is
       batch_range.RECORD_ENV, the group renders batch_range.GROUP; trailer-closure's alarm step is continue-on-error and
       always() and passes MAIN_VALIDATE_RESULT and PLANS_ONLY from needs.main-validate and RUN_ATTEMPT from
       github.run_attempt; main-validate's job output keys equal the contract's vehicle.job_outputs).
@@ -334,49 +472,70 @@ scope:
     action: Create
     purpose: >-
       batch_range over a temp git chain and a fake API: test_prev_is_nearest_started_ancestor,
+      test_prev_passes_over_a_run_still_in_flight (a commit whose re-run is running is not prev; the settled ancestor is),
       test_unresolved_prev_widens_to_last_green, test_neither_resolves_exits_red_never_head_parent (exit 1, record
       written, GITHUB_ENV holds no HEAD~1), test_alarm_field_read_error_keeps_exit_zero (a GateError, including a 403,
-      a KeyError and an IndexError from the alarm leg's reads, each with prev resolved: exit 0, prev and commits kept, alarm_fields unreadable, the
-      alarm fields null), test_aborted_lists_started_then_timed_out_or_cancelled (a job concluded timed_out, and a job
-      whose full-tier step concluded cancelled, are listed; a job cancelled while pending, with no full-tier step, is
-      not), test_oldest_uncovered_age_counts_from_first_commit_after_last_green (a plans-only commit after last green
+      a KeyError and an IndexError from the alarm leg's reads, each with prev resolved: exit 0, prev and commits kept, alarm_fields unreadable,
+      aborted empty and the other alarm fields null), test_aborted_lists_started_then_timed_out_or_cancelled (listed: a job
+      and step that concluded cancelled, the shape a timeout leaves; a job whose full-tier step alone concluded cancelled;
+      a cancelled job whose full-tier step a frozen runner left in progress. Not listed: a job cancelled while pending,
+      with no full-tier step), test_oldest_uncovered_age_counts_from_first_commit_after_last_green (a plans-only commit after last green
       does not start the clock), test_outputs_and_env_written, test_assert_covered_and_assert_fresh_exit_codes,
       test_module_imports_only_stdlib_and_ci_neighbours (batch_range's import closure is stdlib plus scripts.ci
       last_green, push_scope and deploy_gate, scripts.ci_rca.range_context and scripts.history_scrub.commit_map, the
       test_last_green precedent, so the pre-setup-python step cannot break unseen),
-      test_observe_flags_overlap_and_broken_chain (a plans-only run and an aborted run in the window keep the chain ok),
+      test_observe_flags_overlap_and_broken_chain (a plans-only run and an aborted run in the window keep the chain ok, and
+      the aborted run is printed with its head),
+      test_observe_ignores_rerun_attempts_in_the_chain (a wider link past a run whose re-run was in flight and a nearer link
+      to a run whose re-run had finished print chain_moved and keep the chain ok; a nearer link to a run whose re-run
+      finished after the range step, and a link past a run that was not re-run, print chain_break and exit 1),
+      test_observe_counts_merges_no_finished_run_holds (commits held by a finished run, by a re-run attempt and by none: the
+      last are unaccounted, named, and exit 1; a head the local origin/main lacks is observe=error),
+      test_observe_reads_a_cut_off_job_without_steps_as_aborted (a job cancelled on a runner with an empty step list),
+      test_a_carried_over_copy_is_not_an_attempt (the finished copy a partial re-run carries over is dropped),
+      test_window_is_read_a_day_at_a_time (two and a half days are read as three spans, and a full list is an error),
       test_observe_first_reports_the_first_started_run.
     new_imports: [scripts.ci.batch_range]
   - file: tests/ci/test_batch_alarm.py
     action: Create
     purpose: >-
       test_aborted_files_once_then_updates_only_on_new_shas, test_aborted_closes_once_covered_now,
-      test_stale_files_then_closes_when_clear (including a covered_now run on a stale-looking record, which closes),
+      test_stale_files_then_closes_when_clear (including a covered_now run on a stale-looking record, which closes, and an
+      unresolved range, which leaves an open rec alone and files only on a known age over the limit),
       test_plans_only_success_after_red_closes_nothing (a red prev then a plans-only success keeps both classes open),
-      test_unreadable_alarm_fields_file_and_close_nothing, test_rerun_attempt_neither_files_nor_closes (RUN_ATTEMPT 2 with
+      test_unreadable_alarm_fields_file_and_close_nothing (the value unreadable, an absent one and any other),
+      test_rerun_attempt_neither_files_nor_closes (RUN_ATTEMPT 2 with
       a passed full tier and a stale-looking record: nothing filed or closed), test_own_run_cancelled_after_start_files_aborted
       (MAIN_VALIDATE_RESULT cancelled with a record: head is filed as aborted), test_missing_record_is_a_noop,
-      test_build_fields_pass_the_portal_write_gate (both classes; acceptance commands pass lint_acceptance_command with
-      require_discrimination), test_alarm_source_literal_matches_contract (the module text holds the source literal and
-      it equals batch_range.ALARM_SOURCE and the contract's vehicle.alarms.source, the actions_capacity_alarm
-      precedent), test_write_failure_propagates, test_classes_are_separate_episodes.
+      test_build_fields_pass_the_portal_write_gate (both classes; each acceptance starts with its own class's registered
+      probe and passes lint_acceptance_command with require_discrimination), test_alarm_source_literal_matches_contract (the
+      module text holds the source literal and it equals batch_range.ALARM_SOURCE and the contract's vehicle.alarms.source,
+      the actions_capacity_alarm precedent), test_write_failure_propagates, test_classes_are_separate_episodes,
+      test_refused_aborted_close_does_not_skip_the_stale_class (the gate refuses the batch_aborted close; the
+      last_green_stale close still runs, and the refusal is raised at the end naming class and rec).
     new_imports: [scripts.ci.batch_alarm]
   - file: tests/ci/test_trailer_range.py
     action: Modify
     purpose: >-
       New nodes test_range_merges_reads_the_recorded_range_first (with FULL_TIER_RANGE_RECORD naming a record whose prev
-      differs from resolve_prev's answer, range_merges returns that prev and range_status recorded) and
+      differs from resolve_prev's answer, range_merges returns that prev and range_status recorded),
       test_recorded_range_skips_started_merges (an earlier merge in a recorded range whose full tier started is not
-      censused); existing nodes unchanged. The graduated shard trailer-range-units is kept: its nodes and command are unchanged.
+      censused) and test_recorded_prev_no_longer_settled_is_resolved_again (a re-run of the recorded prev is running: the
+      range is resolved again and the earlier merges are censused; once it settles, the record is used); existing nodes
+      unchanged. The graduated shards trailer-range-units and trailer-census-settled-prev are kept: their nodes and
+      commands are unchanged.
 bundled_recommendations: [rec-5501]
-followon_recs: [rec-6446]
+followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - "bin/venv-python -m pytest tests/ci/test_batch_vehicle.py::test_batched_push_validates_prev_to_head_in_one_group -q passes (rec-5501's acceptance) and fails before the build."
-  - "tests/ci/test_batch_range.py, tests/ci/test_batch_alarm.py, tests/ci/test_batch_vehicle.py and the two new test_trailer_range nodes pass; every existing node of tests/ci/test_trailer_range.py, tests/ci/test_range_aware_consumers.py, tests/ci/test_last_green.py and tests/verify_ci_workflow/ still passes."
+  - "tests/ci/test_batch_range.py, tests/ci/test_batch_alarm.py, tests/ci/test_batch_vehicle.py, the three new test_trailer_range nodes and the new leg node of tests/checks/test__range_legs.py pass; every existing node of tests/ci/test_trailer_range.py, tests/ci/test_range_aware_consumers.py, tests/ci/test_last_green.py and tests/verify_ci_workflow/ still passes."
+  - "Every close of a batch alarm rec carries a record the closure gate checks (Decisions 316 and 318), and no closer without one is added: batch_alarm.py is BASIS_BOUND in tests/test_machine_closer_census.py, the source registry lists both its checks under monitor_closes, and tests/ops_portal/test_closure_basis.py::test_each_monitor_filing_passes_monitor_cleared and ::test_monitor_cleared_breadth_is_decided pass with both alarm classes filed."
   - "A real timed-out main-validate job (run 45990556155 attempt 1) reads as aborted under last_green.full_tier_state's job-or-step test, so batch_range lists such a commit in aborted and resolve_prev passes over it."
   - "The build PR's own ci.yml run loads the workflow with the queue key (GitHub refuses an invalid concurrency key at load), and pr-validate passes."
-  - "After the merge, over the 7-day after window, batch_range observe reports max_overlap <= 1 and prev_chain_ok, with at least one batched_out run if two pushes landed within one full-tier run."
+  - "After the merge, over the 7-day after window, batch_range observe reports max_overlap <= 1, prev_chain_ok and unaccounted=0, with at least one batched_out run if two pushes landed within one full-tier run, and step 9 accounts for the recs those merges' Resolves trailers name and for each aborted run (Decision 298 cl.5)."
+  - "A batch's per-commit legs run three at a time and give the verdicts they give in turn (step 14 runs main's newest four merges both ways and compares every result), and step 14's projection for a 20-merge batch stays under 80 of main-validate's 90 minutes."
+  - "Covers: one attempt's main-validate job on a ci.yml push run on main, read as batched out (cancelled, no runner), plans-only (full-tier step skipped), aborted (job or full-tier step cancelled or timed_out once the step began, a step a frozen runner left in progress included, and a job cancelled on a runner that lists no steps at all), started (step in progress or completed) or none (no such job, a job that lists steps but not this one, or a step that never began); the finished copy of that job which a partial re-run carries over (dropped); a range record that is a JSON object with RECORD_FIELDS' keys, and one that is missing, empty or not a JSON object (read as no record); the full-tier-range notice's key=value words; an alarm rec's class= and aborted= tokens as batch_alarm writes them. Not covered: a run GitHub no longer lists; a renamed main-validate job or full-tier step (read as none); a workflow_dispatch run (rec-5502 adds that trigger); a record or an alarm rec edited by hand."
   - "The governed DuckLake deploy that first carries the merge succeeds, so the writer accepts source full_tier_batch_alarm."
   - "rec-5501 is closed by the first all-PASS proof merge's Resolves trailer once its acceptance holds (Decision 201; the plan is proof-gated by post-merge-proof.yaml, so the build PR carries no trailer)."
 verification_plan:
@@ -394,13 +553,14 @@ verification_plan:
       only duplicate it.
   - step: 2
     phase: pre-deploy
-    action: The new unit nodes, the new evaluator and trailer nodes, and the updated capacity and registry nodes pass.
+    action: The new unit nodes, the new evaluator, trailer and leg nodes, and the updated capacity and registry nodes pass.
     command: >-
       bin/venv-python -m pytest
       tests/ci/test_batch_vehicle.py::test_rerun_attempt_gets_its_own_group
       tests/ci/test_batch_vehicle.py::test_no_job_added_and_no_dispatch_trigger
       tests/ci/test_batch_vehicle.py::test_trailer_jobs_read_the_record
       tests/ci/test_batch_range.py::test_prev_is_nearest_started_ancestor
+      tests/ci/test_batch_range.py::test_prev_passes_over_a_run_still_in_flight
       tests/ci/test_batch_range.py::test_unresolved_prev_widens_to_last_green
       tests/ci/test_batch_range.py::test_neither_resolves_exits_red_never_head_parent
       tests/ci/test_batch_range.py::test_alarm_field_read_error_keeps_exit_zero
@@ -409,10 +569,16 @@ verification_plan:
       tests/ci/test_batch_range.py::test_outputs_and_env_written
       tests/ci/test_batch_range.py::test_assert_covered_and_assert_fresh_exit_codes
       tests/ci/test_batch_range.py::test_observe_flags_overlap_and_broken_chain
+      tests/ci/test_batch_range.py::test_observe_ignores_rerun_attempts_in_the_chain
+      tests/ci/test_batch_range.py::test_observe_counts_merges_no_finished_run_holds
+      tests/ci/test_batch_range.py::test_observe_reads_a_cut_off_job_without_steps_as_aborted
+      tests/ci/test_batch_range.py::test_a_carried_over_copy_is_not_an_attempt
+      tests/ci/test_batch_range.py::test_window_is_read_a_day_at_a_time
       tests/ci/test_batch_range.py::test_observe_first_reports_the_first_started_run
       tests/ci/test_batch_range.py::test_module_imports_only_stdlib_and_ci_neighbours
       tests/ci/test_batch_alarm.py::test_aborted_files_once_then_updates_only_on_new_shas
       tests/ci/test_batch_alarm.py::test_aborted_closes_once_covered_now
+      tests/ci/test_batch_alarm.py::test_refused_aborted_close_does_not_skip_the_stale_class
       tests/ci/test_batch_alarm.py::test_stale_files_then_closes_when_clear
       tests/ci/test_batch_alarm.py::test_plans_only_success_after_red_closes_nothing
       tests/ci/test_batch_alarm.py::test_unreadable_alarm_fields_file_and_close_nothing
@@ -425,8 +591,11 @@ verification_plan:
       tests/ci/test_batch_alarm.py::test_classes_are_separate_episodes
       tests/ci/test_trailer_range.py::test_range_merges_reads_the_recorded_range_first
       tests/ci/test_trailer_range.py::test_recorded_range_skips_started_merges
+      tests/ci/test_trailer_range.py::test_recorded_prev_no_longer_settled_is_resolved_again
+      tests/checks/test__range_legs.py::test_legs_run_three_at_once_and_keep_each_commits_result
       tests/checks/ci_guards/test_validate_full_tier_range.py::test_vehicle_drift_is_red
       tests/checks/ci_guards/test_validate_full_tier_range.py::test_missing_vehicle_is_red
+      tests/checks/ci_guards/test_validate_full_tier_range.py::test_pre_globs_wake_on_the_source_registry
       tests/checks/ci_guards/test_validate_full_tier_range.py::test_live_tree_is_green
       tests/ci/test_actions_capacity_contract.py::test_real_contract_loads
       tests/ci/test_actions_capacity_alarm.py::test_breach_title_names_no_job
@@ -441,19 +610,31 @@ verification_plan:
       tests/checks/ci_guards/test_validate_actions_evidence.py::test_real_contract_enumerates_every_upload
       tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_every_live_workflow_body_is_registered
       tests/test_machine_closer_census.py::test_census_matches_pinned_closers
+      tests/test_machine_closer_census.py::test_monitor_sources_have_a_registered_probe
+      tests/test_machine_closer_census.py::test_refused_close_drivers_cover_every_basis_bound_closer
+      tests/ops_portal/test_closure_basis.py::test_each_monitor_filing_passes_monitor_cleared
+      tests/ops_portal/test_closure_basis.py::test_monitor_cleared_breadth_is_decided
+      tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
       -q
-    expected: exit 0 with 44 passed; before the build the new nodes do not exist and the two updated nodes (test_real_contract_loads and
-      TestScannedPaths) fail; test_live_tree_is_green, the nine nodes added by scope amendment 2026-12-08 and the census
-      node added by scope amendment 2026-12-21 pass before and after (regression legs here; each is red only with the
-      contract, gauge, workflow or batch_alarm.py change and not its own edit)
+    expected: exit 0 with 59 passed; before the build the new nodes do not exist and the two updated nodes (test_real_contract_loads and
+      TestScannedPaths) fail; test_live_tree_is_green, the nine nodes added by scope amendment 2026-12-08, the census
+      node added by scope amendment 2026-12-21 and the last five nodes pass before and after (regression legs here; each is
+      red only with the contract, gauge, workflow, registry or batch_alarm.py change and not its own edit)
     fix_if: a node fails; fix the module or contract, never the assertion (Decisions 181, 235)
     hermetic: true
-    expected_literals: ["44 passed"]
+    expected_literals: ["59 passed"]
     graduation: waive
-    graduation_waiver_reason: The nodes run in every full tier; a registry row would only duplicate them.
+    graduation_waiver_reason: >-
+      The nodes run in every full tier; a registry row would only duplicate them. The standing guards among them have one:
+      14 of the 59 are in graduated records (closure-basis-gate-and-census, refused-close-ends-red,
+      monitor-filings-pass-their-close, machine-filer-acceptance-closable and actions-capacity-trigger-and-validity among
+      them), which this build leaves unchanged.
   - step: 3
     phase: pre-deploy
-    action: The neighbouring suites the change touches still pass whole (regression, not new evidence).
+    action: >-
+      The neighbouring suites the change touches still pass whole (regression, not new evidence), with the two repository-wide
+      guards the new modules and the range step can trip (environment reads, package install). Those two scan every file, so
+      they stand here and not in step 2, whose run the pull request's replay budget times.
     command: >-
       bin/venv-python -m pytest tests/ci/test_batch_vehicle.py tests/ci/test_batch_range.py tests/ci/test_batch_alarm.py
       tests/ci/test_trailer_range.py tests/ci/test_range_aware_consumers.py tests/ci/test_last_green.py
@@ -462,12 +643,17 @@ verification_plan:
       tests/checks/ops_governance/test_check_source_registry.py tests/checks/ci_guards/test_validate_full_tier_range.py
       tests/ci/test_actions_capacity_gauge.py tests/ci/test_actions_capacity_github.py
       tests/checks/ci_guards/test_validate_actions_evidence.py tests/checks/ci_guards/test__workflow_shell_bodies.py
-      tests/verify_ci_workflow/ -q
+      tests/test_machine_closer_census.py tests/ops_portal/test_closure_basis.py
+      tests/ops_portal/test_acceptance_closable.py tests/checks/contracts/test_validate_environment_reads.py
+      tests/checks/ci_guards/test_validate_workflow_dependency_install.py tests/checks/test__range_legs.py
+      tests/checks/verification/validate_scope_boundary/test_range_legs.py tests/verify_ci_workflow/ -q
     expected: exit 0, no failures
     fix_if: a node fails; a ci.yml shape guard in scripts/verify_ci_workflow/ that the vehicle trips is a plan defect, stop and amend
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: Whole existing suites, already run in every full tier; not new evidence.
+    graduation_waiver_reason: >-
+      Whole existing suites, already run in every full tier; not new evidence. The graduated records over parts of them
+      keep running as they are, since this build changes none.
   - step: 4
     phase: pre-deploy
     action: field_semantics.yaml is the generator's output and carries the new source.
@@ -483,18 +669,22 @@ verification_plan:
   - step: 5
     phase: pre-deploy
     action: >-
-      Timeout surfacing from real evidence (report section 8 UNPROVEN item): read a main-validate job the 60-minute
-      timeout cut off (rec-5726's run 45990556155, attempt 1) and apply full_tier_state's aborted test to it.
+      Timeout surfacing from real evidence (report section 8 UNPROVEN item), in the two shapes main has shown: a job the
+      60-minute timeout cut off (rec-5726's run 45990556155, attempt 1) and one whose runner froze until the limit
+      (run 51152588743, attempt 1, 2026-12-22). Apply full_tier_state's aborted test to both.
     command: >-
-      gh api "repos/otl-labs/ontheloop/actions/runs/45990556155/attempts/1/jobs?per_page=100" --jq '.jobs[] |
-      select(.name=="main-validate") | {conclusion, runner_id, step: [.steps[] | select(.name|startswith("Validate full
-      tier")) | .conclusion][0]}'
+      for run in 45990556155 51152588743; do gh api
+      "repos/otl-labs/ontheloop/actions/runs/$run/attempts/1/jobs?per_page=100" --jq '.jobs[] |
+      select(.name=="main-validate") | {run: .run_id, conclusion, runner_id, step: [.steps[] | select(.name|startswith("Validate full
+      tier")) | {status, conclusion}][0]}'; done
     expected: >-
-      job conclusion cancelled, a non-null runner_id and full-tier step conclusion cancelled (read 2026-12-03); both are
-      in scripts/ci/last_green.py _ABORTED, so the job is aborted, not started; test_batch_range's aborted node uses this
-      shape as its fixture
+      both jobs read conclusion cancelled and a non-null runner_id. The first one's full-tier step is completed with
+      conclusion cancelled; the frozen one's is still in_progress with a null conclusion (both read 2026-12-27 and again 2026-12-28; from 2026-12-29T21:20Z, seven
+      days after that job was killed, GitHub is expected to list no steps for it, and this reading then stands). cancelled
+      is in scripts/ci/last_green.py _ABORTED, so both jobs are aborted, not started; test_batch_range's aborted node uses
+      both shapes as its fixtures
     fix_if: >-
-      the job reads success or failure with the step not cancelled: a timeout would count as covering, stop and amend
+      a job reads success or failure with the step not cancelled: a timeout would count as covering, stop and amend
       (last_green.py is not in scope)
     hermetic: false
     graduation: not-applicable
@@ -532,16 +722,66 @@ verification_plan:
     after_merge_due_days: 2
   - step: 9
     phase: post-deploy
-    action: Batching holds over a day of real pushes.
-    command: bin/venv-python -m scripts.ci.batch_range observe --since <merge time ISO> --until <merge time + 7 days ISO>
+    action: >-
+      Batching holds over a week of real pushes, and that closed window is reconciled (Decision 298 cl.5): observe places
+      each of main's merges with the finished run that holds it, and the script places each rec their Resolves trailers name
+      and each aborted run by how it ended. Read it once the window's last runs have finished; at 130 merges a day it takes
+      about five minutes. The rec part gave deferred 0 and unaccounted 0 on main's 254 named recs of 2026-12-20 to 12-26,
+      read on 2026-12-27.
+    command: |
+      S='<merge time ISO>'; U='<merge time + 7 days ISO>'; set -o pipefail; git fetch -q origin main
+      bin/venv-python -m scripts.ci.batch_range observe --since "$S" --until "$U" | tee /tmp/batch-observe.txt; OBSERVED=$?
+      bin/venv-python - "$S" "$U" "$OBSERVED" <<'PY'
+      import json, re, subprocess, sys
+      from concurrent.futures import ThreadPoolExecutor
+      from scripts.rec_trailer import parse_resolves_trailer
+      from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
+      def sh(*args):
+          return subprocess.run(args, capture_output=True, text=True, check=True).stdout
+      def api(path):
+          return json.loads(sh('gh', 'api', 'repos/otl-labs/ontheloop/actions/' + path))
+      def closure_log(sha):
+          runs = api('workflows/ci.yml/runs?event=push&branch=main&head_sha=' + sha)['workflow_runs']
+          jobs = [j for r in runs for j in api('runs/%d/jobs?filter=latest&per_page=100' % r['id'])['jobs']]
+          ran = [j['id'] for j in jobs if j['name'] == 'trailer-closure' and j['conclusion'] not in (None, 'skipped')]
+          return [ln for i in ran for ln in sh('gh', 'api', 'repos/otl-labs/ontheloop/actions/jobs/%d/logs' % i).splitlines()]
+      def ending(rec):
+          if status.get(rec) != 'open':
+              return 'closed' if rec in status else 'unaccounted'
+          words = subprocess.run(['bin/venv-python', '-m', 'scripts.ci.trailer_range', 'covering', '--sha', named[rec]], capture_output=True, text=True).stdout.split()
+          shas = {named[rec]} | {w for w in words if len(w) == 40}
+          said = ' '.join(ln for sha in shas for ln in closure_log(sha) if re.search(rec + r'\b', ln))
+          return 'refused' if '[REC-AUTOCLOSE]' in said else 'deferred' if 'TRAILER-RANGE' in said else 'unaccounted'
+      since, until, observed = sys.argv[1:]
+      merges = sh('git', 'log', '--first-parent', 'origin/main', '--since', since, '--until', until, '--format=%H').split()
+      named = {rec: sha for sha in merges for rec in parse_resolves_trailer(sh('git', 'log', '-1', '--format=%B', sha))}
+      recs, reader = list(named), make_reader(profile='agent_platform')
+      status = {r['id']: r['status'] for n in range(0, len(recs), 50) for r in fetch_recs_by_ids(reader, recs[n:n + 50])[0]}
+      with ThreadPoolExecutor(8) as pool:
+          ends = dict(zip(recs, pool.map(ending, recs)))
+      count = {k: [r for r in recs if ends[r] == k] for k in ('closed', 'refused', 'deferred', 'unaccounted')}
+      print('RECS merges', len(merges), 'named', len(recs), *('%s %d' % (k, len(v)) for k, v in count.items()))
+      print('NOT CLOSED', {k: v for k, v in count.items() if v and k != 'closed'})
+      aborted = re.findall(r'^aborted_run run=\d+ head=(\w+)', open('/tmp/batch-observe.txt').read(), re.M)
+      filed = ' '.join(r.get('context') or '' for r in reader.current_state('ops_recommendations', row_filter="source = 'full_tier_batch_alarm'"))
+      print('ALARMS aborted', len(aborted), 'named by no alarm rec', [sha for sha in aborted if sha not in filed])
+      sys.exit(observed != '0' or bool(count['deferred'] or count['unaccounted']))
+      PY
     expected: >-
-      exit 0: max_overlap <= 1 and prev_chain_ok; started, batched_out, merges, median_batch, runner_minutes_per_merge,
-      multi_merge_runs and step minutes by batch size printed and recorded beside step 12's baseline; each multi-merge
+      exit 0. From observe: max_overlap <= 1, prev_chain_ok, unaccounted=0 and items equal to passed plus red; started,
+      batched_out, merges, median_batch, largest_batch, runner_minutes_per_merge, the multi_merge_run lines and step
+      minutes by batch size printed and recorded beside step 12's second baseline; each multi-merge
       run whose full-tier step did not succeed is classed as residual (a declared range_legs residual), genuine (the
       failing node also fails on a single-merge run or on the next run's head: an ordinary ci_rca red) or unattributed
       range-incorrectness, and only the last is reported against rec-5987 (batched_out above 0 whenever two pushes landed within one
-      full-tier run); the comparison informs and decides nothing (Decision 235)
-    fix_if: max_overlap above 1 (the group is not applied) or a broken prev chain; report to the plan owner
+      full-tier run); the comparison informs and decides nothing (Decision 235). From the script: named equals closed plus
+      refused, with deferred 0 and unaccounted 0; and the list of aborted runs that no alarm rec names is empty, or each
+      one's "File batch alarms" log shows which of item_outcomes' alarm endings it took
+    fix_if: >-
+      max_overlap above 1 (the group is not applied), a broken prev chain or an unaccounted merge: report to the plan owner.
+      A deferred or unaccounted rec: once its covering run has finished, run the reconcile again; if it stays, read that
+      run's census line and recover it by full-tier-range.yaml trailer_census.missed, then record the cause: an UNREADABLE
+      own state or an unresolved range on rec-5998, anything else on rec-6004
     hermetic: false
     after_merge: true
     after_merge_reason: Needs 7 days of pushes to main under the new group (the pre-registered after window).
@@ -554,7 +794,9 @@ verification_plan:
       run when its full tier is green, else the first later one in step 9's multi_merge_runs and started list): its gate
       deploys newest_green_sha, which is that run's head (the merge or a descendant). deploy-telemetry-content.yml is not observed: field_semantics.yaml is
       outside TELEMETRY_CONTENT_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py), so its gate skips and no deploy is expected
-      for ducklake_telemetry_content_reader, which only reads.
+      for ducklake_telemetry_content_reader, which only reads and keeps its older copy until that channel next ships. Until that deploy the writer refuses the new source, so an
+      alarm raised in that window is a failed "File batch alarms" step, not a rec; the next attempt-1 run raises it again
+      unless its own full tier passes, since its range still holds the aborted commit.
     command: >-
       gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&created=%3E%3D<that ci.yml run's updated_at>&per_page=100"
       --jq '[.workflow_runs[] | {id, head_sha, conclusion, created_at}] | last'
@@ -570,12 +812,19 @@ verification_plan:
     after_merge_due_days: 2
   - step: 12
     phase: pre-deploy
-    action: Record the pre-registered baseline before the build merges (NS.6).
-    command: bin/venv-python -m scripts.ci.batch_range observe --baseline --since 2026-11-27T15:00:00Z --until <build start ISO>
+    action: >-
+      Record both baselines before the build merges (NS.6): the pre-registered window, whose values PR #2897's body has
+      carried since the first build, and main since #3825 cut the full tier, which step 9 is read against. Read against the
+      first alone, step 9 would credit batching with #3825's savings.
+    command: >-
+      bin/venv-python -m scripts.ci.batch_range observe --baseline --since 2026-11-27T15:00:00Z --until 2026-12-08T02:20:00Z;
+      bin/venv-python -m scripts.ci.batch_range observe --baseline --since 2026-12-27T14:42:03Z --until <build resume ISO>
     expected: >-
-      prints started, merges, median_batch (1 before batching) and runner_minutes_per_merge for the window; the values go
-      in the build report and the PR body as the baseline step 9 is read against
-    fix_if: the read fails or covers fewer than 50 started jobs; widen nothing silently, report the shortfall
+      each prints started, merges, median_batch (1 before batching), runner_minutes_per_merge and the full tier's minutes.
+      The first repeats the recorded values (read again 2026-12-27: started 124, merges 319, runner_minutes_per_merge 22.34,
+      p50 49.7 and max 76.3 minutes, max_overlap 6); the second was 14.24 runner minutes a merge, p50 33.2 and max 60.7
+      over its first 22 started runs. Both go in the build report and the PR body
+    fix_if: a read fails or covers fewer than 50 started jobs; widen nothing silently, report the shortfall
     hermetic: false
     graduation: not-applicable
   - step: 13
@@ -583,7 +832,7 @@ verification_plan:
     action: >-
       The prerequisite rec-5987 (range-correct diff-aware full-tier checks) is closed. That clears the per-merge reds
       rec-5987 fixes (validate_scope_boundary, validate_vp_replay, validate_verifier_same_pr_guard); it does not by
-      itself prove the export is safe, which step 14 does, and the residuals rec-5987 declares remain (context).
+      itself prove the export is safe, which step 14 does, and the residuals rec-5987 declares remain (context). A prerequisite read, so there is nothing to graduate.
     command: >-
       bin/venv-python -c "from src.common import ducklake_reader_client as rc; rows,_=rc.fetch_recs_by_ids(rc.make_reader(profile='agent_platform'),['rec-5987']); [print(r['id'], r['status']) for r in rows]"
     expected: Prints rec-5987 closed.
@@ -595,22 +844,46 @@ verification_plan:
     action: >-
       At this build's HEAD (rec-5987 merged), replay the diff-base full-tier check set under GITHUB_EVENT_NAME=push and
       FULL_TIER_PREV=<prev> over real multi-merge main windows: 00d8b02c..7b3bb639 and 7177bcf1..21c70f9a (the probe's
-      red cases) plus the newest two-merge and four-merge windows on main at build time. It uses rec-5987's committed
+      red cases) plus the newest two-merge and four-merge windows on main at build time (named by origin/main: --newest N
+      counts back from HEAD, which on a build branch is the build's own commits). It uses rec-5987's committed
       replay command (scripts/ci/range_replay.py, rec-5987's plan PR #2743: each per-commit leg runs with that commit's own
       check code in a subprocess in its worktree, and union checks run once at the window head with that head's code, as
-      in production), never the uncommitted scratch probe.
-    command: >-
-      bin/venv-python -m scripts.ci.range_replay --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a
-      --newest 2 --newest 4
+      in production), never the uncommitted scratch probe. That command runs legs in turn, so the script after it runs the
+      newest four merges' legs once in turn and once through _range_legs' pool, and compares each commit's whole result
+      (every check's failures, declaration and count).
+    command: |
+      git fetch origin main && bin/venv-python -m scripts.ci.range_replay --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a --window origin/main~2..origin/main --window origin/main~4..origin/main; REPLAYED=$?
+      bin/venv-python - "$REPLAYED" <<'PY'
+      import subprocess, sys, time
+      from pathlib import Path
+      import yaml
+      from scripts.checks import _range_legs as legs
+      def git(*args):
+          return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout.split()
+      root = Path.cwd()
+      names = yaml.safe_load((root / 'docs/contracts/full-tier-range.yaml').read_text())['range_legs']['per_commit']
+      pairs = [(git('rev-parse', c + '^')[0], c) for c in git('rev-list', '--first-parent', '--reverse', 'origin/main~4..origin/main')]
+      start = time.monotonic()
+      alone = {c: legs._run_leg(root, p, c, names, legs.LEG_TIMEOUT_S) for p, c in pairs}
+      turn = time.monotonic()
+      pooled = legs._ensure_run(root, pairs, names).results
+      print('POOL legs', len(pairs), 'checks', len(names), 'in turn', round(turn - start), 's, three at once', round(time.monotonic() - turn), 's, differ', [c[:8] for c in alone if alone[c] != pooled[c]])
+      sys.exit(alone != pooled or sys.argv[1] != '0')
+      PY
     expected: >-
-      exit 0, meaning no RED line. Each window's range verdict equals the union of its per-merge verdicts; a range-only
+      exit 0, meaning no RED line from the replay and a POOL line whose differ list is empty. Each window's range verdict equals the union of its per-merge verdicts; a range-only
       red prints RESIDUAL id for a residual in full-tier-range.yaml range_legs.residuals (dependencies_newer_than_commit,
       owner rec-5995, which still reds main; union_false_green_unmeasured, owner rec-5992) or RED. Window list,
-      checks run, verdicts and per-window wall time recorded in the build report; the projected full tier for a
-      4-commit batch (today's p50 49 and max 70 minutes, plus the --newest 4 leg time) stays under 80 minutes, inside the
-      90-minute job timeout, so per-commit legs cannot feed a timeout-widen-timeout loop
+      checks run, verdicts and per-window wall time recorded in the build report. The projected full tier for a 20-merge
+      batch, about the largest the 2026-12-27 amendment line expects, stays under 80 minutes, inside the 90-minute job
+      timeout, so per-commit legs cannot feed a timeout-widen-timeout loop: the max full-tier step minutes since #3825
+      (step 12's second command) plus seven times one leg (the four-merge window's TIMING legs= seconds over 4; the replay
+      runs its legs in turn, main runs three at once, and 20 merges take seven rounds). On 2026-12-27 that was 61 minutes
+      plus seven times about 65 s, about 69; before #3825 the max was 89. The scratch build's own run of this step that
+      evening printed no RED line, and POOL legs 4 checks 19 in turn 290 s, three at once 137 s, differ []
     fix_if: >-
-      a RED (range-only, unattributed): stop before the push; the check is still range-incorrect, so report it against
+      a commit in differ: stop, the pool changes a verdict; report it to the plan owner. A RED (range-only,
+      unattributed): stop before the push; the check is still range-incorrect, so report it against
       rec-5987 as a follow-on rec, never weaken the check or drop the export here. A projection over 80 minutes: stop
       before ci.yml is edited and report the leg cost to the plan owner. No committed replay command, or an
       interface that differs from this step: stop and amend step 14 from rec-5987's merged plan; never the scratch probe
@@ -619,18 +892,20 @@ verification_plan:
   - step: 15
     phase: pre-deploy
     action: >-
-      fast-tier.yaml no longer points at rec-5107 for the leg this build makes live. tests/conftest.py:20's matching
+      fast-tier.yaml no longer points at rec-5107 for the leg this build makes live, and convergence-health.yml's header
+      comment names the job whose queue the gauge now reads. tests/conftest.py:20's matching
       comment is left as is: any root conftest edit forces the full suite on the build PR (Decision 281 cl.2), which
       rec-5911 measured at 25.9 min against the 25-minute ceiling.
     command: >-
-      ! grep -nE "rec[-_]5107" docs/contracts/fast-tier.yaml && echo REC5107_REFS_CLEAN
+      ! grep -nE "rec[-_]5107" docs/contracts/fast-tier.yaml && ! grep -n "main-validate"
+      .github/workflows/convergence-health.yml && echo REC5107_REFS_CLEAN
     expected: >-
-      no grep hit and REC5107_REFS_CLEAN printed; before the build fast-tier.yaml:57 (rec-5107) and :58
-      (dormant_until_rec_5107) match
+      no grep hit and REC5107_REFS_CLEAN printed; before the build two lines of the prev-anchoring sentence match (rec-5107
+      and dormant_until_rec_5107), and one header line of the workflow names main-validate
     fix_if: a hit remains; update that sentence
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: A one-time text-currency check on two sentences; a registry row would pin prose.
+    graduation_waiver_reason: A one-time text-currency check on three sentences; a registry row would pin prose.
 test_obligations:
   - source: .github/workflows/ci.yml
     behavior: main-validate runs in one attempt-keyed, non-cancelling, queue-single group and hands the resolved prev to classify and the full tier
@@ -706,9 +981,10 @@ test_obligations:
     behavior: the prev-anchoring sentence no longer calls the leg dormant until rec-5107
     verification_step: 15
     command: >-
-      ! grep -nE "rec[-_]5107" docs/contracts/fast-tier.yaml && echo REC5107_REFS_CLEAN
-    red_green_expectation: red before (fast-tier.yaml:57 matches), green after
-  - source: config/agent/data_quality/source_registry.yaml
+      ! grep -nE "rec[-_]5107" docs/contracts/fast-tier.yaml && ! grep -n "main-validate"
+      .github/workflows/convergence-health.yml && echo REC5107_REFS_CLEAN
+    red_green_expectation: red before (the prev-anchoring sentence matches), green after
+  - source: ontheloop/agents/source_registry.yaml
     behavior: full_tier_batch_alarm is a registered rec source
     verification_step: 4
     command: >-
@@ -768,10 +1044,107 @@ test_obligations:
     test_selector: tests/ci/test_actions_capacity_gauge.py::test_previous_table_hours_feed_pooling_analog_and_live_signal
     red_green_expectation: red if the previous table's terraform-apply-sandbox minutes are dropped (sit-deploy-per-merge reads 0); green after the retarget
   - source: tests/test_machine_closer_census.py
-    behavior: the closer census lists scripts/ci/batch_alarm.py as residual (it passes build_close to run_episode with no acceptance_verdict record)
+    behavior: the closer census lists scripts/ci/batch_alarm.py as BASIS_BOUND, names its monitor source and drives its refused close
     verification_step: 2
-    test_selector: tests/test_machine_closer_census.py::test_census_matches_pinned_closers
-    red_green_expectation: red with batch_alarm.py and no CLOSERS row (listed as an unlisted update_rec caller), green with the row
+    test_selector: tests/test_machine_closer_census.py::test_refused_close_drivers_cover_every_basis_bound_closer
+    red_green_expectation: red with batch_alarm.py listed BASIS_BOUND and no driver (test_census_matches_pinned_closers is red with no CLOSERS row at all), green with the three entries
+  - source: scripts/ci/batch_alarm.py
+    behavior: a close the gate refuses does not skip the other alarm class, leaves its rec open and is named when the module ends
+    verification_step: 2
+    test_selector: tests/ci/test_batch_alarm.py::test_refused_aborted_close_does_not_skip_the_stale_class
+    red_green_expectation: red before (module and file absent) and with the classes run outside past_refused_closes, green after
+  - source: scripts/ci/batch_range.py
+    behavior: prev passes over a run whose full tier has not completed, and a chain link a re-run explains is not a break
+    verification_step: 2
+    test_selector: tests/ci/test_batch_range.py::test_prev_passes_over_a_run_still_in_flight
+    red_green_expectation: red before (module and file absent) and with an unsettled compute_range call, green after
+  - source: scripts/ci/trailer_range.py
+    behavior: a recorded prev that no longer reads settled is resolved again before the census walks its range
+    verification_step: 2
+    test_selector: tests/ci/test_trailer_range.py::test_recorded_prev_no_longer_settled_is_resolved_again
+    red_green_expectation: red before (node absent) and with the recorded prev used unread, green after
+  - source: ontheloop/agents/source_registry.yaml
+    behavior: full_tier_batch_alarm registers the two probes its recs' acceptances start with, so the gate accepts the monitor's own closes
+    verification_step: 2
+    test_selector: tests/test_machine_closer_census.py::test_monitor_sources_have_a_registered_probe
+    red_green_expectation: red with the MONITOR_SOURCES entry and no acceptance_probes, green with them
+  - source: tests/ops_portal/test_closure_basis.py
+    behavior: both alarm classes are filed and the gate accepts each filed rec's close under monitor_cleared
+    verification_step: 2
+    test_selector: tests/ops_portal/test_closure_basis.py::test_each_monitor_filing_passes_monitor_cleared
+    red_green_expectation: red with the census's MONITOR_SOURCES entry and no filing driver, green with the driver
+  - source: tests/ops_portal/test_acceptance_closable.py
+    behavior: both alarm templates are listed as machine filers whose acceptance starts from the registry
+    verification_step: 2
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
+    red_green_expectation: red with the registry row's acceptance_probes and no filer row, green with the two rows
+  - source: docs/contracts/environment-reads.yaml
+    behavior: every environment name batch_range, batch_alarm and trailer_range read has a row
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_this_repository_passes_in_both_tiers
+    red_green_expectation: red with the build's modules and no rows (five findings), green with the rows
+  - source: .github/workflows/ci.yml
+    behavior: the range step, which runs before the job installs anything, names the ontheloop package on its import path
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_workflow_dependency_install.py::test_every_live_job_that_runs_moving_code_installs_the_package
+    red_green_expectation: red with the range step and no import path, green with it
+  - source: .github/workflows/convergence-health.yml
+    behavior: the capacity gauge's header comment names pr-validate, the job whose queue the gauge reads after the contract move
+    verification_step: 15
+    command: >-
+      ! grep -nE "rec[-_]5107" docs/contracts/fast-tier.yaml && ! grep -n "main-validate"
+      .github/workflows/convergence-health.yml && echo REC5107_REFS_CLEAN
+    red_green_expectation: red before (one header line names main-validate), green after
+  - source: scripts/checks/_range_legs.py
+    behavior: per-commit legs run three at a time, and each commit keeps its own result in commit order
+    verification_step: 2
+    test_selector: tests/checks/test__range_legs.py::test_legs_run_three_at_once_and_keep_each_commits_result
+    red_green_expectation: red before (node absent; run in turn, its fake legs wait for each other until they time out), green after
+  - source: tests/checks/test__range_legs.py
+    behavior: the leg pool's node
+    verification_step: 2
+    test_selector: tests/checks/test__range_legs.py::test_legs_run_three_at_once_and_keep_each_commits_result
+    red_green_expectation: red before (node absent), green after
+  - source: tests/checks/verification/validate_scope_boundary/test_range_legs.py
+    behavior: its fake legs, which share one checkout, run one at a time and give the verdicts they gave before the pool
+    verification_step: 3
+    test_selector: tests/checks/verification/validate_scope_boundary/test_range_legs.py::test_multi_merge_range_matches_per_merge_verdicts
+    red_green_expectation: red with the leg pool and no helper edit, green with it
+  - source: scripts/ci/batch_range.py
+    behavior: observe places main's own commits with the first finished run that holds each, and a commit no finished run holds is red
+    verification_step: 2
+    test_selector: tests/ci/test_batch_range.py::test_observe_counts_merges_no_finished_run_holds
+    red_green_expectation: red before (module and file absent) and with a count that does not set the exit code, green after
+  - source: .github/workflows/ci.yml
+    behavior: the range record is uploaded before the full tier, so a run that is cut off has left it for its own alarm
+    verification_step: 2
+    test_selector: tests/ci/test_batch_vehicle.py::test_trailer_jobs_read_the_record
+    red_green_expectation: red before (file absent) and with the upload beside the later ones, green after
+  - source: ontheloop/agents/source_registry.yaml
+    behavior: the row lists both probes as ones a monitor closes, and batch_alarm files a rec under each
+    verification_step: 2
+    test_selector: tests/ops_portal/test_closure_basis.py::test_monitor_cleared_breadth_is_decided
+    red_green_expectation: red with the census's MONITOR_SOURCES entry and no monitor_closes list, or a listed check batch_alarm never files; green with the two
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: an edit to either registry part or to its loader runs validate_full_tier_range in the fast tier
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_full_tier_range.py::test_pre_globs_wake_on_the_source_registry
+    red_green_expectation: red before (the Entry's globs match none of the three), green after
+  - source: scripts/ci/batch_range.py
+    behavior: observe counts a job killed at its limit as aborted after GitHub has dropped its step list
+    verification_step: 2
+    test_selector: tests/ci/test_batch_range.py::test_observe_reads_a_cut_off_job_without_steps_as_aborted
+    red_green_expectation: red before (module and file absent) and with the step list alone deciding, green after
+  - source: scripts/ci/batch_range.py
+    behavior: the finished main-validate copy that a partial re-run carries over is not read as an attempt
+    verification_step: 2
+    test_selector: tests/ci/test_batch_range.py::test_a_carried_over_copy_is_not_an_attempt
+    red_green_expectation: red before (module and file absent) and with the completed-before-created test removed, green after
+  - source: scripts/ci/batch_alarm.py
+    behavior: an unresolved range never closes last_green_stale, and files it only on a known age over the limit
+    verification_step: 2
+    test_selector: tests/ci/test_batch_alarm.py::test_stale_files_then_closes_when_clear
+    red_green_expectation: red before (module and file absent) and with an unresolved range read as clear, green after
 weakening_dispositions:
   - {candidate: "[assertion-changed] tests/ci/test_actions_capacity_contract.py::test_real_contract_loads", disposition: planned-change, cite: "test_obligations[13]"}
   - {candidate: "[assertion-changed] tests/checks/contracts/test_validate_actions_capacity.py::test_rejects_missing_analog_job", disposition: planned-change, cite: "test_obligations[17]"}
@@ -782,49 +1155,130 @@ weakening_dispositions:
   - {candidate: "[assertion-changed] tests/ci/test_actions_capacity_github.py::test_jobs_cache_resumes_mid_hour_without_rereading", disposition: planned-change, cite: "test_obligations[22]"}
   - {candidate: "[assertion-changed] tests/ci/test_actions_capacity_gauge.py::test_previous_table_hours_feed_pooling_analog_and_live_signal", disposition: planned-change, cite: "test_obligations[25]"}
   - {candidate: "[constant-changed] scripts/ci/actions_capacity_gauge.py::CONTRACT_VERSION", disposition: planned-change, cite: "test_obligations[18]"}
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - outcome: >-
+        merge held by a finished full tier that passed: its own run's, or the first later run's whose recorded range holds
+        it (a plans-only merge waits for that run too, after its own fast tier)
+      ends: delivered
+    - outcome: "merge held by a finished full tier that failed: main-validate is red and ci-rca files over the range"
+      ends: red
+    - outcome: "no prev and no last green inside the 50-commit look-back, or a read of GitHub that fails: the range step exits 1 and main-validate is red"
+      ends: red
+    - outcome: >-
+        merge batched out, or its run aborted, and main then goes idle, so no later run holds it yet: an aborted run files
+        batch_aborted itself, and nothing else files while main is idle, though Main Canary runs the full tier on main's
+        head every three hours. The next push's run holds the merge, and files last_green_stale if the merge is over six
+        hours old by then and that run's own full tier does not pass
+      ends: named_loss
+      accepted_by: rec-7523
+    - outcome: "rec closed on a holds verdict, in its merge's own run or in the covering run's range census"
+      ends: delivered
+    - outcome: "rec refused over its acceptance verdict, its merge leg or a proof gate: left open with a [REC-AUTOCLOSE] line"
+      ends: named_loss
+      accepted_by: dec:201
+    - outcome: "rec refused under Decision 186 (escape-classified, no closure artifact): left open; the job prints the sanctioned close"
+      ends: named_loss
+      accepted_by: dec:186
+    - outcome: >-
+        rec DEFERRED: its merge's own full tier did not start, the usual case in a burst. It stays open until the covering
+        run, where Decision 254 cl.4 binds its verdict
+      ends: named_loss
+      accepted_by: dec:254
+    - outcome: "rec UNREADABLE: the run's own full-tier state could not be read; left open"
+      ends: named_loss
+      accepted_by: rec-5998
+    - outcome: >-
+        rec missed: the covering run's range did not resolve, so its closure job ended with no line naming the rec; the
+        contract's census re-run recovers it while that run's junit report is kept
+      ends: named_loss
+      accepted_by: rec-5998
+    - outcome: "alarm rec filed or updated, then closed by the next attempt-1 run whose full tier passes"
+      ends: delivered
+    - outcome: >-
+        alarm step files or closes nothing and its run stays green (the step is continue-on-error): the alarm fields are
+        unreadable, the range record is lost or not JSON, the write fails, or the gate refuses the close and the rec stays
+        open. The next attempt-1 run reads the same commits again. rec-6169 names all four, "accepts that loss until it is
+        built" (read 2026-12-27) and owns reporting a cause that lasts
+      ends: named_loss
+      accepted_by: rec-6169
+    - outcome: >-
+        alarm raised before the first governed DuckLake deploy that carries the merge: the writer refuses the new source,
+        and the next attempt-1 run raises it again
+      ends: named_loss
+      bound: {kind: age, limit: "the first governed deploy after the merge, due within 2 days", failing_step: 10}
+  drain:
+    arrival_per_day: at most 160 merges to main in 24 hours, naming at most 112 recs
+    capacity_per_pass: >-
+      every commit since the last settled full tier, up to the 50-commit look-back; past it the range step is red and the
+      exit is a pull request that raises the look-back
+    passes_per_day: at least 16 (one run after another, each at the job's 90-minute limit), so at least 800 commits a day
+    deadline: >-
+      6 hours, after which the next push's run files last_green_stale unless its own full tier passes (an idle main files
+      nothing until that push); a merge waits for at most one run and is judged by the next, 3 hours at the job limit. A
+      deferred rec has the 14 days its covering run's junit report is kept
+    measured:
+      - 160 merges-on-main-in-the-24-hours-to-2026-12-23T18:27Z 2026-12-27
+      - 112 trailer-named-recs-on-main-in-the-24-hours-to-2026-12-27T10:56Z 2026-12-27
+      - 90 main-validate-timeout-minutes-ci.yml 2026-12-27
+      - 50 last-green-look-back-commits 2026-12-27
+      - 14 pytest-junit-retention-days-ci.yml 2026-12-27
+  denominator: >-
+    main's first-parent commits of the window, and the recs their Resolves trailers name (git log). For the alarm recs, the
+    window's main-validate jobs that GitHub lists as cut off: a batch_aborted rec names each one, or step 9 reads why not.
+    No outside count says how many last_green_stale recs to expect; rec-6169 accepts that and owns adding it
+  reconcile_step: 9
 constraints:
   - "Build starts only after rec-5987 is closed (VP step 13): its range-correct diff-aware full-tier checks must be on main before this plan exports FULL_TIER_PREV; a probe over 56 real main windows reddened validate_scope_boundary on 9 of 29 two-merge and 17 of 27 four-merge ranges without them."
-  - "Operator rules: runner job slots are the main CI currency; no pytest sharding and no extra parallel jobs; this plan adds no job. Only ci.yml's main-validate and two read-only/alarm steps in its trailer jobs change; persona workflows, lane definitions, pr-validate, main-canary.yml and ci-rca.yml are not touched."
+  - "Operator rules: runner job slots are the main CI currency; no pytest sharding and no extra parallel jobs; this plan adds no job. Of the workflows' steps, only ci.yml's main-validate and three in its trailer jobs change (two record downloads and the alarm step); convergence-health.yml gets one comment edit; persona workflows, lane definitions, pr-validate, main-canary.yml and ci-rca.yml are not touched."
   - "No plan step reads rec-5501's status (post-merge-proof.yaml step_shapes, rec-6123): rec-5501 closes on the first all-PASS proof merge's Resolves trailer, and the build closeout reports its status from that merge's trailer-closure run (a PROOF-GATED refusal names the reason; never the manual-close fallback). The build may start once rec-5987 is closed."
   - "Never fall back to HEAD~1 (Decision 254 cl.1): an unresolved prev with no last-green ref fails main-validate red."
   - "Alarms are never ci_rca recs and never gate (Decision 254 cl.1, Decision 226): source full_tier_batch_alarm, continue-on-error step."
+  - "No alarm rec closes without a record the closure gate checks (Decision 316), and no closer without one is added to the census."
   - "last_green.py, deploy_gate.py and push_scope.py are read, never edited; a defect found there is a plan amendment."
+  - "main-validate's 90-minute limit, LEG_TIMEOUT_S and RUN_DEADLINE_S stay as they are; a batch that does not fit them goes back to the planner."
   - "No existing test assertion is loosened (Decisions 181, 235)."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
   - "rec-5501 (High, L; split-of-rec-5107). Design: docs/plans/reports/REPORT-last-green-batched-full-tier-design.md s3.1, s8; blind consult /mnt/project-files/full-tier-batching/ADVICE.md."
   - "Measure 2026-11-27..12-03 (stopgaps #2536, #2538): 73 full-tier main-validate runs, median 49 min, max 70, up to 4 concurrent."
-  - "queue: single is GitHub's documented default (changelog 2026-05-07 added queue: max; docs: one pending run, a newer one replaces it); pinned explicitly so a later default change cannot turn batching off. No probe workflow: the PR run proves the key loads, run 45990556155 proves timeout surfacing (VP 5), and observe proves the group live (VP 9)."
-  - "prev and coverage: resolve_prev passes over cancelled-while-pending and plans-only runs (full-tier-range.yaml terms.prev); push_context_base already reads FULL_TIER_PREV (scripts/checks/_common.py:71)."
+  - "queue: single is GitHub's documented default (changelog 2026-05-07 added queue: max; docs: one pending run, a newer one replaces it); pinned explicitly so a later default change cannot turn batching off. No probe workflow: GitHub has loaded the key in each of PR #2897's ci.yml runs (the last is 50556578789, 2026-12-19, success), run 45990556155 proves timeout surfacing (VP 5), and observe proves the group live (VP 9)."
+  - "prev and coverage: resolve_prev passes over cancelled-while-pending and plans-only runs (full-tier-range.yaml terms.prev); push_context_base (scripts/checks/_common.py) already reads FULL_TIER_PREV."
   - "A re-run of a merge commit's push run (git-ops recovery, Decision 249 cl.4) gets its own group, so it never cancels HEAD's pending run; it is also the manual recovery path until rec-5502 adds a dispatch trigger."
   - "Interim before rec-5502: ci-rca resolves the same range itself and files one rec over it; a multi-commit red's file is its pick among the range's commits (cl.6). Deploy gate unchanged until rec-5108 (newest_green_sha reads push runs; batched-out runs conclude cancelled)."
   - "actions-capacity: queue_p90 moves to pr-validate because the group's pending time would otherwise fire capacity_breach falsely."
   - "Scope amendment 2026-12-07 (defect found 2026-12-05 by the rec-5987 build): step 11 carried after_merge_due_days, so once post-merge-proof.yaml landed (#2778) the plan is proof-gated and the build PR carries no Resolves trailer; step 11's check (rec-5501 closed) could then only pass after the all-PASS proof merge it gated, a circular row. Step 11 keeps its command and expected verdict as an unmarked post-deploy read after the proof merge, and the gated set shrinks to {8, 9, 10}, which already prove the merge on main (this must land before the build's implementation flip, which gated_set_change would flag); acceptance and execution steps name the proof PR's trailer. The operator approved it by name on 2026-12-07 16:45Z (decision card 'Approve the same fix in the batching plan (rec-5501) before its build?', option 'Approve the same fix', card cmsg_01DE2cGfmCsT1URMgE9SxkYh9nYQCGKNB5g7YGV542xQW3; Decision 235 cl.1 via implement-scope-boundary.yaml amendment_procedure). Same defect as PLAN-range-correct-full-tier-checks (#2796), fixed there by a new proof step instead; systemic fixes rec-6038 (done) and rec-6123 (the sibling avoided it only by being V2; for this V3 plan the [v3 evidence] gate still demands pre-merge evidence for this read; blocks the build merge). The approved d254-update sidecar text is untouched."
   - "Scope amendment 2026-12-08 (build gaps from the rec-5501 build's --pre, settled by the plan owner under the 2026-12-04 mechanical-fork ruling; no after_merge field, approved text, IAM, security or spend change): (1) validate_actions_evidence needs the new upload classified: github-actions-evidence.yaml gains an ordinary_ci row (14 days covers step 9's 7-day observe read; pytest-junit precedent). (2) The R3 workflow-body ratchet needs the two new one-line bodies registered: two unmarked r3_workflows rows, not an extraction (each body already runs one scripts/ci module). (3) The actions-capacity contract_version bump is kept and scripts/ci/actions_capacity_gauge.py's CONTRACT_VERSION follows it to 3: stored hour rows sampled main-validate's queue, and the gauge's not-chained rule exists to keep two definitions out of one table; dropping the bump would fix one of the five reds only, since four nodes pin main-validate as the queue job or the analog row on purpose. Six nodes are retargeted to pr-validate, version 3 or a row that is still analog, with no assertion loosened (critique r9 PC9-VAC-01 found the sixth, whose analog leg the assumed row would satisfy vacuously). Cost: the first version-3 tick starts a fresh table, so the reading is amber, not green, until 144 of 168 hours refill (about six days); capacity_breach still fires on a measured red, and a gauge_blind rec may file and close itself while the first 12 hours of the trailing 24 are read. (4) The weakening dispositions are recorded for the two in-scope assertion-changed nodes the build reported and for the retargeted nodes and the CONTRACT_VERSION constant (critique r9 PC9-WKD-01), each a planned-change citing its test_obligations row (entries a candidate never matches are inert). The gauge was built under rec-5022 (closed, no workspace tag); CI capacity is this project's area and the original plan already scoped its contract and alarm. Authority (decision-scout r6 NOTE 287): the operator's standing ruling of 2026-12-04 sends mechanical build forks, naming a scope gap, a test exemption and a guard-test carve-out, to the planning agent through the coordinator instead of to him, keeping taste, IAM, security and spend forks his; these four are of that kind, and the operator is told of the added files and the amber window in the amendment's report."
   - "Scope amendment 2026-12-15 (build gap from the rec-5501 build's --pre after merging main, settled by the plan owner under the 2026-12-04 mechanical-fork ruling; no after_merge field, approved text, assertion, IAM, security or spend change): #2992 (rec-6217) moved field_semantics.yaml from config/lambda/ducklake/ to config/ops_verbs/, so the scope row, step 4's grep and its two test_obligations rows name the new path. The checked content is unchanged (same generator, same accepted_values indentation, count 2). Step 10 is unchanged: the file is still packaged in the DuckLake artifacts and config/ops_verbs is a watched deploy path (LAMBDA line below)."
-  - "Overlaps (plan_obligations): PLAN-post-merge-proof (now built) scoped full-tier-range.yaml, PLAN-main-validate-timeout-and-unbuffered-log also scopes ci.yml, PLAN-merge-annotate-producer also scopes github-actions-evidence.yaml, PLAN-dispatched-loop-liveness-floor also scopes source_registry.yaml, several unbuilt plans scope config/composite_action_body_baseline.yaml (rows are keyed per step, so a rebase only re-sorts), and several plans scope DECISIONS.md; whichever builds second rebases (field_semantics.yaml is regenerated, never merged by hand)."
+  - "Overlaps (plan_obligations): PLAN-post-merge-proof (now built) scoped full-tier-range.yaml, PLAN-main-validate-timeout-and-unbuffered-log also scopes ci.yml, PLAN-merge-annotate-producer also scopes github-actions-evidence.yaml, PLAN-dispatched-loop-liveness-floor also scopes the source registry (by its old path), several unbuilt plans scope config/composite_action_body_baseline.yaml (rows are keyed per step, so a rebase only re-sorts), and several plans scope DECISIONS.md; whichever builds second rebases (field_semantics.yaml is regenerated, never merged by hand)."
   - "Aborted runs are alarmed by their own trailer-closure (MAIN_VALIDATE_RESULT cancelled with a record); re-run attempts evaluate no alarm class (critique r5 PC5-RRN-01). Staleness is read from the record taken before the run's full tier and corrected by covered_now (MAIN_VALIDATE_RESULT), so a run whose own full tier passes never files it."
   - "Critique r2 PC-SCB-01 (blocking): the FULL_TIER_PREV export makes per-merge diff-aware full-tier checks (validate_scope_boundary first, also validate_vp_replay, validate_file_location_roots, validate_verifier_same_pr_guard) judge a multi-merge range. Split, prerequisite first, settled 2026-12-03 by a blind advisor consult under the mechanical-fork ruling (folding breaks one-plan-one-outcome; not exporting would leave batched-out merges' diff-aware checks unrun, against Decision 254 cl.4): rec-5987 makes them range-correct, rec-5501 depends on it, and this plan keeps the export (rec-5501's acceptance names it)."
   - "Residuals after rec-5987 (critique r3 PC3-GATE-01; rec-5987 plan PR #2743): per-commit legs run with each commit's own check code, which cures validate_file_location_roots' mid-batch new-rule red; the declared residuals are dependencies_newer_than_commit (legs run in the run's installed environment; owner rec-5995; still reds main) union_false_green_unmeasured (owner rec-5992) and plans_only_fast_tier_union (owner rec-5997: the --pre run on a plans-only batch dispatches per_commit checks over the union), and the build copies rec-5987's merged list into its report. When one fires on main it is a ci_rca red over the whole range with no culprit until rec-5502 (Decision 226 forward-fix, cl.6 overlap from its failing nodes' files); the fix is to the check's rule, never a revert of batching. VP 9 reads every multi-merge run's full-tier conclusion so such a red is attributed within the after window. rec-5987 keeps its residuals in full-tier-range.yaml range_legs.residuals and also edits validate_full_tier_range.py, so it overlaps this scope on both; this plan builds second and rebases."
-  - "Residual (critique r6 PC6-ORD-01): trailer-closure runs usually, not always, in push order (census, evaluate and junit-verdict sit between). If an older attempt-1 run's trailer-closure lands after a newer covered_now run's, it could re-file batch_aborted for commits already covered; low probability, visible as a rec whose acceptance (check --assert-covered) already exits 0, closed manually on that evidence."
-  - "Critique r6 build note (PC6-GAU-01): scripts/ci/actions_capacity_gauge.py's module docstring still says main-validate queue wait; scope amendment 2026-12-08 brings the gauge into scope, so the build fixes it there."
-  - "Critique r10 build note (PC10-ROW-01): when ledger row github-full-tier-per-ready-pr becomes assumed, drop its analog and multiplier keys (the projection ignores them on an assumed row, and the evaluator would still check main-validate's display name through them)."
-  - "Critique r11 build notes (scope amendment 2026-12-15): PC11-CRR-01 validate_full_tier_range.py reads source_registry.yaml through scripts.paths.role_rel(\"source_registry\"), never a literal path (#2968's config-role-reads counter in validate_file_location_roots is shrink-only); PC11-R6123-01 rec-6123 read closed on 2026-12-15, so record the read-back in the build report; PC11-UNT-01 the Create test nodes, VP 5 and VP 14 were traced in r1-r10 and their inputs are unchanged since, so the build's own runs trace them."
+  - "Residual (critique r6 PC6-ORD-01): trailer-closure runs usually, not always, in push order (census, evaluate and junit-verdict sit between). If an older attempt-1 run's trailer-closure lands after a newer covered_now run's, it could re-file batch_aborted for commits already covered; low probability, visible as a rec whose acceptance (check --assert-covered) already exits 0, closed by the next attempt-1 run whose full tier passes (a close by hand needs the operator's approval, Decision 316 cl.2)."
+  - "Critique r6 build note (PC6-GAU-01): scripts/ci/actions_capacity_gauge.py's module docstring still says main-validate queue wait; scope amendment 2026-12-08 brings the gauge into scope, so the build fixes it there. Critique r10's build note (PC10-ROW-01) now stands in the actions-capacity.yaml row."
+  - "Critique r11 build notes (scope amendment 2026-12-15): PC11-CRR-01 (no literal registry path) is met by the loader that the 2026-12-28 amendment names; PC11-R6123-01 rec-6123 read closed on 2026-12-15, so record the read-back in the build report; PC11-UNT-01 the Create test nodes, VP 5 and VP 14 were traced in r1-r10 and their inputs are unchanged since, so the build's own runs trace them."
   - "Critique r1 build notes: PC-Q3-01 batch_range reuses compute_range (its per-commit PR lookup costs one API read per range commit and feeds the record's prs for rec-5502). PC-DRV-01 ci.yml's group, artifact and env are pinned by test_batch_vehicle, not the evaluator (Decision 168 derive stays on the constants)."
-  - "Pre-registered measure (NS.6, scout SPIRIT NOTE): runner_minutes_per_merge and median_batch from batch_range observe; baseline window 2026-11-27T15:00Z..build start (VP step 12), after window 7 days from the merge (step 9). It informs, never decides (Decision 235); Decision 254's batch-size reversal reads median_batch."
+  - "Pre-registered measure (NS.6, scout SPIRIT NOTE): runner_minutes_per_merge and median_batch from batch_range observe; baseline windows 2026-11-27T15:00Z to the first build start and, since scope amendment 2026-12-27, #3825's merge to the build's resume (VP step 12; step 9 is read against the second), after window 7 days from the merge (step 9). It informs, never decides (Decision 235); Decision 254's batch-size reversal reads median_batch."
   - "Decision-scout r3 NO_FLAGS after critique r1's fixes (RELATED adds 250, 155: unreadable alarm fields skip, a range-leg failure still reds). r2 NO_FLAGS (after scope moved: probe dropped, evaluator rows added), CITE dec:254, dec:281, dec:159, dec:283, dec:279. r1 FLAGS_FOUND: NOTE 254 (canary skip, dispatch trigger and ci-rca record read move out) resolved by the operator card 2026-12-03 and the cl.9 Update naming rec-5969; NOTE 226 deferred with note (line below); SPIRIT NS.6 folded in (pre-registered measure). RELATED: 226, 249, 205, 244, 177, 246, 201, 61, 62, 84, 83, 235, 181, 168, 162, 100, 79, 125."
   - "Decision-scout r4 FLAGS_FOUND: NOTE 287 cl.4 (split stays the operator's): the rec-5987 split was settled on a blind advisor consult under the 2026-11-09 mechanical-fork ruling and the coordinator's standing authorisation; it is put to the operator as a sign-off item, and the d254-update sidecar's words name the rec-5987 order, so his approval of that wording run carries it. Its r4 note on tests/conftest.py (a root conftest edit forces the full suite, Decision 281 cl.2) dropped that row."
   - "Decision-scout r6 (scope amendment 2026-12-08) FLAGS_FOUND: NOTE 287 (scope growth and the amber window need operator notice) answered in the scope amendment line above; CITE unchanged (254, 281, 159, 279, 283); RELATED 235 (planned-change, no leg loosened), 162/165 (an r3_workflows registration is not a raise), 282/275, 299, 244, 181, 288. Decisions triaged: 251 of 251. Roadmap items intersected: 12; CONFLICT: 0; RELATED: 12. Serves: NS.6 2/5 -- keeps the batched vehicle's verification and evidence complete; the parent plan's runner-minutes measure is the NS.6 link."
   - "Decisions triaged: 245 of 245. Roadmap items intersected: 12; CONFLICT: 0; RELATED: 12. Serves: mission 3/5 -- cuts the post-merge full tier's runner cost per merge while keeping every merged tree covered (PROCESS layer)."
   - "226 cl.3 / 254 cl.6 deferral: until rec-5502's culprit job, red_overlap's affected set stays the rec's file plus the failing nodes' files expanded through the selector (scripts/ci_rca/red_overlap.py), so the failing checks' measured files keep blocking whichever range commit ci-rca picks; rec-5502 replaces the pick with the culprit's diff."
-  - "red_overlap (2026-12-03 ~16:10Z): verdict blocked, shared [] for both reds; rec-5936 (Main Canary, validate_graduated_rerun) and rec-5944 (backlog-health-package-suite rerun) are past the 4 h SLO with 8 prior deferrals each. Deferral: neither red's file or failing nodes are in this scope; this plan does not touch main-canary.yml (that is why the canary skip waits on rec-5936)."
+  - "Earlier red_overlap reads (2026-12-03, 12-15 and 12-21): verdict blocked each time by reds past the 4 h SLO whose files and failing nodes are outside this scope (shared [], or shared only through transitive test modules), each deferred with that reason: rec-5936, rec-5944; rec-5906, rec-6033, rec-6197, rec-6207, rec-6235; rec-6261, rec-6361, rec-6423, rec-6424, rec-6426, rec-6430, rec-6432. The canary skip is rec-5969's, so main-canary.yml is untouched. Build note from rec-6432: this plan is proof-gated, so its proof rows cite shas on main (implementation_merge or later), never a PR-branch head."
   - "Scope amendment 2026-12-15, part 2 (critique r12 PC12-S11-01, blocking): rec-6123's build (PLAN-closure-step-shapes, post-merge-proof.yaml step_shapes and own_rec_read_steps) made step 11, an ungated post-deploy read of rec-5501 closed, illegal: before merge the rec reads open and no reader runs a post-deploy step after merge, so [v3 evidence](a) and the implement V3 gate would still demand pre-merge evidence that cannot exist. rec-6123 shipped the drop, not the pending listing the 2026-12-07 amendment expected. Step 11 is dropped (step numbers kept, so the gated set stays {8, 9, 10} and the proof rows keep their keys); the merge no longer waits on rec-6123; closure is proven by the proof merge's trailer-closure run, reported in the closeout. Authority: PLAN-closure-step-shapes context names this plan's amendment among those whose planner drops the step, and its NOTE 235 disposition (dropping the never-satisfiable rec-closed demand is a refactor, not weakening) was accepted by the operator's 2026-12-07 17:28Z 'write the plan'; settled here under the 2026-12-04 mechanical-fork ruling. No after_merge field, approved text, IAM, security or spend change. r11's PC11-R6123-01 disposition is superseded."
   - "Decision-scout r7 (scope amendment 2026-12-15) NO_FLAGS; CITE unchanged (254, 281, 159, 283, 279); RELATED 301 (cl.6: an old config path reads as the same file at its new home), 287 (cl.4 not triggered: no scope growth), 249, 79, 272, 288, 235, 226, 246, 189, 177. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: mission 2/5 -- keeps the batching plan buildable on current main; the parent plan's runner-cost cut is the mission link."
-  - "red_overlap (2026-12-15 ~12:05Z, scope amendment): verdict blocked, shared [] for all five reds (rec-5906, rec-6033, rec-6197, rec-6207, rec-6235; slo_breached, product_regression). Deferral: no red's file or failing nodes are in this scope, and the amendment only repoints a path."
-  - "Scope amendment 2026-12-21 (build gap from the rec-5501 build after merging main, settled by the plan owner under the 2026-12-04 mechanical-fork ruling; no after_merge field, approved text, assertion, IAM, security or spend change): #3152 (rec-3999) added tests/test_machine_closer_census.py, whose test_census_matches_pinned_closers lists every scripts/ or src/ module that calls update_rec or passes build_close and fails on an unlisted one. scripts/ci/batch_alarm.py passes build_close to run_episode, so the full tier reds with it unlisted (verified 2026-12-21 on PR #2897's head merged with main 519460ba: 1 failed naming only batch_alarm.py; 3 passed with the row). It is residual, not verdict_bound (its close passes no acceptance_verdict record) and not non_closing (it writes status closed), the same class as its actions_capacity_alarm.py precedent, as the census message directs (owner rec-6403, Release Prep). The scope gains the census file for that one row (graduated shard closure-basis-gate-and-census kept), and three shards graduated since 2026-12-15 on files already in scope are named kept; batch_alarm.py's census coverage is the existing node, added to step 2 (44 passed) with a test_obligations row. Adding a residual row grows the residual list by one, against Decision 308 cl.3's 'shrinks, never grows' (decision-scout r8 SPIRIT WARN): rec-6446 (ws-ci-reform, depends on rec-5501) owns making batch_alarm verdict-bound so the list is not longer at 308's review_by (2027-06-25) through this plan; rec-6403 keeps the rest. Because that clause is a Decided entry's intent, not a mechanical scope gap, the operator was asked on 2026-12-21 (card in the planning thread) with this option recommended; the build PR does not merge before the answer. No open PR touches the census file (checked 2026-12-21)."
+  - "Scope amendment 2026-12-21, superseded by part 1 of the 2026-12-27 amendment (build gap from the rec-5501 build after merging main, settled by the plan owner under the 2026-12-04 mechanical-fork ruling; no after_merge field, approved text, assertion, IAM, security or spend change): #3152 (rec-3999) added tests/test_machine_closer_census.py, whose test_census_matches_pinned_closers lists every scripts/ or src/ module that calls update_rec or passes build_close and fails on an unlisted one. scripts/ci/batch_alarm.py passes build_close to run_episode, so the full tier reds with it unlisted (verified 2026-12-21 on PR #2897's head merged with main 519460ba: 1 failed naming only batch_alarm.py; 3 passed with the row). It is residual, not verdict_bound (its close passes no acceptance_verdict record) and not non_closing (it writes status closed), the same class as its actions_capacity_alarm.py precedent, as the census message directs (owner rec-6403, Release Prep). The scope gains the census file for that one row (graduated shard closure-basis-gate-and-census kept), and three shards graduated since 2026-12-15 on files already in scope are named kept; batch_alarm.py's census coverage is the existing node, added to step 2 (44 passed) with a test_obligations row. Adding a residual row grows the residual list by one, against Decision 308 cl.3's 'shrinks, never grows' (decision-scout r8 SPIRIT WARN): rec-6446 (ws-ci-reform, depends on rec-5501) owns making batch_alarm verdict-bound so the list is not longer at 308's review_by (2027-06-25) through this plan; rec-6403 keeps the rest. Because that clause is a Decided entry's intent, not a mechanical scope gap, the operator was asked on 2026-12-21 (card in the planning thread) with this option recommended; the build PR does not merge before the answer. No open PR touches the census file (checked 2026-12-21)."
   - "Decision-scout r9 (scope amendment 2026-12-21, after r8's cite and rec-6446) FLAGS_FOUND: CITE 308, 254, 279 (all now cited); CONTRADICT none (the census message and docstring sanction a reviewed residual row, and census-residual-grows measures at review_by); SPIRIT WARN 308 kept, resolution already in the plan (rec-6446, operator card, build merge held for the answer); RELATED 201, 244, 235, 159, 281, 283, 247, 288, 226, 287, 186. Note for rec-6446, not this plan's defect: test_verdict_bound_closers_pass_a_record needs the module itself to call update_rec with acceptance_verdict, so a record passed only through run_episode's build_close cannot make the row VERDICT_BOUND. ROADMAP T4.23 RELATED. Decisions triaged: 257 of 257. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 3/5. The amendment keeps the rec-5501 build green. The build cuts runner minutes per merge and red occupancy, which are PROCESS-layer loop metrics (Decision 221 cl.1), so the link is indirect."
-  - "red_overlap (2026-12-21 ~17:45Z, scope amendment): verdict blocked; rec-6430 and rec-6432 (Agents in GitHub; validate_post_merge_proof reds on proof rows citing squashed PR-branch shas) overlap only through transitive test modules, shared [] for rec-6261, rec-6361, rec-6423, rec-6424, rec-6426 (slo_breached). Deferral: no red's file or failing nodes are in this scope; the amendment adds one census row. Build note: this plan is proof-gated, so its proof rows cite shas on main (implementation_merge or later), never a PR-branch head (rec-6432)."
   - "Decision-scout r8 (scope amendment 2026-12-21) FLAGS_FOUND: CITE adds dec:308 (cl.3 makes the census the pinned closer list; residual owner rec-6403); 254 and 279 unchanged (plan scope and context text is notice class, so no sidecar run). SPIRIT WARN 308 (the residual row grows the list) answered by rec-6446 and the operator card in the amendment line above; route (b), a verdict-bound close inside this build, is a design change left to rec-6446. RELATED 201, 244 (four shards kept unchanged), 235 (a CLOSERS row is not in the CONTENT map), 247, 288, 159, 281, 283, 226. ROADMAP T4.23 RELATED (tests/ prefix only). Decisions triaged: 257 of 257. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 3/5 -- keeps the rec-5501 build green; the build cuts runner minutes per merge and red occupancy, PROCESS-layer loop metrics (Decision 221 cl.1), so the mission link is indirect."
+  - "Scope amendment 2026-12-27 (main moved under the plan and its build: the operator chose 'Redesign before merging' on the 2026-12-21 card and on 2026-12-27 sent the plan back to its planner; no after_merge field, approved text, IAM, security or spend change; no assertion loosened). Authority: beyond the alarm close, whose redesign he chose, these are mechanical build forks, settled under his standing ruling of 2026-12-04; this amendment's report tells him of the seven added files, the three legs at once and the Decision 210 deferral. The whole plan was re-read against main, and build head 7c3383c7 merged with main was completed as this text says in a scratch tree and tested there: a whole full tier (35,569 tests), then again the suites the last edits touch. (1) Closes (Decisions 316 and 318; #3541, #3814, #3676, #3843): the census has no residual class any more, so batch_alarm files registered probes, which the source registry lists as ones a monitor closes, closes on run_episode's monitor_cleared record and runs both classes past a refused close; three test lists name it. rec-6446, which was to take the residual row off, has nothing left to do. (2) Settled prev (#3228, rec-6468): batch_range, the recorded prev and the widened skip read settled, as PLAN-trailer-census-settled-prev asked, else its fix is bypassed whenever a range record exists. Until rec-5502 ci-rca keeps terms.prev, so its range can be narrower than the record's while an earlier commit's re-run is in flight. (3) environment-reads.yaml rows for the names the build reads (#3489, #3684, #3688). (4) The range step names the ontheloop import path (#3540, Decision 292 cl.3); an exemption in that check, or an install before the range step, is weaker. (5) Steps 12 and 14 read their timings at build time (#3825 cut the full tier), and step 14 judges main's own windows; the 80-minute ceiling and the capacity ledger's assumed 49.0 (dated, now high) stay. (6) Outcome ledger (Decision 298, later than this plan, and a build may not add one): item_outcomes names each ending of a merge, a rec and an alarm, observe counts main's merges from git, and step 9 reconciles the window. (7) The range record is uploaded before the full tier, and a run that a frozen runner holds to the limit reads as aborted (step 5's second run). (8) Legs three at a time: main took 598 merges in the week to 2026-12-26, 133 of them on the last day, against about 40 a day when the plan was written. Simulated on those merge times and on leg costs read from CI logs (27 to 86 s a leg), a batch averages 5 merges and reaches about 20. Run in turn, its legs take the longest run to 81 of the job's 90 minutes, and past 90 in 13 of 100 simulated weeks once the full tier grows 15 percent and in 76 once it grows 25; its median grew from 49 to 61 minutes between 2026-12-03 and 2026-12-26, before #3825 cut it to 33. Three at once, the longest run is 69 minutes and both growth cases stay under 90 (80 and 87). Eight real legs took 564 s in turn and 194 s three at once, with the same verdicts. A longer limit would only move the edge. (9) The alarm's two rows in test_acceptance_closable.py stay out of the list whose count a graduated record pins. (10) The Covers criterion (#3867). Files this amendment adds to the scope: tests/ops_portal/test_closure_basis.py, tests/ops_portal/test_acceptance_closable.py, docs/contracts/environment-reads.yaml, .github/workflows/convergence-health.yml (one header comment), and scripts/checks/_range_legs.py with its two test files. #3843 landed on 2026-12-27 while this was written; the scratch tree was merged with it and tested again."
+  - "Scope amendment 2026-12-28 (main moved under the build again: #3905, rec-6311, split the source registry; settled by the plan owner under the 2026-12-04 mechanical-fork ruling; no after_merge field, approved text, IAM, security or spend change; no assertion loosened; one file added to the scope). This amendment's report tells the operator of the added file, the changed alarm rule and the added cite. Tried in a scratch tree, build head 0fc6cceb merged with main 080ec571 plus this plan and completed as this text says: steps 2, 3, 4 and 15 pass, and so do all 177 pull-request checks that apply. (1) Which part holds the alarm's row. The builder asked about the shipped part, since the alarm is an engineering tool. That part holds the ids that shipped files write, and scripts/ci/ is repository_only, so check_source_registry refused the row there ('does not ship; a row no shipped file names belongs in ontheloop/agents/source_registry.yaml'). It stands in the instance part beside its sibling actions_capacity; shipping scripts/ci/ one day would move both. (2) The evaluator and its test read both parts through scripts/ops_portal/source_registry.py, as #3905 moved every other reader. Its manifest Entry must then name the loader, so scripts/checks/ci_guards/_manifest.py joins the scope. (3) Steps 2 and 3 name test nodes, not registry paths, and every node still exists; SCANNED_PATHS gains scripts/ci/batch_alarm.py, as planned, and nothing else. (4) The build's code review (check run 161446167591 on 29e4b2ad, REVISE) found last_green_stale closed by a run whose range is unresolved, which this text read as clear. Such a run never closes it now. The build's own fix also stopped it filing, which would silence an alarm the plan promises (Decision 299 cl.1), so a known age over the limit still files: the build changes one condition, moves the stale test into a helper (act() is at its complexity limit) and adds one test leg. The same review asked for a test of the dropped carried-over copy (now a node) and noted that a cancel before the full tier files batch_aborted (kept, with the count, in the batch_alarm row). (5) Found while counting those: GitHub lists no steps for a job it killed at the limit once seven days have passed. All 28 main and canary jobs killed up to 2026-12-21T04:36Z list none, and all 31 killed from 07:36Z that day list theirs (read 2026-12-28T05:57Z; no GitHub page found that says so). observe counted those runs as none, so step 9, which reads runs seven days old, would have dropped them from the aborted list unseen: 9 of 9 on 2026-12-20."
+  - "red_overlap (2026-12-28 ~06:20Z, scope amendment): verdict clear, no open red. Open PRs on this scope the same morning: #3839 edits the source registry (its old path), check_source_registry.py and its test, the closer census, test_acceptance_closable.py and composite_action_body_baseline.yaml; #3908 test_check_source_registry.py and the path role tables (merged into the scratch build, it conflicts nowhere and step 2 passes); #3909 full-tier-range.yaml and environment-reads.yaml (its amendment_log rows conflict, keep both sides); #3792 full-tier-range.yaml; #3858 and #3860 only DECISIONS.md. plan_obligations lists the plans of those PRs and more unbuilt ones on a shared file: check-engine-into-package (other Entries of ci_guards/_manifest.py; full-tier-range.yaml; test_validate_actions_capacity.py), decision-ids-one-reader (globs in ci_guards/_manifest.py; full-tier-range.yaml), persona-host-onto-resolver (one glob of another Entry), config-role-reads-remaining (another ci.yml step), writer-refuses-unclosable-acceptance (field_semantics.yaml) and those that touch only DECISIONS.md or the workflow-body baseline. ci-rca-taxonomy-split, which it lists too, was built as #3076. Each edits other lines than this build, so whichever builds second rebases."
+  - "Decision-scout r14 (scope amendment 2026-12-28) FLAGS_FOUND, nothing blocking; CITE adds 301: cl.1 puts the row in the instance part, cl.6 reads Decision 318 cl.2's old registry path as that part, and cl.4 allows a copy of the id only where its reader cannot read the registry and a check holds it equal (batch_range's constant, read before any YAML parser is installed, and the contract's alarms.source; validate_full_tier_range holds both). WARN 210 cl.4 stays deferred in its own line. NOTE 208 cl.3 (a slow run is not cleared by a green re-run) answered in the breadth line, NOTE 287 cl.4 (tell the operator) in the amendment line, NOTE 316 (a later alarm read as a false clear) in the registry row, and the ledger's red ending now names a failed read. RELATED 299, 235, 288, 205, 226, 245, 246, 186, 100, 247, 73, 135, 153. Decisions triaged: 270 of 270. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: mission 3/5 -- Batching cuts the runner minutes and red time each merge costs, close to the loop's own process metrics (Decision 221 cl.1), while every merged tree stays covered. It adds no learning step, so the link is indirect."
+  - "Decision-scout r10 to r13 (scope amendment 2026-12-27) FLAGS_FOUND, nothing blocking; CITE adds 201, 210, 244 and 298. WARN 298 (r10: a pipeline plan with no ledger) answered by item_outcomes and step 9. WARN 210 cl.4 (r11 to r13) deferred in the next line. WARN 298 (r13: no outside count for the alarm recs, two accepting recs that did not say so, and arrivals below the worst day) answered in item_outcomes and on rec-5998 and rec-6169. NOTE 235 (a re-run excused a link that merely named it) answered by observe's rule, which reads what a settled read saw while the range step ran. NOTE 254 (the record holds settled_prev; r13: only the ledger named the idle-main gap) answered in the contract row, which names rec-7523. NOTE 292 (a third exception to the editable install; r13: the check's docstring means that form for a second checkout) answered in the ci.yml row. NOTE NS.6 (a baseline older than #3825 would credit batching with its savings) answered by step 12's second window. NOTE 244 cl.4 (this plan raised a count a graduated record pins) answered by a pivot: the alarm's closable rows stay out of that list. SPIRIT NOTE 244 (r13: a graduated record now judges legs in turn while main runs three at once) answered by step 14's second script. NOTE 208 (r13: a predicted breach is not split) answered in the breadth line. NOTE 298 (an idle main files nothing at six hours, and who accepts the silent alarm endings) answered in item_outcomes: rec-7523 and rec-6169 each say that they accept the loss. NOTE 287 cl.4 (who approved the added files) answered in the amendment line. RELATED 299, 287, 186, 288, 61, 62, 73, 79, 84, 88, 100, 125, 128, 132, 135, 153, 162, 163, 165, 168, 177, 181, 189, 205, 215, 221, 226, 235, 246, 247, 249, 250, 267, 272, 275, 282, 297, 301. Decisions triaged: 269 of 269. Roadmap items intersected: 12; CONFLICT: 0; RELATED: 12. Serves: mission 3/5 -- Batching cuts runner minutes and red time per merge, close to the loop's own process metrics (Decision 221 cl.1), while every merged tree stays covered. It adds no learning step, so the link is indirect."
+  - "Decision 210 cl.4 deferral (a writer deploy before any producer emits a new value). One merge ships the source row, the regenerated field_semantics.yaml and the producer, as PLAN-actions-capacity-gauge, PLAN-computed-reversal-conditions and PLAN-decision-census-rec-filing did. The writer deploys only from main's green full tier, so a split means a second merge and full tier and a change to step 10's after_merge fields, to close a window that lasted 0.9 to 1.2 hours for each of the four field_semantics.yaml changes merged since 2026-12-15. Inside it the writer refuses an alarm and no row lands (cl.1 holds): the File batch alarms step fails, the next attempt-1 run raises the alarm again unless its own full tier passes, ci-rca still files each red, step 8 reads the first run, and step 10 bounds the wait at two days."
+  - "Selection breadth (Decision 208): selection_budget predicts a breach for this scope (2026-12-28: 436 test modules, test half 430 to 1649 s against an allowance of 1110 s), and until rec-5411 lands /plan Step 4 answers a breach with child recs. This plan departs from that rule and stays one pull request, because the measured runs do not reach the allowance: #2897's six passing pull-request runs of 2026-12-08 to 12-19 selected 395 to 399 modules and took 286 to 505 s, and the 2026-12-27 scratch build took 644 s for 459 modules on a loaded four-core container. If the build's own test half passes 1110 s, the build stops and asks this planner for a split; it never raises the allowance or drops a test. The non-test half took 147 to 261 s of its 270 s in the same six runs, and step 2's longer node list adds about 3 s there (28 s on this container, where the old list took 17 s against 5 s on CI). A run over that budget is drift, selection_budget.py's non_test_breach: the build stops and asks this planner, and a green re-run does not clear it (cl.3)."
+  - "Critique r14 and r15 build notes (scope amendments 2026-12-27 and 12-28): the figures and run ids this plan predicts for new code are traced by the build's own runs of steps 5, 8 to 10, 12 and 14, which also fill the placeholders. ci.yml stands at 409 of 500 effective lines on main and 457 in the scratch build, so the build adds the steps this plan counts and no others. Steps 6 and 15 check the diff's paths and text, so the report cites steps 1 to 3, 8, 9 and 14 for behaviour. The report lists the capacity contract's move to pr-validate and the leg pool as side changes that a revert of this build would also undo. A load error that names concurrency.queue is a plan defect to report, never a key to drop in the build. Every live step reads GitHub as the session's own gh login (REST, 15,000 requests an hour; observe makes about one jobs listing per push run, 319 runs in step 12's first window) and the warehouse as the agent_platform reader profile; none writes."
   - "LAMBDA: field_semantics.yaml (config/ops_verbs/ since #2992) is an asset in the active DuckLake artifacts' manifests; the governed deploy-ducklake-lambdas channel redeploys them (step 10). deploy_gate.py reads DUCKLAKE_SOURCE_PATHSPECS, whose asset folders resolve through role_rel, so config/ops_verbs is watched; the file stays outside TELEMETRY_CONTENT_SOURCE_PATHSPECS."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:24f0281edf4b7bd0d82221aa81f188bd0ffa2a3de9862275e1ce84e4756a24e6"}  # pragma: allowlist secret
@@ -982,6 +1436,51 @@ gate_rounds:
       - {id: PC12-UNT-01:verification_plan.3_5_7_12, severity: nit, origin: judgement, anchor: "verification_plan[3], verification_plan[5], verification_plan[7], verification_plan[12], scope Create test rows", subject: "untraced whole-suite and live runs; the build's runs trace them", disposition: build-note}
   - {gate: decision-scout, round: 8, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:61d6f5ded47c831ed565acdf127a6cc6744f8e7a794c17c047ef3bde96a53c15"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 9, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:14e114106534758e3541a0a459ebe482f2ad37afe503bef1f73c22ffa2ca7cf4"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 13
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    findings:
+      - {id: 5d:verification_plan.15.expected, severity: nit, origin: mechanical, anchor: "verification_plan[15].expected", subject: "fast-tier.yaml line numbers in step 15's expected are stale", disposition: applied-wording}
+      - {id: 5c:scope.batch_alarm.purpose, severity: nit, origin: judgement, anchor: "scope[scripts/ci/batch_alarm.py].purpose", subject: "RUN_ATTEMPT empty or non-integer has no stated outcome", disposition: applied-wording}
+      - {id: 10:verification_plan.10, severity: nit, origin: judgement, anchor: "verification_plan[10]", subject: "abort between merge and the first governed DuckLake deploy loses its alarm", disposition: applied-wording}
+      - {id: 5d:untraced, severity: nit, origin: judgement, anchor: "untraced predictions", subject: "predictions that cannot be traced at main", disposition: build-note}
+  - {gate: decision-scout, round: 10, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5e9122d49072408f8d8b4495ff090b71c4f1f3c88f6c67da6e6ca530c9b5f329"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 11, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b107f0ea3ec2cb1b5f241cb047e12509342798b8e6f5b96f6d96335bdd0c07b1"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 12, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4e665284c5c4554fecdf6119465799dce11ae86cc208d86d25202bbc54107ec8"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 13, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1c1208209996022bbbc012bbaf18b5778a4fee5ce683070b9c89c50dd0a59a76"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 14
+    verdict: PROCEED
+    blocking: 0
+    nits: 10
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/161363002347
+    findings:
+      - {id: "5d:scope[config/agent/data_quality/source_registry.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[config/ops_verbs/field_semantics.yaml] / scope[docs/contracts/environment-reads.yaml]", subject: "the computed row is needed only because the writer takes the variable's name as a parameter", disposition: applied-wording}
+      - {id: "5d:context", severity: nit, origin: mechanical, anchor: "context (line: 'push_context_base already reads FULL_TIER_PREV (scripts/checks/_common.py:71)')", subject: "stale line number dropped", disposition: applied-wording}
+      - {id: "5d:verification_plan[12]", severity: nit, origin: judgement, anchor: "verification_plan[12], verification_plan[8], verification_plan[10], context", subject: "predictions that cannot be traced at main are the build's to trace", disposition: build-note}
+      - {id: "5c:scope[scripts/ci/batch_alarm.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ci/batch_alarm.py].purpose", subject: "an absent or unknown alarm_fields reads as unreadable; the range leg builds the other fields itself", disposition: applied-wording}
+      - {id: "12n:scope[.github/workflows/ci.yml]", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/ci.yml]", subject: "ci.yml headroom", disposition: build-note}
+      - {id: "12b:verification_plan[10]", severity: nit, origin: judgement, anchor: "verification_plan[10]", subject: "the content reader keeps its older field_semantics copy until its channel next ships", disposition: applied-wording}
+      - {id: "12c:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6], verification_plan[15]", subject: "steps 6 and 15 check paths and text, not behaviour", disposition: build-note}
+      - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2].graduation_waiver_reason, verification_plan[3].graduation_waiver_reason", subject: "the waivers name the graduated records", disposition: applied-wording}
+      - {id: "8:scope", severity: nit, origin: judgement, anchor: "scope (whole)", subject: "two side changes ride the plan; the report lists them", disposition: build-note}
+      - {id: "10:verification_plan[8]", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci.yml].purpose; acceptance_criteria[4]", subject: "GitHub loaded the queue key in #2897's own runs, now cited", disposition: applied-wording}
+  - {gate: decision-scout, round: 14, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e67d63a4a29ddeca1e4a3549a27d05f5b6c6add2c20fce4a16ccfdce12b37849"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 15
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/161558892036
+    findings:
+      - {id: "12n:scope[tests/checks/ops_governance/test_check_source_registry.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/ops_governance/test_check_source_registry.py]", subject: "the near-cap test file gains one set entry and ends at 486 of 500", disposition: applied-wording}
+      - {id: "5d:scope[docs/contracts/actions-capacity.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/actions-capacity.yaml].purpose", subject: "the row itself now drops the analog and multiplier keys", disposition: applied-wording}
+      - {id: "5d:untraced", severity: nit, origin: judgement, anchor: "verification_plan[5], verification_plan[8], verification_plan[9], verification_plan[10], verification_plan[12], verification_plan[14]", subject: "predictions that cannot be traced at main are the build's to trace", disposition: build-note}
+      - {id: "5c:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5], verification_plan[10], verification_plan[12]", subject: "the live steps' identity and rate limit, named once for all of them in context", disposition: applied-wording}
+      - {id: "12o:verification_plan[13]", severity: nit, origin: judgement, anchor: "verification_plan[13]", subject: "the action says why nothing graduates; the schema takes a waiver reason only with waive", disposition: applied-wording}
+      - {id: "12c:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6], verification_plan[15]", subject: "steps 6 and 15 check paths and text, not behaviour", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -990,12 +1489,13 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "Run VP step 13; stop and report unless rec-5987 is closed. Then re-run plan_obligations, diff rec-5987's merge against this scope (it may touch _common.py, full-tier-range.yaml's contract_version, or ci.yml's headroom) and amend the plan on overlap; reuse rec-5987's (parent, commit) primitive for batch_range's first-parent walks only if it imports with the stdlib alone (batch_range runs before setup-python; test_module_imports_only_stdlib_and_ci_neighbours pins that), else keep range_context's walk and record why; run VP step 14 before ci.yml is edited."
-  - "scripts/ci/batch_range.py and tests/ci/test_batch_range.py."
-  - "scripts/ci/batch_alarm.py, the source registry row, the regenerated field_semantics.yaml, check_source_registry.py and their tests."
-  - "scripts/ci/trailer_range.py and its new node."
-  - "Read VP step 5 (timeout surfacing) and step 12 (baseline) before editing ci.yml; stop on a plan-defect outcome."
-  - ".github/workflows/ci.yml and tests/ci/test_batch_vehicle.py, with the upload's github-actions-evidence.yaml row and the two r3_workflows rows in config/composite_action_body_baseline.yaml."
-  - "full-tier-range.yaml, validate_full_tier_range.py and its test; actions-capacity.yaml with its two test edits, the gauge's CONTRACT_VERSION and docstring and the five retargeted gauge nodes and the one jobs-cache node; DECISIONS.md byte-equal to the approved sidecar (date placeholder filled), and the sidecar itself already merged with the plan."
-  - "Run VP steps 1-7 and 12; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
+  - "scripts/ci/batch_range.py (settled prev) and tests/ci/test_batch_range.py."
+  - "scripts/ci/batch_alarm.py, its row with its probes in the source registry's instance part, the regenerated field_semantics.yaml, check_source_registry.py and their tests, with batch_alarm's entries in tests/test_machine_closer_census.py, tests/ops_portal/test_closure_basis.py and tests/ops_portal/test_acceptance_closable.py."
+  - "scripts/ci/trailer_range.py (settled reads, the recorded prev read once more) and its three new nodes."
+  - "scripts/checks/_range_legs.py (three legs at once) with its new node, and the one-at-a-time helper in tests/checks/verification/validate_scope_boundary/test_range_legs.py."
+  - "Read VP step 5 (timeout surfacing) and step 12 (both baselines) before editing ci.yml; stop on a plan-defect outcome."
+  - ".github/workflows/ci.yml and tests/ci/test_batch_vehicle.py, with the upload's github-actions-evidence.yaml row, the two r3_workflows rows in config/composite_action_body_baseline.yaml and the environment-reads.yaml rows."
+  - "full-tier-range.yaml, validate_full_tier_range.py, its Entry in ci_guards/_manifest.py and its test; actions-capacity.yaml with its two test edits, the gauge's CONTRACT_VERSION and docstring and the five retargeted gauge nodes and the one jobs-cache node; DECISIONS.md byte-equal to the approved sidecar (date placeholder filled), and the sidecar itself already merged with the plan."
+  - "Run VP steps 1-7 and 12, with /implement's Break step against the Covers criterion before step 7; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
   - "Merge on code-review PROCEED and green CI, with no Resolves trailer (proof-gated plan). Then write the proof file per the implement skill's Commit Flow item 6 (a step not yet runnable is UNPROVEN with an owning open rec); the first all-PASS proof PR, after step 9's window, carries Resolves: rec-5501; after it merges, report rec-5501's status from that merge's trailer-closure run in the closeout (a report, not a VP row); report results with run ids."
   - "Report: what was implemented, verification results"

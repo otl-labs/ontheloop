@@ -10,7 +10,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import scripts.build_lambda_deploy as bd
-from scripts.build_lambda_config import (
+from scripts.build_lambda_config import _build_prod_function_names
+from tests.build_lambda_deploy.packages import make_packages
+from tests.fixtures.ducklake_function_names import (
     _DUCKLAKE_CATALOG_DR_FUNCTION,
     _DUCKLAKE_MAINTENANCE_FUNCTION,
     _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION,
@@ -19,11 +21,11 @@ from scripts.build_lambda_config import (
     _DUCKLAKE_TELEMETRY_WRITER_FUNCTION,
     _DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION,
     _DUCKLAKE_WRITER_FUNCTION,
-    _LAMBDA_FUNCTION_NAMES,
 )
-from tests.build_lambda_deploy.packages import make_packages
 
 pytestmark = pytest.mark.unit
+
+_LAMBDA_FUNCTION_NAMES = _build_prod_function_names()
 
 
 class TestUpdateLambdaFunctions:

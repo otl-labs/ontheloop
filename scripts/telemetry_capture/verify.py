@@ -134,8 +134,7 @@ def credentials_available() -> bool:
 def acceptance_for(cls: str) -> str:
     from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
 
-    probe = registered_probe("telemetry_verify", "--assert-class-zero")
-    return f'{probe} {cls} --tree "$(ls -t ~/.claude/projects/*/*.jsonl | head -1)"'
+    return f"{registered_probe('telemetry_verify', '--assert-class-zero')} {cls} --tree latest"
 
 
 def closes_of(expected: Any, session_id: str) -> dict[str, str]:

@@ -30,6 +30,7 @@ from src.common.event_usage_fields import (
     FRICTION_SIGNATURE_FIELDS,
     MODEL_USAGE_FIELDS,
     PERSONA_RUN_FIELDS,
+    PERSONA_TOOL_FIELDS,
     STARTUP_BASELINE_FIELDS,
     TOOL_USE_FIELDS,
     TRANSCRIPT_KEY_FIELDS,
@@ -319,6 +320,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "session_startup_baseline": (*STARTUP_BASELINE_FIELDS, *_STAMP_FIELDS),
     "friction_signature_counts": (*FRICTION_SIGNATURE_FIELDS, *_STAMP_FIELDS),
     "persona_runs_window": (*PERSONA_RUN_FIELDS, *_STAMP_FIELDS),
+    "persona_tool_calls_window": (*PERSONA_TOOL_FIELDS, *_STAMP_FIELDS),
     "session_transcript_keys": TRANSCRIPT_KEY_FIELDS,
     "telemetry_health_count": ("table_name", "record_count", "meta_schema"),
     "session_tree_rows": ("table_name", "row_json", "total_rows", "roots_in_tree"),
@@ -453,7 +455,10 @@ class DuckLakeReader:
             return url.rstrip("/")
         if api_transport():
             return api_route_url("ops/reader", self._profile, self._region)
-        ssm_url = _resolve_function_url_via_ssm(_DUCKLAKE_READER_SSM_PATH, profile=self._profile, region=self._region)
+        from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
+
+        profile = resolve_aws_profile(self._profile)
+        ssm_url = _resolve_function_url_via_ssm(_DUCKLAKE_READER_SSM_PATH, profile=profile, region=self._region)
         if ssm_url:
             return ssm_url
         import subprocess  # noqa: PLC0415
@@ -470,7 +475,7 @@ class DuckLakeReader:
                 return proc.stdout.strip().rstrip("/")
         except FileNotFoundError:
             pass
-        api_url = _resolve_function_url_via_api(_DUCKLAKE_READER_FUNCTION_NAME, profile=self._profile, region=self._region)
+        api_url = _resolve_function_url_via_api(_DUCKLAKE_READER_FUNCTION_NAME, profile=profile, region=self._region)
         if api_url:
             return api_url.rstrip("/")
         raise RuntimeError(

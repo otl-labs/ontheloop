@@ -17,7 +17,7 @@ import boto3  # noqa: F401
 import pytest
 
 import scripts.build_lambda_deploy as bd
-from scripts.build_lambda_config import (
+from tests.fixtures.ducklake_function_names import (
     _DUCKLAKE_CATALOG_DR_FUNCTION,
     _DUCKLAKE_MAINTENANCE_FUNCTION,
     _DUCKLAKE_READER_FUNCTION,
