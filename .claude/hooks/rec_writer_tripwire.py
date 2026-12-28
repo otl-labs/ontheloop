@@ -9,21 +9,31 @@ src/turn_capture/markers.py). It never prints to stdout and never returns a perm
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
-
-sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 _TOOLS = ("Bash", "Monitor")
 
 
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
+
+
 def main() -> int:
     try:
-        from scripts.session.rec_writer_match import classify
-
         payload = json.load(sys.stdin)
         if not isinstance(payload, dict) or payload.get("tool_name") not in _TOOLS:
             return 0
+        root = _project_dir()
+        if root is None:
+            sys.stderr.write("rec-writer-tripwire: skipped: CLAUDE_PROJECT_DIR is unset or not an absolute path\n")
+            return 0
+        if str(root) not in sys.path:
+            sys.path.append(str(root))
+        from scripts.session.rec_writer_match import classify
+
         tool_input = payload.get("tool_input")
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         if not isinstance(command, str):

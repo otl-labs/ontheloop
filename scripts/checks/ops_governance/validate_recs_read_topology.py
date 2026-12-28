@@ -300,7 +300,7 @@ def scan(
     allowlist: tuple[tuple[str, str], ...] | None = None,
     declared_readers: tuple[tuple[str, str], ...] | None = None,
 ) -> ScanResult:
-    """Run legs R0-R4b over every non-test .py under scripts/ and src/. None reads the module
+    """Run legs R0-R4b over every non-test .py under the declared source roots. None reads the module
     constant at call time."""
     rows = ALLOWLIST if allowlist is None else allowlist
     readers = DECLARED_READERS if declared_readers is None else declared_readers

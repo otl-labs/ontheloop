@@ -90,3 +90,13 @@ def test_puts_the_root_on_the_path_only_while_it_runs(tmp_path: Path) -> None:
         validate_dependency_graph_freshness([])
         assert root not in sys.path
     assert seen == [True]
+
+
+def test_the_declaration_asks_the_graph_module_whether_an_export_is_committed() -> None:
+    from unittest.mock import patch as _patch
+
+    with _patch("scripts.dependency_graph.check_export_freshness"):
+        with _patch("scripts.dependency_graph.export_is_committed", return_value=True):
+            assert declared(validate_dependency_graph_freshness) == ("examined", 1)
+        with _patch("scripts.dependency_graph.export_is_committed", return_value=False):
+            assert declared(validate_dependency_graph_freshness)[0] == "skipped"

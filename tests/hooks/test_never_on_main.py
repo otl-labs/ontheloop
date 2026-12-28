@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -132,19 +133,13 @@ def test_malformed_json_fails_open(repo: Path) -> None:
     assert _run("{not json", repo).returncode == 0
 
 
-def test_edit_tools_come_from_the_one_home(repo: Path) -> None:
+def test_edit_tools_come_from_the_one_home(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spec = importlib.util.spec_from_file_location("never_on_main_under_test", _HOOK)
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    old = os.environ.get("CLAUDE_PROJECT_DIR")
-    os.environ["CLAUDE_PROJECT_DIR"] = str(_ROOT)
-    try:
-        spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    finally:
-        if old is None:
-            os.environ.pop("CLAUDE_PROJECT_DIR", None)
-        else:
-            os.environ["CLAUDE_PROJECT_DIR"] = old
-    assert getattr(mod, "EDIT_TOOLS", None) is protected_action_match.EDIT_TOOLS
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(_ROOT))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    assert mod._edit_tools() is protected_action_match.EDIT_TOOLS
     assert set(_PATH_KEY) == protected_action_match.EDIT_TOOLS
     read = {"tool_name": "Read", "tool_input": {"file_path": str(repo / "f.txt")}}
     assert _run(read, repo).returncode == 0

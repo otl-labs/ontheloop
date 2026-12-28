@@ -22,7 +22,7 @@ import pytest
 
 boto3 = pytest.importorskip("boto3")
 
-from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused  # noqa: E402
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused  # noqa: E402
 from scripts.preflight import summary  # noqa: E402
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
 
@@ -304,6 +304,28 @@ class TestRefusedClose:
             assert report[key] == {"action": "refused", "reason": "rec-77: acceptance is no registered probe"}
             called["dedup"].assert_called_once()
             assert f"refused_closes={key}" in out and "REFUSED CLOSE rec-77" in err
+
+    def test_both_refused_closes_are_named(self, capsys: pytest.CaptureFixture[str]) -> None:
+        reasons = {
+            "ci_rca_probe_health_escalation": "rec-77: acceptance is no registered probe",
+            "dedup_effectiveness_escalation": "rec-78: acceptance is no registered probe",
+        }
+        code, report, _ = self._main(*({"side_effect": AcceptanceVerdictRefused(reason)} for reason in reasons.values()))
+        out, err = capsys.readouterr()
+        assert code == 1
+        assert {key: report[key] for key in reasons} == {k: {"action": "refused", "reason": r} for k, r in reasons.items()}
+        assert f"refused_closes={','.join(reasons)}" in out
+        assert all(f"REFUSED CLOSE {reason}" in err for reason in reasons.values())
+
+    def test_a_held_close_that_reaches_the_wrapper_is_not_a_refusal(self, capsys: pytest.CaptureFixture[str]) -> None:
+        held = {"side_effect": AwaitingProofRefused("rec-77: PROOF-GATED")}
+        code, report, called = self._main(held, {"return_value": None})
+        out, err = capsys.readouterr()
+        assert code == 0
+        assert report["ci_rca_probe_health_escalation"] == {"action": "held", "reason": "rec-77: PROOF-GATED"}
+        called["dedup"].assert_called_once()
+        assert "refused_closes" not in out
+        assert "held: rec-77: PROOF-GATED" in err and "REFUSED CLOSE" not in err
 
     def test_no_refusal_exits_zero_and_other_errors_still_raise(self, capsys: pytest.CaptureFixture[str]) -> None:
         for outcome in ({"action": "held", "rec_id": "rec-77"}, None):

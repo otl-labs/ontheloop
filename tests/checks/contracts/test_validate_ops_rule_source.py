@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Callable
 
@@ -15,7 +16,9 @@ import yaml
 from scripts.checks.contracts import _rule_grammar as grammar
 from scripts.checks.contracts import validate_ops_rule_source as check_mod
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.checks.verification import _graduation_git
 from scripts.contract_rules import declared_rules
+from scripts.ops_portal import source_registry
 from scripts.ops_portal.write_validators import gate_write
 from scripts.paths import role, role_rel
 from tests.fixtures.ducklake_fakes import ops_rec_fields
@@ -46,7 +49,7 @@ _FILE_BACKED = ("exit-criteria-ledger", "verification-registry")
 _FILES = (
     *(f"docs/contracts/{name}.yaml" for name in (*_WRITER_TABLES, *_BASELINES, *_FILE_BACKED)),
     "config/agent/data_quality/ops.yaml",
-    "config/agent/data_quality/source_registry.yaml",
+    *source_registry.part_rels(),
     "src/common/ducklake_scd2_schema.py",
     "src/schemas/rec.py",
     "src/common/ducklake_named_reads.py",
@@ -392,7 +395,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         "docs/contracts/*.yaml",
         role_rel("field_semantics"),
         "config/agent/data_quality/ops.yaml",
-        "config/agent/data_quality/source_registry.yaml",
+        "*/agents/source_registry.yaml",
         "scripts/contract_rules.py",
         "src/schemas/rec.py",
         "src/common/ducklake_scd2_schema.py",
@@ -400,8 +403,10 @@ def test_registered_in_the_contracts_manifest() -> None:
         "scripts/checks/contracts/**",
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
+        "scripts/checks/verification/_graduation_git.py",
     ):
         assert required in globs, required
+    assert all(fnmatch(rel, "*/agents/source_registry.yaml") for rel in source_registry.part_rels())
 
 
 def test_regex_subset_helper_scans_escapes_and_classes() -> None:
@@ -450,7 +455,7 @@ def test_malformed_leg_shapes_fail_with_a_message(tmp_path: Path) -> None:
 
 
 def test_registry_removal_fails_the_ratchet(tmp_path: Path) -> None:
-    registry = "config/agent/data_quality/source_registry.yaml"
+    registry = source_registry.part_rels()[1]
 
     def add_retired_source(root: Path) -> None:
         _edit(root, registry, lambda d: d["entries"].append({"canonical_id": "retired-source", "description": "x"}))
@@ -485,3 +490,69 @@ def test_effort_priority_risk_vocabularies_equal_contract(tmp_path: Path, field:
         if any(f"personas/{name}.yaml" in i for i in failed)
     }
     assert len(persona_files) == carriers, failed
+
+
+def _counted_git(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if cmd[0] == "git":
+            calls.append(list(cmd))
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def test_base_snapshot_reads_the_merge_base_in_three_git_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One git call per level (scope file, contracts, $ref targets), never one per file (rec-6704); the copies are exact."""
+    root = _git_root(tmp_path / "root")
+    dest = tmp_path / "base"
+    calls = _counted_git(monkeypatch)
+    check_mod._base_snapshot(root, "HEAD", dest)
+    assert 1 <= len(calls) <= 3, calls
+    copied = {path.relative_to(dest).as_posix() for path in dest.rglob("*") if path.is_file()}
+    contracts = {f"docs/contracts/{name}.yaml" for name in (*_WRITER_TABLES, *_BASELINES)}
+    assert contracts | {role_rel("field_semantics"), *source_registry.part_rels()} <= copied
+    for rel in copied:
+        assert (dest / rel).read_bytes() == (root / rel).read_bytes(), rel
+
+
+def test_failed_merge_base_read_fails_the_ratchet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _git_root(tmp_path)
+
+    def broken(*_args: object) -> dict[str, str]:
+        raise _graduation_git.GraduationError("git cat-file --batch exited 128")
+
+    monkeypatch.setattr(_graduation_git, "read_blobs_at_ref", broken)
+    assert any("ratchet: could not read the rule legs: merge-base snapshot unreadable" in item for item in _run(root))
+
+
+def _base_before_the_split(root: Path) -> None:
+    """Put the base's registry back in the one file its own source-lineage named, with one id the head lacks."""
+    entries = [*source_registry.load_entries(root), {"canonical_id": "gone-agent"}]
+    for rel in source_registry.part_rels():
+        (root / rel).unlink()
+    old = root / "config/agent/data_quality/source_registry.yaml"
+    old.write_text(yaml.safe_dump({"entries": entries}), encoding="utf-8")
+
+    def legacy(doc: dict) -> None:
+        doc["allowed_values"].pop("registry_roles")
+        doc["allowed_values"]["registry"] = "config/agent/data_quality/source_registry.yaml"
+
+    _edit(root, "docs/contracts/source-lineage.yaml", legacy)
+
+
+def test_removal_is_caught_across_the_registry_split(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A merge base from before the split names one file; the ratchet reads it there and still sees a dropped id."""
+    assert _run(_git_root(tmp_path, base_mutation=_base_before_the_split)) != []
+    assert "gone-agent" in capsys.readouterr().out
+
+
+def test_unreadable_base_registry_is_a_failure_not_an_empty_set(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def drop(root: Path) -> None:
+        (root / source_registry.part_rels()[0]).unlink()
+
+    assert _run(_git_root(tmp_path, base_mutation=drop)) != []
+    assert "cannot read contract file" in capsys.readouterr().out

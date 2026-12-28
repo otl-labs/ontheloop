@@ -216,7 +216,7 @@ REPLACED = {
     "read_sets": "ontheloop/roadmap/read_sets.yaml",
     "roadmap_liveness_baseline": "config/roadmap_liveness_baseline.yaml",
     "schedules": "config/lambda/scheduled_workflow_dispatcher/schedules.yaml",
-    "source_registry": "config/agent/data_quality/source_registry.yaml",
+    "source_registry_instance": "ontheloop/agents/source_registry.yaml",
     "status_sources": "ontheloop/telemetry/status_sources.yaml",
     "structural_size_budgets": "config/structural_size_budgets.yaml",
 }
@@ -230,6 +230,9 @@ def test_roles_resolve_to_replaced_literals() -> None:
     taxonomy = role("ci_rca_taxonomy").relative_to(release_root()).as_posix()
     assert taxonomy == "config/ci_rca/taxonomy.yaml"
     assert role_table()["ci_rca_taxonomy"].root == "release"
+    registry = role("source_registry").relative_to(release_root()).as_posix()
+    assert registry == "config/agents/source_registry.yaml"
+    assert role_table()["source_registry"].root == "release"
 
 
 def test_current_homes_name_roles() -> None:

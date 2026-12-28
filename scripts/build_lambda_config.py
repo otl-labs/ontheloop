@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build configuration data + resolution for the Lambda build/deploy tool (Decision 104 pattern).
 
-Holds constants (size limits, DuckLake dependency/extension/layer metadata, the DuckDB version
+Holds constants (DuckLake dependency/extension/layer metadata, the DuckDB version
 pin via the SSOT loader per Decision 99), the lazy build-contract loader + its four accessors,
 Lambda file-pattern derivation, and the shared `_aws_profile_args` argv helper. Bottom of the
 build_lambda_* import DAG -- imports nothing from build_lambda_packaging or build_lambda_deploy,
@@ -14,12 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 
-# AWS Lambda hard ceiling on a function zip / layer (terraform CLAUDE.md). Exceeding it must FAIL
-# the build, not warn -- an oversize artifact is rejected at deploy time anyway.
-LAMBDA_SIZE_LIMIT_BYTES = 262144000  # 262 MB
-LAMBDA_SIZE_WARN_BYTES = 250 * 1024 * 1024  # early warning before the hard ceiling
-
 # DuckLake lockstep pin (OQ.12): derived from the SSOT (config/lambda/ducklake/version.yaml).
+from scripts.aws_profile import resolve_aws_profile  # noqa: E402, I001
 from src.common.ducklake_version import (  # noqa: E402, I001
     extension_platform as _extension_platform,
     pinned_duckdb_version as _pinned_duckdb_version,
@@ -64,37 +60,11 @@ DUCKLAKE_EXT_S3_PREFIX = f"ducklake-extensions/v{PINNED_DUCKDB_VERSION}"
 # The DuckDB CDN 403s the default urllib User-Agent; a browser UA returns 200.
 _EXT_FETCH_HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-_DUCKLAKE_WRITER_FUNCTION = "agent-platform-ducklake-writer"
-_DUCKLAKE_READER_FUNCTION = "agent-platform-ducklake-reader"
-_DUCKLAKE_MAINTENANCE_FUNCTION = "agent-platform-ducklake-maintenance"
-_DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION = "agent-platform-ducklake-maintenance-smoke"
-_DUCKLAKE_CATALOG_DR_FUNCTION = "agent-platform-ducklake-catalog-dr"
-_DUCKLAKE_TELEMETRY_WRITER_FUNCTION = "agent-platform-ducklake-telemetry-writer"
-_DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION = "agent-platform-ducklake-telemetry-writer-smoke"
-_DUCKLAKE_TELEMETRY_READER_FUNCTION = "agent-platform-ducklake-telemetry-reader"
-_DUCKLAKE_FUNCTION_ZIP_KEYS = {
-    _DUCKLAKE_WRITER_FUNCTION: "lambda-packages/ducklake-writer.zip",
-    _DUCKLAKE_READER_FUNCTION: "lambda-packages/ducklake-reader.zip",
-    _DUCKLAKE_MAINTENANCE_FUNCTION: "lambda-packages/ducklake-maintenance.zip",
-    _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION: "lambda-packages/ducklake-maintenance-smoke.zip",
-    _DUCKLAKE_CATALOG_DR_FUNCTION: "lambda-packages/ducklake-catalog-dr.zip",
-    _DUCKLAKE_TELEMETRY_WRITER_FUNCTION: "lambda-packages/ducklake-telemetry-writer.zip",
-    _DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION: "lambda-packages/ducklake-telemetry-writer.zip",
-    _DUCKLAKE_TELEMETRY_READER_FUNCTION: "lambda-packages/ducklake-telemetry-reader.zip",
-}
-
 # S3 key prefix for vendored AL2023/x86_64 pg_dump 16 binary + libpq.so.
 # The binary is fetched at layer-build time from this S3 prefix (no pip wheel for pg_dump).
 # Seeded by the operator via: aws s3 cp pg_dump s3://<bucket>/ducklake-pgclient/pg_dump16 --profile agent_platform
 DUCKLAKE_PGCLIENT_S3_PREFIX = "ducklake-pgclient"
 PINNED_PG_MAJOR = "16"
-
-# The three DuckLake Lambda layers (deps + extensions + pgclient). Used by publish_canary_layers.
-DUCKLAKE_LAYER_NAMES = (
-    "ducklake-deps-layer",
-    "ducklake-extensions-layer",
-    "ducklake-pgclient-layer",
-)
 
 # Retained for backward compatibility with external callers and tests.
 _LAMBDA_SCRIPTS = [
@@ -106,28 +76,17 @@ _LAMBDA_SCRIPTS = [
     "tool_runtime.py",
 ]
 
-_LAMBDA_FUNCTION_NAMES = [
-    "agent-platform-workflow-dispatcher",
-]
-
 # ---------------------------------------------------------------------------
 # Build contract loader (T-1.16): lazy, cached, import-safe.
-# Falls through to in-code FALLBACK_* constants on ANY read/parse failure.
+# A read or parse failure raises BuildContractError at the first accessor call, never at import.
 # ---------------------------------------------------------------------------
 
 _BUILD_CONTRACT_PATH = ROOT / "docs" / "contracts" / "build-lambda.yaml"
 _BUILD_CONTRACT_REGISTRY: dict | None = None  # None until first accessor call
 
 
-def _fallback_build_registry() -> dict:
-    return {
-        "size_limit_bytes": LAMBDA_SIZE_LIMIT_BYTES,
-        "deploy_targets": {
-            "prod_functions": list(_LAMBDA_FUNCTION_NAMES),
-            "ducklake_function_zip_keys": dict(_DUCKLAKE_FUNCTION_ZIP_KEYS),
-            "ducklake_layer_names": list(DUCKLAKE_LAYER_NAMES),
-        },
-    }
+class BuildContractError(ValueError):
+    """The build contract is missing, unparseable, or lacks a value the build reads."""
 
 
 def _load_build_contract() -> dict:
@@ -138,17 +97,29 @@ def _load_build_contract() -> dict:
         import yaml  # noqa: PLC0415
 
         raw = yaml.safe_load(_BUILD_CONTRACT_PATH.read_text(encoding="utf-8"))
-        registry = {
-            "size_limit_bytes": raw["size_limit_bytes"],
-            "deploy_targets": {
-                "prod_functions": list(raw["deploy_targets"]["prod_functions"]),
-                "ducklake_function_zip_keys": dict(raw["deploy_targets"]["ducklake_function_zip_keys"]),
-                "ducklake_layer_names": list(raw["deploy_targets"]["ducklake_layer_names"]),
-            },
-        }
-        _BUILD_CONTRACT_REGISTRY = registry
-    except Exception:
-        _BUILD_CONTRACT_REGISTRY = _fallback_build_registry()
+        size, targets = raw["size_limit_bytes"], raw["deploy_targets"]
+        prod, zips, layers = (targets[k] for k in ("prod_functions", "ducklake_function_zip_keys", "ducklake_layer_names"))
+    except Exception as exc:
+        raise BuildContractError(f"cannot read the build contract {_BUILD_CONTRACT_PATH}: {exc!r}") from exc
+    if type(size) is not int or size <= 0:
+        raise BuildContractError(f"size_limit_bytes in {_BUILD_CONTRACT_PATH} must be a positive integer, got {size!r}")
+    if not isinstance(zips, dict):
+        raise BuildContractError(f"ducklake_function_zip_keys in {_BUILD_CONTRACT_PATH} must be a mapping, got {zips!r}")
+    for key, names in (
+        ("prod_functions", prod),
+        ("ducklake_layer_names", layers),
+        ("ducklake_function_zip_keys", [*zips, *zips.values()]),
+    ):
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):
+            raise BuildContractError(f"{key} in {_BUILD_CONTRACT_PATH} must hold non-empty strings, got {names!r}")
+    _BUILD_CONTRACT_REGISTRY = {
+        "size_limit_bytes": size,
+        "deploy_targets": {
+            "prod_functions": prod,
+            "ducklake_function_zip_keys": zips,
+            "ducklake_layer_names": layers,
+        },
+    }
     return _BUILD_CONTRACT_REGISTRY
 
 
@@ -206,6 +177,13 @@ def _get_lambda_file_patterns() -> list[str]:
 
 # Derived at import time from the union of active manifests.
 LAMBDA_FILE_PATTERNS: list[str] = _get_lambda_file_patterns()
+
+
+def _resolve_profile(profile: str | None) -> str:
+    """A given name as is; None becomes the resolved name, or "" (no --profile) when none resolves."""
+    if profile is not None:
+        return profile
+    return resolve_aws_profile() or ""
 
 
 def _aws_profile_args(profile: str) -> list[str]:

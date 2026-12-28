@@ -57,6 +57,8 @@ Determine the Verification Tier (V1, V2, or V3).
 Design the Verification Plan using the exact design guidelines and anti-patterns defined in your `planning` skill.
 **Crucial**: Every VP step MUST include a `Command` column containing a literal shell command or Python one-liner.
 
+**Code that matches its input.** When the plan adds or changes what a check, scanner, finder, parser, grader or hook matches, or relies on one for something new, one acceptance criterion begins `Covers:` and names the input forms the code handles, then `Not covered:` and the forms it does not (Decision 181 cl.2), in quotes because YAML reads the colons: `"Covers: a name bound by =, := or an import alias. Not covered: a name built at run time."` Write any, every, only or never about such code only over a closed list that the plan names or the code reads. A pure move or rename needs no such criterion. `/implement`'s Break step tries to get past what the criterion says, and the criterion tells whoever starts the build that the build has that step.
+
 ## Step 6: Project Alignment
 Project alignment is the decision-scout recon of active Decisions, then the human's alignment sign-off on the draft refined from its findings; the process is defined in `docs/contracts/project-alignment.yaml`.
 

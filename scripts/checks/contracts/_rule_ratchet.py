@@ -13,13 +13,13 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
 from scripts import contract_rules
 from scripts.checks.contracts._rule_grammar import CONTENT_THRESHOLD, table_class_of
-from scripts.paths import CONTRACTS_REL, role_rel
+from scripts.paths import CONTRACTS_REL, current, role_rel
 from src.row_rules.rules import EXEMPTABLE_LEGS, WRITER_SHAPE_KINDS
 
 
@@ -27,8 +27,7 @@ def field_semantics_rel() -> str:
     return role_rel("field_semantics")
 
 
-def registry_rel() -> str:
-    return role_rel("data_quality") + "source_registry.yaml"
+LINEAGE_REL = f"{CONTRACTS_REL}/{contract_rules.REGISTRY_KEY_REF[0]}"
 
 
 CENSUS_TOKEN = re.compile(r"census:\s*0 violators \(\d{4}-\d{2}-\d{2}\)")
@@ -59,10 +58,9 @@ def in_scope_tables(root: Path) -> list[str]:
 
 
 def registry_ids(root: Path) -> set[str]:
-    path = root / registry_rel()
-    doc = contract_rules.parse_yaml(path.read_text(encoding="utf-8")) if path.is_file() else None
-    entries = (doc or {}).get("entries") or []
-    return {e["canonical_id"] for e in entries if isinstance(e, dict) and "canonical_id" in e}
+    """Every id the tree's registry holds. An unreadable registry is a ValueError, never an empty set: an empty base
+    would pass every removal."""
+    return set(contract_rules.registry_values(root, contract_rules.load_yaml(root / LINEAGE_REL)))
 
 
 def view_of(root: Path, table: str) -> TableView:
@@ -79,22 +77,69 @@ def view_of(root: Path, table: str) -> TableView:
             view.exemptions[(column, kind)] = dict(why) if isinstance(why, dict) else {}
         if CONTENT_THRESHOLD in intent:
             view.sized.add(column)
+    targets: dict[str, dict[str, Any]] = {}
     for column, spec in (raw.get("fields") or {}).items():
         ref = spec.get("$ref")
-        log = [*(spec.get("amendment_log") or []), *_target_amendments(contracts, ref)]
+        log = [*(spec.get("amendment_log") or []), *_target_amendments(contracts, ref, targets)]
         view.amendments[column] = [e for e in log if isinstance(e, dict)]
         if ref and contract_rules.split_ref(ref) == contract_rules.REGISTRY_KEY_REF:
             view.registry_sourced.add(column)
     return view
 
 
-def _target_amendments(contracts: Path, ref: str | None) -> list[Any]:
+def _same_inputs(base_root: Path, head_root: Path, table: str) -> bool:
+    """True when both trees hold the same bytes for every file view_of reads for the table, so the views are equal.
+    A missing or unreadable file is not the same, so view_of(base) reports it."""
+
+    def same(rel: str) -> bool:
+        sides: list[bytes] = []
+        with suppress(OSError):
+            sides = [(root / rel).read_bytes() for root in (base_root, head_root)]
+        return len(sides) == 2 and sides[0] == sides[1]
+
+    contract = f"{CONTRACTS_REL}/{table}.yaml"
+    if not same(contract):
+        return False
+    specs = (contract_rules.load_yaml(head_root / contract).get("fields") or {}).values()
+    refs = {contract_rules.split_ref(spec["$ref"]) for spec in specs if spec.get("$ref")}
+    # view_of and registry_ids read the registry files source-lineage names.
+    named = contract_rules.registry_rels(contract_rules.load_yaml(head_root / LINEAGE_REL))
+    targets = {f"{CONTRACTS_REL}/{name}" for name, _field in refs}
+    # Only a view that reads the registry resolves the instance part's path.
+    markers = _project_markers() if contract_rules.REGISTRY_KEY_REF in refs else ()
+    return all(map(same, {*targets, *named})) and all(map(_same_marker(base_root, head_root), markers))
+
+
+def _project_markers() -> tuple[str, str]:
+    """The settings file and the package marker beside it: resolving the instance part's path reads both."""
+    project = current()
+    settings = project.project_file.relative_to(project.project_root)
+    return settings.as_posix(), (settings.parent / "__init__.py").as_posix()
+
+
+def _same_marker(base_root: Path, head_root: Path) -> Callable[[str], bool]:
+    """A marker is usually absent (__init__.py), so an absent file compares as an empty one; an unreadable one differs."""
+
+    def same(rel: str) -> bool:
+        with suppress(OSError):
+            sides = [(root / rel).read_bytes() if (root / rel).exists() else b"" for root in (base_root, head_root)]
+            return sides[0] == sides[1]
+        return False
+
+    return same
+
+
+def _target_amendments(contracts: Path, ref: str | None, targets: dict[str, dict[str, Any]] | None = None) -> list[Any]:
     """A $ref field's definition, and so the amendment rows for a rule change on it, live in its target. No ref or an
-    unreadable target adds no rows, so the ratchet stays closed."""
+    unreadable target adds no rows, so the ratchet stays closed. targets keeps each parsed target for the caller's next
+    column."""
+    targets = {} if targets is None else targets
     rows: list[Any] = []
     with suppress(ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
         file_name, field_name = contract_rules.split_ref(ref or "")
-        rows = list(contract_rules.load_yaml(contracts / file_name)["fields"][field_name].get("amendment_log") or [])
+        if file_name not in targets:
+            targets[file_name] = contract_rules.load_yaml(contracts / file_name)
+        rows = list(targets[file_name]["fields"][field_name].get("amendment_log") or [])
     return rows
 
 
@@ -284,7 +329,13 @@ def ratchet_errors(base_root: Path, head_root: Path) -> list[str]:
     base_tables, head_tables = set(in_scope_tables(base_root)), set(in_scope_tables(head_root))
     for table in sorted(base_tables | head_tables):
         head = view_of(head_root, table) if table in head_tables else TableView("scd2")
-        base = view_of(base_root, table) if table in base_tables else TableView(head.table_class)
+        if table not in base_tables:
+            base = TableView(head.table_class)
+        elif table in head_tables and _same_inputs(base_root, head_root, table):
+            # One object on both sides: nothing below may change a view, or the change hides from the comparison.
+            base = head
+        else:
+            base = view_of(base_root, table)
         for key in base.rules:
             errors.extend(_leg_errors(table, key, base, head))
         if table in base_tables:

@@ -4,7 +4,7 @@ Surfaces ops.yaml field semantics and the source registry to agents before they
 call file_rec(), preventing semantically thin but structurally valid records.
 
 Public API:
-    load_source_registry()   -- parse source_registry.yaml; cached after first call
+    load_source_registry()   -- the registry's shipped and instance parts as one list; cached after first call
     validate_source()        -- raise ValueError for unregistered source values
     registry_ids()           -- split registry entries into live ids and legacy ids
     get_rec_write_guidance() -- return field semantics + registry for agent context
@@ -19,14 +19,12 @@ from typing import Any
 import yaml
 
 from scripts.contract_rules import load_yaml, split_ref
+from scripts.ops_portal import source_registry
+from scripts.ops_portal.source_registry import registry_ids as registry_ids
 from scripts.paths import contract, role
 
 _PROSE_KEYS = ("description", "semantics", "populated_by", "write_time_validation", "governance_notes")
 _REC_TABLE = "ops_recommendations"
-
-
-def _default_registry() -> Path:
-    return role("source_registry")
 
 
 def _default_ops_yaml() -> Path:
@@ -61,34 +59,16 @@ def _default_glossary() -> Path:
 
 
 @lru_cache(maxsize=4)
-def _load_registry_cached(registry_path: Path) -> tuple[dict, ...]:
-    data = yaml.safe_load(registry_path.read_text(encoding="utf-8"))
-    return tuple(data.get("entries", []))
+def _load_registry_cached(paths: tuple[Path, ...]) -> tuple[dict, ...]:
+    if len(paths) == 1:
+        data = yaml.safe_load(paths[0].read_text(encoding="utf-8"))
+        return tuple(data.get("entries", []))
+    return tuple(source_registry.combine(*source_registry.load_parts(*paths)))
 
 
 def load_source_registry(registry_path: Path | None = None) -> list[dict]:
-    """Return all entries from source_registry.yaml as a list of dicts."""
-    path = registry_path or _default_registry()
-    return list(_load_registry_cached(path))
-
-
-def registry_ids(entries: list) -> tuple[set[str], dict[str, str | None]]:
-    """Split registry entries into the live ids and each legacy id's joins_to (or None).
-
-    Malformed entries are skipped; check_source_registry reports them.
-    """
-    live: set[str] = set()
-    legacy: dict[str, str | None] = {}
-    for entry in entries:
-        cid = entry.get("canonical_id") if isinstance(entry, dict) else None
-        if not isinstance(cid, str) or not cid:
-            continue
-        if entry.get("status") == "legacy":
-            joins_to = entry.get("joins_to")
-            legacy[cid] = joins_to if isinstance(joins_to, str) else None
-        else:
-            live.add(cid)
-    return live, legacy
+    """Return every registry entry, shipped part first. An explicit path is one complete file, never merged."""
+    return list(_load_registry_cached((registry_path,) if registry_path else source_registry.part_paths()))
 
 
 def validate_source(value: str, registry_path: Path | None = None) -> None:
@@ -96,16 +76,17 @@ def validate_source(value: str, registry_path: Path | None = None) -> None:
 
     Args:
         value: The source string to validate.
-        registry_path: Override path for source_registry.yaml (used in tests).
+        registry_path: Override path for one complete registry file (used in tests).
 
     Raises:
-        ValueError: If value is not in the registry's canonical_id list.
+        ValueError: If value is not a registered canonical_id.
     """
     entries = load_source_registry(registry_path)
     valid_ids = {e["canonical_id"] for e in entries}
     if value not in valid_ids:
         raise ValueError(
-            f"Unknown source '{value}'. Register in config/agent/data_quality/source_registry.yaml before filing."
+            f"Unknown source '{value}'. Register it in this project's source registry "
+            f"({role(source_registry.INSTANCE_ROLE)}) before filing."
         )
 
 
@@ -128,7 +109,7 @@ def get_rec_write_guidance(
 
     Args:
         ops_yaml_path: Override path for ops.yaml.
-        registry_path: Override path for source_registry.yaml.
+        registry_path: Override path for one complete registry file.
         source: Optional source identifier. Pass 'ci_rca' to return the structured
             context schema fields alongside the standard column semantics.
         glossary_path: Override path for docs/contracts/glossary.yaml (used in tests).
@@ -139,7 +120,7 @@ def get_rec_write_guidance(
             "description": str
             "semantics": str
         The "source" entry additionally carries:
-            "registered_values": list[str]  -- all canonical_ids from source_registry.yaml
+            "registered_values": list[str]  -- all canonical_ids of the source registry
             "legacy_values": dict[str, str | None]  -- the registered ids a new rec never uses (old spellings
                 and retired sources), each mapped to the live id to use instead where there is one
         When source='ci_rca', additionally carries a "context_v2_json" entry with

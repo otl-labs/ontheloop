@@ -160,7 +160,7 @@ def shim_env(tmp_path: Path) -> dict[str, str]:
     runner.mkdir(exist_ok=True)
     (runner / "__init__.py").write_text("")
     (runner / "__main__.py").write_text("")
-    env = {**os.environ, **ON, "PYTHONPATH": str(tmp_path)}
+    env = {**os.environ, **ON, "PYTHONPATH": str(tmp_path), "CLAUDE_PROJECT_DIR": str(ROOT)}
     for name in ("OTL_TURN_CAPTURE", "GITHUB_ACTIONS"):
         env.pop(name, None)
     return env

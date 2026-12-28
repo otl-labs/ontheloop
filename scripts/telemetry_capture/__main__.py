@@ -134,7 +134,7 @@ def _run_check(args: argparse.Namespace, result: Any, reader_factory: Callable[[
     if reader_factory is None:
         from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
-        reader_factory = read_route.make_routed_reader
+        reader_factory = read_route.make_pinned_reader
     verify.run_verify(
         Path(args.transcript),
         args.session_id,
@@ -314,16 +314,28 @@ def _verify_exit(result: Any, assert_zero: str | None) -> int:
     return 0 if _denominator_met(assert_zero, result.counts) else 2
 
 
+def _latest_tree(home: Path) -> Path | None:
+    """The most recently written transcript under *home*, for `verify --tree latest`: a stored command cannot name one."""
+    found = [(path.stat().st_mtime, path) for path in home.glob(".claude/projects/*/*.jsonl")]
+    return max(found)[1] if found else None
+
+
 def _cmd_verify(args: argparse.Namespace, reader_factory: Callable[[], Any] | None, out: Callable) -> int:
     from scripts.telemetry_capture import verify  # noqa: PLC0415
 
     if args.assert_zero is not None and args.assert_zero not in verify.ALARM_CLASSES:
         out(f"verify: {args.assert_zero} is not an alarm class")
         return 2
+    if args.tree == Path("latest"):
+        latest = _latest_tree(Path.home())
+        if latest is None:
+            out("verify: no transcript on this machine")
+            return 2
+        args.tree = latest
     if reader_factory is None:
         from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
-        reader_factory = read_route.make_routed_reader
+        reader_factory = read_route.make_pinned_reader
     reader = reader_factory()
     result = verify.run_verify(
         args.tree,

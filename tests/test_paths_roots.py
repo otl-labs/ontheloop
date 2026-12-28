@@ -155,6 +155,14 @@ def test_use_project_nests_and_restores(tmp_path: Path) -> None:
     assert current().project_root == before
 
 
+def test_current_reads_the_given_environment_and_use_project_wins(tmp_path: Path) -> None:
+    one, two = make_fixture_project(tmp_path / "one"), make_fixture_project(tmp_path / "two")
+    env = {ENV_VAR: str(two)}
+    assert current(env=env).project_root == two.resolve()
+    with use_project(one):
+        assert current(env=env).project_root == one.resolve()
+
+
 def test_use_project_override_does_not_reach_new_threads(tmp_path: Path) -> None:
     one = make_fixture_project(tmp_path / "one")
     seen: list[Path] = []

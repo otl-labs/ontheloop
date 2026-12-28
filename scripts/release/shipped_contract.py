@@ -9,13 +9,16 @@ The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own ar
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
 own_names does not judge paths outside bin/, tests/ and the declared source roots: those are cross-references, not code an
-adopter would run.
+adopter would run. Before such a path, ./ or one shell expansion ($ROOT/) stands for the project root; any other folder makes
+it a path elsewhere, which is not read. A path with a wildcard or a placeholder is judged by the folder before the first one,
+and one with `*` also by each file row it matches: all of them have to ship.
 
 A path is dotted keys from the top of the file; `*` is every value of a mapping or a list.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -45,6 +48,7 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
     ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "decision-entry.yaml": ("field_grammar.projection_residue",),
+    "plan-obligations.yaml": ("frozen_companions", "registration_surfaces"),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
 # When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
@@ -91,7 +95,8 @@ _OWN_NAMES = (
 )
 # The label is slice(s) or plan(s), one space and a digit, in any case: a number in words, slice-2 and floorplan 3 pass.
 # A rule says what holds, so a date in one is when this repository measured or changed something. Elsewhere a date can be data.
-_RULES, _DATE = "audit_invariants.", re.compile(r"\b20\d\d-\d\d-\d\d\b")
+# _DATE ends on (?!\d), not \b: a time may follow the day directly (2026-10-09T11:00:00Z).
+_RULES, _DATE = "audit_invariants.", re.compile(r"\b20\d\d-\d\d-\d\d(?!\d)")
 _WORD = re.compile(r"(?<![\w./-])\w+")
 # A path may hold wildcards and placeholders, but not end on one of ./- or be nothing else: tests/** is the bare folder.
 _OPEN = r"\*|\{[\w,]*\}|<[\w-]+>"
@@ -140,14 +145,14 @@ def _stray_history(node: Any, at: str = "") -> Iterator[str]:
 
 
 def _strings(node: Any, at: str = "") -> Iterator[tuple[str, str]]:
-    """(path, text) of every key and every string value."""
-    if isinstance(node, str):
-        yield at, node
+    """(path, text) of every key and every value that is a string, or a date, which YAML reads from bare text."""
+    if isinstance(node, str | dt.date):
+        yield at, str(node)
     items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
     for key, value in items:
         path = f"{at}.{key}" if at else str(key)
-        if isinstance(key, str):
-            yield path, key
+        if isinstance(key, str | dt.date):
+            yield path, str(key)
         yield from _strings(value, path)
 
 
@@ -174,7 +179,8 @@ def _code_ships(name: str, table: release_table.Table) -> bool:
     """Whether a path or a dotted name (a package, a module or an attribute of one) is classified as shipping."""
     if opened := re.search(_OPEN, name):
         # A wildcard names files that exist, so a row it matches counts too; a placeholder stands for a name still to choose.
-        named = [path for path in table.files if "*" in name and _wildcard(name).fullmatch(path)]
+        pattern = _wildcard(name)
+        named = [path for path in table.files if "*" in name and pattern.fullmatch(path)]
         folder = name[: opened.start()].rstrip("./-") + "/"
         return _is_shipping(table.resolve(folder)) and all(_is_shipping(table.files[path]) for path in named)
     parts = name.split(".")
@@ -188,6 +194,7 @@ def _code_ships(name: str, table: release_table.Table) -> bool:
 
 
 def _is_shipping(row: release_table.Row | None) -> bool:
+    """Whether code under the row reaches an adopter, in any bucket that does. _ships asks for a contract's one bucket."""
     return row is not None and row.kind == "bucket" and row.bucket != "repository_only"
 
 
@@ -222,8 +229,9 @@ def _code_names(value: str, code: re.Pattern[str]) -> list[str]:
 
 
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
-    """Each place a shipped form still names something only this repository has, code that does not ship included. name is
-    the contract's, for MENTIONED."""
+    """Each place a shipped form still names something only this repository has, code that does not ship included, and
+    each date in a rule (audit_invariants). A date is found as 2026-10-09, not as 2026-10-9 or 2026/10/09. name is the
+    contract's, for MENTIONED."""
     active = paths if paths is not None else current()
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)

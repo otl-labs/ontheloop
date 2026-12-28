@@ -1,7 +1,8 @@
 """Standing guard for both DuckLake writers' errors alarms (PLAN-ducklake-typed-unmapped-errors).
 
 A handler that answers a typed 5xx returns normally, so AWS/Lambda Errors stays zero; Url5xxCount is the metric that
-moves. Each alarm therefore sums FILL(Errors, 0) + FILL(Url5xxCount, 0) (Url5xxCount emits no datapoint at zero). Every
+moves on that route. Each alarm therefore sums FILL(Errors, 0) + FILL(Url5xxCount, 0) (Url5xxCount emits no datapoint at
+zero). The telemetry writer and reader also answer agents through the REST API, so theirs add HandledFailures (rec-6630). Every
 predicate is a pure function of HCL text with its own red case on synthetic HCL.
 """
 
@@ -23,7 +24,9 @@ _TWIN = (
 )
 _READER = ("ducklake_telemetry_reader.tf", "ducklake_telemetry_reader_errors", "ducklake_telemetry_reader")
 _OPS = ("ducklake_lambdas.tf", "ducklake_writer_errors", "ducklake_writer")
-_EXPRESSION = "FILL(m1, 0) + FILL(m2, 0)"
+_LAMBDA_METRICS = (("m1", "AWS/Lambda", "Errors"), ("m2", "AWS/Lambda", "Url5xxCount"))
+_API_METRICS = (*_LAMBDA_METRICS, ("m3", "DuckLakeInvocation", "HandledFailures"))
+_ON_THE_API = frozenset({_TELEMETRY[2], _READER[2]})
 
 
 def _query_block(block: str, query_id: str) -> str:
@@ -38,24 +41,29 @@ def _query_block(block: str, query_id: str) -> str:
     raise AssertionError("unbalanced metric_query")
 
 
+def _operands(function: str) -> tuple[tuple[str, str, str], ...]:
+    return _API_METRICS if function in _ON_THE_API else _LAMBDA_METRICS
+
+
 def alarm_defects(block: str, function: str) -> list[str]:
     defects: list[str] = []
+    expression = " + ".join(f"FILL({qid}, 0)" for qid, _, _ in _operands(function))
     fn = rf"FunctionName\s*=\s*aws_lambda_function\.{function}\.function_name"
-    for qid, metric in (("m1", "Errors"), ("m2", "Url5xxCount")):
+    for qid, namespace, metric in _operands(function):
         try:
             q = _query_block(block, qid)
         except AssertionError:
             defects.append(f"{qid} missing")
             continue
-        if not re.search(rf'metric_name\s*=\s*"{metric}"', q) or not re.search(r'namespace\s*=\s*"AWS/Lambda"', q):
-            defects.append(f"{qid} is not AWS/Lambda {metric}")
+        if not re.search(rf'metric_name\s*=\s*"{metric}"', q) or not re.search(rf'namespace\s*=\s*"{namespace}"', q):
+            defects.append(f"{qid} is not {namespace} {metric}")
         if not re.search(r'stat\s*=\s*"Sum"', q) or not re.search(r"period\s*=\s*900", q):
             defects.append(f"{qid} is not Sum over 900")
         if not re.search(fn, q):
             defects.append(f"{qid} not on {function}")
     try:
         e1 = _query_block(block, "e1")
-        if not re.search(rf'expression\s*=\s*"{re.escape(_EXPRESSION)}"', e1) or not re.search(r"return_data\s*=\s*true", e1):
+        if not re.search(rf'expression\s*=\s*"{re.escape(expression)}"', e1) or not re.search(r"return_data\s*=\s*true", e1):
             defects.append("e1 is not the FILLed sum with return_data")
     except AssertionError:
         defects.append("e1 missing")
@@ -102,10 +110,13 @@ def test_alarm_expression_fills_both_operands() -> None:
     for spec in (_TELEMETRY, _TWIN, _READER, _OPS):
         e1 = _query_block(_real_block(spec), "e1")
         assert "FILL(m1, 0)" in e1 and "FILL(m2, 0)" in e1
+        assert ("FILL(m3, 0)" in e1) == (spec[2] in _ON_THE_API)
 
 
 _RED_CASES = [
     (lambda b: b.replace('"Url5xxCount"', '"Invocations"'), "m2 is not AWS/Lambda Url5xxCount"),
+    (lambda b: b.replace('"HandledFailures"', '"RequestCount"'), "m3 is not DuckLakeInvocation HandledFailures"),
+    (lambda b: b.replace(" + FILL(m3, 0)", ""), "e1 is not the FILLed sum with return_data"),
     (lambda b: b.replace("FILL(m2, 0)", "m2"), "e1 is not the FILLed sum with return_data"),
     (lambda b: b.replace("FILL(m1, 0)", "m1"), "e1 is not the FILLed sum with return_data"),
     (lambda b: b.replace("return_data = true", "return_data = false"), "e1 is not the FILLed sum with return_data"),

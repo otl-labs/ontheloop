@@ -16,6 +16,7 @@ from unittest.mock import patch
 import pytest
 
 from scripts.checks.deps import affected_tests as at
+from scripts.paths import PathRoleError
 from tests.fixtures.affected_tests_helpers import write_file as _write
 from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 
@@ -152,7 +153,7 @@ class TestMentionChannel:
         """tests/ops_data_portal/test_rec_write_guidance.py names source_registry.yaml only in a docstring."""
         victim = "tests/ops_data_portal/test_rec_write_guidance.py"
         assert "source_registry.yaml" in Path(victim).read_text(encoding="utf-8"), "premise: the mention still exists"
-        result = at.derive_affected_tests([("M", "config/agent/data_quality/source_registry.yaml")])
+        result = at.derive_affected_tests([("M", "ontheloop/agents/source_registry.yaml")])
         assert victim in result["selected"]
 
 
@@ -259,3 +260,13 @@ class TestChannelObservability:
         channels = at.derive_affected_tests([], repo_root=tmp_path)["manifest"]["channels"]
         assert set(channels) == set(at.CHANNEL_NAMES)
         assert sum(channels.values()) == 0
+
+
+def test_an_unreadable_role_table_takes_the_loud_fallback(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write(tmp_path, "tests/test_edited.py", "def test_x():\n    assert True\n")
+    with patch("scripts.checks.deps.affected_channels.role_table", side_effect=PathRoleError("bad table")):
+        result = at.derive_affected_tests([("M", "docs/a.yaml"), ("M", "tests/test_edited.py")], repo_root=tmp_path)
+
+    assert result["selected"] == ["tests/test_edited.py"]
+    assert "bad table" in result["manifest"]["fallback_reason"]
+    assert "bad table" in capsys.readouterr().out

@@ -2,7 +2,8 @@
 
 derive(plan, root, report=...) reads the rows of docs/contracts/plan-obligations.yaml `derived_findings` and runs
 each by its own `gating` flag: gating rows always, advisory rows only when report=True, so the CI check path never
-runs git log, the acceptance subprocess or anything network-backed. Never raises.
+runs git log, the acceptance subprocess or anything network-backed. The frozen_companions list is the project's own, from
+the file of path role plan_obligation_rows. Never raises.
 """
 
 from __future__ import annotations
@@ -13,9 +14,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from scripts.paths import contract_rel, current
+from scripts.paths import contract_rel, current, role_rel
 from scripts.roadmap.plan_lint import companions, headroom
-from scripts.roadmap.plan_lint._rows import load_rows
+from scripts.roadmap.plan_lint._rows import load_frozen, load_rows
 
 _CONTRACT_REL = contract_rel("plan-obligations.yaml")
 _ACCEPTANCE_MODULE = "scripts.roadmap.plan_lint.acceptance"
@@ -91,6 +92,7 @@ def derive(
     *,
     report: bool = False,
     contract_path: Path | None = None,
+    rules_root: Path | None = None,
     data_only: bool = False,
 ) -> LintResult:
     """Gating and advisory lint lines for one plan dict. Never raises.
@@ -101,9 +103,10 @@ def derive(
     result = LintResult()
     root = root if root is not None else current().project_root
     try:
-        rows, frozen, error = load_rows(contract_path or root / _CONTRACT_REL)
-        if error:
-            result.gating.append(error)
+        rows, error = load_rows(contract_path or root / _CONTRACT_REL)
+        frozen, frozen_error = load_frozen((rules_root or root) / role_rel("plan_obligation_rows"))
+        if error or frozen_error:
+            result.gating.append(str(error or frozen_error))
             return result
         ctx = Ctx(plan, _scope_rows(plan), root, frozen, report, data_only=data_only)
         for missing in sorted(set(rows) - set(_DISPATCH)):

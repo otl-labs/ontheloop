@@ -103,7 +103,7 @@ def _compute_reachable_set(graph: Any) -> set[str]:
 
 
 def _candidates(graph: Any, granularity: str, names: set[str]) -> list[tuple[str, str]]:
-    """Return sorted (name, kind) candidates: src/scripts non-test nodes unreachable from roots."""
+    """Return sorted (name, kind) candidates: source-root non-test nodes unreachable from roots."""
     reachable = _compute_reachable_set(graph)
     out: list[tuple[str, str]] = []
     for node, data in graph.nodes(data=True):

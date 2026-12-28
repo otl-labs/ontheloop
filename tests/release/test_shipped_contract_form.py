@@ -339,6 +339,13 @@ def test_a_date_is_found_in_a_rule_and_nowhere_else() -> None:
     assert sc.own_names(text, table) == ["audit_invariants.0 names a date (2026-10-15)"]
 
 
+def test_a_timestamp_in_a_rule_is_found() -> None:
+    table = release_table.load(REPO / release_table.CONTRACT_REL)
+    text = "audit_invariants: ['since 2026-10-09T11:00:00Z', {2026-10-10 11:00:00: x, a: {b: 2026-10-11, c: 2026-10-123}}]\n"
+    found = [name.rpartition(" ")[2] for name in sc.own_names(text, table)]
+    assert found == ["(2026-10-09)", "(2026-10-10)", "(2026-10-11)"]
+
+
 def test_a_name_split_over_two_lines_is_found() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     text = yaml.safe_dump({"a": "code in this\nrepository"})
@@ -493,7 +500,7 @@ def test_the_data_modelling_standard_ships_without_our_arrival_rows() -> None:
         sc.shipped_form("data-modeling-standard.yaml", text)
 
 
-@pytest.mark.parametrize("name", ["reader", "telemetry_reader", "telemetry_writer", "writer"])
+@pytest.mark.parametrize("name", ["reader", "telemetry_content_reader", "telemetry_reader", "telemetry_writer", "writer"])
 def test_a_verb_contract_ships(name: str) -> None:
     name = f"ducklake_{name}"
     shipped = yaml.safe_load(sc.shipped_contract(f"{name}.yaml"))

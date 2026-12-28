@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import Any
 
 import pytest
@@ -119,6 +120,15 @@ def test_transcript_content_names_the_function_that_serves_transcript_text() -> 
     assert "the masked content reader serves transcript text, through its own masked verbs" in description
     assert "production serves no" not in description
     assert CONTENT_READS and all(name.endswith("_masked") for name in CONTENT_READS)
+
+
+def test_a_masked_content_verb_reads_transcripts() -> None:
+    assert CONTENT_READS
+    for name, entry in CONTENT_READS.items():
+        sql = ev.render_sql(entry)
+        assert entry.tables == (TRANSCRIPTS,), name
+        assert f"FROM {rt.TELEMETRY_CATALOG_ALIAS}.{TRANSCRIPTS} " in sql, name
+        assert re.search(r"\.content\b", sql), f"{name} reads no transcript text"
 
 
 def test_event_and_ops_verb_names_are_disjoint() -> None:

@@ -65,10 +65,10 @@ DEFAULT_COVERAGE_PCT = 100.0
 COVERAGE_TIMEOUT_SECONDS = 300
 
 # PEP 669 monitoring core (rec-4365): disables per-line callbacks for untraced code, where the
-# default C tracer still pays one per event. Scopes the switch to the coverage child alone via
-# the environment variable below -- never a [run] core setting in pyproject.toml, which would
-# also move CI's whole-tree unit-test --cov run. coverage.py falls back to its default core with
-# a warning, never an error, if sysmon is unusable.
+# default C tracer still pays one per event. pyproject.toml's [tool.coverage.run] sets the same
+# core for every other --cov run; the variable below keeps the child on it under any --cov-config
+# or root. coverage.py falls back to its default core with a warning, never an error, if sysmon
+# is unusable.
 COVERAGE_CORE = "sysmon"
 
 

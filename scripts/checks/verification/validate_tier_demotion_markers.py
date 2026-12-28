@@ -28,9 +28,9 @@ across two PRs (demote-with-marker, merge, then delete the now-unsequenced entry
 
 A `pre_globs` value is read through scripts/checks/_manifest_globs.py: string literals plus starred names of
 single-binding all-string tuples in scripts/checks/_schema.py (splats), resolved against each side's own
-_schema blob so a narrowed shared tuple narrows every Entry that splats it. An unresolvable head view or any
-other tier-field form the helper rejects fails in a head pass with no marker escape; an unresolvable base view
-reads as narrowed (fail-closed).
+_schema blob so a narrowed shared tuple narrows every Entry that splats it. An unresolvable head view, any other
+tier-field form the helper rejects or code beside the ENTRIES tuple fails in a head pass with no marker escape; an
+unresolvable base view reads as narrowed (fail-closed).
 
 Runs UNGATED in --pre (pre_globs=None) by design: the fixed-point raise in
 scripts/checks/registry.py refuses a glob-gated Entry for this check specifically, because a gated
@@ -207,7 +207,10 @@ def _make_weakened(
 def _head_tier_field_violations(rel_path: str, text: str, tuples: dict[str, tuple[str, ...]]) -> list[str]:
     tree = _manifest_globs.parse_module(text)
     bindings = _manifest_globs.schema_bindings(tree)
-    found: list[str] = []
+    found = [
+        f"{rel_path}: {message} -- no marker escape (state invariant)."
+        for message in _manifest_globs.manifest_shape_violations(tree)
+    ]
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and _is_entry_call(node.func)):
             continue
@@ -329,7 +332,8 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
         current_text = current_path.read_text(encoding="utf-8", errors="replace") if current_path.exists() else ""
         base_text = base_reader(rel_path)
         union_of_keys |= set(extract_tier_states(current_text)) | set(extract_tier_states(base_text))
-        violations.extend(_head_tier_field_violations(rel_path, current_text, head_tuples))
+        if current_path.exists():
+            violations.extend(_head_tier_field_violations(rel_path, current_text, head_tuples))
 
         spec = _marker_guard.RegistrySpec(
             rel_path=rel_path,

@@ -1,7 +1,7 @@
 """Shape check for the verdict chain workflows (PLAN-persona-verdict-chain; T4.2 c8, c9 and c12; Decision 205 cl.2).
 
 Refuses an unsafe shape of .github/workflows/persona-verdict-trigger.yml (a secretless pull_request trigger),
-persona-verdict.yml (the workflow_run verdict workflow on main's definition, two upstreams, and the keyed jobs keyprep,
+persona-verdict.yml (the workflow_run verdict workflow on main's definition, four upstreams, and the keyed jobs keyprep,
 smoke and refusal whose pins live in _persona_verdict_keyed.py) or
 persona-verdict-override.yml (the operator-gated override, PLAN-persona-verdict-override): any widened trigger,
 permission, secret, Environment or OIDC grant, any unpinned action, any python step off the pinned argv, working directory
@@ -80,12 +80,12 @@ ARTIFACT_DIRS = {
     "persona-verdict-wheels": "wheels",
 }
 RUN_CONDITION = CONDITIONS["run"]
-UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI"]
+UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI", "terraform-plan-trusted"]
 VERDICT_RUN_NAME = "persona-verdict ${{ github.event.workflow_run.event }} ${{ github.event.workflow_run.head_sha }}"
 VERDICT_GROUP = (
     "persona-verdict-${{ github.event.workflow_run.head_repository.full_name }}-"
     "${{ github.event.workflow_run.path }}-"
-    "${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_branch || "
+    "${{ startsWith(github.event.workflow_run.event, 'pull_request') && github.event.workflow_run.head_branch || "
     "github.event.workflow_run.id }}"
 )
 OVERRIDE_RUN_NAME = (

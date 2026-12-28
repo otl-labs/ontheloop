@@ -117,8 +117,9 @@ def census(
     acceptance TEXT ALONE (scripts.rec_trailer_acceptance_junit.classify_grammar), gated on
     is_pytest_command so it only narrows WITHIN slice A's existing probeable set: "junit" (a
     pure single-segment ::node_id command, removed from evaluate's probe payload and claimed by
-    the junit source instead), "refuse" (an unparseable pytest-carrying command, rerouted to
-    unprobeable_shape so verdict_for resolves out_of_grammar and it is never probed), or
+    the junit source instead), "refuse" (a command that is unparseable, or names a
+    node id without running pytest, rerouted to unprobeable_shape so verdict_for resolves
+    out_of_grammar and it is never probed), or
     "static" (every other bucket, and every non-junit-routed probeable entry -- slice A's probe
     path, entirely unchanged). The one widening of slice A's probeable set: a command the
     partition routes to "junit" is bucketed without the census's _MAX_SHAPE_LEN cap, because it

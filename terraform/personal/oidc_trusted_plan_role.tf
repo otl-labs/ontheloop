@@ -15,11 +15,8 @@
 
 locals {
   trusted_plan_environment = "tf-trusted-plan"
-  # The second entry is a leftover: no job assumes this role under it (the github job assumes its own role, predicate (j)),
-  # but its subject still matches until removed; it leaves in rec-4640's admin split-apply (rec-4638).
   trusted_plan_workflow_refs = [
     "otl-labs/ontheloop/.github/workflows/terraform-plan-trusted.yml@refs/heads/main",
-    "otl-labs/ontheloop/.github/workflows/terraform-github-plan.yml@refs/heads/main",
   ]
 }
 
