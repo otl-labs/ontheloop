@@ -122,6 +122,7 @@ def test_trailer_jobs_read_the_record() -> None:
     mv = jobs["main-validate"]
     upload = next(s for s in mv["steps"] if s.get("name") == "Upload full-tier range record")
     assert upload["with"]["name"] == batch_range.RECORD_ARTIFACT and upload["if"] == "always()"
+    assert upload["with"]["overwrite"] is True
     assert mv["steps"].index(upload) == [s.get("id") for s in mv["steps"]].index("range") + 1
     for job in ("trailer-census", "trailer-closure"):
         down = next(s for s in jobs[job]["steps"] if s.get("name") == "Download full-tier range record")

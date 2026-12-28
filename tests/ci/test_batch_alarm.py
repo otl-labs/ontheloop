@@ -98,10 +98,11 @@ def test_stale_files_then_closes_when_clear() -> None:
     clear = Portal()
     run(record(oldest_uncovered="h1", oldest_uncovered_age_s=60), clear, [open_rec("last_green_stale", ctx)])
     assert verbs(clear) == ["close"]
+    assert "freshness bound" in str(clear.calls[0][1]) and "passed full tier" not in str(clear.calls[0][1])
     covered = Portal()
     stale = record(oldest_uncovered="h1", oldest_uncovered_age_s=br.STALE_AFTER_S * 2)
     run(stale, covered, [open_rec("last_green_stale", ctx)], result="success")
-    assert verbs(covered) == ["close"]
+    assert verbs(covered) == ["close"] and "passed full tier" in str(covered.calls[0][1])
     none_green = Portal()
     run(record(last_green=None), none_green)
     assert verbs(none_green) == ["file"]

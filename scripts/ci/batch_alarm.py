@@ -82,6 +82,7 @@ def _episode(
     portal: Optional[Callable[[str, dict[str, Any]], Any]],
     rows: Optional[list[dict[str, Any]]],
     head: str,
+    covered: bool,
 ) -> str:
     newest = shas[-1] if shas else None
 
@@ -97,7 +98,12 @@ def _episode(
         }
 
     def build_close(existing: dict[str, Any]) -> dict[str, Any]:
-        return {"status": "closed", "resolution": f"Cleared by a passed full tier at {head} ({run_url})."}
+        why = (
+            f"Cleared by a passed full tier at {head}"
+            if covered
+            else f"Cleared: the oldest uncovered commit is back inside the freshness bound at {head}"
+        )
+        return {"status": "closed", "resolution": f"{why} ({run_url})."}
 
     result = run_episode(
         source=ALARM_SOURCE,
@@ -154,8 +160,11 @@ def act(
         if over_aborted or covered_now:
             context = f"class=batch_aborted aborted={','.join(aborted)} run={run_url} {_WHY['batch_aborted']}"
             with step("batch_aborted"):
-                actions[0] = _episode("batch_aborted", over_aborted, aborted, context, run_url, portal, rows, head)
-        actions.append(_episode("last_green_stale", stale, [], stale_context, run_url, portal, rows, head))
+                actions[0] = _episode(
+                    "batch_aborted", over_aborted, aborted, context, run_url, portal, rows, head, covered_now
+                )
+        with step("last_green_stale"):
+            actions.append(_episode("last_green_stale", stale, [], stale_context, run_url, portal, rows, head, covered_now))
     return "/".join(actions)
 
 
