@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import registry
-from scripts.paths import ProjectRootNotFound, role_rel
+from scripts.paths import ProjectRootNotFound
 from scripts.paths import contracts_dir as _contracts_dir
 from scripts.paths.roots import TABLES_REL, files
 
