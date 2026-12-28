@@ -28,6 +28,7 @@ from scripts.ci_rca.probe_health import (
     main,
 )
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.closure_gate import AwaitingProofRefused
 from scripts.preflight.recs_signals_source import RecsSignalInputs
 
 NOW = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
@@ -395,6 +396,7 @@ class TestEscalate:
         mock_update_rec.assert_called_once()
         assert mock_update_rec.call_args[0][0] == "rec-777"
         assert mock_update_rec.call_args[0][1]["status"] == "closed"
+        assert mock_update_rec.call_args.kwargs["acceptance_verdict"] == {"rec_id": "rec-777", "basis": "monitor_cleared"}
 
     def test_no_reader_constructed_in_read_path(self) -> None:
         """Critical divergence from convergence_health: escalate() never builds a DuckLake reader.
@@ -588,3 +590,15 @@ class TestEscapeModeRowAndDefaultNow:
 
     def test_escape_mode_rate_default_now(self) -> None:
         assert compute_escape_mode_abstention_rate([]) == (0, 0, 0.0)
+
+
+def test_awaiting_proof_close_is_held() -> None:
+    open_recs = [{"id": "rec-777", "source": "ci_rca_probe_health", "status": "open"}]
+    result = escalate(
+        undetermined_count=1,
+        total_count=20,
+        rate=0.05,
+        open_recs=open_recs,
+        portal_caller=MagicMock(side_effect=AwaitingProofRefused("no")),
+    )
+    assert result == {"action": "held", "rec_id": "rec-777"}

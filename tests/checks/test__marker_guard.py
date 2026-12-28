@@ -211,7 +211,7 @@ class TestLiveMarkerCorpusInvariant:
     def _live_marker_entries(self) -> list[tuple[RegistrySpec, str, str]]:
         found: list[tuple[RegistrySpec, str, str]] = []
         for spec in self._SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             entries = spec.extractor(path.read_text(encoding="utf-8"))
@@ -223,7 +223,7 @@ class TestLiveMarkerCorpusInvariant:
     def test_live_markers_across_all_five_registries_are_authorization_clean(self) -> None:
         bodies = load_decision_bodies()
         for spec, key, marker in self._live_marker_entries():
-            assert not authorization_failure(marker, key, bodies, spec.mention_candidates), (spec.rel_path, key, marker)
+            assert not authorization_failure(marker, key, bodies, spec.mention_candidates), (spec.label, key, marker)
 
     # Whole-file scanning is semantically exact for these four ONLY: each is built by
     # make_flat_extractor (every non-blank, non-full-line-comment line is a candidate) with
@@ -254,7 +254,7 @@ class TestLiveMarkerCorpusInvariant:
         extracted = sum(1 for spec, _key, _marker in self._live_marker_entries() if spec in self._FLAT_SCAN_SPECS)
         independent_count = 0
         for spec in self._FLAT_SCAN_SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             marker_re = re.compile(rf"#\s*{re.escape(spec.token)}:\s*dec-\d+")
@@ -306,7 +306,7 @@ class TestRetroactiveScanWiredIntoAllFourGenericConsumers:
     def test_mypy_wires_in_retroactive_scan(self, tmp_path: Path) -> None:
         config_dir = tmp_path / "config"
         config_dir.mkdir()
-        body = "entries:\n  scripts/x.py: 5  # baseline-raised: dec-999999 bogus\n"
+        body = "entries:\n  scripts/x.py: 5  # raise-approved: dec-999999 bogus\n"
         (config_dir / "mypy_baseline.yaml").write_text(body, encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
@@ -321,9 +321,9 @@ class TestMovedFromSameDiffProof:
 
     _SPEC = RegistrySpec(
         rel_path="config/fake_moved_from_baseline.yaml",
-        token="baseline-raised",
+        token="raise-approved",
         gated_direction="up",
-        extractor=make_flat_extractor("baseline-raised", value_type=int),
+        extractor=make_flat_extractor("raise-approved", value_type=int),
         gates_new_entry=lambda value: value > 0,
         label="fake moved-from guard",
         moved_from_relief=True,
@@ -335,13 +335,13 @@ class TestMovedFromSameDiffProof:
         target.write_text(body, encoding="utf-8")
 
     def test_moved_from_passes_when_old_path_proven_in_base_map(self, tmp_path: Path) -> None:
-        self._write(tmp_path, "scripts/new.py: 3  # baseline-raised: dec-1 moved from scripts/old.py\n")
+        self._write(tmp_path, "scripts/new.py: 3  # raise-approved: dec-1 moved from scripts/old.py\n")
         with patch("scripts.checks._common.ROOT", tmp_path):
             violations = check_diff(self._SPEC, base_reader=lambda rel: "scripts/old.py: 3\n")
         assert violations == []
 
     def test_moved_from_fails_when_old_path_never_existed_in_base(self, tmp_path: Path) -> None:
-        self._write(tmp_path, "scripts/new.py: 3  # baseline-raised: dec-1 moved from scripts/old.py\n")
+        self._write(tmp_path, "scripts/new.py: 3  # raise-approved: dec-1 moved from scripts/old.py\n")
         with patch("scripts.checks._common.ROOT", tmp_path):
             violations = check_diff(self._SPEC, base_reader=lambda rel: "")
         assert violations
@@ -349,14 +349,14 @@ class TestMovedFromSameDiffProof:
     def test_moved_from_fails_when_old_path_still_present_in_current(self, tmp_path: Path) -> None:
         self._write(
             tmp_path,
-            "scripts/new.py: 3  # baseline-raised: dec-1 moved from scripts/old.py\nscripts/old.py: 3\n",
+            "scripts/new.py: 3  # raise-approved: dec-1 moved from scripts/old.py\nscripts/old.py: 3\n",
         )
         with patch("scripts.checks._common.ROOT", tmp_path):
             violations = check_diff(self._SPEC, base_reader=lambda rel: "scripts/old.py: 3\n")
         assert violations
 
     def test_moved_from_skipped_not_failed_by_retroactive_scan(self, tmp_path: Path) -> None:
-        self._write(tmp_path, "scripts/new.py: 3  # baseline-raised: dec-1 moved from scripts/old.py\n")
+        self._write(tmp_path, "scripts/new.py: 3  # raise-approved: dec-1 moved from scripts/old.py\n")
         with patch("scripts.checks._common.ROOT", tmp_path):
             violations = check_present_markers(self._SPEC)
         assert violations == []
@@ -417,9 +417,9 @@ class TestCheckDiffAndCheckPresentMarkersDirectly:
     )
     _MOVED_FROM_SPEC = RegistrySpec(
         rel_path="config/fake_moved.yaml",
-        token="baseline-raised",
+        token="raise-approved",
         gated_direction="up",
-        extractor=make_flat_extractor("baseline-raised", value_type=int),
+        extractor=make_flat_extractor("raise-approved", value_type=int),
         gates_new_entry=lambda value: True,
         label="fake moved guard",
         moved_from_relief=True,
@@ -457,10 +457,10 @@ class TestCheckDiffAndCheckPresentMarkersDirectly:
         assert violations and "does not authorize" in violations[0]
 
     def test_check_diff_moved_from_relief_marker_with_no_reason_falls_through_to_authorization(self, tmp_path: Path) -> None:
-        """A marker carrying no reason text at all (`# baseline-raised: dec-1`, nothing after)
+        """A marker carrying no reason text at all (`# raise-approved: dec-1`, nothing after)
         has reason=None -- _moved_from_path(None) returns None, so the moved_from branch is
         skipped and ordinary authorization applies."""
-        self._write(tmp_path, self._MOVED_FROM_SPEC.rel_path, "scripts/x.py: 3  # baseline-raised: dec-1\n")
+        self._write(tmp_path, self._MOVED_FROM_SPEC.rel_path, "scripts/x.py: 3  # raise-approved: dec-1\n")
         with patch("scripts.checks._common.ROOT", tmp_path):
             violations = check_diff(self._MOVED_FROM_SPEC, base_reader=lambda rel: "")
         assert violations and "does not authorize" in violations[0]
@@ -581,7 +581,7 @@ class TestIncumbentSpecsUnaffectedByStateFields:
 
     def test_five_directly_importable_specs_round_trip_check_diff_against_their_own_current_text(self) -> None:
         for spec in self._SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             current_text = path.read_text(encoding="utf-8")
@@ -590,7 +590,7 @@ class TestIncumbentSpecsUnaffectedByStateFields:
                 return _text
 
             violations = check_diff(spec, base_reader=_reader)
-            assert violations == [], (spec.rel_path, violations)
+            assert violations == [], (spec.label, violations)
 
 
 class TestCoverageGrandfatheredCommentsAreNotMarkers:

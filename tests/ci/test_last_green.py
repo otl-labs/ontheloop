@@ -169,6 +169,19 @@ def test_resolve_prev_passes_over_skipped_and_timed_out(repo: Repo) -> None:
     assert lg.resolve_prev(api, repo.git, c[4], limit=1) is None
 
 
+def test_resolve_prev_settled_passes_over_a_running_full_tier(repo: Repo) -> None:
+    c = [repo.commit() for _ in range(3)]
+    api = Api()
+    api.add(c[0], step_conclusion="failure", conclusion="failure", job_conclusion="failure")
+    api.add(c[1], status="in_progress", step_conclusion="", job_conclusion="")
+    assert lg.resolve_prev(api, repo.git, c[2]) == c[1]
+    assert lg.resolve_prev(api, repo.git, c[2], settled=True) == c[0]
+    assert lg.full_tier_state(api, c[1], settled=True) == "running"
+    assert lg.full_tier_state(api, c[0], settled=True) == "started"
+    api.add(c[1], event="workflow_dispatch")
+    assert lg.full_tier_state(api, c[1], settled=True) == "started"
+
+
 def test_module_imports_only_stdlib_and_deploy_gate() -> None:
     tree = ast.parse((REPO_ROOT / "scripts/ci/last_green.py").read_text(encoding="utf-8"))
     mods = set()

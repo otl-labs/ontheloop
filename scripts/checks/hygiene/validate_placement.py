@@ -5,16 +5,41 @@ Every non-runtime route target must resolve to a git-tracked file or directory; 
 snapshot never contains an untracked/gitignored path. Duplicate topics and malformed rows
 are gate failures too. Import-safe throughout: never raises, always appends to `failed` and
 returns on any missing-file / unparseable / malformed-shape problem.
+
+A second leg reads the files that cannot import scripts.paths and so keep literal paths (otl-301#c5): every
+config/ or ontheloop/ path named in a _LITERAL_READERS file must be tracked or git-ignored. It reads whole
+lines except comments and Terraform descriptions. Not seen: a path joined from parts, a path under another checkout
+folder (main/config/...), and a tracked file that no longer holds the value its reader wants.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import re
 from pathlib import Path
 
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import contract_rel
+
+_LITERAL_READERS = (
+    ".github/*",
+    "bin/*",
+    "*.sh",
+    "*.bash",
+    "*.tf",
+    "*.hcl",
+    "*.tftpl",
+    "src/lambdas/*/manifest.yaml",
+    ".pre-commit-config.y*ml",
+)
+_NOT_READ_RE = re.compile(r"\s*(?:#|//|description +=)")
+_ROOT_PREFIX = (
+    r"(?:(?<![\w./$}~*-])/?|(?<![\w./])\./|\.\./|\$\w+/|\$\{\w+(?::?-[^}]*|%/)?\}/|\$\{(?:local|var)\.\w+\}/"
+    r"|\$\{\{ *(?:github\.workspace|env\.GITHUB_WORKSPACE) *\}\}/)"
+)
+_CONFIG_PATH_RE = re.compile(_ROOT_PREFIX + r"(?P<path>(?:config|ontheloop)/[\w./-]*)(?P<cut>[*?\[{$<%\\]?)")
 
 
 def _load_router(path: Path) -> list | str:
@@ -192,6 +217,41 @@ def _scripts_root_stray_files(tracked: set[str], allowed: set[str], globs: list[
     return strays
 
 
+def _named_config_paths(text: str) -> list[tuple[int, str, bool]]:
+    """(line, path, partial) for each config/ or ontheloop/ path; partial when a glob, variable or escape cuts it short."""
+    found: list[tuple[int, str, bool]] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if _NOT_READ_RE.match(line):
+            continue
+        for match in _CONFIG_PATH_RE.finditer(line):
+            partial = bool(match["cut"])
+            path = re.sub(r"/(?:\.?/)+", "/", match["path"])
+            found.append((number, path if partial else path.rstrip("./"), partial))
+    return found
+
+
+def _is_git_ignored(path: str) -> bool:
+    return _common.run(["git", "check-ignore", "-q", "--", path], capture_output=True, cwd=_common.ROOT).returncode == 0
+
+
+def _untracked_config_paths(tracked: set[str]) -> tuple[int, list[str]]:
+    """(paths read, findings). A partial path passes when some tracked path starts with it."""
+    examined = 0
+    findings: list[str] = []
+    for reader in sorted(t for t in tracked if any(fnmatch.fnmatch(t, g) for g in _LITERAL_READERS)):
+        try:
+            text = (_common.ROOT / reader).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            findings.append(f"{reader}: could not read it ({exc})")
+            continue
+        for line, path, partial in _named_config_paths(text):
+            examined += 1
+            known = path in tracked or any(t.startswith(path if partial else path + "/") for t in tracked)
+            if not known and not _is_git_ignored(path):
+                findings.append(f"{reader}:{line} names {path}")
+    return examined, findings
+
+
 @registry.register("validate_placement", owner="platform")
 def validate_placement(failed: list[str], router_path: Path | None = None) -> None:
     """Link-validity gate (RS-04): every docs/contracts/file-router.yaml target must
@@ -201,7 +261,7 @@ def validate_placement(failed: list[str], router_path: Path | None = None) -> No
     router_path: override for test isolation (defaults to ROOT/docs/contracts/file-router.yaml).
     """
     print("\n=== File router placement check (RS-04) ===")
-    path = router_path if router_path is not None else _common.ROOT / "docs" / "contracts" / "file-router.yaml"
+    path = router_path if router_path is not None else _common.ROOT / contract_rel("file-router.yaml")
 
     loaded = _load_router(path)
     if isinstance(loaded, str):
@@ -252,3 +312,13 @@ def validate_placement(failed: list[str], router_path: Path | None = None) -> No
         else:
             n_allowed, n_globs = len(scripts_allowed), len(scripts_globs)
             print(f"  PASS: scripts/ root within allowlist ({n_allowed} allowed, {n_globs} grandfathered).")
+
+    print("\n=== Config paths named outside Python ===")
+    examined, untracked = _untracked_config_paths(tracked)
+    if untracked:
+        failed.append(
+            "Config path literals: not a tracked path; name the file's new home, or drop the reference: "
+            + "; ".join(untracked)
+        )
+    else:
+        print(f"  PASS: {examined} config/ and ontheloop/ path(s), each tracked or git-ignored.")

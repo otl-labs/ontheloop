@@ -56,6 +56,24 @@ def _record(tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
     return work, calls
 
 
+def test_key_parameter_reads_the_checkout_it_is_given_from_any_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    homes = yaml.safe_load((ROOT / "ontheloop/settings/current_homes.yaml").read_text(encoding="utf-8"))["current_homes"]
+    for role in keyed_run.JOB_ROLES.values():
+        home = homes[keyed_run.KEY_ROW_PREFIX + role]["current_home"]
+        assert home.startswith("/secret/") and keyed_run.key_parameter(ROOT, role) == home
+    settings = tmp_path / "ontheloop/project.yaml"
+    for role in ("primary", "no_such_role"):
+        with pytest.raises(keyed_run.Refusal, match="key_parameter"):
+            keyed_run.key_parameter(tmp_path if role == "primary" else ROOT, role)
+        settings.parent.mkdir(exist_ok=True)
+        settings.write_text("schema_version: 1\n", encoding="utf-8")
+    with pytest.raises(keyed_run.Refusal, match="key_parameter"):
+        keyed_run.key_parameter(tmp_path, "primary")
+
+
 def test_record_tags_the_routed_personas_registry_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _tmp_root(tmp_path, lambda row: row.update(registry_key="canary-persona-alt"))
     work, calls = _record(tmp_path, root, monkeypatch)
@@ -140,7 +158,6 @@ def test_record_carries_reads_and_not_examined(tmp_path: Path, monkeypatch: pyte
             ("src/a.py", False), ("src/b.py", False), ("src/c.py", False), ("src/d.py", False), ("src/e.py", True)
         ),
     }
-    body["reference_hits"] = json.loads(body["reference_hits"])
     got = _record_reads(tmp_path / "b", monkeypatch, {"turns": [{"reads": reads[:2]}, {"reads": reads[2:]}]}, body)
     assert len(got["reads"]) == 4 and got["not_examined"] == ["src/b.py", "src/c.py", "src/d.py"]
     many = [{"tree": "head", "op": "list", "path": str(i), "result": "ok"} for i in range(keyed_run.MAX_READS + 5)]
@@ -238,7 +255,7 @@ def test_record_carries_run_ref_definition_hash_and_served_models(tmp_path: Path
     (work / "prepared" / "routes.json").write_text(json.dumps({"routes": [ROUTE], "plan_paths": []}))
     (work / "prepared" / f"input-{ROUTE}.json").write_text(json.dumps(GOOD))
     (work / "results").mkdir()
-    monkeypatch.setattr(keyed_run, "_telemetry", lambda env, w, results, route, ev, root: _rows_file(results, route))
+    monkeypatch.setattr(keyed_run, "_telemetry", lambda env, w, results, route, *a: _rows_file(results, route))
     raw = json.dumps({"exit_code": 0, "timed_out": False, "stdout": "{}", "events": events}).encode()
     assert keyed_run.record(ENV, work, ROOT, raw) == 0
     got = json.loads((work / "results" / f"{ROUTE}.json").read_text())
@@ -312,12 +329,12 @@ def test_run_ordinal_without_route_or_malformed_defers() -> None:
 
 
 def test_public_rows_file_is_identical_under_either_policy(tmp_path: Path) -> None:
-    golden = ROOT / "tests/fixtures/turn_capture/golden/litellm_transcripts/tool_round_with_repair.json"
-    case = json.loads(golden.read_text(encoding="utf-8"))["cases"][0]
-    (tmp_path / "events.json").write_text(json.dumps(case["events"]), encoding="utf-8")
+    golden = ROOT / "tests/fixtures/turn_capture/golden/litellm/tool_round_with_repair.json"
+    files = json.loads(golden.read_text(encoding="utf-8"))["files"]
+    (tmp_path / "events.json").write_text(files["events.json"], encoding="utf-8")
     outs = []
     for policy in ("full", "withheld"):
-        host = {**json.loads(case["host_run"]), "content_policy": policy}
+        host = {**json.loads(files["host-run.json"]), "content_policy": policy}
         (tmp_path / f"host-{policy}.json").write_text(json.dumps(host), encoding="utf-8")
         argv = ["--events", str(tmp_path / "events.json"), "--host-run", str(tmp_path / f"host-{policy}.json")]
         assert keyed_run.telemetry_rows.main([*argv, "--out", str(tmp_path / f"{policy}.json")]) == 0
@@ -383,3 +400,48 @@ def _stage_put_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyed_run, "assume_role", refuse)
     seen.clear()
     assert keyed_run.stage_put({}, "r", "b", "k", b"x", "P") == "assume" and not seen
+
+
+def test_project_ref_reads_the_settings_file(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "ontheloop").mkdir(parents=True)
+    (root / ".claude").mkdir()
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {"hooks": {"SessionStart": [{"hooks": [{"command": "bash x/session_start_log_turn.sh --project-ref=flag/ref"}]}]}}
+        )
+    )
+    project = root / "ontheloop" / "project.yaml"
+    project.write_text("schema_version: 1\nclouds:\n  aws:\n    region: eu-west-2\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) is None
+    project.write_text("schema_version: 1\nproject:\n  ref: example/project\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) == "example/project"
+    project.write_text("schema_version: 1\nproject:\n  ref: has space\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) is None
+    project.write_text("schema_version: 1\nproject: [\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) is None
+
+
+@pytest.mark.parametrize("status,content,passed", [("ok", "{}\n", True), ("absent", "{}\n", False), ("ok", None, False)])
+def test_telemetry_passes_content_only_when_ok(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, content: str | None, passed: bool
+) -> None:
+    argvs: list[list[str]] = []
+    monkeypatch.setattr(keyed_run.telemetry_rows, "main", lambda argv: argvs.append(argv) or 0)
+    work = tmp_path / "work"
+    (work / "prepared").mkdir(parents=True)
+    (work / "prepared" / "routes.json").write_text(json.dumps({"routes": [ROUTE], "plan_paths": []}))
+    (work / "prepared" / f"input-{ROUTE}.json").write_text(json.dumps(GOOD))
+    result = {"exit_code": 0, "timed_out": False, "stdout": "{}", "events": {}, "content_status": status, "content": content}
+    assert keyed_run.record({**ENV, "GITHUB_JOB": "run"}, work, ROOT, json.dumps(result).encode()) == 0
+    (argv,) = argvs
+    assert ("--content" in argv) is passed
+    staged = work / "telemetry-in" / ROUTE / "content.jsonl"
+    assert staged.exists() is passed and (not passed or staged.read_text(encoding="utf-8") == content)
+
+
+def test_telemetry_skips_content_it_cannot_encode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    argvs: list[list[str]] = []
+    monkeypatch.setattr(keyed_run.telemetry_rows, "main", lambda argv: argvs.append(argv) or 0)
+    keyed_run._telemetry({**ENV, "GITHUB_JOB": "run"}, tmp_path, tmp_path, "canary_persona", {}, ROOT, "\ud800")
+    assert "--content" not in argvs[0]

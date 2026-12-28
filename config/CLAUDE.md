@@ -2,19 +2,16 @@
 
 Loaded automatically when Claude reads or edits files in this directory. Universal rules in repo-root `CLAUDE.md` still apply.
 
-## Zones (T-1.7; port folders, Decision 301 cl.3)
-- Root: `config.yaml` (gitignored) and `config.personal.yaml`, loaded by `src.common.config`. BUNDLED into Lambda zips.
-- `lambda/<name>/`: per-Lambda payloads, BUNDLED into that Lambda's zip by `scripts/build_lambda.py`.
-- `<port>/` (`ops_verbs/`, `session_capture/`): path-role port data, never bundled but `ops_verbs/`, Lambda
-  `assets:` BUNDLED into those zips; `ops_verbs/` wakes DuckLake deploys, so holds only role files and assets
-  (tests/convergence_health/code_drift/test_ducklake_watched_assets.py). Interim: shipped files move to package
-  data (T4.40 c50, rec-6118; Decision 301 cl.1).
-- `agent/<consumer>/`: agent and CI config (DQ rules, executor prompts, verification registry, baselines). Never bundled.
+## Rule (Decision 301 cl.1-2)
+`config/` holds only this repository's own deployment and development files. A setting, instance content, a shipped
+default or schema, or one clone's state is never added here; it takes the home Decision 301 cl.1 gives it. Every
+tracked `config/` file has one home in `docs/contracts/release-classification.yaml` `destinations`; a file listed outside
+`stays` is leaving (T4.40), and the count of such entries never rises.
 
-## Invariant: config/agent/ is never Lambda-bundled
-A zip holds only root config, its `config/lambda/<name>/` payload and its manifest's port-folder assets (Decision 79 /
-CD.24). Editing `config/agent/**` changes agent and CI behaviour, never a deployed Lambda, so it does not trigger
-`/plan`'s Lambda Deployment Assessment.
+## Bundling (Decision 79 / CD.24)
+A Lambda zip holds only what its manifest lists under `assets:` and `config:`. Editing any other file here never
+reaches a deployed Lambda, so it does not trigger `/plan`'s Lambda Deployment Assessment. A folder a deploy workflow
+watches holds only path-role files and Lambda assets (tests/convergence_health/code_drift/test_ducklake_watched_assets.py).
 
 ## Sole authority (Decision 127)
 This file is the only home of `config/`'s placement and bundling rules; never restate them in a README (CD.23).

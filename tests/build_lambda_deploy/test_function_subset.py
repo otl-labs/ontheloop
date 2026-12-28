@@ -1,7 +1,7 @@
 """Tests for update_lambda_functions(only_functions=...) and --ducklake-deploy-only (hotfix
 follow-up to the 2026-07-24 ops_decisions incident): only_functions filters the deploy set, an
 unknown name raises, only_functions with only_ducklake=False raises, omitting it preserves
-all-five behaviour, and --ducklake-deploy-only performs no build/upload.
+all-functions behaviour, and --ducklake-deploy-only builds only the zips it installs and uploads nothing.
 """
 
 import json
@@ -21,6 +21,7 @@ from scripts.build_lambda_config import (
     _DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION,
     _DUCKLAKE_WRITER_FUNCTION,
 )
+from tests.build_lambda_deploy.packages import make_packages
 
 pytestmark = pytest.mark.unit
 
@@ -33,22 +34,24 @@ def _write_response() -> types.SimpleNamespace:
     return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
 
-def _side_effects(n: int) -> list:
+def _side_effects(sha: str, n: int) -> list:
     effects: list = []
     for _ in range(n):
-        effects.append(_update_response())
+        effects.append(_update_response(sha))
         effects.append(_write_response())
     return effects
 
 
 class TestOnlyFunctionsFiltersSet:
-    def test_subset_of_two_deploys_only_those_two(self):
+    def test_subset_of_two_deploys_only_those_two(self, tmp_path):
+        packages, sha = make_packages(tmp_path)
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.side_effect = _side_effects(2)
+            mock_run.side_effect = _side_effects(sha, 2)
             bd.update_lambda_functions(
                 "b",
                 "p",
                 "eu-west-2",
+                packages=packages,
                 only_ducklake=True,
                 only_functions={_DUCKLAKE_MAINTENANCE_FUNCTION, _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION},
             )
@@ -59,13 +62,15 @@ class TestOnlyFunctionsFiltersSet:
             targeted.append(cmd[cmd.index("--function-name") + 1])
         assert set(targeted) == {_DUCKLAKE_MAINTENANCE_FUNCTION, _DUCKLAKE_MAINTENANCE_SMOKE_FUNCTION}
 
-    def test_subset_of_three_deploys_only_those_three(self):
+    def test_subset_of_three_deploys_only_those_three(self, tmp_path):
+        packages, sha = make_packages(tmp_path)
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.side_effect = _side_effects(3)
+            mock_run.side_effect = _side_effects(sha, 3)
             bd.update_lambda_functions(
                 "b",
                 "p",
                 "eu-west-2",
+                packages=packages,
                 only_ducklake=True,
                 only_functions={_DUCKLAKE_WRITER_FUNCTION, _DUCKLAKE_READER_FUNCTION, _DUCKLAKE_CATALOG_DR_FUNCTION},
             )
@@ -76,13 +81,14 @@ class TestOnlyFunctionsFiltersSet:
             targeted.append(cmd[cmd.index("--function-name") + 1])
         assert set(targeted) == {_DUCKLAKE_WRITER_FUNCTION, _DUCKLAKE_READER_FUNCTION, _DUCKLAKE_CATALOG_DR_FUNCTION}
 
-    def test_omitting_only_functions_deploys_every_function_unchanged(self):
+    def test_omitting_only_functions_deploys_every_function_unchanged(self, tmp_path):
         """A subset deploy that silently intersects to empty and reports success is exactly the
         false-green this feature exists to prevent -- proven by the inverse: omitting the filter
         must still deploy every function, byte-identical to prior behaviour."""
+        packages, sha = make_packages(tmp_path)
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
-            mock_run.side_effect = _side_effects(8)
-            bd.update_lambda_functions("b", "p", "eu-west-2", only_ducklake=True, only_functions=None)
+            mock_run.side_effect = _side_effects(sha, 8)
+            bd.update_lambda_functions("b", "p", "eu-west-2", packages=packages, only_ducklake=True, only_functions=None)
         assert mock_run.call_count == 16
         targeted = []
         for idx in range(0, 16, 2):
@@ -101,28 +107,35 @@ class TestOnlyFunctionsFiltersSet:
 
 
 class TestOnlyFunctionsRaisesOnMisuse:
-    def test_unrecognised_function_name_raises(self):
+    def test_unrecognised_function_name_raises(self, tmp_path):
         """A subset deploy that silently intersects to empty and reports success would be a
         false-green -- an unrecognised name must raise, never silently deploy nothing."""
+        packages, sha = make_packages(tmp_path)
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
             with pytest.raises(ValueError, match="unrecognised"):
                 bd.update_lambda_functions(
-                    "b", "p", "eu-west-2", only_ducklake=True, only_functions={"agent-platform-not-a-real-function"}
+                    "b",
+                    "p",
+                    "eu-west-2",
+                    packages=packages,
+                    only_ducklake=True,
+                    only_functions={"agent-platform-not-a-real-function"},
                 )
         mock_run.assert_not_called()
 
-    def test_only_functions_with_only_ducklake_false_raises(self):
+    def test_only_functions_with_only_ducklake_false_raises(self, tmp_path):
         """The prod branch builds a different map; subsetting it is out of scope."""
+        packages, sha = make_packages(tmp_path)
         with patch("scripts.build_lambda.subprocess.run") as mock_run:
             with pytest.raises(ValueError, match="only_ducklake=True"):
                 bd.update_lambda_functions(
-                    "b", "p", "eu-west-2", only_ducklake=False, only_functions={_DUCKLAKE_WRITER_FUNCTION}
+                    "b", "p", "eu-west-2", packages=packages, only_ducklake=False, only_functions={_DUCKLAKE_WRITER_FUNCTION}
                 )
         mock_run.assert_not_called()
 
 
 class TestDucklakeDeployOnlyCli:
-    """scripts.build_lambda._run_ducklake_build's --ducklake-deploy-only leg: no build/upload."""
+    """scripts.build_lambda._run_ducklake_build's --ducklake-deploy-only leg: function zips only, no upload."""
 
     def _args(self, **kw):
         import argparse
@@ -142,21 +155,28 @@ class TestDucklakeDeployOnlyCli:
             setattr(ns, k, v)
         return ns
 
-    def test_deploy_only_skips_build_and_upload(self):
+    def test_deploy_only_builds_only_the_function_zips_and_uploads_nothing(self):
         import scripts.build_lambda as bl
 
         with (
             patch("scripts.build_lambda.resolve_bucket", return_value="bk"),
-            patch("scripts.build_lambda.build_ducklake_function_package") as mock_build_fn,
+            patch(
+                "scripts.build_lambda.build_ducklake_function_package", side_effect=lambda _t, _s, name: name
+            ) as mock_build_fn,
             patch("scripts.build_lambda.build_ducklake_deps_layer") as mock_build_deps,
             patch("scripts.build_lambda.build_ducklake_extensions_layer") as mock_build_ext,
             patch("scripts.build_lambda.build_pgclient_layer") as mock_build_pg,
             patch("scripts.build_lambda.upload_to_s3") as mock_upload,
             patch("scripts.build_lambda.update_lambda_functions") as mock_update,
         ):
-            bl._run_ducklake_build(self._args())
+            bl._run_ducklake_build(self._args(ducklake_functions=_DUCKLAKE_TELEMETRY_WRITER_SMOKE_FUNCTION))
 
-        mock_build_fn.assert_not_called()
+        assert [call.args[1:] for call in mock_build_fn.call_args_list] == [
+            ("ducklake_telemetry_writer", "ducklake-telemetry-writer.zip")
+        ]
+        assert mock_update.call_args.kwargs.get("packages") == {
+            "ducklake-telemetry-writer.zip": "ducklake-telemetry-writer.zip"
+        }
         mock_build_deps.assert_not_called()
         mock_build_ext.assert_not_called()
         mock_build_pg.assert_not_called()
@@ -169,6 +189,7 @@ class TestDucklakeDeployOnlyCli:
 
         with (
             patch("scripts.build_lambda.resolve_bucket", return_value="bk"),
+            patch("scripts.build_lambda.build_ducklake_function_package"),
             patch("scripts.build_lambda.update_lambda_functions") as mock_update,
         ):
             bl._run_ducklake_build(

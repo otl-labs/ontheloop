@@ -21,7 +21,7 @@ from typing import Optional
 
 from scripts.ops_portal.cache import _refresh_cache_after_write
 from scripts.ops_portal.writer_transport import _ducklake_write
-from scripts.paths import current
+from scripts.sync.ops import cache_path
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +29,12 @@ logger = logging.getLogger(__name__)
 # never a write source). Deliberately distinct from logs/.execution-plans.jsonl -- the retired executor's
 # own append-only per-revision log (deleted with it, rec-5868) -- since
 # this cache is a one-row-per-rec_id CURRENT projection (upsert_cache_row semantics, the same shape
-# as RECS_JSONL/DECISIONS_JSONL); collapsing the executor's append log onto that shape would destroy
+# as RECS_JSONL/decisions_jsonl()); collapsing the executor's append log onto that shape would destroy
 # its per-revision history.
 
 
 def execution_plans_jsonl() -> Path:
-    return current().project_root / "logs" / ".execution-plans-index.jsonl"
+    return cache_path("ops_execution_plans")
 
 
 # Columns whose DuckLake sql_type is VARCHAR-carrying-JSON (the field_semantics_static role file).
@@ -61,6 +61,7 @@ def save_execution_plan(plan_dict: dict, profile: Optional[str] = None) -> bool:
         if field_name in merged and not isinstance(merged[field_name], str):
             merged[field_name] = json.dumps(merged[field_name])
 
+    jsonl_path = execution_plans_jsonl()
     response = _ducklake_write("ops_execution_plans", merged, action="write_ops", profile=profile)
     logger.info(
         "[PORTAL] Wrote ops_execution_plans %s revision %s (%s)",
@@ -75,5 +76,5 @@ def save_execution_plan(plan_dict: dict, profile: Optional[str] = None) -> bool:
     # never reaches the wire.
     cache_record = dict(merged)
     cache_record.setdefault("id", cache_record.get("rec_id"))
-    _refresh_cache_after_write("ops_execution_plans", cache_record, response, execution_plans_jsonl())
+    _refresh_cache_after_write("ops_execution_plans", cache_record, response, jsonl_path)
     return True

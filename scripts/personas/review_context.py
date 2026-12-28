@@ -2,9 +2,10 @@
 
 Run in the prepare job with GH_TOKEN only when routes.json routes a code-class persona, else a no-op line. It writes
 prepared/review-context.json in the shape review_input reads (compare from the merge base to head, merge-base texts of the
-changed or removed Python files, the head's check runs with app id and slug, the issue comments, the author's association
-and the head ref). Any API error writes failure-<route>.json input_incomplete instead and never a partial file. The one
-stdlib GitHub client is resolve_pr.request; nothing here reads a secret but GH_TOKEN, and persona code never calls it.
+changed or removed Python files under tests/ or a source root main declares, the head's check runs with app id and slug,
+the issue comments of recorded authors, the author's association and the head ref). Any API error writes failure-<route>.json
+input_incomplete instead and never a partial file. The one stdlib GitHub client is resolve_pr.request; nothing here reads
+a secret but GH_TOKEN, and persona code never calls it.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from scripts.checks._source_roots import prefixes, require_source_roots
 from scripts.personas import resolve_pr
 from scripts.personas import route as route_mod
+from scripts.personas.wake import BOT_LOGIN
 
 CONTEXT = Path("prepared") / "review-context.json"
-BASE_PREFIXES = ("tests/", "scripts/", "src/")
 PAGE = 100
 MAX_PAGES = 10
 KEEP_BASE = ("modified", "changed", "removed", "renamed")
@@ -66,12 +68,13 @@ def _compare_diff(files: list[dict[str, Any]]) -> str:
 
 
 def _base_paths(files: list[dict[str, Any]]) -> list[str]:
+    folders = ("tests/", *prefixes(require_source_roots(route_mod.ROOT)))
     paths: list[str] = []
     for item in files:
         if item.get("status") not in KEEP_BASE:
             continue
         name = str(item.get("previous_filename") or item.get("filename"))
-        if name.endswith(".py") and name.startswith(BASE_PREFIXES) and name not in paths:
+        if name.endswith(".py") and name.startswith(folders) and name not in paths:
             paths.append(name)
     return paths
 
@@ -88,6 +91,27 @@ def _base_text(repo: str, path: str, ref: str, token: str | None) -> str | None:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
+
+
+def _recorded(repo: str, comments: list[dict[str, Any]], token: str | None) -> list[dict[str, Any]]:
+    """The comments of recorded authors, as posted and in order: resolve_pr's author rule, and the workflow bot."""
+    known: dict[tuple[str, bool, object], bool] = {}
+    kept: list[dict[str, Any]] = []
+    for comment in comments:
+        user = comment.get("user") or {}
+        login = str(user.get("login") or "")
+        if not login:
+            continue
+        bot = user.get("type") == "Bot"
+        key = (login, bot, user.get("id"))
+        if key not in known:
+            if bot:
+                known[key] = login == BOT_LOGIN
+            else:
+                known[key] = resolve_pr.is_recorded_author(repo, login, token, user.get("id"))
+        if known[key]:
+            kept.append(comment)
+    return kept
 
 
 def fetch(repo: str, resolution: dict[str, Any], token: str | None) -> dict[str, Any]:
@@ -113,7 +137,9 @@ def fetch(repo: str, resolution: dict[str, Any], token: str | None) -> dict[str,
         for r in runs
     ]
     number = int(resolution["number"])
-    comments = _json_pages(f"/repos/{repo}/issues/{number}/comments", token)
+    posted = _json_pages(f"/repos/{repo}/issues/{number}/comments", token)
+    comments = _recorded(repo, posted, token)
+    print(f"PERSONA-VERDICT review-context comments={len(comments)} left_out={len(posted) - len(comments)}")
     pull = resolve_pr.get_json(f"/repos/{repo}/pulls/{number}", token)
     pull = pull if isinstance(pull, dict) else {}
     return {

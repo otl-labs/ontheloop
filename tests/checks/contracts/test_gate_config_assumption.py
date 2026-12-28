@@ -12,7 +12,9 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import contract_rel
 from scripts.session import merge_checks
+from scripts.settings.current_homes import load_current_homes
 
 _REPO = Path(__file__).resolve().parents[3]
 _HOOK = ".claude/hooks/merge_gate.py"
@@ -32,12 +34,9 @@ def _sa18() -> dict[str, str]:
 
 def _hook_config_path() -> str:
     tree = ast.parse((_REPO / _HOOK).read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_CONFIG" for t in node.targets):
-            value = ast.literal_eval(node.value)
-            assert isinstance(value, str)
-            return value
-    raise AssertionError(f"{_HOOK} has no module-level _CONFIG string")
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "contract_rel"]
+    assert len(calls) == 1, f"{_HOOK} names its configuration contract in one contract_rel call"
+    return contract_rel(ast.literal_eval(calls[0].args[0]))
 
 
 def test_sa18_names_the_gate_config_read() -> None:
@@ -78,6 +77,7 @@ def test_sa18_cites_live_invariant_tests() -> None:
 
 def test_sa18_trips_when_gates_settings_move() -> None:
     rows = {r["id"]: r for r in _yaml(_SETTINGS)["settings"]}
+    homes = load_current_homes()
     verdict_ids = {i for i in rows if i.startswith("gates.") and i.endswith(".verdict_source")}
     expected = {f"gates.{p}.verdict_source" for p in merge_checks.PERSONA_CLASSES}
     assert verdict_ids and verdict_ids == expected, (
@@ -90,9 +90,7 @@ def test_sa18_trips_when_gates_settings_move() -> None:
     for rid in sorted(verdict_ids | set(app_rows)):
         row = rows[rid]
         assert row["homes"]["ci"] == "project_file", f"{rid} moved: restate or resolve SA-18 in the same change (T4.40 c33)"
-        assert row["this_repository"]["status"] == "open", (
-            f"{rid} resolved: restate or resolve SA-18 in the same change (T4.40 c33)"
-        )
+        assert homes[rid]["status"] == "open", f"{rid} resolved: restate or resolve SA-18 in the same change (T4.40 c33)"
         assert _HOOK in row["readers"], (
             f"{rid} no longer read by the merge gate: restate or resolve SA-18 in the same change (T4.40 c33)"
         )

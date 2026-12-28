@@ -466,6 +466,31 @@ class TestMetricEmission:
                 gc_ops_mod.gc_ops(MagicMock(), catalog="cat", data_path="s3://b/p/", dry_run=False)
 
 
+class TestReadCheckMemoryBound:
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_the_bound_is_set_before_the_read_check_and_never_on_a_dry_run(self, dry_run: bool) -> None:
+        calls = MagicMock()
+        with (
+            patch.object(gc_ops_mod, "_discover_all_tables", return_value=["t1"]),
+            patch.object(gc_ops_mod, "_current_snapshot_id", return_value=1),
+            patch.object(gc_ops_mod.maint, "_collect_file_paths", return_value={"s3://b/t1/f0.parquet": 100}),
+            patch.object(gc_ops_mod.maint, "_dry_run_cleanup_paths", return_value=[]),
+            patch.object(gc_ops_mod.maint, "_dry_run_orphan_paths", return_value=[]),
+            patch.object(gc_ops_mod.guard, "run_guarded_gc", calls.run_guarded_gc),
+            patch.object(gc_ops_mod, "_default_list_storage", return_value={"s3://b/t1/f0.parquet": 100}),
+            patch.object(gc_ops_mod.gcver, "bound_read_check_memory", calls.bound),
+            patch.object(gc_ops_mod.gcver, "verify_read_path", calls.verify),
+        ):
+            calls.run_guarded_gc.return_value = _NO_GUARD_STATS
+            calls.verify.return_value = {}
+            con = MagicMock()
+            gc_ops_mod.gc_ops(con, catalog="cat", data_path="s3://b/p/", dry_run=dry_run)
+        names = [c[0] for c in calls.method_calls]
+        assert names == ([] if dry_run else ["run_guarded_gc", "bound", "verify"])
+        if not dry_run:
+            calls.bound.assert_called_once_with(con)
+
+
 # ---------------------------------------------------------------------------
 # TestMatrixCarriesNoCatalogWideVerb -- never-weaken: no gc_ops cell, ever.
 # ---------------------------------------------------------------------------

@@ -82,7 +82,8 @@ class Scope:
             owner: dict[tuple[str, str, int], str] = {}
             for row in scoped[name]:
                 key = (row["producer"], row["event_id"], row["parser_version"])
-                owner[key] = min(owner.get(key, row["session_id"]), row["session_id"])
+                session_id: str = row["session_id"]
+                owner[key] = min(owner.get(key, session_id), session_id)
             self.conflicts |= {(owner[key], name, *key) for key in conflicted}
 
     def rows(self, table: str, session_id: str) -> list[Row]:

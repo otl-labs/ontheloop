@@ -88,9 +88,13 @@ def covered(api: Any, git: Git, sha: str, *, ref: str = "origin/main") -> bool:
     return green is not None and (sha == green or git.ok("merge-base", "--is-ancestor", sha, green))
 
 
-def full_tier_state(api: Any, sha: str) -> str:
-    """'started', 'skipped' or 'absent' for the commit's ci.yml main-validate runs read at their latest attempt."""
-    skipped = False
+def full_tier_state(api: Any, sha: str, *, settled: bool = False) -> str:
+    """'started', 'skipped' or 'absent' for the commit's ci.yml main-validate runs read at their latest attempt.
+
+    With settled=True only a completed full-tier step counts as started; 'running' when no run has one and a step has
+    not completed.
+    """
+    skipped = running = False
     for event in EVENTS:
         for run in _runs(api, sha, event):
             job = _latest_job(api, run)
@@ -99,18 +103,22 @@ def full_tier_state(api: Any, sha: str) -> str:
                 continue
             if step.get("conclusion") == "skipped":
                 skipped = True
-            elif step.get("status") in ("in_progress", "completed") and not (
-                job.get("conclusion") in _ABORTED or step.get("conclusion") in _ABORTED
-            ):
+            elif job.get("conclusion") in _ABORTED or step.get("conclusion") in _ABORTED:
+                continue
+            elif settled and step.get("status") != "completed":
+                running = True
+            elif step.get("status") in ("in_progress", "completed"):
                 return "started"
+    if running:
+        return "running"
     return "skipped" if skipped else "absent"
 
 
-def resolve_prev(api: Any, git: Git, head: str, *, limit: int = 50) -> Optional[str]:
+def resolve_prev(api: Any, git: Git, head: str, *, limit: int = 50, settled: bool = False) -> Optional[str]:
     """Nearest first-parent ancestor of head (head excluded) whose full tier started; None past the cap."""
     shas = git.out("rev-list", "--first-parent", "-n", str(limit + 1), head).split()[1:]
     for sha in shas:
-        if full_tier_state(api, sha) == "started":
+        if full_tier_state(api, sha, settled=settled) == "started":
             return sha
     return None
 

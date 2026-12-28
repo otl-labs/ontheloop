@@ -77,11 +77,12 @@ def test_gating_keeps_what_the_capture_parser_reads() -> None:
             assert not token.strip("\"'").endswith((".py", ".sh")), token
     for _, command in _commands(_settings()["hooks"]):
         assert hook_name({"command": mod.gated(command)}) == hook_name({"command": command})
-    pin = next(c for e, c in _commands(_settings()["hooks"]) if e == "SessionStart" and "--project-ref=" in c)
+    pin = next(c for e, c in _commands(_settings()["hooks"]) if e == "SessionStart" and "session_start_log_turn" in c)
     assert '"$CLAUDE_PROJECT_DIR/.claude/hooks/' in pin
     attachment = {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart"}
     record: dict[str, Any] = {"type": "attachment", "uuid": "h1", "timestamp": "2026-01-01T00:00:00.000Z"}
-    record["attachment"] = {**attachment, "command": mod.gated(pin)}
+    ref_stderr = "[session_start_log_turn] capture pin project_ref=ontheloop\n"
+    record["attachment"] = {**attachment, "command": mod.gated(pin), "stderr": ref_stderr}
     prompt = {"type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:01.000Z", "message": {"content": "hi"}}
     body = "".join(json.dumps(r) + "\n" for r in (record, prompt))
     assert project_ref_pin(MemTree({f"{SID}.jsonl": body})) == "ontheloop"
@@ -153,6 +154,12 @@ def test_the_marketplace_lists_the_claude_dir_as_the_ontheloop_plugin() -> None:
     assert not (ROOT / ".claude" / "bin").exists(), "claude.ai refuses a plugin with a top-level bin/ directory"
 
 
+@pytest.fixture(autouse=True)
+def _project_dir_is_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ROOT))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+
 def _plugin_root(tmp_path: Path, hooks: dict[str, Any]) -> Path:
     (tmp_path / "hooks").mkdir(parents=True)
     (tmp_path / "hooks" / "hooks.json").write_text(json.dumps(hooks), encoding="utf-8")
@@ -196,8 +203,10 @@ def test_check_warns_on_an_unreadable_plugin_and_the_cli_always_exits_0(tmp_path
 
 def test_render_rewrites_the_hooks_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = load()
-    target = tmp_path / "hooks.json"
-    monkeypatch.setattr(mod, "HOOKS_FILE", target)
+    target = tmp_path / ".claude" / "hooks" / "hooks.json"
+    target.parent.mkdir(parents=True)
+    (tmp_path / ".claude" / "settings.json").write_text(SETTINGS.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     assert mod.main(["render"]) == 0
     assert json.loads(target.read_text(encoding="utf-8")) == mod.render(_settings())
     assert mod.main(["bogus"]) == 1

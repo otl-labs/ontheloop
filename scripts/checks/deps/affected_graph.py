@@ -9,7 +9,7 @@ graph rather than from test text:
     transitive residue, and the import distance the residue's cap ranks on.
   * TESTS-TREE DIRECT-IMPORTER SCAN (_tests_tree_import_closure_channel, VTS-01) -- the same
     "direct importer" signal for changed tests/**-tree helper modules, which build_graph()'s
-    roots=("src", "scripts") extraction never gives predecessors for.
+    source-root extraction never gives predecessors for.
   * MIRROR MAP (_mirror_map_channel, roster item 3) -- read-only use of
     scripts.test_coverage_checker.map_source_to_test().
 
@@ -31,6 +31,7 @@ from pathlib import Path
 
 import networkx as nx
 
+from scripts.checks._source_roots import SourceRoot, prefixes
 from scripts.dependency_graph import _file_to_module, build_graph
 from scripts.test_coverage_checker import map_source_to_test
 
@@ -56,10 +57,10 @@ def _dotted_name(path: str) -> str | None:
     return ".".join(parts)
 
 
-def _is_changed_source_py(path: str, roots: tuple[str, ...]) -> bool:
-    """A non-test .py file under src/ or scripts/ -- the import-closure/mirror-map channels'
+def _is_changed_source_py(path: str, roots: tuple[str, ...], source: tuple[SourceRoot, ...]) -> bool:
+    """A non-test .py file under a declared source root -- the import-closure/mirror-map channels'
     candidate set."""
-    return path.endswith(".py") and (path.startswith(("src/", "scripts/"))) and not edited_test_re(roots).match(path)
+    return path.endswith(".py") and path.startswith(prefixes(source)) and not edited_test_re(roots).match(path)
 
 
 def _is_changed_tests_helper_py(path: str, roots: tuple[str, ...]) -> bool:
@@ -147,7 +148,7 @@ def _tests_tree_import_closure_channel(
     tests/fixtures/**, Decision 131's sanctioned shared-helper home).
 
     scripts.dependency_graph.build_graph()'s first-party import extraction
-    (extract_first_party_imports roots=("src", "scripts")) never targets "tests." modules, so a
+    (extract_first_party_imports over the declared source roots) never targets "tests." modules, so a
     tests/fixtures/x.py file IS a graph node but graph.predecessors() on it is always empty --
     _import_closure_channel above cannot see these edges no matter how its candidate set is
     widened. Fixing that root cause lives in scripts/dependency_graph.py, outside this plan's
@@ -176,16 +177,38 @@ def _tests_tree_import_closure_channel(
     return hits
 
 
+def _registry_dispatching(changed: Path, repo_root: Path) -> Path | None:
+    """The registry.py that runs `changed`, or None when `changed` is not a registered check.
+
+    A check is registered by the quoted dotted module name in its domain package's _manifest.py (docs/contracts/
+    check-manifest.yaml), and the registry one level up runs every manifest's entries."""
+    manifest = changed.parent / "_manifest.py"
+    registry = changed.parent.parent / "registry.py"
+    dotted = _file_to_module(changed, repo_root)
+    if dotted is None or not manifest.is_file() or not registry.is_file():
+        return None
+    try:
+        quoted = f'"{dotted}"' in manifest.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return registry if quoted else None
+
+
 def _mirror_map_channel(changed_source_files: list[str], repo_root: Path) -> set[str]:
     """Read-only use of scripts.test_coverage_checker.map_source_to_test() (channel 3).
 
     Concern-split mappings resolve to test package directories. Expand those packages to
     individual test modules here so the affected-set cap and downstream reactive pytest probes
     operate on their documented one-module-per-entry grain.
+
+    A changed registered check also selects the mirror tests of the registry that runs it. Those tests are otherwise
+    transitive residue, which a wide diff or one more nearer test elsewhere defers.
     """
+    sources = {repo_root / f for f in changed_source_files}
+    sources |= {registry for source in sources if (registry := _registry_dispatching(source, repo_root))}
     hits: set[str] = set()
-    for f in changed_source_files:
-        result = map_source_to_test(repo_root / f)
+    for source in sources:
+        result = map_source_to_test(source)
         if result is None:
             continue
         if result.suffix == ".py":

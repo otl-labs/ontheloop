@@ -1,0 +1,230 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dependabot-harden-runner-ungrouped
+intent: >-
+  Keep the persona egress filter (step-security/harden-runner, pinned exactly by config/persona_verdict_egress.yaml)
+  out of Dependabot's github-actions minor-and-patch group, so a harden-runner release arrives as its own red PR
+  instead of turning the whole grouped action bump red, and guard the exclusion in the Dependabot config check by
+  reading the action name from the egress config rather than restating it.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-dependabot-harden-runner-ungrouped.yaml
+phase: >-
+  ad_hoc_rec (rec-6013, Medium, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped.
+  No exit criterion closed. Dependabot config, one check leg, its manifest globs and tests; no Lambda-packaged file,
+  no workflow edit, no deploy: V2.
+cites: [dec:170, dec:301, dec:99]
+scope:
+  - file: .github/dependabot.yml
+    action: Modify
+    purpose: >-
+      The github-actions entry's minor-and-patch group gains exclude-patterns ["step-security/harden-runner"] with a
+      short comment naming the exact pin in config/persona_verdict_egress.yaml and the rec-6364 re-pin procedure as
+      the way a harden-runner bump lands. No other entry changes; cooldown stays 7 days.
+  - file: scripts/checks/ci_guards/validate_dependabot_config.py
+    action: Modify
+    purpose: >-
+      Third leg: every group of every github-actions entry carries exclude-patterns naming the egress filter action,
+      read from config/persona_verdict_egress.yaml filter.action (never a restated literal), and no ignore rule of
+      a github-actions entry covers that action, by name or by wildcard, so the exclusion cannot quietly become an
+      ignore. The PASS label names the action: github-actions group '<name>' excludes <filter.action>. The leg runs
+      beside the cooldown leg, after the config parses. The denylist leg stays pip-only. Module docstring gains one
+      paragraph for the leg; examined() keeps its unit and its declaration on every exit path (Decision 170).
+      Outcome per input form, every FAIL through _report:
+      egress config unreadable, not YAML or not a mapping, or filter.action missing, empty or not a string: FAIL;
+      updates not a list: return, as the cooldown leg does; no github-actions entry: the cooldown leg already FAILs it;
+      groups absent: PASS (nothing is grouped); groups not a mapping, or a group not a mapping: FAIL;
+      exclude-patterns absent, not a list, or without the exact action name (a wildcard such as step-security/*
+      included): FAIL;
+      ignore absent: PASS; ignore not a list, or a rule not a mapping: FAIL;
+      an ignore rule whose dependency-name matches the action (fnmatch.fnmatchcase on both sides lowercased, as
+      GitHub documents * as zero or more characters, so step-security/* and * match): FAIL, also when the rule is narrowed
+      by versions or update-types; a rule with no dependency-name, or one that is not a string: FAIL (it can cover every
+      action); a rule whose dependency-name does not match: PASS;
+      an allow list is not read: PASS, accepted, since none exists and one that drops the action also keeps it ungrouped.
+    new_imports: []
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: >-
+      validate_dependabot_config's pre_globs gain config/persona_verdict_egress.yaml, so a change to the pinned
+      action name re-runs the check in --pre. NEAR_CAP (499 of 500 SLOC at main 9bfa24e): the one added glob line
+      lands at 500. Relief step: the build re-measures at its start; if another plan has grown the file past 499,
+      the build stops and sends the plan owner a plan-defect report (no budget raise, no dropped glob).
+  - file: tests/checks/ci_guards/test_validate_dependabot_config.py
+    action: Modify
+    purpose: >-
+      _write also writes a minimal config/persona_verdict_egress.yaml (filter.action), and _VALID_CONFIG's
+      github-actions group gains the matching exclude-patterns, which keeps the four fixture-pass tests green (a
+      planning trial measured exactly those four red without it). test_non_pip_ecosystem_group_is_never_examined keeps
+      its assertion; its docstring says the actions group carries no pip denylist name and still passes. New node in
+      TestPassPath, test_dependabot_keeps_harden_runner_out_of_grouped_updates, reads the real dependabot.yml and egress
+      config and asserts that at least one github-actions group exists and that every one excludes filter.action. New
+      class TestActionsExclusionLeg - group without the exclusion fails; exclusion naming another action fails; ignore
+      rule naming the action fails; unreadable egress config fails; missing or empty filter.action fails; pre_globs
+      include the egress config; an
+      ignore rule matching by wildcard (parametrized over step-security/* and *) fails; an ignore rule without a string
+      dependency-name fails; a malformed ignore block (not a list, rule not a mapping) fails; an ignore rule for another
+      action passes; a non-string filter.action fails; groups or a group that is not a mapping fails.
+bundled_recommendations: [rec-6013]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - .github/dependabot.yml's github-actions minor-and-patch group lists step-security/harden-runner under exclude-patterns.
+  - validate_dependabot_config fails a fixture whose github-actions group lacks the action config/persona_verdict_egress.yaml filter.action names, and passes the real repository.
+  - validate_dependabot_config fails a fixture whose github-actions entry ignores that action by exact name or by wildcard.
+  - The check reads the action name from config/persona_verdict_egress.yaml; no harden-runner literal is added to the check module.
+  - After merge, Dependabot's github-actions update job definition carries the exclusion, and the first grouped github-actions update after harden-runner v2.24.1 leaves its 7-day cooldown does not include harden-runner.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new leg's nodes and the real-repository node (red before - the nodes do not exist on main).
+    command: bin/venv-python -m pytest tests/checks/ci_guards/test_validate_dependabot_config.py::TestActionsExclusionLeg tests/checks/ci_guards/test_validate_dependabot_config.py::TestPassPath::test_dependabot_keeps_harden_runner_out_of_grouped_updates -q
+    expected: exit 0, no failures
+    fix_if: a node fails (fix the check or the config, never the test's expectation)
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_dependabot_config runs the same assertion against the real files on every full tier and on every --pre that touches them; the test file's existing records already stand as graduated guards.
+  - step: 2
+    phase: pre-deploy
+    action: The check alone against the real repository.
+    command: |-
+      bin/venv-python -c "
+      from scripts.checks.ci_guards.validate_dependabot_config import validate_dependabot_config
+      failed = []
+      validate_dependabot_config(failed)
+      print('DEPENDABOT_CONFIG_FAILED', len(failed))
+      "
+    expected: the PASS line for the github-actions exclusion leg names step-security/harden-runner and the final line reads DEPENDABOT_CONFIG_FAILED 0
+    fix_if: the leg fails (dependabot.yml lacks the exclusion) or does not print (leg not wired)
+    hermetic: true
+    expected_literals: ["DEPENDABOT_CONFIG_FAILED 0", "step-security/harden-runner"]
+    graduation: waive
+    graduation_waiver_reason: validate_dependabot_config is a registered --pre check; this is that check invoked alone.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Fast tier. Identity and limits - the build session, through bin/venv-python; the 5-minute --pre budget.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR; adds no new guard.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Full tier, then HEAD attestation, after the commit and rebase, before push (handoff_policy). Identity and limits -
+      the build session, through bin/venv-python, as one background task (timeout 7200000 ms).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure -- fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Dependabot read-back, two readings. (a) A github_actions run created after the merge carries the exclusion in its
+      job definition. (b) After the first weekly run past v2.24.1's cooldown (Monday 2026-12-28 ~07:13Z), harden-runner
+      is in no grouped PR. The row's evidence_url is the run that shows (a), created on or after 2026-12-28.
+      Identity and limits - a session's own gh login with read access to this repository, GET requests only; at most the
+      3 newest completed github_actions runs among the 100 newest dynamic runs, and the 100 newest PRs.
+    command: |-
+      R=repos/otl-labs/ontheloop; T=$(mktemp -d); gh api "$R/actions/runs?event=dynamic&per_page=100" --jq '[.workflow_runs[] | select(.status == "completed") | select(.name | startswith("github_actions in /"))][:3][] | "\(.id) \(.created_at) \(.html_url)"' | while read -r id at url; do gh api "$R/actions/runs/$id/logs" > "$T/$id.zip"; echo "RUN $at $url"; unzip -p "$T/$id.zip" | grep -oE '"dependency-groups":.*"dependency-group-to-refresh"' | sort -u; done; gh api "$R/pulls?state=all&per_page=100" --jq '.[] | select(.user.login == "dependabot[bot]") | select(.head.ref | startswith("dependabot/github_actions/")) | "PR \(.number) \(.created_at) \(.state) names_harden_runner=\(.body | contains("step-security/harden-runner")) \(.title)"'
+    expected: >-
+      a RUN line dated 2026-12-28 or later whose minor-and-patch rules show exclude-patterns with
+      step-security/harden-runner, and no PR titled for the minor-and-patch group and created or open after the merge
+      with names_harden_runner=true; a harden-runner bump, if offered, is its own PR and is red on pr-validate by design
+    fix_if: >-
+      the rules lack exclude-patterns (Dependabot did not read the merged config) or a grouped PR names harden-runner
+      (report to the plan owner); no github_actions run since the merge by the due date is UNPROVEN, never PASS
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Only Dependabot's own update jobs on main read the merged config; no pre-merge run exercises it.
+    after_merge_due_days: 10
+    graduation: not-applicable
+test_obligations:
+  - source: .github/dependabot.yml
+    behavior: the github-actions minor-and-patch group excludes the egress filter action
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_dependabot_config.py::TestPassPath::test_dependabot_keeps_harden_runner_out_of_grouped_updates
+    red_green_expectation: red before (main has no exclude-patterns on the github-actions group), green after
+  - source: scripts/checks/ci_guards/validate_dependabot_config.py
+    behavior: a github-actions group that does not exclude filter.action fails the check
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_dependabot_config.py::TestActionsExclusionLeg::test_github_actions_group_without_filter_action_exclusion_fails
+    red_green_expectation: red before (no such leg), green after
+  - source: scripts/checks/ci_guards/validate_dependabot_config.py
+    behavior: an ignore rule whose dependency-name covers filter.action by wildcard fails the check
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_dependabot_config.py::TestActionsExclusionLeg::test_wildcard_ignore_rule_covering_filter_action_fails
+    red_green_expectation: red before (no such leg), green after
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: an edit to config/persona_verdict_egress.yaml selects validate_dependabot_config in --pre
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_dependabot_config.py::TestActionsExclusionLeg::test_pre_globs_include_the_egress_config
+    red_green_expectation: red before (glob absent), green after
+constraints:
+  - No workflow or egress config edit; the harden-runner pin stays v2.24.0 (a re-pin is its own plan, as rec-6364 was).
+  - No restated harden-runner literal in the check; filter.action is the single source (DRY).
+  - Decision 99 precedent - an excluded name costs one standalone Dependabot PR that stays red and serves as the new-release signal.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout: FLAGS_FOUND (round 1). CITE: 99, 170, 301. RELATED: 226, 169, 187, 281, 128, 235, 299, 279, 224, 55, 245, 288, 163, 132, 244. Serves NS.9 2/5; engaged NS.9, NS.8. Decisions triaged: 258 of 258. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3 (T2.54, T2.53, T4.23)."
+  - "Scout NOTE contradict:254 (cl.6: past the SLO an alarm replaces the block on new plans): red-main-recovery.yaml rule 1 and red_overlap still block until rec-5108 lands; disposition: operator card 2026-12-22 09:08Z (thread cmsg_013uUnYHc1Muc8Nd9vFP7qXy7CaNzBF9qyTTueYLFkA33m) chose 'Go ahead, files don''t overlap': the build proceeds past SLO-breached reds that share no scope file."
+  - "Planning trial (2026-12-22, main 5ea1f06b, scratch worktree, discarded): the three non-test edits give step 2 its expected output, _manifest.py measures 500 SLOC and validate_sloc_limits passes. Step 5's command, run the same day, prints rules with no exclude-patterns (red before); the pip job definition prints its exclude-patterns in the same field (run 50749427867), so the reading can show the change."
+  - "Decided with notice (blind Fable consult, advisor-brief/ADVICE.md in /mnt/project-files/dependabot-harden-runner-ungrouped/): exclude-patterns over ignore (Decision 99 precedent; rec-5455, which tracks the vendor, closes on rec-6364's acceptance, so the standalone PR is the release signal); a second github-actions entry is not possible (duplicate ecosystem/directory). The auto-merge script still arms the standalone PR; the egress sha guard is the single control that keeps it red (accepted; no _DENIED_DEPENDENCIES entry, which would force pip-group noise)."
+  - "Cause (checked 2026-12-22): #2714 (red 12-03..12-20, closed) held harden-runner in the group; #3137 (opened 12-20 after rec-6364's re-pin #3123 0c903dbd) omits it only because v2.24.1 was inside the 7-day cooldown (Dependabot run 50749430993 log: Available 2.24.1, Found acceptable version outside cooldown 2.24.0)."
+  - "Date: the first github_actions run after v2.24.1 clears cooldown (scheduled Monday 2026-12-28 ~07:13Z, or any earlier recreate) puts 2.24.1 into the group and the egress guard reds pr-validate again. Target: merge before 2026-12-25."
+  - "#3137 is not blocked by harden-runner (it names none); it needed the operator's code-owner review, given 2026-12-22 13:30Z. Its persona-verdict/code_reviewer red ('author not on allowlist', Decision 309) is not a required check. Nothing here depends on it."
+  - "red_overlap at draft (2026-12-22 ~09:2xZ, main 9bfa24e): blocked, slo_breached rec-6261, rec-6423, rec-6424, rec-6432, rec-6465, rec-6466, shared paths none for each. Deferral rationale: none is this plan's repair and none touches a scope file; their repairs stay with their planners. Re-run 13:33Z on main 5ea1f06b: same verdict without rec-6261, shared none. Operator card 2026-12-22 09:08Z: the build goes ahead past these reds; it re-runs red_overlap at start and before merge and stops only if a red shares a scope file."
+  - "Kept graduated shards (unchanged nodes, no edit): dependabot-denylist-excluded-from-pip-groups, dependabot-real-config-excludes-denylisted-deps."
+  - "Unbuilt plans sharing files (whichever builds second rebases): PLAN-ci-rca-taxonomy-split (_manifest.py, test_validate_dependabot_config.py), PLAN-persona-host-onto-resolver (_manifest.py)."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:4a1de833e2a813a2c4c3a92160ba039a14ceaba8f8997724bc760b4ec34bc141
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 0
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157700660638"
+    category_consistency: []
+    findings:
+      - {id: "5c:scope:scripts/checks/ci_guards/validate_dependabot_config.py", severity: blocking, origin: judgement, anchor: "scope:scripts/checks/ci_guards/validate_dependabot_config.py", subject: "the leg leaves a wildcard ignore rule, a malformed ignore block and a non-string filter.action undecided, and the live steps name no identity or limits", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/157715401547"
+    category_consistency: []
+    findings:
+      - {id: "12n:scope:scripts/checks/ci_guards/_manifest.py", severity: nit, origin: judgement, anchor: "scope:scripts/checks/ci_guards/_manifest.py", subject: "if _manifest.py measures past 499 at build start, stop and report to the plan owner; that stop is the agreed amendment path, never a raise or a dropped glob", disposition: build-note}
+      - {id: "5c:scope:scripts/checks/ci_guards/validate_dependabot_config.py", severity: nit, origin: judgement, anchor: "scope:scripts/checks/ci_guards/validate_dependabot_config.py", subject: "the leg's docstring paragraph names an allow list on a github-actions entry as a known unguarded path (it could silence the standalone PR)", disposition: build-note}
+      - {id: "12c-1:test_obligations[3]", severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "use test_obligations' exact node names; the pre_globs node also asserts through the scripts.validate --pre selector that an egress config change selects the check", disposition: build-note}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "add a TestActionsExclusionLeg node asserting the check module source holds no harden-runner literal, docstring included", disposition: build-note}
+      - {id: "5d:scope:scripts/checks/ci_guards/validate_dependabot_config.py", severity: nit, origin: judgement, anchor: "scope:scripts/checks/ci_guards/validate_dependabot_config.py", subject: "the docstring says examined() counts pip groups by design, so the github-actions leg does not change the count", disposition: build-note}
+      - {id: "5d:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "in step 5, any github_actions run created after the merge proves reading (a); the 2026-12-28 date is needed for reading (b) only", disposition: build-note}
+      - {id: "10:scope:scripts/checks/ci_guards/validate_dependabot_config.py", severity: nit, origin: judgement, anchor: "scope:scripts/checks/ci_guards/validate_dependabot_config.py", subject: "the FAIL detail for a missing exclusion says the action must be written by its exact name, not a wildcard", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Re-run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-dependabot-harden-runner-ungrouped.yaml; go ahead unless a red's shared paths name a scope file (operator card 2026-12-22 09:08Z allows SLO-breached reds that share no file).
+  - .github/dependabot.yml -- add exclude-patterns ["step-security/harden-runner"] to the github-actions minor-and-patch group, with the comment its scope row names.
+  - scripts/checks/ci_guards/validate_dependabot_config.py -- add the github-actions exclusion leg reading filter.action from config/persona_verdict_egress.yaml, with the outcome its scope row states for each input form; docstring paragraph; examined() on every exit path.
+  - scripts/checks/ci_guards/_manifest.py -- add config/persona_verdict_egress.yaml to the check's pre_globs.
+  - tests/checks/ci_guards/test_validate_dependabot_config.py -- fixture egress config in _write; class TestActionsExclusionLeg with the nodes the scope row names; the real-repo node in TestPassPath.
+  - Execute Verification Plan steps 1-4 -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
+  - The build PR sets implementation_declared and carries no Resolves trailer (proof-gated, docs/contracts/post-merge-proof.yaml).
+  - On or after Monday 2026-12-28 ~08:00Z run step 5, then open the proof PR (docs/plans/proof/dependabot-harden-runner-ungrouped.yaml) carrying Resolves rec-6013.
+  - 'Report: what was implemented, verification results'

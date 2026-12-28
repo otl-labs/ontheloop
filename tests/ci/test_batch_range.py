@@ -45,7 +45,7 @@ def make_chain(root: Path, kinds: list[str]) -> list[str]:
 
 
 def job(kind: str, jid: int, start: int = 0, end: int = 600, step_end: int | None = None) -> dict[str, Any]:
-    """kind: success | failed | plans_only | timeout | step_cancelled | pending_cancel | running."""
+    """kind: success | failed | plans_only | timeout | frozen | step_cancelled | pending_cancel | running."""
     iso = lambda s: f"2026-12-01T00:{s // 60:02d}:{s % 60:02d}Z"  # noqa: E731
     step = {
         "name": FULL_TIER_STEP,
@@ -55,6 +55,7 @@ def job(kind: str, jid: int, start: int = 0, end: int = 600, step_end: int | Non
         "completed_at": iso(step_end or end),
     }
     base = {"id": jid, "name": FULL_TIER_JOB, "runner_id": 7, "started_at": iso(start), "completed_at": iso(end)}
+    base["created_at"] = iso(start)
     if kind == "plans_only":
         step.update(conclusion="skipped")
     elif kind == "failed":
@@ -63,17 +64,21 @@ def job(kind: str, jid: int, start: int = 0, end: int = 600, step_end: int | Non
     elif kind == "timeout":
         step.update(conclusion="cancelled")
         base["conclusion"] = "cancelled"
+    elif kind == "frozen":
+        step.update(status="in_progress", conclusion=None, completed_at=None)
+        base["conclusion"] = "cancelled"
     elif kind == "step_cancelled":
         step.update(conclusion="cancelled")
         base["conclusion"] = "success"
     elif kind == "pending_cancel":
         return {**base, "runner_id": None, "conclusion": "cancelled", "steps": []}
     elif kind == "running":
-        step.update(status="in_progress", conclusion=None)
+        step.update(status="in_progress", conclusion=None, completed_at=None)
         base["conclusion"] = None
     else:
         base["conclusion"] = "success"
     range_step = {"name": br.RANGE_STEP, "status": "completed", "conclusion": "success"}
+    range_step.update(started_at=iso(start), completed_at=iso(start))
     return {**base, "steps": [range_step, step]}
 
 
@@ -103,6 +108,11 @@ class FakeApi:
         }
         self.runs.setdefault(sha, []).append(run)
         return run
+
+    def rerun(self, run_id: int, kind: str, start: int, end: int) -> None:
+        run = self._run(run_id)
+        run["run_attempt"] += 1
+        run["jobs"][run["run_attempt"]] = job(kind, run_id * 10 + run["run_attempt"], start=start, end=end)
 
     def _run(self, run_id: int) -> dict[str, Any]:
         return next(r for rs in self.runs.values() for r in rs if r["id"] == run_id)
@@ -150,6 +160,17 @@ def test_prev_is_nearest_started_ancestor(tmp_path: Path) -> None:
     assert list(rec) == list(br.RECORD_FIELDS) and rec["alarm_fields"] == "readable"
 
 
+def test_prev_passes_over_a_run_still_in_flight(tmp_path: Path) -> None:
+    """A re-run attempt sits outside the group and can still abort, so it is never the batch's prev."""
+    shas = make_chain(tmp_path, [SRC] * 4)
+    api = FakeApi()
+    api.add(shas[0], 1, "success")
+    api.add(shas[1], 2, "running", attempt=2, prior="failed")
+    api.add(shas[2], 3, "pending_cancel")
+    rec = resolve(api, tmp_path, shas[3])
+    assert rec["prev"] == shas[0] and rec["commits"] == shas[1:] and rec["range_status"] == "resolved"
+
+
 def test_unresolved_prev_widens_to_last_green(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     shas = make_chain(tmp_path, [SRC] * 4)
     api = FakeApi()
@@ -193,17 +214,18 @@ def test_alarm_field_read_error_keeps_exit_zero(
 
 
 def test_aborted_lists_started_then_timed_out_or_cancelled(tmp_path: Path) -> None:
-    shas = make_chain(tmp_path, [SRC] * 6)
+    shas = make_chain(tmp_path, [SRC] * 7)
     api = FakeApi()
     api.add(shas[0], 1, "success")
     api.add(shas[1], 2, "timeout")
     api.add(shas[2], 3, "step_cancelled")
     api.add(shas[3], 4, "pending_cancel")
-    api.add(shas[4], 5, "success")
+    api.add(shas[4], 5, "frozen")
+    api.add(shas[5], 6, "success")
+    rec = resolve(api, tmp_path, shas[6])
+    assert rec["prev"] == shas[5]
     rec = resolve(api, tmp_path, shas[5])
-    assert rec["prev"] == shas[4]
-    rec = resolve(api, tmp_path, shas[4])
-    assert rec["prev"] == shas[0] and rec["aborted"] == [shas[1], shas[2]]
+    assert rec["prev"] == shas[0] and rec["aborted"] == [shas[1], shas[2], shas[4]]
 
 
 def test_oldest_uncovered_age_counts_from_first_commit_after_last_green(tmp_path: Path) -> None:
@@ -280,63 +302,109 @@ def test_module_imports_only_stdlib_and_ci_neighbours() -> None:
     assert not [m for m in extra if m.startswith("scripts") and m not in allowed], extra
 
 
-def _note(job_id: int, prev: str, commits: int = 1) -> list[dict[str, str]]:
+def _note(prev: str, commits: int = 1) -> list[dict[str, str]]:
     return [{"title": br.NOTICE_TITLE, "message": f"range_status=resolved prev={prev} commits={commits}"}]
 
 
-def _observe(api: FakeApi, capsys: pytest.CaptureFixture, **kw: Any) -> tuple[int, str]:
+def _observe(api: FakeApi, root: Path, capsys: pytest.CaptureFixture, **kw: Any) -> tuple[int, str]:
     ns = argparse.Namespace(since="2026-12-01T00:00:00Z", until="2026-12-02T00:00:00Z", first=False, baseline=False)
     for k, v in kw.items():
         setattr(ns, k, v)
-    rc = br.cmd_observe(ns, api)
+    rc = br.cmd_observe(ns, api, Git(str(root)))
     return rc, capsys.readouterr().out
 
 
-def test_observe_flags_overlap_and_broken_chain(capsys: pytest.CaptureFixture) -> None:
+def test_observe_flags_overlap_and_broken_chain(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    c = make_chain(tmp_path, [SRC, SRC, PLANS, SRC, SRC, SRC, SRC])
     api = FakeApi()
-    api.add("a1", 1, "success", start=0, end=600)
-    api.add("a2", 2, "plans_only", start=700, end=720)
-    api.add("a3", 3, "timeout", start=800, end=1400)
-    api.add("a4", 4, "pending_cancel")
-    api.add("a5", 5, "success", start=1500, end=2100)
-    api.notes[51] = _note(51, "a1", 4)
-    api.notes[11] = _note(11, "a0")
-    rc, out = _observe(api, capsys)
+    api.add(c[1], 1, "success", start=0, end=600)
+    api.add(c[2], 2, "plans_only", start=700, end=720)
+    api.add(c[3], 3, "timeout", start=800, end=1400)
+    api.add(c[4], 4, "pending_cancel")
+    api.add(c[5], 5, "success", start=1500, end=2100)
+    api.notes[51] = _note(c[1], 4)
+    api.notes[11] = _note(c[0])
+    rc, out = _observe(api, tmp_path, capsys)
     assert rc == 0 and "max_overlap=1" in out and "prev_chain_ok=True" in out
     assert "started=2 plans_only_runs=1 aborted_runs=1" in out and "batched_out=1" in out
-    assert "multi_merge_run run=5 commits=4 full_tier=success" in out
-    api.notes[51] = _note(51, "a3", 4)
-    rc, out = _observe(api, capsys)
+    assert "multi_merge_run run=5 commits=4 full_tier=success" in out and "largest_batch=4" in out
+    assert f"aborted_run run=3 head={c[3]}" in out and "items=5 passed=5 red=0 unaccounted=0" in out
+    api.notes[51] = _note(c[3], 4)
+    rc, out = _observe(api, tmp_path, capsys)
     assert rc == 1 and "prev_chain_ok=False" in out
-    api.notes[51] = _note(51, "a1", 4)
-    api.add("a6", 6, "success", start=1600, end=2000)
-    rc, out = _observe(api, capsys)
+    api.notes[51] = _note(c[1], 4)
+    api.add(c[6], 6, "success", start=1600, end=2000)
+    rc, out = _observe(api, tmp_path, capsys)
     assert rc == 1 and "max_overlap=2" in out
-    rc, out = _observe(api, capsys, baseline=True)
+    rc, out = _observe(api, tmp_path, capsys, baseline=True)
     assert rc == 0 and "SHORTFALL" in out
 
 
-def test_observe_ignores_rerun_attempts_in_the_chain(capsys: pytest.CaptureFixture) -> None:
+def test_observe_ignores_rerun_attempts_in_the_chain(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """The expected prev is what a settled read saw while the range step ran, re-run attempts included."""
+    c = make_chain(tmp_path, [SRC] * 4)
+
+    def observe(prev: str, first: str, rerun: tuple[str, int, int] | None, at: int = 1500) -> tuple[int, str]:
+        api = FakeApi()
+        api.add(c[1], 1, "success", start=0, end=600)
+        api.add(c[2], 2, first, start=700, end=1300)
+        if rerun:
+            api.rerun(2, *rerun)
+        api.add(c[3], 3, "success", start=at, end=2100)
+        api.notes.update({11: _note(c[0]), 21: _note(c[1]), 22: _note(c[1]), 31: _note(prev)})
+        return _observe(api, tmp_path, capsys)
+
+    rc, out = observe(c[1], "failed", ("success", 1400, 2000))
+    assert rc == 0 and f"chain_moved run=3 recorded_prev={c[1]} attempt1_prev={c[2]}" in out
+    rc, out = observe(c[2], "timeout", ("success", 1310, 1490))
+    assert rc == 0 and f"chain_moved run=3 recorded_prev={c[2]} attempt1_prev={c[1]}" in out
+    rc, out = observe(c[2], "timeout", ("success", 1400, 2000))
+    assert rc == 1 and f"chain_break run=3 recorded_prev={c[2]} expected=['{c[1]}']" in out
+    rc, out = observe(c[1], "failed", None)
+    assert rc == 1 and f"chain_break run=3 recorded_prev={c[1]} expected=['{c[2]}']" in out
+
+
+def test_observe_counts_merges_no_finished_run_holds(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    c = make_chain(tmp_path, [SRC] * 6)
     api = FakeApi()
-    api.add("a1", 1, "success", start=0, end=600)
-    api.add("a2", 2, "success", attempt=2, prior="timeout", start=700, end=1300)
-    api.add("a3", 3, "success", start=1400, end=2000)
-    api.notes[31] = _note(31, "a1")
-    rc, out = _observe(api, capsys)
-    assert rc == 0 and "prev_chain_ok=True" in out and "aborted_runs=1" in out
+    api.add(c[1], 1, "success", start=0, end=600)
+    api.add(c[3], 2, "timeout", start=700, end=1300)
+    api.rerun(2, "failed", 1310, 1490)
+    api.add(c[5], 3, "success", start=1500, end=2100)
+    api.notes.update({11: _note(c[0]), 22: _note(c[1], 2), 31: _note(c[3], 2)})
+    rc, out = _observe(api, tmp_path, capsys)
+    assert rc == 0 and "items=5 passed=3 red=2 unaccounted=0" in out
+    del api.notes[22]
+    rc, out = _observe(api, tmp_path, capsys)
+    assert rc == 1 and "prev_chain_ok=True" in out and "unaccounted=2" in out
+    assert f"unaccounted_merge commit={c[2]}" in out and f"unaccounted_merge commit={c[3]}" in out
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", c[4])
+    rc, out = _observe(api, tmp_path, capsys)
+    assert rc == 1 and "observe=error" in out and "git fetch origin main" in out
 
 
-def test_observe_first_reports_the_first_started_run(capsys: pytest.CaptureFixture) -> None:
+def test_window_is_read_a_day_at_a_time(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    api = FakeApi()
+    rc, _ = _observe(api, tmp_path, capsys, since="2026-12-01T00:00:00Z", until="2026-12-03T12:00:00Z", baseline=True)
+    spans = [c.split("created=")[1].split("&")[0].replace("%3A", ":") for c in api.calls]
+    days = ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z", "2026-12-03T12:00:00Z"]
+    assert rc == 0 and spans == [f"{a}..{b}" for a, b in zip(days, days[1:])]
+    api.get = lambda path: {"workflow_runs": [{"id": 1}] * 100}  # type: ignore[method-assign]
+    rc, out = _observe(api, tmp_path, capsys)
+    assert rc == 1 and "observe=error GitHub lists at most 1000 results" in out
+
+
+def test_observe_first_reports_the_first_started_run(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     api = FakeApi()
     api.add("a1", 1, "plans_only")
     api.add("a2", 2, "success")
-    api.notes[21] = _note(21, "a0")
+    api.notes[21] = _note("a0")
     api.artifacts[2] = ["full-tier-range"]
     api.closure[2] = [
         {"name": br.CLOSURE_JOB, "steps": [{"name": br.ALARM_STEP, "status": "completed", "conclusion": "success"}]}
     ]
-    rc, out = _observe(api, capsys, first=True)
+    rc, out = _observe(api, tmp_path, capsys, first=True)
     assert rc == 0 and "first_run=2" in out and "range_step=success" in out and "artifact_listed=True" in out
     api.artifacts[2] = []
-    rc, out = _observe(api, capsys, first=True)
+    rc, out = _observe(api, tmp_path, capsys, first=True)
     assert rc == 1 and "artifact_listed=False" in out

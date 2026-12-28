@@ -11,13 +11,14 @@ called -- it is never silently accepted and dropped. The sole exception is the
 formula-derived field group (risk on --file-rec), which is accepted advisorily because
 _derive_computed_fields always overwrites it (Decision 66 Tier B places its value under
 the portal's control, not the caller's). --dry-run is honoured only for
---purge-postmortems-for and --repair-dependency-tokens, the two actions that implement it,
+--repair-dependency-tokens, the one action that implements it,
 and loud-fails for every other action. --update-rec threads every genuinely mutable field
 via a module-level dest-to-field map (_UPDATE_REC_FIELD_MAP) and loud-fails the flags that
 are not updatable via that path (_UPDATE_REC_REJECTIONS below); Decision 186's four
 closure_* flags thread into update_rec's own keyword parameters instead, via a THIRD table
-(_UPDATE_REC_KWARG_MAP) -- so every dest registered on the two rec argument groups is
-classified by exactly one of the three tables.
+(_UPDATE_REC_KWARG_MAP); a fourth table (_UPDATE_REC_BASIS_FLAGS) lists the close-basis flags that
+scripts.ops_portal.closure_verdict consumes -- so every dest registered on the two rec argument groups is
+classified by exactly one of the four tables.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ import yaml
 from pydantic import ValidationError
 
 from scripts import contract_rules
+from scripts.ops_portal import rec_pause
+from scripts.ops_portal.closure_verdict import cli_close_basis
 from scripts.paths import contract
 from scripts.telemetry_capture.status_line import emit_status
 
@@ -65,6 +68,10 @@ _UPDATE_REC_KWARG_MAP: dict[str, str] = {
     "closure_fix_sha": "closure_fix_sha",
 }
 
+# --update-rec close-basis flags (rec-3096): consumed by closure_verdict.cli_close_basis, never threaded into
+# update_rec as fields or kwargs.
+_UPDATE_REC_BASIS_FLAGS: tuple[str, ...] = ("closure_verdict", "verdict_run", "closure_approval_ref")
+
 _DERIVED_FIELD_REASON = (
     "not updatable via the CLI pending re-derivation (config/agent/data_quality/ops.yaml: "
     "derived, never agent-set -- see follow-on rec-3047)"
@@ -84,6 +91,15 @@ _UPDATE_REC_REJECTIONS: dict[str, tuple[str, str]] = {
 }
 
 
+def _verdict_choices_text() -> str:
+    from scripts.ops_portal.closure_verdict import close_verdicts  # noqa: PLC0415
+
+    try:
+        return ", ".join(close_verdicts())
+    except ValueError:
+        return "satisfied, superseded, duplicate, contradicted, stale_target, blocked_by_decision, operator_declined"
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Construct the argparse parser. Behaviour-preserving extraction from main()."""
     from scripts.ops_data_portal import _CI_RCA_BACK_VALIDATE_DEFAULT_SINCE  # noqa: PLC0415
@@ -99,7 +115,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--profile", metavar="AWS_PROFILE", default=None, help="AWS profile override")
     parser.add_argument(
-        "--dry-run", action="store_true", help="Preview purge without writing (use with --purge-postmortems-for)"
+        "--dry-run", action="store_true", help="Preview the repair without writing (use with --repair-dependency-tokens)"
     )
 
     action = parser.add_mutually_exclusive_group(required=True)
@@ -108,9 +124,6 @@ def _build_parser() -> argparse.ArgumentParser:
     action.add_argument("--file-decision", action="store_true", help="File a new decision")
     action.add_argument(
         "--update-decision", metavar="DECISION_ID", type=str, help="Update an existing decision (e.g. dec-072)"
-    )
-    action.add_argument(
-        "--purge-postmortems-for", metavar="REC_ID", help="Supersede all executor postmortems for REC_ID (SCD2)"
     )
     action.add_argument(
         "--repair-dependency-tokens",
@@ -163,6 +176,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bump occurrence_count/last_seen on an existing source=ci_rca rec's context_v2_json (CIRCA-03(b))",
     )
 
+    rec_pause.add_arguments(parser, action)
+
     # --find-open-ci-rca-rec fields
     fp_group = parser.add_argument_group("--find-open-ci-rca-rec fields")
     fp_group.add_argument("--fingerprint", help="sha256 hex fingerprint to match against open source=ci_rca recs")
@@ -180,6 +195,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=False,
         help="File non_conformant recs as source=ci_rca_warn_period_audit (capped per invocation); default is report-only",
     )
+    bv.add_argument("--assert-conformant", metavar="PARENT_ID", help="Read-only probe of one parent rec; exit 0, 1 or 2")
     bv.add_argument(
         "--json",
         action="store_true",
@@ -228,6 +244,21 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     upd.add_argument("--closure-waiver-reason", help="Decision 186: free-text proof for --closure-waiver-category")
     upd.add_argument("--closure-fix-sha", help="Decision 186: fix-commit sha (stamps the existing fixed_by_sha key)")
+    upd.add_argument(
+        "--closure-verdict",
+        help=f"rec-3096: required with --status closed/declined/superseded; one of {_verdict_choices_text()} "
+        "(recommendation-relevance.yaml cli_close_basis)",
+    )
+    upd.add_argument(
+        "--verdict-run",
+        type=int,
+        help="rec-3096: main ci.yml run id whose holds record is the basis of --closure-verdict satisfied "
+        "(one basis; cli_close_basis)",
+    )
+    upd.add_argument(
+        "--closure-approval-ref",
+        help="rec-3096: operator approval reference (no whitespace) for the close; the other basis (cli_close_basis)",
+    )
 
     # file-decision fields
     dec = parser.add_argument_group("--file-decision fields")
@@ -254,7 +285,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         file_decision,
         file_rec_with_outcome,
         find_open_ci_rca_rec_by_fingerprint,
-        purge_postmortems_for,
         repair_dependency_tokens,
         selftest_read,
         selftest_roundtrip,
@@ -262,17 +292,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         update_decision,
         update_rec,
     )
+    from scripts.ops_portal.warn_period_probe import assert_conformant  # noqa: PLC0415
 
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    if args.dry_run and not (args.purge_postmortems_for or args.repair_dependency_tokens):
+    if args.dry_run and not args.repair_dependency_tokens:
         print(
-            "ERROR: --dry-run is supported only with --purge-postmortems-for and "
-            "--repair-dependency-tokens; every other action writes for real",
+            "ERROR: --dry-run is supported only with --repair-dependency-tokens; every other action writes for real",
             file=sys.stderr,
         )
         return 1
+
+    record_dests = (*_UPDATE_REC_FIELD_MAP, *_UPDATE_REC_KWARG_MAP, *_UPDATE_REC_REJECTIONS, *_UPDATE_REC_BASIS_FLAGS)
+    pause_exit = rec_pause.dispatch(args, update_rec, record_dests)
+    if pause_exit is not None:
+        return pause_exit
 
     if args.file_rec:
         required = ["title", "target_file", "rec_context", "acceptance", "effort", "priority", "source"]
@@ -371,6 +406,17 @@ def main(argv: Optional[list[str]] = None) -> int:
             emit_status("ops_portal.update_rec", "failed", "invalid_update")
             return 1
         try:
+            basis = cli_close_basis(
+                args.update_rec,
+                updates.get("status"),
+                updates.get("resolution"),
+                args.closure_verdict,
+                args.verdict_run,
+                args.closure_approval_ref,
+            )
+            if basis.resolution is not None:
+                updates["resolution"] = basis.resolution
+            kwargs.update(basis.update_kwargs)
             update_rec(args.update_rec, updates, profile=args.profile, **kwargs)
         except (ValidationError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -433,11 +479,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(result))
         return 0 if result.get("failed", 0) == 0 else 1
 
-    if args.purge_postmortems_for:
-        result = purge_postmortems_for(args.purge_postmortems_for, dry_run=args.dry_run, profile=args.profile)
-        print(json.dumps(result, indent=2))
-        return 0
-
     if args.repair_dependency_tokens:
         result = repair_dependency_tokens(dry_run=args.dry_run, profile=args.profile)
         print(json.dumps(result, indent=2))
@@ -473,6 +514,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 1
         print(json.dumps(result, indent=2))
         return 0
+
+    if args.back_validate and args.assert_conformant is not None:
+        if args.refile_audit or args.json_output:
+            print("ERROR: --assert-conformant takes neither --refile-audit nor --json", file=sys.stderr)
+            return 2
+        return assert_conformant(args.assert_conformant, since=args.since, profile=args.profile)
 
     if args.back_validate:
         result = back_validate_ci_rca(since=args.since, refile_audit=args.refile_audit, profile=args.profile)

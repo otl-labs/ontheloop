@@ -205,6 +205,21 @@ NAMED_READS: dict[str, NamedRead] = {
             ),
         ),
         NamedRead(
+            verb="open_recs_page",
+            table="ops_recommendations",
+            sql=(
+                "SELECT id, status, source, file, title, acceptance, dependencies, created_timestamp, context_v2_json, "
+                "count(*) OVER () AS total FROM {tbl} WHERE status = 'open' AND id > ? ORDER BY id LIMIT 5000"
+            ),
+            params=("after_id",),
+            description=(
+                "One page of every open recommendation, without its long text, in id order: at most 5000 rows after the bound "
+                "id (empty string starts from the first). total counts every row past the cursor, before the cap: a page "
+                "shorter than its total has more after it (the backlog-health census)."
+            ),
+            agent_facing=False,
+        ),
+        NamedRead(
             verb="open_recs_tally",
             table="ops_recommendations",
             sql=(

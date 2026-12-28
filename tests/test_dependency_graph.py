@@ -10,6 +10,13 @@ import networkx as nx
 import pytest
 
 import scripts.extract_imports  # noqa: F401  warm the lazy import so ast.parse patches are exact
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "dependency_graph.py"
 _spec = importlib.util.spec_from_file_location("dependency_graph", _SCRIPT_PATH)
@@ -581,6 +588,7 @@ class TestCheckExportFreshness:
     def test_passes_when_export_matches_current(self, tmp_path: Path) -> None:
         """Freshness check passes when the committed export matches the current graph."""
         root = _make_fixture(tmp_path / "repo")
+        declare_source_roots(root)
         export_path = tmp_path / "dependency-graph.json"
         with patch.object(_dg, "_REPO_ROOT", root), patch.object(_dg, "_EXPORT_PATH", export_path):
             graph = build_graph(repo_root=root)
@@ -589,3 +597,14 @@ class TestCheckExportFreshness:
             failed: list[str] = []
             check_export_freshness(failed)
         assert not failed
+
+
+def test_reachable_import_view_matches_the_full_graph_closures(tmp_path: Path) -> None:
+    root = _make_rich_fixture(tmp_path)
+    full = _dg.import_subgraph(build_graph(repo_root=root))
+    view = _dg.reachable_import_view(root, list(full.nodes))
+    assert set(view.nodes) == set(full.nodes)
+    assert all(nx.descendants(view, n) == nx.descendants(full, n) for n in full.nodes)
+    edge = next(iter(full.edges))
+    cut = _dg.reachable_import_view(root, [edge[0]], {edge[0]: [edge[1]]})
+    assert cut.has_edge(*edge) and not list(cut.successors(edge[1]))

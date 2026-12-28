@@ -13,7 +13,8 @@ from pathlib import Path
 
 import yaml
 
-from scripts.contracts import load_contract
+from scripts.contracts import load_contract, resolve_refs
+from tests.fixtures.contract_comments import comment_above
 
 _CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 _TABLES = ("telemetry_sessions", "telemetry_observations", "telemetry_agents", "telemetry_transcripts")
@@ -28,12 +29,20 @@ _RETIRED_STATE_RULE = (
 _PROCESS_EVENT_POINT = {"event_kind": ["point"], "observation_type": ["process_event"]}
 
 
+def _above(table: str, *keys: str) -> str:
+    return _norm(comment_above((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"), *keys))
+
+
 def _norm(text: str) -> str:
     return " ".join(str(text).split()).lower()
 
 
 def _doc(table: str):
     return load_contract(_CONTRACTS_DIR / f"{table}.yaml")
+
+
+def _resolved(table: str):
+    return resolve_refs(_doc(table), _CONTRACTS_DIR)
 
 
 def _raw(table: str) -> dict:
@@ -80,7 +89,8 @@ def test_session_state_and_close_identity_declared() -> None:
     )
     assert "after each producer's own r5 dedupe" in semantics and "annotate rows are excluded" in semantics
     assert "no turn opened after it" in semantics and "stopped mid-turn" in semantics
-    assert "idle threshold" in semantics and "24 h" in semantics and "owned by 2b" in semantics
+    assert "idle threshold" in semantics and "24 h" in semantics
+    assert "2b owns the threshold" in _above("telemetry_sessions", "fields", "state", "semantics")
     assert "named-read registry" in semantics and "makes the session running again and nothing is stored" in semantics
     assert "agent-run open/close pair" in semantics and "timeout or throttled -> failed" in semantics
     assert "stays on telemetry_agents.outcome" in semantics
@@ -158,11 +168,8 @@ def test_friction_rollups_read_the_rules_file() -> None:
     )
     assert "at least repeat_threshold consecutive error closes of the same tool inside one turn" in rework_text
     assert "a same-tool blocked close breaks a run" in rework_text
-    assert (
-        "governed, versioned rules file" in rework_text
-        and "named-read registry" in rework_text
-        and "owned by 2b" in rework_text
-    )
+    assert "governed, versioned rules file" in rework_text and "named-read registry" in rework_text
+    assert "2b owns the rules file" in _above("telemetry_sessions", "fields", "rework_total", "semantics")
     assert "classifier_version is stamped on every response and is never a column" in rework_text
     exception_text = _norm(exception.semantics)
     assert "an exact signature beats the generic rule" in exception_text and "not counted twice" in exception_text
@@ -174,7 +181,7 @@ def test_friction_rollups_read_the_rules_file() -> None:
     assert "rules file" in _norm(observations.fields["time_lost_seconds"].semantics)
     assert _has(observations.fields["time_lost_seconds"].amendment_log, "prose_improvement", False)
 
-    for table in _TABLES:
+    for table in (*_TABLES, "telemetry-model-usage"):
         doc = _doc(table)
         for text in _live_strings(yaml.safe_load((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"))):
             normalised = _norm(text)
@@ -210,16 +217,19 @@ def test_process_event_parentage_declared() -> None:
     text = _norm(field.governance_notes_local)
     assert "a process_event's parent is the tool_call the hook gated when that call is in the stream" in text
     assert "else the enclosing turn, else null (a root)" in text
-    assert "cross-row" in text and "prose only" in text and "rec-4101" in text
+    assert "cross-row" in text and "prose only" in text
+    owner = _above("telemetry_observations", "fields", "parent_observation_id", "governance_notes_local")
+    assert "rec-4101 owns the monitor" in owner
     assert _has(field.amendment_log, "governance_note_add", True)
 
 
 def test_cost_usd_inputs_are_effective_dated() -> None:
-    field = _doc("telemetry_observations").fields["cost_usd"]
+    field = _resolved("telemetry_observations")["cost_usd"]
     assert "event_timestamp" in field.derivation["inputs"] and "provider" in field.derivation["inputs"]
     assert "effective at event_timestamp" in field.derivation["formula"]
     text = _norm(field.semantics)
-    assert "effective-dated" in text and "rec-4031" in text
+    assert "effective-dated" in text
+    assert "rec-4031 owns the price table" in _above("telemetry-model-usage", "fields", "cost_usd")
     assert _has(field.amendment_log, "governance_note_add", True)
 
 
@@ -230,7 +240,8 @@ def test_window_verb_reading_declared() -> None:
     text = _norm(match.group(0))
     assert "per-session derivations" in text and "single calendar-day partition" in text
     assert "its own maximum window in the reader's named-read registry" in text and "stamps its read_version" in text
-    assert "no contract-wide day count" in text and "decision 88" in text and "cd.52" in text
+    assert "no contract-wide day count" in text and "decision 88" in text
+    assert "cd.52 is the window verbs" in _above("telemetry_sessions", "governance_notes")
     assert not re.search(r"\b\d+[- ]days?\b", text)
     assert not re.search(r"day\(session_started_at\)", text)
 
@@ -244,6 +255,9 @@ def test_no_stale_enforcement_premise() -> None:
         "target-state",
         "no generated artifact",
     )
+    for text in _live_strings(_raw("telemetry-model-usage")):
+        for phrase in banned:
+            assert phrase not in _norm(text), ("telemetry-model-usage", phrase)
     for table in _TABLES:
         raw = yaml.safe_load((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"))
         for text in _live_strings(raw):
@@ -262,7 +276,7 @@ def test_no_stale_enforcement_premise() -> None:
         ), table
         assert "every declared rule is write-enforced (decision 210)" in notes, table
         assert "a staged rule is spelled with exclude_before or an owned exemption" in notes, table
-        assert "_is_not_null" in raw["governance_notes"] and "whatever their enforced value" not in notes, table
+        assert "_is_not_null" in _above(table, "governance_notes") and "whatever their enforced value" not in notes, table
         assert _new_entries(load_contract(_CONTRACTS_DIR / f"{table}.yaml").amendment_log), table
         for line in (_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8").splitlines():
             if line.lstrip().startswith("#"):
@@ -289,6 +303,6 @@ def test_no_stale_enforcement_premise() -> None:
         "smoke_test",
     ]
     assert "closed and write-enforced" in _norm(trigger.semantics)
-    observations = _doc("telemetry_observations")
-    assert "closed set would be declared here and enforced at write" in _norm(observations.fields["provider"].semantics)
-    assert _has(observations.fields["provider"].amendment_log, "prose_improvement", False)
+    observations = _resolved("telemetry_observations")
+    assert "closed set would be declared here and enforced at write" in _norm(observations["provider"].semantics)
+    assert _has(observations["provider"].amendment_log, "prose_improvement", False)

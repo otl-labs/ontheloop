@@ -418,6 +418,39 @@ def test_the_live_loader_reads_both_lanes_over_the_run_days(monkeypatch: pytest.
     assert reads.gaps == [{"head_sha": "x"}] and reads.printed == {"r": FP} and callable(reads.trees)
 
 
+def test_each_lane_reads_its_own_day_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import scripts.telemetry_capture.read_route as read_route
+
+    seen: dict[str, tuple[str, str]] = {}
+    monkeypatch.setattr(findings_read, "verdict_app_id", lambda _root: 7)
+    monkeypatch.setattr(findings_read, "read_actions", lambda _g, repo, app, a, b: seen.update(actions=(a, b)) or ([], []))
+    monkeypatch.setattr(
+        findings_read, "read_in_session_subjects", lambda _n, _c, a, b: seen.update(in_session=(a, b)) or ([], {})
+    )
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: SimpleNamespace(named=profile))
+    monkeypatch.setattr(read_route, "content_reader", lambda profile: profile)
+    git = FakeGit(None, set())
+    scorer.live_loader(git, "2026-12-20", "2026-12-22", "p", in_session_from="2026-12-14", in_session_to="2026-12-14")([])
+    assert seen == {"actions": ("2026-12-20", "2026-12-22"), "in_session": ("2026-12-14", "2026-12-14")}
+    scorer.live_loader(git, "2026-12-20", "2026-12-22", "p")([])
+    assert seen["in_session"] == ("2026-12-20", "2026-12-22")
+    env = Env(tmp_path)
+    env.run()
+    env.sheet.write_text(yaml.safe_dump({"runs": env.runs}), encoding="utf-8")
+    base = ["score", "--key", str(env.key), "--plans", str(env.plans), "--run-sheet", str(env.sheet)]
+    base += ["--day-from", "2026-12-20", "--day-to", "2026-12-22"]
+    assert scorer.main([*base, "--in-session-from", "2026-12-14"], git) == 1
+    assert "error: in_session_range_incomplete" in capsys.readouterr().err
+    reads = scorer.Reads([], [], [], {}, lambda _r, _p: None, lambda _h: None)
+    monkeypatch.setattr(scorer, "live_loader", lambda *_a, **_k: lambda _r: reads)
+    full = FakeGit(reg_text(digest_of(env.key)), set(env.heads))
+    assert scorer.main([*base, "--in-session-from", "2026-12-14", "--in-session-to", "2026-12-14"], full) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["actions_days"] == ["2026-12-20", "2026-12-22"] and out["in_session_days"] == ["2026-12-14", "2026-12-14"]
+
+
 def test_a_target_without_a_decision_hash_is_never_stale() -> None:
     seed = {"targets": [{"target_id": "r1", "target": "roadmap:T1.1", "decision_content_hash": None}]}
     reads = scorer.Reads([], [], [], {}, lambda _r, _p: None, lambda _h: None)

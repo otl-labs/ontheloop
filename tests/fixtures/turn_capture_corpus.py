@@ -244,6 +244,20 @@ def build_secret(kind: str) -> str:
         "github": ("gh" + "p_", filler + filler[:8]),
         "github_pat": ("github" + "_pat_", (filler + "_") * 3),
         "bearer": ("Bear" + "er ", "abcdef0123456789abcdef0123456789xyz"),
+        "url_credential": ("post" + "gres://app:", "s3cr3tpass@db.internal/orders"),
+        "password_assignment": ("password" + "=", "hunter2xyz"),
+        "x_amz_param": ("X-Amz-" + "Signature=", "0123456789abcdef" * 4),
+        "private_key_block": (
+            "-----" + "BEGIN PRIVATE" + " KEY-----\n",
+            filler + filler + "\n-----" + "END PRIVATE" + " KEY-----",
+        ),
+        "json_web_token": ("ey" + "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJleGFtcGxlIn0.c2lnbmF0dXJlLTEyMzQ1Njc4"),
+        "provider_api_key": ("sk-" + "proj-", filler[:30]),
+        "vendor_token": ("np" + "g_", "AbCdEf123456"),  # pragma: allowlist secret
+        "basic_credential": ("Bas" + "ic ", "dXNlcjpwYXNzd29yZDE="),
+        "keyed_password": ('{"pass' + 'word": ', '"correct horse battery9"}'),
+        "password_field": ("db_pass" + " = ", "s3cr3tpass"),
+        "keyed_secret": ("api_" + "key=", "9f8e7d6c5b4a39281706abcdef"),  # pragma: allowlist secret
     }
     head, tail = parts[kind]
     return head + tail
@@ -411,7 +425,8 @@ def case_names() -> list[str]:
 
 def load_case(name: str) -> tuple[dict[str, str], list[dict[str, Any]]]:
     body = json.loads((GOLDEN_DIR / name).read_text(encoding="utf-8"))
-    return (secrets_files() if name == "secrets.json" else body["files"]), body["expected_rows"]
+    builder = _BUILT_CASES.get(name)
+    return (builder() if builder else body["files"]), body["expected_rows"]
 
 
 def case_full_output_cap(name: str) -> int | None:
@@ -527,6 +542,24 @@ def secrets_files() -> dict[str, str]:
         hook("s4", 4, "PostToolUse:Bash", tool_use_id="tus1", command=f"bash -c 'curl -H \"Authorization: {s('bearer')}\"'"),
     ]  # fmt: skip
     return make_files(records)
+
+
+def secrets_added_files() -> dict[str, str]:
+    """One shape per class added to the write-time profile, spread over the four places captured text comes from."""
+    s = build_secret
+    records = [
+        prompt("x1", 1, "p1", "\n".join((s("url_credential"), s("password_assignment"), s("private_key_block")))),
+        assistant(
+            "x2", 2, "mx1",
+            [tool_use_block("tux1", "Bash", {"command": f"{s('x_amz_param')} {s('json_web_token')} {s('provider_api_key')}"})],
+        ),
+        tool_result("x3", 3, "tux1", "\n".join((s("vendor_token"), s("basic_credential"), s("keyed_password"))), pid="p1"),
+        hook("x4", 4, "PostToolUse:Bash", tool_use_id="tux1", command=f"run {s('password_field')} {s('keyed_secret')}"),
+    ]  # fmt: skip
+    return make_files(records)
+
+
+_BUILT_CASES = {"secrets.json": secrets_files, "secrets_added_classes.json": secrets_added_files}
 
 
 def make_ctx(billing_shape: str = "fixed_non_rollover_allowance"):

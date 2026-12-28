@@ -26,11 +26,12 @@ from scripts.checks.decisions.validate_decisions_size import (
     validate_decisions_size,
 )
 from tests.fixtures.decision_entry import ENTRY, FULL, OPTS, gov, make_root
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 class TestValidateDecisionsSizeRegisteredCheck:
     """Exercises the REGISTERED validate_decisions_size(failed) function itself (not just the
-    pure helper), via patch("scripts.checks._common.ROOT", tmp_path) over a synthetic
+    pure helper), via the fixture_project root over a synthetic
     docs/DECISIONS.md + docs/DECISIONS_ARCHIVE.md tree -- mirrors
     tests/checks/roadmap/test_validate_platform_roadmap.py's TestPlatformRoadmapCriteriaIntegrity
     pattern, so validate_test_coverage's 100%-of-new-code gate covers the check function's own
@@ -42,29 +43,26 @@ class TestValidateDecisionsSizeRegisteredCheck:
         (docs_dir / "DECISIONS.md").write_text(live_text, encoding="utf-8")
         (docs_dir / "DECISIONS_ARCHIVE.md").write_text(archive_text, encoding="utf-8")
 
-    def test_pass_case(self, tmp_path: Path) -> None:
-        self._write_docs(tmp_path, "## Decision 1: Small entry\n\nBody.\n\n---\n\n", "Archive body.\n")
+    def test_pass_case(self, fixture_project: Path) -> None:
+        self._write_docs(fixture_project, "## Decision 1: Small entry\n\nBody.\n\n---\n\n", "Archive body.\n")
         failed: list[str] = []
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            validate_decisions_size(failed)
+        validate_decisions_size(failed)
         assert failed == []
 
-    def test_missing_live_file_fails(self, tmp_path: Path) -> None:
-        docs_dir = tmp_path / "docs"
+    def test_missing_live_file_fails(self, fixture_project: Path) -> None:
+        docs_dir = fixture_project / "docs"
         docs_dir.mkdir(parents=True, exist_ok=True)
         (docs_dir / "DECISIONS_ARCHIVE.md").write_text("", encoding="utf-8")
         failed: list[str] = []
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            validate_decisions_size(failed)
+        validate_decisions_size(failed)
         assert "DECISIONS size governance" in failed
 
-    def test_missing_archive_file_fails(self, tmp_path: Path) -> None:
-        docs_dir = tmp_path / "docs"
+    def test_missing_archive_file_fails(self, fixture_project: Path) -> None:
+        docs_dir = fixture_project / "docs"
         docs_dir.mkdir(parents=True, exist_ok=True)
         (docs_dir / "DECISIONS.md").write_text("## Decision 1: X\n", encoding="utf-8")
         failed: list[str] = []
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            validate_decisions_size(failed)
+        validate_decisions_size(failed)
         assert "DECISIONS size governance" in failed
 
 
@@ -241,39 +239,36 @@ class TestDeclarationAdoption:
     plan; editing it now obligates a registry.examined()/skipped() declaration on ALL FIVE of
     its reachable exit paths."""
 
-    def test_missing_live_file_skips(self, tmp_path: Path) -> None:
-        (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "DECISIONS_ARCHIVE.md").write_text("", encoding="utf-8")
+    def test_missing_live_file_skips(self, fixture_project: Path) -> None:
+        (fixture_project / "docs").mkdir()
+        (fixture_project / "docs" / "DECISIONS_ARCHIVE.md").write_text("", encoding="utf-8")
         failed: list[str] = []
         registry.pop_declaration()
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            validate_decisions_size(failed)
+        validate_decisions_size(failed)
         declaration = registry.pop_declaration()
         assert declaration is not None
         assert declaration.kind == "skipped"
         assert "DECISIONS.md" in declaration.reason
 
-    def test_missing_archive_file_skips(self, tmp_path: Path) -> None:
-        (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "DECISIONS.md").write_text("## Decision 1: X\n", encoding="utf-8")
+    def test_missing_archive_file_skips(self, fixture_project: Path) -> None:
+        (fixture_project / "docs").mkdir()
+        (fixture_project / "docs" / "DECISIONS.md").write_text("## Decision 1: X\n", encoding="utf-8")
         failed: list[str] = []
         registry.pop_declaration()
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            validate_decisions_size(failed)
+        validate_decisions_size(failed)
         declaration = registry.pop_declaration()
         assert declaration is not None
         assert declaration.kind == "skipped"
         assert "DECISIONS_ARCHIVE.md" in declaration.reason
 
-    def test_cost_gated_early_return_examines_zero(self, tmp_path: Path) -> None:
-        """using_default_root AND neither DECISIONS file changed (an empty-.git-less tmp_path
+    def test_cost_gated_early_return_examines_zero(self, fixture_project: Path) -> None:
+        """using_default_root AND neither DECISIONS file changed (an empty-.git-less fixture_project
         naturally yields get_changed_files() == []) -- definitively zero new entries to check,
         not an unmet precondition, so this declares examined(0), never skipped()."""
-        _write_docs(tmp_path, "## Decision 1: Small entry\n\nBody.\n\n---\n\n", "Archive body.\n")
+        _write_docs(fixture_project, "## Decision 1: Small entry\n\nBody.\n\n---\n\n", "Archive body.\n")
         failed: list[str] = []
         registry.pop_declaration()
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            validate_decisions_size(failed)
+        validate_decisions_size(failed)
         declaration = registry.pop_declaration()
         assert declaration is not None
         assert declaration.kind == "examined"
@@ -552,13 +547,10 @@ class TestProductionCostGate:
         "head",
         [gov(measured_size_norm={"cap_bytes": 1}), gov(options_considered={"cap_bytes": 1}), gov(measured_size_norm={})],
     )
-    def test_dropping_a_cap_key_fails(self, tmp_path: Path, head: str) -> None:
-        make_root(tmp_path, OPTS, head)
+    def test_dropping_a_cap_key_fails(self, fixture_project: Path, head: str) -> None:
+        make_root(fixture_project, OPTS, head)
         failed: list[str] = []
-        with (
-            patch("scripts.checks._common.ROOT", tmp_path),
-            patch("scripts.checks._common.get_changed_files", return_value=["docs/contracts/decision-entry.yaml"]),
-        ):
+        with patch("scripts.checks._common.get_changed_files", return_value=["docs/contracts/decision-entry.yaml"]):
             validate_decisions_size(
                 failed, baseline_reader=lambda r: {5}, base_text_reader=lambda r, rel: FULL if "entry" in rel else None
             )

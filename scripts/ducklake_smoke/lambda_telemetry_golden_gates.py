@@ -61,10 +61,14 @@ TREE_VERB = "session_tree_rows"
 CALLED_VERBS = (*SESSION_VERBS, TREE_VERB)
 WRITER_URL_ENV, READER_URL_ENV = "DUCKLAKE_TELEMETRY_WRITER_URL", "DUCKLAKE_READER_URL"
 WRITER_SSM, READER_SSM = transport.SSM_PARAMETER, "/agent-platform/ducklake/reader_url"
-ACCEPTANCE = (
-    "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ducklake_smoke.lambda_telemetry_golden_gates "
-    "--no-alarms --assert-zero-mismatches"
-)
+
+
+def acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe("telemetry_verify", "--assert-zero-mismatches")
+
+
 _ROOT_FILE = re.compile(r"^([^/]+)\.jsonl$")
 _TIMED = frozenset({"as_of", "last_event_timestamp", "session_started_at", "event_timestamp"})
 
@@ -151,7 +155,7 @@ def replayable(tree: str) -> tuple[dict[str, str] | None, str]:
     if kind != "corpus" or f"{name}.json" not in _cases():
         return None, name
     body = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
-    if name == "secrets" or "full_output_cap_bytes" in body:
+    if not body.get("files") or "full_output_cap_bytes" in body:
         return None, name
     return body["files"], name
 
@@ -365,7 +369,7 @@ def file_alarms(findings: dict[str, int], *, portal: Callable[..., Any] | None =
             now=datetime.now(timezone.utc),
             portal=portal,
             file="scripts/ducklake_smoke/lambda_telemetry_golden_gates.py",
-            acceptance_for=lambda _cls: ACCEPTANCE,
+            acceptance_for=lambda _cls: acceptance(),
         )
         print(f"GOLDEN_ALARMS filed={outcome.filed} updated={outcome.updated} unchanged={outcome.unchanged}")
     except Exception as exc:  # noqa: BLE001

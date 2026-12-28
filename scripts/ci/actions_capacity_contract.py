@@ -42,7 +42,6 @@ class AmendmentEntry(_Strict):
 
 
 class Cap(_Strict):
-    concurrent_jobs: int
     basis: str
     scope: str
 
@@ -147,6 +146,21 @@ class Contract(_Strict):
 
 def parse_contract(raw: Any) -> Contract:
     return Contract.model_validate(raw)
+
+
+CAP_SETTING = "ports.verdict_plane.github_actions.concurrent_job_cap"
+
+
+def concurrent_job_cap(root: Optional[Path] = None) -> Optional[int]:
+    """The Actions concurrent-job cap, read from ontheloop/project.yaml by the settings loader; None when unset."""
+    from scripts.paths import ProjectRootNotFound
+    from scripts.settings import SettingsError, load
+
+    try:
+        value = load(project_root=root if root is not None else ROOT).get(CAP_SETTING).value
+    except (SettingsError, ProjectRootNotFound):
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def load_contract(root: Optional[Path] = None) -> Contract:

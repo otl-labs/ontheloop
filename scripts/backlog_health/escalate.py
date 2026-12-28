@@ -2,12 +2,11 @@
 
 Runs in the CREDENTIALED escalate job (id-token, portal writes). Treats probe.py's verdict
 artifact as UNTRUSTED INPUT produced by a job that executed rec-authored commands with no
-credentials of its own: `_rejoin_probe_verdicts` schema-validates it (only rec_id -> one of
-probe.VERDICTS survives) and rejoins it against census.json's own probe_payload on rec_id +
-acceptance_sha256, so a verdict for a rec_id census never sent to probe, or whose acceptance has
-since changed, is dropped rather than trusted. `build_findings` then intersects every class's
-finding set against a FRESH read of the currently-open recs, so a rec closed or edited between
-census and escalate can never be acted on.
+credentials of its own: `rejoin_probe_verdicts` schema-validates it (only rec_id -> one of
+probe.VERDICTS survives) and rejoins it on rec_id + acceptance_sha256 against both the payload census
+sent and escalate's own read of the open recs, so a verdict for a rec_id census never sent to probe,
+or whose acceptance has since changed, is dropped rather than trusted. classify_all evaluates
+that one read joined to probe.json, so a rec closed or edited between census and escalate can never be acted on.
 
 Four calls to scripts.rec_episode.run_episode, one per defect class, each with its own
 `source` (registered in config/agent/data_quality/source_registry.yaml). Never closes or updates
@@ -56,13 +55,20 @@ def _validate_probe_artifact(probe_artifact: dict[str, Any]) -> dict[str, str]:
     return clean
 
 
-def rejoin_probe_verdicts(census_result: dict[str, Any], probe_artifact: dict[str, Any]) -> dict[str, str]:
-    """Rejoin the (untrusted) probe verdicts against census's own probe_payload on rec_id +
-    acceptance_sha256 -- a verdict for a rec_id census never sent to probe, or whose acceptance
-    has since changed (a stale/tampered acceptance_sha256), is dropped rather than trusted."""
+def rejoin_probe_verdicts(
+    handoff: dict[str, Any], probe_artifact: dict[str, Any], census_result: dict[str, Any]
+) -> dict[str, str]:
+    """Keep an (untrusted) probe verdict only for a rec whose acceptance_sha256 is the same in the
+    payload census handed to probe and in escalate's own census: a verdict for a rec_id never sent,
+    since closed, or whose acceptance has since changed is dropped rather than trusted."""
     clean_verdicts = _validate_probe_artifact(probe_artifact)
-    sent_ids = {entry["id"] for entry in census_result["probe_payload"]}
-    return {rec_id: verdict for rec_id, verdict in clean_verdicts.items() if rec_id in sent_ids}
+    sent = {entry["id"]: entry.get("acceptance_sha256") for entry in handoff["probe_payload"]}
+    current = {entry["id"]: entry["acceptance_sha256"] for entry in census_result["probe_payload"]}
+    return {
+        rec_id: verdict
+        for rec_id, verdict in clean_verdicts.items()
+        if rec_id in current and sent.get(rec_id) == current[rec_id]
+    }
 
 
 def build_findings(
@@ -70,8 +76,8 @@ def build_findings(
     classification: dict[str, dict[str, list[str]]],
     fresh_open_rows: list[dict[str, Any]],
 ) -> dict[str, list[str]]:
-    """The four classes' final finding sets, each intersected against a FRESH open-rec read so a
-    rec closed or edited between census and escalate can never be acted on."""
+    """The four classes' final finding sets, each intersected with the open rows of escalate's own read so a
+    rec closed since the hand-off can never be acted on."""
     still_open = {row["id"] for row in fresh_open_rows}
     probe_split = classification["probe_split"]
     acceptance_quality = classification["acceptance_quality"]
@@ -117,7 +123,9 @@ def _context_for(source: str, finding_ids: list[str]) -> str:
 
 
 def _acceptance_for(source: str) -> str:
-    return f"bin/venv-python -m scripts.backlog_health escalate --dry-run 2>&1 | grep -q '{source}: 0 findings'"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe(source, "--assert-clear")
 
 
 def _finding_payload(finding_ids: list[str]) -> str:
@@ -198,25 +206,31 @@ def run_all_episodes(
     *,
     dry_run: bool = False,
     profile: Optional[str] = None,
+    results: Optional[dict[str, dict[str, Any]]] = None,
 ) -> dict[str, dict[str, Any]]:
     """One rec_episode.run_episode call per defect class. In dry-run mode, no portal write
     happens (build_fields()/build_update()/build_close() are never invoked by run_episode when
-    dry_run short-circuits before dispatch) -- only the finding counts are reported."""
+    dry_run short-circuits before dispatch) -- only the finding counts are reported.
+
+    A refused close does not stop the later classes; after the last one it raises (rec_episode.past_refused_closes).
+    `results`, when given, is filled in place, so a caller can still report the classes that ran."""
     findings = build_findings(census_result, classification, fresh_open_rows)
-    results: dict[str, dict[str, Any]] = {}
-    for source in ALL_SOURCES:
-        ids = findings[source]
-        if dry_run:
-            results[source] = {"action": "dry_run", "rec_id": None, "count": len(ids)}
-            continue
-        result = rec_episode.run_episode(
-            source=source,
-            over_threshold=bool(ids),
-            build_fields=_build_fields_factory(source, ids),
-            build_update=build_update(source, ids),
-            build_close=build_close,
-            rows=fresh_open_rows,
-            profile=profile,
-        )
-        results[source] = {**result, "count": len(ids)}
+    results = {} if results is None else results
+    with rec_episode.past_refused_closes() as step:
+        for source in ALL_SOURCES:
+            ids = findings[source]
+            if dry_run:
+                results[source] = {"action": "dry_run", "rec_id": None, "count": len(ids)}
+                continue
+            with step(source):
+                result = rec_episode.run_episode(
+                    source=source,
+                    over_threshold=bool(ids),
+                    build_fields=_build_fields_factory(source, ids),
+                    build_update=build_update(source, ids),
+                    build_close=build_close,
+                    rows=fresh_open_rows,
+                    profile=profile,
+                )
+                results[source] = {**result, "count": len(ids)}
     return results

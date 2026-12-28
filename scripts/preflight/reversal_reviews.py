@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from scripts.decisions_md import _DECISIONS_MD_PATHS
+from scripts.decisions_md import decision_paths
 from scripts.preflight.decision_conditions import DecisionConditionState, evaluate
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
@@ -75,7 +75,9 @@ def _context(r: DecisionConditionState) -> str:
 
 
 def acceptance_for(decision_id: int) -> str:
-    return f"bin/venv-python -m scripts.preflight.decision_conditions --assert-not-surfaced {decision_id}"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('reversal_review', '--assert-not-surfaced')} {decision_id}"
 
 
 def _fields(r: DecisionConditionState, file: str) -> dict[str, Any]:
@@ -104,7 +106,7 @@ def run(
     paths: Optional[list[Path]] = None,
     emit: Callable[[str], None] = print,
 ) -> dict[str, int]:
-    all_paths = paths if paths is not None else list(_DECISIONS_MD_PATHS)
+    all_paths = paths if paths is not None else decision_paths()
     evaluated = results if results is not None else evaluate(paths=all_paths)
     due = [r for r in evaluated if r.state in _DUE]
     summary = {"due": len(due), "filed": 0, "owned": 0, "malformed": sum(r.state == "MALFORMED" for r in due)}

@@ -1,10 +1,12 @@
 """prepare_batch (the pure half of append_events): rules, typed errors, compare exclusions from the projection and
-intra-batch collapse honouring representation-only columns. duckdb-free so the fast tier runs it."""
+intra-batch collapse honouring representation-only columns; and the one document execute_prepared binds. duckdb-free so
+the fast tier runs it."""
 
 from __future__ import annotations
 
 import functools
 import hashlib
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -12,7 +14,7 @@ from typing import Any
 import pytest
 
 from src.row_rules.rules import RowRuleError
-from src.telemetry.append import EventTableSpec, PreparedBatch, prepare_batch
+from src.telemetry.append import EventTableSpec, PreparedBatch, execute_prepared, prepare_batch
 from src.telemetry.gate import AppendError, GateError, GrainConflictError, RowRuleGateError
 from src.telemetry.identity import IdentityError
 from tests.fixtures.turn_capture_ducklake import load_specs
@@ -257,3 +259,30 @@ def test_bundled_projection_admits_billing_shape_local() -> None:
     with pytest.raises(GateError) as caught:
         run([model_call("m3", "free")])
     assert (caught.value.rule, caught.value.column) == ("accepted_values", "billing_shape")
+
+
+class _Merge:
+    """A UTC connection that records each MERGE and answers one inserted row."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[Any]]] = []
+
+    def execute(self, sql: str, params: list[Any] | None = None) -> Any:
+        if sql.startswith("MERGE"):
+            self.calls.append((sql, params or []))
+            return type("R", (), {"fetchone": staticmethod(lambda: (1,))})()
+        return type("R", (), {"fetchone": staticmethod(lambda: ("UTC",))})()
+
+
+def test_execute_prepared_sends_the_rows_as_one_strict_document() -> None:
+    spec = load_specs()["telemetry_transcripts"]
+    con = _Merge()
+    for refs in (["u1#0"], ["u1#0", "u2#0", "u3#0"]):
+        rows = [transcript(ref) for ref in refs]
+        execute_prepared(con, prepare_batch(spec, rows, tenant_id=TENANT, project_id=PROJECT, now=NOW), catalog="lake")
+    (one, _), (three, params) = con.calls
+    assert one == three and three.count("?") == 3 and "from_json_strict(CAST(? AS JSON)" in three
+    document = json.loads(params[0])
+    assert len(params) == 3 and [row["external_ref"] for row in document] == ["u1#0", "u2#0", "u3#0"]
+    assert all(list(row) == list(spec.columns) for row in document)
+    assert document[0]["content_uri"] is None and document[0]["session_started_at"] == T0.isoformat()

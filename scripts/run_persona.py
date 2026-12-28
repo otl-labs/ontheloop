@@ -2,14 +2,15 @@
 
 Usage: <python> [-I] scripts/run_persona.py --contract <path> --input <json path> --events <path> [--max-tokens N] [--role R]
 A given --role (primary or warm_fetched_escape_hatch) starts the run on it and turns in-process fail-over off.
-Exit 0: a result (success or failure value) was produced. 2: refused or unreadable arguments. 4: the run aborted
-(transport outage or exception, tool_server_unavailable, tool_server_error).
+Exit 0: a result (success or failure value) was produced. 2: refused (no persona host started it) or unreadable
+arguments. 4: the run aborted (transport outage or exception, tool_server_unavailable, tool_server_error).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -29,6 +30,7 @@ from src.persona_backends import RunAborted, RunRefused, run_persona, write_atom
 from src.persona_backends.events import ContentLog, content_path  # noqa: E402
 
 MCP_SERVER_MODULE = "scripts.agent_sdk.mcp_server"
+HOST_MARKER = "PERSONA_HOST"  # set in docker/persona/Dockerfile; without a host nothing captures the run
 TREES_ROOT = Path("/trees")
 TREE_NAMES = ("head", "main")
 _ENV_PREFIXES = ("AWS_", "DUCKLAKE_", "OTL_")
@@ -84,6 +86,9 @@ class _EventsFile:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if not os.environ.get(HOST_MARKER):
+        print("refused: no persona host started this run; use python -m scripts.personas.local_run", file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(prog="run_persona")
     parser.add_argument("--contract", required=True, type=Path)
     parser.add_argument("--input", required=True, type=Path)
@@ -102,21 +107,22 @@ def main(argv: list[str] | None = None) -> int:
     sink = _EventsFile(args.events)
     content = ContentLog(content_path(args.events))
     try:
-        result, _ = asyncio.run(
-            run_persona(
-                args.contract,
-                materialised,
-                None,
-                "litellm",
-                transport=_transport,
-                on_event=sink,
-                max_tokens=args.max_tokens,
-                mcp_server=server_parameters,
-                role=args.role,
-                trees=mounted_trees() or None,
-                on_message=content.append,
+        with contextlib.redirect_stdout(sys.stderr):  # litellm prints a help banner to stdout on every failed call
+            result, _ = asyncio.run(
+                run_persona(
+                    args.contract,
+                    materialised,
+                    None,
+                    "litellm",
+                    transport=_transport,
+                    on_event=sink,
+                    max_tokens=args.max_tokens,
+                    mcp_server=server_parameters,
+                    role=args.role,
+                    trees=mounted_trees() or None,
+                    on_message=content.append,
+                )
             )
-        )
     except RunRefused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

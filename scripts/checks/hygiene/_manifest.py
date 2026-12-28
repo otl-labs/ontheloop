@@ -1,32 +1,29 @@
 """Entry literals for the hygiene domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 """
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_subprocess_encoding",
         module="scripts.checks.hygiene.validate_subprocess_encoding",
-        attr="validate_subprocess_encoding",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_status_line_emitters",
         module="scripts.checks.hygiene.validate_status_line_emitters",
-        attr="validate_status_line_emitters",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_test_count_coupling",
         module="scripts.checks.hygiene.validate_test_count_coupling",
-        attr="validate_test_count_coupling",
         pre=True,
         pre_globs=(
             "tests/**",
@@ -39,10 +36,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_no_cross_test_imports",
         module="scripts.checks.hygiene.validate_no_cross_test_imports",
-        attr="validate_no_cross_test_imports",
         pre=True,
         pre_globs=(
             "tests/**",
+            "pyproject.toml",
+            "scripts/checks/_testpaths.py",
             "scripts/checks/hygiene/validate_no_cross_test_imports.py",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -52,51 +50,49 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_sys_executable",
         module="scripts.checks.hygiene.validate_sys_executable",
-        attr="validate_sys_executable",
         pre=True,
-        pre_globs=("scripts/**",),
+        pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_prose_allowlist",
         module="scripts.checks.hygiene.validate_prose_allowlist",
-        attr="validate_prose_allowlist",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_first_party_packages",
         module="scripts.checks.hygiene.validate_first_party_packages",
-        attr="validate_first_party_packages",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_placement",
         module="scripts.checks.hygiene.validate_placement",
-        attr="validate_placement",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_check_accounting",
         module="scripts.checks.hygiene.validate_check_accounting",
-        attr="validate_check_accounting",
         pre=True,
-        pre_globs=(*CHECKS_TREE_GLOBS, "config/check_accounting_baseline.yaml", "scripts/decisions_md.py"),
+        pre_globs=(
+            *CHECKS_TREE_GLOBS,
+            "config/check_accounting_baseline.yaml",
+            "docs/contracts/path-roles.yaml",
+            "scripts/decisions_md.py",
+        ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_licence_consistency",
         module="scripts.checks.hygiene.validate_licence_consistency",
-        attr="validate_licence_consistency",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_root_scoped_diff_base",
         module="scripts.checks.hygiene.validate_root_scoped_diff_base",
-        attr="validate_root_scoped_diff_base",
         pre=True,
         pre_globs=(*CHECKS_TREE_GLOBS,),
         full_segment="full_after_lint",
@@ -104,13 +100,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_vacuity_justified",
         module="scripts.checks.hygiene.validate_vacuity_justified",
-        attr="validate_vacuity_justified",
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_raises_discrimination",
         module="scripts.checks.hygiene.validate_raises_discrimination",
-        attr="validate_raises_discrimination",
         pre=True,
         pre_globs=(
             "tests/**",
@@ -123,13 +117,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_declaring_coverage",
         module="scripts.checks.hygiene.validate_declaring_coverage",
-        attr="validate_declaring_coverage",
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_test_skip_citations",
         module="scripts.checks.hygiene.validate_test_skip_citations",
-        attr="validate_test_skip_citations",
         pre=True,
         pre_globs=(
             "tests/**/*.py",
@@ -143,10 +135,10 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_episode_lookup_projection",
         module="scripts.checks.hygiene.validate_episode_lookup_projection",
-        attr="validate_episode_lookup_projection",
         pre=True,
         pre_globs=(
             "scripts/**",
+            *PACKAGE_GLOBS,
             "src/common/**",
         ),
         full_segment="full_after_lint",
@@ -154,7 +146,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_file_location_roots",
         module="scripts.checks.hygiene.validate_file_location_roots",
-        attr="validate_file_location_roots",
         pre=True,
         pre_globs=(
             "scripts/*.py",

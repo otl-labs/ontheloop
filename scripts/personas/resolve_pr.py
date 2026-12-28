@@ -17,6 +17,7 @@ from typing import Any
 
 API = "https://api.github.com"
 ALLOWED_ROLES = frozenset({"admin", "maintain"})
+AGENT_ROLES = frozenset({"write", "maintain", "admin"})
 OVERRIDE_WORKFLOW = ".github/workflows/persona-verdict-override.yml"
 RESOLUTION = Path("prepared") / "resolution.json"
 BODY_CAP = 64 * 1024
@@ -62,12 +63,63 @@ def _unresolved(head_sha: str, reason: str) -> dict[str, Any]:
     }
 
 
-def is_allowlisted(repo: str, login: str, token: str | None) -> bool:
+def agent_user_id(root: Path | None = None) -> int | None:
+    """The agent account's id from the row under root (default: the checked-out main, never the cwd or the PR head)."""
+    from scripts.paths import contract_rel  # noqa: PLC0415 - keeps the module's import surface stdlib
+    from scripts.session import merge_checks  # noqa: PLC0415
+
     try:
-        status, raw = request("GET", f"/repos/{repo}/collaborators/{login}/permission", token)
-        if status != 200:
-            return False
-        return json.loads(raw).get("role_name") in ALLOWED_ROLES
+        if root is None:
+            workspace = os.environ.get("GITHUB_WORKSPACE")
+            if workspace:
+                root = Path(workspace) / "main"
+            else:
+                from scripts.paths import current  # noqa: PLC0415
+
+                root = current().project_root
+        text = (root / contract_rel("project-configuration.yaml")).read_text(encoding="utf-8")
+        value = merge_checks.positive_int_row(text, merge_checks.AGENT_USER_ROW)
+    except Exception:  # noqa: BLE001 - any error is fail closed
+        return None
+    return value if isinstance(value, int) else None
+
+
+def is_recorded_author(
+    repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None
+) -> bool:
+    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response.
+
+    An account GitHub does not know (404) is a no. An answer that cannot be read raises, so a caller can tell the two apart.
+    """
+    # safe="[]" leaves every real login as it is and keeps any other text inside its own path segment.
+    segment = urllib.parse.quote(login, safe="[]")
+    status, raw = request("GET", f"/repos/{repo}/collaborators/{segment}/permission", token)
+    if status == 404:
+        return False
+    if status != 200:
+        raise RuntimeError(f"the author role read returned {status}")
+    body = json.loads(raw)
+    role = body.get("role_name")
+    if not isinstance(role, str) or not role:
+        raise RuntimeError("the author role read named no role")
+    if role in ALLOWED_ROLES:
+        return True
+    if role not in AGENT_ROLES:
+        return False
+    if author_id is None:
+        author_id = (body.get("user") or {}).get("id")
+    if not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
+        return False
+    agent_id = agent_user_id() if root is None else agent_user_id(root)
+    if agent_id is None:
+        raise RuntimeError("the configured agent account is unreadable")
+    return author_id == agent_id
+
+
+def is_allowlisted(repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None) -> bool:
+    """is_recorded_author with every error read as no."""
+    try:
+        return is_recorded_author(repo, login, token, author_id, root=root)
     except Exception:  # noqa: BLE001 - any error is fail closed
         return False
 
@@ -116,14 +168,34 @@ def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[
     }
 
 
+def trusted_plan_reviewer() -> Any:
+    """The module main's registry binds its one apply_verdict persona to: it names the run that starts it and routes it."""
+    import yaml  # noqa: PLC0415 - keeps the module's import surface stdlib
+
+    from scripts.personas import execute  # noqa: PLC0415
+
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    root = Path(workspace) / "main" if workspace else execute.ROOT
+    names = yaml.safe_load((root / execute.INDEX).read_text(encoding="utf-8")).get("apply_verdict_personas") or []
+    bound = execute.load_bound(root, str(names[0])) if len(names) == 1 else None
+    if bound is None:
+        raise RuntimeError("the trusted plan run has no reviewer: the registry binds no module to its persona")
+    return bound
+
+
+def is_trusted_plan(run: dict[str, Any]) -> bool:
+    """The one pull_request_target run that may start a verdict: the workflow its reviewer names (Decision 317 cl.2)."""
+    return run.get("event") == "pull_request_target" and run.get("path") == trusted_plan_reviewer().UPSTREAM
+
+
 def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, Any]:
     run = event.get("workflow_run") if isinstance(event, dict) else None
     run = run if isinstance(run, dict) else {}
     head_sha = str(run.get("head_sha") or "")
     if run.get("event") == "workflow_dispatch" and run.get("path") == OVERRIDE_WORKFLOW:
         return resolve_override(run, repo, token)
-    if run.get("event") != "pull_request":
-        return _unresolved(head_sha, "the trigger run was not a pull_request event")
+    if run.get("event") != "pull_request" and not is_trusted_plan(run):
+        return _unresolved(head_sha, "the trigger run was neither a pull_request event nor the trusted Terraform plan")
     head_repo = (run.get("head_repository") or {}).get("full_name")
     branch = run.get("head_branch")
     if not (head_sha and head_repo and branch):
@@ -147,7 +219,8 @@ def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, An
 def _resolved_row(row: dict[str, Any], repo: str, head_sha: str, token: str | None) -> dict[str, Any]:
     author = row.get("user") or {}
     login = str(author.get("login") or "")
-    allowed = bool(login) and is_allowlisted(repo, login, token)
+    author_id = int(author.get("id") or 0)
+    allowed = bool(login) and is_allowlisted(repo, login, token, author_id)
     number = int(row["number"])
     body = str(row.get("body") or "")
     oversized = len(body.encode("utf-8")) > BODY_CAP
@@ -162,7 +235,7 @@ def _resolved_row(row: dict[str, Any], repo: str, head_sha: str, token: str | No
         "author_login": login,
         "author_id": int(author.get("id") or 0),
         "allowlisted": allowed,
-        "reason": "allowlisted" if allowed else "author is not an admin or maintainer",
+        "reason": "allowlisted" if allowed else "author is not an admin, a maintainer or the configured agent account",
         "body": "" if oversized else body,
         "body_oversized": oversized,
     }

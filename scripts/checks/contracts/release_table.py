@@ -9,7 +9,9 @@ CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+import sys
+from collections.abc import Hashable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ import yaml
 from scripts.checks import _common
 
 CONTRACT_REL = "docs/contracts/release-classification.yaml"
+REASONED = "repository_only"
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,8 @@ class Row:
     bucket: str | None = None
     parts: tuple[str, ...] = ()
     rec: str | None = None
+    # compare=False: a reason never makes a row differ from the default it repeats
+    reason: dict[str, Any] | None = field(default=None, compare=False)
 
 
 def _loader() -> type[yaml.SafeLoader]:
@@ -36,6 +41,8 @@ def _loader() -> type[yaml.SafeLoader]:
         seen: set[Any] = set()
         for key_node, _value in node.value:
             key = loader.construct_object(key_node, deep=deep)
+            if not isinstance(key, Hashable):
+                raise yaml.YAMLError(f"line {key_node.start_mark.line + 1}: a key must be a plain value")
             if key in seen:
                 raise yaml.YAMLError(f"duplicate key {key!r}")
             seen.add(key)
@@ -51,6 +58,8 @@ _LOADER = _loader()
 def _row(key: str, value: Any) -> Row:
     if isinstance(value, str):
         return Row("bucket", bucket=value)
+    if isinstance(value, dict) and REASONED in value:
+        return Row("bucket", bucket=REASONED, reason=value)
     if isinstance(value, dict) and set(value) == {"split", "rec"}:
         parts = value["split"]
         if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts) or not isinstance(value["rec"], str):
@@ -60,7 +69,7 @@ def _row(key: str, value: Any) -> Row:
         if not isinstance(value["candidate"], str) or not isinstance(value["rec"], str):
             raise ValueError(f"row {key!r}: candidate and rec must be strings")
         return Row("candidate", bucket=value["candidate"], rec=value["rec"])
-    raise ValueError(f"row {key!r}: must be a bucket name, {{split, rec}} or {{candidate, rec}}")
+    raise ValueError(f"row {key!r}: must be a bucket name, {{split, rec}}, {{candidate, rec}} or {{repository_only, why}}")
 
 
 def _rows(name: str, section: Any) -> dict[str, Row]:
@@ -147,11 +156,16 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--path")
     group.add_argument("--list", dest="kind")
     args = parser.parse_args(argv)
-    table = load()
+    try:
+        table = load()
+        listed = tracked_paths() if args.path is None else []
+    except (OSError, ValueError) as exc:
+        print("release_table: " + " ".join(str(exc).split()), file=sys.stderr)
+        return 1
     if args.path is not None:
         print(describe(args.path, table.resolve(args.path)))
         return 0
-    for path in tracked_paths():
+    for path in listed:
         if _kind(table.resolve(path)) == args.kind:
             print(path)
     return 0

@@ -16,13 +16,14 @@ from typing import Any, Callable, Optional
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import consolidation, entry_measure
-from scripts.checks.decisions._baseline import BaselineReaderFn, base_file_text, baseline_decision_numbers
+from scripts.checks.decisions._baseline import BaselineReaderFn, base_file_text, baseline_decision_numbers, decision_rels
 from scripts.checks.decisions.envelope_rules import amended_numbers, dotted_value, split_delegated_key
 from scripts.decisions_md import extract_entry_envelope, extract_superseded_by, iter_decision_sections
+from scripts.paths import current
 
 BaseTextReaderFn = Callable[[Path, str], Optional[str]]
-_FILES = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
 _UNIT = "base_delegations"
 _MANIFEST_UNIT = "consolidation_units"
 
@@ -148,6 +149,16 @@ def _changed_key_problems(number: int, item: dict, split: tuple[str, str], head_
 
 
 @registry.register("validate_delegated_key_changes", owner="platform")
+@enforces(
+    "otl-276#c1",
+    "otl-276#c3",
+    "otl-278#c1",
+    "otl-278#c3",
+    "otl-278#c4",
+    "otl-278#c6",
+    why="A value a decision hands to a file changes only inside the bounds that decision set, and merging old "
+    "decisions into one accounts for every ruling they held.",
+)
 def validate_delegated_key_changes(
     failed: list[str],
     root: Path | None = None,
@@ -157,8 +168,9 @@ def validate_delegated_key_changes(
     """Fail a changed delegated key that a new mechanism entry re-sets, leaves its bounds, or whose delegation moved."""
     print("\n=== Delegated-key change rules (Decision 276) ===")
     using_default_root = root is None
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     baseline_reader = baseline_reader or baseline_decision_numbers
+    files = decision_rels()
     base_text_reader = base_text_reader or base_file_text
 
     manifest_failures, manifest_count = consolidation.scan(root, base_text_reader)
@@ -169,10 +181,10 @@ def validate_delegated_key_changes(
     elif manifest_count:
         print(f"  PASS: {manifest_count} consolidation unit(s) resolve.")
 
-    if using_default_root and not any(f in _FILES or f.endswith((".yaml", ".yml")) for f in _common.get_changed_files(root)):
+    if using_default_root and not any(f in files or f.endswith((".yaml", ".yml")) for f in _common.get_changed_files(root)):
         registry.examined(manifest_count, unit=_manifest_unit(manifest_count))
         return
-    base_texts = {rel: base_text_reader(root, rel) for rel in _FILES}
+    base_texts = {rel: base_text_reader(root, rel) for rel in files}
     if not any("delegates:" in (text or "") for text in base_texts.values()):
         registry.examined(manifest_count, unit=_manifest_unit(manifest_count))
         return
@@ -183,7 +195,7 @@ def validate_delegated_key_changes(
         return
 
     base = _entries(base_texts)
-    head = _entries({rel: _read(root / rel) for rel in _FILES})
+    head = _entries({rel: _read(root / rel) for rel in files})
     new = {n: b for n, b in head.items() if n not in baseline_numbers}
     waived = _waivers(new)
     problems: list[str] = []

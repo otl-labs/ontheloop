@@ -443,11 +443,9 @@ def window_facts(persona: str, day_from: str, day_to: str, profile: str | None, 
     valid = (*reg.row.verdicts.blocking, *reg.row.verdicts.clear)
     rounds: dict[str, list[Review]] = {}
     if reg.row.unit == "plan_pr":
-        in_rows, printed = findings_read.read_in_session_subjects(named, content, min(lookback, day_from), through)
-        in_session: dict[str, list[Review]] = {}
-        rounds = plan_pairing.reviews(in_rows, key, "in_session", lambda r: printed.get(str(r.agent_run_id)), valid)
-        if reg.row.subject_key == "plan_blob":
-            in_session = plan_pairing.reviews(in_rows, key, "in_session", lambda r: r.subject_sha, valid)
+        in_rows, _ = findings_read.read_in_session_subjects(named, content, min(lookback, day_from), through)
+        rounds = plan_pairing.reviews(in_rows, key, "in_session", lambda r: r.subject_sha, valid)
+        in_session = rounds if reg.row.subject_key == "plan_blob" else {}
     else:
         in_rows = findings_read.read_in_session(named, content, min(lookback, day_from), through)
         in_session = reviews_by_head(in_rows, key, "in_session", valid)

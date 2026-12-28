@@ -18,22 +18,35 @@ class TestRejoinProbeVerdicts:
     def test_keeps_verdicts_for_ids_census_actually_sent(self) -> None:
         census_result = _census_result([{"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"}])
         probe_artifact = {"verdicts": {"rec-1": probe.PASS}}
-        assert escalate.rejoin_probe_verdicts(census_result, probe_artifact) == {"rec-1": probe.PASS}
+        assert escalate.rejoin_probe_verdicts(census_result, probe_artifact, census_result) == {"rec-1": probe.PASS}
 
     def test_drops_verdict_for_id_census_never_sent(self) -> None:
         census_result = _census_result([{"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"}])
         probe_artifact = {"verdicts": {"rec-1": probe.PASS, "rec-999": probe.PASS}}
-        assert escalate.rejoin_probe_verdicts(census_result, probe_artifact) == {"rec-1": probe.PASS}
+        assert escalate.rejoin_probe_verdicts(census_result, probe_artifact, census_result) == {"rec-1": probe.PASS}
 
     def test_drops_unrecognised_verdict_value(self) -> None:
         census_result = _census_result([{"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"}])
         probe_artifact = {"verdicts": {"rec-1": "definitely_passed_trust_me"}}
-        assert escalate.rejoin_probe_verdicts(census_result, probe_artifact) == {}
+        assert escalate.rejoin_probe_verdicts(census_result, probe_artifact, census_result) == {}
 
     def test_malformed_artifact_yields_empty(self) -> None:
         census_result = _census_result([{"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"}])
-        assert escalate.rejoin_probe_verdicts(census_result, {}) == {}
-        assert escalate.rejoin_probe_verdicts(census_result, {"verdicts": "not-a-dict"}) == {}
+        assert escalate.rejoin_probe_verdicts(census_result, {}, census_result) == {}
+        assert escalate.rejoin_probe_verdicts(census_result, {"verdicts": "not-a-dict"}, census_result) == {}
+
+    def test_drops_a_verdict_whose_acceptance_changed_or_whose_rec_closed(self) -> None:
+        handoff = _census_result([{"id": f"rec-{i}", "acceptance": "x", "acceptance_sha256": "h"} for i in (1, 2, 3)])
+        handoff["probe_payload"].append({"id": "rec-4", "acceptance": "x"})
+        now = _census_result(
+            [
+                {"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"},
+                {"id": "rec-2", "acceptance": "y", "acceptance_sha256": "changed"},
+                {"id": "rec-4", "acceptance": "x", "acceptance_sha256": "h"},
+            ]
+        )
+        probe_artifact = {"verdicts": {"rec-1": probe.PASS, "rec-2": probe.PASS, "rec-3": probe.PASS, "rec-4": probe.PASS}}
+        assert escalate.rejoin_probe_verdicts(handoff, probe_artifact, now) == {"rec-1": probe.PASS}
 
 
 class TestBuildFindings:

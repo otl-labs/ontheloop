@@ -77,6 +77,7 @@ def test_run_persona_writes_content_beside_events(tmp_path, monkeypatch):
     from scripts import run_persona
     from src.persona_backends.events import content_path
 
+    monkeypatch.setenv(run_persona.HOST_MARKER, "1")
     monkeypatch.setattr("scripts.llm.litellm_transport.acomplete", T([tool(READ), final()]))
     inp = tmp_path / "in.json"
     inp.write_text(json.dumps(fakes.good_input()), encoding="utf-8")

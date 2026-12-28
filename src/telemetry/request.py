@@ -31,6 +31,7 @@ COMPONENT_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 ALLOWED_BODY_KEYS = frozenset({"action", "project_ref", "component", "batches"})
 _BATCH_KEYS = frozenset({"table", "rows"})
 _TIMESTAMP_TYPE = "TIMESTAMP WITH TIME ZONE"
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class RequestError(ValueError):
@@ -104,8 +105,9 @@ class AppendRequest:
     parser_version: Any
 
 
-def _lone_surrogate(text: str) -> bool:
-    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+def has_lone_surrogate(text: str) -> bool:
+    """One compiled search, never a per-character loop: the writer scans payloads of tens of MB."""
+    return _SURROGATE.search(text) is not None
 
 
 def _bad(reason: str, **where: Any) -> RequestError:
@@ -119,12 +121,12 @@ def _walk_unicode(body: Mapping[str, Any], shapes: Mapping[str, TableShape]) -> 
         node, path = stack.pop()
         if isinstance(node, dict):
             for key, value in node.items():
-                if not isinstance(key, str) or _lone_surrogate(key) or "\x00" in key:
+                if not isinstance(key, str) or has_lone_surrogate(key) or "\x00" in key:
                     raise _invalid_unicode(body, path, shapes)
                 stack.append((value, (*path, key)))
         elif isinstance(node, list):
             stack.extend((item, (*path, index)) for index, item in enumerate(node))
-        elif isinstance(node, str) and _lone_surrogate(node):
+        elif isinstance(node, str) and has_lone_surrogate(node):
             raise _invalid_unicode(body, path, shapes)
 
 

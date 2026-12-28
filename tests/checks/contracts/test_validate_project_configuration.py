@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 import shlex
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -19,73 +18,20 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
-from scripts.session.merge_checks import verdict_app_id
-
-_REPO = Path(__file__).resolve().parents[3]
-_CONTRACT = "docs/contracts/project-configuration.yaml"
-_ROLES = "docs/contracts/path-roles.yaml"
-_COPIED = (
-    _CONTRACT,
-    "docs/contracts/ports.yaml",
-    "docs/contracts/path-roles.yaml",
-    "docs/contracts/release-classification.yaml",
-    "docs/contracts/executor-personas.yaml",
-    "docs/contracts/inference-provider.yaml",
-    "docs/contracts/decision-entry.yaml",
-    "docs/ROADMAP-PLATFORM.yaml",
-    "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-    "docs/DECISIONS.md",
-    "docs/DECISIONS_ARCHIVE.md",
-    "scripts/CLAUDE.md",
-)
-_TOUCHED = (".claude/settings.json", ".claude/hooks/merge_gate.py")
-
-
-def _touch(root: Path, rel: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.touch()
+from scripts.decisions import ids
+from scripts.session.merge_checks import positive_int_row
+from tests.fixtures.settings_registry import CONTRACT as _CONTRACT
+from tests.fixtures.settings_registry import REPO as _REPO
+from tests.fixtures.settings_registry import ROLES, build_root
+from tests.fixtures.settings_registry import expect_failure as _expect_failure
+from tests.fixtures.settings_registry import mutate as _mutate
+from tests.fixtures.settings_registry import row as _row
+from tests.fixtures.settings_registry import touch as _touch
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    for rel in _COPIED:
-        src = _REPO / rel
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(src, tmp_path / rel)
-    for rel in _TOUCHED:
-        _touch(tmp_path, rel)
-    body = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))
-    for setting in body["settings"]:
-        for reader in setting.get("readers", []):
-            if "/" in reader:
-                _touch(tmp_path, reader)
-    files = body["files"]
-    (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / files["project_file"]).write_text("schema_version: 1\n", encoding="utf-8")
-    instance = Path(files["project_file"]).parent
-    for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
-        rel = (instance / row["path"]).as_posix() if row["root"] == "instance" else row["path"]
-        (tmp_path / rel).mkdir(parents=True, exist_ok=True) if rel.endswith("/") else _touch(tmp_path, rel)
-    return tmp_path
-
-
-def _mutate(root: Path, fn: Callable[[dict[str, Any]], None]) -> None:
-    path = root / _CONTRACT
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    fn(data)
-    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-
-
-def _row(data: dict[str, Any], row_id: str) -> dict[str, Any]:
-    return next(s for s in data["settings"] if s["id"] == row_id)
-
-
-def _expect_failure(root: Path, capsys: pytest.CaptureFixture[str], needle: str) -> None:
-    failed: list[str] = []
-    validate_project_configuration(failed, root=root)
-    assert failed == ["Project configuration contract"]
-    assert needle in capsys.readouterr().out
+    return build_root(tmp_path)
 
 
 def test_real_contract_passes() -> None:
@@ -118,6 +64,16 @@ def test_rejects_unknown_kind(root: Path, capsys: pytest.CaptureFixture[str]) ->
     _expect_failure(root, capsys, "is not a key of kinds")
 
 
+@pytest.mark.parametrize(("basis", "ok"), [("otl-206#c2", True), ("Decision 206 clause 2", True), ("otl-206", False)])
+def test_the_decision_206_citation_may_be_its_otl_id(
+    root: Path, capsys: pytest.CaptureFixture[str], basis: str, ok: bool
+) -> None:
+    _mutate(root, _add_vendor_store_without_citation)
+    _mutate(root, lambda d: _row(d, "ports.run_persona.litellm.api_key.primary").update(basis=basis))
+    validate_project_configuration([], root)
+    assert ("cited in basis" in capsys.readouterr().out) is not ok
+
+
 # (c) the defining rule: a secret or private row may never name a tracked or in-tree home.
 def test_rejects_secret_row_in_tracked_home(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: _row(d, "ports.change_surface.github.token")["homes"].update(local="project_file"))
@@ -135,7 +91,7 @@ def test_rejects_kind_homes_secret_naming_tracked_home(root: Path, capsys: pytes
 
 
 def test_rejects_home_not_allowed_for_kind(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "clouds.aws.profile")["homes"].update(local="project_file"))
+    _mutate(root, lambda d: _row(d, "ports.catalog.local_file.path")["homes"].update(local="project_file"))
     _expect_failure(root, capsys, "is not allowed for kind")
 
 
@@ -222,43 +178,6 @@ def test_rejects_reader_that_does_not_resolve(root: Path, capsys: pytest.Capture
     _expect_failure(root, capsys, "is neither an existing path nor a resolvable owning item")
 
 
-# (g) this_repository shape
-def test_rejects_this_repository_owning_item_that_does_not_resolve(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "clouds.aws.region")["this_repository"].update(owning_item="T9.99:c1"))
-    _expect_failure(root, capsys, "does not resolve")
-
-
-def test_rejects_resolved_row_current_home_mismatch(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root,
-        lambda d: _row(d, "clouds.aws.region")["this_repository"].update(status="resolved", current_home="wrong/path.yaml"),
-    )
-    _expect_failure(root, capsys, "does not match its local home")
-
-
-def test_rejects_resolved_secret_row_with_non_null_current_home(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root,
-        lambda d: _row(d, "ports.change_surface.github.token").update(
-            this_repository={"current_home": "somewhere.yaml", "status": "resolved", "owning_item": "T4.24:c16"}
-        ),
-    )
-    _expect_failure(root, capsys, "resolved secret/private row needs a null current_home")
-
-
-def test_rejects_accepted_this_repository_without_dec_owner(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root,
-        lambda d: _row(d, "ports.run_persona.litellm.model")["this_repository"].update(status="accepted", owning_item="T4.2"),
-    )
-    _expect_failure(root, capsys, "needs a dec-NNN owning_item")
-
-
-def test_rejects_this_repository_null_current_home_without_note(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "ports.<port>.adapter")["this_repository"].update(note=None))
-    _expect_failure(root, capsys, "current_home null needs a non-empty note")
-
-
 # (h) enforcement
 def test_rejects_unknown_enforcement(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: _row(d, "clouds.aws.profile").update(enforcement="validate_nonexistent_check"))
@@ -273,7 +192,7 @@ def test_rejects_semantics_key_naming_no_field(root: Path, capsys: pytest.Captur
 
 # (j) ambient trigger
 def test_rejects_ambient_trigger_without_contract_pointer(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    claude_md = root / "scripts/CLAUDE.md"
+    claude_md = root / "scripts/AGENTS.md"
     claude_md.write_text(
         claude_md.read_text(encoding="utf-8").replace("docs/contracts/project-configuration.yaml", "docs/contracts/gone.yaml"),
         encoding="utf-8",
@@ -323,7 +242,7 @@ def test_role_table_finding_fails_the_check(root: Path, capsys: pytest.CaptureFi
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
-    path = root / _ROLES
+    path = root / ROLES
     body = yaml.safe_load(path.read_text(encoding="utf-8"))
     names = list(body["roles"])
     names[-1], names[-2] = names[-2], names[-1]
@@ -391,7 +310,7 @@ def test_rejects_unreadable_persona_registry(root: Path, capsys: pytest.CaptureF
     _expect_failure(root, capsys, "executor-personas.yaml cannot be read for rule (l)")
 
 
-_APP_ROW = "gates.verdict_app.app_id"
+_ID_ROWS = ("gates.verdict_app.app_id", "gates.agent_user.id")
 
 
 def test_real_contract_passes_rule_m(root: Path) -> None:
@@ -399,35 +318,38 @@ def test_real_contract_passes_rule_m(root: Path) -> None:
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
-    data = yaml.safe_load((root / _CONTRACT).read_text(encoding="utf-8"))
-    app_id = verdict_app_id((root / _CONTRACT).read_text(encoding="utf-8"))
-    assert isinstance(app_id, int) and app_id > 0
-    assert _row(data, _APP_ROW)["defaults"] == {"local": app_id, "cloud": app_id}
+    text = (root / _CONTRACT).read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    for row_id in _ID_ROWS:
+        value = positive_int_row(text, row_id)
+        assert isinstance(value, int) and value > 0
+        assert _row(data, row_id)["defaults"] == {"local": value, "cloud": value}
 
 
-def _drop_app_row(d: dict[str, Any]) -> None:
-    d["settings"].remove(_row(d, _APP_ROW))
-
-
+@pytest.mark.parametrize("row_id", _ID_ROWS)
 @pytest.mark.parametrize(
     ("mutate", "needle"),
     [
-        (_drop_app_row, "gates.verdict_app.app_id row is missing"),
-        (lambda d: _row(d, _APP_ROW).update(kind="machine"), "must be kind project with a null variable"),
-        (lambda d: _row(d, _APP_ROW).update(variable="OTL_APP"), "must be kind project with a null variable"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": 5, "cloud": None}), "must be equal"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": "7", "cloud": "7"}), "null or a positive integer"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": True, "cloud": True}), "null or a positive integer"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": 0, "cloud": 0}), "null or a positive integer"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": -3, "cloud": -3}), "null or a positive integer"),
+        (lambda d, r: d["settings"].remove(_row(d, r)), "{row} row is missing"),
+        (lambda d, r: _row(d, r).update(kind="machine"), "must be kind project with a null variable"),
+        (lambda d, r: _row(d, r).update(variable="OTL_APP"), "must be kind project with a null variable"),
+        (lambda d, r: _row(d, r).update(defaults={"local": 5, "cloud": None}), "must be equal"),
+        (lambda d, r: _row(d, r).update(defaults={"local": "7", "cloud": "7"}), "null or a positive integer"),
+        (lambda d, r: _row(d, r).update(defaults={"local": True, "cloud": True}), "null or a positive integer"),
+        (lambda d, r: _row(d, r).update(defaults={"local": 0, "cloud": 0}), "null or a positive integer"),
+        (lambda d, r: _row(d, r).update(defaults={"local": -3, "cloud": -3}), "null or a positive integer"),
     ],
     ids=["missing", "kind", "variable", "split", "string", "bool", "zero", "negative"],
 )
-def test_rule_m_rejects_a_bad_verdict_app_row(
-    root: Path, capsys: pytest.CaptureFixture[str], mutate: Callable[[dict[str, Any]], None], needle: str
+def test_rule_m_rejects_a_bad_id_row(
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+    mutate: Callable[[dict[str, Any], str], None],
+    needle: str,
+    row_id: str,
 ) -> None:
-    _mutate(root, mutate)
-    _expect_failure(root, capsys, needle)
+    _mutate(root, lambda d: mutate(d, row_id))
+    _expect_failure(root, capsys, needle.format(row=row_id))
 
 
 def _set_files(**values: Any) -> Callable[[dict[str, Any]], None]:
@@ -439,15 +361,6 @@ def test_paths_are_read_from_the_files_key(root: Path, capsys: pytest.CaptureFix
     (root / "cfg").mkdir()
     (root / "cfg" / "settings.yaml").write_text("gates:\n  plan_critic:\n    verdict_source: actions\n", encoding="utf-8")
     _expect_failure(root, capsys, "cfg/settings.yaml sets a gate no reader reads")
-
-
-def test_resolved_row_home_reads_the_files_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, _set_files(project_file="cfg/settings.yaml"))
-    _mutate(
-        root,
-        lambda d: _row(d, "clouds.aws.region")["this_repository"].update(status="resolved", current_home="cfg/settings.yaml"),
-    )
-    _expect_failure(root, capsys, "resolved row names 'cfg/settings.yaml', which does not exist")
 
 
 def test_retired_path_present_is_a_finding(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -663,3 +576,13 @@ def test_unreadable_settings_file_is_one_finding(
     boom = lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")) if self == target else real(self, *a, **k)  # noqa: E731
     monkeypatch.setattr(Path, "read_text", boom)
     _expect_failure(root, capsys, "cannot be read (PermissionError)")
+
+
+def test_the_release_id_grammar_is_read_once_per_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _mutate(root, lambda d: [row.update(readers=["otl-224"]) for row in d["settings"][:2]])
+    opened: list[str] = []
+    real = ids.contract_schema
+    monkeypatch.setattr(ids, "contract_schema", lambda name: opened.append(name) or real(name))
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert (failed, opened) == ([], [ids.GRAMMAR_CONTRACT])

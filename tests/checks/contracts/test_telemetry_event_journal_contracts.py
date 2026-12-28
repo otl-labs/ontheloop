@@ -14,11 +14,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.contracts import load_contract, load_contract_meta, resolve_refs
+from tests.fixtures.contract_comments import comment_above
 
-_CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "docs" / "contracts"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_CONTRACTS_DIR = _REPO_ROOT / "docs" / "contracts"
 
 
 def _norm(text: str) -> str:
@@ -85,8 +88,10 @@ class TestSessionsEventJournalShape:
         assert doc.fields["steps_total"].derivation is None
 
         # Post-close facts are owned by the annotate event_kind.
-        for annotate_field in ("pr_url", "ci_outcome", "coverage_after"):
+        for annotate_field in ("pr_url", "ci_outcome"):
             assert doc.fields[annotate_field].dq_intent["required_when"] == {"event_kind": ["annotate"]}, annotate_field
+        # coverage_after is retired: nothing writes it, so no rule asks for it and no exemption excuses it.
+        assert not doc.fields["coverage_after"].dq_intent
 
 
 class TestObservationsEventJournalShape:
@@ -106,10 +111,10 @@ class TestObservationsEventJournalShape:
 
         # model_call grain: four token classes stored once per point row.
         for token_field in ("tokens_input", "tokens_output", "tokens_cache_read", "tokens_cache_creation"):
-            required_when = doc.fields[token_field].dq_intent["required_when"]
+            required_when = resolved[token_field].dq_intent["required_when"]
             assert required_when == {"event_kind": ["point"], "observation_type": ["model_call"]}, token_field
         assert "cost_usd_reported" in doc.fields
-        cost_usd = doc.fields["cost_usd"]
+        cost_usd = resolved["cost_usd"]
         assert cost_usd.derivation is not None
         assert cost_usd.derivation["timing"] == "read"
         assert "cost_usd_reported" in cost_usd.derivation["formula"]
@@ -307,7 +312,8 @@ class TestStorageSubstrateDisposition:
 
 class TestDataModelingStandardNotes:
     def test_data_modeling_standard_notes(self) -> None:
-        standard = yaml.safe_load(open(_CONTRACTS_DIR / "data-modeling-standard.yaml", encoding="utf-8"))
+        text = (_CONTRACTS_DIR / "data-modeling-standard.yaml").read_text(encoding="utf-8")
+        standard = yaml.safe_load(text)
         rules_by_id = {r["id"]: r for r in standard["rules"]}
 
         identity_rule = rules_by_id["identity-ulid-at-boundary"]
@@ -318,7 +324,7 @@ class TestDataModelingStandardNotes:
 
         derived_rule = rules_by_id["derived-state"]
         assert "derivation.timing: read" in derived_rule["statement"]
-        assert "T2.52" in derived_rule["statement"]
+        assert "T2.52" in text.split("  - id: derived-state\n", 1)[0].splitlines()[-1]
 
 
 _CALENDAR_DAY_TRIPLE = "history=year(session_started_at), month(session_started_at), day(session_started_at)"
@@ -367,6 +373,7 @@ def test_partition_by_is_calendar_day_triple() -> None:
 class TestObservationsPersonaBackend:
     def test_backend_and_billing_shape_dimensions(self) -> None:
         doc = _load("telemetry_observations")
+        resolved = resolve_refs(doc, _CONTRACTS_DIR)
         ip = yaml.safe_load((_CONTRACTS_DIR / "inference-provider.yaml").read_text(encoding="utf-8"))
 
         expected = {
@@ -378,21 +385,22 @@ class TestObservationsPersonaBackend:
             "billing_shape": {"metered_marginal", "fixed_non_rollover_allowance", "local"},
         }
 
+        assert doc.fields["persona_backend"].ref is None
+        assert doc.fields["billing_shape"].ref == "telemetry-model-usage.yaml#/contract/fields/billing_shape"
         for name, values in expected.items():
-            spec = doc.fields[name]
-            assert spec.ref is None
+            spec = resolved[name]
             assert set(spec.dq_intent["accepted_values"]["values"]) == values
 
-        assert doc.fields["billing_shape"].dq_intent["required_when"] == {
+        assert resolved["billing_shape"].dq_intent["required_when"] == {
             "event_kind": ["point"],
             "observation_type": ["model_call"],
         }
-        assert "required_when" not in doc.fields["persona_backend"].dq_intent
+        assert "required_when" not in resolved["persona_backend"].dq_intent
 
-        assert "codex_cli" not in doc.fields["persona_backend"].dq_intent["accepted_values"]["values"]
-        assert "cost_usd_reported" in doc.fields["billing_shape"].semantics
+        assert "codex_cli" not in resolved["persona_backend"].dq_intent["accepted_values"]["values"]
+        assert "cost_usd_reported" in resolved["billing_shape"].semantics
 
-        cost_usd = doc.fields["cost_usd"]
+        cost_usd = resolved["cost_usd"]
         assert "billing_shape" in cost_usd.derivation["inputs"]
         assert "fixed_non_rollover_allowance" in cost_usd.derivation["formula"]
         assert "'local'" in cost_usd.derivation["formula"]
@@ -400,8 +408,17 @@ class TestObservationsPersonaBackend:
 
 
 class TestTokenClassesDisjoint:
+    @pytest.mark.parametrize("name", ["usage_final", "cache_creation_1h_tokens", "cache_creation_5m_tokens"])
+    def test_a_usage_residual_names_the_pinned_producers_and_its_owner(self, name: str) -> None:
+        text = (_CONTRACTS_DIR / "telemetry-model-usage.yaml").read_text("utf-8")
+        registry = yaml.safe_load((_REPO_ROOT / "config/session_capture/parser_versions.yaml").read_text("utf-8"))
+        names = ", ".join(registry["producers"])
+        pinned = f"the registered producers ({names}) are pinned by their tests; any other producer is an unenforced residual"
+        assert _norm(pinned) in _norm(yaml.safe_load(text)["fields"][name]["semantics"])
+        assert comment_above(text, "fields", name, "semantics").startswith("rec-4408 owns the residual")
+
     def test_tokens_input_is_uncached_and_rollup_covers_four_classes(self) -> None:
-        obs = yaml.safe_load((_CONTRACTS_DIR / "telemetry_observations.yaml").read_text("utf-8"))["fields"]
+        obs = yaml.safe_load((_CONTRACTS_DIR / "telemetry-model-usage.yaml").read_text("utf-8"))["fields"]
         agents_doc = yaml.safe_load((_CONTRACTS_DIR / "telemetry_agents.yaml").read_text("utf-8"))
         agents = agents_doc["fields"]
 
@@ -420,11 +437,11 @@ class TestTokenClassesDisjoint:
                 "model_call's total prompt is tokens_input + tokens_cache_read + tokens_cache_creation, derived at read and "
                 "never stored. An inclusive export such as OpenTelemetry's gen_ai.usage.input_tokens is that sum. Anthropic's "
                 "input_tokens already means this; a producer for a provider that reports an inclusive prompt total subtracts "
-                "the cached tokens it reports (rec-4028 owns the per-provider mapping)."
+                "the cached tokens it reports."
             ),
             (
-                "Coverage (Decision 181 cl.2): the claude_code producer's one-to-one mapping is enforced by "
-                "tests/turn_capture/test_observations.py; every other producer is an unenforced residual owned by rec-4028; "
+                "Coverage (Decision 181 cl.2): the capture port's conformance suite holds every adapter's token sums per "
+                "class, and golden vectors hold the litellm mapping from the provider's own usage; "
                 "the writer cannot decide disjointness from one row (Decision 210 cl.1)."
             ),
         ):
@@ -499,8 +516,10 @@ def test_capture_provenance_and_usage_columns_are_nullable_and_ruled() -> None:
     for table, fields in expected.items():
         raw = yaml.safe_load((_CONTRACTS_DIR / f"{table}.yaml").read_text(encoding="utf-8"))
         assert raw["contract"]["contract_version"] == 2, table
+        source = "telemetry-model-usage" if table == "telemetry_observations" else table
+        declared = yaml.safe_load((_CONTRACTS_DIR / f"{source}.yaml").read_text(encoding="utf-8"))["fields"]
         for name, (iceberg_type, rules) in fields.items():
-            spec = raw["fields"][name]
+            spec = declared[name]
             assert spec["nullable"] is True and spec["iceberg_type"] == iceberg_type, name
             assert spec["dq_intent"] == rules, name
             assert spec["populated_by"] and spec["description"] and spec["semantics"], name

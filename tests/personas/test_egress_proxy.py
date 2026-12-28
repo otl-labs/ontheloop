@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -213,3 +215,95 @@ def test_counts_line_records_ok_outage_and_inflight(capsys: pytest.CaptureFixtur
     stuck, _ = _proxy()
     stuck.tally(inflight=1)
     assert _counts(capsys)[-1] == {"ok": 0, "outage": 0, "inflight": 1}
+
+
+class CutUpstream(FakeUpstream):
+    """Serves its reply, then breaks the way a silent or reset upstream does."""
+
+    def __init__(self, reply: bytes, exc: OSError, silence: float = 0.0) -> None:
+        super().__init__(reply)
+        self.exc, self.silence = exc, silence
+
+    def recv(self, n: int) -> bytes:
+        if not self.reply:
+            # A client that reads the body and whatever follows in one go rejects it; a real cut comes after a silence.
+            time.sleep(self.silence)
+            raise self.exc
+        return super().recv(n)
+
+
+CUT_HEAD = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+
+@pytest.mark.parametrize("exc", [TimeoutError("timed out"), ConnectionResetError()])
+def test_a_cut_after_the_head_closes_without_a_second_response(exc: OSError, capsys: pytest.CaptureFixture[str]) -> None:
+    upstream = CutUpstream(CUT_HEAD + b"1\r\n\n\r\n", exc)
+    proxy, _ = _proxy(upstream=upstream)
+    client, server = socket.socketpair()
+    client.sendall(_post())
+    client.settimeout(5)
+    P.handle(proxy, server)
+    reply = b""
+    while chunk := client.recv(4096):
+        reply += chunk
+    client.close()
+    assert f"egress-proxy POST {PATH} 502" in capsys.readouterr().err
+    assert reply.count(b"HTTP/1.1") == 1 and reply.endswith(b"\r\n\r\n1\r\n\n\r\n")
+    assert proxy.counts == {"ok": 0, "outage": 1, "inflight": 0} and upstream.closed
+
+
+@pytest.mark.parametrize("exc", [TimeoutError("timed out"), ConnectionResetError()])
+def test_a_cut_before_the_head_still_answers_502(exc: OSError) -> None:
+    proxy, _ = _proxy(upstream=CutUpstream(b"HTTP/1.1 200", exc))
+    reply = _exchange(proxy, _post())
+    assert reply.startswith(b"HTTP/1.1 502") and b"upstream-unreachable" in reply
+    assert proxy.counts == {"ok": 0, "outage": 1, "inflight": 0}
+
+
+def test_the_client_retries_a_cut_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    import litellm
+
+    from scripts.llm.litellm_wire import classify
+
+    message = {"role": "assistant", "content": "{}"}
+    body = json.dumps(
+        {
+            "id": "x",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "m",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        }
+    ).encode()
+    whole = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    upstreams = [CutUpstream(CUT_HEAD + b"1\r\n\n\r\n", TimeoutError("timed out"), silence=0.3), FakeUpstream(whole)]
+    proxy, _ = _proxy()
+    proxy.connect = lambda address, host: upstreams.pop(0)  # type: ignore[assignment]
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def accept() -> None:
+        for _ in range(2):
+            P.handle(proxy, listener.accept()[0])
+
+    threading.Thread(target=accept, daemon=True).start()
+
+    async def call() -> Any:
+        base = "http://127.0.0.1:%d" % listener.getsockname()[1]
+        return await litellm.acompletion(
+            model="deepseek/deepseek-chat",
+            api_base=base,
+            api_key="k",
+            timeout=5,
+            num_retries=0,
+            messages=[{"role": "user", "content": "hi"}],
+        )
+
+    async def run() -> tuple[str, str]:
+        with pytest.raises(Exception) as cut:
+            await asyncio.wait_for(call(), 10)
+        assert not isinstance(cut.value, asyncio.TimeoutError), "the cut answer hung"
+        return str(classify(cut.value)), (await asyncio.wait_for(call(), 10)).choices[0].message.content
+
+    kind, content = asyncio.run(run())
+    assert kind == "outage" and content == "{}"

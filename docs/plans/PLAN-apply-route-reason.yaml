@@ -1,0 +1,279 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: apply-route-reason
+intent: >-
+  When a merged Terraform change waits for the operator's approval, the run page, the job log, the convergence record
+  and the pull request comment all say who sent it there, the deterministic guard or the plan reviewer, instead of
+  always naming the guard (NS.9: the human holding the gate knows which check raised it, and Decision 265's reversal
+  conditions can be counted).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-apply-route-reason.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5220 (Medium, ws-agents-in-github). No tier_item is targeted and no
+  exit criterion closes.
+closes_criteria: []
+cites: [dec:55, dec:162, dec:246, dec:265, dec:276, dec:277, dec:282]
+amends: []
+introduces: []
+scope:
+  - file: .github/actions/write-convergence-record/merge_status_marker.sh
+    action: Create
+    purpose: >-
+      The two marker writes (pending_gated, infra_error) as one delegate (Decision 162; rec-2872). Status is
+      read-modify-written unchanged, and the read-back now also checks that the keys it wrote landed (a concurrent
+      drift tick may add drift_flagged_at to the same marker, which is no failure). pending_gated gains route_reason,
+      derived from the review-outcome input: revise gives reviewer_revise, anything else guard. It logs the sender truthfully and
+      adds a "Waiting for approval" section to the run page. An unknown marker name fails and writes nothing. The
+      line "Wrote pending_gated marker (status unchanged): " followed by the json.dumps record keeps its shape.
+    new_imports: []
+  - file: .github/actions/write-convergence-record/action.yml
+    action: Modify
+    purpose: >-
+      Both inline marker branches call the delegate; the green/red write, step order, inputs and conditions are
+      unchanged. The refused input's description and its log line say which callers set it (rec-4843).
+    new_imports: []
+  - file: .github/workflows/terraform-apply-sandbox.yml
+    action: Modify
+    purpose: One env line, ROUTE_REASON from the drift guard's output, on the gated-apply wake step.
+    new_imports: []
+  - file: scripts/ci/convergence_classify.py
+    action: Modify
+    purpose: >-
+      pending_route_reason reads the marker (no key reads as guard; an unknown value or no marker gives an empty
+      string), the two value constants, and --drift-guard emits route_reason beside refused, whose value is unchanged.
+    new_imports: []
+  - file: scripts/ci/apply_wake.py
+    action: Modify
+    purpose: The gated-apply success comment names the plan reviewer on a reviewer_revise route; every other message is unchanged.
+    new_imports: [scripts.ci.convergence_classify]
+  - file: docs/contracts/environment-taxonomy.yaml
+    action: Modify
+    purpose: >-
+      convergence_marker_vocabulary.pending_gated.route_reason and one terse amendment_log row (Decision 282), both
+      exactly as the approved sidecar words them (Decision 277 delegates this key at operator_approval).
+    new_imports: []
+  - file: docs/plans/approved/apply-route-reason.yaml
+    action: Create
+    purpose: The approved-text sidecar for the route_reason block and its log row (Decision 246); lands with this plan and is never edited by the build.
+    new_imports: []
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: The write-convergence-record body ceiling falls from 97 to 48; its comment names the delegate and keeps Decision 162's extraction order for the green/red write.
+    new_imports: []
+  - file: tests/test_convergence_route_reason.py
+    action: Create
+    purpose: >-
+      Runs action.yml's own first step body (which calls the delegate) under a fake aws store, holding rec-5220's and
+      rec-2872's acceptance nodes; one node asserts each marker branch calls the shared script with its own marker name
+      and keeps no inline store access. The acceptance node also pins the log line step 5 greps.
+    new_imports: [scripts.ci.convergence_classify]
+  - file: tests/test_convergence_classify.py
+    action: Modify
+    purpose: Node for the route_reason line --drift-guard emits, only when the record holds a pending_gated marker, so the two existing exact-output nodes (no marker) hold unedited.
+    new_imports: []
+  - file: tests/test_apply_wake.py
+    action: Modify
+    purpose: Nodes for the reviewer wording and for ROUTE_REASON reaching it from the environment; existing assertions stay as they are.
+    new_imports: []
+  - file: tests/test_convergence_infra_error_acceptance.py
+    action: Modify
+    purpose: The infra_error branch contract node reads the same two assertions from the delegate instead of action.yml.
+    new_imports: []
+bundled_recommendations: [rec-5220, rec-2872, rec-4843]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A REVISE route writes pending_gated.route_reason reviewer_revise; a guard route writes guard; a marker without the key reads as guard.
+  - The job log and the run page name the true sender before the approval, and the pull request comment names it after the apply.
+  - A marker write leaves the status it read unchanged, and a marker that did not land fails the step.
+  - The contract's route_reason text and its log row equal the approved sidecar.
+  - What routes, what applies, what turns the record red and who approves are unchanged.
+  - Both marker writes share one body, and write-convergence-record's first step body is at 48 lines or fewer.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5220 acceptance - a REVISE route is recorded as reviewer_revise with status unchanged.
+    command: bin/venv-python -m pytest tests/test_convergence_route_reason.py::test_revise_route_records_reviewer_revise -q
+    expected: exit 0; red before (no delegate, no key)
+    expected_literals: ["1 passed"]
+    fix_if: the marker lacks the reason or the status moved; fix the delegate, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: apply-route-reason-recorded
+  - step: 2
+    phase: pre-deploy
+    action: The rest of the record, the classifier, the wake comment and the infra_error contract.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_convergence_route_reason.py::test_any_other_route_records_guard
+      tests/test_convergence_route_reason.py::test_infra_error_marker_keeps_status_and_other_fields
+      tests/test_convergence_route_reason.py::test_both_marker_branches_of_the_action_call_the_shared_script
+      tests/test_convergence_route_reason.py::test_an_unknown_marker_writes_nothing
+      tests/test_convergence_route_reason.py::test_a_marker_that_did_not_land_fails_the_step
+      tests/test_convergence_route_reason.py::test_a_drift_tick_between_write_and_read_back_is_not_a_failure
+      tests/test_convergence_route_reason.py::test_the_recorded_value_is_the_one_readers_and_the_contract_name
+      tests/test_convergence_route_reason.py::test_the_gated_wake_reads_the_recorded_reason
+      tests/test_convergence_classify.py::TestDriftGuard::test_command_emits_the_recorded_route_reason
+      tests/test_apply_wake.py::test_gated_apply_green_message_names_the_plan_reviewer_when_it_sent_the_change
+      tests/test_apply_wake.py::test_main_passes_the_route_reason_from_the_environment
+      tests/test_convergence_infra_error_acceptance.py::test_write_record_infra_error_branch_contract
+      -q
+    expected: exit 0; the new nodes red before
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the code, never the test
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      apply-route-reason-recorded graduates the REVISE recording only; the other nodes are ordinary full-tier
+      regression tests of the classifier read, the wake wording, the env wiring, the contract values and the
+      delegate's other branches
+  - step: 3
+    phase: pre-deploy
+    action: The contract carries exactly the approved words.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug apply-route-reason --base origin/main
+    expected: exit 0
+    fix_if: the contract text differs; restore the approved words, never edit the sidecar without a new approval run
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      validate_merge_step's approved-text leg is the standing guard; this step proves the landed words once against a
+      moving origin/main
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The first push apply after the merge that is sent for approval. ROUTED_JOB is its apply-sandbox job id, SENDER
+      the value its log implies (reviewer_revise when the review step answered REVISE, else guard).
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$ROUTED_JOB/logs" | grep "Wrote pending_gated marker" | grep "\"route_reason\": \"$SENDER\""
+    expected: one line, the written marker with the true sender; after the approval the pull request comment agrees
+    fix_if: the sender is wrong or missing; fix the delegate or the wake env in a new pull request
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 45
+    after_merge_reason: only a real push apply sent for approval writes the marker; seven came in the five weeks to 2026-12-22
+test_obligations:
+  - source: .github/actions/write-convergence-record/merge_status_marker.sh
+    behavior: records the sender, never changes status, fails when the marker did not land
+    verification_step: 1
+    test_selector: tests/test_convergence_route_reason.py::test_revise_route_records_reviewer_revise
+    red_green_expectation: red before (no delegate), green after
+  - source: .github/actions/write-convergence-record/action.yml
+    behavior: each marker branch calls the shared delegate with its own marker name, and neither writes inline
+    verification_step: 2
+    test_selector: tests/test_convergence_route_reason.py::test_both_marker_branches_of_the_action_call_the_shared_script
+    red_green_expectation: red before (both branches inline), green after
+  - source: scripts/ci/convergence_classify.py
+    behavior: --drift-guard emits the recorded route_reason, guard for an old marker, nothing without one
+    verification_step: 2
+    test_selector: tests/test_convergence_classify.py::TestDriftGuard::test_command_emits_the_recorded_route_reason
+    red_green_expectation: red before, green after
+  - source: scripts/ci/apply_wake.py
+    behavior: the success comment names the plan reviewer on a reviewer_revise route
+    verification_step: 2
+    test_selector: tests/test_apply_wake.py::test_gated_apply_green_message_names_the_plan_reviewer_when_it_sent_the_change
+    red_green_expectation: red before, green after
+  - source: .github/workflows/terraform-apply-sandbox.yml
+    behavior: ROUTE_REASON reaches the wake from the drift guard
+    verification_step: 2
+    test_selector: tests/test_convergence_route_reason.py::test_the_gated_wake_reads_the_recorded_reason
+    red_green_expectation: red before (no env line), green after
+  - source: docs/contracts/environment-taxonomy.yaml
+    behavior: the contract names exactly the values the delegate writes and the readers accept
+    verification_step: 2
+    test_selector: tests/test_convergence_route_reason.py::test_the_recorded_value_is_the_one_readers_and_the_contract_name
+    red_green_expectation: red before (no key), green after
+  - source: config/composite_action_body_baseline.yaml
+    behavior: the action body's ceiling equals the shrunken body, so it cannot grow back
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: One lowered ceiling; validate_composite_action_shell_bodies fails the tier when the body exceeds its row.
+constraints:
+  - The reason comes from the review-outcome input, never the review step, so rec-6524 can move the reviewer; outcome names stay proceed, revise and starved.
+  - The push-REVISE condition stays on the routed input; no routing, status or approval rule changes (Decision 277 cl.2-3).
+  - terraform-apply-sandbox.yml gains one line (structural budget 409).
+  - This partial extraction goes ahead of Decision 162's r1 entries because rec-5220 must edit the marker branch at its line ceiling (touch-it-fix-it); the green/red write stays inline and is still extracted last.
+  - The build records one weakening_dispositions entry, planned-change citing acceptance_criteria[5], for tests/test_convergence_infra_error_acceptance.py::test_write_record_infra_error_branch_contract, whose two assertions move to the delegate at equal strength (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout r1 (head ace438e3) FLAGS_FOUND; Decisions triaged: 260 of 260; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.9 4/5. CITE: 162, 265, 277. WARN 276 (route_reason sits under an operator_approval key): folded, approved-text sidecar added. WARN 282 (log row shape): folded, terse row. NOTE 162 (extraction order): folded as a constraint."
+  - "Decision-scout r2 (head 5bc96495) NO_FLAGS; Decisions triaged: 260 of 260; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.9 4/5. CITE: 162, 246, 265, 276, 277, 282."
+  - "Operator sign-off 2026-12-22 19:40Z: save the sender in the record and fix the messages; the smaller option (messages only, no record key) was declined."
+  - "Gated wording: the sidecar's two blocks. Its approval run follows the first critique PROCEED, before this plan merges."
+  - "Live case: run 51124023197 (PR 3184, 2026-12-22) was sent by the reviewer's REVISE, but its log and PR comment name the guard."
+  - "Prototype diff: /mnt/project-files/route-reason-rec-5220/PROTOTYPE.diff (project folder)."
+  - "Build before rec-6524 (reviewer move). rec-5229 (PR 3252) shares no file and no order; its reason block comes above the new run-page section."
+  - "rec-6525 owns the inherited residual: a failed record read is treated as an absent record. Not changed here."
+  - "CODEOWNERS paths in scope: the build pull request needs the operator's GitHub approval."
+  - "Open PR 3238 also edits tests/test_apply_wake.py; PRs 3153 and 2897 also edit composite_action_body_baseline.yaml (other rows)."
+  - "red_overlap 2026-12-22 (Decision 226): clear; rec-6518 open, disjoint, inside its SLO."
+  - "Selection breadth breadth_waived: 54 of 1568 modules, CI test half 51-192 s (allowance 192 s)."
+  - >-
+    Graduated registry shards kept, their test nodes keep their names: apply-wake-revise-route,
+    convergence-classify-drift-red-description-fits-status-limit, convergence-commit-sha-stays-top-level,
+    convergence-dispatch-ref-side-checkout-wiring, convergence-per-job-artifact-modes,
+    convergence-pre-apply-failure-derivation-bounded, convergence-verdict-precedence-fail-closed,
+    convergence-write-record-infra-error-contract, decision-154-has-reversal-conditions,
+    gated-apply-drift-guard-predicate, gated-apply-wake-names-refusal, pending-codification-bounded-and-stamped,
+    pending-codification-preserves-prior-status, routed-pending-tick-flags-pending-gated,
+    stale-gated-red-names-pending-change, write-convergence-record-pending-gated-marker.
+  - "terraform-apply-sandbox.yml is NEAR_CAP (406 of 409): re-measure at build; if main has used the 3 lines, stop and return it to this planner, never raise the budget."
+gate_rounds:
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: 6e58292910555f8a9662f1d94ffece134f2fe4c0fbc47171e94f3a94e8ff066a, base: ec67fde921b0d9eeaafe48f472cd9976784c9771, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 6e58292910555f8a9662f1d94ffece134f2fe4c0fbc47171e94f3a94e8ff066a, base: ec67fde921b0d9eeaafe48f472cd9976784c9771, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6d8f076f4f2bd9ba5ac63bfb5c4a68cb4465f3de277c377abfc040e89af8c9fc"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:91868c3339d5e51702150625fcf79b2543a4dc19c3ee08d1c1d5b4351e231001"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157989159553
+    findings:
+      - {id: "12o:verification_plan[3].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[3].graduation", subject: "step 3 is waive with its standing guard named", disposition: fixed}
+      - {id: "12c-1:test_obligations[1]", severity: blocking, origin: judgement, anchor: "test_obligations[1]", subject: "new node asserts both action.yml branches call the shared script; the scope row now says the tests run action.yml's own body", disposition: fixed}
+      - {id: "5d:verification_plan[5].command", severity: nit, origin: judgement, anchor: "verification_plan[5].command", subject: "the log line's shape is pinned in the delegate's scope row and the acceptance node", disposition: fixed}
+      - {id: "5d:tests/test_convergence_classify.py", severity: nit, origin: mechanical, anchor: "scope[tests/test_convergence_classify.py]", subject: "both existing exact-output nodes pass unedited on the prototype: they hold no marker, so no second line is emitted; the scope row says so", disposition: fixed}
+      - {id: "12o:verification_plan[2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[2].graduation_waiver_reason", subject: "reason restated per node group", disposition: fixed}
+      - {id: "12n:context[22]", severity: nit, origin: judgement, anchor: "context[22]", subject: "the relief is stop and return, not a line to drop", disposition: fixed}
+      - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context", subject: "context only; the build re-checks shared files", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158004552049
+    findings:
+      - {id: "5d:scope[docs/plans/approved/apply-route-reason.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/plans/approved/apply-route-reason.yaml]", subject: "the sidecar landed with this plan pull request; the build reads it from main and never adds, edits or deletes it", disposition: build-note}
+      - {id: "5c:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "run git fetch origin main --quiet before step 3, so the base ref holds the sidecar", disposition: build-note}
+      - {id: "5d:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "48 is exact, not headroom: use the prototype's one-line call per marker branch and set the ceiling to the measured count, at most 48", disposition: build-note}
+      - {id: "12o:verification_plan[4].graduation", severity: nit, origin: judgement, anchor: "verification_plan[4].graduation", subject: "step 5 reads live evidence, not a kernel check; its proof also cites the pull request's gated-apply comment, read from the issue comments API, and checks that it names the same sender", disposition: build-note}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "test_command_emits_the_recorded_route_reason keeps its case with an unknown value, which must emit no route_reason line", disposition: build-note}
+      - {id: "5d:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the not-landed half is proven by test_a_marker_that_did_not_land_fails_the_step in step 2", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create merge_status_marker.sh and point both marker branches of action.yml at it; correct the refused text.
+  - Add the constants, pending_route_reason and the --drift-guard line to convergence_classify.py; add route_reason to apply_wake.py; add the env line to the workflow.
+  - Apply the sidecar's two blocks to environment-taxonomy.yaml word for word, DATE filled, and lower the body ceiling to the measured count.
+  - Add and update the tests.
+  - Execute Verification Plan steps 1-4; loop until pass; on an unrecoverable failure stop and RCA (Decision 55).
+  - After the merge, step 5 is proved in a proof pull request at the first apply sent for approval.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; readers treat a leftover route_reason key as an unknown extra field.
+implementation_declared: true

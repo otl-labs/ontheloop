@@ -6,7 +6,6 @@ plus the recovery-workflow-topology guard (rec-2847 part (c)).
 from __future__ import annotations
 
 import copy
-import re
 from typing import Any
 from unittest.mock import patch
 
@@ -18,6 +17,7 @@ from scripts.verify_ci_workflow import (
     _check_terraform_apply_concurrency,
     _load,
 )
+from tests.fixtures.workflow_filings import step_filings
 
 # ---------------------------------------------------------------------------
 # tests for _check_apply_rca_fallback (PLAN-gated-apply-rca-trigger)
@@ -255,8 +255,9 @@ def _recovery_topology_data(*, fresh_signal: str = _FRESH, route_step: bool = Tr
             "run": 'echo "sha256=..." >> "$GITHUB_OUTPUT"',
         },
         {
+            "id": "store_fresh_plan",
             "if": f"{fresh_signal} && steps.guard_fresh.outputs.routed == 'true'",
-            "uses": "actions/upload-artifact@v4",
+            "run": 'echo "key=..." >> "$GITHUB_OUTPUT"',
         },
     ]
     return {
@@ -265,14 +266,17 @@ def _recovery_topology_data(*, fresh_signal: str = _FRESH, route_step: bool = Tr
                 "outputs": {
                     "fresh_plan_pending": "${{ steps.upload_fresh_plan_sha256.outcome == 'success' }}",
                     "fresh_plan_sha256": "${{ steps.upload_fresh_plan_sha256.outputs.sha256 }}",
+                    "fresh_plan_key": "${{ steps.store_fresh_plan.outputs.key }}",
                 },
                 "steps": steps,
             },
             "gated-apply-reconcile": {
                 "steps": [
                     {
+                        "id": "fetch_fresh_plan",
                         "if": "needs.apply-reconcile.outputs.fresh_plan_pending == 'true'",
-                        "uses": "actions/download-artifact@v4",
+                        "env": {"KEY": "${{ needs.apply-reconcile.outputs.fresh_plan_key }}"},
+                        "run": "aws s3api get-object",
                     },
                     {
                         "if": "needs.apply-reconcile.outputs.fresh_plan_pending == 'true'",
@@ -336,12 +340,12 @@ class TestRecoveryWorkflowTopologyFailPath:
             with pytest.raises(AssertionError, match="fresh_plan_pending job output"):
                 _check_recovery_workflow_topology()
 
-    def test_recovery_workflow_topology_rejects_ungated_download_step(self) -> None:
+    def test_recovery_workflow_topology_rejects_ungated_fetch_step(self) -> None:
         data = _recovery_topology_data()
         data["jobs"]["gated-apply-reconcile"]["steps"][0].pop("if")
         with patch("scripts.verify_ci_workflow._apply._load") as mock_load:
             mock_load.return_value = data
-            with pytest.raises(AssertionError, match="download step is not gated"):
+            with pytest.raises(AssertionError, match="fetch step is not gated"):
                 _check_recovery_workflow_topology()
 
     def test_recovery_workflow_topology_rejects_dropped_stale_signature_detection(self) -> None:
@@ -459,19 +463,10 @@ class TestReconcileStarvedFilingJobShape:
 
     @staticmethod
     def _extract_acceptance(job: dict[str, Any]) -> str:
-        """Return the concatenated `acceptance` string literal the filing job passes to file_rec.
-
-        The repeated group deliberately carries NO leading `\\s*` (the preceding `\\(\\s*` already
-        consumes leading whitespace, and each iteration's trailing `\\s*` consumes the rest). A
-        `(?:\\s*"[^"]*"\\s*)+` form -- whitespace matchable at BOTH ends of the repeat -- lets the
-        gap between two literals be partitioned exponentially many ways, which CodeQL correctly
-        flagged as polynomial/exponential backtracking on this PR (alerts 16/17): a non-matching
-        input took 1.08s at 22 repetitions and quadrupled with every further pair.
-        """
-        text = "\n".join(step.get("run") or "" for step in job["steps"])
-        match = re.search(r'"acceptance":\s*\(\s*((?:"[^"]*"\s*)+)\)', text)
-        assert match, "could not locate the acceptance literal in the filing job's body"
-        return "".join(re.findall(r'"([^"]*)"', match.group(1)))
+        """The acceptance the filing job passes to file_rec, its registry lookup resolved."""
+        ((source, acceptance),) = [filing for step in job["steps"] for filing in step_filings(step.get("run") or "")]
+        assert source == "reconcile_starved"
+        return acceptance
 
     def test_acceptance_passes_the_live_portal_linter(self, job: dict[str, Any]) -> None:
         """LOAD-BEARING (code-review round 1, High #1). The portal registers acceptance_lint as a
@@ -486,7 +481,7 @@ class TestReconcileStarvedFilingJobShape:
         acceptance = self._extract_acceptance(job)
         assert acceptance.strip(), "acceptance literal resolved empty"
 
-        ok, error = lint_acceptance_command(acceptance)
+        ok, error = lint_acceptance_command(acceptance, closable_for_source="reconcile_starved")
         assert ok, f"acceptance value would be REJECTED by the portal at write time: {error}"
 
     def test_acceptance_is_not_prose(self, job: dict[str, Any]) -> None:

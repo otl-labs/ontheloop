@@ -1,0 +1,174 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: root-leak-teardown-guard
+intent: >-
+  Make a test that leaves a static ROOT on a lazy-root module fail itself at teardown (rec-6472), so the leak reds
+  the test that caused it instead of an unrelated later test on the same xdist worker, as rec-6423 and rec-6424 did.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-root-leak-teardown-guard.yaml
+implementation_declared: true
+phase: >-
+  rec-6472 (Medium, ws-agents-in-github, depends on rec-6423), the class-level preventive split from
+  PLAN-common-root-leak-guard on 2026-12-22. Names no tier_item, so the Tier Item Freshness Gate is skipped. No exit
+  criterion closed. Test harness change only, no Lambda-packaged file, no deploy: V2.
+cites: [dec:131, dec:226, dec:281]
+scope:
+  - file: tests/fixtures/root_leak.py
+    action: Create
+    purpose: >-
+      LAZY_ROOTS, a tuple of (module name, attribute) pairs for the three PEP 562 roots fixture_project steers
+      (scripts.checks._common, scripts.validate, scripts.roadmap.plan_obligations, each ROOT); pop_leaked(modules)
+      returns "module.attr" for each pair whose module is loaded and holds the attribute in its __dict__, deleting it
+      (reads vars() of sys.modules entries only, never imports, never hasattr; an entry whose value is not a module,
+      such as None after a blocked import, is skipped); and a pytest_runtest_teardown wrapper hook that, after every
+      fixture finalizer and monkeypatch undo has run, calls pop_leaked and fails the test with pytest.fail naming its
+      node id and the leaked names. Imports only the standard library and pytest. Its docstring states the boundary
+      (the three ROOTs; validation_result.RESULT_PATH and plan_obligations._CONTRACT_PATH derive from ROOT and are
+      not watched) and that the guard relies on pytest>=9.2.0 monkeypatch undo deleting a module attribute it added
+      (requirements-fast.txt), so a downgrade reads as a guard bug, not a leak, and that a run clearing addopts
+      (-o addopts=) runs without the guard.
+  - file: pyproject.toml
+    action: Modify
+    purpose: >-
+      Loads the guard for every test as a plugin: [tool.pytest.ini_options] addopts gains "-p",
+      "tests.fixtures.root_leak", and pythonpath = ["."] is added, so the plugin also imports under a bare pytest
+      console script and from another cwd. No other key changes.
+  - file: tests/checks/_common/test_root_leak_guard.py
+    action: Create
+    purpose: >-
+      Unit tests for the guard, these names exactly (rec-6472 acceptance names the fifth):
+      test_planted_root_is_reported_and_removed (a planted ROOT in a loaded module's __dict__ is reported and
+      removed); test_absent_root_is_silent; test_monkeypatch_undo_leaves_nothing (monkeypatch.setattr then undo
+      leaves nothing to report); test_plain_restore_is_reported (the save/restore shape behind rec-6423 is reported);
+      test_teardown_hook_fails_leaking_test (driving the hook over a planted ROOT raises pytest.fail.Exception, which
+      pytest reports as a teardown error, naming the node id, and leaves the module clean);
+      test_teardown_hook_silent_when_clean; test_hook_registered_for_session (the session's plugin manager carries
+      tests.fixtures.root_leak); test_none_module_entry_is_skipped (a sys.modules entry set to None is skipped).
+      ROOT is planted only by receiver form (setattr(module, "ROOT", ...) or vars(module)["ROOT"] = ...), never a
+      string-target patch, so validate_file_location_roots' counter stays at its base total.
+bundled_recommendations: [rec-6472]
+followon_recs: [rec-6471]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The guard's unit tests pass (red before, the files do not exist at main).
+  - The guard is loaded for every test, including under a bare pytest console script.
+  - No test in the suite trips the guard on the full-tier unit run (tests -m 'not integration').
+  - rec-6472 acceptance (step 1's fifth node) exits 0.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Guard unit tests (red before, the file does not exist at main).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/_common/test_root_leak_guard.py::test_planted_root_is_reported_and_removed
+      tests/checks/_common/test_root_leak_guard.py::test_absent_root_is_silent
+      tests/checks/_common/test_root_leak_guard.py::test_monkeypatch_undo_leaves_nothing
+      tests/checks/_common/test_root_leak_guard.py::test_plain_restore_is_reported
+      tests/checks/_common/test_root_leak_guard.py::test_teardown_hook_fails_leaking_test
+      tests/checks/_common/test_root_leak_guard.py::test_teardown_hook_silent_when_clean
+      tests/checks/_common/test_root_leak_guard.py::test_hook_registered_for_session
+      tests/checks/_common/test_root_leak_guard.py::test_none_module_entry_is_skipped
+      -q
+    expected: exit 0, every guard test passes
+    fix_if: a test fails (fix the guard or the test's own cleanup; never weaken an assertion or the guard)
+    hermetic: true
+    expected_literals: ["passed"]
+    graduation: waive
+    graduation_waiver_reason: These are ordinary suite tests that every full tier runs; a shard would duplicate them.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Unit suite with the guard on, random order, xdist, deselecting integration tests as the full tier's unit run
+      does (proves no test leaks today, after the rec-6423 build).
+    command: bin/venv-python -m pytest tests -m 'not integration' -n 4 -q
+    expected: >-
+      no teardown error naming a static ROOT; exit 0, or only failures that also fail on clean origin/main in the same
+      container (recorded with that evidence)
+    fix_if: >-
+      the guard errors a test (fix that test's restore at source by plan amendment; never relax the guard); a failure
+      that also fails on clean origin/main in the same container is environmental: record it, never edit it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The full tier re-runs this suite with the guard on every main push.
+  - step: 3
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails (fix the code, never the check); a selection budget breach is reported, never --ignore-budget
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs registered checks that already guard this on every PR; adds no new guard.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the commit and rebase, before push (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      the full tier exits 0 and the validation result attests the current HEAD's tree; a failure that also fails on
+      clean origin/main in the same container is environmental and is recorded with that evidence
+    fix_if: any failure this change causes -- fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: tests/fixtures/root_leak.py
+    behavior: a static ROOT left on a lazy-root module fails the leaking test at teardown and is removed
+    verification_step: 1
+    test_selector: tests/checks/_common/test_root_leak_guard.py::test_teardown_hook_fails_leaking_test
+    red_green_expectation: red before (file absent), green after
+  - source: pyproject.toml
+    behavior: the guard plugin is loaded for every test in the session
+    verification_step: 1
+    test_selector: tests/checks/_common/test_root_leak_guard.py::test_hook_registered_for_session
+    red_green_expectation: red before (file absent), green after
+constraints:
+  - Only these three files change; no scripts/ or src/ file changes.
+  - The guard fails the leaking test; it never resets silently (a silent reset hides the defect).
+  - validate_file_location_roots' receiver-form blind spot (operator card 2026-12-01 10:00Z) is not widened.
+  - No extra CI jobs; the guard costs a few dict lookups per test.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout: FLAGS_FOUND (round 1). CITE: 226, 281, 131. RELATED: 55, 60, 182, 208, 163, 132, 254, 288, 130, 72, 142. Serves: NS.6 2/5; engaged NS.6. Decisions triaged: 258 of 258. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23, prefix match only)."
+  - "Scout NOTE spirit:281, disposition deferred: the addopts plugin is not whole-suite selected in --pre (residual below), and the measured forced full suite (1560 modules, about 26 min) over the 1500 s ceiling meets Decision 281's cache-revisit reversal condition, so any root tests/conftest.py edit fails --pre today. Benjamin 2026-12-22 13:02Z: a known gap; he admin-merges a PR that fails the time budget. rec-6471 owns both the addopts-plugin rule and naming that reversal condition (its context updated 2026-12-22)."
+  - "Scout CITE 131 (cl.3), disposition folded: the guard lives in tests/fixtures/root_leak.py, loaded from pyproject addopts beside --disable-socket (the precedent tests/checks/conftest.py documents); the roster entry is rec-6471's; cl.2 lets test_root_leak_guard.py import tests.fixtures.root_leak."
+  - "Split from PLAN-common-root-leak-guard (rec-6423, merged PR 3203 31f69345) on 2026-12-22: critique round 4 there found that a pyproject.toml edit would confirm a ci_rca red as Track B (closure_gate.confirmed_repair_track). rec-6472 is source planning, not ci_rca, so no repair track is stamped here. It is the Decision 226 cl.5 class-level preventive."
+  - "Dependency: the rec-6423 build fixes the four plain orig_root restores in tests/test_session_handoff_evidence.py and tests/hooks/test_handoff_evidence_gate.py. Merged before them, this guard errors 14 tests in those two files. The build starts only after the rec-6423 build is on main."
+  - "Cause of the class (checked 2026-12-22): pytest 9.2.0 monkeypatch.setattr on a module records the old value from __dict__ and deletes on undo, and mock.patch deletes on exit, so neither leaks; a plain save/restore assignment writes the __getattr__-resolved root into the module __dict__ and shadows PEP 562 __getattr__ for the rest of the worker."
+  - "Blind consult 1 (/mnt/project-files/root-leak-flaky-tests/advisor-brief/ADVICE.md): a guard that reds the polluter, not a silent reset; a teardown hook, not an autouse fixture; the three fixture_project roots only."
+  - "Planning trial (scratch worktree of 9bfa24ec, reverted): the guard as a root-conftest autouse fixture errored ~380 tests that use monkeypatch.setattr(_common, ROOT), because earlier root autouse fixtures request monkeypatch, so its undo runs after that fixture's teardown. The pytest_runtest_teardown wrapper runs after every finalizer: on the whole tests/ tree (-n 4, 26 min) it tripped exactly the 14 tests in the two rec-6423 files and nothing else; the run's 9 failures and 61 other errors were container-only (no Postgres, transcript fixtures), none from the guard."
+  - "Registration (blind consult 2, /mnt/project-files/root-leak-flaky-tests/advisor-brief-2/ADVICE.md): a root tests/conftest.py edit forces the whole suite into --pre (Decision 281 cl.2; affected_tests full_suite_forced, measured 1560 modules, about 26 min) past the 1500 s forced ceiling, so validate --pre exits 1; the pyproject addopts plugin selects about 20 modules. Probe at 31f69345 (scratch worktree, reverted): with -p in addopts and no pythonpath, a bare pytest console script and python -m pytest run from tests/ both fail with 'Error importing plugin tests.fixtures.root_leak_probe: No module named tests'; with pythonpath = [\".\"] both load it; python -m pytest from the repo root loads it either way. A run that clears addopts (-o addopts=) runs without the guard."
+  - "Operator choice 2026-12-22 13:01Z (Benjamin, decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXy6YBuPLtojd7K9NYQTBoe8N): load the guard from pyproject.toml, not the root tests/conftest.py his 09:08Z approval named, so the fast PR check stays within its ceiling; the whole suite runs in steps 2 and 4."
+  - "Residual (Decision 281 cl.2 spirit, scout r2 of PLAN-common-root-leak-guard): later edits to tests/fixtures/root_leak.py alone are not whole-suite selected in --pre; this PR is covered by steps 2 and 4. rec-6471 owns whether a repo plugin named in addopts should force the full suite, and adds the guard to the tests/checks/conftest.py guard roster docstring (Decision 131 cl.3); editing that conftest here would widen selection."
+  - "Operator card 2026-12-01 10:00Z kept a runtime conftest hook rejected as a replacement for the diff-local patch-site counter (it needs a per-test baseline and a full run; PLAN-common-root-onto-resolver.yaml context). This guard is a different thing: a test-suite teardown invariant with no baseline, and the counter is unchanged."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:448e277ca2a8b650816e8abb79f6a71586549acd8da4c272bb3d07372de2ca30"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157677076746
+    findings:
+      - {id: "5d:scope[0].file", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "keep the monkeypatch-undo and pythonpath probe evidence in the build report; if either assumption fails at build, re-plan rather than weaken a test", disposition: build-note}
+      - {id: "9:execution_steps[0]", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "the build is dispatched only after the rec-6423 build is on main; otherwise it stops and reports", disposition: build-note}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "docstring states that a run clearing addopts runs without the guard", disposition: applied-wording}
+      - {id: "12c:verification_plan[0].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[0].fix_if", subject: "step 1 fix_if: fix the guard or the test's own cleanup; never weaken an assertion or the guard", disposition: applied-wording}
+      - {id: "6:context[11]", severity: nit, origin: judgement, anchor: "context[11]", subject: "build report names the stale tests/checks/conftest.py guard roster (deferred to rec-6471)", disposition: build-note}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "when step 2 or 4 exits non-zero, the build report records the clean origin/main baseline run (command and failure set)", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - 'At build start, confirm the rec-6423 build (PLAN-common-root-leak-guard) is merged on main; if not, stop and report.'
+  - Apply every build-note finding in gate_rounds.
+  - Create tests/fixtures/root_leak.py and register it as a plugin in pyproject.toml (scope rows 1-2).
+  - Create tests/checks/_common/test_root_leak_guard.py (scope row 3).
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Commit with the squash trailer Resolves: rec-6472.'
+  - 'Report: what was implemented, step 2 run summary, and the rec-6472 closure read-back.'

@@ -115,6 +115,16 @@ RED = [
         lambda d: _named(d, "Download prepared inputs")["with"].update({"name": "persona-verdict-snapshot"}),
     ),
     (
+        "results-without-an-attempt",
+        "downloads",
+        lambda d: _named(d, "Download verdict results")["with"].update({"name": "persona-verdict-results"}),
+    ),
+    (
+        "results-of-posts-own-attempt",
+        "downloads",
+        lambda d: _named(d, "Download fallback verdict results")["with"].update({"name": k.RESULTS_FALLBACK}),
+    ),
+    (
         "continue-on-error-on-the-wheels-download",
         "continue-on-error",
         lambda d: _named(d, "Download the wheelhouse").update({"continue-on-error": True}),

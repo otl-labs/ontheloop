@@ -1,4 +1,4 @@
-"""The write-time scrubber is byte-identical to its pre-library self (rec-4481 plan 1)."""
+"""The six original classes scrub byte for byte as the pre-library write-time scrubber did (rec-4481 plan 1)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,22 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.checks.misc import sensitive_value_corpus as corpus
-from src.sensitive_values import mask
+from src.sensitive_values import PROFILES, mask
 from src.turn_capture.scrub import scrub_text
 
 ROOT = Path(__file__).resolve().parents[2]
+
+PRE_CHANGE_CLASS_ORDER = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "GITHUB_TOKEN",
+    "BEARER_TOKEN",
+)
 
 # Frozen on main before scrub.py became an adapter: sha256 over scrub_text output and counts for these cases.
 IDENTITY_CASE_IDS = (
@@ -66,7 +77,8 @@ def _cases() -> dict[str, corpus.Case]:
     return {case.case_id: case for case in corpus.positives() + corpus.negatives()}
 
 
-def test_write_time_matches_pre_library_digest() -> None:
+def test_write_time_matches_pre_library_digest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(PROFILES, "write_time", PRE_CHANGE_CLASS_ORDER)
     cases = _cases()
     digest = hashlib.sha256()
     for case_id in IDENTITY_CASE_IDS:

@@ -11,7 +11,9 @@ import datetime as dt
 import json
 import sys
 
+from scripts.paths import current
 from scripts.postflight import _common
+from scripts.session.session_logs import APPEND_LOGS, log_path
 from scripts.telemetry_capture.status_line import emit_status
 
 
@@ -21,7 +23,7 @@ def _load_max_age_days() -> int:
     Falls back to DEFAULT_MAX_AGE_DAYS when the key is missing or
     the file cannot be parsed.
     """
-    config_path = _common.ROOT / "config" / "config.yaml"
+    config_path = current().project_root / "config" / "config.yaml"
     if not config_path.exists():
         return _common.DEFAULT_MAX_AGE_DAYS
     try:
@@ -42,12 +44,11 @@ def _load_max_age_days() -> int:
 def prune_telemetry_logs(
     max_age_days: int | None = None,
 ) -> dict[str, list[str]]:
-    """Rotate old JSONL entries from logs/ into logs/archive/.
+    """Rotate old entries of the session append logs into the archive/ folder beside them.
 
-    Each JSONL file in ``logs/`` that is not in ``_PRUNE_SKIP_NAMES``
-    is scanned line-by-line. Lines whose ``"date"`` or ``"timestamp"``
-    field is older than *max_age_days* are moved to
-    ``logs/archive/{stem}-{today}.jsonl``.
+    Each file in ``session_logs.APPEND_LOGS`` that exists is scanned line-by-line. Lines whose
+    ``"date"`` or ``"timestamp"`` field is older than *max_age_days* are moved to
+    ``archive/{stem}-{today}.jsonl``. No other file in the folder is opened.
 
     Returns a dict ``{"pruned": [...], "skipped": [...]}``.
     """
@@ -63,14 +64,8 @@ def prune_telemetry_logs(
         "skipped": [],
     }
 
-    if not _common.LOGS_DIR.is_dir():
-        return result
-
-    _common.ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-
-    for jsonl_file in sorted(_common.LOGS_DIR.glob("*.jsonl")):
-        if jsonl_file.name in _common._PRUNE_SKIP_NAMES:
-            result["skipped"].append(jsonl_file.name)
+    for jsonl_file in (log_path(name) for name in APPEND_LOGS):
+        if not jsonl_file.is_file():
             continue
 
         try:
@@ -102,7 +97,8 @@ def prune_telemetry_logs(
             continue
 
         archive_name = f"{jsonl_file.stem}-{today.isoformat()}.jsonl"
-        archive_path = _common.ARCHIVE_DIR / archive_name
+        archive_path = jsonl_file.parent / "archive" / archive_name
+        archive_path.parent.mkdir(exist_ok=True)
         with open(archive_path, "a", encoding="utf-8") as fh:
             fh.write("\n".join(archive) + "\n")
 
@@ -159,7 +155,7 @@ def _stage_document_derived_tables() -> None:
 
 def run_log_housekeeping() -> int:
     """Commit and push uncommitted JSONL log files."""
-    logs_dir = _common.ROOT / "logs"
+    logs_dir = current().project_root / "logs"
     if not logs_dir.exists():
         print("No logs/ directory found.")
         return 0

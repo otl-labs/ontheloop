@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from scripts.build_lambda_config import _DUCKLAKE_FUNCTION_ZIP_KEYS
 from scripts.ci import ducklake_inputs
-from scripts.ci.ducklake_artifacts import DUCKLAKE_ARTIFACT_NAMES
-from scripts.ci.ducklake_inputs import SCHEMA, attribute, record_inputs
+from scripts.ci.ducklake_inputs import _FUNCTION_MANIFEST_SLUG, SCHEMA, attribute, record_inputs
 from scripts.paths import PathRoleError, role_rel
 from tests.fixtures.ducklake_artifact_fakes import _git_commit_all, _git_init, _zip_bytes
 
@@ -491,8 +491,9 @@ def test_live_proof_capture_matches_contract() -> None:
     inputs_record = capture["inputs_record"]
     assert inputs_record["schema"] == SCHEMA
 
-    declared_md5s = {name: inputs_record["artifacts"][name]["md5"] for name in DUCKLAKE_ARTIFACT_NAMES}
-    recomputed_md5s = {name: capture["recomputed_zip_md5s"][name] for name in DUCKLAKE_ARTIFACT_NAMES}
+    declared_md5s = {name: artifact["md5"] for name, artifact in inputs_record["artifacts"].items()}
+    recomputed_md5s = capture["recomputed_zip_md5s"]
+    assert len(declared_md5s) == 7
     assert recomputed_md5s == declared_md5s
 
     record = capture["convergence_record_at_merge"]
@@ -508,3 +509,9 @@ def test_live_proof_capture_matches_contract() -> None:
     superseded = capture["superseded_by_record"]
     if superseded is not None:
         assert superseded["artifact_sha"]
+
+
+def test_every_function_zip_has_a_tracked_manifest() -> None:
+    root = Path(__file__).resolve().parents[1]
+    functions = {Path(key).name for key in _DUCKLAKE_FUNCTION_ZIP_KEYS.values()}
+    assert [n for n in functions if not (root / f"src/lambdas/{_FUNCTION_MANIFEST_SLUG.get(n)}/manifest.yaml").is_file()] == []

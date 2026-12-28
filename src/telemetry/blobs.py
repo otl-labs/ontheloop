@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from src.telemetry.request import COMPONENT_RE, DEFAULT_COMPONENT, RequestError
+from src.telemetry.request import COMPONENT_RE, DEFAULT_COMPONENT, RequestError, has_lone_surrogate
 from src.telemetry.timestamps import TimestampError, parse_wire_timestamp
 
 BLOB_PROTOCOL_VERSION = 1
@@ -50,12 +50,8 @@ def _bad(reason: str, **where: Any) -> RequestError:
     return RequestError("bad_request", reason=reason, **where)
 
 
-def _lone_surrogate(text: str) -> bool:
-    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
-
-
 def _unclean(text: Any) -> bool:
-    return isinstance(text, str) and (_lone_surrogate(text) or "\x00" in text)
+    return isinstance(text, str) and (has_lone_surrogate(text) or "\x00" in text)
 
 
 def _walk_unicode(body: Mapping[str, Any]) -> None:

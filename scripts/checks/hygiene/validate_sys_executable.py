@@ -3,18 +3,18 @@ from __future__ import annotations
 import re
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import python_files
 
 
 @registry.register("validate_sys_executable", owner="platform")
 def validate_sys_executable(failed: list[str]) -> None:
     """Check scripts use sys.executable instead of bare 'python'/'pip' in subprocess calls."""
     print("\n=== sys.executable lint ===")
-    scripts_dir = _common.ROOT / "scripts"
     errors: list[str] = []
 
     pattern = re.compile(r"""\bsubprocess\.(run|Popen)\s*\(\s*\[\s*['\"](python|pip)['\"]""")
 
-    py_files = sorted(scripts_dir.glob("**/*.py"))
+    py_files = python_files(_common.ROOT, skip=("src",))
     registry.examined(len(py_files), unit="python_files")
     for py_file in py_files:
         content = py_file.read_text(encoding="utf-8")

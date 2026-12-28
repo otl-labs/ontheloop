@@ -9,7 +9,9 @@ repository-structure assumptions otl init must not make. Rules enforced here:
 <item>:<criterion>; rec-NNNN by format; dec-NNN against the Decision corpus); (c) implemented adapter
 locations and present suite paths exist; (d) finding and assumption locations (the latter in the sibling) are paths or dec ids;
 (e) semantics keys name a real field; (f) the ambient trigger file names this contract; (g) oracle
-consistency; (h) run_persona adapters and inference-provider.yaml persona_backend values agree both ways.
+consistency; (h) run_persona adapters and inference-provider.yaml persona_backend values agree both ways;
+(i) every adapter states its cloud, null or one of project-configuration.yaml clouds, and an adapter that
+import-boundary.yaml family_adapters lists under a cloud's name carries that cloud.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import registry
 from scripts.checks.contracts._structural_assumptions import check_structural_assumptions
+from scripts.decisions.ids import decision_number, load_id_grammar
 from scripts.paths import contract_rel, current, role_rel
 
 _CONTRACT_BASENAME = "ports.yaml"
@@ -39,6 +42,7 @@ class Adapter(_Strict):
     id: str
     tier: Literal["supported", "community", "experimental"]
     status: Literal["implemented", "pending"]
+    cloud: str | None
     location: str | None = None
     owning_item: str | None = None
 
@@ -161,12 +165,11 @@ def _roadmap_criteria(root: Path) -> dict[str, set[str]]:
     return {item.id: {c.id for c in item.exit_criteria} for item in doc.tier_items}
 
 
-def _resolves(ref: str, items: dict[str, set[str]], decs: set[int]) -> bool:
+def _resolves(ref: str, items: dict[str, set[str]], decs: set[int], grammar: re.Pattern[str]) -> bool:
     if re.match(r"^rec-\d+$", ref):
         return True
-    dec = re.match(r"^dec-(\d+)$", ref)
-    if dec:
-        return int(dec.group(1)) in decs
+    if (number := decision_number(ref, grammar=grammar)) is not None:
+        return number in decs
     item, _, crit = ref.partition(":")
     return item in items and (not crit or crit in items[item])
 
@@ -183,14 +186,17 @@ def _owning_refs(body: PortsBody) -> list[tuple[str, str]]:
     return refs
 
 
-def _check_refs(body: PortsBody, root: Path) -> list[str]:
+def _check_refs(body: PortsBody, root: Path, grammar: re.Pattern[str]) -> list[str]:
     items, decs = _roadmap_criteria(root), _dec_numbers(root)
     findings = [
-        f"{who}: owning_item {ref!r} does not resolve" for who, ref in _owning_refs(body) if not _resolves(ref, items, decs)
+        f"{who}: owning_item {ref!r} does not resolve"
+        for who, ref in _owning_refs(body)
+        if not _resolves(ref, items, decs, grammar)
     ]
     for row in body.coupling_findings:
         loc = row.location
-        if not (root / loc).exists() and not (re.match(r"^dec-\d+$", loc) and _resolves(loc, items, decs)):
+        is_dec = decision_number(loc, grammar=grammar) is not None
+        if not (root / loc).exists() and not (is_dec and _resolves(loc, items, decs, grammar)):
             findings.append(f"coupling finding {row.id}: location {loc!r} is neither an existing path nor a resolvable dec id")
     return findings
 
@@ -221,6 +227,31 @@ def _check_ports(body: PortsBody, root: Path) -> list[str]:
     return findings
 
 
+def _check_clouds(body: PortsBody, root: Path) -> list[str]:
+    def read(name: str) -> dict[str, Any]:
+        return yaml.safe_load((root / contract_rel(name)).read_text(encoding="utf-8"))
+
+    clouds = read("project-configuration.yaml").get("clouds")
+    if not isinstance(clouds, list):
+        return ["project-configuration.yaml: clouds is not a list"]
+    families = read("import-boundary.yaml").get("family_adapters")
+    if not isinstance(families, dict):
+        return ["import-boundary.yaml: family_adapters is not a mapping"]
+    declared = {f"{p.id}.{a.id}": a.cloud for p in body.ports for a in p.adapters}
+    findings = [
+        f"adapter {ref}: cloud {cloud!r} is not one of project-configuration.yaml clouds {clouds}"
+        for ref, cloud in declared.items()
+        if cloud is not None and cloud not in clouds
+    ]
+    findings += [
+        f"adapter {ref}: cloud {declared[ref]!r}, but import-boundary.yaml family_adapters lists it under {cloud!r}"
+        for cloud in clouds
+        for ref in families.get(cloud, [])
+        if ref in declared and declared[ref] != cloud
+    ]
+    return findings
+
+
 def _check_semantics(body: PortsBody) -> list[str]:
     fields = set(PortsBody.model_fields)
     for model in (Port, Adapter, Suite, Oracle, CouplingFinding):
@@ -248,22 +279,24 @@ def _check_personas(body: PortsBody, root: Path) -> list[str]:
     return findings
 
 
-def _sibling_findings(root: Path) -> list[str]:
+def _sibling_findings(root: Path, grammar: re.Pattern[str]) -> list[str]:
     try:
         items, decs = _roadmap_criteria(root), _dec_numbers(root)
-        return check_structural_assumptions(root, lambda ref: _resolves(ref, items, decs))
+        return check_structural_assumptions(root, lambda ref: _resolves(ref, items, decs, grammar), grammar)
     except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError) as exc:
         return [f"{root / 'docs' / 'contracts' / 'structural-assumptions.yaml'}: {exc}"]
 
 
 def _rule_findings(body: PortsBody, root: Path) -> list[str]:
+    grammar = load_id_grammar()
     return [
         *_check_ports(body, root),
-        *_check_refs(body, root),
+        *_check_refs(body, root, grammar),
+        *_check_clouds(body, root),
         *_check_semantics(body),
         *_check_trigger(body, root),
         *_check_personas(body, root),
-        *_sibling_findings(root),
+        *_sibling_findings(root, grammar),
     ]
 
 

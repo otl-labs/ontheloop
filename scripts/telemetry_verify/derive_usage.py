@@ -200,7 +200,7 @@ def tool_use_rollup(tables: Tables, projects: Mapping[str, str], day_from: str, 
                 group["rep_" + kind] += (sid, name, kind, value) in seen
                 group["bytes"] += size if kind == "out" and (sid, name, kind, value) in seen else 0
                 seen.add((sid, name, kind, value))
-    out = []
+    out: list[tuple[Any, ...]] = []
     for (pin, root, agent, workflow, name, server, attribution), group in groups.items():
         row = {
             **trees.tree_columns(pin),
@@ -323,7 +323,7 @@ def friction_signature_counts(tables: Tables, projects: Mapping[str, str], day_f
                 )
                 group["facts"] += 1
                 group["sessions"].add(sid)
-    out = []
+    out: list[tuple[Any, ...]] = []
     for (pin, workflow, kind, name, disposition, rule_id, label, klass, generic), group in groups.items():
         row = {
             **trees.tree_columns(pin),

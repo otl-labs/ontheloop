@@ -30,7 +30,7 @@ def test_revise_routes_with_opt_in(harness: ReviewShHarness) -> None:
     assert harness.outcome == "revise"
     assert harness.claude_calls == 1
     assert not harness.retry_transcript.exists()
-    assert "REVISE reason: too broad" in harness.summary
+    assert "## Subagent review REVISE\n\n> too broad\n" in harness.summary
     assert _ROUTED_LINE in harness.summary
     assert "::warning::[SUBAGENT-REVIEW] REVISE routed to tf-gated-apply (rec-5205)" in harness.stderr
     assert "Subagent returned REVISE; routing to tf-gated-apply for operator approval." in harness.stderr
@@ -73,6 +73,30 @@ def test_rec_5205_sid_removal_routes(harness: ReviewShHarness) -> None:
     harness.run(envelope("REVISE " + _RECORDED_REVISE_REASON), revise_routes="true")
     assert harness.rc == 0
     assert harness.outcome == "revise"
-    rendered = _RECORDED_REVISE_REASON.replace("`", "'")
-    assert rendered in harness.summary
+    assert f"> {_RECORDED_REVISE_REASON}\n" in harness.summary
     assert _ROUTED_LINE in harness.summary
+
+
+# The reviewer's reply in push run 51124023197, which was cut at 500 characters.
+_LONG_REPLY = """\
+REVISE: The new resources schedule automatic runs of a `terraform_bootstrap_apply` workflow, and that should get human review rather than auto-apply.
+
+- **The shape itself looks benign.** It adds one EventBridge schedule rule, its target, a "not fired" alarm, and an `events.amazonaws.com` → `lambda:InvokeFunction` permission on `agent-platform-workflow-dispatcher`. This matches the 30 existing dispatch rule, target and permission sets, and changes no IAM, trust or destroy.
+- **The concern is what gets scheduled.** A bootstrap Terraform layer usually manages the CI roles, the OIDC provider (`aws_iam_openid_connect_provider`), trust policies and permission boundaries. These are exactly what the deterministic guard keeps out of the auto-apply path.
+- **Two values can't be checked from the digest.** The target's `input` and `input_transformer` are not shown. So I can't confirm which workflow, ref or arguments the dispatcher will receive, or whether that workflow has its own approval gate.
+- **This could become a side door around the guard.** Unattended, recurring applies of the bootstrap stack would happen outside this pipeline's guard and review. The guard here only checks this plan's own resources, not what the scheduled job later applies.
+
+Before applying, a human should confirm three things:
+1. The bootstrap-apply workflow is plan-only, or has a required environment or manual approval gate.
+2. The dispatched workflow, ref and inputs are pinned.
+3. Scheduling a bootstrap apply is intended for sandbox."""  # noqa: E501
+
+
+def test_full_revise_reason_reaches_the_run_page_and_log(harness: ReviewShHarness) -> None:
+    harness.run(envelope(_LONG_REPLY), revise_routes="true")
+    assert harness.outcome == "revise"
+    reason = _LONG_REPLY.removeprefix("REVISE: ")
+    quoted = "\n".join(f"> {line}".rstrip() for line in reason.split("\n"))
+    assert f"## Subagent review REVISE\n\n{quoted}\n" in harness.summary
+    log_line = next(line for line in harness.stderr.splitlines() if "REVISE reason:" in line)
+    assert log_line.strip() == "[SUBAGENT-REVIEW] REVISE reason: " + " ".join(reason.split())

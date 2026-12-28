@@ -1,5 +1,8 @@
 """Mirror test for validate_telemetry_field_realization: a synthetic world passes, then one planted defect per rule fails
-closed naming table and field, plus the live repository, in-memory mutations of it, and registry accounting."""
+closed naming table and field, plus the live repository, in-memory mutations of it, and registry accounting.
+
+ontheloop/telemetry/field_owners.yaml is one of its inputs; naming it here makes the fast tier run this module when only that
+file changes."""
 
 from __future__ import annotations
 
@@ -33,8 +36,8 @@ def _table() -> dict[str, Any]:
             "a": {"populated_by": "the claude_code producer, at the open event."},
             "d": {"populated_by": "the claude_code and second producers, at the open event."},
             "h": {"populated_by": "the claude_code producer."},
-            "u": {"populated_by": "unproduced: rec-9 (no producer writes it)"},
-            "g": {"populated_by": "unproduced: T1.1:c1 (no producer writes it)"},
+            "u": {"populated_by": "unproduced (no producer writes it)"},
+            "g": {"populated_by": "unproduced (no producer writes it)"},
             "r": {"derivation": {"timing": "read"}, "populated_by": "a named reader verb"},
         },
         "realization": {
@@ -86,7 +89,7 @@ def _wb_and_producer(w: dict[str, Any]) -> None:
 
 def _with_retired(w: dict[str, Any]) -> None:
     for table in w["contracts"].values():
-        table["fields"]["x"] = {"populated_by": "retired: rec-9 (never written; dropped at the table's next column change)"}
+        table["fields"]["x"] = {"populated_by": "retired (never written; dropped at the table's next column change)"}
         table["realization"]["retired"] = {"rec-9": ["x"]}
 
 
@@ -126,7 +129,16 @@ def _criterion_not_named(w: dict[str, Any]) -> None:
 
 def _retired_prefix(w: dict[str, Any]) -> None:
     _with_retired(w)
-    _field(w, "x")["populated_by"] = "retired: rec-90 (never written)"
+    _field(w, "x")["populated_by"] = "retired-later (never written)"
+
+
+def _retired_names_owner(w: dict[str, Any]) -> None:
+    _with_retired(w)
+    _field(w, "x")["populated_by"] = "retired (never written; rec-9 drops it)"
+
+
+def _gap(w: dict[str, Any]) -> None:
+    _block(w)["owner_gaps"] = ["planted gap"]
 
 
 def _two_owners(w: dict[str, Any]) -> None:
@@ -173,7 +185,7 @@ def _uncredited(w: dict[str, Any]) -> None:
     _block(w)["produced"]["claude_code"].remove("a")
     _block(w)["unproduced"]["rec-9"].append("a")
     w["golden"]["claude_code"]["rows"][T][0].pop("u", None)
-    _field(w, "a")["populated_by"] = "unproduced: rec-9 (no producer writes it)"
+    _field(w, "a")["populated_by"] = "unproduced (no producer writes it)"
 
 
 def _uncredited_column(w: dict[str, Any]) -> None:
@@ -205,15 +217,23 @@ def _unproduced_names_producer(w: dict[str, Any]) -> None:
 
 
 def _produced_says_unproduced(w: dict[str, Any]) -> None:
-    _field(w, "a")["populated_by"] = "unproduced: rec-9 (no producer writes it)"
+    _field(w, "a")["populated_by"] = "unproduced (no producer writes it)"
 
 
 def _producer_says_boundary(w: dict[str, Any]) -> None:
     _field(w, "a")["populated_by"] = "the write boundary at the open event."
 
 
-def _wrong_owner(w: dict[str, Any]) -> None:
-    _field(w, "u")["populated_by"] = "unproduced: rec-10 (no producer writes it)"
+def _names_rec_owner(w: dict[str, Any]) -> None:
+    _field(w, "u")["populated_by"] = "unproduced (rec-10 will write it)"
+
+
+def _names_criterion_owner(w: dict[str, Any]) -> None:
+    _field(w, "g")["populated_by"] = "unproduced (T1.1:c1 will write it)"
+
+
+def _wrong_placement(w: dict[str, Any]) -> None:
+    _field(w, "u")["populated_by"] = "retired (no producer writes it)"
 
 
 def _one_of_two(w: dict[str, Any]) -> None:
@@ -246,15 +266,19 @@ DEFECTS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("R7-retired-owner-not-rec", _retired_owner_not_rec, "retired owner 'T1.1:c1' is malformed"),
     ("R7-criterion-not-named", _criterion_not_named, f"{T}.g: owner T1.1:c1's criterion text does not name the field"),
     ("R7-met-criterion", _met_criterion, "criterion met: move these columns to produced"),
-    ("R8-unproduced-names-producer", _unproduced_names_producer, f"{T}.u: populated_by must start with 'unproduced: rec-9'"),
+    ("R8-unproduced-names-producer", _unproduced_names_producer, f"{T}.u: populated_by must start with 'unproduced'"),
     (
         "R8-produced-says-unproduced",
         _produced_says_unproduced,
         f"{T}.a: populated_by must start with 'the claude_code producer'",
     ),
     ("R8-producer-says-boundary", _producer_says_boundary, f"{T}.a: populated_by must start with 'the claude_code producer'"),
-    ("R8-retired-prefix", _retired_prefix, f"{T}.x: populated_by must start with 'retired: rec-9'"),
-    ("R8-wrong-owner", _wrong_owner, f"{T}.u: populated_by must start with 'unproduced: rec-9'"),
+    ("R7-gap", _gap, "planted gap"),
+    ("R8-retired-prefix", _retired_prefix, f"{T}.x: populated_by must start with 'retired'"),
+    ("R8-retired-names-owner", _retired_names_owner, f"{T}.x: populated_by names an owner"),
+    ("R8-names-rec-owner", _names_rec_owner, f"{T}.u: populated_by names an owner"),
+    ("R8-names-criterion-owner", _names_criterion_owner, f"{T}.g: populated_by names an owner"),
+    ("R8-wrong-placement", _wrong_placement, f"{T}.u: populated_by must start with 'unproduced'"),
     ("R8-one-of-two", _one_of_two, "must start with 'the claude_code and second producers'"),
 ]
 
@@ -284,10 +308,10 @@ def test_clean_world_with_retired_passes() -> None:
 def test_retired_owner_boundary_in_populated_by() -> None:
     world = _world()
     _with_retired(world)
-    _field(world, "x")["populated_by"] = "retired: rec-9"
+    _field(world, "x")["populated_by"] = "retired"
     assert check.realization_errors(world)[0] == []
-    _field(world, "x")["populated_by"] = "retired: rec-90 (never written)"
-    assert any("must start with 'retired: rec-9'" in e for e in check.realization_errors(world)[0])
+    _field(world, "x")["populated_by"] = "retired: never written"
+    assert any("must start with 'retired'" in e for e in check.realization_errors(world)[0])
 
 
 def _contracts() -> dict[str, Any]:
@@ -358,7 +382,7 @@ def test_live_retired_columns_are_stubs() -> None:
         for name in names:
             assert name in (block.get("retired") or {}).get(rec, []), (table, name)
             populated = " ".join(contract["fields"][name]["populated_by"].split())
-            assert populated == f"retired: {rec}" or populated.startswith(f"retired: {rec} "), (table, name)
+            assert populated.startswith("retired (") and "rec-" not in populated, (table, name)
             assert all(name not in v for v in (block.get("produced") or {}).values()), (table, name)
             assert all(name not in v for v in (block.get("unproduced") or {}).values()), (table, name)
             for corpus in inputs["golden"].values():
@@ -404,7 +428,7 @@ def test_live_repository_passes() -> None:
     assert errors == []
     counted = 0
     for table in TABLES:
-        spec = yaml.safe_load((ROOT / "docs" / "contracts" / f"{table}.yaml").read_text(encoding="utf-8"))
+        spec = check.load_contracts(ROOT)[table]
         counted += sum(1 for f in spec["fields"].values() if ((f or {}).get("derivation") or {}).get("timing") != "read")
     assert examined == counted
 
@@ -439,13 +463,14 @@ def _copy_inputs(dest: Path) -> None:
     for rel in (
         role_rel("parser_versions"),
         role_rel("field_semantics"),
+        role_rel("telemetry_field_owners"),
         "docs/ROADMAP-PLATFORM.yaml",
-        "docs/contracts/telemetry-lexicon.yaml",
-        *(f"docs/contracts/{t}.yaml" for t in TABLES),
     ):
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, dest / rel)
     shutil.copytree(ROOT / "tests/fixtures/turn_capture/golden", dest / "tests/fixtures/turn_capture/golden")
+    # Every contract: which targets the table contracts $ref, and who else $refs them (R8's one-contract rule).
+    shutil.copytree(ROOT / "docs/contracts", dest / "docs/contracts")
 
 
 def test_producer_without_golden_index_loads_without_a_corpus(tmp_path: Path) -> None:
@@ -508,3 +533,49 @@ def test_canonical_tables_reader(tmp_path: Path) -> None:
     (tmp_path / "telemetry-lexicon.yaml").unlink()
     with pytest.raises(LexiconTablesError):
         canonical_tables(tmp_path)
+
+
+def test_ref_field_derivation_is_read_from_its_target(tmp_path: Path) -> None:
+    _copy_inputs(tmp_path)
+    raw = yaml.safe_load((tmp_path / "docs/contracts/telemetry_observations.yaml").read_text(encoding="utf-8"))
+    assert set(raw["fields"]["cost_usd"]) == {"$ref"}
+    inputs = check.load_inputs(tmp_path)
+    errors, _ = check.realization_errors(inputs)
+    assert errors == []
+    assert "cost_usd" not in check.stored_fields(inputs["contracts"]["telemetry_observations"])
+
+
+def test_r8_covers_a_single_table_ref_target() -> None:
+    world = _world()
+    _field(world, "a")["populated_by"] = "somebody else"
+    world["refs"] = {T: {"a": "solo.yaml"}}
+    errors, _ = check.realization_errors(world)
+    assert any(f"{T}.a: populated_by must start with" in e for e in errors)
+    world["refs"]["ops_recommendations"] = {"other": "solo.yaml"}
+    errors, _ = check.realization_errors(world)
+    assert errors == []
+
+
+_R8_REF_FIELDS = (
+    "tokens_input tokens_output tokens_cache_read tokens_cache_creation cost_usd_reported provider billing_shape "
+    "reasoning_visibility reasoning_tokens usage_final usage_source requested_model reasoning_effort "
+    "cache_creation_1h_tokens cache_creation_5m_tokens parent_observation_id"
+)
+
+
+def test_r8_live_scope_is_the_one_contract_targets() -> None:
+    inputs = _live()
+    for table in TABLES:
+        for name in inputs["refs"].get(table, {}):
+            inputs["contracts"][table]["fields"][name]["populated_by"] = "nobody"
+    errors, _ = check.realization_errors(inputs)
+    checked = {e.split(":")[0] for e in errors if e.endswith("(R8)")}
+    assert checked == {f"telemetry_observations.{name}" for name in _R8_REF_FIELDS.split()}
+
+
+def test_wrapper_reports_a_dangling_ref_instead_of_crashing(tmp_path: Path) -> None:
+    _copy_inputs(tmp_path)
+    (tmp_path / "docs/contracts/telemetry-model-usage.yaml").unlink()
+    failed: list[str] = []
+    check.validate_telemetry_field_realization(failed, root=tmp_path)
+    assert len(failed) == 1 and "inputs unreadable" in failed[0]

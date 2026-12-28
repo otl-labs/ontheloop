@@ -79,7 +79,7 @@ def test_batched_push_validates_prev_to_head_in_one_group(tmp_path: Path, monkey
     assert steps[0]["uses"].startswith("actions/checkout@")
     assert names[1] == "Resolve batch range" and steps[1]["id"] == "range"
     assert names.index("Resolve batch range") < names.index("Classify push scope")
-    assert steps[1]["run"].startswith("python3 -m scripts.ci.batch_range resolve --out ")
+    assert steps[1]["run"].startswith("PYTHONPATH=packages/ontheloop-py/src python3 -m scripts.ci.batch_range resolve --out ")
     classify = next(s for s in steps if s.get("name") == "Classify push scope")
     assert classify["env"]["BEFORE"] == "${{ steps.range.outputs.prev }}"
 
@@ -122,6 +122,7 @@ def test_trailer_jobs_read_the_record() -> None:
     mv = jobs["main-validate"]
     upload = next(s for s in mv["steps"] if s.get("name") == "Upload full-tier range record")
     assert upload["with"]["name"] == batch_range.RECORD_ARTIFACT and upload["if"] == "always()"
+    assert mv["steps"].index(upload) == [s.get("id") for s in mv["steps"]].index("range") + 1
     for job in ("trailer-census", "trailer-closure"):
         down = next(s for s in jobs[job]["steps"] if s.get("name") == "Download full-tier range record")
         assert down["with"]["name"] == batch_range.RECORD_ARTIFACT and down.get("continue-on-error") is True

@@ -27,18 +27,25 @@ from scripts.rec_episode import find_recs
 from scripts.telemetry_capture import read_route
 from scripts.telemetry_verify import monitor, monitor_capacity, session_presence
 from scripts.telemetry_verify.alarms import ALARM_SOURCE, raise_alarms
+from scripts.telemetry_verify.quiet import logging_silenced
 from scripts.telemetry_verify.silent_checks import REPORT_ONLY_CHECKS
 from src.common.ducklake_reader_client import fetch_recs_by_ids
 
 MONITOR_FILE = "scripts/telemetry_verify/monitor.py"
 OWNERS_FILE = "scripts/telemetry_verify/__main__.py"
 OWNERS_CLASS = "field_owner"
-OWNERS_ACCEPTANCE = "AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify owners --no-alarms --assert-green"
-_MONITOR_DEFAULTS = "AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify monitor"
 
 
 def acceptance_for(cls: str) -> str:
-    return f"{_MONITOR_DEFAULTS} --no-alarms --assert-zero {cls}"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('telemetry_verify', '--assert-zero')} {cls}"
+
+
+def owners_acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe("telemetry_verify", "--assert-green")
 
 
 def _day(text: str) -> str:
@@ -256,7 +263,7 @@ def run_owners_command(
             now=now,
             portal=portal,
             file=OWNERS_FILE,
-            acceptance_for=lambda _cls: OWNERS_ACCEPTANCE,
+            acceptance_for=lambda _cls: owners_acceptance(),
             declared=REPORT_ONLY_CHECKS,
             rows=find_recs(ALARM_SOURCE, reader=reader),
             reader=reader,
@@ -281,6 +288,7 @@ def run_arrival_command(args: argparse.Namespace, *, reader: Any, now: datetime)
     return result.exit_code()
 
 
+@logging_silenced()
 def main(
     argv: list[str] | None = None,
     *,
@@ -290,7 +298,6 @@ def main(
     portal: Callable[..., Any] | None = None,
 ) -> int:
     args = parser().parse_args(argv)
-    logging.disable(logging.CRITICAL)
     when = now or datetime.now(timezone.utc)
     if reader is None:
         reader = read_route.make_routed_reader()
@@ -302,4 +309,6 @@ def main(
 
 
 if __name__ == "__main__":
+    # Restored by main(); the process itself stays silent until it exits, since late warnings can carry a host.
+    logging.disable(logging.CRITICAL)
     sys.exit(main())

@@ -18,9 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from scripts.checks import _common
-from scripts.decisions_md import iter_decision_headings, iter_decision_sections
-
-_DECISIONS_REL_PATHS = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
+from scripts.decisions_md import decision_rels, iter_decision_headings, iter_decision_sections
 
 # Shared injection-seam type for every --pre consumer's baseline_reader parameter (mirrors the
 # vp_replay / graduation_completeness precedents) -- defined once here so
@@ -30,7 +28,7 @@ BaselineReaderFn = Callable[[Path], Optional[set[int]]]
 
 # Companion seam for the body reader: per-corpus-file {decision number -> heading-inclusive
 # raw block} at origin/main. Keyed by the same repo-relative path strings as
-# _DECISIONS_REL_PATHS so a consumer can tell a live-file baseline from an archive one.
+# decision_rels() so a consumer can tell a live-file baseline from an archive one.
 BaselineBodies = dict[str, dict[int, str]]
 BaselineBodyReaderFn = Callable[[Path], Optional[BaselineBodies]]
 
@@ -53,7 +51,7 @@ def baseline_decision_numbers(root: Path) -> Optional[set[int]]:
         _cache[root] = None
         return None
     numbers: set[int] = set()
-    for rel in _DECISIONS_REL_PATHS:
+    for rel in decision_rels():
         result = _common.run(
             ["git", "show", f"origin/main:{rel}"],
             capture_output=True,
@@ -87,7 +85,7 @@ def baseline_decision_bodies(root: Path) -> Optional[BaselineBodies]:
         _body_cache[root] = None
         return None
     bodies: BaselineBodies = {}
-    for rel in _DECISIONS_REL_PATHS:
+    for rel in decision_rels():
         text = base_file_text(root, rel)
         bodies[rel] = {int(m.group(1)): block for m, block in iter_decision_sections(text)} if text is not None else {}
     _body_cache[root] = bodies
@@ -129,7 +127,7 @@ def decision_bodies_at(root: Path, rev: str) -> Optional[BaselineBodies]:
     if not _git_ok(root, ["rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"]):
         return None
     bodies: BaselineBodies = {}
-    for rel in _DECISIONS_REL_PATHS:
+    for rel in decision_rels():
         if not _git_ok(root, ["cat-file", "-e", f"{rev}:{rel}"]):
             bodies[rel] = {}
             continue

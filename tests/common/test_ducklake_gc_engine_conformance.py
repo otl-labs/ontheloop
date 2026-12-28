@@ -8,14 +8,21 @@ and still listed as scheduled for deletion; the post-pass read check failing on 
 - expire_snapshots / cleanup_old_files must run their DuckLake statement to completion, or the
   catalog change is discarded while cleanup's storage deletes stand;
 - verify_read_path's time-travel SQL must parse (the alias goes before AT, not after it).
+
+A third is invisible on local files: the engine caches the bytes of REMOTE Parquet files, which ran the function out of
+memory (rec-6555), so that test serves the data files over loopback HTTP.
 """
 
 from __future__ import annotations
 
 import functools
+import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -131,3 +138,85 @@ def test_verify_read_path_scans_at_the_snapshot_on_the_pinned_engine(con):
 
     assert result["t"]["row_count"] == 6
     assert result["t"]["value_aggregate"] is not None
+
+
+@pytest.fixture
+def http_root(tmp_path: Path):
+    """Serve tmp_path with HTTP range requests, as S3 does; yields the base URL."""
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args) -> None:
+            pass
+
+        def _serve(self, *, body: bool) -> None:
+            path = tmp_path / unquote(self.path).lstrip("/")
+            if not path.is_file():
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            data = path.read_bytes()
+            wanted = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            start = int(wanted[1]) if wanted else 0
+            end = min(int(wanted[2]) if wanted and wanted[2] else len(data) - 1, len(data) - 1)
+            self.send_response(206 if wanted else 200)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Last-Modified", "Mon, 21 Dec 2026 00:00:00 GMT")
+            if wanted:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.end_headers()
+            if body:
+                self.wfile.write(data[start : end + 1])
+
+        def do_GET(self) -> None:
+            self._serve(body=True)
+
+        def do_HEAD(self) -> None:
+            self._serve(body=False)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def _file_cache_bytes(c) -> int:
+    return c.execute("SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTERNAL_FILE_CACHE'").fetchone()[0]
+
+
+def test_the_bounded_read_check_keeps_no_remote_file_bytes(tmp_path, http_root, monkeypatch):
+    if not _has_ducklake_extension():
+        pytest.skip("env: ducklake extension unavailable (no network)")
+    import duckdb
+
+    monkeypatch.setattr(gcver, "READ_CHECK_TEMP_DIRECTORY", str(tmp_path / "spill"))
+    writer = _attach(tmp_path)
+    writer.execute(f"CREATE TABLE {_CATALOG}.t AS SELECT i AS id, sha256(i::VARCHAR) AS body FROM range(100000) r(i)")
+    snapshot_id = writer.execute(f"SELECT max(snapshot_id) FROM ducklake_snapshots('{_CATALOG}')").fetchone()[0]
+    writer.close()
+
+    def scan(*, bounded: bool) -> tuple[dict, int]:
+        c = duckdb.connect()
+        c.execute("INSTALL httpfs; LOAD httpfs; LOAD ducklake; SET threads=1; SET TimeZone='UTC'")
+        c.execute(
+            f"ATTACH 'ducklake:{tmp_path / 'cat.db'}' AS {_CATALOG} "
+            f"(DATA_PATH '{http_root}/data/', OVERRIDE_DATA_PATH true, READ_ONLY)"
+        )
+        if bounded:
+            gcver.bound_read_check_memory(c)
+        result = gcver.verify_read_path(c, snapshot_id, ["t"], catalog=_CATALOG)
+        cached = _file_cache_bytes(c)
+        c.close()
+        return result, cached
+
+    unbounded_result, unbounded_cached = scan(bounded=False)
+    bounded_result, bounded_cached = scan(bounded=True)
+
+    assert unbounded_result["t"]["row_count"] == 100000
+    assert bounded_result == unbounded_result
+    assert unbounded_cached > 1_000_000, "the control scan must fill the cache, or this test proves nothing"
+    assert bounded_cached == 0

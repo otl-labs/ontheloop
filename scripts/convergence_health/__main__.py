@@ -1,14 +1,15 @@
 """CLI entry point for the convergence-health sensor (called by convergence-health.yml).
 
 Preserves `python -m scripts.convergence_health [--ducklake-drift|--prod-drift|--budget-ingest
-[--dry-run]|--sensor-liveness|--liveness-probe [workflow]|--dispatch-integrity-probe [check]]`. Part of the
+[--dry-run]|--sensor-liveness|--liveness-probe [workflow]|--dispatch-integrity-probe [check]|--assert-converged|
+--assert-record <state>|--assert-no-drift <ducklake|prod>]`. Part of the
 scripts.convergence_health package -- see scripts/convergence_health/__init__.py for the full
 public surface.
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Callable, Optional
 
 from scripts.convergence_health import dispatch_integrity
 from scripts.convergence_health.approvals import (
@@ -19,7 +20,10 @@ from scripts.convergence_health.approvals import (
 )
 from scripts.convergence_health.assess import assess_health
 from scripts.convergence_health.budget_ingest import ingest_budget_breaches
-from scripts.convergence_health.code_drift import detect_ducklake_code_drift, detect_prod_code_drift
+from scripts.convergence_health.code_drift import (
+    detect_ducklake_code_drift,
+    detect_prod_code_drift,
+)
 from scripts.convergence_health.escalate import escalate
 from scripts.convergence_health.record import derive_red_since, read_convergence_record
 from scripts.convergence_health.sensor_liveness import detect_stale_loops, stale_peers_for_probe
@@ -173,8 +177,38 @@ def main_liveness_probe(workflow: Optional[str] = None, leg: str = "cadence") ->
     return 0
 
 
+_LIVENESS_FLAGS = ("--liveness-probe", "--assert-liveness")
+_DISPATCH_FLAGS = ("--dispatch-integrity-probe", "--assert-dispatch-integrity")
+
+
+def _route_record_probe(probe: Callable[..., int], *args: Any) -> int:
+    """Run a probe that reads the convergence record, handing it the S3 client; no client reads UNMEASURABLE (2)."""
+    try:
+        import boto3  # noqa: PLC0415
+
+        client = boto3.Session(profile_name=None).client("s3")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[convergence_health] UNMEASURABLE: {type(exc).__name__}: {exc}")
+        return 2
+    return probe(*args, s3_client=client)
+
+
 def _dispatch(argv: list[str]) -> int:
     """Route a bare argv (flags only, no argparse) to the matching sensor entry point."""
+    if "--assert-converged" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        return _route_record_probe(assert_probes.main_assert_converged)
+    if "--assert-record" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        rest = argv[argv.index("--assert-record") + 1 :]
+        return _route_record_probe(assert_probes.main_assert_record, rest[0] if len(rest) == 1 else None)
+    if "--assert-no-drift" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        rest = [a for a in argv[argv.index("--assert-no-drift") + 1 :] if not a.startswith("--")]
+        return assert_probes.main_assert_no_drift(rest[0] if rest else None)
     if "--ducklake-drift" in argv:
         return main_ducklake_drift()
     if "--prod-drift" in argv:
@@ -183,12 +217,12 @@ def _dispatch(argv: list[str]) -> int:
         return main_budget_ingest(dry_run="--dry-run" in argv)
     if "--sensor-liveness" in argv:
         return main_sensor_liveness()
-    if "--dispatch-integrity-probe" in argv:
-        idx = argv.index("--dispatch-integrity-probe")
+    if any(f in argv for f in _DISPATCH_FLAGS):
+        idx = argv.index(next(f for f in _DISPATCH_FLAGS if f in argv))
         rest = [a for a in argv[idx + 1 :] if not a.startswith("--")]
         return dispatch_integrity.probe(rest[0] if rest else None)
-    if "--liveness-probe" in argv:
-        idx = argv.index("--liveness-probe")
+    if any(f in argv for f in _LIVENESS_FLAGS):
+        idx = argv.index(next(f for f in _LIVENESS_FLAGS if f in argv))
         # Bare positional tokens after the flag: an optional workflow name and an optional leg
         # selector, in either order. No real workflow filename is literally "cadence" or
         # "success", so the two are unambiguous; a bare "cadence" or omitted selector means the

@@ -66,6 +66,24 @@ def test_changed_names_compares_values_but_returns_only_names() -> None:
     assert "secret" not in json.dumps(core.changed_names(change))
 
 
+def test_drift_rows_return_address_and_names_only() -> None:
+    sentinel = "SENTINEL-VALUE-9f3a"
+    plan = {
+        "resource_drift": [
+            {
+                "address": "b.two",
+                "change": {"before": {"k3": sentinel}, "after": {"k3": sentinel}, "after_unknown": {"k3": True}},
+            },
+            {"address": "a.one", "change": {"before": {"k1": sentinel, "k2": 1}, "after": {"k1": sentinel + "2", "k2": 2}}},
+            {"address": "c.none"},
+            "not-a-dict",
+        ]
+    }
+    rows = core.drift_rows(plan)
+    assert rows == [("a.one", ["k1", "k2"]), ("b.two", ["k3"]), ("c.none", [])]
+    assert sentinel not in json.dumps(rows)
+
+
 def test_drift_and_output_names() -> None:
     plan = {
         "resource_drift": [{"address": 'aws_x.y["k1"]'}, {"address": 'aws_x.y["k2"]'}, {"address": "aws_a.b"}],
@@ -94,3 +112,51 @@ def test_github_reporter_counts_match_core() -> None:
     }
     rep = mod.classify(plan, {})
     assert (rep.add, rep.destroy, rep.replace) == (2, 1, 1)
+
+
+def _acting(
+    drift_after: dict | None, planned: dict | None, relevant: object = None, actions: list[str] | None = None
+) -> list[str]:
+    """One drifted resource (timeout 1 -> drift_after) beside one planned change at the same address."""
+    change = {"actions": actions or ["update"], "before": {"timeout": 1, "code": "a"}, "after": drift_after}
+    plan: dict = {"resource_drift": [{"address": 'aws_x.y["k"]', "change": change}]}
+    if planned is not None:
+        plan["resource_changes"] = [{"address": 'aws_x.y["k"]', "change": planned}]
+    if relevant is not None:
+        plan["relevant_attributes"] = relevant
+    return core.acting_drift(plan)
+
+
+def test_acting_drift_counts_only_what_a_planned_change_undoes_or_reads() -> None:
+    secret, acting = "sentinel-value", ['aws_x.y["k"]']
+    edited = {"timeout": secret, "code": "a"}
+    put_back = {"actions": ["update"], "before": edited, "after": {"timeout": 1, "code": "a"}}
+    assert _acting(edited, put_back) == acting
+    assert _acting(None, {"actions": ["create"], "before": None, "after": {}}, actions=["delete"]) == acting
+    assert _acting(edited, None, [{"resource": "aws_x.y", "attribute": ["timeout"]}]) == acting
+    assert _acting(edited, None, [{"resource": "aws_x.y"}]) == acting
+    assert _acting(None, None, [{"resource": "aws_x.y", "attribute": ["arn"]}], actions=["delete"]) == acting
+
+    deploy = {"timeout": 1, "code": "b"}
+    for after in ({"timeout": 2, "code": "b"}, {"timeout": 2}):
+        planned = {"actions": ["update"], "before": deploy, "after": after, "after_unknown": {"code": True}}
+        assert _acting(deploy, planned) == []
+    assert _acting(edited, None) == []
+    assert _acting(edited, None, [{"resource": "aws_x.y", "attribute": ["arn"]}, {"resource": "aws_x.z"}]) == []
+    assert _acting(edited, {"actions": ["delete"], "before": edited, "after": None}) == []
+
+    for relevant in (
+        "text",
+        {"k": 1},
+        5,
+        ["text"],
+        [{}],
+        [{"resource": 5}],
+        [{"resource": "aws_x.y", "attribute": "timeout"}],
+    ):
+        assert _acting(edited, None, relevant) == acting, relevant
+    assert core.acting_drift({"resource_drift": {"a": secret}}) == ["unreadable resource_drift"]
+    assert core.acting_drift({"resource_drift": [secret]}) == [""]
+    assert core.acting_drift({"resource_drift": [{"address": "a.b"}, {"address": "a.c", "change": {}}]}) == ["a.b", "a.c"]
+    assert _acting(edited, {"before": secret}) == acting
+    assert core.acting_drift({}) == []

@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
-from scripts.ops_portal._common import DECISIONS_JSONL
+from scripts.ops_portal._common import decisions_jsonl
 from scripts.ops_portal.cache import _refresh_cache_after_write, _sanitize_record, _sync_table
 from scripts.ops_portal.reader_transient import is_reader_unavailable
 from scripts.ops_portal.write_validators import carry_forward, gate_write
@@ -97,10 +97,9 @@ def _live_decision_ids() -> set[int]:
     The fidelity tripwire scopes to live-h2 entries -- the archive is historical-band prose
     that predates the bold-marker authoring convention and is not held to the same bar.
     """
-    from scripts.decisions_md import _DECISION_HEADING_RE, _DECISIONS_MD_PATHS  # noqa: PLC0415
+    from scripts.decisions_md import _DECISION_HEADING_RE  # noqa: PLC0415
 
-    live_path = next(p for p in _DECISIONS_MD_PATHS if p.name == "DECISIONS.md")
-    assert live_path.name == "DECISIONS.md"
+    live_path = role("decisions")
     if not live_path.exists():
         return set()
     content = live_path.read_text(encoding="utf-8", errors="replace")
@@ -246,9 +245,10 @@ def file_decision(
 
     DecisionRecord.model_validate(merged)
 
+    jsonl_path = decisions_jsonl()
     response = _ducklake_write("ops_decisions", merged, action="write_ops", profile=profile)
     logger.info("[PORTAL] Filed decision %s: %s", dec_id, merged.get("title", ""))
-    _refresh_cache_after_write("ops_decisions", merged, response, DECISIONS_JSONL, append_only=_skip_sync)
+    _refresh_cache_after_write("ops_decisions", merged, response, jsonl_path, append_only=_skip_sync)
     return dec_id
 
 
@@ -306,9 +306,10 @@ def update_decision(decision_id: str, updates: dict, profile: Optional[str] = No
     gate_write("ops_decisions", merged, insert=False, existing=existing)
     DecisionRecord.model_validate(merged)
 
+    jsonl_path = decisions_jsonl()
     response = _ducklake_write("ops_decisions", merged, action="update_ops", profile=profile)
     logger.info("[PORTAL] Updated %s: %s", decision_id, list(updates.keys()))
-    _refresh_cache_after_write("ops_decisions", merged, response, DECISIONS_JSONL)
+    _refresh_cache_after_write("ops_decisions", merged, response, jsonl_path)
     return True
 
 

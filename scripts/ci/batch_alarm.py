@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from scripts.ci import batch_range
-from scripts.rec_episode import find_recs, run_episode
+from scripts.rec_episode import find_recs, past_refused_closes, run_episode
 
 ALARM_SOURCE = batch_range.ALARM_SOURCE
 ALARM_FILE = "scripts/ci/batch_range.py"
@@ -36,9 +36,11 @@ _WHY = {
 
 
 def acceptance_for(cls: str, newest_aborted: Optional[str] = None) -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     if cls == "batch_aborted":
-        return f"bin/venv-python -m scripts.ci.batch_range check --assert-covered {newest_aborted}"
-    return f"bin/venv-python -m scripts.ci.batch_range check --assert-fresh {batch_range.STALE_AFTER_S // 3600}"
+        return f"{registered_probe('full_tier_batch_alarm', '--assert-covered')} {newest_aborted}"
+    return f"{registered_probe('full_tier_batch_alarm', '--assert-fresh')} {batch_range.STALE_AFTER_S // 3600}"
 
 
 def _fields(cls: str, context: str, newest_aborted: Optional[str]) -> dict[str, Any]:
@@ -139,19 +141,21 @@ def act(
         rows = find_recs(ALARM_SOURCE, status="open")
     over_aborted = bool(aborted) and not covered_now
     actions = ["none"]
-    if over_aborted or covered_now:
-        context = f"class=batch_aborted aborted={','.join(aborted)} run={run_url} {_WHY['batch_aborted']}"
-        actions[0] = _episode("batch_aborted", over_aborted, aborted, context, run_url, portal, rows, head)
     age = record.get("oldest_uncovered_age_s")
     stale = not covered_now and (
         (age is not None and age > batch_range.STALE_AFTER_S)
         or (record.get("last_green") is None and record.get("range_status") != "unresolved")
     )
-    context = (
+    stale_context = (
         f"class=last_green_stale last_green={record.get('last_green')} oldest_uncovered={record.get('oldest_uncovered')} "
         f"age_s={age} run={run_url} {_WHY['last_green_stale']}"
     )
-    actions.append(_episode("last_green_stale", stale, [], context, run_url, portal, rows, head))
+    with past_refused_closes() as step:
+        if over_aborted or covered_now:
+            context = f"class=batch_aborted aborted={','.join(aborted)} run={run_url} {_WHY['batch_aborted']}"
+            with step("batch_aborted"):
+                actions[0] = _episode("batch_aborted", over_aborted, aborted, context, run_url, portal, rows, head)
+        actions.append(_episode("last_green_stale", stale, [], stale_context, run_url, portal, rows, head))
     return "/".join(actions)
 
 

@@ -1,25 +1,29 @@
 """Entry literals for the contracts domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 """
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_release_classification",
         module="scripts.checks.contracts.validate_release_classification",
-        attr="validate_release_classification",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_release_import_boundary",
+        module="scripts.checks.contracts.release_import_boundary",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_prompt_compliance",
         module="scripts.checks.contracts.validate_prompt_compliance",
-        attr="validate_prompt_compliance",
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
@@ -27,8 +31,9 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/instruction-architecture.yaml",
             "scripts/contract_rules.py",
             "scripts/prompt_compliance.py",
-            "logs/.retro-lite-log.jsonl",
-            "logs/.execution-state.json",
+            ".claude/settings.json",
+            ".claude/hooks/**",
+            "scripts/checks/*/_manifest.py",
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -39,7 +44,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_instruction_architecture_layers",
         module="scripts.checks.contracts.validate_instruction_architecture_layers",
-        attr="validate_instruction_architecture_layers",
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
@@ -61,7 +65,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_no_underscore_instructions",
         module="scripts.checks.contracts.validate_no_underscore_instructions",
-        attr="validate_no_underscore_instructions",
         pre=True,
         pre_globs=(
             ".github/**",
@@ -74,10 +77,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_claude_md_pointer_invariant",
         module="scripts.checks.contracts.validate_claude_md_pointer_invariant",
-        attr="validate_claude_md_pointer_invariant",
         pre=True,
         pre_globs=(
             "CLAUDE.md",
+            "**/CLAUDE.md",
+            "**/AGENTS.md",
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -87,34 +91,29 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_contract_drift",
         module="scripts.checks.contracts.validate_contract_drift",
-        attr="validate_contract_drift",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_data_model_standard",
         module="scripts.checks.contracts.validate_data_model_standard",
-        attr="validate_data_model_standard",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_arrival_expectations",
         module="scripts.checks.contracts.validate_arrival_expectations",
-        attr="validate_arrival_expectations",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_arrival_residual_review",
         module="scripts.checks.contracts.validate_arrival_expectations",
-        attr="validate_arrival_residual_review",
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_portal_drift",
         module="scripts.checks.contracts.validate_portal_drift",
-        attr="validate_portal_drift",
         # UNGATED deliberately: the answer_loci it resolves come OUT of EVALUATION-PROMPTS.yaml at
         # run time and may name ANY path in the repo, so no static glob encloses the read set --
         # gating on the three portal files would silently skip the deleted-locus case this gate
@@ -125,7 +124,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_github_org_transfer",
         module="scripts.checks.contracts.validate_github_org_transfer",
-        attr="validate_github_org_transfer",
         # UNGATED deliberately (the validate_portal_drift precedent): the literal-sweep extension reads
         # every tracked file, which no static glob encloses; today it reads three files, so it costs nothing.
         pre=True,
@@ -134,7 +132,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_account_credential_inventory",
         module="scripts.checks.contracts.validate_account_credential_inventory",
-        attr="validate_account_credential_inventory",
         # UNGATED deliberately (the validate_github_org_transfer precedent): the inventory's refs may name any
         # repository YAML file, so no static glob set is complete.
         pre=True,
@@ -143,28 +140,24 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_read_engine_verbs",
         module="scripts.checks.contracts.validate_read_engine_verbs",
-        attr="validate_read_engine_verbs",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_marker_grammar_exports",
         module="scripts.checks.contracts.validate_marker_grammar_exports",
-        attr="validate_marker_grammar_exports",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_log_storage_registry",
         module="scripts.checks.contracts.validate_log_storage_registry",
-        attr="validate_log_storage_registry",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_ops_rule_source",
         module="scripts.checks.contracts.validate_ops_rule_source",
-        attr="validate_ops_rule_source",
         pre=True,
         pre_globs=(
             "docs/contracts/ops_recommendations.yaml",
@@ -182,6 +175,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "scripts/checks/verification/_graduation_git.py",
             "docs/contracts/*.yaml",
             "config/ops_verbs/field_semantics.yaml",
             "scripts/field_semantics_event_projection.py",
@@ -195,7 +189,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_write_time_enforcement_conformance",
         module="scripts.checks.contracts.validate_write_time_enforcement_conformance",
-        attr="validate_write_time_enforcement_conformance",
         pre=True,
         pre_globs=(
             "docs/contracts/*.yaml",
@@ -221,11 +214,13 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_telemetry_field_realization",
         module="scripts.checks.contracts.validate_telemetry_field_realization",
-        attr="validate_telemetry_field_realization",
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
             "docs/contracts/telemetry_*.yaml",
+            "docs/contracts/*.yaml",
+            "scripts/contracts.py",
+            "scripts/contract_rules.py",
             "docs/contracts/telemetry-lexicon.yaml",
             "config/session_capture/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",
@@ -241,12 +236,14 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_telemetry_metadata_keys",
         module="scripts.checks.contracts.validate_telemetry_metadata_keys",
-        attr="validate_telemetry_metadata_keys",
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
             "scripts/checks/_decision_chain.py",
             "docs/contracts/telemetry_*.yaml",
+            "docs/contracts/*.yaml",
+            "scripts/contracts.py",
+            "scripts/contract_rules.py",
             "docs/contracts/telemetry-lexicon.yaml",
             "docs/contracts/telemetry-metadata-keys.yaml",
             "config/session_capture/parser_versions.yaml",
@@ -265,34 +262,29 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_temporary_exemption_review",
         module="scripts.checks.contracts.validate_temporary_exemption_review",
-        attr="validate_temporary_exemption_review",
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_telemetry_lexicon_tables",
         module="scripts.checks.contracts.validate_telemetry_lexicon_tables",
-        attr="validate_telemetry_lexicon_tables",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_ci_rca_lifecycle_projection",
         module="scripts.checks.contracts.validate_ci_rca_lifecycle_projection",
-        attr="validate_ci_rca_lifecycle_projection",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_inference_provider_registry",
         module="scripts.checks.contracts.validate_inference_provider_registry",
-        attr="validate_inference_provider_registry",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_glossary",
         module="scripts.checks.contracts.validate_glossary",
-        attr="validate_glossary",
         # UNGATED deliberately, as validate_environment_taxonomy is: the check scopes itself to the diff.
         pre=True,
         full_segment="full_after_lint",
@@ -300,7 +292,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_north_star",
         module="scripts.checks.contracts.validate_north_star",
-        attr="validate_north_star",
         # UNGATED deliberately, as validate_glossary is: it reads six fixed files and one base copy.
         pre=True,
         full_segment="full_after_lint",
@@ -308,7 +299,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_tier_a_amendment_guard",
         module="scripts.checks.contracts.validate_tier_a_amendment_guard",
-        attr="validate_tier_a_amendment_guard",
         # UNGATED deliberately: a glob-gated guard is one glob edit from not running on its own edit (Decision 187 cl.6).
         pre=True,
         full_segment="full_after_lint",
@@ -316,13 +306,14 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_ports_contract",
         module="scripts.checks.contracts.validate_ports_contract",
-        attr="validate_ports_contract",
         pre=True,
         pre_globs=(
             "docs/contracts/path-roles.yaml",
             "docs/contracts/ports.yaml",
             "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",
+            "docs/contracts/import-boundary.yaml",
+            "docs/contracts/project-configuration.yaml",
             "AGENTS.md",
             "docs/ROADMAP-PLATFORM.yaml",
             "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
@@ -330,7 +321,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/DECISIONS_ARCHIVE.md",
             "scripts/platform_roadmap*.py",
             "scripts/roadmap/roadmap_archive.py",
-            "scripts/decisions_md.py",
+            "scripts/decisions*.py",
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
@@ -341,7 +332,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_project_configuration",
         module="scripts.checks.contracts.validate_project_configuration",
-        attr="validate_project_configuration",
         pre=True,
         pre_globs=(
             "docs/contracts/project-configuration.yaml",
@@ -352,6 +342,7 @@ ENTRIES: tuple[Entry, ...] = (
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",
+            "scripts/AGENTS.md",
             "scripts/settings/**",
             "docs/contracts/decision-entry.yaml",
             "docs/ROADMAP-PLATFORM.yaml",
@@ -360,6 +351,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/DECISIONS_ARCHIVE.md",
             "scripts/platform_roadmap*.py",
             "scripts/roadmap/roadmap_archive.py",
+            "scripts/decisions/*.py",
             "scripts/decisions_md.py",
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
@@ -370,14 +362,22 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_environment_reads",
+        module="scripts.checks.contracts.validate_environment_reads",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_actions_capacity",
         module="scripts.checks.contracts.validate_actions_capacity",
-        attr="validate_actions_capacity",
         pre=True,
         pre_globs=(
             "docs/contracts/actions-capacity.yaml",
             "scripts/ci/actions_capacity_contract.py",
             "scripts/checks/contracts/validate_actions_capacity.py",
+            "ontheloop/project.yaml",
+            "docs/contracts/project-configuration.yaml",
+            "scripts/settings/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
             ".github/workflows/**",
@@ -390,76 +390,55 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_composite_action_shape_rosters",
         module="scripts.checks.contracts.validate_composite_action_shape_rosters",
-        attr="validate_composite_action_shape_rosters",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_iam_simulate_fixture_shape",
         module="scripts.checks.contracts.validate_iam_simulate_fixture_shape",
-        attr="validate_iam_simulate_fixture_shape",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_git_ops_contract",
         module="scripts.checks.contracts.validate_git_ops_contract",
-        attr="validate_git_ops_contract",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_mechanical_conflicts",
         module="scripts.checks.contracts.validate_mechanical_conflicts",
-        attr="validate_mechanical_conflicts",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_terraform_cc_web_operations",
         module="scripts.checks.contracts.validate_terraform_cc_web_operations",
-        attr="validate_terraform_cc_web_operations",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_terraform_personal_cd",
         module="scripts.checks.contracts.validate_terraform_personal_cd",
-        attr="validate_terraform_personal_cd",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_skill_prose_relocation",
         module="scripts.checks.contracts.validate_skill_prose_relocation",
-        attr="validate_skill_prose_relocation",
         pre=True,
-        pre_globs=None,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_table_registration",
         module="scripts.checks.contracts.validate_table_registration",
-        attr="validate_table_registration",
         pre=True,
-        pre_globs=(
-            "src/**",
-            "scripts/checks/contracts/**",
-            *COMMON_GLOBS,
-            "scripts/checks/registry.py",
-        ),
+        pre_globs=("src/**", *PACKAGE_GLOBS, "scripts/checks/contracts/**", *COMMON_GLOBS, "scripts/checks/registry.py"),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_maintenance_policy_matrix",
         module="scripts.checks.contracts.validate_maintenance_policy_matrix",
-        attr="validate_maintenance_policy_matrix",
         pre=True,
         pre_globs=(
             "config/ops_verbs/field_semantics.static.yaml",
@@ -478,14 +457,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_persona_contracts",
         module="scripts.checks.contracts.validate_persona_contracts",
-        attr="validate_persona_contracts",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_persona_contract_binding",
         module="scripts.checks.contracts.validate_persona_contract_binding",
-        attr="validate_persona_contract_binding",
         pre=True,
         full_segment="full_after_lint",
     ),

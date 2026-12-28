@@ -1,0 +1,209 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: registry-tests-follow-checks
+intent: >-
+  A change to a registered check selects the tests of the registry that runs it, by the mirror map instead of by leftover
+  room in the affected-set cap. Today those tests are kept only while unrelated tests near the changed checks number fewer
+  than 35 (34 now), so any new test there can fail the cap test on main after a merge that never touched the registry.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: true
+plan_path: docs/plans/PLAN-registry-tests-follow-checks.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6492 (High, ws-agents-in-github), found in the rec-6472 build; rec-5651
+  and rec-6011 describe the same defect.
+cites:
+- dec:169
+- dec:208
+- dec:235
+- dec:281
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/deps/affected_graph.py
+  action: Modify
+  purpose: >-
+    _mirror_map_channel also maps, for each changed file that is a registered check, the registry.py that runs it. New
+    helper _registry_dispatching(changed, repo_root) returns the package parent's registry.py when the changed file's
+    package holds a _manifest.py that quotes the file's dotted module name, else None. No new channel, constant or import.
+- file: scripts/checks/deps/affected_tests.py
+  action: Modify
+  purpose: >-
+    Channel 3 of the module docstring and the _PROTECTED_CHANNELS comment say that the mirror map also covers a registered
+    check's registry, and why that edge is protected. Docstring and comment only; tests/checks/deps/affected_tests kept.
+- file: tests/checks/deps/test_affected_graph.py
+  action: Modify
+  purpose: >-
+    New class TestRegisteredCheckSelectsRegistryTests on tmp_path trees: a registered check selects the registry's mirror
+    test; an unregistered module whose name extends a registered one, and a package without a manifest, select nothing; a
+    manifest with no registry above it selects nothing.
+- file: tests/checks/registry/test_manifest_contracts.py
+  action: Modify
+  purpose: >-
+    New node TestAffectedSetSurvival::test_survives_one_more_distance_two_test: it wraps
+    affected_tests._import_closure_channel to add CAP padding tests at distance 2, asserts residue_kept_depth is 2, that all
+    four driver tests are selected, and that each real driver distance is at most 3. The driver set becomes a class constant
+    both nodes read. test_driver_tests_survive_the_cap keeps its assertions and its 20 modules. The class docstring and the
+    module docstring's survival clause say what each node proves after the change (Decision 244).
+- file: docs/contracts/fast-tier.yaml
+  action: Modify
+  purpose: >-
+    selection.channels gains one sentence on the rule after the _PROTECTED_CHANNELS sentence, and amendment_log one
+    field_add row (Decision 281 makes this contract the mechanism's home).
+- file: tests/checks/roadmap/test_validate_plan_item_outcomes.py
+  action: Modify
+  purpose: >-
+    Plain imports of the check module and the roadmap _manifest replace both importlib.import_module loads and the comment
+    that explains them (rec-6011).
+- file: tests/checks/registry/test_sequences.py
+  action: Modify
+  purpose: The module docstring stops giving the cap as the reason its second half lives there. Docstring only.
+- file: tests/checks/hygiene/test_validate_file_location_roots.py
+  action: Modify
+  purpose: >-
+    The comment on building scripts.validate's name at run time gives the reason that still holds (a quoted module path is a
+    graph edge), not the cap's 34 of 35. Comment only.
+- file: tests/checks/verification/test_validate_post_merge_proof.py
+  action: Modify
+  purpose: The two comment lines in _check() that give the cap as the reason for a load by name go. Comment only.
+- file: tests/checks/misc/test_validate_ci_rca_coverage.py
+  action: Modify
+  purpose: test_manifest_entry's docstring stops giving the cap as the reason for reading by AST. Docstring only.
+bundled_recommendations:
+- rec-6492
+- rec-5651
+- rec-6011
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- With CAP extra tests one layer nearer than the registry's driver tests, all four driver tests are still selected and none
+  is deferred.
+- test_driver_tests_survive_the_cap passes with its assertions and its 20 modules unchanged, and CAP stays 35.
+- A changed file that no manifest names adds no registry test through the mirror map.
+- None of the five test files step 3 names gives the cap as a reason to avoid a plain import, and test_validate_plan_item_outcomes.py has no
+  import_module call.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The driver tests stay selected when unrelated tests fill the nearest residue layer.
+  command: bin/venv-python -m pytest "tests/checks/registry/test_manifest_contracts.py::TestAffectedSetSurvival::test_survives_one_more_distance_two_test" -q
+  expected: exit 0; red before (the node does not exist, and with the node alone the driver tests are deferred)
+  expected_literals:
+  - 1 passed
+  fix_if: a driver test is deferred, or the padding did not fill layer 2; fix the mirror map, never the assertion
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: >-
+    Already graduated. The shard affected-set-retains-driver-tests-under-synthetic-diff runs the whole class
+    TestAffectedSetSurvival, so the full tier runs this node from the merge on; a second shard would duplicate it.
+- step: 2
+  phase: pre-deploy
+  action: The rule's edges hold on small trees, the existing cap test holds unchanged, and the plain imports load.
+  command: >-
+    bin/venv-python -m pytest "tests/checks/deps/test_affected_graph.py::TestRegisteredCheckSelectsRegistryTests"
+    "tests/checks/registry/test_manifest_contracts.py::TestAffectedSetSurvival::test_driver_tests_survive_the_cap"
+    "tests/checks/roadmap/test_validate_plan_item_outcomes.py::test_check_registered" -q
+  expected: exit 0; three rule nodes, the existing cap node and the manifest node pass
+  expected_literals:
+  - 5 passed
+  fix_if: a node names the case that broke; fix the source
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: test_driver_tests_survive_the_cap is in step 1's class, which the shard already runs. The other two targets are ordinary fast-tier tests, selected when their source changes.
+- step: 3
+  phase: pre-deploy
+  action: No test file still steers its author away from an import because of the cap.
+  command: >-
+    ! grep -rnE "34 of 35|residue budget \(tests|pinned residue budget|competing for the CAP"
+    tests/checks/hygiene/test_validate_file_location_roots.py tests/checks/verification/test_validate_post_merge_proof.py
+    tests/checks/misc/test_validate_ci_rca_coverage.py tests/checks/registry/test_sequences.py
+    tests/checks/roadmap/test_validate_plan_item_outcomes.py
+    && ! grep -n import_module tests/checks/roadmap/test_validate_plan_item_outcomes.py
+  expected: exit 0 with no output
+  fix_if: a line is printed; correct that comment or load
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: One-time clean-up of comments; a standing grep for retired wording guards nothing.
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/checks/deps/affected_graph.py
+  behavior: a changed registered check selects its registry's mirror tests in a protected channel; other files do not
+  verification_step: 2
+  test_selector: tests/checks/deps/test_affected_graph.py::TestRegisteredCheckSelectsRegistryTests::test_registered_check_selects_the_registry_mirror
+  red_green_expectation: red before (the channel returns an empty set), green after
+- source: scripts/checks/deps/affected_tests.py
+  behavior: the cap still keeps the driver tests; only a docstring and a comment change here
+  verification_step: 2
+  test_selector: tests/checks/registry/test_manifest_contracts.py::TestAffectedSetSurvival::test_driver_tests_survive_the_cap
+  waiver_reason: Docstring and comment only, so no test can be red before and green after.
+- source: docs/contracts/fast-tier.yaml
+  behavior: the contract describes the rule that affected_graph.py runs
+  verification_step: 2
+  test_selector: tests/checks/deps/test_affected_graph.py::TestRegisteredCheckSelectsRegistryTests::test_registered_check_selects_the_registry_mirror
+  waiver_reason: Prose in a descriptive contract; the linked node proves the behaviour it states, and no code reads the sentence.
+constraints:
+- CAP, its layer cut, _PROTECTED_CHANNELS and every existing assertion stay as they are (Decision 235).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- "Reproduced on main a7a74038, 2026-12-23: the synthetic diff has 34 tests at distance 2 and 177 at distance 3 (the driver tests' layer); one probe test importing scripts.checks.deps._manifest made 35 and failed test_driver_tests_survive_the_cap."
+- "Options weighed: (A) a smaller synthetic diff and (B) an assertion relative to the layer sizes both weaken what the test proves; (C) cutting the cap per changed module selected more on 70 of 192 replayed code merges, +132 worker-seconds on average and 588 at most; (D) this plan. A blind consult chose D."
+- "Cost of D: 5 test files, 5.8 worker-seconds, when a registered check changes. Of the last 192 code merges, 85 touched scripts/checks/ and 17 deferred at least one driver test; D repairs 13 of the 17."
+- "What the existing cap test stops proving: after D it passes through the protected channel, so it no longer shows that the residue cut reaches distance 3. tests/checks/deps/affected_tests/test_residue_budget.py proves the cut's mechanics on fixed inputs, and the new node holds the real import distance at 3 or less. Deferral note for the scout's Decision 244 NOTE: the graduated class keeps guarding that the driver tests are selected; its docstring is corrected in scope. test_residue_budget.py's docstring stays: it names the class as the case the budget was split for, which remains its history."
+- "Residual: a change only to a helper module that no manifest names (4 of the 17) still reaches the driver tests only through the residue; the full tier after the merge runs them."
+- "Prototype on main 2d357a0b, all ten files: /mnt/project-files/order-dependent-tests-rec-6492/prototype-rec-6492.patch. Every new node and the existing one pass; without affected_graph.py's change both cap nodes and the first rule node fail."
+- "Selection budget 2026-12-23: 91 modules, predicted CI test half 109-416 s, breadth_waived; declared here (Decision 208)."
+- "SLOC after the change (lines): affected_graph.py 216, test_affected_graph.py 254, test_manifest_contracts.py 258; no cap is near."
+- "Graduated shards that name these test files are kept unchanged: affected-set-retains-driver-tests-under-synthetic-diff, checks-registry-membership-floor-detects-removal, checks-registry-scaffold-anchor-order-full, ci-rca-coverage-gate, manifest-driver-edges-match-entry-modules, manifest-registry-bijection-holds, plan-phase-cost-acceptance, post-merge-proof-check-units, post-merge-proof-merge-units, pre-glob-closure-self-gate-fixed-point, proof-evidence-readback-units, proof-row-sha-on-main, retired-scheduled-agent-checks-absent, tier-demotion-gate-fixed-point-raise."
+- "Decision-scout r2 FLAGS_FOUND (one NOTE on Decision 244, deferred above; r1 the same), CITE 169 208 235 281. Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 2/5."
+- "red_overlap 2026-12-23: clear, no open red."
+- "Sign-off: Benjamin asked on 2026-12-23 for unclaimed CI failures to be claimed and resolved here; the approach is reported to them as a notice, with what the existing test stops proving."
+- "rec-5845 and rec-6414 (ws-release-prep) describe the same defect; their owner closes them. No open PR edits these files (2026-12-23)."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:11616344605273ab1753d500fdc4b974d80881a74fe48bafea4d9e26c15db288"}
+- {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c84f426b4ebf26a77c6003523e19b89dabac11ed359051fab9c8c19fcba73281"}
+- gate: plan-critique
+  round: 1
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/158541184036"
+  category_consistency: []
+  findings:
+  - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "an unreadable or undecodable manifest returns None (catch OSError, UnicodeDecodeError), so it drops that edge only, not the whole selection", disposition: build-note}
+  - {id: "5d:verification_plan.step:2", severity: nit, origin: mechanical, anchor: "verification_plan.step:2", subject: "the new rule class has exactly three nodes; the unregistered module and the package without a manifest share one", disposition: build-note}
+  - {id: "10:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "no pin at distance 3: pad at the farthest driver distance minus 1, assert that layer >= 2 and residue_kept_depth <= it, then the drivers selected (as the prototype patch does)", disposition: build-note}
+  - {id: "12n:context[7]", severity: nit, origin: mechanical, anchor: "context[7]", subject: "the SLOC line gives total lines; affected_tests.py is the tightest file (475 of 500 SLOC), so add no code there, only the docstring and comment", disposition: build-note}
+  - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "criterion 4 names the five files step 3 checks", disposition: applied-wording}
+  - {id: "6:cites", severity: nit, origin: mechanical, anchor: "cites", subject: "cites stays the decision scout's list; the build PR's Decisions section also names 244 and 55", disposition: build-note}
+  - {id: "12o:verification_plan.step:2", severity: nit, origin: judgement, anchor: "verification_plan.step:2", subject: "step 2's waiver says which target the shard already runs", disposition: applied-wording}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Add the new node and class to test_manifest_contracts.py and test_affected_graph.py; run them and see them fail.
+- Add _registry_dispatching and the two lines in _mirror_map_channel; the nodes and the existing cap node pass.
+- Edit fast-tier.yaml, the plain imports, the docstrings and the comments.
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'

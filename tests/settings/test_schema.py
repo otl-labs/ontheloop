@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts.paths.roots import CONTRACT_REL
+from scripts.settings import SettingsError
 from scripts.settings.schema import load_schema, parse_text, validate_document
 
 REPO = Path(__file__).resolve().parents[2]
@@ -28,7 +31,10 @@ def _v(body: str) -> str:
     ("body", "needle"),
     [
         ("bogus: 1\n", "bogus: unknown key"),
-        ("clouds: {aws: {profile: dev}}\n", "clouds.aws.profile: is a machine setting homed in clone_file"),
+        (
+            "ports: {catalog: {local_file: {path: x}}}\n",
+            "ports.catalog.local_file.path: is a machine setting homed in clone_file",
+        ),
         ("clouds: {aws: {region: 5}}\n", "clouds.aws.region: must be a string"),
         ("gates: {plan_critic: {advisory_runs: on}}\n", "gates.plan_critic.advisory_runs: must be one of"),
         ("on: 1\n", "a non-string key"),
@@ -75,6 +81,36 @@ def test_duplicate_keys_rejected() -> None:
     assert len(merged) == 1 and "merge key" in merged[0]
     broken, _ = _check("schema_version: 1\nclouds: [unclosed\n")
     assert len(broken) == 1 and "cannot parse" in broken[0] and "unclosed" not in broken[0]
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [
+        ("2026-13-45", "timestamp"),
+        ("!!int s3cr3t", "int"),
+        ("!!int ''", "int"),
+        ("!!bool s3cr3t", "bool"),
+        ("!!timestamp x", "timestamp"),
+    ],
+)
+def test_a_value_that_cannot_be_built_is_one_finding(value: str, kind: str) -> None:
+    data, findings = parse_text(f"schema_version: 1\nproject: {{ref: {value}}}\n", "settings.yaml")
+    assert data is None
+    assert findings == [f"settings.yaml: cannot parse (line 2, column 16): not a valid {kind} (quote the value if it is text)"]
+
+
+def test_text_nested_past_the_recursion_limit_is_one_finding() -> None:
+    deep = sys.getrecursionlimit()
+    assert parse_text("[" * deep + "]" * deep, "settings.yaml") == (None, ["settings.yaml: cannot parse: nested too deeply"])
+
+
+@pytest.mark.parametrize("body", [b"settings: 2026-13-45\n", b"# caf\xe9\n", b"settings: []\n"])
+def test_an_unusable_registry_is_a_settings_error(tmp_path: Path, body: bytes) -> None:
+    registry = tmp_path / CONTRACT_REL
+    registry.parent.mkdir(parents=True)
+    registry.write_bytes(body)
+    with pytest.raises(SettingsError, match="cannot read the settings schema from .*project-configuration.yaml: [A-Za-z]+$"):
+        load_schema(tmp_path)
 
 
 @pytest.mark.parametrize("text", ["", "- a\n- b\n", "5\n"])

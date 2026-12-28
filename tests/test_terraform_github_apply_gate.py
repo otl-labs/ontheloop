@@ -261,6 +261,19 @@ class TestCheck:
         plan = _plan(_rc(f"{REPO}.ontheloop", ["forget"], {"name": "x"}, None))
         assert self._check(plan) == (0, "TF_GITHUB_APPLY_CHECKED add=0 change=0 import=0 other=1\n")
 
+    def test_a_collaborator_create_applies_only_when_named_and_shows_its_permission(self) -> None:
+        address = "github_repository_collaborator.agent"
+        after = {"username": "otl-labs-agent", "permission": "push", "id": SENTINEL_TEXT}
+        plan = _plan(_rc(address, ["create"], None, after))
+        assert "github_repository_collaborator" in gate.GATE_TYPES
+        [row] = gate.rows(plan)
+        assert row["values"] == {"username": "otl-labs-agent", "permission": "push"}
+        rc, out = self._check(plan)
+        assert rc == 1 and _markers(out) == ["TF_GITHUB_APPLY_GATE_CHANGE_UNNAMED"]
+        assert self._check(plan, names=[address]) == (0, "TF_GITHUB_APPLY_CHECKED add=1 change=0 import=0 other=0\n")
+        other = _plan(_rc(address, ["create"], None, {**after, "permission": "admin"}))
+        assert self._check(plan, reviewed_plan=other, names=[address])[0] == 1
+
     def test_a_stale_gate_change_address_is_refused(self) -> None:
         rc, out = self._check(_plan(_repo_update()), names=[f"{ENV}.tf_github_apply"])
         assert rc == 1 and out == f"TF_GITHUB_APPLY_GATE_CHANGE_STALE {ENV}.tf_github_apply\n"

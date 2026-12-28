@@ -76,6 +76,7 @@ def _artifact(
     head_branch: str = "claude/slow-branch",
     head_sha: str = "a" * 40,
     expired: bool = False,
+    head_repository_id: Optional[int] = 77,
 ) -> dict[str, Any]:
     return {
         "id": artifact_id,
@@ -83,8 +84,22 @@ def _artifact(
         "expired": expired,
         "created_at": "2026-08-26T10:00:00Z",
         "archive_download_url": f"https://api.github.com/repos/o/r/actions/artifacts/{artifact_id}/zip",
-        "workflow_run": {"id": 9000 + artifact_id, "head_branch": head_branch, "head_sha": head_sha},
+        "workflow_run": {
+            "id": 9000 + artifact_id,
+            "repository_id": 77,
+            "head_repository_id": head_repository_id,
+            "head_branch": head_branch,
+            "head_sha": head_sha,
+        },
     }
+
+
+def _artifacts_of(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The artifacts of honest runs: GitHub's record of each run names the branch and run id its block names."""
+    artifacts = [_artifact(i + 1, head_branch=block["branch"]) for i, block in enumerate(blocks)]
+    for artifact, block in zip(artifacts, blocks):
+        artifact["workflow_run"]["id"] = int(block["run_id"])
+    return artifacts
 
 
 def _caller_for(artifacts: list[dict[str, Any]], total_count: Optional[int] = None) -> Any:
@@ -155,7 +170,7 @@ def _live_open(rec: dict[str, Any]) -> dict[str, Any]:
 def _ingest_one(**kwargs: Any) -> dict[str, Any]:
     """One tick over a single default breach artifact, with both rec lists defaulting to empty."""
     blocks = kwargs.pop("blocks", None) or [_budget_block()]
-    artifacts = [_artifact(i + 1) for i in range(len(blocks))]
+    artifacts = _artifacts_of(blocks)
     archives = {i + 1: {"budget": block} for i, block in enumerate(blocks)}
     kwargs.setdefault("open_recs", [])
     kwargs.setdefault("resolved_recs", [])

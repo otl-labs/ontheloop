@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.checks import _source_roots
 from scripts.ci_rca import coverage, smoke
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ci_rca" / "smoke"
@@ -81,6 +82,15 @@ class TestSelect:
         monkeypatch.setattr(coverage, "load", boom)
         assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
         assert "input derivation failed" in capsys.readouterr().err
+
+    def test_undeclared_source_roots_run_with_a_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        undeclared = _source_roots.SourceRoots("undeclared", (), "nothing is declared")
+        monkeypatch.setattr(_source_roots, "declared_source_roots", lambda _root: undeclared)
+        monkeypatch.setattr(coverage, "declared_source_roots", lambda _root: undeclared)
+        assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
+        assert "input derivation failed (SourceRootsError: nothing is declared)" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("path", "expected"),
@@ -289,3 +299,56 @@ def test_select_imports_only_the_declared_third_party_set() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=root, check=False
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_select_skips_a_file_only_an_import_reaches() -> None:
+    cov = coverage.load()
+    reached = cov.closure("smoke::rca_agent")
+    for path in ("scripts/ops_portal/closure_gate.py", "scripts/checks/misc/_manifest.py"):
+        assert path in reached
+        assert smoke.select("HEAD", "HEAD", [path]) == "run=false", path
+    for path in (
+        ".claude/agents/scheduled/ci-rca.md",
+        "scripts/ci/claude_p_retry.sh",
+        "config/claude-cli-version",
+        "scripts/ops_data_portal.py",
+        "scripts/ci_rca/fallback.py",
+        "scripts/ci_rca/evidence/__init__.py",
+        "docs/contracts/ops_recommendations.yaml",
+        "docs/contracts/source-lineage.yaml",
+        "config/agent/data_quality/ops.yaml",
+    ):
+        assert smoke.select("HEAD", "HEAD", [path]) == "run=true", path
+
+
+def test_guidance_sources_are_declared_or_left_out_by_name() -> None:
+    root = Path(__file__).resolve().parents[1]
+    code = (
+        "import json, os, sys\n"
+        "from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance\n"
+        "opened = []\n"
+        "def hook(event, args):\n"
+        "    if event == 'open' and isinstance(args[0], (str, os.PathLike)):\n"
+        "        opened.append(os.path.abspath(os.fspath(args[0])))\n"
+        "sys.addaudithook(hook)\n"
+        "get_rec_write_guidance(source='ci_rca')\n"
+        "print(json.dumps(sorted(set(opened))))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=root, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    opened = set()
+    for name in json.loads(proc.stdout.strip().splitlines()[-1]):
+        path = Path(name)
+        if path.is_relative_to(root) and path.suffix not in {".py", ".pyc"} and ".venv" not in path.parts:
+            opened.add(path.relative_to(root).as_posix())
+    left_out = {
+        "docs/contracts/glossary.yaml",
+        "config/agent/data_quality/source_registry.yaml",
+        "docs/contracts/path-roles.yaml",
+        "docs/contracts/project-configuration.yaml",
+    }
+    declared = coverage.load().declared("rca::rca_agent")
+    assert declared <= opened
+    assert opened <= declared | left_out, sorted(opened - declared - left_out)

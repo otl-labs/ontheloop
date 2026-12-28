@@ -1,0 +1,454 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+implementation_declared: true
+slug: transcript-slice-verb
+intent: >-
+  An agent reading one point of a run (the last steps before a turn-limit timeout, or the steps around a search hit)
+  fetches a masked slice of one session, about 32 KiB by default, instead of the whole session tree (budget 5,000,000
+  bytes): a new closed content-reader verb transcript_slice_masked, generic optional and list parameters in the
+  EventRead registry (today's one optional flag, include_tool_output, is handled in the content handler outside it;
+  rec-6272's search verb reuses them), and a telemetry_content slice command (rec-6274).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-transcript-slice-verb.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6274 (Medium, ws-agents-in-github, tag transcript-search), step 2 of the
+  2026-12-16 transcript-search consult split; rec-6272 depends on it. No tier_item is targeted and no exit criterion
+  closes.
+closes_criteria: []
+cites: [dec:239, dec:272, dec:284, dec:55, dec:79, dec:84]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_event_reads.py
+    action: Modify
+    purpose: >-
+      EventRead gains optional_params (a subset of params a caller may omit; an omitted one binds None) and list_params
+      (name -> allowed values; a value is a non-empty list of unique allowed strings). bind_values refuses a missing
+      required param or an unknown key, names the param never the value (EventReadInputError), and validates new int
+      names through _INT_MIN (last_steps 1, from_step 0, to_step 0, radius 0, max_row_bytes 1), and validates
+      around_event_id as a canonical ULID as it does event_id. _described_params
+      lists only required params under required and types a list param as an array of its enum. event_read_version
+      adds the two fields to its definition only when non-empty, so every existing verb's read_version is unchanged.
+  - file: src/common/ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      CONTENT_READS gains transcript_slice_masked (binding session, one session not its tree): params session_id plus
+      optional last_steps, from_step, to_step, around_event_id, radius, purposes (list, transcript purpose values),
+      max_row_bytes, max_bytes. SLICE_SQL orders the session's deduped rows as session_transcript_masked does, numbers
+      steps (a step is one model call: a row of purpose thinking, response or tool_input starts a step when its
+      observation_id differs from the previous such row's; rows before the first call are step 0), and returns only the
+      anchored steps and purposes with step and total_steps. slice_values() enforces exactly one anchor (last_steps,
+      from_step with optional to_step, or around_event_id with optional radius, default 2, at most 20) and the
+      defaults (purposes all but tool_output, max_row_bytes 4096 up to 1,000,000, max_bytes 32768 up to 5,000,000),
+      and refuses to_step below from_step and radius without around_event_id. slice_values returns the values with
+      those defaults applied, and those are what execute_entry binds, so an omitted purposes never binds NULL.
+      total_steps is the number of model-call steps (step 0 rows are numbered 0 and never counted); first_step and
+      last_step are 0 only when no call-bearing row is served.
+      content_read_version includes the new fields only when non-empty.
+  - file: src/lambdas/ducklake_telemetry_content_reader/slice.py
+    action: Create
+    purpose: >-
+      serve_slice(rows, values, remaining_ms): fetch each row's payload (masked._raw_text), mask the WHOLE payload with
+      read_masked first (Decision 239 cl.2), then cap a row above max_row_bytes to head and tail halves cut on a UTF-8
+      boundary and never inside a [REDACTED:...] marker, with one marker line "[elided N bytes of M; read the rest with
+      transcript_row_masked offset X]"; stop before a row that would pass max_bytes (at least one row is served) or
+      when remaining time falls below masked.MIN_REMAINING_MS; envelope {rows, total_steps, first_step, last_step,
+      truncated, next_from_step, conflicts, detector, data_class}; each row carries step, the session row keys,
+      masked_bytes and masked_sha256 of the whole masked payload, elided_bytes. Returns masked.Served for the access
+      log (fields unchanged).
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.masked]
+  - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    action: Modify
+    purpose: >-
+      Route transcript_slice_masked to slice.serve_slice after slice_values; the read window is decided from the
+      session id before any connection (in_read_window); the answer is rows: [envelope], as session_transcript_masked
+      answers; describe advertises the slice verb's optional and list params.
+      Docstring says three verbs.
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.slice]
+  - file: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    action: Modify
+    purpose: includes gains slice.py; the description names the three verbs.
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      New slice command: slice SESSION_ID (--last K | --from-step A [--to-step B] | --around EVENT_ID [--radius N])
+      [--purposes p,q] [--max-row-bytes N] [--max-bytes N]. Prints each row framed like session (nonce frame, escaped
+      frame lines) under a header line naming step, purpose, event_id, masked_bytes and elided_bytes, verifies
+      masked_sha256 for each unelided row (exit 2 on mismatch), and ends with one machine line: truncated= total_steps=
+      served_steps=A..B next_from_step= served_bytes=.
+  - file: scripts/telemetry_fact_index/verb_outputs.py
+    action: Modify
+    purpose: DECLARED_CONTENT_VERBS and CONTENT_MAPS gain transcript_slice_masked's envelope and row keys.
+  - file: docs/contracts/ducklake_telemetry_content_reader.yaml
+    action: Modify
+    purpose: >-
+      The served set, describe and named_read payload name transcript_slice_masked and its params, defaults and caps;
+      an amendment_log row (field_add, semantic_break false). contract.description and named_read.payload_schema_ref
+      name only the three verbs, never read_masked (test_contract_names_the_served_verbs matches any _masked word there).
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: verbs.telemetry_transcripts gains transcript_slice_masked, with a new amendment_log entry (field_add, semantic_break false).
+  - file: tests/common/test_content_slice_verb.py
+    action: Create
+    purpose: >-
+      Over a real DuckDB catalog built from the golden corpus (loaded through tests/fixtures/telemetry_golden_chain.py over
+      tests/fixtures/telemetry_read_db.py; module-level duckdb importorskip like
+      tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py): test_slice_last_k_turns_returns_masked_rows_in_order (rec-6274's acceptance: the
+      last K steps' rows in content order, masked); test_step_count_equals_model_calls_owning_assistant_rows (every
+      golden session); test_around_event_and_step_range_anchor; test_purposes_filter_and_tool_output_default.
+  - file: tests/common/ducklake_event_reads/test_binding.py
+    action: Modify
+    purpose: >-
+      test_optional_params_may_be_omitted_and_bind_none; test_list_param_refuses_unknown_duplicate_and_empty_without_echo;
+      test_existing_verbs_read_version_unchanged.
+  - file: tests/common/test_ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      test_registries_are_disjoint_and_hold_exactly_the_two_verbs becomes
+      test_registries_are_disjoint_and_hold_exactly_the_three_verbs (no shard names it); test_slice_values_needs_exactly_one_anchor_and_bounded_caps;
+      test_rendered_sql_has_no_placeholder_and_binds_only_known_names extends its pinned bound-name set with exactly the slice
+      names (last_steps, from_step, to_step, around_event_id, radius, purposes, max_row_bytes) and asserts the slice SQL binds
+      only them plus the shared names.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_slice.py
+    action: Create
+    purpose: >-
+      test_mask_runs_before_the_cap; test_cap_never_splits_a_redaction_marker_or_utf8; test_budget_stops_with_next_from_step;
+      test_elided_row_carries_the_whole_payload_hash.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
+    action: Modify
+    purpose: >-
+      test_served_set_is_the_two_content_verbs_and_nothing_else becomes test_served_set_is_the_content_verbs_and_nothing_else
+      (asserting the three verbs) and test_describe_lists_the_two_verbs_and_the_optional_flag becomes
+      test_describe_lists_the_content_verbs_and_their_optional_params; new test_slice_is_served_masked_with_one_access_line and
+      test_slice_anchor_errors_are_400_before_connect.
+  - file: ontheloop/verification_registry/entries/persona-runs-window-binding-and-cli.yaml
+    action: Modify
+    purpose: Its node test_served_set_is_the_two_content_verbs_and_nothing_else is renamed test_served_set_is_the_content_verbs_and_nothing_else; nothing else changes.
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: test_slice_command_frames_rows_and_prints_the_truncation_line.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py
+    action: Modify
+    purpose: >-
+      test_staged_import_closure_is_complete also asserts transcript_slice_masked is served from the staged bundle (so
+      slice.py is in the manifest includes); test_contract_names_the_served_verbs keeps its regex and now matches three.
+  - file: tests/telemetry_fact_index/test_verb_outputs.py
+    action: Modify
+    purpose: test_slice_declarations_equal_what_serve_slice_returns (envelope and row keys of a stub slice).
+bundled_recommendations: [rec-6274]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6274's acceptance node passes over a real DuckDB catalog.
+  - On every golden session the slice verb's total_steps equals the number of model_call observations that own its
+    thinking, response or tool_input rows.
+  - Every served byte is masked before any cap, a cap never splits a redaction marker, and an elided row carries the
+    hash of its whole masked payload.
+  - Existing verbs' params, describe output and read_version are unchanged.
+  - After the operator-approved deploy, a live slice of a real litellm and a real claude_code persona run reports
+    total_steps equal to the number of model_call observations that own the run's thinking, response or tool_input
+    rows, and serves at most 32768 text bytes by default.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The slice verb over a real DuckDB golden catalog (rec-6274 acceptance first).
+    command: >-
+      bin/venv-python -m pytest
+      "tests/common/test_content_slice_verb.py::test_slice_last_k_turns_returns_masked_rows_in_order"
+      "tests/common/test_content_slice_verb.py::test_step_count_equals_model_calls_owning_assistant_rows"
+      "tests/common/test_content_slice_verb.py::test_around_event_and_step_range_anchor"
+      "tests/common/test_content_slice_verb.py::test_purposes_filter_and_tool_output_default" -q
+    expected: >-
+      exit 0 with all four nodes passing; red before (verb absent). Not hermetic, because the module skips without duckdb
+      (vp-red-before.yaml hermetic_authoring (iii)), so the full tier carries the pass count.
+    fix_if: a node fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      The module skips at import without duckdb, which requirements-fast.txt excludes, so a registry row over these nodes
+      cannot be admitted in venv-less PR CI; the full tier runs the four nodes on every main push.
+  - step: 2
+    phase: pre-deploy
+    action: Optional and list params, slice anchors, capping and the handler and CLI paths.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/common/ducklake_event_reads/test_binding.py::test_optional_params_may_be_omitted_and_bind_none"
+      "tests/common/ducklake_event_reads/test_binding.py::test_list_param_refuses_unknown_duplicate_and_empty_without_echo"
+      "tests/common/ducklake_event_reads/test_binding.py::test_existing_verbs_read_version_unchanged"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_slice.py::test_mask_runs_before_the_cap"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_slice.py::test_cap_never_splits_a_redaction_marker_or_utf8"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_slice.py::test_budget_stops_with_next_from_step"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_slice.py::test_elided_row_carries_the_whole_payload_hash"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_slice_is_served_masked_with_one_access_line"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_slice_anchor_errors_are_400_before_connect"
+      "tests/test_telemetry_content.py::test_slice_command_frames_rows_and_prints_the_truncation_line"
+      "tests/telemetry_fact_index/test_verb_outputs.py::test_slice_declarations_equal_what_serve_slice_returns"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs"
+      "tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs"
+      "tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+      "tests/common/test_ducklake_content_read_verbs.py::test_slice_values_needs_exactly_one_anchor_and_bounded_caps" -q
+    expected: exit 0; red before (no optional params, no slice verb)
+    fix_if: a node fails
+    hermetic: true
+    expected_literals: ["16 passed"]
+    graduation: graduate
+    graduation_check_id: transcript-slice-unit
+  - step: 3
+    phase: pre-deploy
+    action: Existing reader, content-reader and CLI suites unchanged in behaviour.
+    command: >-
+      bin/venv-python -m pytest tests/common/ducklake_event_reads tests/common/test_ducklake_content_read_verbs.py
+      tests/lambdas/ducklake_telemetry_content_reader tests/test_telemetry_content.py tests/telemetry_fact_index -q &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id persona-runs-window-binding-and-cli
+      --root . | grep -q '"passed": true'
+    expected: the suites exit 0 and the graduated rerun prints passed true
+    fix_if: >-
+      an existing node fails; fix the code, never loosen an assertion. The one planned assertion change is the pinned
+      bound-name set extended with the slice names (scope row for tests/common/test_ducklake_content_read_verbs.py).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; step 2 graduates the new behaviour and the full tier runs step 1's nodes.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The merge changes the content reader's protective set, so deploy-telemetry-content.yml wakes after CI and deploys
+      the newest main commit whose full tier passed (Decision 249; Decision 254 cl.5's last-green ref); RUN_ID is its
+      first run whose head contains the merge (export MERGE_SHA, RUN_ID, RUN_HEAD); the operator approves its telemetry-content-deploy Environment (an admin step
+      that needs his words naming it); its deploy job reads back the live CodeSha256 equal to the built digest.
+    command: >-
+      git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && test -z "$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name | test("^(deploy|record)"))
+      | select(.conclusion != "success") | .name')" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
+      /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
+      && echo readback_ok
+    expected: the run's head contains the merge commit, its deploy and record jobs read success, and readback_ok prints
+    fix_if: the run waits for approval - ask the operator by name; a readback mismatch - stop and find the cause, never redeploy by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy of this merge; standing checks cannot approve a deploy.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: The content channel deploys only main commits, after the operator approves the run.
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Live, as agent-platform-session over the telemetry/content route with OTL_OPS_VERBS_TRANSPORT=execute_api: for
+      the newest litellm and the newest claude_code persona run with rows in the last two UTC days (from the
+      persona listing) whose session started on the read's UTC day and whose listing shows calls=3 or more, slice
+      --last 3 reports total_steps=N, the number of model_call observations that own the run's thinking, response or
+      tool_input rows (the golden oracle; read with the telemetry reader's session_tree_rows verb, as measured at
+      planning: 24 and 5). N equals the listing's calls less any cold-start probe and failed-attempt model_call rows,
+      which own no transcript row, so such a difference is expected. It serves steps N-2..N and served_bytes at most
+      32768. When a served row is elided, its masked_sha256 equals transcript_row_masked's for the same key; with no
+      elided row that check is recorded as not exercised.
+    command: bin/venv-python -m scripts.telemetry_content slice "$SID" --last 3
+    expected: total_steps=N (model_calls owning assistant rows), served_steps=N-2..N, served_bytes<=32768, exit 0, for both runs
+    fix_if: >-
+      total_steps differs from the model_call observations that own assistant rows - stop and RCA the step boundary
+      against them (Decision 55); a difference from the listing's calls explained by probe or failed-attempt rows is
+      not a defect
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Needs the deployed content reader and real runs; steps 1-2 carry the regression.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: Runs only once step 5's operator-approved deploy is live.
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for ducklake_telemetry_reader (its bundle gains the changed ducklake_event_reads.py): the first
+      deploy-ducklake-lambdas.yml run whose gate log line reads "DEPLOY-GATE deploy ... sha=<S>" with MERGE_SHA an
+      ancestor of S (export MERGE_SHA, DUCKLAKE_RUN); every job in it concludes success (a skipped deploy or smoke job fails the
+      step, since a gate skip still concludes the run success), the telemetry smoke job included; then a live
+      persona listing answers through the redeployed reader.
+    command: >-
+      J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$DUCKLAKE_RUN/jobs?per_page=100") && test -z "$(printf %s "$J" |
+      jq -r '.jobs[] | select(.conclusion != "success") | .name')" && G=$(gh api
+      "repos/otl-labs/ontheloop/actions/jobs/$(printf %s "$J" | jq -r '[.jobs[] | select(.name | test("^gate"))][0].id')/logs"
+      | grep -o 'DEPLOY-GATE deploy reason=[^ ]* sha=[0-9a-f]*' | sed 's/.*sha=//') && test -n "$G" && git merge-base
+      --is-ancestor "$MERGE_SHA" "$G" && bin/venv-python -m scripts.telemetry_content persona all --from "$(date -u -d
+      yesterday +%F)" --to "$(date -u -d yesterday +%F)" --counts && echo ducklake_deploy_ok
+    expected: every job success, the gate sha contains the merge, the counts print, and ducklake_deploy_ok prints
+    fix_if: >-
+      a telemetry production hold (deploy job green with held=true, telemetry-smoke skipped) is a hold, not a failure -
+      re-run this step on the first run after the hold clears; a failed or otherwise skipped deploy or smoke job - read its
+      log and RCA (Decision 55); never deploy by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of this merge's channel run; the channel's own smoke jobs are the standing check.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: The DuckLake channel deploys only main commits after CI.
+test_obligations:
+  - source: src/common/ducklake_event_reads.py
+    behavior: optional params bind None when omitted (list refusals are step 2's sibling node)
+    verification_step: 2
+    test_selector: tests/common/ducklake_event_reads/test_binding.py::test_optional_params_may_be_omitted_and_bind_none
+    red_green_expectation: red before (bind_values demands exactly the params), green after
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: the slice SQL returns the anchored steps' rows in content order (the step count is step 1's sibling node)
+    verification_step: 1
+    test_selector: tests/common/test_content_slice_verb.py::test_slice_last_k_turns_returns_masked_rows_in_order
+    red_green_expectation: red before (verb absent), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/slice.py
+    behavior: the whole payload is masked before any cap (marker-safe cap and budget stop are step 2's sibling nodes)
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_slice.py::test_mask_runs_before_the_cap
+    red_green_expectation: red before (module absent), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    behavior: the slice verb is served masked with one access-log line
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_slice_is_served_masked_with_one_access_line
+    red_green_expectation: red before (unknown_verb), green after
+  - source: scripts/telemetry_content.py
+    behavior: slice command frames rows and prints the truncation line
+    verification_step: 2
+    test_selector: tests/test_telemetry_content.py::test_slice_command_frames_rows_and_prints_the_truncation_line
+    red_green_expectation: red before (no slice command), green after
+  - source: scripts/telemetry_fact_index/verb_outputs.py
+    behavior: the slice verb's declared output keys equal what serve_slice returns
+    verification_step: 2
+    test_selector: tests/telemetry_fact_index/test_verb_outputs.py::test_slice_declarations_equal_what_serve_slice_returns
+    red_green_expectation: red before (no declaration, no serve_slice), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    behavior: the staged bundle carries slice.py and serves the slice verb
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete
+    red_green_expectation: red before (the staged handler serves no slice verb), green after
+  - source: docs/contracts/ducklake_telemetry_content_reader.yaml
+    behavior: the contract names exactly the served verbs
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs
+    red_green_expectation: red when the handler serves the slice verb before the contract names it, green after
+  - source: docs/contracts/read-engine.yaml
+    behavior: the declared verb grouping equals the live registries
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs
+    red_green_expectation: red when CONTENT_READS gains the verb before the contract lists it, green after
+  - source: ontheloop/verification_registry/entries/persona-runs-window-binding-and-cli.yaml
+    behavior: the graduated record re-runs green with the renamed node, claim kept
+    verification_step: 3
+    command: >-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id persona-runs-window-binding-and-cli
+      --root . | grep -q '"passed": true'
+    red_green_expectation: >-
+      red after the node rename without this repoint (the rerun prints passed false because the record names a missing node,
+      so grep exits 1), green after
+constraints:
+  - Masking stays inside the deployed function over the whole payload before any cap (Decision 239 cl.2); no caller SQL.
+  - The content reader ships only through deploy-telemetry-content.yml with the operator's approval (Decision 239 cl.5, Decision 272).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Existence check: the position of a transcript row among its session's model calls -> stored: none (telemetry_observations.sequence is null for model_call; a persona run is one turn); reached by: observation_id_join_observations_to_transcripts (thinking, response and tool_input rows are owned by the model_call); served by: neither, derived at read inside the content reader; searched: telemetry_transcripts.yaml, telemetry_observations.yaml, _joins.yaml, both reader registries, telemetry_facts. Counted read 2026-12-21 (session_tree_rows): litellm plan-critique 01MA62HBHTF6511ENX9RZW62YX 24 steps = 24 model_calls = listing calls=24; claude_code code-review 01MA8720DTNE1WR3TKNCQRD6GH 5 steps = 5 model_calls = calls=5."
+  - "Step means one model call, what a persona's max_turns counts; telemetry's turn observation is one user prompt, so a persona run has one turn and the name turn is not used."
+  - "Lambda deploy assessment (Decision 79): compute_affected_artifacts names ducklake_telemetry_content_reader (operator_gated channel, VP 5) and ducklake_telemetry_reader (src/common/ducklake_event_reads.py; deploy-ducklake-lambdas.yml redeploys it after merge, VP 7 reads back its gate sha and smoke jobs)."
+  - "Graduated shards kept unchanged (their nodes keep their names and assertions): telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-transcript-content-registry, telemetry-tree-binding-and-row-cap, telemetry-verb-outputs-declared. persona-runs-window-binding-and-cli is in scope for one renamed node."
+  - rec-6273 (telemetry_content CLI row byte ranges, planned in parallel) also edits scripts/telemetry_content.py in other functions; whichever merges second takes main in.
+  - rec-6272 (search verb) reuses optional_params and list_params; rec-6431 is a duplicate of rec-5333 awaiting closure.
+  - "red_overlap at planning (2026-12-21T13:5xZ): blocked by reds past their repair SLO, rec-6261, rec-6361, rec-6423, rec-6424, and overlap reds rec-6426, rec-6430, rec-6432 whose shared paths are tests/checks files outside this scope. Deferral: this plan repairs none, touches none of their files and worsens none; their repair stays with their owners; red_overlap is a build-start check (Decision 254), so the build re-runs it."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.5 4/5. CITE: 239, 272, 284, 84, 79, 55. Decision 239 cl.1 and cl.7 read: a slice of one session is a subset of the session-tree read, so no amendment (a cross-session search under rec-6272 would need one). NOTE 79 (the telemetry reader redeploy was proven only by a listing that also passes on old code): fixed, VP 7 reads back the channel run. Scout points also fixed: weakening_dispositions for the three renamed nodes; VP 5 names the last-green ref (Decision 254 cl.5); the intent no longer calls these the first optional params. Decision-scout r2 (head d7f5a309) NO_FLAGS; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.5 4/5; the same six cites."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:45e8040b499608693eca6be041b4bba55a7d5d2109fb45a15833781b54d02b57"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:32aa1eefe12490154e6f6b351389c4cfc029b43c2de495d88951756e50e4f969"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156917169303
+    findings:
+      - {id: "5d:verification_plan[step=1].hermetic", severity: blocking, origin: mechanical, anchor: "verification_plan[step=1].hermetic", subject: "step 1 is hermetic false (duckdb importorskip module, hermetic_authoring (iii)); graduation kept, pass count carried by the full tier", disposition: fixed}
+      - {id: "12c-1:test_obligations[9].red_green_expectation", severity: blocking, origin: mechanical, anchor: "test_obligations[9].red_green_expectation", subject: "the graduated-rerun obligation and step 3 pipe the rerun JSON to grep for passed true, so a red record fails", disposition: fixed}
+      - {id: "5d:verification_plan[step=3].fix_if", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3].fix_if", subject: "the pinned bound-name set is extended with the slice names in the scope row; step 2 runs that node and the slice_values node (16 passed); step 3 fix_if names the one planned assertion change", disposition: fixed}
+      - {id: "12k:bundled_recommendations", severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-6274 bundled, closed by the build merge's Resolves trailer", disposition: fixed}
+      - {id: "12n:scope[src/common/ducklake_event_reads.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_reads.py]", subject: "keep the new param validation in one small helper and reuse the existing session column shape so ducklake_event_reads.py and test_handler.py stay under 500 SLOC; re-measure at build time", disposition: build-note}
+      - {id: "5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", subject: "keep read_masked out of contract.description and verbs.named_read.payload_schema_ref; name only the three verbs there", disposition: build-note}
+      - {id: "6:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "the build PR body states the Decision 239 cl.1 reading: the slice is a masked subset of one session tree, same function, window and access line", disposition: build-note}
+      - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "binding session scopes one UTC day: say so in slice_values' docstring and the CLI help, and in step 6 pick runs whose session started on the read's UTC day", disposition: build-note}
+      - {id: "5d:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "step 5 also checks the record job concluded success; step 7 reads a telemetry production hold (deploy job green, telemetry-smoke skipped) as a hold and re-runs after it clears", disposition: build-note}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", subject: "keep the default 32768-byte guarantee; document that a near-cap max_bytes may answer 413 under JSON escaping, as serve_session does", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156926751055
+    findings:
+      - {id: "5d:verification_plan[step=1].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[step=1].graduation", subject: "step 1 waives graduation: a duckdb-guarded multi-node row cannot be admitted in venv-less PR CI (contract: when unsure, waive); the full tier runs the nodes", disposition: fixed}
+      - {id: "5d:tests/common/test_ducklake_content_read_verbs.py", severity: nit, origin: mechanical, anchor: "tests/common/test_ducklake_content_read_verbs.py", subject: "assertion-changed weakening candidate for the pinned bound-name node recorded as refactor", disposition: fixed}
+      - {id: "5d:scope[src/common/ducklake_event_reads.py].around_event_id", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_reads.py].around_event_id", subject: "around_event_id validated as a ULID; slice_values refuses to_step below from_step and radius without around_event_id", disposition: fixed}
+      - {id: "5d:verification_plan[step=7].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=7].fix_if", subject: "a telemetry production hold (deploy green, held=true, telemetry-smoke skipped) is a hold: re-run step 7 after it clears; RCA only a failed or truly skipped deploy or smoke job", disposition: build-note}
+      - {id: "5d:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "step 6 also fetches the elided row with transcript_row_masked and fails on a masked_sha256 mismatch or served_bytes above 32768", disposition: build-note}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py].envelope", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py].envelope", subject: "handler answers rows: [envelope], stated in the handler scope row", disposition: fixed}
+      - {id: "5d:verification_plan[step=1].action", severity: nit, origin: judgement, anchor: "verification_plan[step=1].action", subject: "golden loader and reassembly test paths named exactly in the test scope row", disposition: fixed}
+      - {id: "12c-1:test_obligations[3].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[3].test_selector", subject: "obligation behaviour narrowed to what its node asserts", disposition: fixed}
+      - {id: "12n:scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", severity: nit, origin: mechanical, anchor: "scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", subject: "keep the handler tests and param validation lean; re-measure SLOC at build time", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 10
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156934977306
+    findings:
+      - {id: "5d:verification_plan[step=6].expected", severity: blocking, origin: judgement, anchor: "verification_plan[step=6].expected", subject: "step 6 and the live acceptance criterion use the golden oracle (model_calls owning assistant rows); a gap to the listing's calls from probe or failed-attempt rows is expected", disposition: fixed}
+      - {id: "5d:verification_plan[step=6].action", severity: nit, origin: judgement, anchor: "verification_plan[step=6].action", subject: "runs need calls 3 or more and a same-day session start; the elided-row hash check is recorded as not exercised when no row is elided", disposition: fixed}
+      - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "the command fails unless the deploy and record jobs concluded success", disposition: fixed}
+      - {id: "5d:verification_plan[step=7].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=7].fix_if", subject: "a telemetry production hold is re-run after it clears, never RCA'd", disposition: fixed}
+      - {id: "5d:verification_plan[step=2].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].expected_literals", subject: "the sixteen step 2 nodes stay single tests (loops over cases, never parametrize) so 16 passed holds", disposition: build-note}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", subject: "slice_values returns the defaulted values that execute_entry binds", disposition: fixed}
+      - {id: "5d:plan.intent", severity: nit, origin: judgement, anchor: "plan.intent", subject: "total_steps counts model-call steps only; step 0 rows are never counted", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", subject: "description and payload_schema_ref name only the three verbs, never read_masked", disposition: fixed}
+      - {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: mechanical, anchor: "test_obligations[0].behavior", subject: "behaviour narrowed to the selected node", disposition: fixed}
+      - {id: "12c-1:test_obligations[1].behavior", severity: nit, origin: mechanical, anchor: "test_obligations[1].behavior", subject: "behaviour narrowed to the selected node", disposition: fixed}
+      - {id: "12n:scope[src/common/ducklake_event_reads.py]", severity: nit, origin: mechanical, anchor: "scope[src/common/ducklake_event_reads.py]", subject: "one small validation helper; re-measure both near-cap files at build time", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156941468454
+    findings:
+      - {id: "5d:verification_plan[step=6].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=6].expected", subject: "pick runs whose N (model_calls owning assistant rows) is 3 or more, so served_steps=N-2..N holds; with N below 3 the slice serves steps 1..N", disposition: build-note}
+      - {id: "5c:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "steps 5 and 7 export MERGE_SHA beside their other exports", disposition: applied-wording}
+      - {id: "5c:verification_plan[step=6].action", severity: nit, origin: judgement, anchor: "verification_plan[step=6].action", subject: "step 6 names agent-platform-session over the telemetry/content route with OTL_OPS_VERBS_TRANSPORT=execute_api", disposition: applied-wording}
+      - {id: "12n:scope[src/common/ducklake_event_reads.py]", severity: nit, origin: mechanical, anchor: "scope[src/common/ducklake_event_reads.py]", subject: "one small validation helper; re-measure ducklake_event_reads.py and test_handler.py SLOC before commit", disposition: build-note}
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+    disposition: refactor
+    cite: "tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+  - candidate: "[test-removed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_two_content_verbs_and_nothing_else"
+    disposition: refactor
+    cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_content_verbs_and_nothing_else"
+  - candidate: "[test-removed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_describe_lists_the_two_verbs_and_the_optional_flag"
+    disposition: refactor
+    cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_describe_lists_the_content_verbs_and_their_optional_params"
+  - candidate: "[test-removed] tests/common/test_ducklake_content_read_verbs.py::test_registries_are_disjoint_and_hold_exactly_the_two_verbs"
+    disposition: refactor
+    cite: "tests/common/test_ducklake_content_read_verbs.py::test_registries_are_disjoint_and_hold_exactly_the_three_verbs"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - src/common/ducklake_event_reads.py -- optional_params, list_params, bind_values, _described_params, event_read_version
+  - src/common/ducklake_content_read_verbs.py -- SLICE_SQL, the registry entry, slice_values, content_read_version
+  - src/lambdas/ducklake_telemetry_content_reader/slice.py and handler.py, manifest.yaml includes
+  - scripts/telemetry_content.py slice command; verb_outputs.py; the two contracts
+  - Tests per scope; Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; the next approved content deploy removes the verb.

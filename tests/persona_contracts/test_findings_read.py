@@ -95,6 +95,17 @@ def test_both_lanes_project_rows_and_foreign_app_runs_are_ignored() -> None:
     assert {r.lane for r in both} == {"in_session"} and {r.run_ref for r in both} == {"toolu_1"}
 
 
+@pytest.mark.parametrize(
+    ("event", "read"), [("pull_request", True), ("pull_request_target", True), ("workflow_dispatch", False)]
+)
+def test_a_verdict_the_trusted_plan_started_is_read_like_any_other(event: str, read: bool) -> None:
+    run = {"display_title": f"persona-verdict {event} {HEAD}", "conclusion": "success"}
+    got, _ = findings_read.read_actions(
+        Github({HEAD: [_check(1, text=_line())]}, [run]), "o/r", APP, "2026-11-27", "2026-11-27"
+    )
+    assert bool(got) is read
+
+
 def test_missing_records_are_gaps_and_reruns_dedupe_by_run_ref() -> None:
     checks = {
         HEAD: [
@@ -256,6 +267,36 @@ def test_in_session_subjects_carry_the_printed_scout_fingerprint() -> None:
     assert findings_read.read_in_session_subjects(named, content, "2026-11-25", "2026-11-25")[1] == {}
     assert findings_read.printed_fingerprint("xscout_input_fingerprint=v1:" + "e" * 63) is None
     assert findings_read.printed_fingerprint(None) is None
+
+
+def test_in_session_subject_lines_set_the_rows_judged_commit() -> None:
+    import yaml
+
+    block = "PERSONA_RESULT: " + json.dumps(
+        {"verdict": "PROCEED", "findings": [], "subject_sha": "1" * 40, "subject_dirty": False}
+    )
+    first, last = "a" * 40, "b" * 40
+    lines = f"scout_subject_sha={first}\nscout_subject_dirty=false\nscout_subject_sha={last}\nscout_subject_dirty=true"
+    named, content = _in_session_fixture(final=json.dumps({"message": f"{lines}\n{block}"}))
+    rows, subjects = findings_read.read_in_session_subjects(named, content, "2026-11-25", "2026-11-25")
+    assert [(r.subject_sha, r.subject_dirty) for r in rows] == [(last, True)] and subjects == {}
+    assert findings_read.printed_subject(lines) == (last, True)
+    for partial in (
+        f"scout_subject_sha={last}",
+        "scout_subject_dirty=true",
+        f"xscout_subject_sha={last}\nscout_subject_dirty=true",
+    ):
+        named, content = _in_session_fixture(final=json.dumps({"message": f"{partial}\n{block}"}))
+        rows, _ = findings_read.read_in_session_subjects(named, content, "2026-11-25", "2026-11-25")
+        assert [(r.subject_sha, r.subject_dirty) for r in rows] == [("1" * 40, False)]
+        assert findings_read.printed_subject(partial) is None
+    assert findings_read.printed_subject(None) is None
+
+    fields = yaml.safe_load((ROOT / "docs" / "contracts" / "telemetry_persona_findings.yaml").read_text(encoding="utf-8"))[
+        "fields"
+    ]
+    assert "scout_subject_sha" in fields["subject_sha"]["derivation"]["formula"]
+    assert "scout_subject_dirty" in fields["subject_dirty"]["derivation"]["formula"]
 
 
 def test_in_session_rows_carry_the_served_model_of_their_model_calls() -> None:

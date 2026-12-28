@@ -94,7 +94,8 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
         STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null || true)
         _manifest_append "{\"attempt\":${attempt},\"session_id\":\"${SESSION_ID}\",\"started_at\":\"${STARTED_AT}\"}"
     fi
-    printf '%s' "$STDIN_CONTENT" | claude -p ${SESSION_ID_ARGS[@]+"${SESSION_ID_ARGS[@]}"} --setting-sources user "$@" > "$OUTPUT_FILE" 2> "$STDERR_FILE" || LAST_EXIT=$?
+    # claude's own exit code: the prompt writer dies of SIGPIPE (141) when claude exits without reading it all.
+    printf '%s' "$STDIN_CONTENT" | claude -p ${SESSION_ID_ARGS[@]+"${SESSION_ID_ARGS[@]}"} --setting-sources user "$@" > "$OUTPUT_FILE" 2> "$STDERR_FILE" || LAST_EXIT=${PIPESTATUS[1]}
     cat "$STDERR_FILE" >&2 2>/dev/null || true
     TRANSIENT=false
     if [ "$LAST_EXIT" -ne 0 ]; then

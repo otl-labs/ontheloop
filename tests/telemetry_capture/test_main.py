@@ -383,7 +383,7 @@ def test_verify_builds_the_default_reader_when_none_is_injected(tmp_path: Path, 
     from scripts.telemetry_capture import read_route  # noqa: PLC0415
 
     built: list[str] = []
-    monkeypatch.setattr(read_route, "make_routed_reader", lambda: built.append("reader") or "reader")
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda **kw: built.append("reader") or "reader")
     _run_verify_with(monkeypatch, tmp_path)
     assert built == ["reader"]
 
@@ -527,3 +527,13 @@ def test_observe_counts_labelled_pin_records(tmp_path: Path) -> None:
     out: list[str] = []
     assert cli.main(["observe", "--tree", str(root)], out=out.append, boot_id=tmp_path / "absent") == 0
     assert json.loads(out[0])["session_start_by_source"] == {"startup": 1}
+
+
+def test_assert_class_zero_is_an_alias_of_assert_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ok = _verify_result()
+    positive = _verify_result(alarms=["column_mismatch"], counts={**ok.counts, "column_mismatch": 1})
+    skipped = _verify_result(compare_skipped="tree_collision", counts={})
+    for result, expected in ((positive, 1), (ok, 0), (skipped, 2)):
+        legacy = _run_verify(monkeypatch, tmp_path, result, "--assert-zero", "column_mismatch")[0]
+        alias = _run_verify(monkeypatch, tmp_path, result, "--assert-class-zero", "column_mismatch")[0]
+        assert legacy == alias == expected

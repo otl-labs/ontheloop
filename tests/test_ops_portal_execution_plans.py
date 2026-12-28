@@ -101,7 +101,7 @@ class TestSaveExecutionPlan:
     def test_local_cache_upserted_by_rec_id(self, tmp_path: Path) -> None:
         """The local read-cache is upserted keyed on rec_id (aliased to 'id' for upsert_cache_row)."""
         plan_dict = _make_plan_dict()
-        cache_path = tmp_path / "logs" / ".execution-plans-index.jsonl"
+        cache_path = tmp_path / "ontheloop" / ".local" / "logs" / ".execution-plans-index.jsonl"
 
         with (
             patch("scripts.ops_portal.execution_plans._ducklake_write", return_value={"ok": True, "ulid": "01ULID"}),
@@ -138,7 +138,7 @@ class TestSaveExecutionPlan:
         import pytest
 
         plan_dict = _make_plan_dict()
-        cache_path = tmp_path / "logs" / ".execution-plans-index.jsonl"
+        cache_path = tmp_path / "ontheloop" / ".local" / "logs" / ".execution-plans-index.jsonl"
 
         with (
             patch(

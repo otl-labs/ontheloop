@@ -24,6 +24,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from scripts.checks._source_roots import SourceRoot, declared_source_roots, prefixes
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 
 # --- v2 fingerprint -----------------------------------------------------------------------
@@ -96,27 +98,30 @@ def _is_in_app_frame(file_path: str) -> bool:
     return not any(marker.replace("\\", "/") in normalized for marker in _NON_APP_MARKERS)
 
 
-_KNOWN_TOP_LEVEL_DIRS = ("src/", "scripts/", "tests/")
-
-
 def _file_to_module(file_path: str, repo_root: Optional[Path] = None) -> str:
     """Best-effort repo-relative module dotted-path for a traceback frame's file path.
 
     Handles a real absolute path under repo_root, a CI-runner absolute path that does NOT
     match the local repo_root string (e.g. /home/runner/work/... vs a local checkout path,
-    but still contains a recognizable src/scripts/tests top-level segment), and a
+    but still contains a declared source root or tests/), and a
     synthetic/relative path (as used by unit-test fixtures that never touch the real
     filesystem) -- in all cases the result is a stable module::function identity string, never
-    the raw absolute path.
+    the raw absolute path. A source root below the top level (the package's src layout) is named
+    by its import name. Never raises: with no declared roots, only a path under repo_root or tests/ is shortened.
     """
     root = repo_root if repo_root is not None else ROOT
     normalized = file_path.replace("\\", "/")
+    roots = declared_source_roots(root).roots
+    for nested in (r for r in roots if r.base != "."):
+        _, inside, tail = f"/{normalized}".partition(f"/{nested.directory}/")
+        if inside:
+            return f"{nested.name}/{tail.removesuffix('.py')}".replace("/", ".")
     root_str = str(root).replace("\\", "/").rstrip("/") + "/"
     if normalized.startswith(root_str):
         rel = normalized[len(root_str) :]
     else:
         rel = normalized.lstrip("/")
-        for anchor in _KNOWN_TOP_LEVEL_DIRS:
+        for anchor in prefixes((*roots, SourceRoot("tests"))):
             idx = rel.find(anchor)
             if idx != -1:
                 rel = rel[idx:]

@@ -334,3 +334,18 @@ def test_transient_signature_on_stderr_still_retries(stub_env, tmp_path):
     result = _run_wrapper(env, tmp_path / "out.txt")
     assert result.returncode == 0
     assert int(counter_file.read_text().strip()) == 2
+
+
+def test_wrapper_returns_zero_when_a_pipeline_reader_exits_early(stub_env, tmp_path):
+    env, _ = stub_env
+    env["CLAUDE_STUB_BEHAVIOR"] = "stderr_warning_json"
+    out = tmp_path / "out.json"
+    result = subprocess.run(
+        ["bash", str(WRAPPER), str(out), "--", "--output-format", "text"],
+        env=env,
+        input="x" * 1_000_000,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert _manifest(out)[-1]["exit"] == 0

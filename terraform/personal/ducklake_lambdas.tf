@@ -51,6 +51,10 @@ locals {
   transcript_staging_data_prefix            = "transcript-staging"
   transcript_staging_persona_verdict_prefix = "${local.transcript_staging_data_prefix}/persona-verdict"
 
+  # A routed manual run's plan file waits here for its approved job (Decision 158); the push route's saved plans are
+  # under tfplan/personal/, which this rule-carrying prefix must not reach.
+  dispatch_plan_data_prefix = "tfplan/dispatch"
+
   # Telemetry writer function name; declared here so the pin guard's locals parse sees it.
   ducklake_telemetry_writer_function = "agent-platform-ducklake-telemetry-writer"
 

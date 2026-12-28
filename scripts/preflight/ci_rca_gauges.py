@@ -400,12 +400,14 @@ def print_dedup_effectiveness_gauge(gauge: dict | None) -> None:
 
 
 def find_open_dedup_effectiveness_rec(rows: list[dict]) -> Optional[dict]:
-    """Return the first open dedup-effectiveness escalation rec from a list of recs, or None."""
+    """Return the first open rec this gauge filed, or None. Other ci_rca recs can name the same file, so the
+    registered acceptance tells them apart."""
     for rec in rows:
         if (
             rec.get("source") == "ci_rca"
             and rec.get("status") == "open"
             and rec.get("file") == _DEDUP_EFFECTIVENESS_MARKER_FILE
+            and rec.get("acceptance") == _dedup_effectiveness_acceptance()
         ):
             return rec
     return None
@@ -424,6 +426,12 @@ def _build_dedup_effectiveness_context(gauge: dict) -> str:
     )
 
 
+def _dedup_effectiveness_acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe("ci_rca", "--assert-dedup-clear")
+
+
 def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
     return {
         "title": "CI-RCA fingerprint dedup effectiveness degraded -- duplicate recs recurring per fingerprint",
@@ -435,7 +443,7 @@ def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_dedup_effectiveness_context(gauge),
-        "acceptance": "bin/venv-python -m scripts.preflight.ci_rca_gauges --assert-dedup-clear",
+        "acceptance": _dedup_effectiveness_acceptance(),
     }
 
 
@@ -462,7 +470,7 @@ def escalate_dedup_effectiveness(
         profile:       AWS profile for the portal.
 
     Returns:
-        {"action": "file"|"update"|"close"|"none"|"skipped", "rec_id": str|None}
+        {"action": "file"|"update"|"close"|"held"|"none"|"skipped", "rec_id": str|None}
     """
     from scripts.ci_rca.probe_health import escalation_action  # noqa: PLC0415
 
@@ -503,12 +511,24 @@ def escalate_dedup_effectiveness(
                 f"(>= {threshold:.0%} threshold); episode resolved."
             ),
         }
-        if portal_caller is not None:
-            portal_caller("close", {"id": existing["id"], **updates})
-        else:
-            from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
 
-            update_rec(existing["id"], updates, profile=profile)
+        try:
+            if portal_caller is not None:
+                portal_caller("close", {"id": existing["id"], **updates})
+            else:
+                from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+                from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
+                update_rec(
+                    existing["id"],
+                    updates,
+                    profile=profile,
+                    acceptance_verdict=basis_record_for(existing["id"], MONITOR_CLEARED),
+                )
+        except AwaitingProofRefused:
+            print(f"held: {existing['id']} awaits a post-merge proof", file=sys.stderr)
+            return {"action": "held", "rec_id": existing["id"]}
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}

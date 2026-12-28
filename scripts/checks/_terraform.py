@@ -114,6 +114,10 @@ def _is_proxy_blocked_init(output: str) -> bool:
 # terraform/bootstrap/ is the CI/CD bootstrap root (admin-only, NEVER auto-apply -- CD.35 Wave 4 / T2.23).
 _TERRAFORM_ROOTS = ("terraform/personal", "terraform/github", "terraform/bootstrap", "terraform/organization")
 
+# Compares the settings coverage list with the provider terraform/github locks (rec-6570). Run as its own process:
+# an import would put that module in the closure of every check that imports this one.
+_SURVEY_MODULE = "scripts.checks.iam_tf.validate_github_settings_coverage"
+
 
 def _terraform_init_with_retry(label: str, cmd: list[str], failed: list[str]) -> str:
     """Run a terraform init command with bounded retry on transient registry 5xx.
@@ -193,6 +197,8 @@ def run_terraform_creds_free(failed: list[str], roots: tuple[str, ...] = _TERRAF
             continue
         if outcome == "success":
             _common.invoke_step(f"Terraform validate [{root}]", ["terraform", chdir, "validate", "-no-color"], failed)
+            if root == "terraform/github":
+                _common.invoke_step("GitHub provider survey", [_common.PYTHON, "-m", _SURVEY_MODULE, "--survey"], failed)
         _common.invoke_step(f"Terraform fmt check [{root}]", ["terraform", chdir, "fmt", "-check", "-no-color"], failed)
 
 

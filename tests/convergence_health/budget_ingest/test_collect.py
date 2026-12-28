@@ -20,6 +20,7 @@ class TestCollectBudgetEpisodes:
             "scanned": 0,
             "total_count": 0,
             "expired": 0,
+            "fork": 0,
             "without_budget": 0,
             "unreadable": 0,
             "episodes": [],
@@ -97,8 +98,8 @@ class TestCollectBudgetEpisodes:
         assert episode["outcome"] == "breach"
         assert episode["elapsed_s"] == 420.0
         assert episode["limit_s"] == 300.0
-        assert episode["run_id"] == "555"
-        assert episode["repository"] == "benjamin-blake/theseus"
+        assert episode["run_id"] == "9001"
+        assert episode["repository"] == "otl-labs/ontheloop"
         assert episode["head_sha"] == "a" * 40
         assert episode["artifact_id"] == 1
 
@@ -111,7 +112,7 @@ class TestCollectBudgetEpisodes:
         episode = scan["episodes"][0]
         assert episode["branch"] == "claude/from-run"
         assert episode["run_id"] == "9007"
-        assert episode["repository"] == "unknown"
+        assert episode["repository"] == "otl-labs/ontheloop"
         assert episode["dominant_phase"] == "unknown"
 
     def test_resolves_default_callers_from_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:

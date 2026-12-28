@@ -17,7 +17,9 @@ from typing import Any, NamedTuple
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.checks._marker_guard_state_options import base_role_rel
 from scripts.checks.misc.sensitive_value_detectors import narrowing_violations, ownership_violations
+from scripts.paths.roles import ROLES_REL
 
 TOKEN = "tier-a-amendment-approved"
 LABEL = "Tier A amendment guard"
@@ -25,7 +27,7 @@ _REL = "docs/contracts/north-star.yaml"
 _SELF_REL = "scripts/checks/contracts/validate_tier_a_amendment_guard.py"
 _CODEOWNERS = ".github/CODEOWNERS"
 _CAPS = "config/agent/executor/capabilities.yaml"
-_CORPUS = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
+_CORPUS_ROLES = ("decisions", "decisions_archive")
 _BLOCK = ("partial_order", "semantics")
 _MARKER_RE = re.compile(rf"#\s*{re.escape(TOKEN)}:\s*dec-(\d+)\s*(.*)$")
 _POINTER_RE = re.compile(r"approval:\s+\S+\s+\d{4}-\d{2}-\d{2}")
@@ -213,25 +215,25 @@ def _cat_batch(root: Path, ref: str, rels: list[str]) -> dict[str, str] | None:
 
 
 class _BaseReader:
-    """Blob text at the diff base: "" for a missing path, None for the corpus when its batch fails."""
+    """Blob text at the diff base: "" only for a path the base lacks, None for one whose batch fails.
+
+    A path outside the first batch is fetched with the Decision corpus, whose two paths the base's own role table gives.
+    """
 
     def __init__(self, root: Path, ref: str) -> None:
         self.root, self.ref = root, ref
-        first = _cat_batch(root, ref, [_REL, _SELF_REL, _CODEOWNERS, _CAPS])
+        first = _cat_batch(root, ref, [_REL, _SELF_REL, _CODEOWNERS, _CAPS, ROLES_REL])
         self.ok = first is not None
-        self.files = first or {}
-        self.corpus_read = False
+        self.files: dict[str, str | None] = dict(first or {})
         self.corpus_failed = False
 
     def __call__(self, rel: str) -> str | None:
-        if rel in _CORPUS and not self.corpus_read:
-            self.corpus_read = True
-            got = _cat_batch(self.root, self.ref, list(_CORPUS))
+        if rel not in self.files:
+            rels = list(dict.fromkeys([*(base_role_rel(name, self.files.get) for name in _CORPUS_ROLES), rel]))
+            got = _cat_batch(self.root, self.ref, rels)
             self.corpus_failed = got is None
-            self.files.update(got or {})
-        if rel in _CORPUS and self.corpus_failed:
-            return None
-        return self.files.get(rel, "")
+            self.files.update(got if got is not None else dict.fromkeys(rels))
+        return self.files[rel]
 
 
 def _spec(keys: list[str]) -> _marker_guard.RegistrySpec:

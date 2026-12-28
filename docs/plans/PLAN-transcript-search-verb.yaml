@@ -1,0 +1,429 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transcript-search-verb
+intent: >-
+  An agent looking for text in a verdict-persona run (a finding, a file path, an error) asks the content reader to search
+  one session's masked transcript and gets back only the matches (grain key, step, purpose, masked byte offset, a short
+  masked snippet) plus match counts, instead of fetching the whole session into its context: a new closed content-reader
+  verb transcript_search_masked (literal match on masked text only, capped hits, snippets and scan budget, one truncation
+  line naming what was not searched) and telemetry_content search commands, one session and a persona listing searched
+  run by run (rec-6272). This is the agent surface for searching transcripts; the operator's own admin read and
+  search of transcripts is a separate path no agent can invoke (Decision 239 cl.3, rec-4697), outside this plan.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V3
+plan_path: docs/plans/PLAN-transcript-search-verb.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6272 (Medium, ws-agents-in-github, tag transcript-search), step 3 of the
+  2026-12-16 transcript-search consult split; depends on rec-6274 (PLAN-transcript-slice-verb, merged #3176, build in
+  progress); rec-6275 follows it. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:207, dec:239, dec:272, dec:282, dec:55, dec:79, dec:84, dec:88]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      CONTENT_READS gains transcript_search_masked (binding session, as the slice): params session_id and pattern, and
+      optional case_insensitive, purposes (list, transcript purpose values), from_row, max_hits, snippet_bytes, declared in
+      the entry so describe and the unknown-key refusal cover them. search_values() validates what bind_values has no rule
+      for (pattern a str of 3 to 256 UTF-8 bytes with at least 3 non-space characters and no NUL; case_insensitive a bool)
+      and applies the defaults (purposes all but tool_output, max_hits 20 up to 200 with 0 meaning counts only,
+      snippet_bytes 200 up to 1000, from_row 0); refusals name the param, never the value. SEARCH_SQL reuses the slice
+      verb's ordered, step-numbered rows of one session (no anchor), filtered by purposes, from from_row, with total_rows
+      and the session tree's conflicted_grain_keys, as the session and slice reads carry them (Decision 207 reader rule).
+      The pattern is never a bound SQL name. The handler passes search_values' defaulted values to execute_entry, so an
+      omitted purposes or from_row never binds NULL; confirm against rec-6274's bind_values and slice_values at build
+      start. ducklake_event_reads.py is not edited (blind consult Q5).
+  - file: src/lambdas/ducklake_telemetry_content_reader/search.py
+    action: Create
+    purpose: >-
+      serve_search(rows, values, remaining_ms): in row order, mask each row's WHOLE payload with read_masked first
+      (Decision 239 cl.2), then find the pattern in the masked UTF-8 bytes (bytes.lower() on both sides when
+      case_insensitive, which folds ASCII only, so offsets are exact masked-byte offsets transcript_row_masked accepts).
+      A row's hits are capped at 3 with its full match count; max_hits applies at row boundaries. Each hit carries the
+      grain key, step, purpose, masked byte offset, the row's content_sha256 and masked_sha256 of its whole masked
+      payload, and a snippet cut on UTF-8 boundaries and never inside a [REDACTED:...] marker. Blob-tier rows are fetched
+      and scanned as serve_session does; a row whose content_bytes exceeds 1 MiB is not attempted and is listed unscanned
+      with its grain key and content_bytes. Checks remaining time before every row (inline or blob) and stops when it
+      falls below masked.MIN_REMAINING_MS, consuming at least one row, so a long inline session ends with complete false
+      and next_from_row, never a Lambda timeout. Envelope {hits, counts (total, per purpose, rows_matched),
+      mask_counts (summed over served snippets), rows_scanned, unscanned (grain keys and reason), conflicts, complete,
+      truncated, next_from_row, total_rows, detector, data_class}. conflicts lists the grain keys the read reports
+      conflicted (Decision 207: never settled silently); rows under such a key are still searched, and any conflict makes
+      complete false, as in the cross-day search (rec-6276). The pattern never reaches SQL or a log. Returns masked.Served with
+      the session read's meaning: rows with a served hit, snippet bytes served, mask counts in served snippets.
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.masked]
+  - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    action: Modify
+    purpose: Route transcript_search_masked to search.serve_search after search_values; describe advertises its params.
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.search]
+  - file: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    action: Modify
+    purpose: includes gains search.py; the description names the four verbs.
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      search SESSION_ID PATTERN [--ignore-case] [--purposes p,q] [--max-hits N] [--snippet-bytes N] [--counts]; and
+      persona PERSONA --from D --to D --search PATTERN [--max-runs N] searching each listed run in sequence (one content
+      call per distinct session_id, never concurrent; claude_code runs that share a containing session are searched
+      once and the hits split by each run's transcript_keys, so no session is re-scanned, Decision 88 cl.1(ii)). Each hit
+      prints one header line (step, purpose, event_id, producer, parser_version, offset, row match count) and its
+      snippet inside the nonce frame; output ends with one machine line: complete= truncated= total_hits= returned=
+      rows_scanned= rows_unscanned= conflicts= next_from_row= content_calls=. Help text says the search covers one session's UTC day
+      and that absent hits under complete=false mean not searched or conflicted, not absent.
+  - file: scripts/telemetry_fact_index/verb_outputs.py
+    action: Modify
+    purpose: DECLARED_CONTENT_VERBS and CONTENT_MAPS gain transcript_search_masked's envelope and hit keys.
+  - file: docs/contracts/ducklake_telemetry_content_reader.yaml
+    action: Modify
+    purpose: >-
+      The served set, describe and named_read payload name transcript_search_masked, its params, defaults and caps, the
+      hit and envelope keys, and that the pattern is matched on masked text only and never logged; a terse amendment_log
+      row (field_add, semantic_break false). contract.description and payload_schema_ref name only the served verbs, never
+      read_masked. The audit invariant on the access-log closed field set is unchanged.
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: >-
+      verbs.telemetry_transcripts gains transcript_search_masked, with a terse amendment_log entry; one compactable row
+      is compacted in the same change (Decision 282 cl.1; 9 full rows at main, leave at most 8).
+  - file: tests/common/test_content_search_verb.py
+    action: Create
+    purpose: >-
+      Over a real DuckDB golden catalog holding a planted masked-class value: test_search_matches_masked_text_only (rec-6272's
+      acceptance: the raw value finds nothing, text around it is found and the snippet holds the redaction marker);
+      test_hit_round_trips_to_row_and_slice (a hit's offset and pattern length, read with transcript_row_masked, give the
+      pattern's bytes, and its event_id anchors transcript_slice_masked at the same step); test_counts_only_and_purposes_filter
+      (max_hits 0 returns the same counts with no hit; tool_output rows are skipped unless named). Module-level duckdb
+      importorskip and the golden loaders, as tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_search.py
+    action: Create
+    purpose: >-
+      test_mask_runs_before_the_match; test_snippet_never_splits_a_redaction_marker_or_utf8; test_ascii_fold_keeps_offsets_exact;
+      test_hits_cap_per_row_and_max_hits_at_row_boundaries; test_budget_stop_and_oversized_blob_rows_are_listed_unscanned;
+      test_counts_only_mode_serves_no_snippet; test_hit_carries_row_hashes_and_envelope_sums_mask_counts;
+      test_conflicted_grain_keys_are_reported_and_mark_incomplete. Stub rows as
+      test_masked.py builds them. Every new node in step 2 (here, in test_handler.py, test_ducklake_content_read_verbs.py,
+      test_telemetry_content.py and test_verb_outputs.py) is a single test that loops over its cases, never parametrized,
+      so "18 passed" holds.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
+    action: Modify
+    purpose: >-
+      test_served_set_is_the_content_verbs_and_nothing_else and test_describe_lists_the_content_verbs_and_their_optional_params
+      (rec-6274's names) assert the fourth verb; new test_search_is_served_masked_with_one_access_line_and_no_pattern (the
+      pattern appears in no log line or error body) and test_search_param_errors_are_400_before_connect_without_echo, both
+      in this file and lean; re-measure SLOC at build start after rec-6274 lands, and if the file would pass 500 report a
+      plan defect rather than moving the nodes.
+  - file: tests/common/test_ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      rec-6274's test_registries_are_disjoint_and_hold_exactly_the_three_verbs becomes
+      test_registries_are_disjoint_and_hold_exactly_the_served_verbs (the four verbs); new test_search_values_defaults_and_refusals
+      (a non-string or short pattern, a non-boolean case_insensitive, max_hits above 200, snippet_bytes above 1000, refused
+      without echo); test_rendered_sql_has_no_placeholder_and_binds_only_known_names extends its pinned bound-name set with
+      exactly the search SQL's new names (from_row) and asserts pattern is never bound.
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: >-
+      test_search_command_frames_hits_and_prints_the_truncation_line;
+      test_persona_search_calls_once_per_session_and_splits_hits_by_run (two claude_code runs sharing one session: one
+      content call, each run shows only its own hits).
+  - file: tests/telemetry_fact_index/test_verb_outputs.py
+    action: Modify
+    purpose: test_search_declarations_equal_what_serve_search_returns (envelope and hit keys of a stub search).
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py
+    action: Modify
+    purpose: >-
+      test_staged_import_closure_is_complete also asserts transcript_search_masked is served from the staged bundle (so
+      search.py is in the manifest includes); test_contract_names_the_served_verbs keeps its regex and now matches four.
+bundled_recommendations: [rec-6272]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6272's acceptance node passes over a real DuckDB catalog.
+  - A search can never find or reveal a value the read mask hides; every hit's offset and length read through
+    transcript_row_masked give exactly the pattern's masked bytes.
+  - Each hit carries the row's content_sha256 and masked_sha256; the envelope carries summed mask_counts, the detector
+    and data_class (Decision 239 cl.2).
+  - A stopped scan says so (complete false, rows unscanned with reasons, next_from_row) and never answers 504 from its own budget.
+  - A grain key the read reports conflicted is listed in conflicts and makes complete false; it is never settled silently
+    (Decision 207 reader rule).
+  - The pattern appears in no SQL, access-log line or error body.
+  - The existing content verbs' params, describe entries and read_version are unchanged; describe gains only the search
+    verb's entry.
+  - After the operator-approved deploy, a live search of a real litellm and a real claude_code persona run finds a
+    substring taken from the run's own masked slice at the expected event_id and offset, and finds nothing for a random
+    40-character hex string with complete=true.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The search verb over a real DuckDB golden catalog (rec-6272 acceptance first).
+    command: >-
+      bin/venv-python -m pytest
+      "tests/common/test_content_search_verb.py::test_search_matches_masked_text_only"
+      "tests/common/test_content_search_verb.py::test_hit_round_trips_to_row_and_slice"
+      "tests/common/test_content_search_verb.py::test_counts_only_and_purposes_filter" -q | tail -1 | grep -q '3 passed'
+    expected: >-
+      exit 0 with "3 passed" (3 skipped without duckdb fails the grep); red before (verb absent). Not hermetic, because the module skips without duckdb
+      (vp-red-before.yaml hermetic_authoring (iii)), so the full tier carries the pass count.
+    fix_if: a node fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      The module skips at import without duckdb, which requirements-fast.txt excludes, so a registry row over these nodes
+      cannot be admitted in venv-less PR CI; the full tier runs the three nodes on every main push.
+  - step: 2
+    phase: pre-deploy
+    action: serve_search, search_values, the handler, the CLI, the fact index and the bundle and contract rosters.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_mask_runs_before_the_match"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_snippet_never_splits_a_redaction_marker_or_utf8"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_ascii_fold_keeps_offsets_exact"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_hits_cap_per_row_and_max_hits_at_row_boundaries"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_budget_stop_and_oversized_blob_rows_are_listed_unscanned"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_counts_only_mode_serves_no_snippet"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_hit_carries_row_hashes_and_envelope_sums_mask_counts"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_conflicted_grain_keys_are_reported_and_mark_incomplete"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_search_is_served_masked_with_one_access_line_and_no_pattern"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_search_param_errors_are_400_before_connect_without_echo"
+      "tests/common/test_ducklake_content_read_verbs.py::test_search_values_defaults_and_refusals"
+      "tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+      "tests/test_telemetry_content.py::test_search_command_frames_hits_and_prints_the_truncation_line"
+      "tests/test_telemetry_content.py::test_persona_search_calls_once_per_session_and_splits_hits_by_run"
+      "tests/telemetry_fact_index/test_verb_outputs.py::test_search_declarations_equal_what_serve_search_returns"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs"
+      "tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs" -q
+    expected: exit 0; red before (no search verb, module or command)
+    fix_if: a node fails
+    hermetic: true
+    expected_literals: ["18 passed"]
+    graduation: graduate
+    graduation_check_id: transcript-search-unit
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Existing content-reader, verb, CLI and fact-index suites unchanged in behaviour; the graduated records that name
+      edited test files re-run green. read-engine.yaml's history limit (Decision 282) is enforced by validate_contract_drift
+      in step 4's full tier; amendment_compact --check exits 1 while any compactable row remains, so it is not a pass test.
+    command: >-
+      bin/venv-python -m pytest tests/common/test_ducklake_content_read_verbs.py tests/lambdas/ducklake_telemetry_content_reader
+      tests/test_telemetry_content.py tests/telemetry_fact_index -q && for c in persona-runs-window-binding-and-cli
+      telemetry-content-reader-access-log telemetry-content-reader-every-byte-masked telemetry-content-session-reassembly
+      telemetry-verb-outputs-declared telemetry-content-row-byte-range transcript-slice-unit; do bin/venv-python -m scripts.checks.verification.validate_graduated_rerun
+      --check-id "$c" --root . | grep -q '"passed": true' || exit 1; done
+    expected: the suites exit 0 and every graduated rerun prints passed true
+    fix_if: >-
+      an existing node fails - fix the code, never loosen an assertion; the planned assertion changes are only the four
+      named in weakening_dispositions (verb sets gain the fourth verb, the pinned bound-name set gains from_row); a
+      missing transcript-slice-unit record means rec-6274's build is not on main yet - wait for it, never drop the id
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites and records already run in the fast and full tiers; step 2 graduates the new behaviour.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The merge changes the content reader's protective set, so deploy-telemetry-content.yml wakes after CI and deploys
+      the newest main commit whose full tier passed (Decision 249; Decision 254 cl.5's last-green ref); RUN_ID is its
+      first run whose head contains the merge (export MERGE_SHA, RUN_ID, RUN_HEAD); the operator approves its
+      telemetry-content-deploy Environment (an admin step that needs his words naming it); its deploy job reads back the
+      live CodeSha256 equal to the built digest.
+    command: >-
+      git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && test -z "$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name | test("^(deploy|record)"))
+      | select(.conclusion != "success") | .name')" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
+      /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
+      && echo readback_ok
+    expected: the run's head contains the merge commit, its deploy and record jobs read success, and readback_ok prints
+    fix_if: >-
+      the run waits for approval - ask the operator by name; a telemetry production hold (deploy job skipped with
+      held=true) is a hold, not a failure - record it and re-run this step on the first run after the hold clears; a
+      readback mismatch - stop and find the cause, never redeploy by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy of this merge; standing checks cannot approve a deploy.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: The content channel deploys only main commits, after the operator approves the run.
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Live, as agent-platform-session over the telemetry/content route with OTL_OPS_VERBS_TRANSPORT=execute_api, for the
+      newest litellm and the newest claude_code persona run with transcript rows in the last two UTC days (from the
+      persona listing; session started on the read's UTC day): take a 24-byte ASCII run with no space-only stretch from
+      the first response row of slice --last 1 (export SID, PATTERN, EVENT_ID; PRODUCER and PARSER_VERSION from the search hit header); search it and expect a hit at that
+      event_id whose offset, read with row --offset OFFSET --max-bytes 24 (rec-6273's CLI), prints exactly PATTERN; then
+      search a fresh random 40-character hex string and expect total_hits=0 complete=true; then search --counts for
+      PATTERN and expect the same total_hits with returned=0. For the claude_code run, persona --search PATTERN over that
+      day prints content_calls equal to the number of distinct session_ids listed (export PERSONA, DAY and DISTINCT, the
+      distinct session_id count of that day's listed runs with transcript rows, capped by --max-runs).
+    command: >-
+      OUT=$(bin/venv-python -m scripts.telemetry_content search "$SID" "$PATTERN" --max-hits 20) && printf %s "$OUT" | grep -q
+      'complete=true' && N=$(printf %s "$OUT" | sed -n 's/.*total_hits=\([0-9]*\).*/\1/p') && OFF=$(printf %s "$OUT" | grep
+      "event_id=$EVENT_ID" | head -1 | sed -n 's/.*offset=\([0-9]*\).*/\1/p') && test -n "$OFF" && bin/venv-python -m
+      scripts.telemetry_content row "$SID" "$PRODUCER" "$EVENT_ID" "$PARSER_VERSION" --offset "$OFF" --max-bytes 24 | grep -qF
+      "$PATTERN" && bin/venv-python -m scripts.telemetry_content search "$SID" "$PATTERN" --counts | grep -q
+      "total_hits=$N returned=0" && bin/venv-python -m scripts.telemetry_content search "$SID" "$(openssl rand -hex 20)" | grep
+      -q 'complete=true truncated=false total_hits=0' && bin/venv-python -m scripts.telemetry_content persona "$PERSONA" --from
+      "$DAY" --to "$DAY" --search "$PATTERN" | grep -q "content_calls=$DISTINCT" && echo search_live_ok
+    expected: >-
+      search_live_ok prints for both runs; the hit's offset reads back PATTERN; the random string has total_hits=0 and
+      complete=true; the counts-only call matches total_hits with returned=0; content_calls equals distinct sessions
+    fix_if: >-
+      no hit at EVENT_ID or a read-back mismatch - stop and RCA the masked offset arithmetic against transcript_row_masked
+      (Decision 55); complete=false on a single persona run - record the unscanned reasons and RCA the budget, never raise a
+      cap by hand; complete=false with conflicts listed - record the keys (DQ owns them, Decision 207) and pick the next
+      newest run
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Needs the deployed content reader and real runs; steps 1-2 carry the regression.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: Runs only once step 5's operator-approved deploy is live.
+test_obligations:
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: search_values applies the defaults and refuses bad params without echo
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_content_read_verbs.py::test_search_values_defaults_and_refusals
+    red_green_expectation: red before (no search_values), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/search.py
+    behavior: the whole payload is masked before any match (snippet, folding, caps and budget are step 2's sibling nodes)
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_mask_runs_before_the_match
+    red_green_expectation: red before (module absent), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/search.py
+    behavior: conflicted grain keys from the read are listed in conflicts and make complete false (Decision 207)
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_search.py::test_conflicted_grain_keys_are_reported_and_mark_incomplete
+    red_green_expectation: red before (module absent), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    behavior: the search verb is served masked with one access-log line that never carries the pattern
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_search_is_served_masked_with_one_access_line_and_no_pattern
+    red_green_expectation: red before (unknown_verb), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    behavior: the staged bundle carries search.py and serves the search verb
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete
+    red_green_expectation: red before (the staged handler serves no search verb), green after
+  - source: scripts/telemetry_content.py
+    behavior: the search command frames hits and prints the truncation line
+    verification_step: 2
+    test_selector: tests/test_telemetry_content.py::test_search_command_frames_hits_and_prints_the_truncation_line
+    red_green_expectation: red before (no search command), green after
+  - source: scripts/telemetry_fact_index/verb_outputs.py
+    behavior: the search verb's declared output keys equal what serve_search returns
+    verification_step: 2
+    test_selector: tests/telemetry_fact_index/test_verb_outputs.py::test_search_declarations_equal_what_serve_search_returns
+    red_green_expectation: red before (no declaration, no serve_search), green after
+  - source: docs/contracts/ducklake_telemetry_content_reader.yaml
+    behavior: the contract names exactly the served verbs
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs
+    red_green_expectation: red when the handler serves the search verb before the contract names it, green after
+  - source: docs/contracts/read-engine.yaml
+    behavior: the declared verb grouping equals the live registries
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs
+    red_green_expectation: red when CONTENT_READS gains the verb before the contract lists it, green after
+constraints:
+  - Masking stays inside the deployed function over the whole payload before any match or snippet (Decision 239 cl.2); no caller SQL.
+  - The content reader ships only through deploy-telemetry-content.yml with the operator's approval (Decision 239 cl.5, Decision 272).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "red_overlap at planning (2026-12-21T17:4xZ): blocked by reds past their repair SLO, rec-6261, rec-6361, rec-6423, rec-6424, rec-6426, and overlap red rec-6432 whose shared paths are tests/checks files outside this scope. Deferral: this plan repairs none, touches none of their files and worsens none; their repair stays with their owners; red_overlap is a build-start check (Decision 254), so the build re-runs it."
+  - "Not a pipeline (no items moved) and no table, field_semantics entry or warehouse write: item-outcome and data-model assessments do not apply."
+  - "Operator 2026-12-21: one session per call; this verb is the agent surface, and the operator's later admin transcript read is a separate path (note added to rec-4697, read back)."
+  - "Blind consult 2026-12-21 (/mnt/project-files/transcript-search-rec-6272/advisor-brief/ADVICE.md): one session per call inside Decision 239 cl.1 and cl.4; counts in the envelope (max_hits 0 = counts only), no second verb; literal match with ASCII fold, no regex; blob rows scanned in budget with a 1 MiB per-row cap; pattern validated in search_values, no ducklake_event_reads.py edit; access-log field set unchanged; from_row paging. All adopted."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.4 4/5. CITE: 239, 272, 79, 84, 282. WARN 239 cl.2 (search rows lacked content_sha256, masked_sha256, mask_counts): fixed in the search.py row. Decision 282 read-engine.yaml compaction: folded. Decision 79: with ducklake_event_reads.py out of scope only the content reader deploys. Decision-scout r2 (head ff9fe9f2) FLAGS_FOUND; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.4 4/5; same five cites. NOTE 88 cl.1 (persona --search re-scanning a shared claude_code session once per run): fixed, one call per distinct session_id. Decision-scout r3 (head 8ce39e6f, intent names the agent surface) NO_FLAGS; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.4 4/5; same five cites. Decision 290: the golden fixture's planted masked-class value is synthetic."
+  - "Graduated shards kept (records unchanged, re-run green in step 3): persona-runs-window-binding-and-cli (its node test_served_set_is_the_content_verbs_and_nothing_else keeps its name; its verb set gains the fourth verb), telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-verb-outputs-declared, rec-6273's telemetry-content-row-byte-range (its row --offset nodes in tests/test_telemetry_content.py), and rec-6274's transcript-slice-unit (registered by its build; its pinned bound-name node gains from_row)."
+  - "Test names marked rec-6274's are those its plan creates; the build re-reads them on main after that build merges. Lambda deploy assessment (Decision 79): compute_affected_artifacts names only ducklake_telemetry_content_reader (operator_gated channel, VP 5); data-pipeline excludes ducklake_content_read_verbs.py and ducklake_event_reads.py is not edited, so the telemetry reader does not redeploy."
+  - "VP 6 reads rows back with rec-6273's row --offset/--max-bytes (merged #3182)."
+  - "Unbuilt plans on the same files: PLAN-transcript-slice-verb (rec-6274, this plan's dependency, built first) and PLAN-telemetry-content-row-range (rec-6273); this build starts from main after both. test_handler.py is 375 of 500 SLOC before rec-6274: re-measure at build time and split the search handler tests into their own module if needed."
+  - "Build after rec-6274's build merges: this plan reuses its optional_params, list_params and slice step numbering."
+  - "Amendment 1 (2026-12-22, before the build): the rec-6276 planner's decision scout raised Decision 207's reader rule; the search envelope now carries conflicts from the session tree's conflicted_grain_keys and any conflict makes complete false, matching the cross-day search (rec-6276). New node test_conflicted_grain_keys_are_reported_and_mark_incomplete; step 2 is 18 nodes. Decision-scout r4 (head e1628cd4) NO_FLAGS; Decisions triaged: 258 of 258; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.5 4/5. CITE: 239, 272, 207, 282, 84, 79, 88 (cl.1(ii), already applied in the CLI row)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3a5cf382160d911a6a5863a29e7604bb0ce3851cb8a4998a01b7bbc62e4461dc"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:94c9e2c46bdd5087da37c1ef3cfc63d5f128714d274b8040dc46c03d24cd370d"}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:fe7b0999ca51d8d09f0eb49eefd47c63f627af7f703727e643ab2d34ac5b8ca8"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156987400637
+    findings:
+      - {id: "5d:verification_plan[step=3].command", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3].command", subject: "amendment_compact --check exits 1 while compactable rows remain; dropped from step 3, Decision 282 enforced by validate_contract_drift in step 4", disposition: fixed}
+      - {id: "12c:verification_plan[step=6].command", severity: blocking, origin: mechanical, anchor: "verification_plan[step=6].command", subject: "step 6 runs persona --search and checks content_calls against the distinct session count", disposition: fixed}
+      - {id: "5d:scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", severity: nit, origin: judgement, anchor: "scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", subject: "conditional split dropped; both new nodes stay in test_handler.py, re-measured at build start, plan defect if over 500", disposition: fixed}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: mechanical, anchor: "verification_plan[step=3]", subject: "transcript-slice-unit exists only after rec-6274's build; step 3 fix_if says wait, never drop the id", disposition: fixed}
+      - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "handler passes search_values' defaulted values to execute_entry; confirm bound names against rec-6274's code at build start", disposition: fixed}
+      - {id: "5d:verification_plan[step=5].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=5].fix_if", subject: "a telemetry production hold is recorded and step 5 re-run after it clears", disposition: fixed}
+      - {id: "12n:verification_plan[step=2].expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected_literals", subject: "every new step 2 node is a single non-parametrized test so 17 passed holds", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156995902043
+    findings:
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/search.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/search.py]", subject: "at build start read rec-6274's bind_values, execute_entry, slice_values and renamed node names on main before writing the handler call", disposition: build-note}
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[5]", subject: "criterion scoped to the existing verbs (describe gains the search entry); the handler describe node asserts their params and read_version unchanged", disposition: applied-wording}
+      - {id: "12c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "an unscanned row above the 1 MiB cap makes complete=false without a defect; pick a run with no oversized scanned row, or accept complete=false with that row listed, never raise the cap", disposition: build-note}
+      - {id: "6:context[decision-88-cite]", severity: nit, origin: judgement, anchor: "context[decision-88-cite]", subject: "CLI scope row cites Decision 88 cl.1(ii)", disposition: applied-wording}
+      - {id: "12o:verification_plan[step=2].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].expected_literals", subject: "red-before evidence is recorded on the new nodes; the four existing nodes are a red-mid-build roster guard", disposition: build-note}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2c638f768744be4eedc888b1ac20e974fba2063e0174241abf41bdff83e444bb"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157786923681
+    findings:
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/search.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/search.py]", subject: "remaining time is checked before every row, inline or blob, so a long inline session stops with complete false", disposition: applied-wording}
+      - {id: "12c:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "if the --max-hits 20 search is truncated, take N from the --counts call (or raise --max-hits) before comparing; a truncated first run is no defect", disposition: build-note}
+      - {id: "12c:verification_plan[step=6].action", severity: nit, origin: judgement, anchor: "verification_plan[step=6].action", subject: "PRODUCER and PARSER_VERSION come from the search hit header", disposition: applied-wording}
+      - {id: "5d:scope[docs/contracts/read-engine.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/read-engine.yaml]", subject: "compaction figure restated as 9 full rows, leave at most 8", disposition: applied-wording}
+      - {id: "12n:scope[scripts/telemetry_content.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_content.py]", subject: "re-measure scripts/telemetry_content.py, tests/test_telemetry_content.py and test_handler.py SLOC at build start; over 500 is a plan defect", disposition: build-note}
+      - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "re-read rec-6274's optional_params, list_params, bind_values, slice_values and SLICE_SQL on main before writing the handler call", disposition: build-note}
+      - {id: "12o:verification_plan[step=1].expected", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].expected", subject: "step 1 greps '3 passed' so skips without duckdb fail it; the importorskip carries test_session_reassembly.py's env reason", disposition: applied-wording}
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+    disposition: refactor
+    cite: "tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+  - candidate: "[test-removed] tests/common/test_ducklake_content_read_verbs.py::test_registries_are_disjoint_and_hold_exactly_the_three_verbs"
+    disposition: refactor
+    cite: "tests/common/test_ducklake_content_read_verbs.py::test_registries_are_disjoint_and_hold_exactly_the_served_verbs"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_content_verbs_and_nothing_else"
+    disposition: refactor
+    cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_content_verbs_and_nothing_else"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_describe_lists_the_content_verbs_and_their_optional_params"
+    disposition: refactor
+    cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_describe_lists_the_content_verbs_and_their_optional_params"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Start from main after rec-6274's build merges; re-read its test names and the near-cap test_handler.py SLOC
+  - src/common/ducklake_content_read_verbs.py -- the registry entry, SEARCH_SQL, search_values, content_read_version
+  - src/lambdas/ducklake_telemetry_content_reader/search.py and handler.py, manifest.yaml includes
+  - scripts/telemetry_content.py search and persona --search; verb_outputs.py; the two contracts (read-engine.yaml compaction)
+  - Tests per scope; Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; the next approved content deploy removes the verb.

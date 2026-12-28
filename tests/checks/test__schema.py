@@ -26,6 +26,11 @@ class TestEntryFieldGrammar:
         assert entry.attr == "validate_x"
         assert ":" not in entry.module
 
+    def test_attr_reads_as_the_name_when_left_out(self) -> None:
+        entry = Entry(name="validate_x", module="scripts.checks.misc.validate_x")
+        assert entry.attr == "validate_x"
+        assert dataclasses.replace(entry, pre=True).attr == "validate_x"
+
     def test_defaults(self) -> None:
         entry = Entry(name="validate_x", module="scripts.checks.misc.validate_x", attr="validate_x")
         assert entry.owner == "platform"
@@ -54,6 +59,12 @@ class TestSegmentTokens:
 def test_shared_globs_carry_resolver() -> None:
     from scripts.checks import _schema
 
-    assert _schema.COMMON_GLOBS == ("scripts/checks/_common.py", "scripts/paths/**")
+    assert _schema.COMMON_GLOBS == (
+        "scripts/checks/_common.py",
+        "scripts/checks/_enforces.py",
+        "scripts/checks/_source_roots.py",
+        "scripts/checks/_testpaths.py",
+        "scripts/paths/**",
+    )
     assert _schema.CHECKS_TOP_GLOBS == ("scripts/checks/*.py", "scripts/paths/**", "scripts/settings/**")
     assert _schema.CHECKS_TREE_GLOBS == ("scripts/checks/**", "scripts/paths/**")

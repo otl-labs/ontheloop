@@ -9,16 +9,14 @@ terraform-apply-sandbox.yml -- that workflow installs NO Python dependencies any
 scripts.convergence_health is an eager facade whose import pulls yaml and boto3 and would
 ImportError there.
 
-The 2026-09-13 incident: a plan showing resource_changes with EMPTY resource_drift (a benign
-code-behind-state delta from an operator-sanctioned split-apply, not out-of-band infra change) was
-red-latched by terraform-drift.yml's bare `plan_ec == 2` branch, which cannot distinguish "drift"
-from "the code hasn't caught up to a change applied out-of-band yet". classify_plan() discriminates
-the three outcomes from the MEASURED plan content -- never from the exit code alone:
+classify_plan() discriminates the outcomes from the MEASURED plan content, never the exit code alone:
 
-  resource_drift non-empty                              -> OUT_OF_BAND_DRIFT (WHATEVER resource_changes holds)
-  resource_drift empty AND resource_changes non-empty    -> PENDING_CODIFICATION
-  both empty                                             -> CONVERGED
+  acting drift (plan_names_core.acting_drift)            -> OUT_OF_BAND_DRIFT (WHATEVER resource_changes holds)
+  no acting drift AND resource_changes non-empty         -> PENDING_CODIFICATION
+  neither                                                -> CONVERGED
   unparseable / non-object JSON                          -> OUT_OF_BAND_DRIFT (never CONVERGED -- fail-closed)
+
+Any other drift is scripts.ci.unexpected_drift's to alert.
 
 This module also hosts the marker read/write helpers BOTH workflows call (terraform-drift.yml
 writes/self-clears/escalates the pending_codification marker; terraform-apply-sandbox.yml renders
@@ -44,6 +42,8 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from scripts.ci.plan_names_core import acting_drift
+
 CONVERGED = "converged"
 PENDING_CODIFICATION = "pending_codification"
 OUT_OF_BAND_DRIFT = "out_of_band_drift"
@@ -58,6 +58,8 @@ RED_CAUSE_OUT_OF_BAND_DRIFT = "out_of_band_drift"
 RED_CAUSE_APPLY_FAILURE = "apply_failure"
 
 STALE_GATED_APPROVAL = "stale_gated_approval"
+ROUTE_REASON_GUARD = "guard"
+ROUTE_REASON_REVISE = "reviewer_revise"
 _TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 _RUN_ID_RE = re.compile(r"/runs/(\d+)")
@@ -89,7 +91,7 @@ def classify_plan(plan_json_text: str) -> str:
         return OUT_OF_BAND_DRIFT
     if not isinstance(plan, dict):
         return OUT_OF_BAND_DRIFT
-    if plan.get("resource_drift"):
+    if acting_drift(plan):
         return OUT_OF_BAND_DRIFT
     if plan.get("resource_changes"):
         return PENDING_CODIFICATION
@@ -232,6 +234,18 @@ def _pending_gated(record: dict[str, Any]) -> Optional[dict[str, Any]]:
     return pending if isinstance(pending, dict) and pending else None
 
 
+def pending_route_reason(record_text: str) -> str:
+    """Who sent the pending gated change for approval; "" without a marker or for an unknown value. A marker written
+    before the key existed reads as guard."""
+    try:
+        record = json.loads(record_text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return ""
+    pending = _pending_gated(record) if isinstance(record, dict) else None
+    reason = pending.get("route_reason", ROUTE_REASON_GUARD) if pending is not None else ""
+    return reason if reason in (ROUTE_REASON_GUARD, ROUTE_REASON_REVISE) else ""
+
+
 def _marker_postdates_route(marker: Any, pending: Optional[dict[str, Any]]) -> bool:
     if pending is None or not isinstance(marker, dict):
         return False
@@ -370,8 +384,7 @@ def _read_json_env(name: str) -> dict[str, Any]:
 
 
 def _cmd_classify_plan() -> int:
-    plan_text = os.environ.get("PLAN_JSON", "")
-    print(classify_plan(plan_text))
+    print(classify_plan(sys.stdin.read()))
     return 0
 
 
@@ -431,6 +444,9 @@ def _cmd_drift_guard() -> int:
             stderr = handle.read()
     refused = drift_guard_refuses(rc, os.environ.get("REC_JSON", ""), stderr)
     line = f"refused={'true' if refused else 'false'}"
+    reason = pending_route_reason(os.environ.get("REC_JSON", ""))
+    if reason:
+        line += f"\nroute_reason={reason}"
     out = os.environ.get("GITHUB_OUTPUT", "")
     if out:
         with open(out, "a", encoding="utf-8") as handle:

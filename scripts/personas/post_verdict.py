@@ -8,6 +8,7 @@ for a probe route (Decision 264). A POST that still fails after retries is a she
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,8 +20,18 @@ from typing import Any
 import jsonschema
 
 from scripts.persona_contracts import findings
-from scripts.personas import app_token, execute, findings_record, override, rescout, resolve_pr
+from scripts.personas import (
+    app_token,
+    execute,
+    findings_record,
+    gate_check,
+    override,
+    plan_critic_carry,
+    rescout,
+    resolve_pr,
+)
 
+BINDING_PREFIX = "<!-- persona-verdict-binding v1 "
 SUCCESS_VERDICTS = frozenset({"NO_FLAGS", "FLAGS_FOUND", "PROCEED"})
 FAILURE_VERDICTS = frozenset({"BLOCK", "REVISE"})
 TEXT_LIMIT = 60000
@@ -38,7 +49,14 @@ def _read(path: Path) -> Any:
 def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[str, str, str]:
     """Return (conclusion, title, summary) for one route."""
     if not allowlisted:
-        return "failure", "author not on allowlist", "No persona ran: the pull request author is not an admin or maintainer."
+        return (
+            "failure",
+            "author not on allowlist",
+            (
+                "No persona ran: the pull request author is not an admin, a maintainer or the configured agent account "
+                "(gates.agent_user.id)."
+            ),
+        )
     if not isinstance(result, dict) or result.get("route") != route_id:
         return "failure", "no result", "The run produced no usable result for this route."
     if result.get("failure"):
@@ -63,10 +81,11 @@ def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[st
         failure = str(out["failure"])
         return "failure", f"failed: {failure}", str(out.get("detail") or failure)[:TEXT_LIMIT]
     verdict = str(out.get("verdict"))
+    said = f"Verdict: {verdict}." + (f" {_escape(str(out['reason']))}" if out.get("reason") else "")
     if verdict in SUCCESS_VERDICTS:
-        return "success", f"verdict {verdict}", f"Verdict: {verdict}."
+        return "success", f"verdict {verdict}", said
     if verdict in FAILURE_VERDICTS:
-        return "failure", f"verdict {verdict}", f"Verdict: {verdict}."
+        return "failure", f"verdict {verdict}", said
     return "failure", "unknown verdict", "The verdict is not in the conclusion mapping."
 
 
@@ -360,7 +379,8 @@ def _carried_body(
     ids = sorted({str(i) for i in entry.get("blocking_ids") or []})
     conclusion = "success" if verdict in SUCCESS_VERDICTS else "failure"
     title = f"verdict {verdict} (carried from {str(entry['from_head'])[:7]})"
-    summary = f"Verdict: {verdict}. The scout-input fingerprint is unchanged since {entry['from_head']}; no persona ran."
+    basis = entry.get("basis") or "The scout-input fingerprint is"
+    summary = f"Verdict: {verdict}. {basis} unchanged since {entry['from_head']}; no persona ran."
     lines: list[str] = []
     if ids:
         titles = entry.get("titles") or {}
@@ -406,7 +426,9 @@ def fallback_routes(work: Path, routes: list[str]) -> set[str]:
     return outage or set(routes)
 
 
-def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str]) -> str:
+def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str], trusted_plan: bool) -> str:
+    if trusted_plan:
+        return ""
     if fallback is not None:
         return FALLBACK_MARK
     return FALLBACK_NO_RESULT if route_id in fallback_set else ""
@@ -415,6 +437,18 @@ def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str]) -> st
 def _blocked_bodies(resolution: dict[str, Any], routes_doc: dict[str, Any]) -> list[dict[str, Any]]:
     bodies = (_rescout_body(resolution, e) for e in routes_doc.get("rescout_blocked") or [])
     return [b for b in bodies if b is not None]
+
+
+def with_binding(root: Path, work: Path, route_id: str, binding: Any, result: Any, text: str | None) -> str | None:
+    """The text with its machine line first, clear of the length cap: the hand-over's binding, input hashes, what judged."""
+    if not binding:
+        return text
+    body = json.loads((work / "prepared" / f"input-{route_id}.json").read_text(encoding="utf-8"))
+    hashes = {k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in body.items() if isinstance(v, str) and v}
+    contract = execute._contract(root, route_id) or {}  # noqa: SLF001 -- the one loader
+    judged = {"contract_version": contract.get("contract_version"), "image_digest": result.get("image_digest")}
+    line = BINDING_PREFIX + json.dumps({**binding, "input_sha256": hashes, **judged}, sort_keys=True) + " -->"
+    return rescout.with_input(text, line)
 
 
 def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[dict[str, Any]]:
@@ -433,7 +467,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
     for route_id in routes_doc.get("routes", []):
         fallback = _read(work / "results-fallback" / f"{route_id}.json")
         result = fallback if fallback is not None else _read(work / "results" / f"{route_id}.json")
-        marker = _fallback_marker(fallback, route_id, fallback_set)
+        marker = _fallback_marker(fallback, route_id, fallback_set, bool(routes_doc.get("trusted_plan")))
         allowlisted = bool(resolution.get("allowlisted"))
         conclusion, title, summary = judge(root, route_id, result, allowlisted)
         text: str | None = None
@@ -443,10 +477,10 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
             text = record_text(route_id, resolution["head_sha"], verdict, ids, out)
         fresh = success_output(root, route_id, result) if allowlisted else None
         if fresh is not None:
-            line = rescout.fresh_input(
-                root, work, route_id, resolution["head_sha"], fresh, os.environ.get("GITHUB_RUN_ID", "0")
-            )
+            head, run_id = resolution["head_sha"], os.environ.get("GITHUB_RUN_ID", "0")
+            line = plan_critic_carry.input_line(root, work, routes_doc, route_id, head, fresh, run_id)
             text = rescout.with_input(text, line) if line else text
+            text = with_binding(root, work, route_id, routes_doc.get("binding"), result, text)
         if allowlisted and route_id in findings.LISTS:
             outcome = outcome_of(root, route_id, result)
             line = findings_line(root, route_id, result, resolution["head_sha"], outcome)
@@ -486,6 +520,9 @@ def post_all(
     root: Path, work: Path, repo: str, read_token: str | None, sleep: Callable[[float], None] = time.sleep
 ) -> list[str]:
     bodies = plan_all(root, work, repo, read_token)
+    gate = gate_check.planned(work, repo, read_token, bodies)
+    if gate is not None:
+        bodies = [*bodies, gate]
     if not bodies:
         return []
     expected = override.app_id()

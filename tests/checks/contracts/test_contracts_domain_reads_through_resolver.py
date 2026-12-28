@@ -27,7 +27,7 @@ DOMAIN = "scripts/checks/contracts/"
 NEW_ROLES = {
     "audit_prompts": "docs/audit-prompts/",
     "data_quality": "config/agent/data_quality/",
-    "docs_claude_md": "docs/CLAUDE.md",
+    "docs_agents_md": "docs/AGENTS.md",
     "field_semantics": "config/ops_verbs/field_semantics.yaml",
     "field_semantics_static": "config/ops_verbs/field_semantics.static.yaml",
     "parser_versions": "config/session_capture/parser_versions.yaml",
@@ -101,8 +101,8 @@ def test_tier_a_guard_is_repository_only_with_reason() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     row = table.resolve(GUARD)
     assert row is not None and row.bucket == "repository_only"
-    reason = table.data["reasons"][GUARD]
-    assert reason["basis"] == "no_adopter_subject"
+    reason = row.reason
+    assert reason is not None and reason["repository_only"] == "no_adopter_subject"
     assert reason["until"] == {"tier_item": "T4.24"}
 
 

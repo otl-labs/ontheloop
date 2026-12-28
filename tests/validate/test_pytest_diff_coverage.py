@@ -9,8 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from coverage.config import read_coverage_config
 
+from scripts.checks import _common
 from scripts.checks._pytest_diff import (
     COVERAGE_ARTIFACT_REL,
     COVERAGE_SCOPE_CONFIG_REL,
@@ -29,6 +31,14 @@ from scripts.checks._pytest_diff import (
     render_coverage_scope_config,
     run_pytest_diff,
 )
+from scripts.checks._source_roots import require_source_roots
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _PYPROJECT_COVERAGE = """
 [tool.coverage.run]
@@ -150,8 +160,8 @@ class TestDeferralMapStateClassification:
                 result.returncode = 0
                 result.stdout = ""
                 result.stderr = ""
-            elif "-v" in cmd and runnable_file in cmd and not seen_primary:
-                # primary invocation (the FIRST verbose run naming the file; the reactive survivor
+            elif "--timeout-method=thread" in cmd and runnable_file in cmd and not seen_primary:
+                # primary invocation (the FIRST --timeout-method=thread run naming the file; the reactive survivor
                 # re-run is the second): fails with a lazily-imported heavy dep signature
                 seen_primary = True
                 result.returncode = 1
@@ -215,7 +225,7 @@ class TestTracedRunWithoutAnArtifact:
 
         self._run_traced(tmp_path, mock_run).assert_called_once_with(STATE_OK, {})
 
-    def test_untraced_run_over_an_empty_domain_stays_ok(self, tmp_path) -> None:
+    def test_untraced_run_over_an_empty_domain_stays_ok(self, tmp_path, capsys) -> None:
         """An absent artifact after an UNTRACED run whose derivation resolved an empty domain is
         not a missing measurement -- there was nothing to classify either way."""
         with (
@@ -226,6 +236,7 @@ class TestTracedRunWithoutAnArtifact:
         ):
             run_pytest_diff(["tests/test_a.py"], [])
         mock_write.assert_called_once_with(STATE_OK, {})
+        assert "no changed source-root .py file" in capsys.readouterr().out
 
 
 class TestWriteDeferralMapLoudSkip:
@@ -304,7 +315,8 @@ class TestTracedScopeUnionsBothDiffDerivations:
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             changed_source_files()
-        assert ["git", "diff", "--name-status", "--no-renames", "abc1234", "--", "src", "scripts"] in captured
+        folders = [r.directory for r in require_source_roots(_common.ROOT)]
+        assert ["git", "diff", "--name-status", "--no-renames", "abc1234", "--", *folders] in captured
 
     def test_a_failed_tip_probe_reports_the_derivation_as_degraded(self) -> None:
         """A failed git probe returns no path -- indistinguishable from an empty diff unless the
@@ -363,6 +375,7 @@ class TestCoverageScopeConfigContent:
         assert config.show_missing is True
 
     def test_absent_pyproject_still_renders_a_usable_scope_config(self, tmp_path) -> None:
+        (tmp_path / "pyproject.toml").unlink()  # the autouse fixture declares one
         config, warnings = _parse_rendered(render_coverage_scope_config(["scripts/a.py"], root=tmp_path), tmp_path)
         assert config.run_include == [str(tmp_path / "scripts/a.py")]
         assert config.core == "sysmon"
@@ -460,7 +473,7 @@ class TestCoverageFlagConstruction:
         assert state in NO_ARTIFACT_STATES
         out = capsys.readouterr().out
         assert "degraded" in out
-        assert "no changed src/scripts .py file" not in out
+        assert "no changed source-root .py file" not in out
 
 
 class TestPrimaryInvocationCarriesCoverageFlags:
@@ -549,13 +562,18 @@ class TestPrimaryInvocationCarriesCoverageFlags:
             run_pytest_diff([runnable_file], [])
 
         traced = [c for c in captured if "pytest" in c and "--collect-only" not in c and "--cov" in c]
-        # "-v" distinguishes the real reactive re-run from the isolated per-file probe (a separate
+        # The tier flags distinguish the real reactive re-run from the isolated per-file probe (a separate
         # "-q" single-file subprocess that also names runnable_file but is not the re-run itself).
         untraced_reruns = [
             c
             for c in captured
-            if "pytest" in c and "--collect-only" not in c and "--cov" not in c and "-v" in c and runnable_file in c
+            if "pytest" in c
+            and "--collect-only" not in c
+            and "--cov" not in c
+            and "--timeout-method=thread" in c
+            and runnable_file in c
         ]
         assert len(traced) == 1
         assert len(untraced_reruns) == 1
         assert not any(flag.startswith("--cov") for flag in untraced_reruns[0])
+        assert "-v" not in traced[0] and "-v" not in untraced_reruns[0]

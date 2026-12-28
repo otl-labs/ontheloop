@@ -54,3 +54,7 @@ def litellm_run_ref(session_ref: str) -> str:
 
 def litellm_call_ref(session_ref: str, turn: int, position: int | str) -> str:
     return f"{session_ref}/call/{turn}/{position}"
+
+
+def litellm_tool_ref(session_ref: str, turn: int, index: int) -> str:
+    return f"{session_ref}/call/{turn}/tool/{index}"

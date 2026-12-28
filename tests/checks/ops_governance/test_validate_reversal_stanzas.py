@@ -199,7 +199,7 @@ class TestGateModeAndCeiling:
             "    params: {window_days: 90, max_entries_per_plan: 0.3}\n    fires: at_review\n"
         )
         path = self._md(tmp_path, [(901, "2020-01-01", hist_cond)])
-        monkeypatch.setattr(dc, "_DECISIONS_MD_PATHS", [path])
+        monkeypatch.setattr(dc, "decision_paths", lambda: [path])
         failed: list[str] = []
         validate_reversal_stanzas(failed)
         assert failed == [] and calls == []
@@ -208,7 +208,7 @@ class TestGateModeAndCeiling:
             "  - id: s\n    kind: repo_state\n    description: d\n    predicate: gate_safe_fixture\n    params: {n: 1}\n"
         )
         path = self._md(tmp_path, [(902, "2999-01-01", safe_cond)])
-        monkeypatch.setattr(dc, "_DECISIONS_MD_PATHS", [path])
+        monkeypatch.setattr(dc, "decision_paths", lambda: [path])
         failed = []
         validate_reversal_stanzas(failed)
         assert calls == ["safe"] and len(failed) == 1 and "902" in failed[0] and "MALFORMED" in failed[0]
@@ -218,13 +218,13 @@ class TestGateModeAndCeiling:
 
         manual = "  - id: c\n    kind: manual\n    description: d\n"
         ok = self._md(tmp_path, [(n, "2027-01-01", manual) for n in range(1, 11)])
-        monkeypatch.setattr(dc, "_DECISIONS_MD_PATHS", [ok])
+        monkeypatch.setattr(dc, "decision_paths", lambda: [ok])
         failed: list[str] = []
         validate_reversal_stanzas(failed)
         assert failed == []
 
         over = self._md(tmp_path, [(n, "2027-01-01", manual) for n in range(1, 12)])
-        monkeypatch.setattr(dc, "_DECISIONS_MD_PATHS", [over])
+        monkeypatch.setattr(dc, "decision_paths", lambda: [over])
         failed = []
         validate_reversal_stanzas(failed)
         assert len(failed) == 1 and "2027-01-01" in failed[0] and "11 stanzas" in failed[0]

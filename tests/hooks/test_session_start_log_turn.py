@@ -44,7 +44,6 @@ def test_every_source_prints_one_pin_line_and_writes_nothing(tmp_path: Path, sou
             "HOME=" + str(tmp_path),
             bash,
             str(HOOK),
-            "--project-ref=ontheloop",
         ],
         input=stdin,
         cwd=tmp_path,
@@ -62,48 +61,23 @@ def test_every_source_prints_one_pin_line_and_writes_nothing(tmp_path: Path, sou
 def test_closed_stdin_and_no_arguments_still_exit_zero(tmp_path: Path) -> None:
     result = _run(HOOK, tmp_path)
     assert (result.returncode, result.stdout) == (0, "")
-    assert LINE.fullmatch(result.stderr)
+    first, _, rest = result.stderr.partition("\n")
+    assert LINE.fullmatch(first + "\n") and rest == REF_LINE
     assert list(tmp_path.iterdir()) == []
-
-
-def _ref_run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["bash", str(HOOK), *args],
-        stdin=subprocess.DEVNULL,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-
-
-def test_one_valid_ref_flag_prints_the_ref_line(tmp_path: Path) -> None:
-    result = _ref_run(tmp_path, "--project-ref=ontheloop")
-    assert (result.returncode, result.stdout) == (0, "")
-    assert result.stderr.endswith(REF_LINE) and result.stderr.count("\n") == 2
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ("--project-ref=a", "--project-ref=b"),
-        ("--project-ref=has space",),
-        ("--project-ref=-lead",),
-        ("--project-ref=",),
-        (),
-    ],
-)
-def test_no_two_or_malformed_ref_flags_print_no_ref_line(tmp_path: Path, args: tuple[str, ...]) -> None:
-    result = _ref_run(tmp_path, *args)
-    assert (result.returncode, result.stdout) == (0, "")
-    assert LINE.fullmatch(result.stderr)
 
 
 def test_the_hook_reads_no_stdin_and_runs_no_pass() -> None:
     body = HOOK.read_text(encoding="utf-8")
     commands = [line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    assert not any("read " in c or "cat" in c.split() or "python" in c or "record_turn" in c or "<<" in c for c in commands)
+    reader = '-I "$repo/scripts/settings/read_setting.py" "$repo/ontheloop/project.yaml" project.ref'
+    for c in commands:
+        if (
+            re.search(r"python3?\b|bin/venv-python|bounded \"\$candidate\"", c)
+            and "for candidate in" not in c
+            and "command -v" not in c
+        ):
+            assert c.count(reader) == 1, c
+    assert not any("read " in c or "cat" in c.split() or "record_turn" in c or "<<" in c for c in commands)
     assert 'git -C "$repo" rev-parse HEAD' in body
     assert 'git -C "$repo" merge-base HEAD origin/main' in body
     assert 'git -C "$repo" --no-optional-locks status --porcelain --untracked-files=no' in body

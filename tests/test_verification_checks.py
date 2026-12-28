@@ -10,9 +10,12 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 # ---------------------------------------------------------------------------
 # Module import
 # ---------------------------------------------------------------------------
+from scripts import verification_checks
 from scripts.verification_checks import (  # noqa: E402
     ALL_CHECK_TYPES,
     CANONICAL_SLOTS,
@@ -92,6 +95,13 @@ class TestCommandExitZeroCheck:
 
     def test_slot(self) -> None:
         assert CommandExitZeroCheck(name="x").slot == "command_exit_zero"
+
+    def test_failure_keeps_both_streams(self) -> None:
+        """pytest names its failures on stdout; a warning on stderr must not hide them (rec-6146)."""
+        script = "echo FAILED tests/a.py::t; echo a-plugin-warning >&2; exit 1"
+        result = CommandExitZeroCheck(name="t", command=["bash", "-c", script]).run()
+        assert result.actual == "FAILED tests/a.py::t\na-plugin-warning"
+        assert CommandExitZeroCheck(name="t", command=["bash", "-c", "echo only-err >&2; exit 1"]).run().actual == "only-err"
 
 
 # ---------------------------------------------------------------------------
@@ -385,3 +395,9 @@ def test_differential_admission_gate_admits_on_revert_fail() -> None:
     check = FileExistsCheck(name="vp7-check", path="/some/path")
     assert is_admitted(check, lambda c: CheckResult(status=CheckStatus.FAIL)) is True
     assert is_admitted(check, lambda c: CheckResult(status=CheckStatus.PASS)) is False
+
+
+def test_slot_count_guard_refuses_a_changed_vocabulary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(verification_checks, "SLOT_COUNT", 5)
+    with pytest.raises(ValueError, match="CD.29"):
+        verification_checks._assert_slot_count()

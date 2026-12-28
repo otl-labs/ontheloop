@@ -125,6 +125,10 @@ def content_length(headers: Sequence[tuple[str, str]]) -> int:
     return size
 
 
+class CutAfterHead(Exception):
+    """The exchange broke once the response head was relayed; only closing the connection can report it to the client."""
+
+
 class Proxy:
     def __init__(
         self, host: str, chat_path: str, auth: str, key: str | None, address: str | None, connect: Callable[[str, str], Any]
@@ -208,12 +212,12 @@ class Proxy:
                 continue
             kept.append(line)
         kept.append("Connection: close")
-        conn.sendall(("\r\n".join(kept) + "\r\n\r\n").encode("latin-1") + rest)
-        while True:
-            chunk = upstream.recv(65536)
-            if not chunk:
-                break
-            conn.sendall(chunk)
+        try:
+            conn.sendall(("\r\n".join(kept) + "\r\n\r\n").encode("latin-1") + rest)
+            while chunk := upstream.recv(65536):
+                conn.sendall(chunk)
+        except (OSError, ssl.SSLError) as exc:
+            raise CutAfterHead from exc
         try:
             return int(lines[0].split(" ")[1])
         except (IndexError, ValueError):
@@ -254,6 +258,9 @@ class Proxy:
             status = self.relay(conn, upstream)
             self.answered(status)
             return status
+        except CutAfterHead:
+            self.tally(outage=1, inflight=-1)
+            return 502
         except (OSError, ssl.SSLError):
             try:
                 conn.sendall(_own(502, "upstream-unreachable"))

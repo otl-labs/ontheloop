@@ -8,20 +8,22 @@ import subprocess
 import sys
 from pathlib import Path
 
-CONTRACT = "docs/contracts/coordinator.yaml"
-PROFILE_GLOB = "docs/contracts/coordinator-harness-*.yaml"
+from scripts.paths import CONTRACTS_REL, contract_rel, current
+
+CONTRACT = contract_rel("coordinator.yaml")
+PROFILE_GLOB = f"{CONTRACTS_REL}/coordinator-harness-*.yaml"
 HEADER = "# GENERATED from {path} at {sha} -- DO NOT EDIT\n"
 
 
 def _git(*args: str) -> bytes:
-    result = subprocess.run(["git", *args], capture_output=True)
+    result = subprocess.run(["git", *args], capture_output=True, cwd=current().project_root)
     if result.returncode != 0:
         raise FileNotFoundError(result.stderr.decode("utf-8", errors="replace").strip())
     return result.stdout
 
 
 def _sources(ref: str) -> list[str]:
-    names = _git("ls-tree", "--name-only", ref, "docs/contracts/").decode("utf-8", errors="replace").split("\n")
+    names = _git("ls-tree", "--name-only", ref, f"{CONTRACTS_REL}/").decode("utf-8", errors="replace").split("\n")
     profiles = sorted(n for n in names if n and fnmatch.fnmatchcase(n, PROFILE_GLOB))
     return [CONTRACT, *profiles]
 

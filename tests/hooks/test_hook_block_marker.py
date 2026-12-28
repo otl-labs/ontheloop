@@ -54,7 +54,7 @@ def test_fresh_branch_base_block_ends_with_its_marker(tmp_path: Path) -> None:
 
 def test_edit_scope_guard_unreadable_plan_ends_with_its_marker(tmp_path: Path) -> None:
     payload = {"tool_name": "Write", "tool_input": {"file_path": "x.txt"}}
-    env = {"CLAUDE_ACTIVE_PLAN": str(tmp_path / "missing-plan.yaml")}
+    env = {"CLAUDE_PROJECT_DIR": str(ROOT), "CLAUDE_ACTIVE_PLAN": str(tmp_path / "missing-plan.yaml")}
     _assert_marked(_run("edit_scope_guard", payload, env, tmp_path), "edit_scope_guard")
 
 
@@ -62,7 +62,8 @@ def test_edit_scope_guard_out_of_scope_path_ends_with_its_marker(tmp_path: Path)
     plan = tmp_path / "plan.yaml"
     plan.write_text("scope:\n  - file: allowed.txt\n", encoding="utf-8")
     payload = {"tool_name": "Write", "tool_input": {"file_path": "elsewhere.txt"}}
-    _assert_marked(_run("edit_scope_guard", payload, {"CLAUDE_ACTIVE_PLAN": str(plan)}, tmp_path), "edit_scope_guard")
+    env = {"CLAUDE_PROJECT_DIR": str(ROOT), "CLAUDE_ACTIVE_PLAN": str(plan)}
+    _assert_marked(_run("edit_scope_guard", payload, env, tmp_path), "edit_scope_guard")
 
 
 @pytest.mark.parametrize("stem", STEMS)
@@ -124,7 +125,7 @@ def test_rec_writer_tripwire_block_ends_with_its_marker(tmp_path: Path) -> None:
         [sys.executable, str(HOOKS / "rec_writer_tripwire.py")],
         input=json.dumps(payload),
         cwd=tmp_path,
-        env=_CLEAN_ENV,
+        env={**_CLEAN_ENV, "CLAUDE_PROJECT_DIR": str(ROOT)},
         capture_output=True,
         text=True,
         timeout=30,

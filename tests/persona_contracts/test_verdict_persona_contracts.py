@@ -7,6 +7,9 @@ from pathlib import Path
 
 import yaml
 
+from scripts.personas import scout_input
+from scripts.roadmap import plan_fingerprint
+
 ROOT = Path(__file__).resolve().parents[2]
 
 INDEX = "docs/contracts/executor-personas.yaml"
@@ -267,3 +270,21 @@ def test_plan_critic_reads_the_blind_kind_label() -> None:
     assert "kind-blind gate_rounds row" in span
     assert "--blind-drafts" in span
     assert "never re-run it" in span
+
+
+def test_decision_scout_prompt_names_only_projected_plan_fields() -> None:
+    contract = _load(PERSONAS["decision_scout"][0])
+    fields = {
+        k.removeprefix("PlanDocument."): v for k, v in plan_fingerprint.FIELD_CLASSES.items() if k.startswith("PlanDocument.")
+    }
+    visible = {f for f, cls in fields.items() if cls in scout_input._VISIBLE_CLASSES}
+    withheld = set(fields) - visible
+    assert visible and withheld
+    description = " ".join(contract["input_schema"]["properties"]["plan"]["description"].split())
+    template = contract["prompt_template"]
+    step_2 = " ".join(template[template.index("[step 2]") : template.index("[step 3]")].split())
+    for name in [*sorted(visible), *scout_input.SCOPE_KEYS]:
+        assert re.search(rf"\b{name}\b", description), name
+    for name in sorted(withheld):
+        for text in (description, step_2):
+            assert not re.search(rf"\b{name}\b", text), name

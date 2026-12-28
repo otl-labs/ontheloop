@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from scripts import contract_rules
 from scripts.checks import _common
 from scripts.checks.verification import proof_file
 from scripts.paths.roles import role_table
@@ -98,11 +99,62 @@ def shape_errors(proof: Any, slug: str) -> list[str]:
     return errors
 
 
-def implementation_flip(plan_rel: str, root: Path, ref: str) -> str | None:
+def parse_plan_text(text: str) -> Any:
+    """yaml.safe_load's verdict, through libyaml when the text holds no tab.
+
+    libyaml accepts a tab outside a quoted scalar (for example "a:\tb") where the pure loader raises ScannerError,
+    so tab-bearing text keeps the pure loader and a caller catching yaml.YAMLError reads yaml.safe_load's verdict.
+    """
+    if "\t" in text:
+        return yaml.safe_load(text)
+    return contract_rules.parse_yaml(text)
+
+
+def load_plan_file(path: Path) -> Any:
+    """parse_plan_text over one plan file, for a command that reads every plan."""
+    return parse_plan_text(path.read_text(encoding="utf-8"))
+
+
+def plan_logs(plan_rels: list[str], root: Path, ref: str) -> dict[str, list[str]] | None:
+    """Each plan's first-parent commits (newest first) from one git log; None when git rejects the call."""
+    if not plan_rels:
+        return {}
+    out = _git(
+        root,
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "--first-parent",
+        "--diff-merges=first-parent",
+        "--no-renames",
+        "--format=%x00%H",
+        "--name-only",
+        ref,
+        "--",
+        *plan_rels,
+    )
+    if out.returncode != 0:
+        return None
+    logs: dict[str, list[str]] = {rel: [] for rel in plan_rels}
+    for chunk in out.stdout.split("\x00"):
+        lines = chunk.splitlines()
+        if not lines:
+            continue
+        for line in lines[1:]:
+            if line in logs:
+                logs[line].append(lines[0])
+    return logs
+
+
+def implementation_flip(plan_rel: str, root: Path, ref: str, shas: list[str] | None = None) -> str | None:
     """The latest first-parent commit where implementation_declared reads true and its parent reads false."""
-    log = _git(root, "log", "--first-parent", "--format=%H", ref, "--", plan_rel)
-    for sha in log.stdout.split() if log.returncode == 0 else []:
-        if _common._plan_declared_at_ref(plan_rel, root, sha) and not _common._plan_declared_at_ref(plan_rel, root, f"{sha}^"):
+    if shas is None:
+        log = _git(root, "log", "--first-parent", "--format=%H", ref, "--", plan_rel)
+        shas = log.stdout.split() if log.returncode == 0 else []
+    for sha in shas:
+        if _common._plan_declared_at_ref(plan_rel, root, sha, parse_plan_text) and not _common._plan_declared_at_ref(
+            plan_rel, root, f"{sha}^", parse_plan_text
+        ):
             return sha
     return None
 
@@ -172,13 +224,23 @@ def row_errors(
     if set(steps) != set(gated):
         errors.append(f"rows cover steps {sorted(set(steps), key=str)}, the plan gates {sorted(gated)}")
     merge = proof.get("implementation_merge")
+    # On a pull request HEAD is the merge ref, which still holds branch commits the squash merge drops.
+    remedy = (
+        ""
+        if head == "HEAD"
+        else (
+            ": fetch and update origin/main; if it still fails, cite implementation_merge or another main commit, "
+            "never the proof PR's own commit (a squash merge drops it)"
+        )
+    )
+    ref = head if head == "HEAD" else f"the diff base {head}"
     for row in rows:
         sha, url = row.get("sha"), row.get("evidence_url")
         if isinstance(sha, str) and isinstance(merge, str):
             if not _is_ancestor(root, merge, sha):
                 errors.append(f"step {row.get('step')}: sha does not descend from implementation_merge")
             if not _is_ancestor(root, sha, head):
-                errors.append(f"step {row.get('step')}: sha is not an ancestor of {head}")
+                errors.append(f"step {row.get('step')}: sha is not an ancestor of {ref}{remedy}")
         if isinstance(url, str) and not any(p.fullmatch(url) for p in shapes):
             errors.append(f"step {row.get('step')}: evidence_url does not match a contract shape")
     if base_proof is not None:

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 import yaml
 
+from scripts.personas import execute, post_verdict, route
 from scripts.session import merge_checks as mc
 
 REQ = ["pr-validate", "terraform-validate"]
@@ -170,6 +175,21 @@ def test_pr_class() -> None:
     assert mc.pr_class(None) == "code"
 
 
+def test_persona_class_sorts_proof_only_diffs() -> None:
+    proof = "docs/plans/proof/x-1.yaml"
+    assert mc.persona_class([proof]) == "proof"
+    assert mc.persona_class([proof, "docs/plans/proof/y.yaml"]) == "proof"
+    assert mc.persona_class([proof, "docs/plans/PLAN-x.yaml"]) == "plan"
+    assert mc.persona_class([proof, "scripts/a.py"]) == "code"
+    for bad in ("docs/plans/proof/a/b.yaml", "docs/plans/proof/X.yaml", "docs/plans/proof/x.txt", "docs/plans/proof/x.yaml\n"):
+        assert mc.persona_class([bad]) == "plan"
+    assert mc.persona_class([]) == "code" and mc.persona_class(None) == "code"
+    assert mc.persona_class(["docs/plans/proof/gone.yaml", proof]) == "proof"
+    assert mc.persona_class([proof, "scripts/x.py"]) == "code"
+    every = mc.verdict_sources(_config(scout="actions", critic="actions"))
+    assert mc.persona_checks(every, "proof") == []
+
+
 def test_persona_checks_per_class() -> None:
     both = mc.verdict_sources(_config(scout="actions", critic="actions"))
     assert mc.persona_checks(both, "plan") == ["persona-verdict/decision_scout", "persona-verdict/plan_critic"]
@@ -226,6 +246,22 @@ def _cfg(*rows: str) -> str:
 
 def _row(defaults: str) -> str:
     return f"  - id: gates.verdict_app.app_id\n    defaults: {defaults}\n"
+
+
+def test_positive_int_row_reads_the_agent_user_row() -> None:
+    def agent(defaults: str) -> str:
+        return f"settings:\n  - id: {mc.AGENT_USER_ROW}\n    defaults: {defaults}\n"
+
+    assert mc.positive_int_row(agent("{local: null, cloud: null}"), mc.AGENT_USER_ROW) is None
+    assert mc.positive_int_row(agent("{local: 42, cloud: 42}"), mc.AGENT_USER_ROW) == 42
+    dup = agent("{local: 1, cloud: 1}") + agent("{local: 1, cloud: 1}")[len("settings:\n") :]
+    assert mc.positive_int_row(dup, mc.AGENT_USER_ROW) == f"{mc.AGENT_USER_ROW} appears more than once"
+    both = agent("{local: 42, cloud: 42}") + f"  - id: {mc.VERDICT_APP_ROW}\n    defaults: {{local: 7, cloud: 7}}\n"
+    assert mc.positive_int_row(both, mc.AGENT_USER_ROW) == 42
+    assert mc.positive_int_row(both, mc.VERDICT_APP_ROW) == 7
+    assert mc.positive_int_row(_cfg("  - id: other\n"), mc.AGENT_USER_ROW) is None
+    twice = _cfg(_row("{local: 1, cloud: 1}") + _row("{local: 1, cloud: 1}"))
+    assert mc.verdict_app_id(twice) == "gates.verdict_app.app_id appears more than once"
 
 
 def test_verdict_app_id_reads_the_row() -> None:
@@ -319,3 +355,112 @@ def test_fingerprint_personas_are_plan_class() -> None:
 def test_trigger_keyed_personas_are_a_closed_plan_class_list() -> None:
     assert mc.TRIGGER_KEYED_PERSONAS == frozenset({"decision_scout", "plan_critic"})  # count-coupling-ok: a closed allowlist
     assert all(mc.PERSONA_CLASSES.get(p) == "plan" for p in mc.TRIGGER_KEYED_PERSONAS)
+
+
+def test_persona_pins_pin_the_gate_check_to_the_verdict_app() -> None:
+    assert mc.persona_pins([mc.GATE_CHECK, "pr-validate"], 7) == {mc.GATE_CHECK: 7}
+    unpinned = [run(mc.GATE_CHECK)]
+    assert mc.verdict([mc.GATE_CHECK], unpinned, 1, pins={mc.GATE_CHECK: 7}).kind == mc.REFUSE
+
+
+def _advisory(*defaults: str, persona: str = "code_reviewer") -> str:
+    return _cfg(*(f"  - id: gates.{persona}.advisory_runs\n    defaults: {d}\n" for d in defaults))
+
+
+def test_advisory_runs_reads_enabled_disabled_absent_and_bad_rows() -> None:
+    on, off = "{local: enabled, cloud: enabled}", "{local: disabled, cloud: disabled}"
+    read = lambda text: mc.advisory_runs(text, "code_reviewer")[0]  # noqa: E731
+    assert read(_advisory(on)) == "enabled" and read(_advisory(off)) == "disabled"
+    assert read("settings: []\n") == "enabled"
+    for text in (
+        "a: [",
+        "other: 1\n",
+        _advisory(on, on),
+        _advisory("{local: enabled, cloud: disabled}"),
+        _advisory("{local: on, cloud: on}"),
+    ):
+        state, reason = mc.advisory_runs(text, "code_reviewer")
+        assert state == "bad" and reason
+
+    bad = _advisory("{local: off, cloud: off}")
+    assert mc.runs_switched_off(_advisory(on), _advisory(off)) == ["code_reviewer"]
+    assert mc.runs_switched_off(_advisory(on), bad) == ["code_reviewer"]
+    assert mc.runs_switched_off(_advisory(off), bad) == ["code_reviewer"]
+    assert mc.runs_switched_off("settings: []\n", _advisory(off)) == ["code_reviewer"]
+    for base, head in ((_advisory(off), _advisory(on)), (_advisory(off), _advisory(off)), (bad, bad)):
+        assert mc.runs_switched_off(base, head) == []
+
+
+_CRITIC = "persona-verdict/plan_critic"
+
+
+def _judged(ident: int, title: str, conclusion: str) -> dict[str, object]:
+    return app_run(_CRITIC, conclusion=conclusion, run_id=ident, started=f"2026-12-0{ident}T10:00:00Z") | {
+        "output": {"title": title}
+    }
+
+
+_REVISE = ("verdict REVISE", "failure")
+_PROCEED = ("verdict PROCEED", "success")
+_NO_RESULT = ("no result", "failure")
+_OVERRIDDEN = ("REVISE overridden by op", "success")
+
+
+@pytest.mark.parametrize(
+    ("history", "kind"),
+    [
+        ((_REVISE, _PROCEED), mc.REFUSE),
+        ((_REVISE, _NO_RESULT, _PROCEED), mc.REFUSE),
+        ((_PROCEED, _REVISE, _PROCEED), mc.REFUSE),
+        ((_NO_RESULT, _PROCEED), mc.CLEAR),
+        ((_REVISE, _OVERRIDDEN), mc.CLEAR),
+        ((_REVISE, _PROCEED, _OVERRIDDEN), mc.CLEAR),
+        ((_OVERRIDDEN, _REVISE), mc.REFUSE),
+    ],
+)
+def test_a_later_proceed_on_the_same_head_does_not_clear_a_revise(history: tuple[tuple[str, str], ...], kind: str) -> None:
+    runs = [_judged(i, title, conclusion) for i, (title, conclusion) in enumerate(history, 1)]
+    result = mc.verdict([_CRITIC], runs, len(runs), pins={_CRITIC: _APP})
+    assert result.kind == kind
+    held = kind == mc.REFUSE and history[-1][1] == "success"
+    assert any("a later run does not clear it" in r for r in result.reasons) == held
+
+
+def test_only_a_pinned_persona_check_holds_an_earlier_verdict() -> None:
+    gate = [
+        dict(_judged(1, *_REVISE), name=mc.GATE_CHECK),
+        dict(_judged(2, "persona gate passed", "success"), name=mc.GATE_CHECK),
+    ]
+    gate[0]["output"] = {"title": "persona gate failed"}
+    assert mc.verdict([mc.GATE_CHECK], gate, 2, pins={mc.GATE_CHECK: _APP}).kind == mc.CLEAR
+    unpinned = [run("pr-validate", "failure", run_id=1) | {"output": {"title": "verdict REVISE"}}]
+    unpinned.append(run("pr-validate", started="2026-12-02T10:00:00Z", run_id=2) | {"output": {"title": "verdict PROCEED"}})
+    assert mc.verdict(["pr-validate"], unpinned, 2).kind == mc.CLEAR
+
+
+def test_post_verdict_titles_hold_or_release_as_the_rule_reads_them() -> None:
+    root = Path(__file__).resolve().parents[1]
+    assert route.VERDICT_TITLE is mc.VERDICT_TITLE
+
+    def judged(verdict: str) -> str:
+        result = {"route": "canary_persona", "exit_code": 0, "stdout": json.dumps({"verdict": verdict})}
+        with patch.object(execute, "schema_for", return_value={"type": "object"}):
+            return post_verdict.judge(root, "canary_persona", result, True)[1]
+
+    approved = {"approver": "op", "approved_at": "2026-12-22T00:00:00Z", "url": "u", "run_id": "1"}
+    released = post_verdict._override_form(approved, "REVISE", ["x"], "record")[0]
+    dispositioned = post_verdict._override_form(approved, "FLAGS_FOUND", ["x"], "record")[0]
+    revise = _judged(1, judged("REVISE"), "failure")
+    assert judged("REVISE").startswith(mc.VERDICT_TITLE) and judged("PROCEED").startswith(mc.VERDICT_TITLE)
+    assert not post_verdict.judge(root, "canary_persona", None, True)[1].startswith(mc.VERDICT_TITLE)
+    for title in (released, dispositioned):
+        later = _judged(2, title, "success")
+        assert mc.standing([revise, later]) is later
+    assert mc.standing([revise, _judged(2, judged("PROCEED"), "success")]) is revise
+    for output in (None, "x", {"title": None}, {"title": 5}):
+        untitled = _judged(2, "", "success") | {"output": output}
+        assert mc.standing([revise, untitled]) is revise
+        bare = revise | {"output": output}
+        later = _judged(2, judged("PROCEED"), "success")
+        assert mc.standing([bare, later]) is later
+    assert mc.standing([]) is None

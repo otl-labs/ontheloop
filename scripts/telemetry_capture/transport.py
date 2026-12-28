@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from scripts.aws_profile import DEFAULT_SSO_PROFILE, resolve_aws_profile
+from scripts.aws_profile import pinned_profile
 from scripts.telemetry_capture.state import CaptureState
 from src.common.ducklake_reader_client import API_URL_PARAMETER_PREFIX, api_transport, signing_scope
 from src.telemetry.blobs import blob_row
@@ -200,7 +200,7 @@ def make_client(
     sleep: Callable[[float], None] = time.sleep,
     rng: Callable[[], float] = random.random,
 ) -> WriterClient:
-    """The production client: botocore SigV4 under the pinned agent_platform profile, every call clamped to the budget.
+    """The production client: botocore SigV4 under the profile in clouds.aws.profile, every call clamped to the budget.
 
     The ambient AWS_PROFILE is not honoured, so an ADMIN environment still signs as PlatformDev; environment keys (CI) and
     Lambda keep the default chain.
@@ -223,7 +223,7 @@ def make_client(
     core = botocore.session.get_session()
     core.set_default_client_config(Config(retries={"total_max_attempts": 1}, connect_timeout=timeout, read_timeout=timeout))
     try:
-        session = boto3.Session(botocore_session=core, profile_name=resolve_aws_profile(DEFAULT_SSO_PROFILE))
+        session = boto3.Session(botocore_session=core, profile_name=pinned_profile())
         credentials = session.get_credentials()
         if credentials is None:
             raise CaptureUnavailable("no_credentials")

@@ -2,8 +2,8 @@
 tests/session/postflight/test_metrics_housekeeping.py (rec-2709 Wave 10).
 
 Split from the former tests/test_session_postflight.py monolith: TestMetricsMode,
-TestPruneTelemetryLogs, TestStageDocumentDerivedTables. Uses patch.object(_common, "LOGS_DIR"/
-"ARCHIVE_DIR"/"ROOT") -- imports the REAL scripts.postflight._common.
+TestPruneTelemetryLogs, TestStageDocumentDerivedTables. Log and config files are planted under
+the fixture project, which is what the package resolves its paths against.
 """
 
 from __future__ import annotations
@@ -14,7 +14,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.postflight import _common
+from scripts.session.session_logs import METRICS_LOG_NAME, PLAN_AUDIT_LOG_NAME, log_path
+from scripts.sync.ops import cache_path
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 from tests.fixtures.session_postflight_module import postflight as _postflight
 
 
@@ -38,96 +40,83 @@ class TestMetricsMode:
         assert rc == 0
 
 
+def _plant(path: Path, *lines: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_prune_covers_the_runtime_logs_and_spares_the_caches(fixture_project: Path) -> None:  # noqa: F811
+    old = json.dumps({"date": "2020-01-01", "timestamp": "2020-01-01T00:00:00Z"})
+    logs = [_plant(log_path(name), old) for name in (METRICS_LOG_NAME, PLAN_AUDIT_LOG_NAME)]
+    caches = [_plant(cache_path(table), old) for table in ("ops_decisions", "ops_priority_queue", "ops_execution_plans")]
+    old_home = _plant(fixture_project / "logs" / METRICS_LOG_NAME, old)
+    result = _postflight.prune_telemetry_logs(max_age_days=90)
+    assert result == {"pruned": [METRICS_LOG_NAME, PLAN_AUDIT_LOG_NAME], "skipped": []}
+    assert [path.read_text(encoding="utf-8") for path in logs] == ["", ""]
+    assert len(list((logs[0].parent / "archive").glob("*.jsonl"))) == 2
+    assert [path.read_text(encoding="utf-8") for path in [*caches, old_home]] == [old + "\n"] * 4
+
+
 class TestPruneTelemetryLogs:
     """Tests for prune_telemetry_logs and helpers."""
 
-    def test_prune_moves_old_entries(self, tmp_path: Path) -> None:
-        logs = tmp_path / "logs"
-        logs.mkdir()
-        archive = logs / "archive"
+    def test_prune_moves_old_entries(self, fixture_project: Path) -> None:  # noqa: F811
         old_line = json.dumps({"date": "2020-01-01", "msg": "old"})
         new_line = json.dumps({"date": "2099-12-31", "msg": "new"})
-        (logs / ".test-log.jsonl").write_text(f"{old_line}\n{new_line}\n", encoding="utf-8")
-        with (
-            patch.object(_common, "LOGS_DIR", logs),
-            patch.object(_common, "ARCHIVE_DIR", archive),
-        ):
-            result = _postflight.prune_telemetry_logs(max_age_days=90)
-        assert ".test-log.jsonl" in result["pruned"]
-        remaining = (logs / ".test-log.jsonl").read_text(encoding="utf-8")
+        log = _plant(log_path(METRICS_LOG_NAME), old_line, new_line)
+        archive = log.parent / "archive"
+        result = _postflight.prune_telemetry_logs(max_age_days=90)
+        assert METRICS_LOG_NAME in result["pruned"]
+        remaining = log.read_text(encoding="utf-8")
         assert "2099-12-31" in remaining
         assert "2020-01-01" not in remaining
         archived = list(archive.glob("*.jsonl"))
         assert len(archived) == 1
         assert "2020-01-01" in archived[0].read_text(encoding="utf-8")
 
-    def test_prune_skips_directories(self, tmp_path: Path) -> None:
-        logs = tmp_path / "logs"
-        logs.mkdir()
-        (logs / "archive").mkdir()
-        (logs / "transcripts").mkdir()
-        (logs / ".keep.jsonl").write_text(
-            json.dumps({"date": "2099-01-01"}) + "\n",
-            encoding="utf-8",
-        )
-        with (
-            patch.object(_common, "LOGS_DIR", logs),
-            patch.object(_common, "ARCHIVE_DIR", logs / "archive"),
-        ):
-            result = _postflight.prune_telemetry_logs(max_age_days=90)
-        assert ".keep.jsonl" in result["skipped"]
+    def test_prune_skips_directories(self, fixture_project: Path) -> None:  # noqa: F811
+        log = _plant(log_path(METRICS_LOG_NAME), json.dumps({"date": "2099-01-01"}))
+        (log.parent / "archive").mkdir()
+        (log.parent / "transcripts").mkdir()
+        result = _postflight.prune_telemetry_logs(max_age_days=90)
+        assert result == {"pruned": [], "skipped": [METRICS_LOG_NAME]}
 
-    def test_prune_handles_no_logs_dir(self, tmp_path: Path) -> None:
-        missing = tmp_path / "nope"
-        with patch.object(_common, "LOGS_DIR", missing):
-            result = _postflight.prune_telemetry_logs(max_age_days=30)
+    def test_prune_handles_no_logs_dir(self, fixture_project: Path) -> None:  # noqa: F811
+        result = _postflight.prune_telemetry_logs(max_age_days=30)
         assert result == {"pruned": [], "skipped": []}
+        assert not (fixture_project / "logs").exists()
+        assert not log_path(METRICS_LOG_NAME).parent.exists()
 
-    def test_prune_uses_timestamp_field(self, tmp_path: Path) -> None:
-        logs = tmp_path / "logs"
-        logs.mkdir()
-        archive = logs / "archive"
+    def test_prune_uses_timestamp_field(self, fixture_project: Path) -> None:  # noqa: F811
         old = json.dumps({"timestamp": "2020-06-15T12:00:00Z", "v": 1})
         new = json.dumps({"timestamp": "2099-06-15T12:00:00Z", "v": 2})
-        (logs / ".ts-log.jsonl").write_text(f"{old}\n{new}\n", encoding="utf-8")
-        with (
-            patch.object(_common, "LOGS_DIR", logs),
-            patch.object(_common, "ARCHIVE_DIR", archive),
-        ):
-            result = _postflight.prune_telemetry_logs(max_age_days=90)
-        assert ".ts-log.jsonl" in result["pruned"]
+        _plant(log_path(PLAN_AUDIT_LOG_NAME), old, new)
+        result = _postflight.prune_telemetry_logs(max_age_days=90)
+        assert PLAN_AUDIT_LOG_NAME in result["pruned"]
 
-    def test_prune_preserves_malformed_lines(self, tmp_path: Path) -> None:
-        logs = tmp_path / "logs"
-        logs.mkdir()
-        archive = logs / "archive"
+    def test_prune_preserves_malformed_lines(self, fixture_project: Path) -> None:  # noqa: F811
         bad_line = "NOT JSON"
         old = json.dumps({"date": "2020-01-01", "x": 1})
-        (logs / ".bad.jsonl").write_text(f"{bad_line}\n{old}\n", encoding="utf-8")
-        with (
-            patch.object(_common, "LOGS_DIR", logs),
-            patch.object(_common, "ARCHIVE_DIR", archive),
-        ):
-            result = _postflight.prune_telemetry_logs(max_age_days=90)
-        assert ".bad.jsonl" in result["pruned"]
-        remaining = (logs / ".bad.jsonl").read_text(encoding="utf-8")
+        log = _plant(log_path(METRICS_LOG_NAME), bad_line, old)
+        result = _postflight.prune_telemetry_logs(max_age_days=90)
+        assert METRICS_LOG_NAME in result["pruned"]
+        remaining = log.read_text(encoding="utf-8")
         assert "NOT JSON" in remaining
 
-    def test_load_max_age_days_default(self) -> None:
-        with patch.object(_common, "ROOT", Path("/nonexistent")):
-            val = _postflight._load_max_age_days()
+    def test_load_max_age_days_default(self, fixture_project: Path) -> None:  # noqa: F811
+        val = _postflight._load_max_age_days()
         assert val == _postflight.DEFAULT_MAX_AGE_DAYS
 
-    def test_load_max_age_days_from_yaml(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
+    def test_load_max_age_days_from_yaml(self, fixture_project: Path) -> None:  # noqa: F811
+        config_dir = fixture_project / "config"
         config_dir.mkdir()
         cfg = config_dir / "config.yaml"
         cfg.write_text(
             "telemetry:\n  max_age_days: 45\n",
             encoding="utf-8",
         )
-        with patch.object(_common, "ROOT", tmp_path):
-            val = _postflight._load_max_age_days()
+        val = _postflight._load_max_age_days()
         assert val == 45
 
     def test_run_metrics_calls_prune(self, capsys: pytest.CaptureFixture) -> None:

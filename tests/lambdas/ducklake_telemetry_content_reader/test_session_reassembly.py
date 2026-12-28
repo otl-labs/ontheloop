@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -162,3 +162,31 @@ def test_tool_output_is_skipped_unless_included() -> None:
         assert all(r["purpose"] != "tool_output" for r in without["rows"])
         assert len(with_all["rows"]) == len(without["rows"]) + 1
         assert without["total_rows"] == with_all["total_rows"] and without["next_offset"] is None
+
+
+_OTHER_TEXT = {"content": "other text", "content_sha256": "f" * 64, "content_bytes": 10}
+
+
+@pytest.mark.parametrize(
+    "kept_form, later_form, served_text",
+    [
+        ({}, _OTHER_TEXT, True),
+        ({}, {"origin": "another"}, True),
+        ({"content": None, "content_omitted_reason": "withheld_by_policy"}, {"content_omitted_reason": None}, False),
+    ],
+    ids=["another-text", "same-text-another-column", "withheld-row-kept"],
+)
+def test_a_conflicted_grain_key_serves_the_kept_rows_text(
+    kept_form: dict[str, Any], later_form: dict[str, Any], served_text: bool
+) -> None:
+    with chain.loaded("corpus:close_cancelled_mid_stream", True) as (con, rows, ids):
+        stored = next(r for r in rows["telemetry_transcripts"] if r["session_id"] == ids["root"] and r["content"] is not None)
+        kept = dict(stored, event_id="0" * 26, **kept_form)
+        later = dict(stored, event_id="0" * 26, **later_form)
+        later["created_timestamp"] = stored["created_timestamp"] + timedelta(seconds=5)
+        db.insert_rows(con, "telemetry_transcripts", [kept, later])
+        (page,) = _pages(con, ids["root"], 2000)
+        (served,) = [r for r in page["rows"] if _key(r) == _key(kept)]
+        assert served["text"] == (mask(stored["content"], "read_masked").text if served_text else None)
+        assert [c["event_id"] for c in page["conflicts"]] == [kept["event_id"]]
+        assert page["total_rows"] == len(page["rows"])

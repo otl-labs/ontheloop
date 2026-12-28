@@ -65,7 +65,7 @@ class _Case:
         return number, sha
 
     def checks(self, sha: str, persona_runs: list[dict] | None) -> None:
-        self.f.set_checks(sha, [*self.f.green_runs(), *(persona_runs or [])])
+        self.f.set_checks(sha, [*self.f.green_runs(fx.VERDICT_APP_ID), *(persona_runs or [])])
 
     def switch_pr(self, persona: str, value: str, persona_runs: list[dict] | None = None) -> tuple[int, str]:
         number = next(self.counter)  # type: ignore[call-overload]
@@ -126,6 +126,15 @@ def test_plan_critic_needs_its_check_on_a_plans_only_pr_and_a_code_pr_is_unaffec
     assert case.go(n, sha).returncode == 0
     n, sha = case.pr(rel="src/code.py")
     assert case.go(n, sha).returncode == 0
+
+
+def test_plan_critic_check_is_not_required_on_a_proof_only_pr(case: _Case) -> None:
+    case.set_main(plan_critic="actions")
+    n, sha = case.pr(rel="docs/plans/proof/x.yaml")
+    r = case.go(n, sha)
+    assert (r.returncode, r.stderr) == (0, "")
+    n, sha = case.pr(rel="docs/plans/PLAN-x.yaml")
+    assert case.go(n, sha).returncode == 2
 
 
 def test_a_mixed_pr_counts_as_code(case: _Case) -> None:
@@ -220,7 +229,7 @@ def test_nothing_local_turns_a_refusal_into_an_allow(case: _Case) -> None:
     case.set_main(code_reviewer="actions")
     n, sha = case.pr()
     (case.project / fx.CONFIG_REL).parent.mkdir(parents=True, exist_ok=True)
-    (case.project / fx.CONFIG_REL).write_text(fx.config_text(), encoding="utf-8")
+    (case.project / fx.CONFIG_REL).write_text(fx.local_config_text(), encoding="utf-8")
     env = {"OTL_CODE_REVIEWER_VERDICT_SOURCE": "in_session", "OTL_VERDICT_SOURCE": "in_session"}
     r = case.go(n, sha, env=env, verdictSource="in_session", skipPersonaLeg=True)
     assert r.returncode == 2 and _CODE in r.stderr

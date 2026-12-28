@@ -35,21 +35,23 @@ def run_covers(api: Any, head: str) -> Optional[bool]:
 
 def range_merges(api: Any, git: Git, head: str, *, parse_trailer: Callable[[str], list[str]]) -> dict[str, Any]:
     rng = range_context.compute_range(
-        api, git, head, range_context.CI_SLUG, recorded_range=os.environ.get(batch_range.RECORD_ENV)
+        api, git, head, range_context.CI_SLUG, recorded_range=os.environ.get(batch_range.RECORD_ENV), settled=True
     )
-    prev, status = rng["prev"], rng["range_status"]
     merges: list[dict[str, Any]] = []
-    if status != "unresolved":
-        try:
-            for sha in [c for c in reversed(rng["commits"]) if c != head]:
-                if status in ("recorded", "widened") and lg.full_tier_state(api, sha) == _STARTED:
-                    continue
-                ids = parse_trailer(git.out("log", "-1", "--format=%B", sha))
-                if ids:
-                    merges.append({"sha": sha, "ids": ids})
-        except GateError:
-            return {"prev": prev, "range_status": "unresolved", "merges": []}
-    return {"prev": prev, "range_status": status, "merges": merges}
+    try:
+        if rng["range_status"] == "recorded" and lg.full_tier_state(api, rng["prev"], settled=True) != _STARTED:
+            # a re-run since the record was written took the recorded prev's settled full tier away
+            rng = range_context.compute_range(api, git, head, range_context.CI_SLUG, settled=True)
+        walked = rng["commits"] if rng["range_status"] != "unresolved" else []
+        for sha in [c for c in reversed(walked) if c != head]:
+            if rng["range_status"] != "resolved" and lg.full_tier_state(api, sha, settled=True) == _STARTED:
+                continue
+            ids = parse_trailer(git.out("log", "-1", "--format=%B", sha))
+            if ids:
+                merges.append({"sha": sha, "ids": ids})
+    except GateError:
+        return {"prev": rng["prev"], "range_status": "unresolved", "merges": []}
+    return {"prev": rng["prev"], "range_status": rng["range_status"], "merges": merges}
 
 
 def extend_census(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from scripts.checks import _common, registry
+from scripts.checks._source_roots import source_dirs
 
 
 @registry.register("validate_decisions_local_writes", owner="platform")
@@ -29,15 +30,28 @@ def validate_decisions_local_writes(failed: list[str]) -> None:
         scripts_dir / "ops_data_portal.py",
         scripts_dir / "sync" / "ops.py",
     }
+    accessor = r"""(?:\w+\.)*(?:decisions_jsonl\(\)|cache_path\(\s*["']ops_decisions["']\s*\))"""
+    mode = r"""["'][rbt]*[awx+][rwxabt+]*["']"""
+    helpers = r"(?:_append_to_local_jsonl|_write_rows_to_local|upsert_cache_row)"
+    # One character or bracketed group of call arguments, so a wrapped helper call stays inside its own brackets.
+    argument = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))"
+    writes = [
+        rf"{{path}}\.(?:open\([^)]*{mode}|write_text\(|write_bytes\()",
+        rf"\bopen\(\s*{{path}}\s*,[^)]*{mode}",
+        rf"{helpers}\({argument}*?{{path}}",
+    ]
+    alias = rf"\b(?P<alias>\w+)\s*(?::[^=\n]+)?=\s*{accessor}.*?"
     _PATTERNS = [
         re.compile(r'\.decisions-index\.jsonl.*open\(.*["\'][aw]["\']', re.DOTALL),
         re.compile(r'DECISIONS_JSONL\.open\(["\'][aw]["\']'),
         re.compile(r'decisions.index\.jsonl.*["\'][aw]["\']'),
+        *(re.compile(w.replace("{path}", accessor)) for w in writes),
+        *(re.compile(alias + w.replace("{path}", r"\b(?P=alias)\b"), re.DOTALL) for w in writes),
     ]
     errors: list[str] = []
     scanned = 0
 
-    search_dirs = [scripts_dir]
+    search_dirs = [_common.ROOT / d for d in source_dirs(_common.ROOT, skip=("src",))]
     if personal_dir.exists():
         search_dirs.append(personal_dir)
 

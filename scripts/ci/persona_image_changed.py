@@ -24,6 +24,7 @@ EXTRA = (
     "src/persona_hosts/",
     "src/turn_capture/host_run.py",
     "scripts/personas/telemetry_rows.py",
+    "scripts/personas/local_run.py",
     "tests/persona_hosts/",
     "tests/fixtures/persona_backends/",
 )

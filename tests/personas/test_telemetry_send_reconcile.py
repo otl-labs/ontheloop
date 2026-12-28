@@ -5,14 +5,14 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from typing import Any
 
 import pytest
 
 from scripts.personas import telemetry_send_reconcile as rec
-from tests.personas.telemetry_send_fakes import ts
+from tests.personas.telemetry_send_fakes import github_runs, ts
 
 T0 = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
 T1 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
@@ -23,6 +23,7 @@ class Fake:
     def __init__(self) -> None:
         self.runs: list[dict[str, Any]] = []
         self.logs: list[str] = []
+        self.sweep_status: dict[int, str] = {}
         self.fail: str | None = None
         self.total_extra = 0
         self.roots: list[str] = []
@@ -53,7 +54,14 @@ class Fake:
             page = self.runs if "page=1" in url else []
             return 200, json.dumps({"total_count": n + self.total_extra, "workflow_runs": page}).encode()
         if "persona-telemetry-send.yml/runs" in url:
-            sweeps = [{"id": 5000 + i, "created_at": f"2026-11-27T{11 + i:02d}:00:00Z"} for i in range(len(self.logs))]
+            sweeps = [
+                {
+                    "id": 5000 + i,
+                    "status": self.sweep_status.get(i, "completed"),
+                    "created_at": f"2026-11-27T{11 + i:02d}:00:00Z",
+                }
+                for i in range(len(self.logs))
+            ]
             return 200, json.dumps({"total_count": len(sweeps), "workflow_runs": sweeps if "page=1" in url else []}).encode()
         if "/jobs?" in url:
             i = int(url.split("/runs/")[1].split("/")[0]) - 5000
@@ -160,6 +168,15 @@ def test_reconcile_admit_filter_and_last_token_wins(fake, capsys):
     assert "deferred_at_close=0" in out and "delivered=1" in out
 
 
+def test_last_tokens_keeps_completed_sweeps_without_the_status_filter(fake):
+    fake.logs = [_log((1, "sent")), _log((1, "deferred"), (2, "sent"))]
+    fake.sweep_status = {1: "in_progress"}
+    assert rec.last_tokens("otl-labs/ontheloop", "tok", T0) == {"1": "sent"}
+    listings = [p for p in fake.paths if "persona-telemetry-send.yml/runs" in p]
+    assert listings and all("status=" not in p and "branch=main" in p for p in listings)
+    assert not [p for p in fake.paths if "/runs/5001/" in p]
+
+
 def test_job_log_accepts_direct_200_body(fake, capsys):
     fake.run(1)
     fake.run(2)
@@ -221,3 +238,26 @@ def test_listed_runs_keeps_completed_rows_without_the_status_filter(fake) -> Non
     fake.run(2, status="in_progress")
     assert rec.listed_runs("otl-labs/ontheloop", "tok", T0, T1) == {"1"}
     assert [p for p in fake.paths if "persona-verdict.yml/runs" in p] and all("status=" not in p for p in fake.paths)
+
+
+@pytest.mark.parametrize("count", [1000, 1064])
+def test_a_listing_past_the_search_cap_is_a_failed_read(monkeypatch, capsys, count) -> None:
+    fake = Fake()
+    for rid in range(1, count + 1):
+        fake.run(rid)
+    monkeypatch.setattr(rec, "request", github_runs(fake.runs))
+    with pytest.raises(rec.ReadFailed):
+        rec.listed_runs("otl-labs/ontheloop", "tok", T0, T1)
+    code, out = _run(fake, capsys)
+    assert code == 1 and "error=read_failed" in out
+
+
+def test_window_over_one_thousand_runs_is_listed_in_full(monkeypatch) -> None:
+    fake = Fake()
+    for rid in range(1, 1201):
+        fake.run(rid, created_at=(T1 - timedelta(seconds=72 * rid)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    fake.run(1201, created_at="2026-11-28T10:00:00Z")
+    monkeypatch.setattr(rec, "request", github_runs(fake.runs))
+    assert rec.listed_runs("otl-labs/ontheloop", "tok", T0, T1) == {str(rid) for rid in range(1, 1201)}
+    rows = [r["id"] for r in rec.window_rows("otl-labs/ontheloop", "tok", T0, T1)]
+    assert sorted(rows) == list(range(1, 1202))

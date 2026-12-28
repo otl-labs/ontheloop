@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from scripts.aws_profile import resolve_aws_profile
+from scripts.aws_profile import pinned_profile
 from scripts.telemetry_capture import capture_warning, cursor_tree, producer, state, verify_due
 from scripts.telemetry_capture.state import CHECK, OPERATOR, CaptureState, state_dir
 from scripts.telemetry_capture.transport import Budget
@@ -118,11 +118,11 @@ class CountingReader:
 
 
 def credentials_available() -> bool:
-    """transport.make_client's credential resolution: a boto3 Session under resolve_aws_profile() with frozen credentials."""
+    """transport.make_client's credential resolution: a boto3 Session under pinned_profile() with frozen credentials."""
     try:
         import boto3  # noqa: PLC0415
 
-        credentials = boto3.Session(profile_name=resolve_aws_profile()).get_credentials()
+        credentials = boto3.Session(profile_name=pinned_profile()).get_credentials()
         if credentials is None:
             return False
         credentials.get_frozen_credentials()
@@ -132,10 +132,9 @@ def credentials_available() -> bool:
 
 
 def acceptance_for(cls: str) -> str:
-    return (
-        'AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_capture verify --tree "$(ls -t '
-        f'~/.claude/projects/*/*.jsonl | head -1)" --no-alarms --assert-zero {cls}'
-    )
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('telemetry_verify', '--assert-class-zero')} {cls} --tree latest"
 
 
 def closes_of(expected: Any, session_id: str) -> dict[str, str]:

@@ -408,6 +408,48 @@ def test_gh_api_helper_builds_the_rest_call(monkeypatch: pytest.MonkeyPatch) -> 
         wd.gh_api("GET", "repos/x/y")
 
 
+@pytest.mark.parametrize(
+    ("method", "failures", "calls", "ok"),
+    [
+        ("GET", ["gh: Server Error (HTTP 502)"], 2, True),
+        ("GET", ["unexpected end of JSON input"], 2, True),
+        ("GET", ["gh: Server Error (HTTP 502)"] * 3, 3, False),
+        ("GET", ["gh: Not Found (HTTP 404)"], 1, False),
+        ("GET", ["gh: rate limit exceeded (HTTP 403)"], 1, False),
+        ("POST", ["gh: Server Error (HTTP 502)"], 1, False),
+        ("PATCH", ["unexpected end of JSON input"], 1, False),
+    ],
+)
+def test_gh_api_retries_transient_5xx_on_get_only(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    method: str,
+    failures: list[str],
+    calls: int,
+    ok: bool,
+) -> None:
+    seen: list = []
+    slept: list = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd)
+        if len(seen) <= len(failures):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=failures[len(seen) - 1])
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr(wd.subprocess, "run", fake_run)
+    monkeypatch.setattr("time.sleep", slept.append)
+    if ok:
+        assert wd.gh_api(method, "repos/x/y") == {"ok": True}
+    else:
+        with pytest.raises(wd.GhError, match=re.escape(failures[-1])):
+            wd.gh_api(method, "repos/x/y")
+    assert len(seen) == calls and slept == [5, 10][: calls - 1]
+    repeats = capsys.readouterr().err.splitlines()
+    assert len(repeats) == calls - 1
+    assert all("repos/x/y" in line and failures[i] in line for i, line in enumerate(repeats))
+
+
 def test_import_closure_is_stdlib_and_yaml_only() -> None:
     allowed_first_party = {"scripts.repo_identity"}
     for rel in ("scripts/ci_rca/watchdog.py", "scripts/repo_identity.py"):

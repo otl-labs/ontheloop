@@ -6,6 +6,7 @@ call file_rec(), preventing semantically thin but structurally valid records.
 Public API:
     load_source_registry()   -- parse source_registry.yaml; cached after first call
     validate_source()        -- raise ValueError for unregistered source values
+    registry_ids()           -- split registry entries into live ids and legacy ids
     get_rec_write_guidance() -- return field semantics + registry for agent context
 """
 
@@ -71,6 +72,25 @@ def load_source_registry(registry_path: Path | None = None) -> list[dict]:
     return list(_load_registry_cached(path))
 
 
+def registry_ids(entries: list) -> tuple[set[str], dict[str, str | None]]:
+    """Split registry entries into the live ids and each legacy id's joins_to (or None).
+
+    Malformed entries are skipped; check_source_registry reports them.
+    """
+    live: set[str] = set()
+    legacy: dict[str, str | None] = {}
+    for entry in entries:
+        cid = entry.get("canonical_id") if isinstance(entry, dict) else None
+        if not isinstance(cid, str) or not cid:
+            continue
+        if entry.get("status") == "legacy":
+            joins_to = entry.get("joins_to")
+            legacy[cid] = joins_to if isinstance(joins_to, str) else None
+        else:
+            live.add(cid)
+    return live, legacy
+
+
 def validate_source(value: str, registry_path: Path | None = None) -> None:
     """Raise ValueError if value is not a registered canonical_id.
 
@@ -120,6 +140,8 @@ def get_rec_write_guidance(
             "semantics": str
         The "source" entry additionally carries:
             "registered_values": list[str]  -- all canonical_ids from source_registry.yaml
+            "legacy_values": dict[str, str | None]  -- the registered ids a new rec never uses (old spellings
+                and retired sources), each mapped to the live id to use instead where there is one
         When source='ci_rca', additionally carries a "context_v2_json" entry with
             "schema_fields": dict  -- CiRcaContext field names mapped to their semantics.
         When the glossary contract exists, a "glossary" entry projects its terms and relative-word say_instead values.
@@ -135,7 +157,9 @@ def get_rec_write_guidance(
 
     guidance: dict[str, dict[str, Any]] = _contract_entries(contract_path or _default_rec_contract())
     if "source" in guidance:
-        guidance["source"]["registered_values"] = [e["canonical_id"] for e in load_source_registry(registry_path)]
+        entries = load_source_registry(registry_path)
+        guidance["source"]["registered_values"] = [e["canonical_id"] for e in entries]
+        guidance["source"]["legacy_values"] = registry_ids(entries)[1]
     tables = data.get("tables", {})
     for table_name, table_def in tables.items():
         if table_name == _REC_TABLE:
@@ -201,8 +225,8 @@ def get_rec_write_guidance(
                     "product_regression; the portal derives priority from it (Decision 226)."
                 ),
                 "preventive_action": (
-                    "str, 100-800 chars; omit only for a Track A red -- repair_track test_defect on a CI-tier "
-                    "workflow with no regression (none owed, Decision 226); required otherwise."
+                    "optional str, 100-800 chars; write one only when the evidence shows a systemic change. No single red "
+                    "owes one (Decision 226): code files one class rec when a failing check comes back."
                 ),
                 "evidence_bundle_ref": (
                     "optional object: {sha256: 64 hex chars, s3_uri: s3://..., upload_status: str}. "

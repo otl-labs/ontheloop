@@ -5,9 +5,12 @@ Credential-free nodes: boto3, requests and SigV4 are patched, nothing reaches AW
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 import src.common.ducklake_reader_client as ir
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _API_HOST = "https://abc123.execute-api.eu-west-2.amazonaws.com/v1/ops/reader"
 _FN_HOST = "https://abc123.lambda-url.eu-west-2.on.aws"
@@ -23,12 +26,33 @@ def test_signing_scope_by_host() -> None:
     assert ir.signing_scope(elsewhere, "eu-west-1") == ("lambda", "eu-west-1")
 
 
-def test_api_transport_values() -> None:
-    assert ir.api_transport({}) is False
-    assert ir.api_transport({ir.TRANSPORT_ENV: "function_url"}) is False
-    assert ir.api_transport({ir.TRANSPORT_ENV: "execute_api"}) is True
+def test_api_transport_values(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    assert ir.api_transport({}, root=root) is False
+    assert ir.api_transport({ir.TRANSPORT_ENV: "function_url"}, root=root) is False
+    assert ir.api_transport({ir.TRANSPORT_ENV: "execute_api"}, root=root) is True
     with pytest.raises(ValueError, match=ir.TRANSPORT_ENV):
-        ir.api_transport({ir.TRANSPORT_ENV: "carrier_pigeon"})
+        ir.api_transport({ir.TRANSPORT_ENV: "carrier_pigeon"}, root=root)
+
+
+def _project(tmp_path: Path, clone: str | None = None) -> Path:
+    (tmp_path / "ontheloop" / ".local").mkdir(parents=True)
+    (tmp_path / "ontheloop" / "project.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+    if clone is not None:
+        (tmp_path / "ontheloop" / ".local" / "config.yaml").write_text(
+            f"schema_version: 1\nports:\n  ops_verbs:\n    function_url:\n      transport: {clone}\n", encoding="utf-8"
+        )
+    return tmp_path
+
+
+def test_transport_reads_the_clone_file(tmp_path: Path) -> None:
+    assert ir.api_transport({}, root=_project(tmp_path, "execute_api")) is True
+
+
+def test_override_variable_beats_the_clone_file(tmp_path: Path) -> None:
+    root = _project(tmp_path, "execute_api")
+    assert ir.api_transport({ir.TRANSPORT_ENV: "function_url"}, root=root) is False
+    assert ir.api_transport({}, root=_project(tmp_path / "b", "function_url")) is False
 
 
 def _no_terraform(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,7 +156,10 @@ def test_invoke_signs_for_the_url_scope(monkeypatch: pytest.MonkeyPatch, url: st
     assert scope in seen["auth"].split("Credential=")[1].split(",")[0]
 
 
-def test_api_route_url_resolves_a_profile_when_none_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_api_route_url_resolves_a_profile_when_none_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+    fixture_project: Path,  # noqa: F811
+) -> None:
     import boto3
 
     monkeypatch.setenv(ir.TRANSPORT_ENV, "execute_api")
@@ -150,7 +177,10 @@ def test_api_route_url_resolves_a_profile_when_none_is_given(monkeypatch: pytest
             return _Client()
 
     monkeypatch.setattr(boto3, "Session", _Session)
-    for var in ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME"):
+    (fixture_project / "ontheloop" / "project.yaml").write_text(
+        "schema_version: 1\nclouds: {aws: {profile: from_setting}}\n", encoding="utf-8"
+    )
+    for var in ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_LAMBDA_FUNCTION_NAME", "OTL_AWS_PROFILE", "OTL_PROJECT_ROOT"):
         monkeypatch.delenv(var, raising=False)
     assert ir.api_route_url("ops/reader", None, "eu-west-2") == _API_HOST
     monkeypatch.setenv("AWS_PROFILE", "someone")
@@ -158,4 +188,4 @@ def test_api_route_url_resolves_a_profile_when_none_is_given(monkeypatch: pytest
     monkeypatch.delenv("AWS_PROFILE")
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "fn")
     ir.api_route_url("ops/reader", None, "eu-west-2")
-    assert seen == ["agent_platform", "someone", None]
+    assert seen == ["from_setting", "someone", None]

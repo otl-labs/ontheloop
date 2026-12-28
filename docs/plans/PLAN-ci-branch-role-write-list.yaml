@@ -1,0 +1,229 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "ci-branch-role-write-list"
+intent: >-
+  The CI branch role (agent-platform-github-ci-branch) gets an S3 grant that matches its jobs: it reads the data-lake
+  bucket as today and writes only the two kinds of object its jobs write, CI RCA evidence bundles and the monthly cost
+  report. That removes its write on Lambda packages, their build inputs and deploy records (rec-6663).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ci-branch-role-write-list.yaml
+implementation_declared: true
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-6663,
+  one of rec-4254's three children. Closes no roadmap criterion.
+cites: [dec:143, dec:235, dec:238, dec:265, dec:277, dec:283]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: >-
+      In data.aws_iam_policy_document.github_ci_branch, statement S3ReadWrite (Get, Put and Delete on the whole bucket)
+      becomes two Allow statements. S3Read: s3:GetObject on the whole bucket. S3WriteOwnReports: s3:PutObject on exactly
+      ci-rca-evidence/*.json and cost-reconciliation-reports/*.md, with a short comment naming the two writers and the check
+      that pins the list. No delete action remains. Both Deny statements stay as they are; the two comments that name
+      S3ReadWrite are reworded. The role's name, description, permissions_boundary and assume_role_policy stay byte-identical
+      (a description or trust edit leaves the in-budget auto-apply class).
+  - file: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    action: Modify
+    purpose: >-
+      The registered check also holds the write list. New constant WRITE_PATTERNS and function write_problems(text), run by
+      the entry point beside fence_problems: over the role's resolved policy document, every S3 action in an Allow that is
+      not GetObject, ListBucket or GetBucketLocation must be exactly s3:PutObject on resources drawn only from
+      WRITE_PATTERNS. It also fails on a computed action or resource list, on a construct it cannot parse, on an
+      unresolvable document, and unless exactly one policy resource is attached to the role. fence_problems is unchanged.
+  - file: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py
+    action: Modify
+    purpose: >-
+      Adds the rec's acceptance node test_branch_role_cannot_write_package_prefixes and
+      test_branch_role_may_write_the_objects_its_jobs_write (object names taken from the two writers) on the real tree, a
+      green case for the list itself, and red cases for a write on any other prefix, every other write action (delete,
+      versions, wildcards, s3:*, *), a computed resource or action list, a second policy on the role, an unreadable document,
+      and the entry point. No existing test changes.
+bundled_recommendations: [rec-6663]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283). Expected trusted plan on the build PR: 0 to import, 0 to
+    add, 1 to change (aws_iam_role_policy.github_ci_branch, update), 0 to destroy; predicted guard verdict PASS, since an
+    inline policy update on a boundary-carrying agent-platform-* role is in budget (Decision 277 cl.3). The merge applies it
+    after the plan review; a REVISE there waits in tf-gated-apply for the operator (Decision 265 cl.1).
+  - No bootstrap edit. The permissions boundary is a ceiling that this narrower grant sits inside.
+  - No Lambda-packaged file is in scope, so no code deploy.
+acceptance_criteria:
+  - The live inline policy of agent-platform-github-ci-branch allows one S3 write, s3:PutObject on the two planned patterns, and no S3 delete; both Deny statements are still there.
+  - After the apply, a CI RCA run still uploads its evidence bundle to S3.
+  - The registered check fails on any wider S3 write grant to the role, including one added through a second policy.
+  - The apply changes one resource, the role's inline policy; its description, trust and boundary are unchanged.
+  - rec-6663's acceptance node passes (step 1; the proof PR's closure re-runs it on main).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node (red on origin/main, green on HEAD).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_cannot_write_package_prefixes -q
+    expected: The selected test passes.
+    expected_literals: [1 passed]
+    fix_if: A failure - fix the HCL, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The standing registry entry ci-branch-state-fence already re-runs this whole test file, so the node is guarded from its merge; a second entry would register the same guard twice.
+  - step: 2
+    phase: pre-deploy
+    action: Run the check's whole test file, with the writer names and every red case.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_validate_ci_branch_state_fence.py -q
+    expected: All pass, the pre-existing fence tests unedited.
+    fix_if: A red case that stays green means the predicate is too loose - tighten write_problems, never drop the case.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The standing registry entry ci-branch-state-fence already runs exactly this file.
+  - step: 3
+    phase: pre-deploy
+    action: Run the whole iam_tf suite, the provider-free Terraform format check (Decision 119) and the trusted-plan HCL screen.
+    command: >-
+      bin/venv-python -m pytest tests/checks/iam_tf/ -q && terraform fmt -check terraform/personal/oidc_ci_roles.tf &&
+      bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
+    expected: All tests pass, the format check exits 0 and the screen prints PASS.
+    fix_if: A neighbouring test or a screen finding - fix inside scope, never the screen; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Breadth over standing tests and checks that the fast tier and terraform-validate already run on every PR touching terraform/personal.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Read the build PR's trusted plan comment for the build head.
+    command: >-
+      N=<build PR number>; H=<build PR head SHA>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100"
+      --jq '.[] | select(.body | startswith("### terraform/personal speculative plan (trusted, Decision 238)")) | .body |
+      @json' | grep -F "$H" | tail -n 1 | jq -r . > /tmp/cbwl-plan.txt && grep -qF "0 to import, 0 to add, 1 to change,
+      0 to destroy (0 replaced)." /tmp/cbwl-plan.txt && grep -qF "| aws_iam_role_policy.github_ci_branch | update |"
+      /tmp/cbwl-plan.txt && grep -qF "Predicted guard verdict: PASS" /tmp/cbwl-plan.txt && echo PLAN_ROWS_OK
+    expected: PLAN_ROWS_OK, so the merge changes the one inline policy and the guard predicts the auto-apply route.
+    fix_if: Any other row, a replace or destroy, or a BLOCKED verdict - stop and report to the plan owner; never re-plan with -target.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: Confirm the merge's own terraform-apply-sandbox push run applied the saved plan.
+    command: >-
+      M=<merge sha>; R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5"
+      --jq '.workflow_runs[0] | select(.conclusion == "success") | .id') && test -n "$R" &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '[.jobs[] | select(.name == "gated-apply" and .conclusion ==
+      "success")] + [.jobs[] | select(.name == "apply-sandbox") | .steps[] | select((.name | startswith("Terraform apply (same
+      plan file")) and .conclusion == "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
+    expected: APPLIED with the run id; exactly one of the two apply routes ran and succeeded.
+    fix_if: >-
+      No successful run, or neither route applied - read the run's failing or waiting job and report it to the plan owner. A
+      run waiting in tf-gated-apply goes to the operator. Never apply by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs only on the push to main that the merge makes.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: Read the role's live inline policy; its only S3 write is the planned one and both Denies remain (S3 names only, so the output carries no account id).
+    command: >-
+      aws iam get-role-policy --profile agent_platform --role-name agent-platform-github-ci-branch --policy-name
+      agent-platform-github-ci-branch --query PolicyDocument --output json | jq -e
+      '"arn:aws:s3:::agent-platform-data-lake/" as $b | ([.Statement[] | select(.Effect == "Allow") | [([.Action] | flatten),
+      ([.Resource] | flatten | map(ltrimstr($b)) | sort)] | select(any(.[0][]; test("^(s3:|[*])") and (IN("s3:GetObject",
+      "s3:ListBucket", "s3:GetBucketLocation") | not)))] == [[["s3:PutObject"], ["ci-rca-evidence/*.json",
+      "cost-reconciliation-reports/*.md"]]]) and ([.Statement[] | select(.Effect == "Deny") | .Sid] | sort ==
+      ["DenyConvergenceRecordWrite", "DenyStatePlanAndReviewTranscriptIO"])'
+    expected: Prints true and exits 0 (it printed false on 2026-12-23, before the change).
+    fix_if: false or an error - compare with the HCL and the applied run, report to the plan owner; never edit the live policy.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The live policy changes only after the merge's apply.
+    after_merge_due_days: 3
+  - step: 8
+    phase: post-deploy
+    action: Read the first CI RCA run that built an evidence bundle after the apply; its upload must have reached S3, because a refused upload does not fail the job.
+    command: >-
+      J=<rca job id of the first ci-rca.yml run started after step 6's apply whose log has a non-empty BUNDLE_SHA>;
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$J/logs" | grep -qE
+      "BUNDLE_S3_URI: s3://agent-platform-data-lake/ci-rca-evidence/[0-9a-f]{64}\.json" && echo "EVIDENCE_UPLOADED job=$J"
+    expected: EVIDENCE_UPLOADED with the job id (run 51155335131 printed this line on 2026-12-22, before the change).
+    fix_if: An empty BUNDLE_S3_URI beside a BUNDLE_SHA - the grant misses the upload; report to the plan owner, who widens the pattern by PR or reverts.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Only a run after the apply writes under the new grant, and CI RCA builds a bundle only when a main run fails.
+    after_merge_due_days: 14
+test_obligations:
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the branch role writes only the evidence bundles and the cost report, and nothing on the package, build-input or deploy-record prefixes
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_cannot_write_package_prefixes
+    red_green_expectation: red before (whole-bucket write), green after
+  - source: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    behavior: the registered check reports a write grant outside the list
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_entry_point_reports_a_write_outside_the_list
+    red_green_expectation: red before (the check reads only the Deny), green after
+constraints:
+  - One resource changes. No edit to the role's description, trust or boundary, to any other role, to terraform/bootstrap or to a workflow.
+  - Nothing is loosened - every existing test and both Deny statements stay (Decision 235).
+  - Agents never run terraform apply (Decision 283); the only apply is the merge's own push run.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator approval: Benjamin, 2026-12-23 10:02:53Z, \"Both limits, in two plans\" (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyFhjWc5GHpjtbTsXQfcuGXh), covering this plan, its merge on green after the first critique PROCEED, and its build. The second plan is rec-4480's."
+  - "Approach differs from rec-6663's text: the rec asks for four more Deny prefixes; this grants the two known writes instead, so a new prefix starts closed. Its acceptance node and outcome are unchanged."
+  - "Writers under this role (read of .github, scripts and src at 105a92e8): scripts/ci_rca/evidence uploads ci-rca-evidence/<sha>.json from ci-rca.yml, and cost-reconciliation.yml uploads cost-reconciliation-reports/<month>.md. No job under it deletes an object. Every other step reads."
+  - "Live read 2026-12-23 (session user, iam:GetRolePolicy): the role has one inline policy, equal to the HCL on main, and no attached policy."
+  - "Prototype of all three files on main fdcbc216: the acceptance node goes red to green; tests/checks/iam_tf and the plan-digest tests pass (1,716); fmt and the HCL screen pass."
+  - "Not here: the role's trust and telemetry grants (rec-4480, planned next), its whole-bucket reads, and digests for the build inputs."
+  - "Decision-scout round 1 (71043a06): FLAGS_FOUND, no contradiction; CITE 143, 235, 238, 265, 277, 283. Decisions triaged: 262 of 262. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5."
+  - "Its one flag (NOTE, Decision 143 cl.1): the grant and the check that pins it both change through reviewed PRs. Accepted: this only tightens today's grant, and a copy in the admin-held permissions boundary is a separate choice (rec-4645 made one for the state Deny)."
+  - "The convergence record must read green before the merge: a push apply refuses against red (Decision 277 cl.2)."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:efe907ad5ed3a7530958d1c8df2670f0e4437d53bc03f9a2d6afb872c199e029"
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158496983450
+    findings:
+      - {id: "5d:verification_plan[step=8].command", severity: nit, origin: judgement, anchor: "verification_plan[step=8].command", subject: "the literal is deterministic: GitHub prints the env block of the ci-rca step that takes bundle_s3_uri (ci-rca.yml:508), as in run 51155335131; keep the command", disposition: build-note}
+      - {id: "5d:verification_plan[step=8].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=8].expected", subject: "when no main failure has built a bundle by day 10, ask the plan owner about a ci-rca.yml dispatch with force_rca; its run satisfies the step", disposition: build-note}
+      - {id: "5c:scope[scripts/checks/iam_tf/validate_ci_branch_state_fence.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_ci_branch_state_fence.py].purpose", subject: "aws_iam_role_policy and aws_iam_role_policy_attachment both count in the exactly-one rule, each with a red case; a literal-ARN resource fails, with its own red case", disposition: build-note}
+      - {id: "5d:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "run step 6 only after the merge's push run has completed; an empty result while it is in progress is pending, not failed", disposition: build-note}
+      - {id: "12o:verification_plan[step=3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=3].graduation_waiver_reason", subject: "the standing guards are the fast and full tiers and the terraform-validate job in .github/workflows/ci.yml", disposition: build-note}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "read the criterion as the first CI RCA run with a bundle after the apply, forced dispatch included", disposition: build-note}
+      - {id: "5b:scope[tests/checks/iam_tf/test_validate_ci_branch_state_fence.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/iam_tf/test_validate_ci_branch_state_fence.py].purpose", subject: "bring main in before the PR; a sibling plan's statement on the branch role must leave write_problems green, and whichever lands second adapts", disposition: build-note}
+      - {id: "5d:verification_plan[step=1].action", severity: nit, origin: judgement, anchor: "verification_plan[step=1].action", subject: "quote the red as the new node failing with the new check in place against main's HCL, then passing after the two statements land", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/checks/iam_tf/test_validate_ci_branch_state_fence.py -- write the new nodes first and see the acceptance node fail on the real tree."
+  - "scripts/checks/iam_tf/validate_ci_branch_state_fence.py -- WRITE_PATTERNS, write_problems and the entry point."
+  - "terraform/personal/oidc_ci_roles.tf -- the two statements and the two comments; nothing else in the role."
+  - "Run steps 1-4, open the PR, then step 5 on its head."
+  - "Before merging, read the HealthVerdict line of the newest convergence-health.yml run: status must be green, and no terraform-apply-sandbox push run may be in progress. If it is red, hold the merge and tell the plan owner."
+  - "After the merge, run steps 6 and 7; run step 8 on the first CI RCA run with a bundle. Then open the proof PR (docs/plans/proof/ci-branch-role-write-list.yaml, post-merge-proof.yaml), which alone carries the Resolves trailer."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the squash commit through a PR; its apply is again one in-budget inline policy update. The one job that could lose
+  data meanwhile is CI RCA's evidence upload, whose bundle still reaches its own run's analysis from disk.

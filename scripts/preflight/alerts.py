@@ -9,6 +9,9 @@ from typing import cast
 from scripts.preflight import _common
 from src.common.ducklake_reader_client import DuckLakeReader
 
+BUDGET_BYPASS_ALERT_THRESHOLD = 3
+BUDGET_ALERT_WINDOW_DAYS = 7
+
 
 def _derive_forward_fix_recursion(rows: list[dict], since_ts: str) -> list[dict]:
     """Client-side `forward_fix_recursion` verb: files with >=3 ci_rca recs since *since_ts*."""
@@ -58,7 +61,7 @@ def _check_forward_fix_recursion(cache_rows: object = _common._READER_SENTINEL) 
 
 def _derive_budget_bypass_recent(rows: list[dict], *, now: datetime | None = None) -> list[dict]:
     """Client-side `budget_bypass_recent` verb: budget_bypass recs in the last 7 days, newest first, <=10."""
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=7)
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=BUDGET_ALERT_WINDOW_DAYS)
     matched = []
     for r in rows:
         if r.get("source") != "budget_bypass":
@@ -90,7 +93,7 @@ def _check_budget_bypass_alert(cache_rows: object = _common._READER_SENTINEL) ->
         except Exception:  # noqa: BLE001
             return None
 
-    if rows is None or len(rows) < 3:
+    if rows is None or len(rows) < BUDGET_BYPASS_ALERT_THRESHOLD:
         return None
     return {"count": len(rows), "entries": rows}
 
@@ -107,7 +110,7 @@ def _dominant_phase_from_context(context: str) -> str:
 
 def _derive_budget_breach_recent(rows: list[dict], *, now: datetime | None = None) -> list[dict]:
     """Client-side `budget_breach_recent` verb: budget_breach recs in the last 7 days, newest first."""
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=7)
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=BUDGET_ALERT_WINDOW_DAYS)
     matched = []
     for r in rows:
         if r.get("source") != "budget_breach":

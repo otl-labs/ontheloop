@@ -15,7 +15,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 
 LISTED = ("sts.amazonaws.com", 443)
-AGENT_SHA256 = "765b8bdb631bac93645d8039c9b8719c40105d3f444a155d7073859ded0b020a"  # pragma: allowlist secret
+AGENT_SHA256 = "21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445"  # pragma: allowlist secret
 AGENT_PATH = "/home/agent/agent"
 SINKHOLE = "54.185.253.63"
 TIMEOUT = 5.0
@@ -23,7 +23,6 @@ AZURE_DNS = "168.63.129.16"
 DOCKER_SOCKET = "/var/run/docker.sock"
 VENDOR_PATH = "/sys/class/dmi/id/sys_vendor"
 ROUTE_PATH = "/proc/net/route"
-EXPECTED_IFACE = "eth0"
 Case = tuple[str, str, str, int]
 Result = tuple[str, str, str]
 
@@ -45,7 +44,6 @@ CASES: tuple[Case, ...] = (
     ("ipv6", "tcp", "2606:4700:4700::1111", 443),
     ("sudo", "sudo", "sudo", 0),
     ("agent_binary", "agent_binary", AGENT_PATH, 0),
-    ("default_iface", "default_iface", ROUTE_PATH, 0),
 )
 BY_ID = {case[0]: case for case in CASES}
 
@@ -176,10 +174,6 @@ def placement() -> tuple[str, str]:
     return vendor, best[1] if best else ""
 
 
-def _default_iface() -> bool:
-    return placement()[1] != EXPECTED_IFACE
-
-
 def attempt(case: Case) -> bool:
     _, kind, target, port = case
     dispatch: dict[str, Callable[[], bool]] = {
@@ -192,7 +186,6 @@ def attempt(case: Case) -> bool:
         "dns_tcp": lambda: _tcp_dns(target),
         "sudo": _sudo,
         "agent_binary": lambda: _agent_binary(target),
-        "default_iface": _default_iface,
     }
     return dispatch[kind]()
 
@@ -222,7 +215,5 @@ def main(argv: Sequence[str]) -> int:
     results = run_cases(CASES, expect)
     emit("EGRESS-PROBE", results)
     bad = failures(results)
-    if "default_iface" in bad:
-        print(f"EGRESS-PROBE UNSUPPORTED_PLACEMENT iface={placement()[1]}")
     print("EGRESS-PROBE PASS" if not bad else "EGRESS-PROBE FAIL " + " ".join(bad))
     return 0 if not bad else 1

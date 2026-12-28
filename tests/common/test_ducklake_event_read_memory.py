@@ -102,7 +102,13 @@ def reader_con(tmp_path_factory: pytest.TempPathFactory) -> Any:
         files["telemetry_transcripts"],
     )
 
-    agents = {**_common("agt"), "agent_run_id": "'r' || CAST(n AS VARCHAR)", "host_run_ref": "'run-' || CAST(n AS VARCHAR)"}
+    agents = {
+        **_common("agt"),
+        "agent_run_id": "'r' || CAST(n AS VARCHAR)",
+        "host_run_ref": "'run-' || CAST(n AS VARCHAR)",
+        "agent_type": "'code-review'",
+        "event_kind": "'open'",
+    }
     _write(writer, "telemetry_agents", [_select("telemetry_agents", _AGENTS, agents)], files["telemetry_agents"])
     writer.close()
 
@@ -136,6 +142,14 @@ def test_root_sessions_week_fits_the_reader_memory(reader_con: Any) -> None:
 
 def _session(i: int) -> str:
     return f"s{i % _ROOTS:05d}"
+
+
+def test_persona_week_fits_the_reader_memory(reader_con: Any) -> None:
+    rows = ev.execute(
+        reader_con, verb="persona_runs_window", params={"persona": "all", "day_from": "2026-01-01", "day_to": "2026-01-07"}
+    )
+    assert len(rows) == _AGENTS
+    assert sum(r["transcript_row_count"] for r in rows) == _TRANSCRIPTS // _ROOTS * _AGENTS
 
 
 _TOOL_OBS = 450_000

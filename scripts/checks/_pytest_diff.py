@@ -27,6 +27,8 @@ import tomllib
 from pathlib import Path
 
 from scripts.checks import _common
+from scripts.checks._source_roots import prefixes, require_source_roots
+from scripts.paths import role_rel
 
 # Parallelism + per-test timeout for both --pre pytest-diff invocations (primary and reactive
 # survivor re-run). Cap (60s) is comfortably above the slowest legitimate unit (~3s) and well
@@ -71,7 +73,7 @@ COVERAGE_SCOPE_CONFIG_REL = "logs/debug/diff-coverage-scope.coveragerc"
 # necessary and both measured on a 10-file / ~300-test proxy selection (mean of 3 reps):
 #   untraced 43.8s | this mechanism 44.8s (+2.4%) | --cov=src --cov=scripts 108.4s (+147.6%)
 #   sysmon core alone, still whole-tree 55.0s (+19%) | include-scoped alone, ctrace 105.5s (+104%)
-# 1. include-scoping: validate_diff_coverage only ever looks up the diff's OWN src/scripts .py
+# 1. include-scoping: validate_diff_coverage only ever looks up the diff's OWN source-root .py
 #    files, so tracing anything else is pure waste. coverage.py's should_trace skips a file that
 #    matches no [run] include pattern. `include` is IGNORED whenever `source` is set, hence the
 #    bare `--cov` (empty source) plus a generated --cov-config below, never `--cov=<tree>`.
@@ -84,7 +86,6 @@ _COVERAGE_CORE = "sysmon"
 # forward: `source` (any spelling) would make coverage ignore `include` and restore whole-tree
 # tracing; `include`/`core` are what this module is setting.
 _SUPPRESSED_RUN_KEYS = frozenset({"source", "source_pkgs", "source_dirs", "include", "core"})
-_SOURCE_PREFIXES = ("src/", "scripts/")
 
 # Deferral-map state vocabulary: STATE_OK means the coverage artifact reflects the single primary
 # invocation's real measurement (whether or not that invocation's tests all passed -- coverage.py
@@ -146,7 +147,7 @@ def _write_deferral_map(state: str, file_reasons: dict[str, str], *, root: Path 
 
 
 def _tip_diff_source_files(root: Path) -> tuple[set[str], bool]:
-    """({non-deleted src//scripts paths changed vs the TIP base}, derivation_ok).
+    """({non-deleted source-root paths changed vs the TIP base}, derivation_ok).
 
     validate_diff_coverage classifies against push_context_base(root) or "origin/main" (the TIP)
     while get_status_aware_diff() derives from the merge-base, so on a branch behind main the two
@@ -156,7 +157,7 @@ def _tip_diff_source_files(root: Path) -> tuple[set[str], bool]:
     empty diff."""
     base = _common.push_context_base(root) or "origin/main"
     result = _common.run(
-        ["git", "diff", "--name-status", "--no-renames", base, "--", "src", "scripts"],
+        ["git", "diff", "--name-status", "--no-renames", base, "--", *(r.directory for r in require_source_roots(root))],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -174,18 +175,20 @@ def _tip_diff_source_files(root: Path) -> tuple[set[str], bool]:
 
 def _derive_changed_sources(root: Path | None) -> tuple[list[str], bool]:
     """(traced scope, derivation_ok) -- the union of the merge-base and tip legs, filtered to
-    src//scripts .py. `ok` reports the tip leg only: get_status_aware_diff() swallows its own git
+    source-root .py. `ok` reports the tip leg only: get_status_aware_diff() swallows its own git
     failures, but the tip leg IS what validate_diff_coverage classifies against (and its untracked
     probe is separate), so a healthy tip leg plus an empty union is real evidence of an empty
     classified domain."""
     r = root if root is not None else _common.ROOT
     merge_base_leg = {path for status, path in _common.get_status_aware_diff(root) if status != "D"}
     tip_leg, ok = _tip_diff_source_files(r)
-    return sorted(p for p in merge_base_leg | tip_leg if p.endswith(".py") and p.startswith(_SOURCE_PREFIXES)), ok
+    return sorted(
+        p for p in merge_base_leg | tip_leg if p.endswith(".py") and p.startswith(prefixes(require_source_roots(r)))
+    ), ok
 
 
 def changed_source_files(*, root: Path | None = None) -> list[str]:
-    """Repo-relative src//scripts .py paths this diff adds or modifies -- a superset of the domain
+    """Repo-relative source-root .py paths this diff adds or modifies -- a superset of the domain
     validate_diff_coverage classifies (see _derive_changed_sources for the two-leg union), and so
     exactly what the primary invocation needs to trace. Deleted paths carry no added line to
     classify. Derived live per run: Decision 135's KG.13-boundary paragraph keeps this derivation
@@ -258,7 +261,7 @@ def _prepare_diff_coverage(*, root: Path | None = None) -> tuple[list[str], str 
     """Discard the previous run's coverage artifact, then return (coverage argv for the primary
     invocation, forced deferral-map state or None).
 
-    The argv is empty -- the invocation runs UNTRACED -- when this diff touches no src//scripts .py
+    The argv is empty -- the invocation runs UNTRACED -- when this diff touches no source-root .py
     file, when the derivation degraded, or when the scope config could not be written; tracing
     never fails closed into blanket --cov (the 4.3x cost this mechanism exists to avoid). The
     second element is STATE_SCOPE_UNRESOLVED for exactly the two of those shapes where an untraced
@@ -280,7 +283,7 @@ def _prepare_diff_coverage(*, root: Path | None = None) -> tuple[list[str], str 
         print("\nDiff coverage: changed-source derivation degraded (git probe failed) -- invocation left untraced.")
         return [], STATE_SCOPE_UNRESOLVED
     if not changed_sources:
-        print("\nDiff coverage: no changed src/scripts .py file in either derivation -- invocation left untraced.")
+        print("\nDiff coverage: no changed source-root .py file in either derivation -- invocation left untraced.")
         return [], None
     config_path = r / COVERAGE_SCOPE_CONFIG_REL
     try:
@@ -350,8 +353,8 @@ def _excluded_heavy_import_names() -> set[str]:
     floor set, never the compiled closure -- every transitive pin would otherwise join the excluded
     set and defer far more than Decision 135's strictly-additive selection intends.
     """
-    full = _parse_requirement_dist_names(_common.ROOT / "requirements.in")
-    fast = _parse_requirement_dist_names(_common.ROOT / "requirements-fast.txt")
+    full = _parse_requirement_dist_names(_common.ROOT / role_rel("requirements_in"))
+    fast = _parse_requirement_dist_names(_common.ROOT / role_rel("requirements_fast"))
     return {_dist_to_import_name(dist) for dist in full - fast}
 
 
@@ -611,7 +614,7 @@ def run_pytest_diff(changed_tests: list[str], failed: list[str]) -> None:
 
     cov_flags, scope_state = _prepare_diff_coverage()
     print("\n=== Tests (pytest -- explicit changed files) ===")
-    cmd = [_common.PYTHON, "-m", "pytest", *runnable, "-m", "not integration", "-v", *_PYTEST_FLAGS, *cov_flags]
+    cmd = [_common.PYTHON, "-m", "pytest", *runnable, "-m", "not integration", *_PYTEST_FLAGS, *cov_flags]
     result = _common.run(cmd, capture_output=True, text=True, encoding="utf-8", cwd=_common.ROOT)
     print(result.stdout or "", end="")
     print(result.stderr or "", end="")
@@ -655,7 +658,7 @@ def run_pytest_diff(changed_tests: list[str], failed: list[str]) -> None:
         return
 
     print("\n=== Tests (pytest -- reactive re-run on survivors) ===")
-    rerun_cmd = [_common.PYTHON, "-m", "pytest", *survivors, "-m", "not integration", "-v", *_PYTEST_FLAGS]
+    rerun_cmd = [_common.PYTHON, "-m", "pytest", *survivors, "-m", "not integration", *_PYTEST_FLAGS]
     rerun_result = _common.run(rerun_cmd, cwd=_common.ROOT)
     # Two real invocations happened (primary + this reactive re-run): the primary invocation's
     # coverage.json is still on disk but no longer a trustworthy diff-coverage snapshot (see

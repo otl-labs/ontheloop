@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from tests.fixtures.portal_project import use_project_at
+
 
 class TestCoerceArrayExceptionPaths:
     def test_list_input_skips_element_that_fails_elem_type_conversion(self):
@@ -130,7 +132,7 @@ class TestCoerceOpsExecutionPlansRow:
 class TestCoerceRowsListDispatch:
     """_coerce_rows_list's per-table dispatch branches and reject-counting path."""
 
-    def test_rejects_invalid_ops_recommendations_row_and_skips_it(self):
+    def test_rejects_invalid_ops_recommendations_row_and_skips_it(self, tmp_path):
         """A row that _coerce_ops_rec_row rejects (returns None) is excluded from the output list."""
         from scripts.sync.ops import _coerce_rows_list
 
@@ -138,7 +140,8 @@ class TestCoerceRowsListDispatch:
             {"id": "dec-42", "title": "invalid prefix", "source": "manual", "effort": "S", "priority": "Low"},
             {"id": "rec-001", "title": "valid", "source": "manual", "effort": "S", "priority": "Low"},
         ]
-        result = _coerce_rows_list("ops_recommendations", rows)
+        with use_project_at(tmp_path):
+            result = _coerce_rows_list("ops_recommendations", rows)
         assert len(result) == 1
         assert result[0]["id"] == "rec-001"
 

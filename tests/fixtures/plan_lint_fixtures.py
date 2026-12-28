@@ -16,12 +16,16 @@ from typing import Any
 import yaml
 
 from scripts.paths import role_rel
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 ROWS = {
     "pre_glob_closure": True,
     "accounting_baseline_strike": True,
     "class_d_amendment_entry": True,
     "registry_shard_disposition": True,
+    "premerge_walk_shard": True,
+    "coverage_home_missing": True,
+    "coverage_home_unscoped": True,
     "size_headroom": False,
     "unbuilt_same_file": False,
     "acceptance_decidable": False,
@@ -44,12 +48,26 @@ def write_yaml(root: Path, rel: str, data: Any) -> Path:
 def write_contract(root: Path, gating: dict[str, bool] | None = None, frozen: list[dict[str, str]] | None = None) -> Path:
     rows = {name: {"gating": flag} for name, flag in {**ROWS, **(gating or {})}.items()}
     data = {"derived_findings": {"rows": rows}, "frozen_companions": frozen or []}
+    if not (root / "pyproject.toml").exists():
+        declare_source_roots(root)
     return write_yaml(root, "docs/contracts/plan-obligations.yaml", data)
 
 
 def make_plan(*rows: tuple[str, str, str], **extra: Any) -> dict[str, Any]:
     scope = [{"file": f, "action": a, "purpose": p} for f, a, p in rows]
     return {"schema_version": 4, "plan_type": "IMPLEMENTATION", "slug": "fixture", "scope": scope, **extra}
+
+
+def coverage_plan(
+    source: str, selector: str, *rows: tuple[str, str, str], action: str = "Modify", **extra: Any
+) -> dict[str, Any]:
+    """A plan with one governed source row, further scope rows and one test obligation on the source.
+
+    Exercised by the TestCoverageHome nodes, which build every coverage fixture plan through it.
+    """
+    plan = make_plan((source, action, "p"), *rows, **extra)
+    plan["test_obligations"] = [{"source": source, "behavior": "b", "test_selector": selector}]
+    return plan
 
 
 def write_baseline(root: Path, names: list[str]) -> None:

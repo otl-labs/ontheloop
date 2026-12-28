@@ -87,6 +87,7 @@ def wired(monkeypatch):
         "usage": {name: _j(200, EMPTY_OK) for name in USAGE_VERBS},
         "persona": _j(200, EMPTY_OK),
         "bad_persona": _j(400, INPUT_400),
+        "keys": _j(200, EMPTY_OK),
         "absent": _j(200, EMPTY_OK),
         "bad_session": _j(400, INPUT_400),
         "tree": _j(200, EMPTY_OK),
@@ -112,6 +113,8 @@ def wired(monkeypatch):
             if verb == "persona_runs_window":
                 params = payload["params"]
                 return state["bad_persona"] if params["persona"] != "all" else state["persona"]
+            if verb == "session_transcript_keys":
+                return state["keys"]
             params = payload.get("params") or {}
             refused = MARKER in str(params.get("session_id", "")) or params.get("max_rows") == 0
             if verb == "session_state_and_duration":
@@ -156,6 +159,7 @@ def test_happy_path_prints_the_fixed_line(wired, capsys):
         "session_tree_rollup",
         "friction_signature_counts",
         "persona_runs_window",
+        "session_transcript_keys",
         "persona_runs_window",
         "session_state_and_duration",
         "session_state_and_duration",
@@ -296,3 +300,26 @@ def test_reader_gate_reads_persona_runs_window(wired, capsys):
     ):
         wired["bad_persona"] = answer
         _gate_fails(wired, capsys, match)
+
+
+def test_reader_gate_reads_one_sessions_transcript_keys(wired, capsys):
+    def run(rows):
+        listing = [{**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **row} for row in rows]
+        wired["persona"] = _j(200, {"ok": True, "rows": listing, "row_count": len(listing)})
+        wired["sent"].clear()
+        lambda_telemetry_reader_gates.lambda_telemetry_reader()
+        capsys.readouterr()
+        return [p["params"] for p, _ in wired["sent"] if p.get("verb") == "session_transcript_keys"]
+
+    counts = {"01A": 0, "01C": 900, "01B": 4}
+    with_rows = [{"session_id": sid, "transcript_row_count": n} for sid, n in counts.items()]
+    assert run(with_rows) == [{"session_id": "01B"}]
+    for without in ([], [{"session_id": "01A", "transcript_row_count": None}]):
+        (params,) = run(without)
+        assert params["session_id"] not in ("01A", "01B")
+    wired["keys"] = _j(200, {"ok": True, "rows": [{"session_id": PLANTED}], "row_count": 1})
+    _gate_fails(wired, capsys, "session_transcript_keys rows do not carry")
+    wired["persona"] = _j(200, EMPTY_OK)
+    row = dict.fromkeys(VERB_FIELDS["session_transcript_keys"], PLANTED)
+    wired["keys"] = _j(200, {"ok": True, "rows": [row], "row_count": 1})
+    _gate_fails(wired, capsys, "returned rows for an absent session")

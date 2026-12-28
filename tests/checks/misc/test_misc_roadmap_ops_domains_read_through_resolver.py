@@ -53,7 +53,7 @@ def test_detector_ratchet_is_upstream_release_qa() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     row = table.resolve(DETECTORS)
     assert row is not None and row.bucket == "repository_only"
-    assert table.data["reasons"][DETECTORS]["basis"] == "upstream_release_qa"
+    assert row.reason is not None and row.reason["repository_only"] == "upstream_release_qa"
 
 
 def test_dq_reads_resolve_under_fixture_project(

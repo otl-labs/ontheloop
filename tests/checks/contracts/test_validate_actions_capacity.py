@@ -16,7 +16,15 @@ LABEL = "Actions capacity contract"
 REAL = Path(__file__).resolve().parents[3]
 
 
-def _tree(tmp_path: Path, edit: Callable[[dict[str, Any]], None] | None = None) -> Path:
+def _write_project(root: Path, cap: int | None = 20) -> None:
+    lines = ["schema_version: 1"]
+    if cap is not None:
+        lines += ["ports:", "  verdict_plane:", "    github_actions:", f"      concurrent_job_cap: {cap}"]
+    (root / "ontheloop").mkdir(parents=True, exist_ok=True)
+    (root / "ontheloop/project.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _tree(tmp_path: Path, edit: Callable[[dict[str, Any]], None] | None = None, cap: int | None = 20) -> Path:
     for rel in (
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
@@ -32,6 +40,7 @@ def _tree(tmp_path: Path, edit: Callable[[dict[str, Any]], None] | None = None) 
     out = tmp_path / "docs/contracts/actions-capacity.yaml"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    _write_project(tmp_path, cap)
     return tmp_path
 
 
@@ -82,7 +91,14 @@ def test_rejects_missing_workflow_or_job(tmp_path: Path, capsys: pytest.CaptureF
 
 
 def test_rejects_threshold_at_or_above_cap(tmp_path: Path) -> None:
-    assert _run(_tree(tmp_path, lambda r: r["trigger"]["slot_demand"].__setitem__("threshold", 20))) == [LABEL]
+    assert _run(_tree(tmp_path, cap=16)) == [LABEL]
+    assert _run(_tree(tmp_path / "b", cap=17)) == []
+
+
+def test_reports_an_absent_cap_setting(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run(_tree(tmp_path, cap=None)) == [LABEL]
+    out = capsys.readouterr().out
+    assert "ports.verdict_plane.github_actions.concurrent_job_cap" in out and "ontheloop/project.yaml" in out
 
 
 def test_rejects_duplicate_ids(tmp_path: Path) -> None:

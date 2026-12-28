@@ -1,6 +1,6 @@
 """Shared Entry dataclass for the per-domain check manifests (scripts/checks/<domain>/_manifest.py).
 
-Field grammar, the bare-string-literal rule, the two-field (module/attr, never a combined
+Field grammar, the bare-string-literal rule, the two-field (name/module, never a combined
 "module:attr" string) rule, and the allowed `full_segment` token set are declared in
 docs/contracts/check-manifest.yaml -- this module carries no second copy of that grammar.
 scripts/checks/deps/validate_check_manifests.py is the registered evaluator that enforces it.
@@ -28,8 +28,9 @@ SEGMENT_TOKENS: frozenset[str] = frozenset(
 class Entry:
     """One registered check's manifest entry.
 
-    `module`/`attr` are TWO SEPARATE fields, never a combined "module:attr" string -- see
-    docs/contracts/check-manifest.yaml. `pre`/`pre_globs` declare --pre tier membership;
+    `module` holds the check and `name` is the function in it, never a combined "module:attr"
+    string -- see docs/contracts/check-manifest.yaml. A literal leaves `attr` out: it reads as
+    `name`, and the evaluator refuses any other value. `pre`/`pre_globs` declare --pre tier membership;
     `full_segment` declares full-tier membership as one of SEGMENT_TOKENS (or None if the check
     does not run in the full tier). A check absent from both tiers is a declared unsequenced entry
     (today's sole instance: validate_terraform_try).
@@ -37,14 +38,25 @@ class Entry:
 
     name: str
     module: str
-    attr: str
+    attr: str = ""
     owner: str = "platform"
     product_coupled: bool = False
     pre: bool = False
     pre_globs: tuple[str, ...] | None = None
     full_segment: str | None = None
 
+    def __post_init__(self) -> None:
+        if not self.attr:
+            object.__setattr__(self, "attr", self.name)
 
-COMMON_GLOBS: tuple[str, ...] = ("scripts/checks/_common.py", "scripts/paths/**")
+
+PACKAGE_GLOBS: tuple[str, ...] = ("packages/ontheloop-py/src/**", "pyproject.toml")
+COMMON_GLOBS: tuple[str, ...] = (
+    "scripts/checks/_common.py",
+    "scripts/checks/_enforces.py",
+    "scripts/checks/_source_roots.py",
+    "scripts/checks/_testpaths.py",
+    "scripts/paths/**",
+)
 CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**", "scripts/settings/**")
 CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "scripts/paths/**")

@@ -8,9 +8,7 @@ derivation cannot ship green.
 
 The second half pins the full-only -> --pre promotion wave (Google-TAP recall posture: the
 autonomous executor runs ONLY --pre, so a full-tier-only check is structurally guaranteed to be
-discovered after merge). It lives HERE rather than in a file of its own because a fifth
-registry-importing test module is a fifth transitive-residue member competing for the CAP=35
-affected-set budget that TestAffectedSetSurvival pins in test_manifest_contracts.py.
+discovered after merge). It lives here because it asserts on the same tier sequences.
 
 PLAN-verifier-weakening-guards (LSA-01 leg a, Decision 187) retires the four same-PR-editable
 roster constants the promotion wave above left behind (a 22-name gated-check roster, a 2-name

@@ -56,7 +56,8 @@ from pathlib import Path
 
 from scripts import dependency_graph
 from scripts.checks import registry
-from scripts.checks.ci_guards import _workflow_shell_bodies
+from scripts.checks._source_roots import require_source_roots, resolve_module
+from scripts.checks.ci_guards import _package_install, _workflow_shell_bodies
 from scripts.paths import release_root
 
 _INVOCATION_MARKERS: tuple[str, ...] = (
@@ -79,7 +80,6 @@ _INSTALL_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _STDLIB: frozenset[str] = frozenset(sys.stdlib_module_names)
-_SKIP_ROOTS: frozenset[str] = frozenset({"src", "scripts", "tests"})
 
 _FAILURE_TEMPLATE = (
     "dependency-install guard: {key} invokes scripts with no preceding install step -- {module} needs a "
@@ -161,14 +161,7 @@ def _install_positions(text: str) -> list[int]:
 
 
 def _module_to_path(module: str, root: Path) -> Path | None:
-    rel = Path(*module.split("."))
-    direct = root / rel.with_suffix(".py")
-    if direct.is_file():
-        return direct
-    package_init = root / rel / "__init__.py"
-    if package_init.is_file():
-        return package_init
-    return None
+    return resolve_module(module, root, require_source_roots(release_root()))
 
 
 def _top_level_third_party_roots(path: Path) -> frozenset[str]:
@@ -185,7 +178,7 @@ def _top_level_third_party_roots(path: Path) -> frozenset[str]:
                 continue
             if node.module:
                 found.add(node.module.split(".", 1)[0])
-    return frozenset(found) - _STDLIB - _SKIP_ROOTS
+    return frozenset(found) - _STDLIB - {"tests", *(r.name for r in require_source_roots(release_root()))}
 
 
 @functools.lru_cache(maxsize=None)
@@ -276,14 +269,16 @@ def validate_workflow_dependency_install(failed: list[str]) -> None:
     the same job. See module docstring."""
     print("\n=== workflow dependency-install guard ===")
     violations, examined_jobs = check_workflow_dependency_installs()
-    for violation in violations:
+    package_violations, package_jobs = _package_install.check_package_installs(_blank_shell_comments)
+    for violation in [*violations, *package_violations]:
         print(f"  FAIL: {violation}")
         failed.append(violation)
     if examined_jobs == 0:
         print("  dependency-install guard: no script-invoking job found in .github/workflows/")
         registry.examined(0, unit="jobs")
         return
-    if not violations:
+    if not violations and not package_violations:
         print(f"  PASS: every third-party-needing invocation has a preceding same-job install ({examined_jobs} job(s))")
     print(f"  dependency-install guard: enforced over {examined_jobs} job(s)")
+    print(f"  ontheloop package install: enforced over {package_jobs} job(s)")
     registry.examined(examined_jobs, unit="jobs")

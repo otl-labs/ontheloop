@@ -33,8 +33,8 @@ PIN = T0 * 1000
 HOST = HOST_RUN.encode()
 
 
-def _map(events, host=HOST) -> lp.Mapped:
-    mapped = lp.map_run(events, host)
+def _map(events, host=HOST, content=None) -> lp.Mapped:
+    mapped = lp.map_run(events, host, content)
     assert isinstance(mapped, lp.Mapped)
     return mapped
 
@@ -255,9 +255,9 @@ def test_golden_rows():
     rows_by = {}
     for name in litellm_case_names():
         files, expected = load_litellm_case(name)
-        mapped = _map(json.loads(files["events.json"]), files["host-run.json"].encode())
+        mapped = _map(json.loads(files["events.json"]), files["host-run.json"].encode(), files.get("content.jsonl"))
         rows_by[name] = normalise(mapped.batches)
-        assert rows_by[name] == expected, name
+        assert rows_by[name] == [r for r in expected if r["table"] != "telemetry_transcripts"], name
     assert len(golden_digest(rows_by, list(rows_by))) == 64
 
 
@@ -273,7 +273,8 @@ def test_golden_cases_hold_the_declared_shapes():
         "cold_start_probe"
     ) == 1
     assert not [r for r in rows("aborted_transport.json") if r["table"] == "telemetry_observations"]
-    assert not [r for r in rows("partial_no_end.json") if r["event_kind"] == "close"]
+    partial = rows("partial_no_end.json")
+    assert not [r for r in partial if r["event_kind"] == "close" and r["table"] != "telemetry_observations"]
     assert {r["reasoning_visibility"] for r in rows("single_call.json") if "reasoning_visibility" in r} == {"full"}
     anthropic = [r for r in rows("anthropic_thinking.json") if "cache_creation_1h_tokens" in r]
     assert anthropic and {r["reasoning_visibility"] for r in anthropic} == {"summarized", "none"}
@@ -323,7 +324,7 @@ def test_local_root_session_and_run_rows() -> None:
     tables = dict(mapped.batches)
     assert {r["execution_attempt"] for r in tables["telemetry_sessions"]} == {1}
     assert {(r["trigger"], r.get("workflow_run_id")) for r in tables["telemetry_agents"]} == {("manual", None)}
-    assert {r["parser_version"] for rows in tables.values() for r in rows} == {2}
+    assert {r["parser_version"] for rows in tables.values() for r in rows} == {3}
 
 
 def test_turn_reads_are_ignored_by_the_producer():
@@ -355,3 +356,23 @@ def test_call_refs_match_map_run_model_call_rows():
 def test_call_refs_passes_refusals_through():
     assert isinstance(lp.call_refs({}, HOST), lp.Refused)
     assert isinstance(lp.call_refs(_events([]), None), lp.Deferred)
+
+
+def test_map_run_appends_tool_rows_after_model_calls():
+    message = {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "function": {"name": "read_input"}}]}
+    events = _events(
+        [_turn(1, message=message), _turn(2, message={"role": "assistant", "content": "done"}, started=PIN + 300)]
+    )
+    mapped = _map(events, content=None)
+    rows = dict(mapped.batches)["telemetry_observations"]
+    assert [(r["observation_type"], r["event_kind"]) for r in rows] == [
+        ("model_call", "point"),
+        ("model_call", "point"),
+        ("tool_call", "open"),
+        ("tool_call", "close"),
+    ]
+    assert [r["source_ordinal"] for r in rows] == [1, 2, 3, 4]
+    tables = dict(mapped.batches)
+    closes = [r for t in ("telemetry_agents", "telemetry_sessions") for r in tables[t] if r["event_kind"] == "close"]
+    assert closes and {r["source_ordinal"] for r in closes} == {5}
+    assert (lp.PARSER_VERSION, lp.PRODUCER_VERSION, lp.PREVIOUS_VERSIONS) == (3, "litellm-3", ((2, "litellm-2"),))

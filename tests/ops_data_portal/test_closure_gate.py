@@ -12,13 +12,18 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
 
+from scripts.ops_portal.closure_basis import MONITOR_CLEARED, SYNTHETIC_PROBE, SYNTHETIC_PROBE_FINGERPRINT, attested_record_for
 from scripts.ops_portal.closure_gate import (
+    ACCEPTANCE_VERDICTS,
     ARTIFACT_KINDS,
+    CLOSURE_BASES,
     FAILS,
     HOLDS,
     KIND_STRENGTH,
@@ -29,6 +34,8 @@ from scripts.ops_portal.closure_gate import (
     _fixture_kind_fact,
     _resolved_set,
     assert_acceptance_verdict,
+    assert_closure_basis,
+    basis_record_for,
     changed_files,
     closure_stamps_applicable,
     is_escape_classified,
@@ -175,7 +182,7 @@ class TestStampApplicability:
 
 class TestAcceptanceVerdict:
     """Decision 201: assert_acceptance_verdict refuses every non-holds or mis-keyed record, and
-    passes an absent one -- the predicate half of the single update_rec enforcement site."""
+    an absent one on a move into a bound status -- the predicate half of the single update_rec enforcement site."""
 
     _REC_ID = "rec-1234"
     _ACCEPTANCE = "grep -q foo bar.py"
@@ -194,10 +201,10 @@ class TestAcceptanceVerdict:
         record.update(overrides)
         return record
 
-    def test_absent_record_returns_none(self) -> None:
-        # No-op proven by absence of AcceptanceVerdictRefused, not a return-value comparison
-        # (assert_acceptance_verdict's return type is None; mypy flags `is None` on it).
-        assert_acceptance_verdict("open", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
+    def test_absent_record_refused_on_first_close(self) -> None:
+        for status in sorted(_bound_statuses()):
+            with pytest.raises(AcceptanceVerdictRefused, match="carries no record"):
+                assert_acceptance_verdict("open", status, self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
 
     def test_holds_record_correctly_keyed_passes(self) -> None:
         assert_acceptance_verdict("open", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record())
@@ -241,21 +248,19 @@ class TestAcceptanceVerdict:
 
     def test_status_preserving_write_with_absent_record_is_a_noop(self) -> None:
         assert_acceptance_verdict("open", "open", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
+        assert_acceptance_verdict("closed", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, None)
 
-    def test_status_preserving_write_with_invalid_record_is_a_noop(self) -> None:
-        """Mirrors assert_closure_obligation's own gating (Decision 186 point 3): a write that is
-        not a first-hop transition into a bound status never reaches the record check at all, so
-        even a present, badly-keyed record does not raise here."""
-        assert_acceptance_verdict(
-            "closed", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
-        )
+    def test_invalid_record_refused_on_reclose(self) -> None:
+        with pytest.raises(AcceptanceVerdictRefused):
+            assert_acceptance_verdict(
+                "closed", "closed", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
+            )
 
-    def test_second_hop_into_bound_status_with_invalid_record_is_a_noop(self) -> None:
-        """The obligation was already discharged at the first hop into a bound status; a later
-        declined -> superseded hop is ungated here exactly as it is in assert_closure_obligation."""
-        assert_acceptance_verdict(
-            "declined", "superseded", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
-        )
+    def test_invalid_record_refused_on_second_hop(self) -> None:
+        with pytest.raises(AcceptanceVerdictRefused):
+            assert_acceptance_verdict(
+                "declined", "superseded", self._REC_ID, self._ACCEPTANCE, self._CLOSING_SHA, self._holds_record(verdict=FAILS)
+            )
 
 
 class TestContractParity:
@@ -505,3 +510,136 @@ def test_bound_statuses_read_the_contract(tmp_path) -> None:
         assert _bound_statuses() == STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
     finally:
         _resolved_set.cache_clear()
+
+
+_NOW = datetime(2026, 12, 20, tzinfo=timezone.utc)
+
+
+def _stored(**over) -> dict:  # noqa: ANN003
+    row = {
+        "id": "rec-1",
+        "status": "open",
+        "source": "ci_rca",
+        "created_timestamp": (_NOW - timedelta(days=60)).isoformat(),
+        "context_v2_json": json.dumps({"last_seen": (_NOW - timedelta(days=45)).isoformat()}),
+    }
+    row.update(over)
+    return row
+
+
+def _basis(existing: dict, *, status: str = "closed", record=None, sha=None, merged_extra=None) -> None:  # noqa: ANN001
+    merged = {**existing, "status": status, **(merged_extra or {})}
+    assert_closure_basis(existing, merged, "rec-1", sha, basis_record_for("rec-1") if record is None else record, now=_NOW)
+
+
+def _refused(existing: dict, match: str, **kw) -> None:  # noqa: ANN003
+    with pytest.raises(AcceptanceVerdictRefused, match=match):
+        _basis(existing, **kw)
+
+
+def test_basis_closes_inactive_ci_rca_rec() -> None:
+    _basis(_stored())
+
+
+def test_basis_refused_for_active_rec() -> None:
+    _refused(_stored(context_v2_json=json.dumps({"last_seen": (_NOW - timedelta(days=5)).isoformat()})), "not inactive")
+
+
+def test_basis_refused_for_young_rec() -> None:
+    _refused(_stored(created_timestamp=(_NOW - timedelta(days=10)).isoformat(), context_v2_json=None), "not inactive")
+
+
+def test_basis_refused_for_other_source() -> None:
+    _refused(_stored(source="planning"), "not ci_rca")
+
+
+def test_unknown_basis_refused() -> None:
+    _refused(_stored(), "unknown basis", record={"rec_id": "rec-1", "basis": "vibes"})
+
+
+def test_basis_for_other_rec_refused() -> None:
+    _refused(_stored(), "names", record=basis_record_for("rec-2"))
+
+
+def test_basis_with_closing_sha_refused() -> None:
+    _refused(_stored(), "commit-bound", sha="abc1234")
+
+
+def test_basis_on_non_close_refused() -> None:
+    _refused(_stored(), "only a close", status="open")
+
+
+def test_basis_and_verdict_keys_refused() -> None:
+    _refused(_stored(), "exactly rec_id and basis", record={**basis_record_for("rec-1"), "verdict": HOLDS})
+
+
+def test_basis_rechecked_on_reclose() -> None:
+    _refused(_stored(status="closed", source="planning"), "not ci_rca")
+
+
+def test_basis_ignores_write_supplied_last_seen() -> None:
+    active = _stored(context_v2_json=json.dumps({"last_seen": (_NOW - timedelta(days=1)).isoformat()}))
+    old = json.dumps({"last_seen": (_NOW - timedelta(days=99)).isoformat()})
+    _refused(active, "not inactive", merged_extra={"context_v2_json": old})
+
+
+def test_verdict_record_path_unchanged() -> None:
+    existing = _stored()
+    with pytest.raises(AcceptanceVerdictRefused, match="acceptance_verdict record"):
+        assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, {"verdict": HOLDS, "rec_id": "rec-1"})
+    with pytest.raises(AcceptanceVerdictRefused, match="carries no record"):
+        assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, None)
+
+
+@pytest.mark.parametrize("before,after", list(itertools.permutations(sorted(_bound_statuses()), 2)))
+def test_absent_record_refused_between_bound_statuses(before: str, after: str) -> None:
+    existing = {**_stored(), "status": before}
+    with pytest.raises(AcceptanceVerdictRefused, match="carries no record"):
+        assert_closure_basis(existing, {**existing, "status": after}, "rec-1", None, None)
+
+
+def test_monitor_cleared_ignores_write_supplied_acceptance() -> None:
+    probe = "bin/venv-python -m scripts.backlog_health escalate --dry-run --assert-clear backlog_health_premise_dead"
+    existing = {**_stored(source="backlog_health_premise_dead"), "acceptance": "grep -q x y"}
+    with pytest.raises(AcceptanceVerdictRefused, match="registered"):
+        assert_closure_basis(
+            existing,
+            {**existing, "status": "closed", "acceptance": probe},
+            "rec-1",
+            None,
+            basis_record_for("rec-1", MONITOR_CLEARED),
+        )
+
+
+def test_closure_bases_disjoint_from_acceptance_verdicts() -> None:
+    assert CLOSURE_BASES.isdisjoint(ACCEPTANCE_VERDICTS)
+
+
+def _attested(rec_id: str = "rec-1", **kw) -> None:  # noqa: ANN003
+    _basis(_stored(source="planning"), record=attested_record_for(rec_id, "chat-ok-1", "superseded"), **kw)
+
+
+def test_attested_record_accepted_on_close() -> None:
+    _attested()
+
+
+def test_attested_record_for_other_rec_refused() -> None:
+    with pytest.raises(AcceptanceVerdictRefused, match="names"):
+        _attested("rec-2")
+
+
+def test_attested_record_with_closing_sha_refused() -> None:
+    with pytest.raises(AcceptanceVerdictRefused, match="commit-bound"):
+        _attested(sha="abc1234")
+
+
+def test_attested_record_on_non_close_refused() -> None:
+    with pytest.raises(AcceptanceVerdictRefused, match="only a close"):
+        _attested(status="open")
+
+
+def test_synthetic_probe_ignores_write_supplied_context() -> None:
+    stored = _stored(context_v2_json=json.dumps({"fingerprint": "a" * 64}))
+    supplied = json.dumps({"fingerprint": SYNTHETIC_PROBE_FINGERPRINT})
+    record = basis_record_for("rec-1", SYNTHETIC_PROBE)
+    _refused(stored, "fingerprint", record=record, merged_extra={"context_v2_json": supplied})

@@ -8,7 +8,9 @@ LM-4 model_call rows: one per provider attempt in send order, the probe record p
 LM-5 refs: a provider response id names the row; every other row is '<session ref>/call/<turn>/<n>'.
 LM-6 record row columns, usage_final and the reasoning_visibility order.
 LM-7 loss rows: a cancelled attempt is interrupted, any other failed attempt an error, both zero-token and usage_final false.
-LM-8 ordering: open rows 0, model_calls 1..N, close rows N+1; a row before the pin raises ProducerHalt.
+LM-8 ordering: open rows 0, model_calls 1..N, then the tool_call rows (open then close per call, turn order), close
+     rows after them; a row before the pin raises ProducerHalt.
+LM-9..LM-12 the tool_call rows: src/turn_capture/litellm_tools.py.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.turn_capture import litellm_tools
 from src.turn_capture.host_run import HostRun, LocalRun, parse_persona_host_run, render_host_run_ref
 from src.turn_capture.observations import OBSERVATION_COLUMNS
 from src.turn_capture.refs import (
@@ -31,9 +34,11 @@ from src.turn_capture.refs import (
 from src.turn_capture.sessions import SESSION_COLUMNS, agent_row_base
 from src.turn_capture.transcripts import Ctx, canonical_json
 
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 PRODUCER = "litellm"
-PRODUCER_VERSION = "litellm-2"
+PRODUCER_VERSION = "litellm-3"
+# (parser_version, producer_version) pairs telemetry_send still admits for documents written before the bump (rec-6440).
+PREVIOUS_VERSIONS = ((2, "litellm-2"),)
 SCHEMA = 2
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _FALLBACK = "warm_fetched_escape_hatch"
@@ -120,6 +125,7 @@ class _Builder:
         self.run = litellm_run_ref(self.session)
         self.diag: Counter[str] = Counter()
         self._position = 0
+        self.emitted = 0
         self.refs: dict[int, TurnRefs] = {}
         self.ctx = Ctx(
             PRODUCER,
@@ -259,6 +265,7 @@ class _Builder:
                     self._note(turn["turn"], rows[-1], True)
                 else:
                     self.diag["ok_without_record"] += 1
+        self.emitted = len(rows)
         return rows
 
     def run_close_model(self) -> str | None:
@@ -363,11 +370,12 @@ def call_refs(events: Any, host_run: bytes | None) -> CallRefs | Deferred | Refu
     return CallRefs(build.session, build.pin, build.host, build.refs)
 
 
-def map_run(events: Any, host_run: bytes | None) -> Mapped | Deferred | Refused:
+def map_run(events: Any, host_run: bytes | None, content: str | None = None) -> Mapped | Deferred | Refused:
     build = _build(events, host_run)
     if not isinstance(build, _Builder):
         return build
     calls = build.model_calls()
+    calls += litellm_tools.tool_rows(build, build.refs, content)
     closes = len(calls) + 1
     agents = build.agents(closes)
     sessions = build.sessions(closes)

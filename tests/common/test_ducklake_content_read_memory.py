@@ -1,0 +1,130 @@
+"""Masked content reads of a busy day fit the content reader's own memory limit (rec-6603, rec-6463).
+
+One UTC day of made-up transcripts in one Parquet row group, the shape the daily merge writes, with half as much text
+again as the biggest day stored so far (2026-12-22, 396 MB). A larger day adds only memory for writing the fixture: every read
+but the single row already runs out at the structured reader's 300 MB. Module-level importorskip: the fast tier has no duckdb.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast-tier venv")
+
+from src.common import ducklake_content_read_verbs as cv  # noqa: E402
+from src.common import ducklake_event_reads as ev  # noqa: E402
+from src.common import ducklake_runtime as rt  # noqa: E402
+from src.telemetry.identity import _assemble_ulid  # noqa: E402
+from tests.fixtures import duckdb_connect  # noqa: E402
+from tests.fixtures import telemetry_read_db as db  # noqa: E402
+
+_ROWS = 60_000  # below DuckDB's default row group of 122,880 rows, so the day is one row group
+_TEXT_BYTES = 10_240
+_SESSIONS = 200
+_BIG = 25  # every 25th row is the root session's, about 25 MB of text: three times the biggest session seen
+_ROOT_ROWS = _ROWS // _BIG
+_START_MS = 1_798_000_200_000  # 2026-12-23T04:30:00Z
+_ROOT = _assemble_ulid(_START_MS, (0).to_bytes(10, "big"))
+
+
+def _write_day(path: Path) -> None:
+    con = duckdb_connect.connect()
+    con.execute("SET TimeZone='UTC'")
+    ids = [(i, _assemble_ulid(_START_MS, i.to_bytes(10, "big"))) for i in range(_SESSIONS)]
+    con.execute("CREATE TABLE ids (i BIGINT, sid VARCHAR)")
+    con.executemany("INSERT INTO ids VALUES (?, ?)", ids)
+    start = f"make_timestamptz({_START_MS}000)"
+    values = {
+        "producer": "'claude_code'",
+        "parser_version": "1",
+        "tenant_id": "'01ARZ3NDEKTSV4RRFFQ69G5FAV'",
+        "project_id": "'01BRZ3NDEKTSV4RRFFQ69G5FBW'",
+        "event_id": "lpad(CAST(n AS VARCHAR), 26, '0')",
+        "session_id": "sid",
+        "session_started_at": f"{start} + to_seconds(CAST(i AS BIGINT))",
+        "event_timestamp": f"{start} + to_seconds(n)",
+        "created_timestamp": start,
+        "source_ordinal": "n",
+        "observation_id": f"'o' || CAST(n // {_BIG * 4} AS VARCHAR)",
+        "purpose": "['thinking', 'response', 'tool_input', 'tool_result'][1 + (n // 25) % 4]",
+        "origin": "'agent'",
+        "content": f"repeat(md5(CAST(n AS VARCHAR)), {_TEXT_BYTES // 32})",
+        "content_sha256": "md5(CAST(n AS VARCHAR)) || md5(CAST(n AS VARCHAR))",
+        "content_bytes": str(_TEXT_BYTES),
+    }
+    columns = ", ".join(
+        f"CAST({values.get(name, 'NULL')} AS {sql_type}) AS {name}"
+        for name, sql_type in db.table_columns("telemetry_transcripts").items()
+    )
+    con.execute(
+        f"COPY (SELECT {columns} FROM range({_ROWS}) t(n) JOIN ids ON ids.i = "
+        f"CASE WHEN n % {_BIG} = 0 THEN 0 ELSE 1 + n % {_SESSIONS - 1} END) TO '{path}' (FORMAT PARQUET)"
+    )
+    groups = con.execute(f"SELECT count(DISTINCT row_group_id) FROM parquet_metadata('{path}')").fetchone()
+    con.close()
+    assert groups == (1,)
+
+
+@pytest.fixture(scope="module")
+def busy_day(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("content_memory") / "day.parquet"
+    _write_day(path)
+    return path
+
+
+@pytest.fixture
+def reader_con(busy_day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A connection opened by the content reader's own opener settings over the busy day."""
+
+    def open_connection(**_: Any) -> Any:
+        con = duckdb_connect.connect()
+        con.execute("SET threads=1")
+        con.execute("SET TimeZone='UTC'")
+        con.execute(f"ATTACH ':memory:' AS {rt.TELEMETRY_CATALOG_ALIAS}")
+        alias = rt.TELEMETRY_CATALOG_ALIAS
+        con.execute(f"CREATE VIEW {alias}.telemetry_transcripts AS SELECT * FROM read_parquet('{busy_day}')")
+        for table in db.TABLES:
+            if table != "telemetry_transcripts":
+                columns = ", ".join(f"{name} {sql_type}" for name, sql_type in db.table_columns(table).items())
+                con.execute(f"CREATE TABLE {alias}.{table} ({columns})")
+        return con
+
+    monkeypatch.setattr(rt, "open_connection", open_connection)
+    monkeypatch.setattr(rt, "fetch_dsn", lambda *a, **k: {})
+    monkeypatch.setattr(ev, "TELEMETRY_TEMP_DIRECTORY", str(tmp_path / "spill"))
+    con = ev._telemetry_opener("m", "p", "/e", memory_limit=cv.CONTENT_MEMORY_LIMIT, settings=cv.CONTENT_READER_SETTINGS)()
+    yield con
+    con.close()
+
+
+def _read(con: Any, verb: str, **params: Any) -> list[dict[str, Any]]:
+    return ev.execute_entry(con, cv.CONTENT_READS[verb], {"session_id": _ROOT, **params})
+
+
+def test_a_session_tree_read_of_a_busy_day_fits(reader_con: Any) -> None:
+    for offset in (0, 200):
+        rows = _read(reader_con, "session_transcript_masked", offset=offset, max_rows=200)
+        assert len(rows) == 200 and rows[0]["total_rows"] == _ROOT_ROWS
+        assert all(len(r["content"]) == _TEXT_BYTES for r in rows)
+
+
+def test_a_slice_read_of_a_busy_day_fits(reader_con: Any) -> None:
+    for _ in range(2):
+        rows = _read(reader_con, "transcript_slice_masked", last_steps=2, purposes=list(cv.DEFAULT_PURPOSES))
+        assert rows and all(len(r["content"]) == _TEXT_BYTES for r in rows)
+
+
+def test_a_search_read_of_a_busy_day_fits(reader_con: Any) -> None:
+    for _ in range(2):
+        rows = _read(reader_con, "transcript_search_masked", purposes=list(cv.DEFAULT_PURPOSES), from_row=0, pattern="abc")
+        assert len(rows) == _ROOT_ROWS and all(len(r["content"]) == _TEXT_BYTES for r in rows)
+
+
+def test_a_single_row_read_of_a_busy_day_fits(reader_con: Any) -> None:
+    row = {"producer": "claude_code", "event_id": "0" * 26, "parser_version": 1, "offset": 0, "max_bytes": 1000}
+    for _ in range(2):
+        rows = _read(reader_con, "transcript_row_masked", **row)
+        assert len(rows) == 1 and len(rows[0]["content"]) == _TEXT_BYTES

@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import critique_coupling, execute, move_listing, rescout, resolve_pr
+from scripts.personas import critique_coupling, execute, gate_check, move_listing, plan_critic_carry, rescout, resolve_pr
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,8 +35,7 @@ TRIGGER_PATH = ".github/workflows/persona-verdict-trigger.yml"
 OVERRIDE_PATH = resolve_pr.OVERRIDE_WORKFLOW
 UPSTREAM_PATHS = {CI_PATH: "ci", TRIGGER_PATH: "trigger", OVERRIDE_PATH: "override"}
 CONFIG = "docs/contracts/project-configuration.yaml"
-ADVISORY_STATES = ("enabled", "disabled")
-VERDICT_TITLE = "verdict "
+VERDICT_TITLE = merge_checks.VERDICT_TITLE
 
 
 def changed_files(
@@ -197,7 +196,7 @@ def route(
     if unknown:
         sets = _persona_set("plan") | _persona_set("code")
     else:
-        klass = merge_checks.pr_class(paths)
+        klass = merge_checks.persona_class(paths)
         sets = _persona_set(klass)
         plans = plan_files(files)
         permitted = permitted_fields(root)
@@ -237,25 +236,11 @@ def _event() -> dict[str, Any]:
 
 def advisory_state(persona: str, root: Path) -> tuple[str, str]:
     """(enabled or disabled or bad, reason) for gates.<persona>.advisory_runs; an absent row reads enabled."""
-    row_id = f"gates.{persona}.advisory_runs"
     try:
-        data = yaml.safe_load((root / CONFIG).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        text = (root / CONFIG).read_text(encoding="utf-8")
+    except OSError:
         return "bad", "the configuration is unreadable"
-    settings = data.get("settings") if isinstance(data, dict) else None
-    if not isinstance(settings, list):
-        return "bad", "the configuration has no settings list"
-    rows = [r for r in settings if isinstance(r, dict) and r.get("id") == row_id]
-    if not rows:
-        return "enabled", ""
-    if len(rows) > 1:
-        return "bad", f"{row_id} appears more than once"
-    defaults = rows[0].get("defaults")
-    local = defaults.get("local") if isinstance(defaults, dict) else None
-    cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
-    if local != cloud or type(local) is not str or local not in ADVISORY_STATES:
-        return "bad", f"{row_id} defaults are not the same enabled or disabled string"
-    return local, ""
+    return merge_checks.advisory_runs(text, persona)
 
 
 def _existing_verdict(repo: str, token: str | None, head_sha: str, persona: str, app: int) -> bool:
@@ -351,6 +336,30 @@ def is_keyed(routes: list[str], upstream: str | None, root: Path) -> bool:
     return upstream == "ci" and routes[0] in code_personas()
 
 
+def _gate_doc(
+    repo: str, token: str | None, root: Path, head_sha: str, files: list[dict[str, Any]], unknown: bool, routes: list[str]
+) -> dict[str, Any]:
+    try:
+        base_text: str | None = (root / CONFIG).read_text(encoding="utf-8")
+    except OSError:
+        return gate_check.inputs(None, None, None, routes)
+    changed = None if unknown else path_set(files)
+    head_text = _fetch_text(repo, CONFIG, head_sha, token) if changed is None or CONFIG in changed else None
+    return gate_check.inputs(base_text, head_text, changed, routes)
+
+
+def _override_gate(repo: str, token: str | None, root: Path, resolution: dict[str, Any]) -> dict[str, Any]:
+    base_ref, head_sha = resolution.get("base_ref"), resolution.get("head_sha")
+    if not base_ref or not head_sha:
+        return {"applicable": [], "refusal": "the override resolution has no base or head"}
+    try:
+        files, unknown, merge_base = changed_files(repo, str(base_ref), str(head_sha), token)
+        unfiltered = route(files, unknown, bool(resolution.get("draft")), repo, str(head_sha), merge_base, token)
+    except (RuntimeError, OSError, ValueError) as exc:
+        return {"applicable": [], "refusal": f"the override diff is unreadable: {type(exc).__name__}"}
+    return _gate_doc(repo, token, root, str(head_sha), files, unknown, unfiltered)
+
+
 def main(argv: list[str]) -> int:
     resolution = json.loads(resolve_pr.RESOLUTION.read_text(encoding="utf-8"))
     token = os.environ.get("GH_TOKEN")
@@ -364,15 +373,20 @@ def main(argv: list[str]) -> int:
     rescout_map: dict[str, str] = {}
     rescout_blocked: list[dict[str, str]] = []
     inputs: dict[str, Any] | None = None
+    critic_keys: dict[str, str] | None = None
+    gate: dict[str, Any] | None = None
     upstream: str | None = None
     main_root = Path(os.environ["GITHUB_WORKSPACE"]) / "main" if os.environ.get("GITHUB_WORKSPACE") else ROOT
+    wr = _event().get("workflow_run")
+    wr = wr if isinstance(wr, dict) else {}
+    if resolution.get("resolved") and resolve_pr.is_trusted_plan(wr):
+        return int(resolve_pr.trusted_plan_reviewer().route_run(resolution, wr, repo, token))
     if resolution.get("resolved") and not resolution.get("override"):
-        wr = _event().get("workflow_run")
-        wr = wr if isinstance(wr, dict) else {}
         path = str(wr.get("path") or "")
         upstream = UPSTREAM_PATHS.get(path)
         files, unknown, merge_base = changed_files(repo, resolution["base_ref"], resolution["head_sha"], token)
         routes = route(files, unknown, bool(resolution["draft"]), repo, resolution["head_sha"], merge_base, token)
+        gate = _gate_doc(repo, token, main_root, resolution["head_sha"], files, unknown, routes)
         routes, fixture_ok = filter_upstream(
             upstream, str(wr.get("conclusion") or ""), routes, path, main_root, repo, token, resolution["head_sha"]
         )
@@ -385,6 +399,10 @@ def main(argv: list[str]) -> int:
         routes, rescout_blocked = critique_coupling.decide(
             {"routes": routes, "plan_paths": plans, "carried": carried}, resolution, inputs, main_root, repo, token
         )
+        routes, passed, critic_keys = plan_critic_carry.decide(routes, plans, resolution, inputs, main_root, repo, token)
+        carried = [*carried, *passed]
+    elif resolution.get("resolved"):
+        gate = _override_gate(repo, token, main_root, resolution)
     ROUTES.parent.mkdir(parents=True, exist_ok=True)
     doc = {
         "routes": routes,
@@ -393,8 +411,11 @@ def main(argv: list[str]) -> int:
         "carried": carried,
         "rescout": rescout_map,
         "rescout_blocked": rescout_blocked,
+        **({"critic_keys": critic_keys} if critic_keys else {}),
     }
     ROUTES.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
+    if gate is not None:
+        (ROUTES.parent / gate_check.GATE_FILE).write_text(json.dumps(gate, sort_keys=True), encoding="utf-8")
     if inputs is not None:
         (ROUTES.parent / PLAN_INPUTS).write_text(json.dumps(inputs, sort_keys=True), encoding="utf-8")
     print(f"PERSONA-VERDICT routes={len(routes)} {' '.join(routes)}".rstrip() + f" carried={len(carried)}")

@@ -12,6 +12,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -78,15 +80,17 @@ def _write_real_evidence(worktree: Path) -> None:
     from scripts.checks import validation_result
 
     path = validation_result.evidence_path_for(worktree)
-    orig_root = validation_result._common.ROOT
-    try:
-        validation_result._common.ROOT = worktree
+    with patch.object(validation_result._common, "ROOT", worktree):
         validation_result.clear(path)
         validation_result.write_completed_visible(
             started_at=validation_result.utc_now(), exit_code=0, failed_checks=[], path=path
         )
-    finally:
-        validation_result._common.ROOT = orig_root
+
+
+@pytest.fixture(autouse=True)
+def _project_dir_is_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(_HOOK_PATH.parents[2]))
+    monkeypatch.setattr(sys, "path", list(sys.path))
 
 
 def _run_adapter(payload: dict) -> tuple[int, str, str]:
@@ -99,6 +103,19 @@ def _run_adapter(payload: dict) -> tuple[int, str, str]:
     ):
         rc = _hook_mod.main()
     return rc, stdout.getvalue(), stderr.getvalue()
+
+
+def test_write_real_evidence_leaves_no_static_root(tmp_path: Path) -> None:
+    from scripts.checks import _common
+
+    if "ROOT" in vars(_common):
+        warnings.warn(f"static _common.ROOT left by an earlier test: {vars(_common)['ROOT']}", stacklevel=1)
+        del vars(_common)["ROOT"]
+    wt = _new_branch_worktree(_make_repo(tmp_path), "claude/feature")
+
+    _write_real_evidence(wt)
+
+    assert "ROOT" not in vars(_common)
 
 
 def test_git_push_denied_without_matching_evidence(tmp_path: Path) -> None:
@@ -191,15 +208,11 @@ class TestAdapterRouting:
         from scripts.checks import validation_result
 
         path = validation_result.evidence_path_for(wt)
-        orig_root = validation_result._common.ROOT
-        try:
-            validation_result._common.ROOT = wt
+        with patch.object(validation_result._common, "ROOT", wt):
             validation_result.clear(path)
             validation_result.write_completed_visible(
                 started_at=validation_result.utc_now(), exit_code=1, failed_checks=["x"], path=path
             )
-        finally:
-            validation_result._common.ROOT = orig_root
 
         payload = {"tool_name": "Bash", "tool_input": {"command": f"git -C {wt} push -u origin HEAD"}}
         rc, out, err = _run_adapter(payload)
@@ -310,16 +323,16 @@ def test_shim_fails_closed_when_adapter_crashes(tmp_path: Path) -> None:
     )
     assert result.returncode == 2
 
-    # CLAUDE_PROJECT_DIR unset: shim falls back to its own on-disk location (the real repo).
+    # CLAUDE_PROJECT_DIR unset: the shim refuses and names the variable, never its own on-disk location.
     result = subprocess.run(
         ["bash", str(_SHIM_PATH)],
-        input=json.dumps(non_push_payload),
+        input=json.dumps(push_payload),
         capture_output=True,
         text=True,
         env={k: v for k, v in _real_env().items() if k != "CLAUDE_PROJECT_DIR"},
         timeout=60,
     )
-    assert result.returncode == 0
+    assert result.returncode == 2 and "CLAUDE_PROJECT_DIR unset" in result.stderr
 
     # An unrelated hook cwd (still resolves via CLAUDE_PROJECT_DIR / its own dirname).
     unrelated = tmp_path / "unrelated"

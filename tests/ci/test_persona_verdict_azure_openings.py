@@ -48,7 +48,7 @@ def test_the_probe_and_the_self_check_expect_the_floors_cases_refused() -> None:
     for case_id in ("dns_tcp_azure", "wireserver_http", "imds", "ipv6", "sudo", "docker_socket"):
         assert case_id in egress_self_check.SELF_CHECK_IDS
         assert case_id in egress_probe.BY_ID
-    assert egress_self_check.SELF_CHECK_IDS[:2] == ("agent_binary", "default_iface")
+    assert egress_self_check.SELF_CHECK_IDS[0] == "agent_binary" and "default_iface" not in egress_probe.BY_ID
 
 
 def test_the_drill_jobs_have_rows_in_the_egress_list() -> None:

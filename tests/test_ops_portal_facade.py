@@ -22,6 +22,7 @@ import pytest
 import scripts.ops_data_portal as _facade
 import scripts.ops_portal.decisions as _decisions_submodule
 from scripts.ops_data_portal import file_decision as _file_decision_direct_import
+from scripts.ops_portal.closure_basis import attested_record_for
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,7 +58,6 @@ _REQUIRED_PUBLIC = [
     "selftest_roundtrip",
     "enqueue_findings",
     "find_open_postmortem_for",
-    "purge_postmortems_for",
     "main",
 ]
 
@@ -91,7 +91,7 @@ _REQUIRED_PRIVATE = [
 _IMPORTED_NAME_TRAPS = [
     "subprocess",
     "ET",
-    "DECISIONS_JSONL",
+    "decisions_jsonl",
     "RECS_JSONL",
     "Recommendation",
     "validate_source",
@@ -171,9 +171,9 @@ class TestImportedNameTrapTypes:
 
         assert _facade.Recommendation is _rec_cls
 
-    def test_trap_recs_jsonl_and_decisions_jsonl_are_path_constants(self) -> None:
+    def test_trap_recs_jsonl_is_a_path_and_decisions_jsonl_returns_one(self) -> None:
         assert isinstance(_facade.RECS_JSONL, Path)
-        assert isinstance(_facade.DECISIONS_JSONL, Path)
+        assert isinstance(_facade.decisions_jsonl(), Path)
 
 
 class TestRootSingleSource:
@@ -236,7 +236,8 @@ class TestPatchInterception:
             patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as mock_write,
             patch("scripts.ops_data_portal._refresh_cache_after_write") as mock_refresh,
         ):
-            assert _facade.update_rec("rec-042", {"status": "closed"}) is True
+            record = attested_record_for("rec-042", "chat-ok-1", "superseded")
+            assert _facade.update_rec("rec-042", {"status": "closed"}, acceptance_verdict=record) is True
 
         assert mock_write.call_args.kwargs["action"] == "update_ops"
         mock_refresh.assert_not_called()
@@ -253,7 +254,6 @@ class TestCliContractStability:
         "--update-rec",
         "--file-decision",
         "--update-decision",
-        "--purge-postmortems-for",
         "--backfill-decisions-md",
         "--enqueue-findings",
         "--guidance",

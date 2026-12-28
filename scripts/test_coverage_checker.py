@@ -6,10 +6,10 @@ For each changed Python source file, verifies:
 2. Per-file line coverage is 100% (when --check-coverage is set).
 
 Usage:
-    python scripts/test_coverage_checker.py --check-tests
-    python scripts/test_coverage_checker.py --check-coverage
-    python scripts/test_coverage_checker.py --check-tests --check-coverage
-    python scripts/test_coverage_checker.py --check-tests --files src/common/config.py
+    bin/venv-python -m scripts.test_coverage_checker --check-tests
+    bin/venv-python -m scripts.test_coverage_checker --check-coverage
+    bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage
+    bin/venv-python -m scripts.test_coverage_checker --check-tests --files src/common/config.py
 """
 
 import argparse
@@ -17,6 +17,8 @@ import ast
 import subprocess
 import sys
 from pathlib import Path
+
+from scripts.checks._source_roots import prefixes, require_source_roots
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -73,8 +75,9 @@ _DUCKLAKE_RUNTIME_SPLIT_MODULES = {
 # prefix reproduces all three via the renamed test (test_llm_model_registry.py). agent_sdk keeps
 # full names (test_agent_sdk_<stem>.py), the same convention as roadmap. backlog_health keeps
 # full names (test_backlog_health_<stem>.py), the same convention as roadmap/agent_sdk
-# (PLAN-backlog-health-detection). Whitelisted to the eight known subpackages so a NEW
-# scripts/<pkg>/ does not silently inherit a mapping (do not generalise to any len==3).
+# (PLAN-backlog-health-detection). decisions keeps its mirror homes, tests/decisions/test_<stem>.py.
+# Whitelisted to the known subpackages so a NEW scripts/<pkg>/ does not silently inherit a mapping (do not
+# generalise to any len==3).
 _NESTED_SUBPACKAGE_TEST_PREFIX = {
     "ci_rca": "test_ci_rca_",
     "session": "test_session_",
@@ -84,6 +87,7 @@ _NESTED_SUBPACKAGE_TEST_PREFIX = {
     "agent_sdk": "test_agent_sdk_",
     "backlog_health": "test_backlog_health_",
     "paths": "test_paths_",
+    "decisions": "decisions/test_",
 }
 
 
@@ -114,7 +118,8 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
                               distinct, real test home instead of colliding on the stem-based
                               tests/test_handler.py fallback (retired).
     scripts/{ci_rca,session,sync,roadmap,llm,agent_sdk,backlog_health,paths}/<name>.py -> the module's
-                              kept-in-place flat test (nested subpackages, RS-01 / rec-164):
+                              kept-in-place flat test (nested subpackages, RS-01 / rec-164; decisions ->
+                              tests/decisions/test_<name>.py):
                               ci_rca/session/sync strip the family prefix ->
                               test_ci_rca_/test_session_/test_sync_<name>.py; roadmap, agent_sdk
                               and backlog_health keep full names -> test_<name>.py /
@@ -123,10 +128,10 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
                               keeps its name) but all three resolve via the
                               single test_llm_ prefix -> test_llm_client.py, test_llm_utils.py,
                               test_llm_model_registry.py. See
-                              _NESTED_SUBPACKAGE_TEST_PREFIX (whitelisted to these eight; no
-                              general len==3 rule).
+                              _NESTED_SUBPACKAGE_TEST_PREFIX (whitelisted; no general
+                              len==3 rule).
 
-    Returns None for paths not under src/ or scripts/ -- including scripts/ops_portal/**, which
+    Returns None for every other path -- including scripts/ops_portal/**, which
     deliberately has no source-to-test mapping (Decision 124).
     """
     try:
@@ -254,7 +259,7 @@ _CONCERN_SPLIT_TEST_PACKAGES: frozenset[str] = frozenset(
 def _mirror_source_to_test(source_path: Path) -> Path | None:
     """Mirror-convention target for `source_path`, used once its grandfather home retires.
 
-    Drops the leading src/scripts root segment, keeps the remaining directory sub-path, and
+    Drops the leading root segment, keeps the remaining directory sub-path, and
     names the test test_<stem>.py in that mirrored directory -- e.g.
     scripts/checks/hygiene/validate_prose_allowlist.py ->
     tests/checks/hygiene/test_validate_prose_allowlist.py; src/common/config.py -> tests/common/test_config.py.
@@ -282,7 +287,37 @@ def _mirror_source_to_test(source_path: Path) -> Path | None:
     return ROOT / "tests" / mirror_subdir / f"test_{stem}.py"
 
 
-def map_source_to_test(source_path: Path) -> Path | None:
+def _package_source_to_test(source_path: Path, planned: frozenset[Path]) -> Path | None:
+    """The home of a module in a nested source root (packages/x/src/pkg/a/b.py): the first of these that exists, so a
+    module keeps its test when it moves out of a top-level root.
+
+    1. the home of scripts/a/b.py;
+    2. the mirror tests/a/test_b.py, or the folder tests/a/b/ with tests in it;
+    3. for a module at the top of the root, tests/pkg_package/test_b.py: a flat tests/test_b.py would also become the
+       home of every src/**/b.py, and a folder named pkg would be a second package of that name;
+    4. the home of src/a/b.py, last because it can be a flat file named after the stem alone.
+
+    When none exists, the mirror file."""
+    try:
+        rel = source_path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+    for root in require_source_roots(ROOT):
+        if root.base != "." and rel.startswith(f"{root.directory}/"):
+            inner = Path(rel[len(root.directory) + 1 :])
+            tests = ROOT / "tests"
+            mirror = tests / inner.parent / f"test_{inner.stem}.py"
+            homes = [map_source_to_test(ROOT / "scripts" / inner, planned=planned), mirror, tests / inner.with_suffix("")]
+            if len(inner.parts) == 1:
+                homes.append(tests / f"{root.name}_package" / mirror.name)
+            homes.append(map_source_to_test(ROOT / "src" / inner, planned=planned))
+            return next(
+                (h for h in homes if h and (h.is_file() or any(h.glob("test_*.py")) or h.resolve() in planned)), mirror
+            )
+    return None
+
+
+def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozenset()) -> Path | None:
     """Map a source file path to its expected test file (or test package directory) path.
 
     Two rules, gated by a retiring grandfather-table (Decision 131, amends Decision 104):
@@ -292,7 +327,7 @@ def map_source_to_test(source_path: Path) -> Path | None:
        applies unchanged -- see _grandfathered_source_to_test for its full per-pattern table.
     2. MIRROR (post-retirement): once a wave deletes that basename from
        _RETIRING_GRANDFATHER_HOMES, every source path that grandfathers to it instead resolves
-       via _mirror_source_to_test -- drop the leading src/scripts root, keep the remaining
+       via _mirror_source_to_test -- drop the leading root segment, keep the remaining
        sub-path, name the file test_<stem>.py (or, for a declared concern-split monolith, the
        test PACKAGE DIRECTORY <mirror-subpath>/<stem>/). Examples: scripts/checks/hygiene/
        validate_prose_allowlist.py -> tests/checks/hygiene/test_validate_prose_allowlist.py;
@@ -347,9 +382,10 @@ def map_source_to_test(source_path: Path) -> Path | None:
        it: placed earlier it would fail OPEN, silently flipping a still-retiring roster monolith's
        sources to a mirror target that may already exist mid-wave (Decision 131 clause 1 wave
        discipline). A flat home that DOES exist is returned unchanged, so every currently-green
-       source keeps resolving exactly as before.
+       source keeps resolving exactly as before. A mirror in `planned` (resolved paths a plan will create)
+       counts as existing, so plan-time lint reads the same home the full tier measures once both files exist.
 
-    Returns None for paths not under src/ or scripts/, or with no grandfathered home (unless
+    Returns None for paths outside the source roots, or with no grandfathered home (unless
     the path is itself a declared concern-split entry, which is checked independently of
     having a grandfathered home).
     """
@@ -376,9 +412,9 @@ def map_source_to_test(source_path: Path) -> Path | None:
         return _mirror_source_to_test(source_path)
     if home is not None and not home.exists():
         mirror = _mirror_source_to_test(source_path)
-        if mirror is not None and mirror.exists():
+        if mirror is not None and (mirror.exists() or mirror.resolve() in planned):
             return mirror
-    return home
+    return home if home is not None else _package_source_to_test(source_path, planned)
 
 
 def check_test_file_exists(source_path: Path) -> tuple[bool, str]:
@@ -390,7 +426,7 @@ def check_test_file_exists(source_path: Path) -> tuple[bool, str]:
     """
     expected = map_source_to_test(source_path)
     if expected is None:
-        return True, "skipped: not in src/ or scripts/"
+        return True, "skipped: outside the source roots, or no test home is mapped"
     if expected.suffix != ".py":
         # Concern-split mirror target: a test PACKAGE DIRECTORY, not a single file.
         if expected.is_dir() and any(expected.glob("test_*.py")):
@@ -461,10 +497,10 @@ def check_per_file_coverage(source_files: list[Path]) -> list[str]:
         except ValueError:
             continue
         rel_str = str(rel).replace("\\", "/")
-        threshold = baseline.get(rel_str, 100.0)
+        threshold = baseline.get(rel_str, coverage_baseline.DEFAULT_COVERAGE_PCT)
         if not coverage_baseline.compare(pct, rel_str, baseline):
-            if threshold >= 100.0:
-                errors.append(f"{rel}: {pct:.1f}% line coverage (expected 100%)")
+            if threshold >= coverage_baseline.DEFAULT_COVERAGE_PCT:
+                errors.append(f"{rel}: {pct:.1f}% line coverage (expected {coverage_baseline.DEFAULT_COVERAGE_PCT:.0f}%)")
             else:
                 errors.append(f"{rel}: {pct:.1f}% line coverage (expected >= {threshold:.1f}%)")
 
@@ -472,7 +508,7 @@ def check_per_file_coverage(source_files: list[Path]) -> list[str]:
 
 
 def get_changed_source_files(files: list[str] | None = None, *, root: Path | None = None) -> list[Path]:
-    """Return changed Python source files under src/ or scripts/.
+    """Return changed Python source files under the declared source roots.
 
     Delegates to scripts.checks._common.get_status_aware_diff(root=base_root) for the git
     diff (push-context-base -> merge-base -> HEAD fallback, plus untracked "??" files), keeping
@@ -481,7 +517,7 @@ def get_changed_source_files(files: list[str] | None = None, *, root: Path | Non
 
     If files is provided, uses that list instead of git diff.
 
-    `root` scopes every git probe and both path filters (existence and the src/scripts
+    `root` scopes every git probe and both path filters (existence and the source-root
     relative_to check) to one shared base -- defaulting to ROOT when None, so existing callers
     are byte-identical.
     """
@@ -502,6 +538,7 @@ def get_changed_source_files(files: list[str] | None = None, *, root: Path | Non
 
     result: list[Path] = []
     excluded_names = {"__init__.py", "conftest.py"}
+    governed = prefixes(require_source_roots(base_root))
     for p in paths:
         if not p.suffix == ".py":
             continue
@@ -511,10 +548,8 @@ def get_changed_source_files(files: list[str] | None = None, *, root: Path | Non
             rel = p.resolve().relative_to(base_root.resolve())
         except ValueError:
             continue
-        parts = rel.parts
-        if parts and parts[0] in ("src", "scripts"):
-            if p.resolve().exists():
-                result.append(p.resolve())
+        if rel.as_posix().startswith(governed) and p.resolve().exists():
+            result.append(p.resolve())
 
     return result
 

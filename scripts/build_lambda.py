@@ -59,6 +59,8 @@ from scripts.build_lambda_deploy import (
     _artifact_s3_key,  # noqa: F401
     _resolve_artifact_sha,  # noqa: F401
     _write_ducklake_deploy_record,  # noqa: F401
+    code_sha256,  # noqa: F401
+    ducklake_deploy_map,
     publish_canary_layers,  # noqa: F401
     read_deploy_record,  # noqa: F401
     resolve_bucket,  # noqa: F401
@@ -99,16 +101,15 @@ def _run_prod_build(args: argparse.Namespace) -> None:
             if not validate_bucket_exists(bucket, args.profile, args.region):
                 print(f"ERROR: S3 bucket does not exist: s3://{bucket}")
                 sys.exit(1)
-            # T2.42 c3 (DEP-03): resolve the artifact-sha namespace ONCE per build invocation and
-            # thread it to every upload/deploy call site, so the upload and the immediately-following
-            # deploy-consume read agree on the same per-sha key within this process.
+            # T2.42 c3 (DEP-03): resolve the artifact-sha namespace ONCE per build invocation, so every
+            # upload lands under the same per-sha key.
             artifact_sha = _resolve_artifact_sha()
             print(f"[2/3] Uploading to s3://{bucket}/lambda-packages/...")
             upload_to_s3(app_zip, bucket, args.profile, args.region, artifact_sha=artifact_sha)
             print("  OK Uploaded to S3")
             if args.deploy:
                 print("[2b/3] Updating Lambda function code...")
-                update_lambda_functions(bucket, args.profile, args.region, artifact_sha=artifact_sha)
+                update_lambda_functions(bucket, args.profile, args.region, packages={app_zip.name: app_zip})
                 print("  OK Lambda functions updated")
         else:
             print("[2/3] Skipping S3 upload (--skip-upload)")
@@ -120,9 +121,9 @@ def _run_ducklake_build(args: argparse.Namespace) -> None:
 
     ``--ducklake-functions`` and ``--ducklake-deploy-only`` (hotfix follow-up to the 2026-07-24
     ops_decisions incident) split the deploy leg from the build/upload leg so a governed pipeline
-    can deploy the DuckLake functions in two gated stages (maintenance first, serving last)
-    without building and uploading the same artifacts twice. Both default to today's behaviour
-    when omitted: every existing caller and the Decision 125 break-glass path are byte-identical.
+    can deploy the DuckLake functions in gated stages. A deploy-only leg builds just the function zips
+    it installs and uploads nothing (rec-6661): it never installs a zip read back from S3. Both default
+    to today's behaviour when omitted: every existing caller and the Decision 125 break-glass path are byte-identical.
     """
     bucket = args.bucket or resolve_bucket(args.profile)
     only_functions = set(args.ducklake_functions.split(",")) if getattr(args, "ducklake_functions", None) else None
@@ -131,17 +132,17 @@ def _run_ducklake_build(args: argparse.Namespace) -> None:
         if not args.deploy:
             print("ERROR: --ducklake-deploy-only requires --deploy.")
             sys.exit(1)
-        artifact_sha = _resolve_artifact_sha()
-        print("[1/1] Deploying DuckLake Lambda function code from existing S3 artifacts (--ducklake-deploy-only)...")
+        print("[1/1] Building and deploying the selected DuckLake function zips (--ducklake-deploy-only, no upload)...")
+        zip_names = sorted(set(ducklake_deploy_map(only_functions).values()))
+        with tempfile.TemporaryDirectory(prefix="ducklake-build-") as tmp:
+            packages = {
+                name: build_ducklake_function_package(Path(tmp), name.removesuffix(".zip").replace("-", "_"), name)
+                for name in zip_names
+            }
         update_lambda_functions(
-            bucket,
-            args.profile,
-            args.region,
-            only_ducklake=True,
-            artifact_sha=artifact_sha,
-            only_functions=only_functions,
+            bucket, args.profile, args.region, packages=packages, only_ducklake=True, only_functions=only_functions
         )
-        print("  OK DuckLake Lambda functions updated (deploy-only, no build/upload).")
+        print("  OK DuckLake Lambda functions updated (deploy-only, no upload).")
         return
 
     with tempfile.TemporaryDirectory(prefix="ducklake-build-") as tmp:
@@ -199,9 +200,8 @@ def _run_ducklake_build(args: argparse.Namespace) -> None:
             if not validate_bucket_exists(bucket, args.profile, args.region):
                 print(f"ERROR: S3 bucket does not exist: s3://{bucket}")
                 sys.exit(1)
-            # T2.42 c3 (DEP-03): resolve the artifact-sha namespace ONCE per build invocation and
-            # thread it to every upload/deploy call site, so the upload and the immediately-following
-            # deploy-consume read agree on the same per-sha key within this process.
+            # T2.42 c3 (DEP-03): resolve the artifact-sha namespace ONCE per build invocation, so every
+            # upload lands under the same per-sha key.
             artifact_sha = _resolve_artifact_sha()
             print(f"[3/4] Uploading to s3://{bucket}/lambda-packages/...")
             for artifact in artifacts:
@@ -216,8 +216,8 @@ def _run_ducklake_build(args: argparse.Namespace) -> None:
                     bucket,
                     args.profile,
                     args.region,
+                    packages={artifact.name: artifact for artifact in artifacts},
                     only_ducklake=True,
-                    artifact_sha=artifact_sha,
                     only_functions=only_functions,
                 )
                 print("  OK DuckLake Lambda functions updated")
@@ -288,10 +288,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ducklake-deploy-only",
         action="store_true",
-        help="Skip the build/upload phase entirely and call update_lambda_functions() against "
-        "DuckLake artifacts already uploaded to S3 by a prior --ducklake-only build in the same "
-        "run (the deploy-serving leg of the split deploy pipeline, hotfix follow-up to the "
-        "2026-07-24 ops_decisions incident). Requires --ducklake-only --deploy.",
+        help="Build only the function zips being deployed and install them, with no layer build and no "
+        "upload (the later legs of the split deploy pipeline). Requires --ducklake-only --deploy.",
     )
     parser.add_argument(
         "--ducklake-publish-canary-layers",

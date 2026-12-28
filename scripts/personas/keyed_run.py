@@ -27,16 +27,14 @@ from scripts.personas import execute, oidc_assume, telemetry_rows
 from scripts.personas.keyed_reads import MAX_READS, not_examined, reads  # noqa: F401 - MAX_READS stays an attribute
 from scripts.personas.keyed_sequence import SELECTOR, retry_ordinal
 from src.persona_hosts import image_pin
-from src.turn_capture import host_run, refs, transcript
+from src.turn_capture import host_run, refs
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_SUFFIX = ":environment:persona-verdict"
 WORKFLOW_REF = "/.github/workflows/persona-verdict.yml@refs/heads/main"
 INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
-PROJECT_CONFIGURATION = "docs/contracts/project-configuration.yaml"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 JOB_ROLES = {"run": "primary", "run-fallback": "warm_fetched_escape_hatch"}
-SETTINGS = Path(".claude") / "settings.json"
 TREE_CHUNK = 1 << 20
 ROUTE = re.compile(r"^[a-z][a-z0-9_]*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -83,14 +81,14 @@ def role_provider(root: Path, role: str) -> str:
 
 
 def key_parameter(root: Path, role: str) -> str:
-    doc = _load_yaml(root / PROJECT_CONFIGURATION)
-    rows = doc.get("settings") if isinstance(doc, dict) else None
-    for row in rows or []:
-        if isinstance(row, dict) and row.get("id") == KEY_ROW_PREFIX + role:
-            home = (row.get("this_repository") or {}).get("current_home")
-            if isinstance(home, str) and home:
-                return home
-    raise Refusal("key_parameter")
+    from scripts.paths import ProjectRootNotFound, resolve  # noqa: PLC0415 - loaded only here and in project_ref
+    from scripts.settings import SettingsError  # noqa: PLC0415
+    from scripts.settings.current_homes import current_home  # noqa: PLC0415
+
+    try:
+        return current_home(KEY_ROW_PREFIX + role, resolve(root))
+    except (SettingsError, ProjectRootNotFound, OSError, ValueError):
+        raise Refusal("key_parameter") from None
 
 
 def route_selector(env: Mapping[str, str], routes: list[Any]) -> str | None:
@@ -300,18 +298,15 @@ def request_main(argv: Sequence[str] = ()) -> int:
 
 
 def project_ref(root: Path) -> str | None:
-    """Decision 224: project.ref's one home is the --project-ref flag of the SessionStart pin hook in .claude/settings.json."""
-    doc = _json(root / SETTINGS)
+    """Decision 224: project.ref's one home is the settings file (files.project_file), read through scripts.settings."""
+    from scripts.paths import ProjectRootNotFound  # noqa: PLC0415 - persona-request's import cost stays unchanged
+    from scripts.settings import SettingsError, load  # noqa: PLC0415
+
     try:
-        commands = [h.get("command") for g in doc["hooks"]["SessionStart"] for h in g.get("hooks", [])]
-    except (KeyError, TypeError, AttributeError):
+        ref = load(root, substrate="ci").get("project.ref").value
+    except (SettingsError, ProjectRootNotFound, OSError, ValueError):
         return None
-    refs: list[str] = []
-    for command in commands:
-        stem, tokens = transcript.hook_script(command)
-        if stem == transcript.PIN_SCRIPT_STEM:
-            refs += [transcript.unquoted(t[len(transcript.PIN_FLAG) :]) for t in tokens if t.startswith(transcript.PIN_FLAG)]
-    return refs[0] if len(refs) == 1 and host_run.valid_project_ref(refs[0]) else None
+    return ref if isinstance(ref, str) and host_run.valid_project_ref(ref) else None
 
 
 def checked_out_sha(root: Path) -> str | None:
@@ -413,7 +408,9 @@ def launcher_result(raw: bytes) -> dict[str, Any] | None:
     return data
 
 
-def _telemetry(env: Mapping[str, str], work: Path, results: Path, route: str, events: Any, root: Path) -> None:
+def _telemetry(
+    env: Mapping[str, str], work: Path, results: Path, route: str, events: Any, root: Path, content: Any = None
+) -> None:
     if not isinstance(events, dict):
         return
     status = results / f"telemetry-{route}.status"
@@ -437,6 +434,12 @@ def _telemetry(env: Mapping[str, str], work: Path, results: Path, route: str, ev
         "--out",
         str(results / f"telemetry-{route}.json"),
     ]
+    if isinstance(content, str):
+        try:
+            (staging / "content.jsonl").write_bytes(content.encode("utf-8"))
+            argv += ["--content", str(staging / "content.jsonl")]
+        except (OSError, UnicodeEncodeError):
+            pass
     try:
         code = telemetry_rows.main(argv)
     except Exception:  # noqa: BLE001 - recorded, never raised
@@ -518,7 +521,8 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
     if result is None:
         put(route, {"route": route, "failure": "launcher_no_result", "reads_unknown": True})
         return 0
-    _telemetry(env, work, results, route, result.get("events"), root)
+    content = result.get("content") if result.get("content_status") == "ok" else None
+    _telemetry(env, work, results, route, result.get("events"), root, content)
     try:
         slots = execute.guidance_slots(root, route)
     except ValueError:

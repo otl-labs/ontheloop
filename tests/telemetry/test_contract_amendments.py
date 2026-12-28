@@ -18,11 +18,16 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.contracts import load_contract
+from scripts.contracts import load_contract, resolve_refs
 from src.telemetry.identity import decode_time_prefix, derive_entity_key
+from tests.fixtures.contract_comments import comment_above
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CONTRACTS_DIR = _REPO_ROOT / "docs" / "contracts"
+
+
+def _above(name: str, *keys: str) -> str:
+    return comment_above((_CONTRACTS_DIR / f"{name}.yaml").read_text(encoding="utf-8"), *keys)
 
 
 def _norm(text: str) -> str:
@@ -44,9 +49,11 @@ def test_parent_observation_existence_is_dq_not_write_time() -> None:
     assert "never checks" in validation and "parent" in validation
     assert "quiescent" in validation
     assert "dangling parent" in validation and "transient" in validation and "permanent" in validation
-    assert "rec-4101" in validation
+    text = (_CONTRACTS_DIR / "parent-observation-id.yaml").read_text(encoding="utf-8")
+    at = ("fields", "parent_observation_id")
+    assert "rec-4101 built the monitor" in comment_above(text, *at, "write_time_validation")
+    assert "rec-4101 built the monitor" in comment_above(text, *at, "governance_notes")
 
-    assert "rec-4101" in governance
     assert "quiescent" in governance
 
     raw_text = (_CONTRACTS_DIR / "_joins.yaml").read_text(encoding="utf-8")
@@ -341,14 +348,15 @@ def test_tool_call_output_fields_declared() -> None:
 
 def test_model_call_reasoning_fields_declared() -> None:
     doc = load_contract(_CONTRACTS_DIR / "telemetry_observations.yaml")
-    visibility = doc.fields["reasoning_visibility"].dq_intent
+    fields = resolve_refs(doc, _CONTRACTS_DIR)
+    visibility = fields["reasoning_visibility"].dq_intent
     assert visibility["accepted_values"]["values"] == ["full", "summarized", "omitted", "redacted", "none"]
     assert visibility["required_when"] == {"event_kind": ["point"], "observation_type": ["model_call"]}
-    tokens = doc.fields["reasoning_tokens"]
+    tokens = fields["reasoning_tokens"]
     assert tokens.dq_intent["at_most"] == "tokens_output"
     assert tokens.dq_intent["null_or_zero_when"] == {"reasoning_visibility": ["none"]}
     assert "subset of tokens_output" in _norm(tokens.description) and "never a local estimate" in _norm(tokens.semantics)
-    assert "first that applies" in _norm(doc.fields["reasoning_visibility"].semantics)
+    assert "first that applies" in _norm(fields["reasoning_visibility"].semantics)
     assert any(entry.date == "2026-10-04" and "reasoning_visibility" in entry.summary for entry in doc.amendment_log)
 
 
@@ -453,14 +461,16 @@ def _v3_logged(entries) -> bool:
 
 
 def test_claude_code_capture_billing_shape_source_declared() -> None:
-    field = load_contract(_CONTRACTS_DIR / "telemetry_observations.yaml").fields["billing_shape"]
+    doc = load_contract(_CONTRACTS_DIR / "telemetry_observations.yaml")
+    field = resolve_refs(doc, _CONTRACTS_DIR)["billing_shape"]
     text = _norm(field.populated_by)
     sentence = (
         "claude code session captures (producer claude_code) are fixed_non_rollover_allowance; metered api-key claude code "
         "use is out of scope (ci runs on the subscription oauth token), "
-        "so the producer never emits metered_marginal (rec-4147)"
+        "so the producer never emits metered_marginal."
     )
     assert sentence in text
+    assert "rec-4147" in _above("telemetry-model-usage", "fields", "billing_shape", "populated_by")
     assert _v3_logged(field.amendment_log)
 
 
@@ -536,7 +546,9 @@ def test_parser_v3_observation_and_transcript_surface_is_declared() -> None:
     name = _norm(doc.fields["name"].semantics)
     assert "only from structured markers in a bash tool_call's full output" in name and "role gate_event.<n>" in name
     parent = _norm(doc.fields["parent_observation_id"].governance_notes_local)
-    assert "not hook-gated" in parent and "dq intent belongs to rec-4101" in parent
+    assert "not hook-gated" in parent and "dq intent belongs to a monitor" in parent
+    owner = _above("telemetry_observations", "fields", "parent_observation_id", "governance_notes_local")
+    assert "rec-4101 owns the monitor" in owner
     outcome = _norm(doc.fields["outcome"].semantics)
     assert "stored once" not in outcome and "stored on each close row that observes it" in outcome
     assert "latest close by event_timestamp, then source_ordinal, then event_id" in outcome

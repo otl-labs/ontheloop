@@ -25,7 +25,19 @@ as "Local bundle path: <path>" when the evidence step succeeded.
 - `mcp__ducklake-reads__ci_rca_open`
 - `mcp__ducklake-reads__recs_by_ids`
 
+Files under `/tmp` open only with `Read` or `Grep`: Bash refuses a path outside the checkout even for a granted
+command such as `cat`, and the refusal costs a turn.
+
 **Never** use `Edit`, `Write`, `MultiEdit`, `git commit`, or `git push` in this agent.
+
+## Turn Budget
+
+The run is cut off after 30 turns (one turn is one reply, whatever number of tool calls it holds), and a run cut off
+before `--file-rec` loses the whole diagnosis. Finish any recurrence reads and start Step 3 by turn 20 at the latest,
+with whatever you have (sooner when there are several bundles). If the cause is still unproven, file your
+best-supported diagnosis with `rca_confidence` low, or `undetermined` where Step 4 requires it, and say in `context`
+what would settle it. Once a bundle has reached Step 3, do not go back to investigating it. Send independent reads
+together in one reply.
 
 ## Read Verbs
 
@@ -41,11 +53,8 @@ Judge relatedness from those titles and files against the failing check and its 
 
 ### Step 1: Read the pre-fetched failed run logs
 
-The workflow pre-fetches the failed run logs before invoking this agent. Read them from:
-
-```bash
-cat /tmp/ci-rca-failed.log
-```
+The workflow pre-fetches the failed run logs before invoking this agent. Open `/tmp/ci-rca-failed.log` with the
+`Read` tool.
 
 Read the full output. Identify the first failing step and the precise error signature.
 
@@ -54,11 +63,7 @@ Read the full output. Identify the first failing step and the precise error sign
 The workflow generates a deterministic evidence bundle before invoking this agent.
 Extract the local bundle path from the invocation prompt ("Local bundle path: <path>").
 
-If the path is present and the file exists, read it:
-
-```bash
-cat <bundle_local_path>
-```
+If the path is present and the file exists, open it with the `Read` tool.
 
 The bundle is a JSON object with these fields relevant to RCA:
 - `failed_check`: the exact check function or step name that failed
@@ -98,7 +103,7 @@ compose in the next step.
 ### Step 4: Compose a context_v2_json object
 
 Using the evidence bundle fields and the schema guidance, compose a JSON object conforming
-to CiRcaContext. All of the following fields are required, except preventive_action for a Track A red (Decision 226):
+to CiRcaContext. All of the following fields are required, except preventive_action, which is optional (Decision 226):
 
 ```json
 {
@@ -118,7 +123,7 @@ to CiRcaContext. All of the following fields are required, except preventive_act
   "recurrence_class": "<novel|instance_of_known_pattern|regression>",
   "repair_track": "<test_defect|product_regression>",
   "corrective_action": "<100-600 chars: tactical fix that restores service>",
-  "preventive_action": "<100-800 chars: systemic change that prevents recurrence; omit only for a Track A red>",
+  "preventive_action": "<100-800 chars: systemic change that prevents recurrence; optional, only when the evidence shows one>",
   "unobserved_steps": [
     {"job_id": "<int, from retrieval_evidence.scope>", "step_index": "<int, from retrieval_evidence.scope>"}
   ]
@@ -135,7 +140,7 @@ write `unobserved_steps`. The portal cross-checks your echo against its own comp
 tags a mismatch; deriving it correctly the first time avoids that tag. A listed step was NOT
 observed -- do not narrate what happened inside it as if you had read its log.
 
-`repair_track` is your diagnosis of the repair: `test_defect` only when the evidence shows the merged non-test code is right and the corrective changes nothing outside `tests/**` (a stale expected value, a missing test under a coverage floor); otherwise `product_regression`. When unsure, write `product_regression`. The portal treats the red as Track A only when `repair_track` is `test_defect`, the bundle's `workflow_to_tier_resolution` is `CI` and the red is not a regression (Decision 226). Omit `preventive_action` only when `repair_track` is `test_defect`, `workflow_to_tier_resolution` is `CI` and your `recurrence_class` is not `regression`; otherwise it stays required. If the portal then finds a regression you could not see, it files the red Critical and tags the missing preventive rather than refusing it.
+`repair_track` is your diagnosis of the repair: `test_defect` only when the evidence shows the merged non-test code is right and the corrective changes nothing outside `tests/**` (a stale expected value, a missing test under a coverage floor); otherwise `product_regression`. When unsure, write `product_regression`. The portal treats the red as Track A only when `repair_track` is `test_defect`, the bundle's `workflow_to_tier_resolution` is `CI` and the red is not a regression (Decision 226). `preventive_action` is optional on either track: write one only when the evidence shows a systemic change, and omit it otherwise. Prevention for a check that keeps failing is filed by code as one class rec, not owed by each red.
 
 Each `why_chain` entry must be **40-400 characters** (schema_version=2 ceiling). The final
 entry MUST contain, verbatim, at least one of these 11 systemic keywords: `gate`, `tier`,

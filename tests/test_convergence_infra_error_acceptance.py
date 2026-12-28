@@ -140,7 +140,8 @@ def test_write_record_infra_error_branch_contract() -> None:
         "branch ordering must be: routed -> pre-apply-failure (infra_error) -> STARVED"
     )
 
-    branch_src = run_script[pre_apply_idx:starved_idx]
+    assert 'merge_status_marker.sh" infra_error' in run_script[pre_apply_idx:starved_idx]
+    branch_src = (WRITE_RECORD_ACTION.parent / "merge_status_marker.sh").read_text(encoding="utf-8")
     assert "PRIOR_STATUS" in branch_src, "infra_error branch must read PRIOR_STATUS before overwriting"
     assert 'READBACK_STATUS" != "$PRIOR_STATUS"' in branch_src, (
         "infra_error branch's read-back verify must compare against PRIOR_STATUS, not a literal"

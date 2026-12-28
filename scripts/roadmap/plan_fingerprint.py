@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
@@ -249,6 +250,39 @@ def _read_sidecar(root: Path, plan: Mapping[str, Any]) -> Sidecar | None:
     return parse_sidecar(text)
 
 
+def _git(cwd: Path, *argv: str) -> str | None:
+    try:
+        done = subprocess.run(
+            ["git", *argv],
+            cwd=cwd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def judged_subject(plan_path: Path) -> tuple[str, bool]:
+    """The commit a scout round judged and whether its checkout was clean; ("none", True) when git cannot say.
+
+    Known limits: the first status call is repo-wide (any tracked change reads dirty) and a gitignored plan reads clean.
+    """
+    resolved = plan_path.resolve()
+    cwd = resolved.parent
+    head = _git(cwd, "rev-parse", "HEAD")
+    tracked = _git(cwd, "status", "--porcelain", "--untracked-files=no")
+    plan_status = _git(cwd, "status", "--porcelain", "--", resolved.name)
+    sha = (head or "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or tracked is None or plan_status is None:
+        return "none", True
+    return sha, bool(tracked.strip() or plan_status.strip())
+
+
 def _run(args: argparse.Namespace) -> str:
     root = Path(args.root) if args.root else current().project_root
     plan = _read_plan(Path(args.plan))
@@ -256,7 +290,11 @@ def _run(args: argparse.Namespace) -> str:
     payload = projection(plan, load_tree(root), _read_sidecar(root, plan), extra)
     if args.json:
         return json.dumps(payload, sort_keys=True)
-    return f"scout_input_fingerprint={fingerprint(payload)}\ncites={','.join(payload['cites'])}"
+    sha, dirty = judged_subject(Path(args.plan))
+    return (
+        f"scout_input_fingerprint={fingerprint(payload)}\ncites={','.join(payload['cites'])}\n"
+        f"scout_subject_sha={sha}\nscout_subject_dirty={'true' if dirty else 'false'}"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

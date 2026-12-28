@@ -26,20 +26,23 @@ from unittest.mock import MagicMock, patch
 import duckdb
 import pytest
 
+from scripts.paths import use_project
 from scripts.preflight import _common, aws_infra, ci_rca_signals, env_git
 from scripts.roadmap import platform_roadmap
 from src.common.ducklake_scd2_schema import NAMED_READS
 from tests.fixtures import duckdb_connect
 from tests.fixtures.platform_roadmap_state import live_state_dict
+from tests.fixtures.project_root import make_fixture_project
 
 # Load the module under test as a PRIVATE handle. Deliberately NOT registered as
 # sys.modules["session_preflight"] -- the sibling suite (test_session_preflight.py) registers that
 # name, and clobbering it makes its string-target patches ("session_preflight.<sym>") resolve to the
 # wrong module object. Moved-symbol patches target their home module directly (patch.object(env_git,
 # ...), patch.object(_common, ...), etc.) -- the same canonical target regardless of which alias this
-# file imports the facade under. Only the facade-resident PREFLIGHT_REPORT still patches via
-# patch.object(_preflight, ...), collision-free regardless of test ordering (pytest-randomly).
-_MODULE_PATH = Path(__file__).resolve().parent.parent / "scripts" / "session" / "preflight.py"
+# file imports the facade under. The facade's report path follows the
+# resolved project root, so main() runs inside a fixture project.
+_CHECKOUT = Path(__file__).resolve().parent.parent
+_MODULE_PATH = _CHECKOUT / "scripts" / "session" / "preflight.py"
 _spec = importlib.util.spec_from_file_location("session_preflight_cache_serving_mod", _MODULE_PATH)
 assert _spec and _spec.loader
 _preflight = importlib.util.module_from_spec(_spec)
@@ -340,7 +343,7 @@ class TestPhaseBAbsenceOfReaderCalls:
     """main() issues the two bounded recs reads (Decision 215), one creds-gated telemetry gauge call and one
     sessions_window call; Phase B adds ZERO."""
 
-    def test_main_phase_b_makes_no_reader_calls(self, tmp_path: Path) -> None:
+    def test_main_phase_b_makes_no_reader_calls(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         verb_calls: dict[str, int] = {}
         reader = MagicMock()
 
@@ -372,23 +375,29 @@ class TestPhaseBAbsenceOfReaderCalls:
             "commits_ahead": 0,
             "main_files_changed_since_branch": [],
         }
-        with (
-            patch.object(_common, "_make_reader", return_value=reader),
-            patch.object(_common, "_make_event_reader", return_value=reader),
-            patch("scripts.sync.ops.warm_sync", return_value=warm),
-            patch.object(env_git, "check_venv", return_value=True),
-            patch.object(env_git, "get_git_status", return_value=("agent/test", False, [])),
-            patch.object(env_git, "check_main_freshness", return_value=freshness),
-            patch.object(aws_infra, "check_terraform_pending", return_value=False),
-            patch.object(aws_infra, "check_credentials", return_value="ok"),
-            patch.object(env_git, "_get_recent_main_commits", return_value=[]),
-            patch.object(env_git, "run_log_sync", return_value={"status": "skipped", "files": []}),
-            patch.object(ci_rca_signals, "_check_ci_rca_liveness", return_value=None),
-            patch.object(platform_roadmap, "compute_state_dict", new=live_state_dict),
-            patch.object(_preflight, "PREFLIGHT_REPORT", tmp_path / ".preflight-report.json"),
-            patch("builtins.print"),
-        ):
-            _preflight.main()
+        root = make_fixture_project(tmp_path)
+        lexicon = Path("docs/contracts/telemetry-lexicon.yaml")
+        (root / lexicon).parent.mkdir(parents=True, exist_ok=True)
+        (root / lexicon).write_bytes((_CHECKOUT / lexicon).read_bytes())
+        monkeypatch.setenv("OTL_PROJECT_ROOT", str(root))
+        with use_project(root):
+            with (
+                patch.object(_common, "_make_reader", return_value=reader),
+                patch.object(_common, "_make_event_reader", return_value=reader),
+                patch("scripts.sync.ops.warm_sync", return_value=warm),
+                patch.object(env_git, "check_venv", return_value=True),
+                patch.object(env_git, "get_git_status", return_value=("agent/test", False, [])),
+                patch.object(env_git, "check_main_freshness", return_value=freshness),
+                patch.object(aws_infra, "check_terraform_pending", return_value=False),
+                patch.object(aws_infra, "check_credentials", return_value="ok"),
+                patch.object(env_git, "_get_recent_main_commits", return_value=[]),
+                patch.object(env_git, "run_log_sync", return_value={"status": "skipped", "files": []}),
+                patch.object(ci_rca_signals, "_check_ci_rca_liveness", return_value=None),
+                patch.object(platform_roadmap, "compute_state_dict", new=live_state_dict),
+                patch("builtins.print"),
+            ):
+                _preflight.main()
+            assert _preflight.report_path().is_file()
 
         assert verb_calls == {
             "open_recs_tally": 1,

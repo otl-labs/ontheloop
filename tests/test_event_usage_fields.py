@@ -37,6 +37,14 @@ def test_reader_contract_declares_the_persona_runs_verb() -> None:
     contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
     invariant = next(i for i in contract["audit_invariants"] if i.startswith("Persona runs verb"))
     assert "persona_runs_window" in invariant
+    assert "session_transcript_keys" in invariant and "transcript_row_count" in invariant
     logged = [e for e in contract["amendment_log"] if "PLAN-persona-runs-read" in str(e.get("summary"))]
     assert len(logged) == 1 and "persona_runs_window" in logged[0]["summary"]
     assert logged[0]["change_class"] == "field_add" and logged[0]["semantic_break"] is False
+
+
+def test_transcript_key_fields_match_the_key_verb_and_carry_no_content() -> None:
+    columns = fields.TRANSCRIPT_KEY_FIELDS
+    assert len(set(columns)) == len(columns)
+    assert VERB_FIELDS["session_transcript_keys"] == columns
+    assert not [c for c in columns if "content" in c]

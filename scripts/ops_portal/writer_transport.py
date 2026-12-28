@@ -20,10 +20,10 @@ import logging
 import os
 import re
 import subprocess
-from typing import Optional
+from typing import Any, Optional
 
 from scripts.aws_profile import resolve_aws_profile
-from scripts.ops_portal._common import _AWS_REGION, _SSO_PROFILE
+from scripts.ops_portal._common import _AWS_REGION
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ def _resolve_writer_url(profile: Optional[str] = None) -> str:
         return url.rstrip("/")
     if api_transport():
         return api_route_url("ops/writer", profile, _AWS_REGION).rstrip("/")
+    profile = resolve_aws_profile(profile)
     ssm_url = _ssm_resolver(_DUCKLAKE_WRITER_SSM_PATH, profile=profile, region=_AWS_REGION)
     if ssm_url:
         return ssm_url
@@ -123,6 +124,15 @@ def _smoke_sink_write(table: str, record: dict, action: str, sink: str, smoke_id
     return {"key": smoke_id}
 
 
+def _cause_suffix(explain: Any, request_ids: list, started: float, text: str) -> str:
+    """ "; <access-log cause>" for a final writer failure the Lambda did not type (rec-6277); "" otherwise."""
+    try:
+        typed = bool(json.loads(text).get("error_type"))
+    except (ValueError, AttributeError):
+        typed = False
+    return f"; {explain(request_ids, started)}" if explain is not None and request_ids and not typed else ""
+
+
 def _ducklake_write(
     table: str,
     record: dict,
@@ -153,6 +163,7 @@ def _ducklake_write(
     from botocore.awsrequest import AWSRequest  # noqa: PLC0415
 
     from src.common.ducklake_reader_client import signing_scope  # noqa: PLC0415
+    from src.common.ducklake_reader_retry import api_explainer  # noqa: PLC0415
 
     url = _resolve_writer_url(profile=profile)
     service, region = signing_scope(url, _AWS_REGION)
@@ -161,12 +172,14 @@ def _ducklake_write(
         payload["idempotency_ulid"] = idempotency_ulid
     body = json.dumps(payload)
     headers = {"Content-Type": "application/json", "X-Amz-Content-Sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
-    session = boto3.Session(profile_name=resolve_aws_profile(profile, default=_SSO_PROFILE))
+    session = boto3.Session(profile_name=resolve_aws_profile(profile))
     creds = session.get_credentials().get_frozen_credentials()
+    explain = api_explainer(service, region, session)
+    started, request_ids = _time.time(), []
 
     retryable = idempotency_ulid is not None or action == "update_ops"
     last_status: Optional[int] = None
-    last_text = ""
+    last_text = last_full = ""
     for attempt in range(_WRITER_MAX_ATTEMPTS):
         # Re-sign per attempt: SigV4 carries a timestamp.
         aws_req = AWSRequest(method="POST", url=url, data=body, headers=dict(headers))
@@ -191,7 +204,12 @@ def _ducklake_write(
             raise RuntimeError(f"ducklake_writer {action} {table} failed ({last_text})") from exc
         if resp.status_code == 200:
             return resp.json()
-        last_status, last_text = resp.status_code, resp.text[:400]
+        last_status, last_text, last_full = resp.status_code, resp.text[:400], resp.text
+        if explain is not None:
+            from src.common.ducklake_api_cause import REQUEST_ID_HEADER  # noqa: PLC0415
+
+            if rid := getattr(resp, "headers", {}).get(REQUEST_ID_HEADER):
+                request_ids.append(rid)
         if resp.status_code == 409:
             raise RuntimeError(f"ducklake_writer referential failure ({action} {table}): {last_text}")
         if resp.status_code == 422:
@@ -210,4 +228,5 @@ def _ducklake_write(
             _time.sleep(_WRITER_RETRY_BACKOFF_S[attempt])
             continue
         break
-    raise RuntimeError(f"ducklake_writer {action} {table} failed (HTTP {last_status}): {last_text}")
+    cause = _cause_suffix(explain, request_ids, started, last_full)
+    raise RuntimeError(f"ducklake_writer {action} {table} failed (HTTP {last_status}): {last_text}{cause}")

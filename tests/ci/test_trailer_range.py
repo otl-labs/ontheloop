@@ -43,7 +43,7 @@ def make_chain(root: Path, messages: list[str], files: dict[int, dict[str, str]]
 
 
 class FakeApi:
-    """states: sha -> started | skipped | absent | error (a GateError on read)."""
+    """states: sha -> started | running | skipped | absent | error (a GateError on read)."""
 
     def __init__(self, states: dict[str, str]) -> None:
         self.states = states
@@ -63,10 +63,11 @@ class FakeApi:
             return {"workflow_runs": []}
         run_id = int(path.split("/")[2])
         sha = next(s for s in self.states if int(s[:6], 16) == run_id)
+        running = self.states[sha] == "running"
         step = {
             "name": FULL_TIER_STEP,
-            "status": "completed",
-            "conclusion": "skipped" if self.states[sha] == "skipped" else "success",
+            "status": "in_progress" if running else "completed",
+            "conclusion": None if running else "skipped" if self.states[sha] == "skipped" else "success",
         }
         return {"jobs": [{"name": FULL_TIER_JOB, "steps": [step]}]}
 
@@ -192,6 +193,29 @@ def test_extend_census_skips_merge_whose_recs_are_all_closed(tmp_path: Path) -> 
     assert _extend(shas, api, tmp_path, {"rec-13": {"id": "rec-13", "status": "closed"}})["ids"] == []
 
 
+def test_census_walks_deferred_merges_before_a_cancelled_prev(tmp_path: Path) -> None:
+    """rec-6468: a run still in flight can later time out, so it is not the census range start."""
+    shas, api = _chain(
+        tmp_path, ["started", "skipped", "running", "started"], ["", "Resolves: rec-11", "Resolves: rec-12", ""]
+    )
+    rows = {i: {"id": i, "status": "open"} for i in ("rec-11", "rec-12")}
+    doc = _extend(shas, api, tmp_path, rows)
+    assert doc["prev"] == shas[0]
+    assert {e["rec_id"]: e["closing_sha"] for e in doc["entries"]} == {"rec-11": shas[1], "rec-12": shas[2]}
+    rows["rec-12"]["status"] = "closed"
+    assert _extend(shas, api, tmp_path, rows)["ids"] == ["rec-11"]
+
+
+def test_census_widened_range_takes_a_merge_still_running_its_full_tier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shas, api = _chain(tmp_path, ["started", "running", "started"], ["", "Resolves: rec-11", ""])
+    widened = {"head": shas[-1], "prev": shas[0], "range_status": "widened", "commits": shas[1:], "prs": []}
+    monkeypatch.setattr(tr.range_context, "compute_range", lambda *a, **k: widened)
+    doc = _extend(shas, api, tmp_path, {"rec-11": {"id": "rec-11", "status": "open"}})
+    assert [(e["rec_id"], e["closing_sha"]) for e in doc["entries"]] == [("rec-11", shas[1])]
+
+
 def test_close_groups_head_group_first_then_census_order(tmp_path: Path) -> None:
     doc = {
         "ids": ["rec-11", "rec-12", "rec-H", "rec-N"],
@@ -283,3 +307,17 @@ def test_recorded_range_skips_started_merges(tmp_path: Path, monkeypatch: pytest
     _record(tmp_path, shas[0], monkeypatch)
     found = tr.range_merges(api, tr.Git(str(tmp_path / "r")), shas[-1], parse_trailer=parse_resolves_trailer)
     assert [m["sha"] for m in found["merges"]] == [shas[2]]
+
+
+def test_recorded_prev_no_longer_settled_is_resolved_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A re-run started after the record was written can abort, so the census does not start its range at that commit."""
+    shas, api = _chain(
+        tmp_path / "r", ["started", "skipped", "running", "started"], ["", "Resolves: rec-11", "Resolves: rec-12", ""]
+    )
+    _record(tmp_path, shas[2], monkeypatch)
+    found = tr.range_merges(api, tr.Git(str(tmp_path / "r")), shas[-1], parse_trailer=parse_resolves_trailer)
+    assert found["prev"] == shas[0] and found["range_status"] == "resolved"
+    assert [m["ids"] for m in found["merges"]] == [["rec-12"], ["rec-11"]]
+    api.states[shas[2]] = "started"
+    found = tr.range_merges(api, tr.Git(str(tmp_path / "r")), shas[-1], parse_trailer=parse_resolves_trailer)
+    assert found["prev"] == shas[2] and found["range_status"] == "recorded" and found["merges"] == []

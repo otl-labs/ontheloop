@@ -223,6 +223,8 @@ def _build_context(undetermined_count: int, total_count: int, rate: float, windo
 
 
 def _build_rec_fields(undetermined_count: int, total_count: int, rate: float, window_days: int) -> dict[str, Any]:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     return {
         "title": "CI-RCA sustained low-confidence/undetermined RCA rate -- review flagged recs before trusting them",
         "file": "scripts/ci_rca/probe_health.py",
@@ -233,7 +235,7 @@ def _build_rec_fields(undetermined_count: int, total_count: int, rate: float, wi
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_context(undetermined_count, total_count, rate, window_days),
-        "acceptance": "bin/venv-python -m scripts.ci_rca.probe_health --assert-clear",
+        "acceptance": registered_probe("ci_rca_probe_health", "--assert-clear"),
     }
 
 
@@ -265,7 +267,7 @@ def escalate(
         profile:       AWS profile for the portal.
 
     Returns:
-        {"action": "file"|"update"|"close"|"none"|"skipped", "rec_id": str|None}
+        {"action": "file"|"update"|"close"|"held"|"none"|"skipped", "rec_id": str|None}
     """
     existing = find_open_probe_health_rec(open_recs)
     open_rec_exists = existing is not None
@@ -303,12 +305,20 @@ def escalate(
                 f"Abstention rate returned to {rate:.0%} (below the {threshold:.0%} threshold); probe-health episode resolved."
             ),
         }
-        if portal_caller is not None:
-            portal_caller("close", {"id": existing["id"], **updates})
-        else:
-            from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
 
-            update_rec(existing["id"], updates, profile=profile)
+        try:
+            if portal_caller is not None:
+                portal_caller("close", {"id": existing["id"], **updates})
+            else:
+                from scripts.ops_data_portal import update_rec  # noqa: PLC0415
+                from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
+                record = basis_record_for(existing["id"], MONITOR_CLEARED)
+                update_rec(existing["id"], updates, profile=profile, acceptance_verdict=record)
+        except AwaitingProofRefused:
+            print(f"held: {existing['id']} awaits a post-merge proof", file=sys.stderr)
+            return {"action": "held", "rec_id": existing["id"]}
         return {"action": "close", "rec_id": existing["id"]}
 
     return {"action": "skipped", "rec_id": None}

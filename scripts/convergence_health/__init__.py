@@ -25,6 +25,7 @@ X` and existing call/patch sites keep resolving unchanged.
   escalate.py      -- idempotent tf_convergence_stale file/update/close.
   code_drift.py    -- DuckLake + prod-class code-drift alarms.
   budget_ingest.py -- CI fast-tier budget-block warehouse ingester (rec-3288).
+  budget_episode.py -- one budget episode, identified by GitHub; leaves out fork runs (rec-6867).
   sensor_liveness.py -- scheduled-loop liveness backstop (audit finding LSA-02).
   __main__.py      -- CLI dispatch (python -m scripts.convergence_health).
 """

@@ -10,7 +10,7 @@ a leading {data_lake_bucket} label (run and run-fallback rows only) resolved fro
 PLAN-persona-run-staging-egress's. The module is
 imported by ci_guards/_persona_verdict_keyed.py (misc is upstream of ci_guards; validate_project_region imports only
 _common and registry, so there is no cycle).
-Allowed-endpoints parsing assumes the pinned harden-runner agent (v0.18.1, SA-16): after the action's trim the
+Allowed-endpoints parsing assumes the pinned harden-runner agent (v0.18.2, SA-16): after the action's trim the
 value is split on single spaces (empty tokens skipped) and each token is host:port with the port read by strconv.Atoi, so
 a newline, tab or CR between entries makes the agent read the whole value as one malformed entry; the check refuses it.
 """

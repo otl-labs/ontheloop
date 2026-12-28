@@ -1,0 +1,279 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reason-on-row
+intent: >-
+  The release classification table regains room under its byte cap without a raise (rec-6460): each repository_only override
+  carries its reason on its own row, so no path is written twice in docs/contracts/release-classification.yaml and new rows
+  for a scalable release keep fitting. Every classification, reason and check outcome stays as it is.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reason-on-row.yaml
+phase: T4.40 (groundwork for rec-6460; closes no criterion)
+cites:
+- dec:235
+- dec:275
+- dec:282
+amends: []
+introduces: []
+scope:
+- file: docs/contracts/release-classification.yaml
+  action: Modify
+  purpose: >-
+    Each of the 97 top-level reasons entries moves onto the directories or files row with the same key, spelled
+    {repository_only: <basis>, why: "...", until: {...}}, words unchanged; the reasons key goes away and reason_bases stays.
+    row_grammar states the new row form, contract_version goes 1 -> 2, and one amendment_log row records the reshape
+    (semantic_break true, summary naming PLAN-reason-on-row and rec-6460). Measured on main 5dffd2da: 49,149 -> 43,903 B of
+    49,152 and 493 -> 396 of 500 effective lines, so the edit is its own relief. The move is mechanical (script or the
+    prototype), never retyped.
+- file: scripts/checks/contracts/release_table.py
+  action: Modify
+  purpose: >-
+    _row reads a mapping holding a repository_only key as a bucket row whose bucket is repository_only and whose new
+    Row.reason field holds that mapping. The field is left out of Row equality (dataclasses field compare=False), so a
+    reasoned row still equals the default it repeats. The loader does not judge a reason's shape and does not refuse a
+    leftover reasons key, so a base in the retired shape still loads. load, loads, resolve and describe keep their
+    signatures and results.
+- file: scripts/checks/contracts/validate_release_classification.py
+  action: Modify
+  purpose: >-
+    The reasons leg reads Row.reason over directories and files in place of the top-level key. Reason shape (basis a
+    reason_bases key, why one line of 1 to 120 characters, until forms and refusals), missing-reason, orphan-reason and
+    until findings all stay. _shape refuses a top-level reasons key of any value, naming the row form, so a block brought in
+    by a merge fails instead of being ignored. The sorted leg drops its reasons member because the rows it covers now hold
+    the reasons. 478 lines today, about 475 after.
+- file: tests/checks/contracts/test_validate_release_classification.py
+  action: Modify
+  purpose: >-
+    Fixtures spell reasons on rows; no node is deleted. test_reason_shape_is_checked keeps its row cases one for one (a
+    non-mapping row value now fails as an unknown bucket); its three cases on the reasons mapping itself (null, a list, a
+    non-string key) become cases of test_retired_reasons_key_fails. test_reasons_must_be_sorted checks reasoned rows out of
+    order under files and under directories. test_orphan_reason_fails covers a reasoned row with no parent and one under an
+    exact_only directory (a reason on a shipping row can no longer be written). New nodes -
+    test_reasoned_row_equal_to_its_default_is_redundant, test_retired_reasons_key_fails and
+    test_base_in_the_retired_shape_keeps_both_base_legs (an old-shape base still fails a new-owner split and a destinations
+    count rise).
+- file: tests/checks/contracts/test_release_table.py
+  action: Modify
+  purpose: One added node, test_reasoned_row_loads_as_repository_only - the row form resolves to the same bucket row as the bare
+    name, carries its reason and describes the same.
+- file: tests/checks/contracts/test_release_classification_headroom.py
+  action: Create
+  purpose: >-
+    rec-6460's acceptance. test_release_classification_has_byte_room_for_new_rows appends one long contract row, one long
+    reasoned row and one full-length terse log row to the live text and asserts the result fits the byte limit
+    _byte_budget.byte_limit gives and the class's line limit, both read from config/structural_size_budgets.yaml.
+    test_each_path_is_written_once asserts the live table has no reasons key and has reasoned rows in both sections.
+- file: tests/checks/contracts/test_check_domain_triage.py
+  action: Modify
+  purpose: Reads reasons from Row.reason; its removal probe turns one reasoned row into a bare repository_only row and still
+    expects one failure naming it. The graduated node id is unchanged.
+- file: tests/checks/contracts/test_config_dir_ratchet.py
+  action: Modify
+  purpose: Its contract fixture drops the retired reasons key.
+- file: tests/checks/contracts/test_contracts_domain_reads_through_resolver.py
+  action: Modify
+  purpose: The Tier A guard's reason is read from its row; same basis and until asserted.
+- file: tests/checks/hygiene/test_config_role_reads.py
+  action: Modify
+  purpose: The leg module's reason is read from its row; same basis and rec asserted.
+- file: tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py
+  action: Modify
+  purpose: The detector ratchet's reason is read from its row; same basis asserted.
+bundled_recommendations:
+- rec-6460
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- docs/contracts/release-classification.yaml is at least 2,048 bytes under its byte limit when the build merges, with
+  max_bytes, _PERMITTED_MAX_BYTES and byte_budgets unchanged.
+- Every tracked path resolves to the same row as at the merge base, and every basis, why and until is unchanged under the same
+  key.
+- validate_release_classification fails an override with no reason, a reason on a row that overrides nothing, each malformed
+  reason, reasoned rows out of order, a reasoned row equal to its default, and a leftover top-level reasons key.
+- With a base in the retired shape, the pin-raise and destinations count legs still run.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The changed suites pass and the two changed source files keep full coverage.
+  command: bin/venv-python -m pytest -q tests/checks/contracts/test_release_table.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py
+    tests/checks/contracts/test_check_domain_triage.py tests/checks/contracts/test_config_dir_ratchet.py tests/checks/contracts/test_contracts_domain_reads_through_resolver.py
+    tests/checks/hygiene/test_config_role_reads.py tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py
+    && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/checks/contracts/release_table.py
+    scripts/checks/contracts/validate_release_classification.py
+  expected: exit 0, every case passed and both source files at 100 percent
+  fix_if: a node fails or a line is uncovered; fix the source or the fixture spelling, never what a node asserts
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: pr-validate already selects these suites for the changed files; a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: rec-6460's acceptance node passes on the live contract.
+  command: bin/venv-python -m pytest -q tests/checks/contracts/test_release_classification_headroom.py::test_release_classification_has_byte_room_for_new_rows
+  expected: exit 0, one case passed
+  fix_if: the file has no room for its next rows; the move is incomplete
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the fast tier selects this module whenever the contract changes (selection_budget over the contract
+    alone selects it), so a registry row would duplicate it
+- step: 3
+  phase: pre-deploy
+  action: The move loses nothing. Every tracked path resolves to an equal row at the merge base and at the head, and the base's
+    reasons entries equal the head's row reasons key by key.
+  command: |-
+    timeout 120 git fetch origin main --quiet && bin/venv-python - "$(git merge-base HEAD origin/main)" <<'PY'
+    import subprocess
+    import sys
+
+    from scripts.checks.contracts import release_table as t
+
+    text = subprocess.run(["git", "show", f"{sys.argv[1]}:{t.CONTRACT_REL}"], capture_output=True, text=True, check=True).stdout
+    base, head = t.loads(text), t.load()
+    new = {"docs/contracts/release-classification.yaml", "tests/checks/contracts/test_release_classification_headroom.py"}
+    moved = [p for p in t.tracked_paths() if p not in new and base.resolve(p) != head.resolve(p)]
+    rows = {**head.directories, **head.files}
+    now = {k: {"basis" if n == "repository_only" else n: v for n, v in r.reason.items()} for k, r in rows.items() if r.reason}
+    assert not moved, moved
+    assert base.data["reasons"] and now == base.data["reasons"]
+    print(f"lossless reasons={len(now)}")
+    PY
+  expected: exit 0 and one line starting lossless, its count equal to the base's reasons entries
+  fix_if: a path or reason differs; redo the move from the current main, never hand-edit a reason
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main; the base has no reasons key once merged
+- step: 4
+  phase: pre-deploy
+  action: The merge-time headroom reaches rec-6460's 2,048 bytes against the unchanged limit.
+  command: bin/venv-python -c "import yaml, pathlib; from scripts.checks.structural._byte_budget import byte_limit; r = 'docs/contracts/release-classification.yaml';
+    g = yaml.safe_load(pathlib.Path('config/structural_size_budgets.yaml').read_text()); c = next(x for x in g['classes'] if x['slug'] == 'contracts');
+    room = byte_limit(r, c, g) - pathlib.Path(r).stat().st_size; print('room', room); assert room >= 2048" && git diff --quiet
+    origin/main -- config/structural_size_budgets.yaml scripts/checks/structural/_byte_budget.py && echo limit_unchanged
+  expected: prints the room, at least 2048, then limit_unchanged
+  fix_if: the room is short because siblings merged first; report it as a plan defect, never raise the limit
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: moment claim; the lasting rule is step 2's node
+- step: 5
+  phase: pre-deploy
+  action: Red-before. In a worktree of the committed HEAD, reverting each source to the merge base, or putting Row.reason back
+    into equality, turns the node that guards it red.
+  command: |-
+    timeout 120 git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W=$(mktemp -d) && git worktree add --detach "$W" HEAD --quiet
+    T=tests/checks/contracts; V=scripts/checks/contracts/validate_release_classification.py; L=scripts/checks/contracts/release_table.py; C=docs/contracts/release-classification.yaml
+    run() { (cd "$W" && env -u OTL_PROJECT_ROOT PYTHONPATH= PYTHONDONTWRITEBYTECODE=1 OTL_VENV_PYTHON="$R/.venv/bin/python" timeout 300 bin/venv-python -m pytest -q "$2" > /dev/null 2>&1; echo "$1 rc=$?"); git -C "$W" checkout --quiet HEAD -- .; }
+    run unchanged $T/test_release_classification_headroom.py
+    git -C "$W" checkout --quiet "$B" -- $C; run contract $T/test_release_classification_headroom.py::test_release_classification_has_byte_room_for_new_rows
+    git -C "$W" checkout --quiet "$B" -- $V; run validator $T/test_validate_release_classification.py::test_retired_reasons_key_fails
+    git -C "$W" checkout --quiet "$B" -- $L; run loader $T/test_release_table.py::test_reasoned_row_loads_as_repository_only
+    sed -i 's/, compare=False)/)/' "$W/$L"; git -C "$W" diff --quiet && echo mutation_missing; run equality $T/test_validate_release_classification.py::test_reasoned_row_equal_to_its_default_is_redundant
+    git worktree remove --force "$W"
+  expected: unchanged prints rc=0; contract, validator, loader and equality each print rc=1; mutation_missing never prints
+  fix_if: an rc of 0 on a reverted line means its node does not discriminate, so tighten it; any other rc is an infrastructure
+    failure to fix before reading the result
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 6
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, on the committed, rebased, clean tree.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run as a background task with a 7200000 ms timeout (AGENTS.md two-tier rule); exit 0, then --verify-head attests
+    HEAD's tree; a timeout is a block, never a pass
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: docs/contracts/release-classification.yaml
+  behavior: The live contract has room for a long contract row, a long reasoned row and a full log row under the class's byte
+    and line limits.
+  verification_step: 2
+  test_selector: tests/checks/contracts/test_release_classification_headroom.py::test_release_classification_has_byte_room_for_new_rows
+  red_green_expectation: red before (3 bytes of room), green after
+- source: scripts/checks/contracts/release_table.py
+  behavior: A reasoned row loads as repository_only with its reason, and the reason never makes it differ from the default it
+    repeats, so the redundant leg still fires (test_reasoned_row_equal_to_its_default_is_redundant in the check's mirror).
+  verification_step: 1
+  test_selector: tests/checks/contracts/test_release_table.py::test_reasoned_row_loads_as_repository_only
+  red_green_expectation: red before (the loader refuses the row form), green after
+- source: scripts/checks/contracts/validate_release_classification.py
+  behavior: A leftover top-level reasons key of any value fails shape and names the row form; the base legs survive a base that
+    still has it (test_base_in_the_retired_shape_keeps_both_base_legs).
+  verification_step: 1
+  test_selector: tests/checks/contracts/test_validate_release_classification.py::test_retired_reasons_key_fails
+  red_green_expectation: red before (the key is required), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/contracts/test_check_domain_triage.py::test_reclassified_check_modules_carry_a_reason"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/checks/contracts/test_contracts_domain_reads_through_resolver.py::test_tier_a_guard_is_repository_only_with_reason"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/checks/contracts/test_validate_release_classification.py::test_orphan_reason_fails"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/checks/contracts/test_validate_release_classification.py::test_override_without_reason_fails"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/checks/contracts/test_validate_release_classification.py::test_reason_shape_is_checked"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/checks/contracts/test_validate_release_classification.py::test_reasons_must_be_sorted"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/checks/hygiene/test_config_role_reads.py::test_leg_module_is_repository_only"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_detector_ratchet_is_upstream_release_qa"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+constraints:
+- No raise of max_bytes, _PERMITTED_MAX_BYTES, byte_budgets or a pin; no reason, classification or check outcome changes.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- "Decision-scout verdict + CITE list (verbatim decision ids): round 1 FLAGS_FOUND (one NOTE, folded below); CITE 275, 282, 235. Decisions triaged: 262 of 262. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 4/5 -- Each path and its reason sit on one row, so an agent reads about 5.2 KB less and has one place to edit. It is upkeep of an agent-read table, not a new capability."
+- "Decision 275 cl.3 relief order: amendment_compact selects no row; no reason can move out by citation, because the check reads every one; the subject split (destinations) is rec-6719. This reshape is not a raise."
+- "Decision 282: the amendment_log gains one semantic_break row, and every existing row stays byte for byte."
+- "Approach: blind Fable consult, brief and ADVICE.md in the project folder config-layout/rec-6460/advisor-brief/. Chosen: the reason on the row. Not chosen: moving reasons to a sibling file (one subject across files, Decision 275 cl.3); moving destinations out (a true second subject, but about 2.4 KB and gated wording), filed as rec-6719."
+- "Headroom test: the consult offered a standing 2,048-byte floor or room for the next rows. Chosen: room for the next rows; a standing floor would be a second, lower byte limit beside the one Decision 275 cl.1 sets. Step 4 proves 2,048 at merge. test_telemetry_observations_headroom.py on main keeps a fixed margin; this table differs because ordinary PRs that add files add rows to it, so a margin would fail them before the cap does."
+- "No verification weakens (Decision 235 cl.1): each reasons finding keeps a node; the scope row for the mirror test maps every changed case."
+- "Open PRs editing the same contract: 3150 (rec-6377, PLAN-folder-agents-md-prep, adds one reasoned row) and 2731 (rec-5959, PLAN-dual-run-repository-only, one directory row). Whichever merges second rebases; a reasons entry it adds becomes the row form, and a leftover reasons block fails shape. rec-5814's build adds one reasoned row after this one."
+- "Prototype of the whole change, tests green on main 5dffd2da: project folder config-layout/rec-6460/prototype.patch (git apply --3way; redo the contract move by script when main has moved)."
+- "Graduated shards whose nodes this plan edits keep their node ids and are kept: check-domain-triage-reasons, config-role-reads, misc-roadmap-ops-checks-onto-resolver, release-classification-table, resolver-contracts-checks. check-domain-triage-reasons keeps guard_symbol reasons: it names the check's reasons leg, which stays, and nothing reads the field (verification-registry.yaml)."
+- "red_overlap 2026-12-23: clear, no open reds. Unbuilt plans on the same contract besides the PRs above: ci-rca-taxonomy-split (built as #3076; its plan is not marked built)."
+- "release_table.py adds no first-party import (dataclasses.field only)."
+- "Breadth: selection_budget over the scope = breadth_waived; declared."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5414442a91014b067aa2faaa897941ee4428cb598a181c6c5b6efe6d80686585"}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: PROCEED
+  blocking: 0
+  nits: 6
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/158627686220
+  findings:
+  - {id: "12l:phase", severity: nit, origin: mechanical, anchor: "phase", subject: "closes_criteria is left at its default, the empty list; no edit is needed", disposition: build-note}
+  - {id: "5d:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "write the field as field(default=None, compare=False); if mutation_missing prints, the mutation never ran, so fix the spelling and do not tighten the node", disposition: build-note}
+  - {id: "5d:scope[scripts/checks/contracts/validate_release_classification.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_release_classification.py]", subject: "the missing-reason finding's fix text names the row form, and the test assertion on 'under reasons' moves with it, as in the prototype", disposition: build-note}
+  - {id: "5c:verification_plan[4]", severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "run timeout 120 git fetch origin main right before step 4, so limit_unchanged compares with the current main", disposition: build-note}
+  - {id: "12c-1:test_obligations[scripts/checks/contracts/release_table.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/contracts/release_table.py]", subject: "the equality half is proved by test_reasoned_row_equal_to_its_default_is_redundant, which steps 1 and 5 run; build both nodes", disposition: build-note}
+  - {id: "12n:scope[tests/checks/contracts/test_validate_release_classification.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/contracts/test_validate_release_classification.py]", subject: "keep the new nodes terse and re-measure the file at build time; the prototype is at 425 of 500 effective lines", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- scripts/checks/contracts/release_table.py - add the reasoned row form and Row.reason, left out of equality.
+- docs/contracts/release-classification.yaml - move each reason onto its row by script, drop the reasons key, restate
+  row_grammar, raise contract_version and add the amendment_log row.
+- scripts/checks/contracts/validate_release_classification.py - read reasons from the rows, refuse the retired key, restate the
+  docstring's leg 7.
+- The eight test files - change them as their scope rows say.
+- Execute Verification Plan - run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the contract, loader, check and tests go back together.
+implementation_declared: true

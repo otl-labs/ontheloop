@@ -51,7 +51,8 @@ def orphan_counts(
             if name == "telemetry_sessions" and row["event_kind"] == "annotate":
                 continue
             key = _tree(row)
-            last[key] = max(last.get(key, row["event_timestamp"]), row["event_timestamp"])
+            stamp: datetime = row["event_timestamp"]
+            last[key] = max(last.get(key, stamp), stamp)
     trees = {key: (when - stamp).total_seconds() > idle_seconds for key, stamp in last.items() if keep(key[1])}
 
     days: dict[str, dict[str, int]] = {}

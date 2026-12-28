@@ -22,7 +22,7 @@ _COMPLETE_STANDARD = {
     "rules": [{"id": "grain-first", "statement": "name the grain first"}],
     "write_modes": {"scd2": {}, "append_only": {}},
     "indexes": [{"target": "docs/contracts/storage-substrate.yaml"}],
-    "arrival_expectations": {"kinds": {}, "tables": {}},
+    "arrival_expectations": {"kinds": {}},
     "design_time_walk": "0 (existence first; rulings). Before step 1 ... 1. Grain: one row per ___.",
 }
 

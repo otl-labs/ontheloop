@@ -1,4 +1,4 @@
-"""Profile masking with scrub.py's exact semantics: one re.sub per class, counts only, never matched text."""
+"""Profile masking: one re.sub per class per pass, repeated until a pass counts nothing; counts only, never matched text."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from typing import Callable, NamedTuple
 
 from src.sensitive_values.classes import CLASSES, AcceptSpec, DetectorClass
 from src.sensitive_values.profiles import MARKER_FORMAT, PROFILES
+
+MAX_PASSES = 8
 
 
 class MaskResult(NamedTuple):
@@ -37,9 +39,15 @@ def mask(text: str, profile: str) -> MaskResult:
     ids = _profile(profile)
     counts = dict.fromkeys(ids, 0)
     out = text
-    for class_id in ids:
-        row = CLASSES[class_id]
-        out = row.regex.sub(_replacer(row, counts), out)
+    # One row's replacement can expose a match of an earlier row, and both the staged-ingest check and a masked read
+    # need text that a second mask leaves alone.
+    for _ in range(MAX_PASSES):
+        before = sum(counts.values())
+        for class_id in ids:
+            row = CLASSES[class_id]
+            out = row.regex.sub(_replacer(row, counts), out)
+        if sum(counts.values()) == before:
+            break
     return MaskResult(out, {k: v for k, v in counts.items() if v})
 
 

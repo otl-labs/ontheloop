@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +90,10 @@ def prepared(
     row: Any = COUNTING,
 ) -> PrFacts:
     texts = {sha: plan_text(fp) for sha, fp in fps.items()}
-    plan_pairing.enrich(facts, row, PERSONA, show_for(texts), lambda _b: TREE, rounds, carried)
+    by_head = {
+        sha: [dataclasses.replace(r, dirty=False) for r in rounds.get(fp, [])] for sha, fp in fps.items() if fp is not None
+    }
+    plan_pairing.enrich(facts, row, PERSONA, show_for(texts), lambda _b: TREE, by_head, carried)
     return facts
 
 
@@ -114,15 +118,110 @@ def test_a_plan_pr_pairs_the_actions_run_with_the_gate_row_round_of_the_same_inp
 
 
 def test_a_head_whose_recomputed_fingerprint_differs_from_its_gate_row_is_stale_scout() -> None:
+    cited = int(REAL_PLAN["cites"][0].removeprefix("dec:").split("#")[0])
+    moved = dataclasses.replace(TREE, decision_hashes={**TREE.decision_hashes, cited: "moved"})
     facts = plan_pr(1, [head("h1", 200.0, [rev("litellm:gha:1/1/r", "NO_FLAGS")])])
-    prepared(facts, {"h1": OTHER_FP}, {OTHER_FP: [rev("is1", "NO_FLAGS")]})
+    texts = {"h1": plan_text(REAL_FP)}
+    rounds = {"h1": [rev("is1", "NO_FLAGS", dirty=False)]}
+    plan_pairing.enrich(facts, COUNTING, PERSONA, show_for(texts), lambda sha: TREE if sha == BASE else moved, rounds)
     assert pairing.pair_pr(facts, ctx())[0].skip_reason == "stale_scout"
+    lost = plan_pr(4, [head("h4", 500.0, [rev("litellm:gha:4/1/r", "NO_FLAGS")])])
+    plan_pairing.enrich(
+        lost, COUNTING, PERSONA, show_for({"h4": plan_text(REAL_FP)}), lambda sha: TREE if sha == BASE else None, {}
+    )
+    assert pairing.pair_pr(lost, ctx())[0].skip_reason == "stale_scout"
     ok = agree_pr(2, 300.0)
     got = window([facts, ok])
     assert got.ceilings["unpaired_share"] == 0.0 and got.prs[0].mark == "skipped"
     unreadable = plan_pr(3, [head("h3", 400.0, [rev("litellm:gha:3/1/r", "NO_FLAGS")], base_sha=None)])
     prepared(unreadable, {"h3": REAL_FP}, {REAL_FP: [rev("is3", "NO_FLAGS")]})
     assert pairing.pair_pr(unreadable, ctx())[0].skip_reason == "stale_scout"
+
+
+def test_a_scout_round_pairs_with_the_actions_run_on_the_clean_head_it_judged() -> None:
+    h1 = head("h1", 200.0, [rev("litellm:gha:1/1/r", "NO_FLAGS")])
+    h2 = head("h2", 300.0, [rev("litellm:gha:2/1/r", "NO_FLAGS")])
+    facts = plan_pr(1, [h1, h2])
+    texts = {"h1": plan_text(None), "h2": plan_text(None)}
+    rounds = {"h1": [rev("is1", "NO_FLAGS", dirty=False)]}
+    plan_pairing.enrich(facts, COUNTING, PERSONA, show_for(texts), lambda _b: TREE, rounds)
+    first, second = facts.heads
+    assert first.subject_key == REAL_FP and [r.run_ref for r in first.in_session] == ["is1"]
+    assert second.in_session == [] and second.subject_key == REAL_FP
+    results = pairing.pair_pr(facts, ctx())
+    assert results[0].outcome == "agree" and results[0].in_session_run_ref == "is1"
+
+
+def test_a_dirty_or_unattributed_scout_round_reads_no_pair() -> None:
+    def outcome(dirty: bool | None) -> Any:
+        facts = plan_pr(1, [head("h1", 200.0, [rev("litellm:gha:1/1/r", "NO_FLAGS")])])
+        plan_pairing.enrich(
+            facts,
+            COUNTING,
+            PERSONA,
+            show_for({"h1": plan_text(None)}),
+            lambda _b: TREE,
+            {"h1": [rev("is1", "NO_FLAGS", dirty=dirty)]},
+        )
+        return pairing.pair_pr(facts, ctx())[0]
+
+    assert outcome(False).outcome == "agree"
+    assert outcome(True).skip_reason == "no_pair"
+    assert outcome(None).skip_reason == "no_pair"
+
+
+def test_window_facts_keys_scout_rounds_by_the_judged_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.persona_contracts import findings_read
+    from scripts.persona_contracts.findings import FindingRow
+    from scripts.telemetry_capture import read_route
+
+    base: dict[str, Any] = {
+        "tenant_id": None, "project_id": None, "agent_run_id": "run-1", "finding_ordinal": 0, "agent_type": "decision-scout",
+        "definition_sha256": "d" * 64, "lane": "in_session", "kind": "verdict", "verdict": "NO_FLAGS", "finding_id": None,
+        "severity": None, "origin": None, "anchor": None, "subject_sha": "h1", "subject_dirty": False,
+        "parse_status": "parsed", "projection_version": 3, "source_event_id": None, "run_ref": "is-run-1",
+        "run_outcome": "verdict", "failure_id": None, "served_model": "m",
+    }  # fmt: skip
+    rows = [FindingRow(**base)]
+    seen: dict[str, Any] = {}
+
+    def spy(get: Any, repo: str, number: int, actions: Any, in_session: Any, index: Any, pr: Any) -> PrFacts:
+        return plan_pr(number, [head("h1", 200.0, [rev("litellm:gha:1/1/r", "NO_FLAGS")])])
+
+    def spy_enrich(facts: Any, row: Any, persona: str, show_at: Any, trees: Any, rounds: Any, *rest: Any) -> None:
+        seen["rounds"] = rounds
+
+    reg = registration.Registration(PERSONA, SCOUT, "0" * 64, ())
+    pr_doc = {"created_at": "2026-11-28T08:00:00Z", "merged_at": "2026-11-28T12:00:00Z", "closed_at": "2026-11-28T12:00:00Z"}
+    monkeypatch.setattr(tool, "make_git", lambda root: None)
+    monkeypatch.setattr(tool.registration, "load_registration", lambda git, persona: reg)
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([7], {7: 1.0}, {}))
+    monkeypatch.setattr(tool, "_single", lambda get, path: pr_doc)
+    monkeypatch.setattr(tool, "earliest_run", lambda *a: None)
+    monkeypatch.setattr(tool, "read_day", lambda: "2026-11-30")
+    monkeypatch.setattr(tool, "pr_facts", spy)
+    monkeypatch.setattr(tool, "_show_at", lambda git, repo: lambda rev, path: None)
+    monkeypatch.setattr(tool.pairing, "branch_prefixes", lambda git: ("claude/",))
+    monkeypatch.setattr(tool.pairing, "advisory_reader", lambda git, persona: lambda _t: "enabled")
+    monkeypatch.setattr(tool.count, "main_resets", lambda git, persona, *r: [])
+    monkeypatch.setattr(tool, "tree_hash", lambda *a: None)
+    monkeypatch.setattr(tool, "read_back", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr(plan_pairing, "enrich", spy_enrich)
+    monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
+    monkeypatch.setattr(findings_read, "read_actions", lambda *a: ([], []))
+    monkeypatch.setattr(findings_read, "read_in_session_subjects", lambda *a: (rows, {"run-1": REAL_FP}))
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: type("R", (), {"named": None})())
+    monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
+    assert tool.run(PERSONA, "2026-11-28", "2026-11-28", None) == {"ok": True}
+    assert list(seen["rounds"]) == ["h1"] and [r.run_ref for r in seen["rounds"]["h1"]] == ["is-run-1"]
+
+
+def test_the_scout_row_and_roadmap_state_the_judged_commit_pair() -> None:
+    assert SCOUT.status == "calibrating" and SCOUT.n is None
+    assert "judged that same head" in SCOUT.pairing
+    assert "main" in SCOUT.skip_reason_meaning["stale_scout"] and "moved" in SCOUT.skip_reason_meaning["stale_scout"]
+    roadmap = (ROOT / "docs/ROADMAP-PLATFORM.yaml").read_text(encoding="utf-8")
+    assert "[Amendment 2026-12-18, PLAN-scout-pairing-judged-head" in roadmap
 
 
 def test_a_carried_verdict_is_judged_once_at_its_origin() -> None:

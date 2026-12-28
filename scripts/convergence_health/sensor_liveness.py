@@ -298,9 +298,11 @@ def _probe_acceptance(loop: str, leg: str = "cadence") -> str:
     would bash-syntax-check and fail it) -- mirrors escalate.py's dynamic acceptance strings. The
     default leg ("cadence") is BARE -- no selector, so every already-filed cadence rec's stored
     acceptance is unchanged; only a non-cadence leg appends one."""
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     target = "" if loop == _FLEET_LOOP_KEY else f" {loop}"
     leg_arg = "" if leg == "cadence" else f" {leg}"
-    return f"bin/venv-python -m scripts.convergence_health --liveness-probe{target}{leg_arg}"
+    return f"{registered_probe('loop_liveness_stale', '--assert-liveness')}{target}{leg_arg}"
 
 
 def _build_rec_fields(info: _Info) -> _Info:

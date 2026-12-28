@@ -124,6 +124,10 @@ def _runs(con: Any, persona: str, **over: str) -> list[dict[str, Any]]:
     return ev.execute(con, verb="persona_runs_window", params={"persona": persona, **_PARAMS, **over})
 
 
+def _keys(con: Any, session_id: str) -> list[dict[str, Any]]:
+    return ev.execute(con, verb="session_transcript_keys", params={"session_id": session_id})
+
+
 def test_persona_filter_returns_only_that_persona() -> None:
     con = _catalog()
     rows = _runs(con, "code-review")
@@ -136,16 +140,18 @@ def test_claude_code_run_reads_its_child_session_only() -> None:
     con = _catalog()
     (row,) = [r for r in _runs(con, "code-review") if r["producer"] == "claude_code"]
     assert row["session_id"] == _sid("child-cr") and row["root_session_id"] == _sid("root")
-    assert {k["event_id"][3:9] for k in row["transcript_keys"]} == {_sid("child-cr")[-6:]}
-    assert len(row["transcript_keys"]) == 3
+    keys = _keys(con, row["session_id"])
+    assert {k["event_id"][3:9] for k in keys} == {_sid("child-cr")[-6:]}
+    assert row["transcript_row_count"] == len(keys) == 3
     (lite,) = [r for r in _runs(con, "code-review") if r["producer"] == "litellm"]
     assert lite["session_id"] == lite["root_session_id"] == _sid("lite-cr", _LITE_CR)
 
 
 def test_transcript_keys_carry_no_content() -> None:
-    rows = _runs(_catalog(), "all")
+    con = _catalog()
+    rows = _runs(con, "all")
     assert not [c for r in rows for c in r if "content" in c]
-    keys = [k for r in rows for k in r["transcript_keys"]]
+    keys = [k for r in rows for k in _keys(con, r["session_id"])]
     assert keys and not [n for k in keys for n in k if "content" in n]
 
 
@@ -155,8 +161,9 @@ def test_transcript_keys_follow_session_transcript_order() -> None:
     entry = CONTENT_READS["session_transcript_masked"]
     served = ev.execute_entry(con, entry, {"session_id": _sid("root"), "offset": 0, "max_rows": 100})
     expected = [(r["producer"], r["event_id"], r["parser_version"]) for r in served if r["session_id"] == _sid("child-cr")]
-    assert expected and [(k["producer"], k["event_id"], k["parser_version"]) for k in row["transcript_keys"]] == expected
-    assert row["transcript_keys"][0]["source_ordinal"] is None
+    keys = _keys(con, row["session_id"])
+    assert expected and [(k["producer"], k["event_id"], k["parser_version"]) for k in keys] == expected
+    assert keys[0]["purpose"] == "prompt" and not any(k["conflicted"] for k in keys)
 
 
 def test_tokens_sum_the_run_sessions_model_calls() -> None:
@@ -187,5 +194,54 @@ def test_rows_survive_the_reader_handler_serialization() -> None:
     con = _catalog()
     body = handler.action_named_read({"verb": "persona_runs_window", "params": {"persona": "all", **_PARAMS}}, con)
     json.dumps(body)
-    keys = [k for r in body["rows"] for k in r["transcript_keys"]]
+    keyed = [
+        handler.action_named_read({"verb": "session_transcript_keys", "params": {"session_id": r["session_id"]}}, con)
+        for r in body["rows"]
+    ]
+    json.dumps(keyed)
+    keys = [k for answer in keyed for k in answer["rows"]]
     assert keys and all(isinstance(k["event_timestamp"], str) for k in keys)
+
+
+def _transcript(session: str, name: str, **extra: Any) -> dict[str, Any]:
+    extra.setdefault("parser_version", 1)
+    return _row(session, name, 20, _START, _REAL, extra.pop("producer", "claude_code"), event_kind="close",
+                purpose="response", origin="agent", **extra)  # fmt: skip
+
+
+def test_transcript_row_count_equals_the_sessions_keys() -> None:
+    con = _catalog()
+    child, plain = _sid("child-cr"), _sid("child-pc")
+    retired = _transcript(child, "t0", parser_version=0, content_sha256="ab", external_ref="s#1/full")
+    repeat = _transcript(child, "t1", source_ordinal=None, content_sha256="ab", external_ref="s#0")
+    shared = [_transcript(s, "x", content_sha256="ab") for s in (child, plain)]
+    for row in shared:
+        row["event_id"] = "ev-shared"
+    db.insert_rows(con, "telemetry_transcripts", [retired, repeat, *shared])
+    runs = {r["session_id"]: r for r in _runs(con, "all")}
+    for session_id, run in runs.items():
+        assert run["transcript_row_count"] == len(_keys(con, session_id))
+    assert runs[plain]["transcript_row_count"] == 1
+    assert "ev-shared" in {k["event_id"] for k in _keys(con, child)}
+    conflict = _transcript(plain, "x", content_sha256="cd")
+    conflict["event_id"] = "ev-shared"
+    db.insert_rows(con, "telemetry_transcripts", [conflict])
+    assert [(k["event_id"], k["conflicted"]) for k in _keys(con, plain)] == [("ev-shared", True)]
+    assert not any(k["conflicted"] for k in _keys(con, _sid("lite-pc", _LITE_PC)))
+
+
+def test_listing_size_does_not_grow_with_transcript_rows() -> None:
+    con = _catalog()
+    before = len(
+        json.dumps(
+            handler.action_named_read({"verb": "persona_runs_window", "params": {"persona": "all", **_PARAMS}}, con)["rows"]
+        )
+    )
+    child = _sid("child-cr")
+    db.insert_rows(con, "telemetry_transcripts", [_transcript(child, f"g{i}", content_sha256="ab") for i in range(50)])
+    after = len(
+        json.dumps(
+            handler.action_named_read({"verb": "persona_runs_window", "params": {"persona": "all", **_PARAMS}}, con)["rows"]
+        )
+    )
+    assert after - before < 16

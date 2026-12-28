@@ -343,7 +343,16 @@ def _discrepancy_trigger(discrepancy: Discrepancy) -> TriggerResult:
     )
 
 
-def build_rec_fields(trigger: TriggerResult, month: str, snapshot_path: str) -> dict[str, Any]:
+def alarm_conditions(snapshot: CostSnapshot, config: CostConfig, telemetry: Optional[TelemetryCost]) -> list[TriggerResult]:
+    """The invoice triggers plus the discrepancy trigger when telemetry supplies one (T2.36)."""
+    conditions = evaluate_triggers(snapshot, config)
+    discrepancy = compute_discrepancy(snapshot, telemetry, config)
+    if discrepancy is not None:
+        conditions.append(_discrepancy_trigger(discrepancy))
+    return conditions
+
+
+def build_rec_fields(trigger: TriggerResult, month: str) -> dict[str, Any]:
     """Build a schema-shaped rec payload for a single tripped trigger.
 
     Runtime rec fields (Decision 66 write-time validators): title carries a
@@ -360,7 +369,9 @@ def build_rec_fields(trigger: TriggerResult, month: str, snapshot_path: str) -> 
         f"for {month}. Remedy: {remedy} This rec auto-closes on the next monthly run once the trigger "
         f"clears (update_rec status=closed)."
     )
-    acceptance = f"bin/venv-python -m scripts.cost_reconciliation --invoice {snapshot_path} --month {month}"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    acceptance = f"{registered_probe(SOURCE, '--assert-clear')} {trigger.key}"
     return {
         "title": title,
         "file": ROADMAP_FILE,
@@ -412,6 +423,35 @@ def find_open_cost_rec_for(trigger_key: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
+def _apply_condition(cond: TriggerResult, month: str, profile: Optional[str]) -> Optional[dict[str, Any]]:
+    """File, update or close the one rec of `cond`, or None when there is nothing to do; a refused close raises."""
+    from scripts.ops_data_portal import file_rec, update_rec  # noqa: PLC0415
+    from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+    from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
+
+    existing_id = find_open_cost_rec_for(cond.key)
+    if cond.tripped:
+        fields = build_rec_fields(cond, month)
+        if not existing_id:
+            return {"trigger": cond.key, "action": "file", "rec_id": file_rec(fields, profile=profile)}
+        action = "update"
+        update_rec(existing_id, {"context": fields["context"]}, profile=profile)
+    elif not existing_id:
+        return None
+    else:
+        action = "close"
+        try:
+            update_rec(
+                existing_id,
+                {"status": "closed", "resolution": f"Trigger {cond.key} cleared on the {month} cost-reconciliation run."},
+                profile=profile,
+                acceptance_verdict=basis_record_for(existing_id, MONITOR_CLEARED),
+            )
+        except AwaitingProofRefused:
+            action = "held"
+    return {"trigger": cond.key, "action": action, "rec_id": existing_id}
+
+
 def reconcile(
     snapshot_path: str,
     month: str,
@@ -427,6 +467,9 @@ def reconcile(
     Decision 215). dry_run builds + validates the rec payload for every tripped
     trigger and performs NO reader read and NO portal write (proves the rec-filing path without a
     live warehouse write, per ULF-08 acceptance).
+
+    The report file and the public summary come before any write. A refused close does not stop the later
+    triggers; after the last one it raises (rec_episode.past_refused_closes).
     """
     snapshot = load_snapshot(snapshot_path)
     config = load_config(config_path)
@@ -438,53 +481,38 @@ def reconcile(
     # The discrepancy trigger flows through the same file/update/close loop as the five
     # invoice-derived triggers (acceptance criterion #2: ANY trigger tripping OR a >5%
     # discrepancy files a rec). Only present once telemetry supplies a Discrepancy (T2.36).
-    alarm_conditions = list(triggers)
-    if discrepancy is not None:
-        alarm_conditions.append(_discrepancy_trigger(discrepancy))
+    conditions = alarm_conditions(snapshot, config, telemetry)
 
     result: dict[str, Any] = {
         "dry_run": dry_run,
-        "triggers": [t.key for t in alarm_conditions if t.tripped],
+        "triggers": [t.key for t in conditions if t.tripped],
         "full_report": full_report,
         "public_summary": public_summary,
         "actions": [],
     }
 
+    if report_out:
+        Path(report_out).write_text(full_report, encoding="utf-8")
+
+    print(public_summary)
+
     if dry_run:
         would_file = []
-        for cond in alarm_conditions:
+        for cond in conditions:
             if not cond.tripped:
                 continue
-            fields = build_rec_fields(cond, month, snapshot_path)
+            fields = build_rec_fields(cond, month)
             _validate_rec_payload(fields)
             would_file.append(fields)
         result["would_file"] = would_file
     else:
-        from scripts.ops_data_portal import file_rec, update_rec  # noqa: PLC0415
-
-        for cond in alarm_conditions:
-            existing_id = find_open_cost_rec_for(cond.key)
-            if cond.tripped:
-                fields = build_rec_fields(cond, month, snapshot_path)
-                if existing_id:
-                    update_rec(existing_id, {"context": fields["context"]}, profile=profile)
-                    result["actions"].append({"trigger": cond.key, "action": "update", "rec_id": existing_id})
-                else:
-                    new_id = file_rec(fields, profile=profile)
-                    result["actions"].append({"trigger": cond.key, "action": "file", "rec_id": new_id})
-            elif existing_id:
-                update_rec(
-                    existing_id,
-                    {
-                        "status": "closed",
-                        "resolution": f"Trigger {cond.key} cleared on the {month} cost-reconciliation run.",
-                    },
-                    profile=profile,
-                )
-                result["actions"].append({"trigger": cond.key, "action": "close", "rec_id": existing_id})
-
-    if report_out:
-        Path(report_out).write_text(full_report, encoding="utf-8")
+        with rec_episode.past_refused_closes() as step:
+            for cond in conditions:
+                with step(cond.key):
+                    outcome = _apply_condition(cond, month, profile)
+                    if outcome:
+                        result["actions"].append(outcome)
+                        print(f"[cost_reconciliation] {cond.key}: {outcome['action']} -> {outcome['rec_id']}")
 
     return result
 
@@ -502,9 +530,31 @@ def _previous_month(today: Optional[date] = None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def assert_clear(key: str, invoice: Optional[str], month: str) -> int:
+    """0 when `key` is evaluated and not tripped, 1 when tripped, 2 when it cannot be measured. Prints key and verdict only."""
+    try:
+        if not invoice:
+            raise ValueError("no snapshot")
+        snapshot = load_snapshot(invoice)
+        if snapshot.month != month:
+            raise ValueError("month mismatch")
+        by_key = {c.key: c for c in alarm_conditions(snapshot, load_config(), load_telemetry_cost(month))}
+        if key not in by_key:
+            raise ValueError("unevaluated key")
+    except Exception:  # noqa: BLE001 -- anything unmeasurable is exit 2, never a verdict
+        print(f"{key} UNMEASURABLE")
+        return 2
+    verdict = "TRIPPED" if by_key[key].tripped else "CLEAR"
+    print(f"{key} {verdict}")
+    return 1 if by_key[key].tripped else 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Monthly cost reconciliation monitor (CD.28 / ULF-08)")
-    parser.add_argument("--invoice", required=True, help="Path to the monthly cost snapshot JSON")
+    parser.add_argument("--invoice", default=None, help="Path to the monthly cost snapshot JSON")
+    parser.add_argument(
+        "--assert-clear", default=None, metavar="KEY", help="Exit 0 clear, 1 tripped, 2 unmeasurable; no write"
+    )
     parser.add_argument("--month", default=None, help="YYYY-MM; defaults to the previous calendar month")
     parser.add_argument("--dry-run", action="store_true", help="Validate the rec payload; no warehouse write")
     parser.add_argument("--config", default=None, help="Override config/agent/cost_reconciliation.yaml path")
@@ -512,6 +562,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     month = args.month or _previous_month()
+
+    if args.assert_clear is not None:
+        if args.dry_run or args.report_out or args.config:
+            print(f"{args.assert_clear} UNMEASURABLE")
+            return 2
+        return assert_clear(args.assert_clear, args.invoice, month)
+    if not args.invoice:
+        print("usage: --invoice PATH, or --assert-clear KEY", file=sys.stderr)
+        return 2
 
     try:
         result = reconcile(
@@ -525,16 +584,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"[cost_reconciliation] ERROR: {exc}", file=sys.stderr)
         return 1
 
-    print(result["public_summary"])
-
     if args.dry_run:
         n = len(result["would_file"])
         print(f"[cost_reconciliation] DRY RUN -- no warehouse write occurred. {n} rec(s) would be filed/updated:")
         for fields in result["would_file"]:
             print(f"  title={fields['title']!r} source={fields['source']!r} acceptance={fields['acceptance']!r}")
-    else:
-        for action in result["actions"]:
-            print(f"[cost_reconciliation] {action['trigger']}: {action['action']} -> {action['rec_id']}")
 
     return 0
 

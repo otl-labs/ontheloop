@@ -181,7 +181,7 @@ class TestRecsReadVerbsV4:
     def test_agent_facing_flags(self):
         assert nr.NAMED_READS["open_recs"].agent_facing is False
         assert nr.NAMED_READS["preflight_signal_rows"].agent_facing is False
-        hidden = {"open_recs", "preflight_signal_rows", "recs_related"}
+        hidden = {"open_recs", "open_recs_page", "preflight_signal_rows", "recs_related"}
         assert all(n.agent_facing for v, n in nr.NAMED_READS.items() if v not in hidden)
         out = nr.describe_named_reads()
         assert out["open_recs"]["agent_facing"] is False and out["recs_by_ids"]["agent_facing"] is True
@@ -471,3 +471,32 @@ def test_rec_open_reads_exclude_in_progress():
     assert rows["rec-2"][10] is None and rows["rec-2"][11] is None
     with pytest.raises(duckdb.Error, match="status must be open, closed, failed, declined, superseded"):
         _tag_run(_tag_con([]), status="in_progress")
+
+
+def test_open_recs_page_walks_every_open_rec_without_its_long_text():
+    """Two pages of 5000 and 2 cover every open rec once, in id order, and no page carries context."""
+    pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
+    from tests.fixtures import duckdb_connect  # noqa: PLC0415
+
+    spec = schema.resolve_table_spec("ops_recommendations")
+    con = duckdb_connect.connect()
+    con.execute(f"CREATE TABLE t ({', '.join(f'{n} {t}' for n, t in spec.ordered_columns)})")
+    con.execute(
+        "INSERT INTO t (id, status, context) SELECT 'rec-' || i, CASE WHEN i % 2 = 0 THEN 'open' ELSE 'closed' END, 'long' "
+        "FROM range(1, 10005) r(i)"
+    )
+    entry = nr.NAMED_READS["open_recs_page"]
+    assert entry.agent_facing is False and entry.params == ("after_id",)
+    seen, pages, after = [], [], ""
+    while True:
+        cur = con.execute(entry.sql.replace("{tbl}", "t"), [after])
+        cols = [d[0] for d in cur.description]
+        page = [dict(zip(cols, r)) for r in cur.fetchall()]
+        assert "context" not in cols
+        pages.append((len(page), page[0]["total"]))
+        seen += [r["id"] for r in page]
+        after = seen[-1]
+        if len(page) >= page[0]["total"]:
+            break
+    assert pages == [(5000, 5002), (2, 2)]
+    assert seen == sorted(f"rec-{i}" for i in range(2, 10005, 2))

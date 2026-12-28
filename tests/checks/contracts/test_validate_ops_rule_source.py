@@ -15,6 +15,7 @@ import yaml
 from scripts.checks.contracts import _rule_grammar as grammar
 from scripts.checks.contracts import validate_ops_rule_source as check_mod
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.checks.verification import _graduation_git
 from scripts.contract_rules import declared_rules
 from scripts.ops_portal.write_validators import gate_write
 from scripts.paths import role, role_rel
@@ -40,6 +41,7 @@ _BASELINES = (
     "observation-id",
     "parent-observation-id",
     "telemetry-event-envelope",
+    "telemetry-model-usage",
 )
 _FILE_BACKED = ("exit-criteria-ledger", "verification-registry")
 _FILES = (
@@ -399,6 +401,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         "scripts/checks/contracts/**",
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
+        "scripts/checks/verification/_graduation_git.py",
     ):
         assert required in globs, required
 
@@ -484,3 +487,40 @@ def test_effort_priority_risk_vocabularies_equal_contract(tmp_path: Path, field:
         if any(f"personas/{name}.yaml" in i for i in failed)
     }
     assert len(persona_files) == carriers, failed
+
+
+def _counted_git(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if cmd[0] == "git":
+            calls.append(list(cmd))
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def test_base_snapshot_reads_the_merge_base_in_three_git_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One git call per level (scope file, contracts, $ref targets), never one per file (rec-6704); the copies are exact."""
+    root = _git_root(tmp_path / "root")
+    dest = tmp_path / "base"
+    calls = _counted_git(monkeypatch)
+    check_mod._base_snapshot(root, "HEAD", dest)
+    assert 1 <= len(calls) <= 3, calls
+    copied = {path.relative_to(dest).as_posix() for path in dest.rglob("*") if path.is_file()}
+    contracts = {f"docs/contracts/{name}.yaml" for name in (*_WRITER_TABLES, *_BASELINES)}
+    assert contracts | {role_rel("field_semantics"), "config/agent/data_quality/source_registry.yaml"} <= copied
+    for rel in copied:
+        assert (dest / rel).read_bytes() == (root / rel).read_bytes(), rel
+
+
+def test_failed_merge_base_read_fails_the_ratchet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _git_root(tmp_path)
+
+    def broken(*_args: object) -> dict[str, str]:
+        raise _graduation_git.GraduationError("git cat-file --batch exited 128")
+
+    monkeypatch.setattr(_graduation_git, "read_blobs_at_ref", broken)
+    assert any("ratchet: could not read the rule legs: merge-base snapshot unreadable" in item for item in _run(root))

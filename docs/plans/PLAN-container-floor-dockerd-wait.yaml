@@ -1,0 +1,260 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: container-floor-dockerd-wait
+implementation_declared: true
+intent: >-
+  The persona-verdict container egress floor stops losing PR verdicts when dockerd does not answer after the floor's own
+  Docker restart: it waits a bounded time for the daemon, clears a systemd start-limit refusal once and restarts it,
+  retries the pinned digest pull a bounded number of times, and prints each failing step with its cause, while every
+  verify() read-back and the fail-closed exit stay exactly as they are.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-container-floor-dockerd-wait.yaml
+phase: >-
+  T4.32 (persona foundation: the c7 container floor in run and run-fallback jobs). rec-6012 (High, ws-agents-in-github),
+  the quick fix of the 2026-12-19 split; the AWS-placement root fix is rec-6364, planned separately. No exit criterion
+  closes here (c7 is already met), so closes_criteria stays empty.
+closes_criteria: []
+cites: [dec:55, dec:181, dec:290, dec:299]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/egress_floor_container.py
+    action: Modify
+    purpose: >-
+      (a) A run(argv, timeout) helper returns (returncode, stdout, stderr); sh() becomes a thin wrapper over it with its
+      signature and return shape unchanged. A step(name, argv, timeout) helper runs one apply() action and, on a non-zero
+      return, prints one line EGRESS-FLOOR step=<name> FAIL rc=<n> stderr=<last 300 characters of stderr, newlines
+      replaced by spaces>. Every sh() call in apply() and docker_restart() whose return code decides ok (systemctl
+      daemon-reload, stop and start, docker network create, docker pull) goes through step(), with step names from
+      [a-z_] only: daemon_reload, stop, socket_start, service_start, reset_failed, unit_start, teardown_start,
+      network_create, pull; useradd keeps its own 0-or-9 rule and docker network rm stays unchecked. The iptables chain
+      and jump helpers (_chains and _jump_at in this file, base._chain and base._jump in egress_floor.py) and the file
+      writes stay as they are; a failure there prints no step= line and step 5 reports it as unexplained. (b) docker_restart(), after starting docker.service, calls wait_dockerd(): it polls docker version --format
+      {{.Server.Version}} every DOCKERD_POLL (2 s) until it returns 0 with a non-empty version or DOCKERD_WAIT (60 s) has
+      passed, and prints EGRESS-FLOOR dockerd answered after=<seconds>s or EGRESS-FLOOR dockerd no-answer
+      result=<Result> active=<ActiveState> sub=<SubState> restarts=<NRestarts> (systemctl show docker.service) followed by
+      at most 10 lines EGRESS-FLOOR dockerd-journal <line, 200 characters at most> (journalctl -u docker.service -n 10
+      --no-pager -o cat). (c) When that Result is start-limit-hit, it prints EGRESS-FLOOR dockerd reset-failed, runs
+      systemctl reset-failed docker.service docker.socket, starts docker.socket and docker.service again and waits once
+      more with the same bound; no other Result is retried and there is no second reset. Return rule: docker_restart()
+      returns True only when every deciding call (daemon-reload, stop, socket start, service start) returned 0 and the
+      daemon answered; a reset replaces the first socket and service starts, so after a reset the deciding calls are
+      daemon-reload, stop, reset-failed and the second socket and service starts, and the first start's non-zero rc no
+      longer counts (first start rc 1, start-limit-hit, reset, second start rc 0, answered -> True). Without a reset a
+      non-zero start rc still fails even when the daemon answers. (d) The digest pull runs at most PULL_ATTEMPTS (3) times, PULL_BACKOFF (10 s) apart,
+      each with PULL_TIMEOUT (300 s), printing EGRESS-FLOOR step=pull attempt=<n> FAIL rc=<n> stderr=<tail, as step()> for each failure; it stops at
+      the first success. verify(), banner(), main()'s exit rule, the drop-in, the teardown unit and every rule are
+      unchanged. Size: about 60-65 SLOC added (about 486-491 of 500); step() and wait_dockerd() share one flatten-and-cap
+      helper, and a measured crossing of 500 at build time returns to this planner for an amendment, never a budget raise.
+  - file: tests/personas/test_egress_floor_container.py
+    action: Modify
+    purpose: >-
+      New nodes patch F.run with monkeypatch's default raising=True (so on main, which has no run(), each is a clean
+      AttributeError red and apply() never reaches a real subprocess) and a fake clock (no real sleep):
+      test_apply_waits_for_dockerd_retries_the_pull_and_prints_the_failed_step (rec-6012's acceptance: dockerd answers on
+      the third poll, the pull fails twice then succeeds, apply() returns True, the two pull FAIL lines print with their
+      stderr tail and the pull ran three times);
+      test_dockerd_wait_is_bounded_and_prints_the_systemd_result_when_no_answer (never answers: wait stops at the bound,
+      the no-answer line carries result=, active=, sub=, restarts=, at most 10 journal lines print, apply() returns False);
+      test_a_start_limit_hit_is_reset_once_and_restarted (first service start rc 1, Result start-limit-hit: one
+      reset-failed, one restart, one more wait; when the second start returns 0 and the daemon answers apply() returns
+      True; when the second wait also ends start-limit-hit it is not reset again and apply() returns False; first start
+      rc 1 with Result exit-code while docker version answers: no reset-failed call and apply() returns False);
+      test_other_systemd_results_are_not_retried (Result exit-code: no reset-failed call);
+      test_the_pull_stops_after_three_attempts (three failures: exactly three pulls, apply() returns False);
+      test_step_lines_cap_and_flatten_the_stderr_tail (multi-line stderr over 300 characters prints as one line of 300).
+      test_pull_has_its_own_timeout_and_the_pinned_digest keeps every assertion: its fake moves to run(), also answers
+      docker version --format {{.Server.Version}} with a version so the wait ends on the first poll, and the clock is
+      faked (no real sleep). Size: the six nodes, the fake run() and the fake clock are estimated at 100-120 SLOC
+      (about 480 of 500); helpers stay shared, and a measured crossing of 500 at build time returns to this planner for
+      an amendment (a sibling test file), never a budget raise.
+bundled_recommendations: [rec-6012]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    rec-6012's acceptance holds: bin/venv-python -m pytest
+    tests/personas/test_egress_floor_container.py::test_apply_waits_for_dockerd_retries_the_pull_and_prints_the_failed_step
+  - >-
+    A start-limit-hit that the one reset clears recovers the floor: bin/venv-python -m pytest
+    tests/personas/test_egress_floor_container.py::test_a_start_limit_hit_is_reset_once_and_restarted (first start rc 1,
+    reset, second start rc 0, daemon answers -> apply() True; a second start-limit-hit -> False).
+  - Every new node fails against main's egress_floor_container.py and passes after.
+  - verify() is unchanged and still decides the exit code; no existing assertion in the floor suites is loosened.
+  - >-
+    Live, before merge: the build PR's persona-verdict-egress-probe egress-container job on an Azure-placed runner prints
+    EGRESS-FLOOR dockerd answered after= and EGRESS-FLOOR PASS (a run GitHub placed on AWS is re-run once, rec-6364).
+  - >-
+    Live, after merge: in persona-verdict run and run-fallback jobs created after the merge, every "Lay the container
+    egress floor" failure prints a cause (an EGRESS-FLOOR dockerd no-answer line, an EGRESS-FLOOR step= FAIL line or
+    EGRESS-FLOOR FAIL not-root) or is a verify() failure (EGRESS-FLOOR check=apply ok with the floor's own EGRESS-FLOOR
+    FAIL <checks> line); step 5 counts any other failure as unexplained.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The six new nodes and the kept pull node pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_egress_floor_container.py::test_apply_waits_for_dockerd_retries_the_pull_and_prints_the_failed_step
+      tests/personas/test_egress_floor_container.py::test_dockerd_wait_is_bounded_and_prints_the_systemd_result_when_no_answer
+      tests/personas/test_egress_floor_container.py::test_a_start_limit_hit_is_reset_once_and_restarted
+      tests/personas/test_egress_floor_container.py::test_other_systemd_results_are_not_retried
+      tests/personas/test_egress_floor_container.py::test_the_pull_stops_after_three_attempts
+      tests/personas/test_egress_floor_container.py::test_step_lines_cap_and_flatten_the_stderr_tail
+      tests/personas/test_egress_floor_container.py::test_pull_has_its_own_timeout_and_the_pinned_digest -q
+    expected: exit 0, seven nodes pass
+    fix_if: a node fails or is missing; fix the source or create the node, never loosen an assertion (Decision 235)
+    hermetic: true
+    expected_literals: ["7 passed"]
+    graduation: graduate
+    graduation_check_id: container-floor-dockerd-wait-units
+  - step: 2
+    phase: pre-deploy
+    action: The floor and run-verb suites pass.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_egress_floor_container.py tests/personas/test_egress_floor.py
+      tests/personas/test_run.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      a whole full-tier run; graduate steps may not invoke scripts.validate (recursion refusal), and VP 1 carries the
+      durable regression
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Live on the build PR: persona-verdict-egress-probe runs the PR's floor as root in egress-container; its floor step
+      prints the answered line and EGRESS-FLOOR PASS.
+    command: >-
+      : "${HEAD:?set HEAD to the build PR head sha}" && R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict-egress-probe.yml/runs?head_sha=$HEAD&per_page=5"
+      --jq '.workflow_runs[0].id') && J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs?per_page=50" --jq
+      '.jobs[] | select(.name == "egress-container") | "\(.id):\(.conclusion)"') && [ "${J##*:}" != cancelled ] &&
+      L=$(gh api repos/otl-labs/ontheloop/actions/jobs/${J%%:*}/logs) && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR
+      dockerd answered after=' && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR PASS' && ! printf '%s\n' "$L" | grep -q
+      'EGRESS-FLOOR FAIL ' && printf '%s\n' "$L" | grep -E 'EGRESS-FLOOR (dockerd answered after=|PASS)'
+    expected: >-
+      exit 0 and two lines, EGRESS-FLOOR dockerd answered after=<n>s and EGRESS-FLOOR PASS, with no EGRESS-FLOOR FAIL
+      line; a cancelled job (the probe's 15 min timeout) exits 1 and is re-run, never a pass; an AWS placement fails later at the
+      self-check (rec-6364) and does not change this read, which covers the floor step only.
+    fix_if: >-
+      no answered line - the wait is not wired into docker_restart; EGRESS-FLOOR FAIL with a printed cause - read it and
+      fix the source; the job ran no floor step - re-run the job once.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Read the "Lay the container egress floor" step of every persona-verdict run and run-fallback job created after the
+      merge, count how each ended and how often the new bounds recovered it, and confirm every failed floor step either
+      prints a cause line or is a verify() failure.
+    command: >-
+      : "${MT:?set MT to the merge time, UTC ISO}" && T=0 && F=0 && V=0 && RS=0 && RP=0 && BAD=0 && for R in $(gh api
+      "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?created=>$MT&per_page=100" --paginate --jq
+      '.workflow_runs[] | select(.status == "completed") | .id'); do for J in $(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$R/jobs?per_page=50" --jq '.jobs[] | select(any(.steps[]; .name == "Lay the
+      container egress floor" and (.conclusion == "success" or .conclusion == "failure"))) | "\(.id):\([.steps[] |
+      select(.name == "Lay the container egress floor") | .conclusion][0])"'); do T=$((T+1)); L=$(gh api
+      repos/otl-labs/ontheloop/actions/jobs/${J%%:*}/logs | grep -E 'EGRESS-FLOOR (dockerd|step=|check=apply|FAIL )');
+      C=${J##*:}; if [ "$C" = failure ]; then F=$((F+1)); if printf '%s\n' "$L" | grep -qE 'EGRESS-FLOOR (dockerd
+      no-answer result=|step=[a-z][a-z0-9_-]* (attempt=[0-9]+ )?FAIL rc=|FAIL not-root)'; then :; elif printf '%s\n' "$L" | grep
+      -q 'EGRESS-FLOOR check=apply ok' && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR FAIL '; then V=$((V+1)); else
+      BAD=$((BAD+1)); echo "UNEXPLAINED job=${J%%:*}"; fi; else if printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR dockerd
+      reset-failed'; then RS=$((RS+1)); elif printf '%s\n' "$L" | grep -qE 'step=[a-z][a-z0-9_-]* FAIL rc='; then BAD=$((BAD+1));
+      echo "UNEXPLAINED-PASS job=${J%%:*}"; fi; printf '%s\n' "$L" | grep -q 'step=pull attempt=' && RP=$((RP+1)); fi; done; done;
+      echo "floor_steps=$T floor_failures=$F verify_failures=$V recovered_reset=$RS recovered_pull=$RP unexplained=$BAD";
+      [ "$T" -gt 0 ] && [ "$BAD" -eq 0 ]
+    expected: >-
+      exit 0 and one summary line floor_steps=<n> floor_failures=<n> verify_failures=<n> recovered_reset=<n>
+      recovered_pull=<n> unexplained=0, read at least 7 days after the merge with an authenticated gh (about 2 calls per
+      run plus one log read per floor job, a few hundred calls over 10 days, well inside 5,000 an hour); a passed floor
+      step may carry step= FAIL lines only from pull retries or from the start a reset replaced, and any other is counted
+      unexplained; the counts, run ids and any cause lines are
+      recorded in the proof PR. floor_steps=0 exits 1 and is not a pass: re-read later. When recovered_reset is above
+      zero the proof PR files a rec for the start-limit trigger (harden-runner's docker restart before the floor's,
+      inferred), so a recovery never hides it (Decision 55); a recurring printed cause other than start-limit-hit, and
+      any verify failure, also become recs.
+    fix_if: >-
+      an UNEXPLAINED job - an apply() failure that printed no cause (an unrouted path such as the iptables chains); the
+      proof PR files a rec naming the job and the path, and this step stays failed until that rec's fix reads clean.
+      floor_failures above zero with causes printed is not a failure of this step.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs a week of persona-verdict run jobs on GitHub-hosted runners after the merge; the failure is intermittent.
+    after_merge_due_days: 10
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/egress_floor_container.py
+    behavior: apply() waits for dockerd, retries the digest pull a bounded number of times and prints each failed step with its stderr tail
+    verification_step: 1
+    test_selector: tests/personas/test_egress_floor_container.py::test_apply_waits_for_dockerd_retries_the_pull_and_prints_the_failed_step
+    red_green_expectation: red before (main pulls once and prints nothing), green after
+  - source: scripts/personas/egress_floor_container.py
+    behavior: the dockerd wait is bounded and prints systemd's Result, state and journal tail when the daemon never answers
+    verification_step: 1
+    test_selector: tests/personas/test_egress_floor_container.py::test_dockerd_wait_is_bounded_and_prints_the_systemd_result_when_no_answer
+    red_green_expectation: red before (main does not wait or print), green after
+  - source: scripts/personas/egress_floor_container.py
+    behavior: only a start-limit-hit Result is reset, once
+    verification_step: 1
+    test_selector: tests/personas/test_egress_floor_container.py::test_a_start_limit_hit_is_reset_once_and_restarted
+    red_green_expectation: red before (main never calls reset-failed), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The floor is one root setup step inside a verdict job and takes no items from a source; this change alters only how
+    long that step waits for its daemon and pull, while the verdict chain's per-PR outcomes (verdict or no result) and
+    their accounting are unchanged. Step 5 still reconciles every floor step after the merge (pass, fail with cause,
+    recovered).
+constraints:
+  - "Fail closed is unchanged (Decisions 181, 235): verify() and its read-backs decide EGRESS-FLOOR PASS; the wait and retries only give the daemon time, and no check, rule, drop-in or unit text changes."
+  - "A fixed bound, never silence (Decision 299 cl.1): a floor that still fails stays a red verdict and every failed attempt or recovery prints; nothing moves from red to not red without its bound. Human confirmation for the floor's recovered outcomes (Decision 299 cl.1, Decision 235 cl.1): the operator's sign-off, card cmsg_013uUnYHc1Muc8Nd9vFP7qXyUS7DMsnHPCXgfypPNVtrRa, 2026-12-19 22:18Z."
+  - "Bounded only (Decision 55): one wait of 60 s, at most one reset-failed and restart, at most three pulls; no loop is open-ended and no agent is involved."
+  - "Public CI log (Decision 290 cl.2): printed text is a step name, a return code, systemd properties, a capped stderr tail and a capped journal tail of docker.service; nothing from a key, the proxy or the launcher (no key exists in this step)."
+  - "Never edit config/persona_image.yaml, the persona workflows, the launcher, the proxy or egress_floor.py; IMAGE_FILE and PROVIDERS stay as they are (rec-6297 owns moving them)."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout r1 FLAGS_FOUND; CITE 55, 181, 290, 299 (RELATED 235, 205, 184, 264, 247, 128, 48, 132, 244, 231). WARN 298 (item outcomes): resolved by item_outcomes pipeline false with a reason, and step 5 reconciles every floor step after the merge. NOTE 55 spirit (recovery hiding the trigger): step 5 counts recoveries and a recovered start-limit-hit files a rec for the trigger. Decisions triaged: 256 of 256. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 3/5."
+  - "Operator sign-off: Benjamin chose Write the plan with reset (card cmsg_013uUnYHc1Muc8Nd9vFP7qXyUS7DMsnHPCXgfypPNVtrRa, 2026-12-19 22:18Z), so part (c) stays."
+  - "rec-6012 (filed 2026-12-03, updated 2026-12-19): signature (a) EGRESS-FLOOR docker with an empty version, then apply, network, image_digest and docker_version FAIL; 16 run jobs since 2026-12-07, all Azure westus2 (ubuntu-26.04 20261129.15 and 20261214.36). It cost #3083 its code_reviewer verdict (run 50340850489 attempt 1, job 155293441363). RCA: /mnt/project-files/egress-floor-rca-2026-12-19/RCA.md."
+  - "Cause inferred, not verified: docker.service's systemd start limit after harden-runner's own docker restart about 7 s earlier; systemctl start returned within a second and no pull traffic followed. Part (c) acts only on a printed start-limit-hit Result; any other cause prints and stays a FAIL, and step 5 reads which."
+  - "Owning code: scripts/personas/egress_floor_container.py from PLAN-persona-verdict-container-egress (rec-5549, closed). One plan, one rec: rec-6012 gets its own plan, not an amendment of an implemented plan."
+  - "Calibration windows: code_reviewer and decision_scout rows read calibrating on origin/main; neither row's reset_sources names this file, the floor runs from the main checkout (not a persona image input, config/persona_image.yaml unchanged) and is not a lane definition, so no window restarts."
+  - "Size: egress_floor_container.py 511 lines, about 426 SLOC, unregistered (500 limit); this adds about 60-65 (the wait, the reset, the bounded pull and step() routing), to about 486-491; the build measures SLOC right after the source change, before the tests. Worst case the floor now takes about 17 min (two 60 s waits, three 300 s pulls, two 10 s backoffs): inside the run jobs' 75 min, over the probe job's 15 min, so a cancelled probe job is a re-read (step 4), never a pass."
+  - "Related, not bundled: rec-6297 and rec-5962 (Low, parked) edit the same file's IMAGE_FILE and PROVIDERS; PLAN-persona-entry-egress-onto-resolver (rec-5962, unbuilt) scopes both files too, and whichever builds second rebases. rec-6364 is the AWS root fix."
+  - "red_overlap 2026-12-19 (main 40e68f5e): blocked by halt rule 1, slo_breached rec-6361 (telemetry arrival red, config/telemetry/arrival.yaml, 27 h against the 4 h SLO); this plan bundles no ci_rca red, so overlap is never reached. Deferral: the plan PR proceeds, but the build is not dispatched while rec-6361 stays open past its SLO; it re-runs red_overlap --plan before starting and waits at handoff until it clears (Decision 226, red-main-recovery.yaml slo_clock)."
+  - "Graduated shards kept unchanged: persona-verdict-fallback-run-units and persona-verdict-fixture-run-guards name tests/personas/test_egress_floor_container.py nodes this plan leaves as they are; the new nodes join this plan's own shard (VP 1)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:04c2395f3bc2b7f651afa828cd02e85e2ec527aad7475e71c10e233058b62dbb"}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 5, nits: 3, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155970157880", findings: [{id: "5d:scope[1].purpose", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "pinned-digest node's fake also answers the docker version poll; clock faked", disposition: fixed}, {id: "5d:verification_plan[step=5]", severity: blocking, origin: judgement, anchor: "verification_plan[step=5]", subject: "step 5 counts verify() failures and not-root separately; apply() routes every rc-read sh() through step()", disposition: fixed}, {id: "11:acceptance_criteria[4]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[4]", subject: "criterion restated to match step 5's classification", disposition: fixed}, {id: "9:context[9]", severity: blocking, origin: judgement, anchor: "context[red_overlap]", subject: "deferral restates halt rule 1; build not dispatched while rec-6361 is past SLO", disposition: fixed}, {id: "12l:closes_criteria", severity: blocking, origin: judgement, anchor: closes_criteria, subject: "phase says no exit criterion closes (c7 met)", disposition: fixed}, {id: "12o:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "graduation waive citing the scripts.validate recursion refusal", disposition: applied-wording}, {id: "12n:tests/personas/test_egress_floor_container.py", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "test-file growth estimated 100-120 SLOC; crossing returns for an amendment", disposition: applied-wording}, {id: "12c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "floor_steps=0 exits 1 and is a re-read, not a pass", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155974743861", findings: [{id: "11:acceptance_criteria", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "return rule after a reset pinned (reset replaces the first starts); reset node asserts recovery; new acceptance criterion; step 5 flags a passed step with a non-pull FAIL line", disposition: fixed}, {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: closes_criteria, subject: "no change; phase already records why closes_criteria is empty", disposition: build-note}, {id: "12n:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "source estimate 60-65 SLOC with the return-for-amendment crossing rule", disposition: applied-wording}, {id: "5c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "pull FAIL line spelled with rc= and stderr=", disposition: applied-wording}, {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "AWS placement is a re-run, not a failed criterion", disposition: applied-wording}, {id: "12c:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "authenticated gh and call volume stated", disposition: applied-wording}, {id: "6:item_outcomes.not_pipeline_reason", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "operator sign-off named as Decision 299 cl.1 human confirmation", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 1, nits: 7, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155980295896", findings: [{id: "5d:verification_plan[step=4].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=4].command", subject: "step 4 reads the log once, requires both lines and no FAIL line, and refuses a cancelled job", disposition: fixed}, {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "chain and jump helpers attributed to both files", disposition: applied-wording}, {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "step names fixed in scope (a); step 5 regexes accept [a-z][a-z0-9_-]*", disposition: applied-wording}, {id: "5d:test_obligations[0].red_green_expectation", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "new nodes patch F.run with raising=True; red on main is a clean AttributeError", disposition: applied-wording}, {id: "12c-1:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "reset node also asserts no-reset non-zero start rc fails", disposition: applied-wording}, {id: "10:scope[0].purpose", severity: nit, origin: judgement, anchor: "context[Size]", subject: "worst-case ~17 min stated; cancelled probe job is a re-read", disposition: applied-wording}, {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "untraced recs and config; no change", disposition: build-note}, {id: "12n:scripts/personas/egress_floor_container.py", severity: nit, origin: judgement, anchor: "context[Size]", subject: "size figures reconciled to 60-65; measure SLOC after the source change", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 4, verdict: PROCEED, blocking: 0, nits: 5, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155984035499", findings: [{id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "BUILD NOTE: new nodes reuse the pinned-digest node's monkeypatch set (DROPIN, base.UNIT_PATH, TEARDOWN_PATH, install_files, install_main_tree, write_sudoers, proxy_uid) beside F.run and the fake clock", disposition: build-note}, {id: "12o:verification_plan[step=1]", severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: "BUILD NOTE: add the graduate registry shard ontheloop/verification_registry/entries/container-floor-dockerd-wait-units.yaml (sanctioned path, no scope row) in the build PR", disposition: build-note}, {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "BUILD NOTE: if created=>$MT refuses a full timestamp, pass MT as YYYY-MM-DD and re-read", disposition: build-note}, {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "BUILD NOTE: a queued or in-progress probe run is a re-read, not a failure; read the completed run", disposition: build-note}, {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "BUILD NOTE: read criterion 6 through step 5's classification; an unrouted-path failure is a rec, not a defect of this change", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/personas/test_egress_floor_container.py -- the six new nodes and the moved fake (the pinned-digest node's fake also answers the docker version poll and the clock is faked); run each new node red against main's egress_floor_container.py first.
+  - scripts/personas/egress_floor_container.py -- run(), step(), wait_dockerd(), the start-limit reset and the bounded pull, as scope (a)-(d) say.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the floor returns to a single restart and a single pull.
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/personas/test_egress_floor_container.py::test_pull_has_its_own_timeout_and_the_pinned_digest"
+    disposition: planned-change
+    cite: "acceptance_criteria[3]"

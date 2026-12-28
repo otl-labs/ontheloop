@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import _structural_assumptions
 from scripts.checks.contracts import validate_release_classification as mod
 
 RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
@@ -31,7 +32,7 @@ BASES = {
     )
 }
 HOMES = {"settings": {"to": "s", "holds_settings": True}, "instance": {"to": "i", "holds_settings": False}}
-OK_REASON = {"basis": "operator_deployment", "why": "x"}
+OK_REASON = {RO: "operator_deployment", "why": "x"}
 
 
 def split(parts: list[str], rec: str = "rec-1") -> dict[str, Any]:
@@ -45,7 +46,6 @@ def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: An
         "exact_only": EXACT if exact is None else exact,
         "pins": pins or {"split_max": 0, "candidate_max": 0},
         "reason_bases": BASES,
-        "reasons": {},
         "directories": dirs,
         "files": files,
         "destinations": {"homes": HOMES, "paths": {}},
@@ -58,18 +58,19 @@ def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = Non
     contract = tmp_path / "c.yaml"
     contract.write_text(text, encoding="utf-8")
     failed: list[str] = []
-    if "project_configuration_path" not in kw:
+    if "current_homes_path" not in kw:
         cfg = tmp_path / "pc.yaml"
-        cfg.write_text("settings: []\n", encoding="utf-8")
-        kw["project_configuration_path"] = cfg
+        cfg.write_text("current_homes: {s0: null}\n", encoding="utf-8")
+        kw["current_homes_path"] = cfg
     mod.validate_release_classification(failed, contract_path=contract, paths=paths, base_text=base_text, **kw)
     return failed
 
 
-def reasoned(reasons: Any, dirs: dict | None = None, files: dict | None = None, **extra: Any) -> str:
-    d = {"src/": CE, "src/data/": RO} if dirs is None else dirs
-    f = {"src/a.py": RO} if files is None else files
-    return mk(d, f, reasons=reasons, **extra)
+def reasoned(rows: dict[str, Any], **extra: Any) -> str:
+    """A table with one overriding file and one overriding directory, whose rows are bare unless `rows` replaces them."""
+    d = {"src/": CE, "src/data/": RO} | {k: v for k, v in rows.items() if k.endswith("/")}
+    f = {"src/a.py": RO} | {k: v for k, v in rows.items() if not k.endswith("/")}
+    return mk(d, f, **extra)
 
 
 PATHS = ["src/a.py", "src/data/x.py"]
@@ -90,6 +91,20 @@ def test_unclassified_contract_fails(tmp_path: Path) -> None:
     text = mk({"docs/": RO}, {})
     failed = run(tmp_path, text, ["docs/contracts/new.yaml"])
     assert len(failed) == 1 and "docs/contracts/new.yaml" in failed[0] and "exact_only" in failed[0]
+
+
+def test_a_shipping_contract_that_names_a_rec_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = tmp_path / "docs" / "contracts" / "a.yaml"
+    contract.parent.mkdir(parents=True)
+    names = "frozen_identifiers: {families: [{family: acme-*}]}\n"
+    (contract.parent / "public-identity.yaml").write_text(names, encoding="utf-8")
+    monkeypatch.setattr(mod.shipped_contract, "contract", lambda name, paths=None: contract.parent / name)
+    text = mk({"docs/": RO}, {"docs/contracts/a.yaml": RSD})
+    contract.write_text("contract: {id: a}\nnote: owned by rec-12\n", encoding="utf-8")
+    failed = run(tmp_path, text, ["docs/contracts/a.yaml"])
+    assert len(failed) == 1 and "ships: a.yaml: note names a recommendation (rec-12)" in failed[0]
+    contract.write_text("contract: {id: a}\n# owned by rec-12\nnote: open\n", encoding="utf-8")
+    assert run(tmp_path, text, ["docs/contracts/a.yaml"]) == []
 
 
 def test_directory_default_covers_new_file(tmp_path: Path) -> None:
@@ -275,6 +290,15 @@ def test_live_table_classifies_every_tracked_file() -> None:
     assert declaration is not None and declaration.kind == "examined" and declaration.count > 0
 
 
+def test_session_probes_do_not_ship() -> None:
+    probes = ["scripts/session/deployment_approval_probe.py", "scripts/session/workflow_dispatcher_probe.py"]
+    table = mod.release_table.load()
+    assert [table.resolve(p).bucket for p in probes] == [RO, RO]
+    assert table.resolve("scripts/session/merge_step.py").bucket == CE
+    excused = [row["location"] for row in _structural_assumptions.load_structural_assumptions()]
+    assert excused and not set(probes) & set(excused)
+
+
 def test_live_table_fails_on_new_unclassified_contract() -> None:
     failed: list[str] = []
     mod.validate_release_classification(failed, paths=[*cached_paths(), "docs/contracts/zz-probe.yaml"])
@@ -288,25 +312,54 @@ def test_manifest_entry_runs_on_every_pr() -> None:
 
 def test_override_without_reason_fails(tmp_path: Path) -> None:
     failed = run(tmp_path, reasoned({}), PATHS)
-    assert len(failed) == 1 and "src/a.py" in failed[0] and "src/data/" in failed[0] and "under reasons" in failed[0]
+    assert len(failed) == 1 and "src/a.py" in failed[0] and "src/data/" in failed[0] and "{repository_only:" in failed[0]
     assert run(tmp_path, reasoned(BOTH), PATHS) == []
     only_file = run(tmp_path, reasoned({"src/a.py": OK_REASON}), PATHS)
     assert len(only_file) == 1 and "src/data/" in only_file[0] and "src/a.py" not in only_file[0]
 
 
 def test_orphan_reason_fails(tmp_path: Path) -> None:
-    plain = mk({"docs/": RO}, {"docs/a.md": CE}, reasons={"docs/a.md": OK_REASON})
-    failed = run(tmp_path, plain, ["docs/a.md"])
-    assert len(failed) == 1 and "docs/a.md" in failed[0] and "no repository_only override" in failed[0]
+    no_parent = mk({"docs/": RO}, {"a.md": OK_REASON})
+    failed = run(tmp_path, no_parent, ["a.md", "docs/b.md"])
+    assert len(failed) == 1 and "a.md" in failed[0] and "no repository_only override" in failed[0]
+    under_exact_only = mk({"docs/": RO}, {"docs/contracts/a.yaml": OK_REASON})
+    failed = run(tmp_path, under_exact_only, ["docs/contracts/a.yaml", "docs/b.md"])
+    assert len(failed) == 1 and "docs/contracts/a.yaml" in failed[0] and "no repository_only override" in failed[0]
     failed = run(tmp_path, reasoned({**BOTH, "src/ghost.py": OK_REASON}), PATHS)
-    assert len(failed) == 1 and "src/ghost.py" in failed[0]
+    assert len(failed) == 1 and "src/ghost.py" in failed[0] and "stale" in failed[0]
     split_row = mk({"src/": CE}, {"src/a.py": split([CE, RO])}, pins={"split_max": 1, "candidate_max": 0})
     assert run(tmp_path, split_row, ["src/a.py"]) == []
 
 
-def one_shape_failure(tmp_path: Path, reasons: Any, **extra: Any) -> str:
-    failed = run(tmp_path, reasoned(reasons, **extra), PATHS)
-    assert len(failed) == 1 and "shape" in failed[0], (reasons, failed)
+def test_reasoned_row_equal_to_its_default_is_redundant(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO}, {"docs/a.md": OK_REASON}), ["docs/a.md"])
+    assert any("redundant" in f and "docs/a.md" in f for f in failed)
+
+
+def test_retired_reasons_key_fails(tmp_path: Path) -> None:
+    for old in ({}, None, [], {"src/a.py": {"basis": "one_off", "why": "x"}}, {3: OK_REASON}):
+        assert "top-level reasons is retired" in one_shape_failure(tmp_path, BOTH, reasons=old), old
+
+
+def test_base_in_the_retired_shape_keeps_both_base_legs(tmp_path: Path) -> None:
+    dirs = {"config/": RO, "src/": CE, "src/data/": RO}
+    old_reasons = {k: {"basis": "operator_deployment", "why": "x"} for k in BOTH}
+    stays = {"homes": SH, "paths": {"stays": ["config/a.yaml"]}}
+    base = mk(dirs, {"src/a.py": RO}, reasons=old_reasons, destinations=stays)
+    head = mk(
+        {**dirs, "src/data/": OK_REASON},
+        {"src/a.py": OK_REASON, "src/b.py": split([CE, RO], "rec-9")},
+        pins={"split_max": 1, "candidate_max": 0},
+        destinations={"homes": SH, "paths": {"instance": ["config/b.yaml"], "stays": ["config/a.yaml"]}},
+    )
+    failed = run(tmp_path, head, [*PATHS, "src/b.py", "config/a.yaml", "config/b.yaml"], base_text=base)
+    assert len(failed) == 2
+    assert any("rose from 0 at the base to 1" in f for f in failed) and any("src/b.py" in f and "rec-9" in f for f in failed)
+
+
+def one_shape_failure(tmp_path: Path, rows: Any, **extra: Any) -> str:
+    failed = run(tmp_path, reasoned(rows, **extra), PATHS)
+    assert len(failed) == 1 and "shape" in failed[0], (rows, extra, failed)
     return failed[0]
 
 
@@ -315,24 +368,21 @@ def test_reason_shape_is_checked(tmp_path: Path) -> None:
         return {"src/a.py": {**OK_REASON, **kw}, "src/data/": OK_REASON}
 
     cases = [
-        (entry(basis="nope"), "basis"),
-        (entry(basis=["operator_deployment"]), "basis"),
+        (entry(**{RO: "nope"}), "basis"),
+        (entry(**{RO: ["operator_deployment"]}), "basis"),
         (entry(why=""), "why"),
         (entry(why="x" * 121), "why"),
         (entry(why=3), "why"),
         (entry(why="a\nb"), "why"),
         (entry(extra=1), "exactly"),
-        ({"src/a.py": {"basis": "one_off"}, "src/data/": OK_REASON}, "exactly"),
-        ({"src/a.py": "text", "src/data/": OK_REASON}, "mapping"),
+        ({"src/a.py": {RO: "one_off"}, "src/data/": OK_REASON}, "exactly"),
+        ({"src/a.py": "text", "src/data/": OK_REASON}, "unknown bucket"),
         (entry(until="rec-1"), "until"),
         (entry(until={"tier_item": ""}), "non-empty"),
         (entry(until={"rec": "rec-1", "tier_item": "T1"}), "until"),
-        (None, "mapping"),
-        ([], "mapping"),
-        ({3: OK_REASON}, "string keys"),
     ]
-    for reasons, word in cases:
-        assert word in one_shape_failure(tmp_path, reasons), reasons
+    for rows, word in cases:
+        assert word in one_shape_failure(tmp_path, rows), rows
     assert run(tmp_path, reasoned(entry(why="x" * 120)), PATHS) == []
     assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={})
     assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={3: "x"})
@@ -348,8 +398,8 @@ def test_until_forms(tmp_path: Path) -> None:
     kw: dict[str, Any] = {"roadmap_paths": [roadmap, archive], "audit_path": audit}
 
     def go(until: Any, basis: str = "operator_deployment") -> list[str]:
-        reasons = {"src/a.py": {"basis": basis, "why": "x", "until": until}, "src/data/": OK_REASON}
-        return run(tmp_path, reasoned(reasons), PATHS, **kw)
+        rows = {"src/a.py": {RO: basis, "why": "x", "until": until}, "src/data/": OK_REASON}
+        return run(tmp_path, reasoned(rows), PATHS, **kw)
 
     for ok in (
         {"rec": "rec-5"},
@@ -373,9 +423,13 @@ def test_until_forms(tmp_path: Path) -> None:
 
 
 def test_reasons_must_be_sorted(tmp_path: Path) -> None:
-    unsorted = {"src/data/": OK_REASON, "src/a.py": OK_REASON}
-    failed = run(tmp_path, reasoned(unsorted), PATHS)
-    assert len(failed) == 1 and "sorted" in failed[0] and "reasons" in failed[0]
+    dirs = {"src/": CE, "src/data/": OK_REASON}
+    files = mk(dirs, {"src/b.py": OK_REASON, "src/a.py": OK_REASON})
+    failed = run(tmp_path, files, [*PATHS, "src/b.py"])
+    assert len(failed) == 1 and "sorted" in failed[0] and "files" in failed[0]
+    directories = mk({"src/": CE, "src/data/": OK_REASON, "src/bin/": OK_REASON}, {"src/a.py": OK_REASON})
+    failed = run(tmp_path, directories, [*PATHS, "src/bin/x.py"])
+    assert len(failed) == 1 and "sorted" in failed[0] and "directories" in failed[0]
 
 
 CFG = ["config/a.yaml", "config/d/x.yaml", "config/d/y/z.yaml"]
@@ -386,9 +440,9 @@ def dest(paths: dict[str, Any], homes: Any = None) -> str:
 
 
 def pc(tmp_path: Path, *currents: Any) -> Path:
-    rows = [{"id": f"s{i}", "this_repository": {"current_home": c}} for i, c in enumerate(currents)]
+    rows = {f"s{i}": {"current_home": c} for i, c in enumerate(currents)}
     target = tmp_path / "pc2.yaml"
-    target.write_text(yaml.safe_dump({"settings": rows}), encoding="utf-8")
+    target.write_text(yaml.safe_dump({"current_homes": rows}), encoding="utf-8")
     return target
 
 
@@ -422,19 +476,19 @@ def test_destinations_unknown_home_fails(tmp_path: Path) -> None:
 def test_destinations_deepest_directory_wins(tmp_path: Path) -> None:
     assert run(tmp_path, dest(GOOD), CFG) == []
     cfg = pc(tmp_path, "config/d/y/z.yaml")
-    assert run(tmp_path, dest(GOOD), CFG, project_configuration_path=cfg) == []
+    assert run(tmp_path, dest(GOOD), CFG, current_homes_path=cfg) == []
 
 
 def test_destinations_settings_home_fails(tmp_path: Path) -> None:
     cfg = pc(tmp_path, "config/a.yaml")
-    failed = run(tmp_path, dest(GOOD), CFG, project_configuration_path=cfg)
+    failed = run(tmp_path, dest(GOOD), CFG, current_homes_path=cfg)
     assert len(failed) == 1 and "holds no settings" in failed[0]
 
 
 def test_destinations_reads_home_names(tmp_path: Path) -> None:
     homes = {"mine": {"to": "m", "holds_settings": True}}
     cfg = pc(tmp_path, "config/a.yaml")
-    assert run(tmp_path, dest({"mine": ["config/a.yaml", "config/d/"]}, homes), CFG, project_configuration_path=cfg) == []
+    assert run(tmp_path, dest({"mine": ["config/a.yaml", "config/d/"]}, homes), CFG, current_homes_path=cfg) == []
 
 
 def test_destinations_malformed_entries_fail(tmp_path: Path) -> None:
@@ -458,16 +512,108 @@ def test_destinations_malformed_entries_fail(tmp_path: Path) -> None:
     for odd in (["a"], {"homes": HOMES}):
         assert len(run(tmp_path, mk({"config/": RO}, {}, destinations=odd), CFG)) == 1, odd
     untracked = pc(tmp_path, "config/nowhere.yaml")
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=untracked)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=untracked)) == 1
     nonstring = pc(tmp_path, 7)
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=nonstring)) == 1
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=tmp_path / "missing.yaml")) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=nonstring)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=tmp_path / "missing.yaml")) == 1
     broken = tmp_path / "broken.yaml"
     broken.write_text(": : [", encoding="utf-8")
-    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=broken)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, current_homes_path=broken)) == 1
 
 
 def test_destinations_live_table() -> None:
     failed: list[str] = []
     mod.validate_release_classification(failed)
     assert [f for f in failed if "destinations" in f] == []
+
+
+SH = {**HOMES, "stays": {"to": "x", "holds_settings": False}}
+FILES = ["config/a.yaml", "config/b.yaml", "config/c.yaml"]
+
+
+def led(paths: dict[str, Any], homes: Any = None) -> str:
+    return dest(paths, SH if homes is None else homes)
+
+
+def rise(tmp_path: Path, head: dict[str, Any], base: dict[str, Any], files: list[str] = FILES, **kw: Any) -> list[str]:
+    return run(tmp_path, led(head), files, base_text=led(base), **kw)
+
+
+def test_destinations_count_rise_against_base_fails(tmp_path: Path) -> None:
+    base = {"instance": ["config/a.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}
+    new = {"instance": ["config/a.yaml", "config/d.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}
+    failed = rise(tmp_path, new, base, [*FILES, "config/d.yaml"])
+    assert len(failed) == 1 and "rose from 1 at the base to 2" in failed[0] and "stays" in failed[0]
+    two_parts = {"instance": ["config/a.yaml", "config/b.yaml", "config/c.yaml"]}
+    assert len(rise(tmp_path, two_parts, {"instance": ["config/a.yaml"], "stays": ["config/b.yaml"]}, FILES)) == 1
+
+
+def test_destinations_count_neutral_changes_pass(tmp_path: Path) -> None:
+    base = {"instance": ["config/a.yaml"], "stays": ["config/b.yaml"]}
+    assert rise(tmp_path, {"instance": ["config/b.yaml"], "stays": ["config/a.yaml"]}, base, FILES[:2]) == []
+    assert rise(tmp_path, {"instance": ["config/a.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}, base) == []
+    assert rise(tmp_path, {"instance": ["config/a.yaml", "config/b.yaml"]}, base, FILES[:2]) == []
+
+
+def test_destinations_count_ignores_file_under_directory_entry(tmp_path: Path) -> None:
+    base = {"instance": ["config/d/"], "stays": ["config/b.yaml"]}
+    assert rise(tmp_path, base, base, ["config/d/x.yaml", "config/d/y.yaml", "config/b.yaml"]) == []
+
+
+def test_destinations_count_skips_without_base(tmp_path: Path) -> None:
+    head = {"instance": ["config/a.yaml", "config/b.yaml"], "stays": ["config/c.yaml"]}
+    small = {"instance": ["config/a.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}
+    assert run(tmp_path, led(head), FILES) == []
+    for odd in ({"homes": SH}, {"homes": SH, "paths": []}, {"homes": SH, "paths": {"instance": "config/a.yaml"}}):
+        assert run(tmp_path, led(head), FILES, base_text=mk({"config/": RO}, {}, destinations=odd)) == []
+    bad = {"instance": [["config/a.yaml"]], "stays": ["config/c.yaml"]}
+    assert len(run(tmp_path, led(bad), FILES, base_text=led(small))) == 1
+    nodest = mk({"config/": RO}, {})
+    assert run(tmp_path, led(head), FILES, base_text=nodest.replace("destinations", "other")) == []
+    no_stays_homes = {"instance": HOMES["instance"], "settings": HOMES["settings"]}
+    failed = run(tmp_path, led(small, no_stays_homes), FILES, base_text=led(small))
+    assert any("no 'stays' home" in f for f in failed)
+
+
+FALLING = ["src/app/a.py", "src/app/b.py", "src/run.py", "src/z.py"]
+
+
+def shipping(rows: list[Any] | None = None) -> str:
+    dirs, both = {"src/": RO, "src/app/": CE}, {"src/run.py": {"candidate": CE, "rec": "rec-1"}, "src/z.py": split([CE, RO])}
+    return mk(dirs, both, pins={"split_max": 1, "candidate_max": 1}, amendment_log=rows or [])
+
+
+def amended(*summaries: Any) -> list[dict[str, Any]]:
+    return [{"date": "2026-01-01", "semantic_break": False, "change_class": "correction", "summary": s} for s in summaries]
+
+
+def test_demoted_shipping_row_needs_a_reason(tmp_path: Path) -> None:
+    def fallen(log: Any, base_log: list[Any] | None = None) -> list[str]:
+        return run(tmp_path, mk({"src/": RO}, {}, amendment_log=log), FALLING, base_text=shipping(base_log))
+
+    failed = fallen([])
+    one = "(1 path(s), such as src/{0})".format
+    assert len(failed) == 1 and mod.DEMOTED_FIX in failed[0]
+    assert f"src/app/ (2 path(s), such as src/app/a.py), src/run.py {one('run.py')}, src/z.py {one('z.py')}" in failed[0]
+    said = amended("rec-7: src/app/, src/run.py and src/z.py stay out.")
+    assert fallen(said) == []
+    assert fallen([*amended("PLAN-x: src/app/ stays out."), *amended("Decision 9: src/z.py, src/run.py.")]) == []
+    for log in (
+        "x",
+        ["x"],
+        amended(3),
+        amended("src/app/, src/run.py and src/z.py stay out."),
+        amended("rec-7: src/app/a.py, src/run.pyi, docs/src/z.py"),
+    ):
+        assert len(fallen(log)) == 1, log
+    assert len(fallen(said, said)) == 1, "a row the base already holds settles nothing new"
+
+
+def test_a_path_that_keeps_a_row_is_not_demoted(tmp_path: Path) -> None:
+    moved = mk({"src/": RO}, {"src/app/a.py": CE, "src/app/b.py": CE, "src/run.py": CE, "src/z.py": RSD})
+    assert run(tmp_path, moved, FALLING, base_text=shipping()) == []
+    base = mk({"src/": CE}, {})
+    bare = run(tmp_path, reasoned({}), PATHS, base_text=base)
+    assert len(bare) == 1 and "no reason for" in bare[0], "an override row answers to the reasons leg alone"
+    assert run(tmp_path, reasoned(BOTH), PATHS, base_text=base) == []
+    assert run(tmp_path, reasoned(BOTH), PATHS, base_text=mk({}, {})) == []

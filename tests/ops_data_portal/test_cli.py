@@ -14,6 +14,7 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.ops_rec_rows import reader_rec_row  # noqa: E402
 
 
 class TestCLI:
@@ -79,7 +80,18 @@ class TestCLI:
         ):
             from scripts.ops_data_portal import main
 
-            rc = main(["--update-rec", "rec-042", "--status", "closed"])
+            rc = main(
+                [
+                    "--update-rec",
+                    "rec-042",
+                    "--status",
+                    "closed",
+                    "--closure-verdict",
+                    "superseded",
+                    "--closure-approval-ref",
+                    "chat-ok-1",
+                ]
+            )
 
         assert rc == 0
         captured = capsys.readouterr()
@@ -204,21 +216,6 @@ class TestCLI:
         mock_write.assert_not_called()
         assert "--dry-run" in capsys.readouterr().err
 
-    def test_cli_dry_run_still_previews_for_purge_postmortems(self, capsys: pytest.CaptureFixture) -> None:
-        """--dry-run --purge-postmortems-for is the one action that implements it; no regression."""
-        with patch(
-            "scripts.ops_data_portal.purge_postmortems_for",
-            return_value={"would_supersede": 0},
-        ) as mock_purge:
-            from scripts.ops_data_portal import main
-
-            rc = main(["--purge-postmortems-for", "rec-042", "--dry-run"])
-
-        assert rc == 0
-        mock_purge.assert_called_once_with("rec-042", dry_run=True, profile=None)
-
-    # -- --update-rec field-fidelity (ops-portal-write-fidelity, rec-2866) --
-
     def test_cli_update_rec_threads_title_acceptance_priority_verification(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -324,7 +321,20 @@ class TestCLI:
         ):
             from scripts.ops_data_portal import main
 
-            rc = main(["--update-rec", "rec-042", "--status", "closed", "--priority", "High"])
+            rc = main(
+                [
+                    "--update-rec",
+                    "rec-042",
+                    "--status",
+                    "closed",
+                    "--closure-verdict",
+                    "superseded",
+                    "--closure-approval-ref",
+                    "chat-ok-1",
+                    "--priority",
+                    "High",
+                ]
+            )
 
         assert rc == 0
         out = capsys.readouterr().out
@@ -380,9 +390,10 @@ class TestCLI:
         assert "ERROR" not in capsys.readouterr().err
 
     def test_cli_update_rec_flag_dest_classification_is_exhaustive(self) -> None:
-        """Every dest in the two rec argument groups is classified by exactly one of the THREE
-        tables (threaded | rejected | kwarged) -- pairwise disjoint, and their union is exhaustive."""
+        """Every dest in the two rec argument groups is classified by exactly one of the FOUR
+        tables (threaded | rejected | kwarged | basis flags) -- pairwise disjoint, and their union is exhaustive."""
         from scripts.ops_portal.cli import (
+            _UPDATE_REC_BASIS_FLAGS,
             _UPDATE_REC_FIELD_MAP,
             _UPDATE_REC_KWARG_MAP,
             _UPDATE_REC_REJECTIONS,
@@ -397,7 +408,7 @@ class TestCLI:
 
         threaded = set(_UPDATE_REC_FIELD_MAP)
         rejected = set(_UPDATE_REC_REJECTIONS)
-        kwarged = set(_UPDATE_REC_KWARG_MAP)
+        kwarged = set(_UPDATE_REC_KWARG_MAP) | set(_UPDATE_REC_BASIS_FLAGS)
 
         assert threaded & rejected == set(), f"overlap between threaded and rejected: {threaded & rejected}"
         assert threaded & kwarged == set(), f"overlap between threaded and kwarged: {threaded & kwarged}"
@@ -492,3 +503,53 @@ def test_rec_enum_choices_read_the_contract() -> None:
         parser = _build_parser()
     choices = {a.dest: a.choices for a in parser._actions if a.dest in ("effort", "priority", "risk", "status")}
     assert choices == {"effort": ["Q"], "priority": ["Urgent"], "risk": ["extreme"], "status": ["open", "parked"]}
+
+
+def test_update_rec_close_requires_closure_verdict(capsys: pytest.CaptureFixture) -> None:
+    """A close with no --closure-verdict exits 1 naming the flag and never writes; with a verdict and an approval
+    ref it reaches update_rec with the basis suffixed onto the resolution (rec-3096)."""
+    from scripts.ops_data_portal import main
+
+    with patch("scripts.ops_data_portal.update_rec") as mock_facade:
+        rc = main(["--update-rec", "rec-042", "--status", "closed"])
+    assert rc == 1
+    assert "--closure-verdict" in capsys.readouterr().err
+    assert not mock_facade.called
+
+    with patch("scripts.ops_data_portal.update_rec") as mock_facade:
+        rc = main(
+            [
+                "--update-rec",
+                "rec-042",
+                "--status",
+                "closed",
+                "--closure-verdict",
+                "superseded",
+                "--closure-approval-ref",
+                "ok-1",
+            ]
+        )
+    assert rc == 0
+    updates = mock_facade.call_args.args[1]
+    assert updates["resolution"] == "[closure_verdict=superseded; approval_ref=ok-1]"
+
+
+def test_update_rec_ci_rca_priority_must_equal_derived(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """--priority on a ci_rca rec must equal the priority its repair track derives (rec-6381)."""
+    from scripts.ops_data_portal import main
+
+    existing = reader_rec_row(
+        source="ci_rca", priority="Critical", context_v2_json=json.dumps({"repair_track": "product_regression"})
+    )
+    with (
+        patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=existing),
+        patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as mock_write,
+        patch("scripts.ops_data_portal._sync_table"),
+        patch("scripts.ops_data_portal.RECS_JSONL", tmp_path / "recs.jsonl"),
+    ):
+        for extra in ([], ["--title", "A new title for this rec"]):
+            assert main(["--update-rec", "rec-4001", "--priority", "Low", *extra]) == 1
+            assert "Critical" in capsys.readouterr().err
+            mock_write.assert_not_called()
+        assert main(["--update-rec", "rec-4001", "--priority", "Critical"]) == 0
+    assert mock_write.call_args[0][1]["priority"] == "Critical"

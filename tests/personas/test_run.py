@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 from pathlib import Path
 
@@ -41,7 +42,6 @@ ALLOWED = {
     "egress_fail_closed": set(),
     "egress_fail_closed_verdict": set(),
     "key_refusal": set(),
-    "placement_rerun": set(),
     "oidc_assume": set(),
     "inference_smoke": INFERENCE_SMOKE_ALLOWED,
 }
@@ -91,6 +91,29 @@ def test_main_root_is_derived_from_the_file_and_goes_first(monkeypatch: pytest.M
     assert run.main(["post"]) == 0
     assert sys.path[0] == str(ROOT) and called == ["scripts.personas.post_verdict"]
     assert sys.path.count(str(ROOT)) == 1
+
+
+def test_a_verb_finds_the_main_checkouts_package_from_an_isolated_start(tmp_path: Path) -> None:
+    # As the verdict jobs start it: -I, no package installed (-S), another working directory. The root ontheloop/ content
+    # folder alone would import as an empty namespace package, whose origin is None.
+    main = tmp_path / "main"
+    package = main / "packages/ontheloop-py/src/ontheloop/__init__.py"
+    verb = "import ontheloop\n\n\ndef main(argv):\n    print(ontheloop.__spec__.origin)\n    return 0\n"
+    files = {
+        main / "ontheloop/project.yaml": "",
+        package: "",
+        main / "scripts/__init__.py": "",
+        main / "scripts/personas/__init__.py": "",
+        main / "scripts/personas/run.py": Path(run.__file__).read_text(encoding="utf-8"),
+        main / "scripts/personas/wake.py": verb,
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    command = [sys.executable, "-I", "-S", str(main / "scripts/personas/run.py"), "wake"]
+    env = {"PERSONA_SNAPSHOT": str(tmp_path / "snapshot")}
+    result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert (result.returncode, result.stdout.strip()) == (0, str(package)), result.stderr
 
 
 def test_override_render_verb_dispatches_to_override_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -181,7 +204,6 @@ def test_run_itself_is_stdlib_only_at_import() -> None:
         ("egress-fail-closed-verdict", "egress_fail_closed_verdict"),
         ("inference-smoke", "inference_smoke"),
         ("key-refusal", "key_refusal"),
-        ("placement-rerun", "placement_rerun"),
     ],
 )
 def test_egress_verbs_dispatch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, verb: str, module: str) -> None:
@@ -219,3 +241,9 @@ def test_verbs_name_the_keyed_run_and_not_execute() -> None:
     assert run.VERBS["persona-request"] == "keyed_run:request_main"
     assert run.VERBS["persona-record"] == "transcript_stage:record_main"
     assert "execute" not in run.VERBS
+
+
+def test_the_placement_rerun_verb_is_retired() -> None:
+    assert run.main(["placement-rerun"]) == 2
+    assert not (ROOT / "scripts/personas/placement_rerun.py").exists()
+    assert not (ROOT / ".github/workflows/persona-placement-rerun.yml").exists()

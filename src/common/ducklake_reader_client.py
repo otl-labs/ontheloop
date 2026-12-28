@@ -10,8 +10,8 @@ Current state qualification (materialised by the reader, not the client):
 - ops_recommendations, ops_decisions: latest row per id (Decision 56)
 - ops_priority_queue: all entries from the latest curator run (Decision 70)
 
-Credential resolution: resolve_aws_profile() returns the named agent_platform
-profile when present (local / Claude-Code-on-the-web) and None when running
+Credential resolution: resolve_aws_profile() returns the configured profile
+(clouds.aws.profile; local / Claude-Code-on-the-web) and None when running
 under CI OIDC (AWS_ACCESS_KEY_ID in environment), letting boto3 fall through
 to ambient credentials.
 """
@@ -25,15 +25,17 @@ import re
 import time  # noqa: F401 -- tests patch ir.time.sleep; the shared time module is the one the retry loop sleeps through
 from typing import Any, Protocol
 
-from src.common.ducklake_reader_retry import post_with_retries
+from src.common.ducklake_reader_retry import api_explainer, post_with_retries
 from src.common.event_usage_fields import (
     FRICTION_SIGNATURE_FIELDS,
     MODEL_USAGE_FIELDS,
     PERSONA_RUN_FIELDS,
     STARTUP_BASELINE_FIELDS,
     TOOL_USE_FIELDS,
+    TRANSCRIPT_KEY_FIELDS,
     TREE_ROLLUP_FIELDS,
 )
+from src.common.ops_verbs_transport import TRANSPORT_ENV, api_transport  # noqa: F401 -- TRANSPORT_ENV is re-exported
 
 logger = logging.getLogger(__name__)
 
@@ -48,22 +50,10 @@ _DUCKLAKE_READER_FUNCTION_NAME = "agent-platform-ducklake-reader"
 _DUCKLAKE_READER_SSM_PATH = "/agent-platform/ducklake/reader_url"
 _DUCKLAKE_WRITER_SSM_PATH = "/agent-platform/ducklake/writer_url"
 
-# Transport switch (PLAN-agent-proxy-signed-access): the agent proxy signs only amazonaws.com hosts, so an agent
-# environment sets execute_api and reads through plan A's REST API; unset or function_url keeps the Function URLs.
-TRANSPORT_ENV = "OTL_OPS_VERBS_TRANSPORT"
+# Transport switch (PLAN-agent-proxy-signed-access): read through the settings loader in src/common/ops_verbs_transport.py.
 API_URL_PARAMETER_PREFIX = "/agent-platform/ducklake/api_url/"
 _API_HOST_RE = re.compile(r"^https://[^/.]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com(?:/|$)")
 _FUNCTION_URL_HOST_RE = re.compile(r"^https://[^/.]+\.lambda-url\.([a-z0-9-]+)\.on\.aws(?:/|$)")
-
-
-def api_transport(env: Any = os.environ) -> bool:
-    """True when TRANSPORT_ENV selects the execute-api path; ValueError for an unknown value (never at import)."""
-    value = env.get(TRANSPORT_ENV)
-    if value in (None, "", "function_url"):
-        return False
-    if value == "execute_api":
-        return True
-    raise ValueError(f"{TRANSPORT_ENV} must be 'execute_api' or 'function_url' (or unset); got {value!r}")
 
 
 def signing_scope(url: str, default_region: str) -> tuple[str, str]:
@@ -144,7 +134,7 @@ def api_route_url(route: str, profile: str | None, region: str) -> str:
     from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
     name = API_URL_PARAMETER_PREFIX + route
-    url = _resolve_function_url_via_ssm(name, profile=resolve_aws_profile(profile, default="agent_platform"), region=region)
+    url = _resolve_function_url_via_ssm(name, profile=resolve_aws_profile(profile), region=region)
     if not url:
         raise RuntimeError(f"SSM parameter {name!r} unavailable -- cannot reach the DuckLake API route {route!r}")
     return url
@@ -211,6 +201,8 @@ _STATE_FIELDS = (
     *_STAMP_FIELDS,
 )
 
+_OPEN_REC_FIELDS = ("id", "status", "source", "file", "title")
+
 VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "open_recs": ("id", "title", "context", "created_timestamp", "automatable"),
     "rec_by_id": ALL_TABLE_COLUMNS,
@@ -245,6 +237,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
         "last_updated_timestamp",
         "total",
     ),
+    "open_recs_page": (*_OPEN_REC_FIELDS, "acceptance", "dependencies", "created_timestamp", "context_v2_json", "total"),
     "open_recs_tally": ("open_count", "aging_count", "non_automatable_count"),
     "preflight_signal_rows": (
         "id",
@@ -326,6 +319,7 @@ VERB_FIELDS: dict[str, tuple[str, ...] | object] = {
     "session_startup_baseline": (*STARTUP_BASELINE_FIELDS, *_STAMP_FIELDS),
     "friction_signature_counts": (*FRICTION_SIGNATURE_FIELDS, *_STAMP_FIELDS),
     "persona_runs_window": (*PERSONA_RUN_FIELDS, *_STAMP_FIELDS),
+    "session_transcript_keys": TRANSCRIPT_KEY_FIELDS,
     "telemetry_health_count": ("table_name", "record_count", "meta_schema"),
     "session_tree_rows": ("table_name", "row_json", "total_rows", "roots_in_tree"),
     "telemetry_orphan_counts": (
@@ -415,7 +409,7 @@ class ReaderBusyError(ReaderInvokeError):
 
     def __init__(self, action: str | None, status: int, text: str, body: dict[str, Any] | None, *, verb: str | None = None):
         super().__init__(action, status, text, body, verb=verb)
-        cause = "reader busy (429)" if status == 429 else "reader busy or gateway integration failure (gateway 500; rec-6277)"
+        cause = "reader busy (429)" if status == 429 else "reader busy or gateway integration failure (gateway 500)"
         self.args = (f"{cause}: {self.args[0]}",)
 
 
@@ -459,7 +453,10 @@ class DuckLakeReader:
             return url.rstrip("/")
         if api_transport():
             return api_route_url("ops/reader", self._profile, self._region)
-        ssm_url = _resolve_function_url_via_ssm(_DUCKLAKE_READER_SSM_PATH, profile=self._profile, region=self._region)
+        from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
+
+        profile = resolve_aws_profile(self._profile)
+        ssm_url = _resolve_function_url_via_ssm(_DUCKLAKE_READER_SSM_PATH, profile=profile, region=self._region)
         if ssm_url:
             return ssm_url
         import subprocess  # noqa: PLC0415
@@ -476,7 +473,7 @@ class DuckLakeReader:
                 return proc.stdout.strip().rstrip("/")
         except FileNotFoundError:
             pass
-        api_url = _resolve_function_url_via_api(_DUCKLAKE_READER_FUNCTION_NAME, profile=self._profile, region=self._region)
+        api_url = _resolve_function_url_via_api(_DUCKLAKE_READER_FUNCTION_NAME, profile=profile, region=self._region)
         if api_url:
             return api_url.rstrip("/")
         raise RuntimeError(
@@ -497,7 +494,7 @@ class DuckLakeReader:
 
         url = self._reader_url()
         body = json.dumps(payload)
-        session = boto3.Session(profile_name=resolve_aws_profile(self._profile, default="agent_platform"))
+        session = boto3.Session(profile_name=resolve_aws_profile(self._profile))
         creds = session.get_credentials().get_frozen_credentials()
 
         action, verb = payload.get("action"), payload.get("verb")
@@ -525,6 +522,7 @@ class DuckLakeReader:
             transient_status=_READER_TRANSIENT_STATUS,
             transient_backoff=_READER_RETRY_BACKOFF_S,
             deadline_error_type=_READ_DEADLINE_ERROR_TYPE,
+            explain=api_explainer(*signing_scope(url, self._region), session),
         )
 
     def current_state(

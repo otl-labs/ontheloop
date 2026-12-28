@@ -15,19 +15,30 @@ import ast
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
+from scripts.checks._source_roots import SourceRoot
 from scripts.checks.deps import affected_graph as ag
 from tests.fixtures.affected_tests_helpers import write_file as _write
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+SOURCE = (SourceRoot("scripts"), SourceRoot("src"))
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
 
 
 class TestChangedPathPredicates:
     """The admission rule deciding which changed paths the graph channels may follow."""
 
     def test_source_py_predicate_admits_only_non_test_src_and_scripts(self) -> None:
-        assert ag._is_changed_source_py("scripts/foo.py", ("tests",))
-        assert ag._is_changed_source_py("src/pkg/bar.py", ("tests",))
-        assert not ag._is_changed_source_py("scripts/foo.yaml", ("tests",)), "not a .py file"
-        assert not ag._is_changed_source_py("docs/foo.py", ("tests",)), "outside src/ and scripts/"
-        assert not ag._is_changed_source_py("tests/test_foo.py", ("tests",)), "a test file is the edited set"
+        assert ag._is_changed_source_py("scripts/foo.py", ("tests",), SOURCE)
+        assert ag._is_changed_source_py("src/pkg/bar.py", ("tests",), SOURCE)
+        assert not ag._is_changed_source_py("scripts/foo.yaml", ("tests",), SOURCE), "not a .py file"
+        assert not ag._is_changed_source_py("docs/foo.py", ("tests",), SOURCE), "outside src/ and scripts/"
+        assert not ag._is_changed_source_py("tests/test_foo.py", ("tests",), SOURCE), "a test file is the edited set"
 
     def test_tests_helper_predicate_admits_only_non_test_non_conftest_tests_py(self) -> None:
         assert ag._is_changed_tests_helper_py("tests/fixtures/helper.py", ("tests",))
@@ -221,3 +232,41 @@ class TestDottedName:
         assert ag._dotted_name("notes.txt") is None
         assert ag._dotted_name("tests/bad-name/helper.py") is None
         assert ag._dotted_name("__init__.py") is None
+
+
+class TestRegisteredCheckSelectsRegistryTests:
+    """A changed registered check selects the mirror tests of the registry that runs it (rec-6492)."""
+
+    @staticmethod
+    def _tree(tmp_path: Path) -> None:
+        _write(tmp_path, "scripts/checks/registry.py", "from scripts.checks.dom import _manifest\n")
+        _write(tmp_path, "scripts/checks/dom/_manifest.py", 'ENTRIES = ("scripts.checks.dom.validate_a",)\n')
+        _write(tmp_path, "scripts/checks/dom/validate_a.py", "x = 1\n")
+        _write(tmp_path, "scripts/checks/dom/validate_ab.py", "x = 1\n")
+        _write(tmp_path, "tests/checks/registry/test_seq.py", "def test_x():\n    pass\n")
+
+    def test_registered_check_selects_the_registry_mirror(self, tmp_path: Path) -> None:
+        self._tree(tmp_path)
+        with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+            hits = ag._mirror_map_channel(["scripts/checks/dom/validate_a.py"], tmp_path)
+        assert hits == {"tests/checks/registry/test_seq.py"}
+
+    def test_unregistered_module_and_manifestless_package_select_nothing(self, tmp_path: Path) -> None:
+        self._tree(tmp_path)
+        _write(tmp_path, "scripts/other/tool.py", "x = 1\n")
+        with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+            hits = ag._mirror_map_channel(["scripts/checks/dom/validate_ab.py", "scripts/other/tool.py"], tmp_path)
+        assert hits == set()
+
+    def test_no_registry_above_the_package_selects_nothing(self, tmp_path: Path) -> None:
+        self._tree(tmp_path)
+        (tmp_path / "scripts/checks/registry.py").unlink()
+        with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+            assert ag._mirror_map_channel(["scripts/checks/dom/validate_a.py"], tmp_path) == set()
+
+
+def test_unreadable_manifest_drops_only_the_registry_edge(tmp_path: Path) -> None:
+    _write(tmp_path, "scripts/checks/registry.py", "x = 1\n")
+    _write(tmp_path, "scripts/checks/dom/validate_a.py", "x = 1\n")
+    (tmp_path / "scripts/checks/dom/_manifest.py").write_bytes(b"\xff")
+    assert ag._registry_dispatching(tmp_path / "scripts/checks/dom/validate_a.py", tmp_path) is None

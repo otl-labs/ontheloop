@@ -162,7 +162,18 @@ class TestPrValidate:
         return _load(CI)["jobs"]["pr-validate"]
 
     def test_holds_actions_read(self) -> None:
-        assert self._job()["permissions"] == {"contents": "read", "actions": "read"}
+        assert self._job()["permissions"] == {
+            "contents": "read",
+            "actions": "read",
+            "checks": "read",
+            "pull-requests": "read",
+        }
+
+    def test_only_the_fast_tier_step_gets_the_proof_evidence_token_and_no_gh_token(self) -> None:
+        carriers = [s for s in self._job()["steps"] if "PROOF_EVIDENCE_GH_TOKEN" in yaml.safe_dump(s)]
+        assert [s["name"].startswith("Validate fast tier") for s in carriers] == [True]
+        assert carriers[0]["env"]["PROOF_EVIDENCE_GH_TOKEN"] == "${{ github.token }}"
+        assert "GH_TOKEN" not in carriers[0]["env"]
 
     def test_only_the_fast_tier_step_gets_the_dedicated_token_and_no_gh_token(self) -> None:
         carriers = [s for s in self._job()["steps"] if "APPROVED_TEXT_GH_TOKEN" in yaml.safe_dump(s)]

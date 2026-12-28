@@ -10,11 +10,13 @@ import yaml
 
 from scripts.checks.misc import validate_ci_rca_coverage
 from scripts.ci_rca import coverage
+from tests.fixtures.declared_testpaths import declare_source_roots
 
 WORKFLOW = {"jobs": {"j": {"steps": [{"id": "a", "run": "echo hi"}, {"name": "Do B", "run": "echo config/x.yaml"}]}}}
 
 
 def _tree(tmp_path: Path, rows: dict, workflow: dict = WORKFLOW, extra_text: str = "") -> None:
+    declare_source_roots(tmp_path)
     (tmp_path / ".github/workflows").mkdir(parents=True)
     (tmp_path / ".github/workflows/ci-rca.yml").write_text(yaml.safe_dump(workflow), encoding="utf-8")
     (tmp_path / coverage.table_rel()).parent.mkdir(parents=True)
@@ -88,8 +90,7 @@ def test_failure_appends(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_manifest_entry() -> None:
-    """Read by AST, not import: importing _manifest here would pull this test into the nearest
-    affected-set layer and tip test_driver_tests_survive_the_cap's pinned residue budget."""
+    """The manifest registers the check; read by AST, so no manifest is imported."""
     source = Path(coverage.__file__).parents[1].joinpath("checks/misc/_manifest.py").read_text(encoding="utf-8")
     calls = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Entry"]
     entry = next(c for c in calls if {k.arg: k.value for k in c.keywords}["name"].value == "validate_ci_rca_coverage")

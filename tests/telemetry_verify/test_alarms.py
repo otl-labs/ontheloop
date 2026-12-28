@@ -128,7 +128,7 @@ def _callers() -> list[tuple[str, Any, int | None]]:
     return [
         (cli.MONITOR_FILE, cli.acceptance_for, None),
         (capture.FILE, capture.acceptance_for, capture.PARSER_VERSION),
-        ("scripts/ducklake_smoke/lambda_telemetry_golden_gates.py", lambda _cls: golden.ACCEPTANCE, None),
+        ("scripts/ducklake_smoke/lambda_telemetry_golden_gates.py", lambda _cls: golden.acceptance(), None),
     ]
 
 

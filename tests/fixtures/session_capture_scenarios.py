@@ -84,8 +84,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
 }
 GAPS: dict[str, frozenset[str]] = {
     "claude_code_transcript": frozenset(),
-    # tool_call is a producer gap (map_run emits no tool_call row, so no parser bump); the evidence carries tool calls.
-    "litellm_events": frozenset({"turn", "tool_call"}),
+    "litellm_events": frozenset({"turn"}),
 }
 STATEFUL: dict[str, bool] = {"claude_code_transcript": True, "litellm_events": False}
 

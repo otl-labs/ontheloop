@@ -3,16 +3,22 @@
 PLAN-trusted-plan-cutover (rec-4637) and PLAN-trusted-plan-github-root (rec-4638).
 
 The trusted plan job refuses any PR whose Terraform fails scripts/ci/terraform_hcl_screen.py. If main itself
-failed it, every later PR's plan would be refused. A PR that adds a resource type, data type, function or file()
-path must therefore add it to the screen's allowlist in the same PR (that file is code-owned, so Benjamin reviews
-it). Allowlist entries main does not yet use are allowed: a main-first allowlist PR lands before the HCL that needs
-it. Only the pure tree and lexer rules apply here; the overlay's diff-based rules need a PR and a base.
+failed it, every later PR's plan would be refused. HCL that needs a new resource type, data type, function, file()
+path, input variable or attribute read needs its row in terraform_hcl_screen_policy.py first, in a PR of its own that
+merges before it: the trusted job screens with main's policy, so a PR that adds both gets no plan. Rows main does not
+yet use are allowed for that reason; the file is code-owned, so Benjamin reviews it. Only the pure tree, lexer and
+grammar rules apply here; the overlay's diff-based rules need a PR and a base.
 """
 
 from __future__ import annotations
 
 from scripts.checks import _common, registry
 from scripts.ci import terraform_hcl_screen, terraform_hcl_screen_policy
+
+_REMEDY = (
+    "use a form the screen lists, or first merge a PR that adds the row to scripts/ci/terraform_hcl_screen_policy.py "
+    "(the trusted plan screens with main's policy)"
+)
 
 
 @registry.register("validate_trusted_plan_screen", owner="platform")
@@ -32,9 +38,7 @@ def validate_trusted_plan_screen(failed: list[str]) -> None:
         )
         for rule, name, line in findings:
             print(f"  FAIL: {root_name}/{name}:{line} {rule}")
-            failed.append(
-                f"trusted-plan-screen: {root_name}/{name}:{line} {rule} -- extend the screen's allowlist in the same PR"
-            )
+            failed.append(f"trusted-plan-screen: {root_name}/{name}:{line} {rule} -- {_REMEDY}")
         examined += len(files)
         if not findings:
             print(f"  PASS: {len(files)} file(s) screened clean")

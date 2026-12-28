@@ -303,3 +303,44 @@ def test_unset_parameter_fails_closed_before_any_connect(wiring: dict[str, Any],
         status, body = _call(payload)
         assert status == 500 and body["error_type"] == "runtime"
     assert wiring["opened"] == 0 and wiring["secrets"] == []
+
+
+def _raise_once(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    real, pending = ev.execute, [error]
+
+    def execute(*args: Any, **kwargs: Any) -> Any:
+        if pending:
+            raise pending.pop()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ev, "execute", execute)
+
+
+def test_out_of_memory_closes_the_warm_connection_and_the_next_read_opens_a_new_one(
+    wiring: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed: list[Any] = []
+    monkeypatch.setattr(FakeCon, "close", lambda con: closed.append(con))
+    _raise_once(monkeypatch, type("OutOfMemoryException", (Exception,), {"__module__": "_duckdb"})("failed to pin block"))
+    status, body = _call(_READ)
+    assert (status, body["error_type"], body["error_class"]) == (500, "unmapped", "OutOfMemoryException")
+    assert wiring["opened"] == 1 and closed == [wiring["cons"][0]]
+    assert _call(_READ)[0] == 200 and wiring["opened"] == 2
+
+
+@pytest.mark.parametrize("module, name", [("_duckdb", "BinderException"), ("elsewhere", "OutOfMemoryException")])
+def test_other_unmapped_errors_keep_the_warm_connection(
+    wiring: dict[str, Any], monkeypatch: pytest.MonkeyPatch, module: str, name: str
+) -> None:
+    _raise_once(monkeypatch, type(name, (Exception,), {"__module__": module})("boom"))
+    assert _call(_READ)[1]["error_type"] == "unmapped"
+    assert _call(_READ)[0] == 200 and wiring["opened"] == 1
+
+
+def test_a_real_duckdb_out_of_memory_error_is_recognised() -> None:
+    duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
+    con = duckdb.connect(config={"memory_limit": "20MB", "max_temp_directory_size": "0MB"})
+    with pytest.raises(Exception) as caught:  # noqa: B017 -- the class itself is what is asserted
+        con.execute("SELECT len(list(range)) FROM range(20000000)").fetchall()
+    assert type(caught.value).__name__ == "OutOfMemoryException"
+    assert h._is_out_of_memory(caught.value)

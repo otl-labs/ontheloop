@@ -10,6 +10,7 @@ from pathlib import Path
 from .conftest import validate_contract_drift
 
 _REAL_CONTRACTS_DIR = Path(__file__).resolve().parents[4] / "docs" / "contracts"
+_REAL_ROWS = _REAL_CONTRACTS_DIR.parents[1] / "ontheloop" / "contracts" / "population.yaml"
 
 
 class TestReRatificationTriggerWellFormedness:
@@ -115,7 +116,7 @@ class TestReRatificationTriggerWellFormedness:
     def test_real_live_contracts_pass(self, install_fake_git, FakeGit) -> None:
         install_fake_git(FakeGit(merge_base_rc=1))
         failed: list[str] = []
-        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR)
+        validate_contract_drift(failed, contracts_dir=_REAL_CONTRACTS_DIR, rows_path=_REAL_ROWS)
         assert failed == []
 
 

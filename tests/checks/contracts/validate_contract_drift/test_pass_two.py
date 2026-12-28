@@ -135,3 +135,32 @@ class TestPassTwo:
         failed: list[str] = []
         validate_contract_drift(failed, contracts_dir=tmp_path)
         assert any("cl.yaml" in f and "conformance-loss" in f for f in failed), failed
+
+
+_MOVABLE = "f1: {type: str, nullable: true, description: A field, semantics: A meaning, populated_by: writer, dq_intent: {}}"
+
+
+def _doc(contract_id: str, contract_class: str, field: str) -> str:
+    return (
+        f"contract: {{id: {contract_id}, class: {contract_class}, contract_version: 1, status: draft, description: d}}\n"
+        f"fields:\n  {field}\n"
+    )
+
+
+def test_verbatim_move_into_a_class_c_sibling_passes(tmp_path, install_fake_git, write_contract, FakeGit) -> None:
+    base = _doc("table", "A", _MOVABLE)
+    write_contract(tmp_path, "table.yaml", _doc("table", "A", "f1: {$ref: sibling.yaml#/contract/fields/f1}"))
+    write_contract(tmp_path, "sibling.yaml", _doc("sibling", "C", _MOVABLE))
+    install_fake_git(
+        FakeGit(
+            merge_base_rc=0,
+            merge_base="BASE0000",
+            ls_tree=["docs/contracts/table.yaml"],
+            changed=["docs/contracts/table.yaml", "docs/contracts/sibling.yaml"],
+            show_map={"docs/contracts/table.yaml": base},
+            batch_map={"docs/contracts/table.yaml": base},
+        )
+    )
+    failed: list[str] = []
+    validate_contract_drift(failed, contracts_dir=tmp_path)
+    assert not any("category 6" in f for f in failed), failed

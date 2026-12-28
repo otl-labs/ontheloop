@@ -46,7 +46,9 @@ def _recorded_prev(path: Optional[str]) -> Optional[str]:
     return prev if isinstance(prev, str) and prev else None
 
 
-def compute_range(api: Any, git: Git, head: str, slug: str, recorded_range: Optional[str] = None) -> dict[str, Any]:
+def compute_range(
+    api: Any, git: Git, head: str, slug: str, recorded_range: Optional[str] = None, *, settled: bool = False
+) -> dict[str, Any]:
     if slug != CI_SLUG:
         return {"head": head, "prev": None, "range_status": "head_only", "commits": [head], "prs": []}
     status, prev = "unresolved", None
@@ -54,7 +56,7 @@ def compute_range(api: Any, git: Git, head: str, slug: str, recorded_range: Opti
         candidate = _recorded_prev(recorded_range)
         status = "recorded"
         if candidate is None:
-            candidate, status = lg.resolve_prev(api, git, head), "resolved"
+            candidate, status = lg.resolve_prev(api, git, head, settled=settled), "resolved"
         if _strict_ancestor(git, candidate, head):
             prev = candidate
         else:

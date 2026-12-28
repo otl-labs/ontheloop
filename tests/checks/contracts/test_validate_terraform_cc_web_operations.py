@@ -1,9 +1,9 @@
 """Tests for validate_terraform_cc_web_operations() -- PLAN-ambient-prose-contract-relocation.
 
 Mirrors test_validate_git_ops_contract.py's coverage against the terraform-side pair: green
-path (terraform/CLAUDE.md points at the contract, every referenced_repo_paths entry exists),
+path (terraform/AGENTS.md points at the contract, every referenced_repo_paths entry exists),
 the pointer-removed red path, and the dangling-path red path -- the two failure modes
-test_obligations names for this check -- plus missing-contract, missing-terraform/CLAUDE.md,
+test_obligations names for this check -- plus missing-contract, missing-terraform/AGENTS.md,
 malformed-YAML, and missing/empty referenced_repo_paths edge cases.
 
 PLAN-tfvars-recovery-contract-closure adds coverage for the third, bidirectional leg: the
@@ -27,7 +27,7 @@ from scripts.checks.contracts.validate_terraform_cc_web_operations import (
 )
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/CLAUDE.md"
+_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
 
 _SIMPLE_NO_DEFAULT_VAR_TF = 'variable "widget_id" {\n  type = string\n}\n'
 
@@ -71,7 +71,7 @@ def _write_repo(
     if write_terraform_claude_md:
         terraform_dir = tmp_path / "terraform"
         terraform_dir.mkdir(parents=True, exist_ok=True)
-        (terraform_dir / "CLAUDE.md").write_text(terraform_claude_md_text, encoding="utf-8")
+        (terraform_dir / "AGENTS.md").write_text(terraform_claude_md_text, encoding="utf-8")
 
     if module_tf_files is not None:
         module_dir = tmp_path / "terraform" / "personal"
@@ -107,7 +107,7 @@ class TestPointerRemovedRedPath:
         failed: list[str] = []
         validate_terraform_cc_web_operations(failed, repo_root=tmp_path)
 
-        assert any("terraform/CLAUDE.md not found" in f for f in failed)
+        assert any("terraform/AGENTS.md not found" in f for f in failed)
 
 
 class TestDanglingPathRedPath:

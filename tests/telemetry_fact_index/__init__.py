@@ -8,7 +8,10 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
+
 REPO = Path(__file__).resolve().parents[2]
+OWNERS = {"telemetry_observations": {"legacy": "rec-1", "dropped": "rec-2"}}
 
 
 def _field(**extra: Any) -> dict[str, Any]:
@@ -48,7 +51,7 @@ def make_root(tmp_path: Path, overrides: dict[str, dict[str, Any]] | None = None
                     derivation={"timing": "read", "derived_by": "reader_verb:session_surface", "realized": False}
                 ),
             },
-            {"produced": {"claude_code": ["session_id", "workflow"]}, "unproduced": {}},
+            {"produced": {"claude_code": ["session_id", "workflow"]}, "unproduced": []},
         ),
         "telemetry_observations": _contract(
             "telemetry_observations",
@@ -61,8 +64,8 @@ def make_root(tmp_path: Path, overrides: dict[str, dict[str, Any]] | None = None
             },
             {
                 "produced": {"claude_code": ["name", "output_sha256", "metadata"]},
-                "unproduced": {"rec-1": ["legacy"]},
-                "retired": {"rec-2": ["dropped"]},
+                "unproduced": ["legacy"],
+                "retired": ["dropped"],
             },
         ),
         "telemetry_agents": _contract(
@@ -93,4 +96,7 @@ def make_root(tmp_path: Path, overrides: dict[str, dict[str, Any]] | None = None
         docs[table] = doc
     for table, doc in docs.items():
         (contracts / f"{table}.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    owners = tmp_path / role_rel("telemetry_field_owners")
+    owners.parent.mkdir(parents=True)
+    owners.write_text(yaml.safe_dump({"owners": OWNERS}), encoding="utf-8")
     return tmp_path

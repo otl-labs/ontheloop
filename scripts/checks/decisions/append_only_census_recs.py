@@ -31,7 +31,6 @@ _DIGEST_RE = re.compile(r"[0-9a-f]{16}")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_TEXT = 300
 _LEDGER_TOKEN = "census_class=ledger_defect"
-_LEDGER_ACCEPTANCE = "bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-ledger-clean"
 
 
 def _ledger_rel() -> str:
@@ -120,12 +119,10 @@ def load_result(path: str) -> dict[str, Any]:
     }
 
 
-def acceptance_for(merge: str, decisions: list[int]) -> str:
-    alternation = "|".join(str(n) for n in decisions)
-    return (
-        f"test \"$(grep -cE '^  - \\{{merge: {merge}, decision: ({alternation}), ' {_ledger_rel()})\" -eq {len(decisions)} && "
-        f"grep -qE '^> \\*\\*Update \\(.*{merge[:8]}' docs/DECISIONS.md docs/DECISIONS_ARCHIVE.md"
-    )
+def acceptance_for(merge: str) -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe(SOURCE, '--assert-merge-acknowledged')} {merge}"
 
 
 def _numbers(entry: dict[str, Any]) -> list[int]:
@@ -159,7 +156,7 @@ def _merge_fields(entry: dict[str, Any]) -> dict[str, Any]:
         "automatable": False,
         "verification_tier": "V1",
         "context": _merge_context(entry),
-        "acceptance": acceptance_for(entry["merge"], _numbers(entry)),
+        "acceptance": acceptance_for(entry["merge"]),
     }
 
 
@@ -176,8 +173,14 @@ def _ledger_fields(defects: list[str]) -> dict[str, Any]:
         "automatable": False,
         "verification_tier": "V1",
         "context": f"{_LEDGER_TOKEN}\n{body}\n{_LEDGER_DISPOSITION}",
-        "acceptance": _LEDGER_ACCEPTANCE,
+        "acceptance": _ledger_acceptance(),
     }
+
+
+def _ledger_acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe("decision_census", "--assert-ledger-clean")
 
 
 def _tokens(rec: dict[str, Any]) -> list[str]:
@@ -203,7 +206,7 @@ class _Writer:
     def __init__(self, portal_caller: Optional[PortalCaller], profile: Optional[str], dry_run: bool) -> None:
         self.portal_caller, self.profile, self.dry_run = portal_caller, profile, dry_run
         self.failed: list[str] = []
-        self.counts = {"filed": 0, "updated": 0, "unchanged": 0, "closed": 0}
+        self.counts = {"filed": 0, "updated": 0, "unchanged": 0, "closed": 0, "held": 0}
 
     def _call(self, verb: str, payload: dict[str, Any]) -> Any:
         if self.portal_caller is not None:
@@ -212,29 +215,40 @@ class _Writer:
 
         if verb == "file":
             return ops_data_portal.file_rec(payload, profile=self.profile)
+        from scripts.ops_portal.closure_basis import MONITOR_CLEARED, basis_record_for  # noqa: PLC0415
+
         rec_id = payload["id"]
-        ops_data_portal.update_rec(rec_id, {k: v for k, v in payload.items() if k != "id"}, profile=self.profile)
+        record = basis_record_for(rec_id, MONITOR_CLEARED) if "status" in payload else None
+        updates = {k: v for k, v in payload.items() if k != "id"}
+        ops_data_portal.update_rec(rec_id, updates, profile=self.profile, acceptance_verdict=record)
         return rec_id
 
-    def act(self, verb: str, label: str, payload: Optional[dict[str, Any]], rec: Optional[dict[str, Any]]) -> None:
+    def act(self, verb: str, label: str, payload: Optional[dict[str, Any]], rec: Optional[dict[str, Any]]) -> str:
         shown = "" if rec is None else f" rec={rec['id']}"
         if verb == "unchanged":
             self.counts["unchanged"] += 1
             print(f"unchanged {label}{shown}")
-            return
+            return "unchanged"
         past = {"file": "filed", "update": "updated", "close": "closed"}[verb]
         if self.dry_run:
             self.counts[past] += 1
             print(f"would-{verb} {label}{shown}")
-            return
+            return past
+        from scripts.ops_portal.closure_gate import AwaitingProofRefused  # noqa: PLC0415
+
         try:
             result = self._call("file" if verb == "file" else "update", payload or {})
+        except AwaitingProofRefused:
+            self.counts["held"] += 1
+            print(f"held {label}{shown}")
+            return "held"
         except Exception as exc:  # noqa: BLE001 -- every write is attempted; the failure is named and exits 1
             self.failed.append(f"{verb} {label}: {type(exc).__name__}: {_clean(str(exc))}")
-            return
+            return "failed"
         self.counts[past] += 1
         rec_id = result if verb == "file" else rec["id"]  # type: ignore[index]
         print(f"{past} {label} rec={rec_id}")
+        return past
 
 
 def _episode(
@@ -256,8 +270,8 @@ def _episode(
         writer.act("update", label, {"id": existing["id"], **changed}, existing)
         return "updated"
     if existing is not None and close_ok:
-        writer.act("close", label, {"id": existing["id"], "status": "closed", "resolution": _resolution(what)}, existing)
-        return "closed"
+        payload = {"id": existing["id"], "status": "closed", "resolution": _resolution(what)}
+        return "held" if writer.act("close", label, payload, existing) == "held" else "closed"
     return "none"
 
 
@@ -293,7 +307,7 @@ def run(
     c = writer.counts
     summary = (
         f"[decision_census] summary open_merges={len(open_merges)} filed={c['filed']} updated={c['updated']} "
-        f"unchanged={c['unchanged']} closed={c['closed']} ledger={ledger}"
+        f"unchanged={c['unchanged']} closed={c['closed']} ledger={ledger} held={c['held']}"
     )
     for failure in writer.failed:
         print(f"FAILED {failure}")
@@ -316,17 +330,48 @@ def _assert_ledger_clean(head: str) -> int:
     return 1 if result.defects else 0
 
 
+def _assert_merge_acknowledged(head: str, merge: str) -> int:
+    """0 when `merge` was replayed and has no open finding: the close leg's own condition."""
+    from scripts.checks.decisions import append_only_census as census_mod  # noqa: PLC0415
+
+    try:
+        result = census_mod.census(_common.ROOT, head)
+    except census_mod.CensusError as exc:
+        print(f"CENSUS ERROR: {exc}")
+        return 2
+    if not result.self_test_ok:
+        print("CENSUS ERROR: self-test failed, the detector is blind")
+        return 2
+    if merge not in result.replayed:
+        print(f"UNMEASURABLE: merge {merge} was not replayed by the census at {head}")
+        return 2
+    still_open = sorted({f.decision for f in result.open if f.merge == merge})
+    if still_open:
+        print(f"OPEN merge={merge} decisions={still_open}")
+        return 1
+    return 0
+
+
+def _sha40(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise argparse.ArgumentTypeError("expected a 40-hex merge sha")
+    return value
+
+
 def main(argv: Optional[list[str]] = None, *, portal_caller: Optional[PortalCaller] = None, rows: Any = None) -> int:
     parser = argparse.ArgumentParser(description="File, update and close decision_census recs from a census --result")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--file", default=None)
     group.add_argument("--assert-ledger-clean", action="store_true")
+    group.add_argument("--assert-merge-acknowledged", type=_sha40, default=None, metavar="MERGE")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--profile", default=None)
     parser.add_argument("--head", default="HEAD")
     args = parser.parse_args(argv)
     if args.assert_ledger_clean:
         return _assert_ledger_clean(args.head)
+    if args.assert_merge_acknowledged:
+        return _assert_merge_acknowledged(args.head, args.assert_merge_acknowledged)
     try:
         result = load_result(args.file)
     except ResultError as exc:

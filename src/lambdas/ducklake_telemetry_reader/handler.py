@@ -25,7 +25,6 @@ MAX_RESPONSE_BYTES = 6_000_000
 _CALLER_INPUT_CLASSES = frozenset(
     {"InvalidInputException", "ConversionException", "OutOfRangeException", "TypeMismatchException"}
 )
-_DUCKDB_MODULES = frozenset({"_duckdb", "duckdb"})
 
 
 class NamedReadInputError(Exception):
@@ -39,8 +38,12 @@ class NamedReadInputError(Exception):
 
 def _is_caller_input_error(exc: BaseException) -> bool:
     return isinstance(exc, ev.EventReadInputError) or any(
-        c.__name__ in _CALLER_INPUT_CLASSES and c.__module__ in _DUCKDB_MODULES for c in type(exc).__mro__
+        c.__name__ in _CALLER_INPUT_CLASSES and c.__module__ in ev.DUCKDB_MODULES for c in type(exc).__mro__
     )
+
+
+def _is_out_of_memory(exc: BaseException) -> bool:
+    return ev.is_out_of_memory(exc)
 
 
 def _dsn_parameter() -> str:
@@ -235,6 +238,9 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         status = response["statusCode"]
         return response
     except Exception as exc:
+        if _is_out_of_memory(exc):
+            # DuckDB 1.5.4 can keep the failed query's memory for the life of the connection.
+            rt.reset_warm_connection(ev.TELEMETRY_SLOT)
         action = payload.get("action")
         status, body = handler_errors.terminal(
             exc,

@@ -15,7 +15,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.checks.decisions.validate_decision_currency import validate_decision_currency
+from scripts.checks import registry
+from scripts.checks.decisions.validate_decision_currency import _check_i5, validate_decision_currency
 
 _DECISION_ENTRY_YAML = "currency:\n  values: [current, amended, superseded_pointer, superseded_compacted]\n"
 
@@ -112,11 +113,29 @@ class TestLoaderEdgeCases:
         assert any("no currency.values list" in f for f in failed), failed
 
     def test_missing_skill_file_fails(self, tmp_path: Path) -> None:
-        root = _build_tree(tmp_path)
-        (root / ".claude" / "skills" / "decision-scout" / "SKILL.md").unlink()
+        release = tmp_path / "release"
+        release.mkdir()
         failed: list[str] = []
-        validate_decision_currency(failed, root=root)
+        _check_i5(tmp_path / "project", failed, release)
         assert any("I5" in f and "not found" in f for f in failed), failed
+
+
+def _declaration(root: Path):
+    registry.pop_declaration()
+    validate_decision_currency([], root=root)
+    return registry.pop_declaration()
+
+
+def test_currency_declares_accounting_on_each_exit(tmp_path: Path) -> None:
+    root = _build_tree(tmp_path / "a")
+    (root / "docs" / "decisions-index.json").unlink()
+    declared = _declaration(root)
+    assert declared.kind == "skipped" and "decisions-index.json" in declared.reason
+    declared = _declaration(_build_tree(tmp_path / "b", contract_yaml="currency: [unterminated"))
+    assert declared.kind == "skipped" and "decision-entry.yaml" in declared.reason
+    rows = [{"number": 1, "live": True, "currency": "current"}, {"number": 2, "live": False}]
+    declared = _declaration(_build_tree(tmp_path / "c", index_decisions=rows))
+    assert (declared.kind, declared.unit, declared.count) == ("examined", "decisions", 2)
 
 
 class TestInvariantsFailWhenViolated:

@@ -31,8 +31,10 @@ def validate_graduated_rerun_plan_readers(failed: list[str], root: Path | None =
     print("=== Graduated plan-reader re-run ===")
     outcomes = rerun.evaluate(tree, select=reads_plans)
     listed, problem = rerun._load_known_red(tree)
+    details: list[str] = []
     if listed is None:
         failed.append(problem)
+        details.append(f"known_red.yaml: {problem}")
         listed = []
     red = [o for o in outcomes if o.red]
     sensitive = [o for o in outcomes if o.load_sensitive]
@@ -41,6 +43,9 @@ def validate_graduated_rerun_plan_readers(failed: list[str], root: Path | None =
     for o in red:
         if o.check_id not in listed:
             failed.append(f"graduated record {o.check_id} (guard_target {o.guard_target}) is red: {o.detail}")
+            details.append(f"{o.check_id}: {o.detail}")
+    if details:
+        registry.failure_detail(details)
     listed_red = sum(1 for o in red if o.check_id in listed)
     print(f"{len(outcomes)} plan-reading graduated_records examined, {len(red)} red ({listed_red} listed)")
     registry.examined(len(outcomes), unit="graduated_records")

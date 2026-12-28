@@ -17,7 +17,8 @@ Usage:
 
 CLI:
     python -m scripts.ops_data_portal --file-rec --title "..." --file "..." ...
-    python -m scripts.ops_data_portal --update-rec rec-522 --status closed
+    python -m scripts.ops_data_portal --update-rec rec-522 --status closed --closure-verdict superseded
+        --closure-approval-ref <operator approval ref>
 
 Architecture (Decision 124): this module is a thin facade over the
 scripts.ops_portal package. It KEEPS DEFINED the patch-epicentre
@@ -26,7 +27,7 @@ get_ci_rca_strict_mode) so the majority of existing test patch sites need zero
 change; it imports every test-patched private dependency into this namespace so
 patch("scripts.ops_data_portal.<sym>") keeps intercepting for facade-resident
 callers; and it re-exports every public symbol plus the imported-name traps
-(subprocess, ET, DECISIONS_JSONL, RECS_JSONL, Recommendation, validate_source)
+(subprocess, ET, decisions_jsonl, RECS_JSONL, Recommendation, validate_source)
 a functions-only facade would otherwise miss.
 """
 
@@ -41,16 +42,15 @@ import sys
 import xml.etree.ElementTree as ET  # noqa: F401 -- imported-name trap; patch("...ET.parse") test target
 from datetime import date
 from pathlib import Path
-from typing import Optional, cast
+from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
 from scripts.ops_portal import decisions as _decisions
 from scripts.ops_portal._common import (  # noqa: F401
     _AWS_REGION,
-    _SSO_PROFILE,
-    DECISIONS_JSONL,  # imported-name trap; read by decisions.py, re-exported here
     RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
+    decisions_jsonl,  # imported-name trap; read by decisions.py, re-exported here
 )
 from scripts.ops_portal.cache import (  # noqa: F401
     _append_to_local_jsonl,
@@ -84,6 +84,7 @@ from scripts.ops_portal.ci_rca_schema import (  # noqa: F401
     _validate_ci_rca_context_v2,
     _validate_ci_rca_dispute,
     apply_track_rules,
+    assert_derived_priority,
 )
 from scripts.ops_portal.cli import main
 from scripts.ops_portal.closure_gate import (  # noqa: F401
@@ -92,7 +93,7 @@ from scripts.ops_portal.closure_gate import (  # noqa: F401
     WAIVER_CATEGORIES,
     AcceptanceVerdictRefused,
     ClosureArtifactRequired,
-    assert_acceptance_verdict,
+    assert_closure_basis,
     assert_closure_obligation,
     closure_stamps_applicable,
     confirmed_track_stamp,
@@ -101,7 +102,6 @@ from scripts.ops_portal.closure_gate import (  # noqa: F401
 from scripts.ops_portal.maintenance_ops import (  # noqa: F401
     enqueue_findings,
     find_open_postmortem_for,
-    purge_postmortems_for,
     repair_dependency_tokens,
     selftest_read,
     selftest_roundtrip,
@@ -147,7 +147,7 @@ _LAZY_DECISIONS_NAMES = frozenset(
 )
 
 
-def __getattr__(name: str):
+def _lazy_attr(name: str):
     # PEP 562 lazy re-export (rec-2729): an eager `from ... import name` binds a value once, at
     # this facade's first import -- under pytest-randomly, if that first import lands while a test
     # has mock.patch()-ed the submodule symbol, the facade permanently captures the Mock for the
@@ -156,6 +156,17 @@ def __getattr__(name: str):
     if name in _LAZY_DECISIONS_NAMES:
         return getattr(_decisions, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if TYPE_CHECKING:
+    from scripts.ops_portal.decisions import (  # noqa: F401
+        _fetch_decision_from_reader,
+        backfill_decisions_from_md,
+        file_decision,
+        update_decision,
+    )
+else:
+    __getattr__ = _lazy_attr
 
 
 def _feature_flags_yaml() -> Path:
@@ -488,7 +499,8 @@ def update_rec(
             not-already-bound status) an escape-classified rec with no resolvable
             closure_artifact and no well-formed waiver pair. Writes nothing on this path.
         AcceptanceVerdictRefused: acceptance_verdict (Decision 201) is supplied and does not
-            resolve to a holds verdict keyed to this rec, its acceptance text and closing_sha.
+            resolve to a holds verdict keyed to this rec, its acceptance text and closing_sha, or
+            is absent on a move into a bound status (closed/declined/superseded).
             acceptance_verdict/closing_sha are gate INPUTS, never closure_stamps -- neither is
             stamped into context_v2_json, so closure_stamps_applicable never gates either.
         ValidationError: The merged record fails schema validation.
@@ -526,6 +538,7 @@ def update_rec(
         ctx_for_stamp.update(closure_stamps)
         merged["context_v2_json"] = json.dumps(ctx_for_stamp)
 
+    assert_derived_priority(updates, existing, merged)
     gate_write("ops_recommendations", merged, insert=False, existing=existing)
 
     Recommendation.model_validate(merged)  # raises on failure
@@ -539,9 +552,7 @@ def update_rec(
         parse_context_json(existing.get("context_v2_json")),
         parse_context_json(merged.get("context_v2_json")),
     )
-    assert_acceptance_verdict(
-        existing.get("status"), merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, acceptance_verdict
-    )
+    assert_closure_basis(existing, merged, rec_id, closing_sha, acceptance_verdict)
 
     # ops_recommendations always routes to DuckLake (Decision 81 cl.7 / T2.19).
     _ducklake_write("ops_recommendations", merged, action="update_ops", profile=profile)
@@ -554,42 +565,29 @@ def propose_or_close_rec(
     verdict: str,
     evidence: str,
     *,
-    deterministic: bool = False,
     profile: Optional[str] = None,
 ) -> Optional[str]:
-    """Apply a relevance verdict to a rec (T3.8 / CD.36 close_proposed lifecycle support).
+    """Turn a relevance verdict into a close proposal (T3.8 / CD.36); this function never closes.
 
-    Decision 70: verdict and lifecycle status are orthogonal; no new status enum value.
-    CD.36 / Decision 55: only deterministic satisfied auto-closes; every semantically-judged
-    verdict emits a close_proposed proposal string for a human to run.
+    Decision 70: verdict and lifecycle status are orthogonal; no new status enum value. The automatic close is the
+    merge's trailer-closure job; every other verdict, satisfied included, prints a command for a human to run.
 
     Args:
         rec_id:       The rec ID to act on (e.g. 'rec-042').
         verdict:      Relevance verdict from rec_relevance.evaluate_rec_relevance().
         evidence:     Evidence/proof string from the evaluator.
-        deterministic: True when the verdict came from the acceptance probe (on-demand per-rec).
-                       False for semantic signals (commit correlation, Jaccard, etc.).
-        profile:      Optional AWS profile override for update_rec.
+        profile:      Unused by the proposal; kept for callers' signature.
 
     Returns:
-        None when the rec is auto-closed (deterministic satisfied) or no action is warranted
-        (verdict is 'relevant' or 'unknown').
-        A close_proposed command string for all other verdicts -- print this for the operator.
-
-    Raises:
-        ClosureArtifactRequired: Decision 186 point 2 narrows the deterministic-satisfied
-            auto-close for an escape-classified rec: update_rec raises rather than closing
-            silently, and this propagates unchanged to this function's only callers (agents).
+        None when no action is warranted (verdict is 'relevant' or 'unknown'), else a close_proposed command string.
     """
     if verdict in ("relevant", "unknown"):
-        return None
-    if deterministic and verdict == "satisfied":
-        update_rec(rec_id, {"status": "closed", "resolution": evidence}, profile=profile)
         return None
     safe_evidence = evidence.replace('"', '\\"')
     return (
         f"bin/venv-python -m scripts.ops_data_portal --update-rec {rec_id}"
         f' --status closed --resolution "{safe_evidence}"'
+        f" --closure-verdict {verdict} --closure-approval-ref <operator approval ref>"
         f"  # relevance={verdict}; if refused (escape-classified, Decision 186), add --closure-artifact "
         "<kind:ref> --closure-fix-sha <sha>, or --closure-waiver-category <cat> --closure-waiver-reason <text>"
     )

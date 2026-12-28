@@ -1,0 +1,262 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: open-recs-page-read
+intent: >-
+  The weekly backlog-health run reads the open recommendations again: a new reader verb returns them with only the columns the
+  run uses, at most 5,000 a page, in place of one full-column read that has outgrown the reader's 6,000,000-byte response limit
+  (rec-6594).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-open-recs-page-read.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6594 (High, ws-agents-in-github). Names no tier_item; closes no criterion.
+closes_criteria: []
+cites: [dec:103, dec:215, dec:249, dec:282, dec:84]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_named_reads.py
+    action: Modify
+    purpose: >-
+      One new NamedRead, verb open_recs_page, table ops_recommendations, params (after_id), agent_facing False, paginable False.
+      SQL: SELECT id, status, source, file, title, acceptance, dependencies, created_timestamp, context_v2_json, count(*) OVER ()
+      AS total FROM {tbl} WHERE status = 'open' AND id > ? ORDER BY id LIMIT 5000. total counts every open row past the cursor,
+      before the cap, so a caller sees a short page (Decision 215 cl.2). The page size is fixed on the server: one page holds today's
+      backlog, and a full page is about 2.6 MB. Additive, so
+      NAMED_READS_VERSION stays 6 and no other verb's read_version moves. About +15 SLOC (335 now).
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: >-
+      VERB_FIELDS gains open_recs_page with those ten columns, the first five held in a module constant beside _STATE_FIELDS.
+      NEAR_CAP: 492 of 500 SLOC on main ce52da69, 494 after this. If main is past 498 at build time, stop and tell the planner;
+      never raise.
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: >-
+      open_recs_page joins read_surface.named_verbs.verbs.ops_recommendations (validate_read_engine_verbs), with a terse
+      amendment_log row (field_add, semantic_break false). No compaction: on main ce52da69 with that row added,
+      amendment_compact.selected_rows returns [] (the one row past keep_full, 2026-08-26, carries migration_story, which the tool
+      refuses), so no existing row is edited. If another build has changed the log so that the tool selects a row, compact only
+      that row, with the tool.
+  - file: scripts/backlog_health/census.py
+    action: Modify
+    purpose: >-
+      read_open_recs calls open_recs_page from after_id "" and then from each page's last id until a page holds every row its
+      total counts; an empty page before that raises, naming the last id, so a partial read never passes as the whole backlog.
+      The status and required-key assertions, the rows and reader arguments and every caller stay as they are. The unused _TABLE
+      constant goes; docstrings follow.
+  - file: tests/test_backlog_health_census.py
+    action: Modify
+    purpose: >-
+      TestReadOpenRecs.test_uses_injected_reader_when_rows_absent becomes test_reads_through_the_projected_verb (rec-6594's
+      acceptance node: two pages, the exact calls, no current_state call). New: test_a_page_missing_rows_its_total_promised_raises
+      and test_no_open_recs_is_one_call.
+  - file: tests/test_ducklake_named_reads.py
+    action: Modify
+    purpose: >-
+      New test_open_recs_page_walks_every_open_rec_without_its_long_text runs the verb's SQL in DuckDB over 5,002 open and 5,002
+      closed rows: pages of 5,000 and 2, every open id once, in order, no context column. test_agent_facing_flags lists the verb
+      among those hidden from agents. The parity test covers the new verb by itself (it is parametrized over the registry).
+bundled_recommendations: [rec-6594]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The monitor files at most one rollup rec for each of four classes and acts on no backlog rec. The change narrows the columns
+    it reads; which recs are read, probed, classified or counted is unchanged.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - read_open_recs returns every open rec through open_recs_page, and raises when a page comes back short of its total.
+  - The deployed reader answers open_recs_page, and the walk's row count is within 5 of open_recs_tally taken before and after it.
+  - A backlog-health run on main that contains this build succeeds.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The census pages through the verb, and refuses a partial read.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_backlog_health_census.py::TestReadOpenRecs::test_reads_through_the_projected_verb
+      tests/test_backlog_health_census.py::TestReadOpenRecs::test_a_page_missing_rows_its_total_promised_raises
+      tests/test_backlog_health_census.py::TestReadOpenRecs::test_no_open_recs_is_one_call -q
+    expected: exit 0 with every test passing; red before (the nodes are absent).
+    fix_if: a page is skipped, repeated or dropped, or the old full-column read is still called
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: backlog-health-reads-open-recs-by-page
+  - step: 2
+    phase: pre-deploy
+    action: The verb's real SQL walks the open recs in DuckDB, and its declared columns are the ones it returns.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_ducklake_named_reads.py::test_open_recs_page_walks_every_open_rec_without_its_long_text
+      "tests/common/ducklake_reader_client/test_verb_fields_parity.py::test_verb_fields_match_registry_sql[open_recs_page]" -q
+    expected: exit 0, two tests passed and none skipped; red before (the verb is absent). Needs duckdb, which the fast tier lacks.
+    fix_if: a closed rec, a repeated id, a missing id or a context column appears; fix the SQL, never the assertion
+    hermetic: false
+    graduation: graduate
+    graduation_check_id: open-recs-page-walks-every-open-rec
+  - step: 3
+    phase: pre-deploy
+    action: The suites of every file in scope and of their direct readers.
+    command: >-
+      bin/venv-python -m pytest tests/test_backlog_health___init__.py tests/test_backlog_health___main__.py
+      tests/test_backlog_health_census.py tests/test_backlog_health_classify.py tests/test_backlog_health_escalate.py
+      tests/test_rec_trailer_acceptance.py tests/test_ducklake_named_reads.py tests/common/ducklake_reader_client
+      tests/checks/contracts/test_validate_read_engine_verbs.py tests/test_ducklake_reader_handler.py
+      tests/test_agent_sdk_mcp_server.py -q
+    expected: exit 0, no failure. A regression gate, green before and after; steps 1 and 2 carry the red-before proof.
+    fix_if: any failure
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Reruns whole test files the suite already runs; steps 1 and 2 graduate the new behaviour.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regression.
+  - step: 5
+    phase: post-deploy
+    action: The deployed reader serves the verb, and the census's own read returns the whole open backlog.
+    command: |
+      bin/venv-python - <<'PY'
+      import sys
+      sys.path.insert(0, ".")
+      from scripts.backlog_health.census import read_open_recs
+      from src.common.ducklake_reader_client import make_reader
+      reader = make_reader(profile="agent_platform")
+      count = lambda: reader.named("open_recs_tally")[0]["open_count"]
+      before, rows, after = count(), read_open_recs(reader=reader), count()
+      ids = [r["id"] for r in rows]
+      print(f"open {before}-{after} read {len(ids)} distinct {len(set(ids))} context {any('context' in r for r in rows)}")
+      assert len(ids) == len(set(ids)) and min(before, after) - 5 <= len(ids) <= max(before, after) + 5
+      assert not any("context" in r for r in rows)
+      PY
+    expected: >-
+      One line with the open count before and after, the rows read, all distinct, and "context False"; exit 0. The margin of 5
+      covers recs filed or closed during the walk.
+    fix_if: unknown read verb (the reader deploy for this merge has not finished), a count outside the margin, or an HTTP 413
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The verb exists on the live reader only once deploy-ducklake-lambdas has shipped the merge.
+    after_merge_due_days: 7
+  - step: 6
+    phase: post-deploy
+    action: The newest successful backlog-health run on main contains this build.
+    command: |
+      set -o pipefail
+      repo=repos/otl-labs/ontheloop
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-open-recs-page-read.yaml) && test -n "$build" || exit 1
+      read -r run sha < <(gh api "$repo/actions/workflows/backlog-health.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.head_sha)"')
+      git merge-base --is-ancestor "$build" "$sha" || { echo "WAIT: newest successful run $run predates the build"; exit 1; }
+      echo "run $run at $sha succeeded with the build"
+    expected: >-
+      "run <id> at <sha> succeeded with the build", exit 0. A dispatch with dry_run=true, once step 5 passes, gives the run without
+      waiting for Monday 10:00 UTC. WAIT before such a run exists is a wait, not a failure.
+    fix_if: the run failed at the census or escalate read; RCA (Decision 55)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build on main, the reader deployed, and a scheduled or dispatched run after both.
+    after_merge_due_days: 14
+test_obligations:
+  - source: src/common/ducklake_named_reads.py
+    behavior: the verb pages every open rec once, in id order, with the total past the cursor and no context
+    verification_step: 2
+    test_selector: tests/test_ducklake_named_reads.py::test_open_recs_page_walks_every_open_rec_without_its_long_text
+    red_green_expectation: red before (the verb is absent), green after
+  - source: src/common/ducklake_reader_client.py
+    behavior: VERB_FIELDS names exactly the columns the verb's SQL returns
+    verification_step: 2
+    test_selector: tests/common/ducklake_reader_client/test_verb_fields_parity.py::test_verb_fields_match_registry_sql[open_recs_page]
+    red_green_expectation: red before (no such parameter), green after
+  - source: docs/contracts/read-engine.yaml
+    behavior: the verb roster names open_recs_page, matching the registry
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs
+    red_green_expectation: red if the registry gains the verb without the roster entry, green after
+  - source: scripts/backlog_health/census.py
+    behavior: the open recs are read page by page through the verb, never in one full-column read
+    verification_step: 1
+    test_selector: tests/test_backlog_health_census.py::TestReadOpenRecs::test_reads_through_the_projected_verb
+    red_green_expectation: red before (current_state is called), green after
+constraints:
+  - Bind values only; no caller SQL crosses the reader boundary (Decision 84 I-3).
+  - One bounded walk of the backlog per stage (one call today, one more per further 5,000 open recs), never one read per rec (Decision 103, 2026-09-07 amendment).
+  - A completeness read is complete or says it is not (Decision 215 cl.2); a short walk raises.
+  - The reader ships only through deploy-ducklake-lambdas.yml after the merge's full tier passes on main; build_lambda --deploy is not used.
+  - No check, class or threshold of the monitor changes (Decisions 235 and 299).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Measured 2026-12-23 on the live reader: the full-column read answers HTTP 413, 6,053,658 bytes against 6,000,000, for 3,021 open recs. The same recs in this verb's columns are 1,589,355 envelope bytes, about 526 a rec, so a full page of 5,000 is about 2,630,000."
+  - "Prototype: /mnt/project-files/backlog-health-projected-read-rec-6594/prototype.patch, rebuilt on main ce52da69, where step 3's files pass. On all 3,021 live open recs, run_census and classify_all return identical results from full rows and from this verb's columns, in 1 call."
+  - "PLAN-backlog-health-handoff-fields (PR 3322) and PLAN-persona-listing-row-counts (PR 3323), on the same files, are built. Unbuilt plans on the same files: PLAN-aws-profile-resolver-reads-setting (ducklake_reader_client.py), PLAN-cross-day-transcript-search (read-engine.yaml). Whichever builds second rebases."
+  - "rec-6594 asked for the verb to be live before the caller moves. One PR instead: the caller runs only in the weekly job and by hand, so between merge and reader deploy (about 1 to 2 hours while main is green, longer while it is red, Decision 249) a run fails loudly on an unknown verb, as it fails today. Don't merge on a Monday between 07:00 and 10:00 UTC."
+  - "Decision 215's reversal condition scoped-full-column-read-over-budget names this read; this plan moves it. rec-4236 keeps the other scoped reads it lists; rec-4240 removes open_recs, which this verb does not extend."
+  - "Decision 215 cl.1 rejects paging the full table because it rebuilds a local copy, loads agent context and pays egress per page. None applies: open recs only, no long text, not agent-facing, no copy kept, one page today."
+  - "Decision 103's 2026-09-07 amendment describes the read as census.py's single current_state call. Its rule, one read per stage and never one per rec, holds here; the call's name is history, and Decision 215 later sent this read to a bounded verb. No Decision text changes."
+  - "Lambda assessment: ducklake_named_reads.py ships in the reader, whose live check is step 5. The other packages that carry it, and data-pipeline (deploy-prod-lambdas.yml), which carries ducklake_reader_client.py, hold it as unused registry data and take it on their own channels with no check owed. No Terraform, table or schema change."
+  - "selection_budget 2026-12-23: predicted breach (514 to 1993 s against 1110 s), nearly all from importers of ducklake_reader_client.py. breadth_waived on measurement: PR 2525 edited the same two src/common files and its pr-validate took 589 s; PR 2941 edited ducklake_reader_client.py and took 370 s."
+  - "The graduation walk writes two new shards: backlog-health-reads-open-recs-by-page and open-recs-page-walks-every-open-rec."
+  - "Kept shards on these test files: backlog-health-census-anchors-pytest-target, backlog-health-package-suite, named-reads-v4-recs-verbs, recs-by-tag-filters-and-orders-newest-first, recs-related-verb-registered, telemetry-event-reads-registry."
+  - "Approach signed off by Benjamin on 2026-12-23: pages of 5,000, over one unpaged response, which would reach the limit again in about 14 months."
+  - "red_overlap 2026-12-23: clear, no reds. priority_blockers rec-6594: none."
+  - "Decision-scout r2: NO_FLAGS, CITE 84, 103, 215, 249, 282, same counts and Serves line. r1: FLAGS_FOUND (WARN 103; NOTE 298, 128, 215), each folded: 103 cited with the line above, item_outcomes added, the packed tuple dropped, the 215 cl.1 line added. CITE 84, 215, 249, 282. Decisions triaged: 261 of 261. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.5 3/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cd38273ba3d6df9e87e2bfa138576121fd6cd0888721cd8201e1fb2c27d57bff"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ee48d0219df50f3969661881c690aaa4c5364c9ffcc31a2fe217f7d3dc1caf67"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158470457140
+    findings:
+      - {id: "5d:scope[2].purpose", severity: blocking, origin: mechanical, anchor: "scope[2].purpose", subject: "amendment_compact selects no row on read-engine.yaml since PR 3323, so the row now says no compaction and why", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "PLAN-persona-listing-row-counts is built; re-measured on ce52da69 the file is 492 before and 494 after, not 490 and 492", disposition: fixed}
+      - {id: "12b:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the Lambda line names data-pipeline and its channel", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "criterion 2 states the margin of 5 that step 5 asserts", disposition: fixed}
+      - {id: "5d:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps", subject: "a context line names the two registry shards the graduation walk writes", disposition: fixed}
+      - {id: "6:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "the Decision 103 constraint says one bounded walk per stage, never one read per rec", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/158488745961
+    findings:
+      - {id: "12n:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "BUILD NOTE: measure ducklake_reader_client.py with plan_obligations on the rebased tree before the first edit (492 is main's figure since PR 3323; this plan branch, cut earlier, reads 490)", disposition: build-note}
+      - {id: "12n:scope[2].purpose", severity: nit, origin: mechanical, anchor: "scope[2].purpose", subject: "BUILD NOTE: the new amendment_log row has the four terse keys, a summary of at most 160 characters and this plan and rec-6594; amendment_compact --check then reads compactable=0, refused=1", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: mechanical, anchor: "test_obligations[0]", subject: "BUILD NOTE: the DuckDB test asserts the totals too, 5002 on the first page and 2 on the second, as prototype.patch does", disposition: build-note}
+      - {id: "10:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "BUILD NOTE: if step 5 trips its margin, run it once more and report both counts before calling it a read defect", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Start from a main that contains 84684594 (PR 3322) and 6af130c7 (PR 3323), which edit the same files.
+  - Apply the scope rows, starting from the prototype patch.
+  - >-
+    Run scripts.checks.verification.validate_weakening_candidates and add weakening_dispositions: the renamed census test and
+    test_agent_facing_flags are planned-change, and the DuckDB node's in-test skip is owned-skip (duckdb is not in the fast
+    tier). Any other candidate is a plan defect to report.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build PR; the census returns to the full-column read, which fails on size, and the unused verb leaves with the next reader deploy.
+weakening_dispositions:
+  - candidate: "[test-removed] tests/test_backlog_health_census.py::TestReadOpenRecs::test_uses_injected_reader_when_rows_absent"
+    disposition: planned-change
+    cite: "test_obligations[3]"
+  - candidate: "[skip-added] tests/test_ducklake_named_reads.py::test_open_recs_page_walks_every_open_rec_without_its_long_text"
+    disposition: owned-skip
+    cite: "env: duckdb is not installed in the fast tier"

@@ -17,6 +17,8 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
   202); every cloud resource is declared in IaC and CI-applied (Decision 283) -- the
   only out-of-band acts are secret values (Decision 237) and the operator admin tier (`deploy-paths.yaml`
   `admin_out_of_band`). A console-created resource is drift to import or file a rec for, never a planning input.
+- **GitHub settings:** change by `terraform/github` PR, as for AWS; ask the operator for a hand edit only for a
+  `by_hand` row of `config/change_surface/github/settings_coverage.yaml`, naming it (add a missing row by PR).
 - **Claims cite evidence:** a status saying something was filed, deployed, sent, approved, merged or verified names
   its read-back (returned rec id, run id, message id, merge SHA, fresh-session result); otherwise it says started or
   expected. A cause not verified this session is labelled inferred. A manual step asked of the operator ends with
@@ -37,7 +39,7 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
 ## Shell invocations
 - Always invoke `bin/venv-python` instead of `python` or `python3`.
 - Each Bash tool invocation is independent -- do not rely on `source .venv/bin/activate` or `source .venv/Scripts/activate`; use `bin/venv-python` directly instead.
-- GitHub access from a session is via the `github` MCP server (`mcp__github__*`). The gh CLI may ship with the cloud image; new session-side scripts, checks, and verification-plan commands still prefer mcp__github__*, and CI runner steps may use `gh`.
+- Session GitHub access is via the `github` MCP server (`mcp__github__*`), merges excepted. The gh CLI may ship with the cloud image; new session-side scripts, checks and VP commands still prefer MCP, and CI runner steps may use `gh`.
 
 ## Safety
 - Never `eval()` or `exec()`. Parse untrusted expressions with a restricted, purpose-built parser instead.
@@ -58,10 +60,6 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
 
 ## Branching - never edit or commit on `main`
 **Hard rule: on `main`, never `Edit`/`Write`/`MultiEdit`/`NotebookEdit` a file inside the repo, or run `git commit` / `git push`.** On CC-web you are already on the harness-assigned session branch (`git branch --show-current`); agents never create their own. The PreToolUse hook `.claude/hooks/never_on_main.py` enforces this; writes outside the repo (memory, scratchpad) and read-only commands pass.
-
-## Temporary Operational Constraints
-- **Lambda deployment -- per-Lambda gating (Decision 79):** only `status: active` artifacts need
-  build + deploy + smoke-test (V3); see the planning skill's Lambda Deployment assessment.
 
 ## Memory policy - AGENTS.md is canonical persistence
 AGENTS.md is canonical: durable knowledge lives in git-tracked AGENTS.md, the per-directory CLAUDE.md files and
@@ -103,14 +101,14 @@ cl.1-2). Each skill's description has the rest.
 When a slash command instructs you to "apply" or "invoke" a skill, use the `Skill` tool - never `Read` a `SKILL.md`.
 
 ## Operational data governance - Single Portal Invariant
-All recommendation and decision writes go through `python -m scripts.ops_data_portal`. Never `Edit` or `Write` to `logs/.decisions-index.jsonl` directly -- `validate.py` will fail CI. Recommendations have no local cache (Decision 215): read them through the ducklake-reads named verbs. Recommendation IDs are allocated BY THE WRITER atomically with the insert (`file_ops`, Decision 84 I-2) -- never client-side; decision numbering authority is `DECISIONS.md` (callers supply `decision_id`). The local decisions JSONL is a read-only cache.
+All recommendation and decision writes go through `python -m scripts.ops_data_portal`. Never `Edit` or `Write` the decisions read cache (`.decisions-index.jsonl`) -- `validate.py` will fail CI. Recommendations have no local cache (Decision 215): read them through the ducklake-reads named verbs. Recommendation IDs are allocated BY THE WRITER atomically with the insert (`file_ops`, Decision 84 I-2) -- never client-side; decision numbering authority is `DECISIONS.md` (callers supply `decision_id`). The local decisions JSONL is a read-only cache.
 
 Agent surface is three functions: `file_rec`, `update_rec`, `sync`. Do not call `sync.ops` or any pull CLI directly. Agent sessions reach the reader/writer API routes via the `agent_platform` profile, signed by the proxy as user agent-platform-session (Decision 256); CI uses the Function URLs; no session assumes a role. If unreachable, check `bin/venv-python -m scripts.aws_identity caller-arn --profile agent_platform` (the session-start hook `.claude/hooks/session_start_aws.sh` reports it each session); a rotated key goes in the environment's network secret. A write that cannot complete FAILS LOUDLY at the call site -- there is no offline outbox (Decision 84 I-4); re-file after restoring connectivity.
 
 ## Warehouse-as-source-of-truth invariant
 This is an append-only lakehouse: the warehouse is the single source of truth for operational data, and local files are never upstream of it.
 - `ops_recommendations`, `ops_decisions`, `ops_priority_queue` live in DuckLake-on-Neon, the SOLE backend (Decision 84; no rollback flag). Reads use the closed `ducklake_reader` NAMED VERBS (no caller SQL); writes use `ducklake_writer`. `ops_decisions` rebuilds from `DECISIONS.md` via `ops_data_portal --backfill-decisions-md`.
-- A local file's only role is a read cache (`logs/.decisions-index.jsonl`, rebuilt from the reader; recs have none). **Hard rule: a read cache is never a write source** -- replaying `logs/` into the warehouse resurrects rows (Decision 84). Legitimate writes: (a) `file_rec` / `update_rec`, (b) ETL from a non-warehouse source of truth (`DECISIONS.md` -> `ops_decisions`); review any other warehouse writer for replay-from-cache.
+- A local file's only role is a read cache (the decisions read cache, rebuilt from the reader; recs have none). **Hard rule: a read cache is never a write source** -- replaying it into the warehouse resurrects rows (Decision 84). Legitimate writes: (a) `file_rec` / `update_rec`, (b) ETL from a non-warehouse source of truth (`DECISIONS.md` -> `ops_decisions`); review any other warehouse writer for replay-from-cache.
 - Stale local data: rebuild with `bin/venv-python -m scripts.sync.ops sync`; never replay the local file upstream.
 
 ## Data-modeling default
@@ -125,7 +123,7 @@ Before any push/PR/CI/merge action read `docs/contracts/git-ops.yaml#push_pr_ci_
 names; read its other keys (branching, commit messages, Resolves: trailer, OAuth-token runbook) only when needed.
 AGENTS.md keeps only the machine-enforced norms and one-line triggers below.
 
-- **Squash-merge**: `mcp__github__merge_pull_request(..., merge_method="squash")` once CI is green.
+- **Squash-merge**: `bin/venv-python -m scripts.session.merge_pr` once CI is green; never bypass a gate refusal.
 - **Never-poll wake**: event-driven only (`subscribe_pr_activity` plus the CI-green/merge-conflict comment signals) -- never sleep/poll for CI or merge status.
 - **Resolves: trailer**: when a plan bundles recommendations, name them (`Resolves: rec-NNNN[, rec-MMMM]`) in the squash-merge commit body to trigger `ci.yml`'s closure job.
 - **Decision-record routing**: whether content clears the bar for a numbered Decision, and where it routes when it does not, is governed by `docs/contracts/decision-entry.yaml`'s `significance.routing_rule` -- never restated here.

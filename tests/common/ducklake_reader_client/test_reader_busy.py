@@ -111,8 +111,27 @@ def test_busy_exhausted_raises_reader_busy(monkeypatch, status, text, expect):
     assert info.value.status == status and isinstance(info.value, ir.ReaderInvokeError)
     msg = str(info.value)
     assert expect in msg and "transcript_row_masked" in msg
-    if status == 500:
-        assert "rec-6277" in msg
+
+
+def test_busy_exhausted_names_api_cause(monkeypatch):
+    calls: list = []
+    ids = [f"00000000-0000-0000-0000-00000000000{i}" for i in range(BUSY_MAX_ATTEMPTS)]
+    resps = []
+    for rid in ids:
+        resp = _Resp(500, _GATEWAY)
+        resp.headers = {"x-amzn-RequestId": rid}
+        resps.append(resp)
+    _patch(monkeypatch, resps, calls)
+    monkeypatch.setenv("DUCKLAKE_READER_URL", "https://abcde12345.execute-api.eu-west-2.amazonaws.com/live/ops/reader")
+    seen: list = []
+    monkeypatch.setattr(
+        ir,
+        "api_explainer",
+        lambda service, region, session: lambda request_ids, started: seen.append(list(request_ids)) or "CAUSE-LINE",
+    )
+    with pytest.raises(ir.ReaderBusyError) as info:
+        ir.DuckLakeReader()._invoke(_PAYLOAD)
+    assert str(info.value).endswith("; CAUSE-LINE") and seen == [ids]
 
 
 def test_ssl_error_not_retried(monkeypatch):

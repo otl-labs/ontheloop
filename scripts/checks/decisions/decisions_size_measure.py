@@ -16,9 +16,10 @@ import yaml
 from scripts.checks.decisions import entry_measure
 from scripts.checks.decisions.envelope_rules import amended_numbers
 from scripts.decisions_md import extract_entry_envelope
+from scripts.paths import contract_rel
 
 DECISION = 276
-CONTRACT = "docs/contracts/decision-entry.yaml"
+CONTRACT = contract_rel("decision-entry.yaml")
 MEASURED_CAP_KEY = f"{CONTRACT}#size_governance.measured_size_norm.cap_bytes"
 _STATUS_SUFFIX = re.compile(r"\s*\((?:Decided|Accepted|Proposed|Superseded[^)]*)\)\s*$")
 _HEADING = re.compile(r"^#{2,3}\s+Decision\s+(?:\d+|\{\{N\}\}):\s*(.*?)\s*$")

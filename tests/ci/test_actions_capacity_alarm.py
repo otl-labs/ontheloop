@@ -13,6 +13,7 @@ from scripts.ci import actions_capacity_gauge as g
 from scripts.ci import actions_capacity_github as gh
 from scripts.ci.actions_capacity_contract import load_contract
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
 
 CONTRACT = load_contract()
 NOW = datetime(2026, 11, 11, 12, 30, tzinfo=timezone.utc)
@@ -98,6 +99,23 @@ def test_breach_rec_closes_when_enough_hours_and_no_breach() -> None:
     assert [v for v, _ in portal2.calls] == ["close"]
 
 
+def test_refused_breach_close_does_not_skip_the_blind_class() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def portal(verb: str, payload: dict[str, Any]) -> None:
+        seen.append((verb, payload["id"]))
+        if payload["id"] == "rec-9001":
+            raise AcceptanceVerdictRefused("rec-9001: acceptance is no registered probe")
+
+    rows = [
+        open_rec("capacity_breach", "class=capacity_breach breaching_hours=x values=[] run=u"),
+        {**open_rec("gauge_blind", "class=gauge_blind run=u"), "id": "rec-9002"},
+    ]
+    with pytest.raises(AcceptanceVerdictRefused, match="1 refused close.*capacity_breach: rec-9001"):
+        run_act(full_rows(30, waits=[9]), portal, rows)  # type: ignore[arg-type]
+    assert seen == [("close", "rec-9001"), ("close", "rec-9002")]
+
+
 def test_insufficient_data_keeps_open_breach_rec() -> None:
     portal = Portal()
     ctx = "class=capacity_breach breaching_hours=x values=[] run=u"
@@ -149,6 +167,16 @@ def test_rec_context_carries_trigger_response_verbatim() -> None:
     run_act(breach_table(), portal, [])
     ctx = portal.calls[0][1]["context"]
     assert " ".join(CONTRACT.trigger_response.split()) in ctx and URL in ctx and len(ctx) >= 80 and "slot_demand=17.0" in ctx
+
+
+def test_alarm_context_reads_the_cap_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    portal = Portal()
+    run_act(breach_table(), portal, [])
+    assert "cap=20 " in portal.calls[0][1]["context"]
+    monkeypatch.setattr(alarm.actions_capacity_contract, "concurrent_job_cap", lambda root=None: None)
+    unset = Portal()
+    run_act(breach_table(), unset, [])
+    assert [v for v, _ in unset.calls] == ["file"] and "cap=unset " in unset.calls[0][1]["context"]
 
 
 def test_alarm_source_literal_matches_contract() -> None:

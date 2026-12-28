@@ -1,0 +1,305 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: new-breach-after-close-files
+intent: >-
+  A breach or forced_ceiling_breach that the hourly ingest reads from a CI run always reaches the warehouse, so the quiet probe
+  that a budget_breach rec closes on does not read clear over it. Today the hourly ingest drops a new breach of a (branch, phase) whose rec is already
+  resolved, and the probe reads rec stamps only. After this it files a new rec for it (rec-6804).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-new-breach-after-close-files.yaml
+phase: T4.40 (writer-acceptance follow-up to rec-6400's build, PR 3425; closes no criterion)
+cites:
+- dec:103
+- dec:128
+- dec:182
+- dec:235
+- dec:298
+- dec:88
+amends: []
+introduces: []
+scope:
+- file: scripts/convergence_health/budget_ingest.py
+  action: Modify
+  purpose: >-
+    _group_episodes also keeps `latest`, the group's episode with the newest created_at (ties keep the first seen, an unparseable
+    stamp counts as newest). _stamp(raw, missing) reads an ISO stamp as an aware datetime, a naive one as UTC, else returns
+    `missing`. _last_write(recs) is the latest created_timestamp or last_updated_timestamp over the given recs, where a stamp that
+    does not parse counts as oldest. _resolved_matches returns every resolved rec that matches the two markers;
+    _find_resolved_budget_breach_rec keeps its signature and returns the first of them. _resolved_match_for returns None, so the
+    existing file leg runs, when the group's latest artifact is strictly newer than _last_write of every match; else the first
+    match, so the existing drop leg runs. _build_ingest_context adds "Latest breach: <created_at> (run <run_id>)." after the two
+    markers and the worst run, and its sentence about a resolved rec says that only a breach newer than the rec's last write files
+    a new rec. The module docstring states the rule. Title shape, source, acceptance and the action row keys do not change.
+- file: tests/convergence_health/budget_ingest/test_dedupe.py
+  action: Modify
+  purpose: >-
+    Two new classes, TestNewBreachAfterResolutionFiles and TestNewBreachOnAnOpenRecIsWritten, over a helper that lists one breach
+    artifact per given stamp. Every existing test stays as it is.
+- file: tests/session/preflight/test_budget_quiet.py
+  action: Modify
+  purpose: >-
+    test_dropped_repeat_breach_is_not_clear (the rec's acceptance) and test_repeat_older_than_the_close_stays_dropped_and_not_clear
+    run one ingest tick over fake rows, with collect_budget_episodes patched to return one episode, and hand the resulting rows
+    to the probe. Every existing test stays as it is, and the file imports nothing from another test package.
+bundled_recommendations:
+- rec-6804
+closes_criteria: []
+followon_recs:
+- rec-6805
+- rec-6829
+infrastructure_dependencies: []
+acceptance_criteria:
+- After an ingest tick over a breach newer than the last write to its resolved rec, --assert-breach-quiet for that phase exits 1, also when the only open rec of the phase belongs to another branch (VP 1).
+- A breach at or before the last write to any matching resolved rec is still dropped with no portal call, and the probe is still not clear while that write is within 7 days (VP 1, VP 2).
+- The newest breach decides, not the worst; a stamp that does not parse never hides a breach; the new rec is filed once, and closing it ends the episode (VP 2).
+- A new breach on an open rec is written even when the run count, the worst run and the outcomes are unchanged (VP 2).
+- Every existing test of the ingest and of the probe passes with its body unchanged (VP 3).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The rec's own acceptance, and the case where the drop is right and the probe still is not clear.
+  command: >-
+    bin/venv-python -m pytest
+    "tests/session/preflight/test_budget_quiet.py::TestAssertBreachQuiet::test_dropped_repeat_breach_is_not_clear"
+    "tests/session/preflight/test_budget_quiet.py::TestAssertBreachQuiet::test_repeat_older_than_the_close_stays_dropped_and_not_clear" -q
+  expected: exit 0
+  fix_if: the first node fails with 0 == 1 (the ingest still drops the new breach); the second fails on the action (an old breach is filed again)
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the graduated check budget-quiet-probes already runs the whole TestAssertBreachQuiet class, so both nodes stand in it once they exist
+- step: 2
+  phase: pre-deploy
+  action: The rule that separates a new breach from a repeat of an old one.
+  command: >-
+    bin/venv-python -m pytest
+    "tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachAfterResolutionFiles"
+    "tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachOnAnOpenRecIsWritten"
+    "tests/convergence_health/budget_ingest/test_dedupe.py::TestResolvedRecsAreNeverResurrected" -q
+  expected: exit 0
+  fix_if: a node of the third class fails (the old drop rule was loosened; fix the comparison, never the test)
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: budget-ingest-new-breach-files
+- step: 3
+  phase: pre-deploy
+  action: No existing test line of the two suites was changed or removed, and both suites pass whole.
+  command: |-
+    set -e; git fetch origin main --quiet; B=$(git merge-base HEAD origin/main)
+    T="tests/convergence_health/budget_ingest tests/session/preflight/test_budget_quiet.py"
+    test -z "$(git diff "$B" HEAD -- $T | grep -E '^-[^-]' || true)"
+    bin/venv-python -m pytest $T tests/ops_portal/test_acceptance_closable.py -q
+  expected: exit 0
+  fix_if: a removed line prints nothing but the test exits 1 (run the git diff alone and restore the line)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: The changed module reads the live artifact list and the warehouse without writing.
+  command: AWS_PROFILE=agent_platform bin/venv-python -m scripts.convergence_health --budget-ingest --dry-run
+  expected: >-
+    exit 0 and one "budget_ingest result" line with 'dry_run': True. A session whose GitHub calls go through the injecting proxy
+    sets GH_TOKEN to a placeholder. Copy the groups and actions into the build report; a would_file or would_update row is a live
+    breach the hourly run will write, not a failure.
+  fix_if: a traceback from _stamp or _last_write (a live stamp shape the helper does not read)
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, on the committed clean tree and before the hand-off push.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+- step: 6
+  phase: post-deploy
+  action: >-
+    Reconcile one closed window (Decision 298 cl.5). T0 is a full UTC hour after the build merge, T1 is T0 + 24 h, and the step runs
+    at least 3 h after T1. GitHub's own artifact listing says which breaches there were; each must be delivered (a rec of its branch and
+    phase was filed at or after it, or names it or a newer one) or dropped (a resolved one was written at or after it). Read-only, from a thread session.
+  command: |-
+    : "${T0:?set T0, ISO-8601 UTC}"; export T0 T1="${T1:-$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ)}"
+    export GH_TOKEN="${GH_TOKEN:-$(gh auth token)}"; test -n "$GH_TOKEN" && AWS_PROFILE=agent_platform bin/venv-python - <<'PY'
+    import os, re, sys
+    from collections import Counter
+    from datetime import datetime, timezone
+    from scripts.convergence_health import budget_ingest as bi
+    from src.common.ducklake_reader_client import make_reader
+    t0, t1 = os.environ["T0"], os.environ["T1"]
+    page = bi._make_github_caller(os.environ["GH_TOKEN"])
+    listed, n = [], 1
+    while True:
+        got = page(f"https://api.github.com/repos/otl-labs/ontheloop/actions/artifacts?name={bi.ARTIFACT_NAME}&per_page=100&page={n}")["artifacts"]
+        listed += got
+        if len(got) < 100 or got[-1]["created_at"] < t0:
+            break
+        n += 1
+    window = [a for a in {a["id"]: a for a in listed}.values() if t0 <= a["created_at"] < t1]
+    scan = bi.collect_budget_episodes(gh_caller=lambda url: {"artifacts": window}, per_page=max(len(window), 1))
+    breaches = [e for e in scan["episodes"] if e["outcome"] in bi.INGESTED_OUTCOMES]
+    rows = make_reader(profile="agent_platform").current_state("ops_recommendations", row_filter="source = 'budget_breach'")
+    def at(raw):
+        d = datetime.fromisoformat(str(raw))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    def ending(e):
+        marks, breach = (f"Branch: {e['branch']}.", f"Dominant phase: {e['dominant_phase']}."), at(e["created_at"])
+        hits = [r for r in rows if all(m in (r.get("context") or "") for m in marks)]
+        named = [m.group(1) for r in hits if (m := re.search(r"Latest breach: ([0-9]\S+) ", r["context"]))]
+        if any(at(x) >= breach for x in [*named, *(r["created_timestamp"] for r in hits)]):
+            return "delivered"
+        closed = [r["last_updated_timestamp"] for r in hits if r["status"] in bi.RESOLVED_REC_STATUSES]
+        return "dropped" if any(at(x) >= breach for x in closed) else "unaccounted"
+    ends = [(ending(e), e) for e in breaches]
+    n = Counter(end for end, _ in ends)
+    other = sum(e["outcome"] == "non_test_breach" for e in scan["episodes"])
+    print(f"BUDGET_RECONCILE from={t0} to={t1} artifacts={len(window)} breaches={len(breaches)} delivered={n['delivered']}",
+          f"dropped={n['dropped']} unaccounted={n['unaccounted']} unreadable={scan['unreadable']} expired={scan['expired']} non_test_breach={other}")
+    for end, e in ends:
+        if end != "delivered":
+            print(end.upper(), e["branch"], e["dominant_phase"], e["run_id"], e["created_at"])
+    sys.exit(1 if n["unaccounted"] or scan["unreadable"] or scan["expired"] or not window else 0)
+    PY
+  expected: >-
+    exit 0 and a BUDGET_RECONCILE line with artifacts above 0, breaches equal to delivered plus dropped, and unreadable, expired and
+    unaccounted all 0. The line, T0 and T1 go into the proof; each DROPPED line is also recorded on rec-6805. breaches=0 is a true equality but shows no breach being filed; say so in the proof, VP 1 and 2 carry that case.
+    It reads one artifact at a time and takes several minutes, so run it in the background.
+  fix_if: >-
+    No T0 or no token is BLOCKED and recorded, never a pass. For an UNACCOUNTED line, count the artifacts newer than it at the next
+    successful convergence-health run: 100 or more is rec-6003's accepted loss, recorded there with the run id, and another window is
+    read; fewer is a defect of this plan, fixed forward. An unreadable artifact is recorded on rec-6829 and another window is read.
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: Needs a closed 24 h window of real hourly runs of the merged code.
+  after_merge_due_days: 7
+test_obligations:
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: a new breach after the resolution leaves the quiet probe not clear, also when only another branch's rec is open
+  verification_step: 1
+  test_selector: tests/session/preflight/test_budget_quiet.py::TestAssertBreachQuiet::test_dropped_repeat_breach_is_not_clear
+  red_green_expectation: red before (the tick drops it and the probe exits 0), green after
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: the newest breach decides whether the episode is new, in either listing order, and the context names it
+  verification_step: 2
+  test_selector: tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachAfterResolutionFiles::test_the_newest_breach_decides_not_the_worst_one
+  red_green_expectation: red before (dropped), green after
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: the latest write across every resolved match is the reference, in either order
+  verification_step: 2
+  test_selector: tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachAfterResolutionFiles::test_the_latest_write_across_every_resolved_match_decides
+  red_green_expectation: green before and after; red if the reference is taken from the first match only
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: an episode or rec stamp that does not parse files instead of dropping
+  verification_step: 2
+  test_selector: tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachAfterResolutionFiles::test_a_stamp_that_does_not_parse_never_hides_a_breach
+  red_green_expectation: red before (dropped), green after
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: the new rec is filed once, the next tick writes nothing, and closing it drops the same artifact again
+  verification_step: 2
+  test_selector: tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachAfterResolutionFiles::test_the_new_rec_is_filed_once_and_closing_it_ends_the_episode
+  red_green_expectation: red before (first tick drops), green after
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: a new breach that leaves run count, worst run and outcomes unchanged still updates the open rec
+  verification_step: 2
+  test_selector: tests/convergence_health/budget_ingest/test_dedupe.py::TestNewBreachOnAnOpenRecIsWritten::test_a_newer_breach_with_the_same_count_and_worst_run_updates
+  red_green_expectation: red before (unchanged, no write), green after
+item_outcomes:
+  pipeline: true
+  outcomes:
+  - {outcome: "filed: a breach with no rec of its branch and phase, or newer than the last write to every resolved one", ends: delivered}
+  - {outcome: "updated: a breach that changes the title or context of the open rec; a newer breach always does", ends: delivered}
+  - {outcome: "unchanged: the open rec already names this breach or a newer one", ends: delivered}
+  - {outcome: "dropped: a resolved rec of its branch and phase was written at or after the breach, so the probe counts that write", ends: named_loss, accepted_by: rec-6805}
+  - {outcome: "failed: the listing, every download, the reader or the portal fails; the step exits 1 and the next tick re-derives", ends: red}
+  - {outcome: "one unreadable artifact among readable ones: counted and printed, read again each tick", ends: named_loss, accepted_by: rec-6829}
+  - {outcome: "never listed: more than 100 newer artifacts landed before the next successful tick", ends: named_loss, accepted_by: rec-6003}
+  - {outcome: "non_test_breach: not ingested, it reds the run and the step summary reports it", ends: named_loss, accepted_by: "dec:182"}
+  drain:
+    arrival_per_day: "420 artifacts on the worst measured day; the fastest 100 took 2.1 h"
+    capacity_per_pass: "100, one page (DEFAULT_ARTIFACT_PAGE)"
+    passes_per_day: "20 successful runs on the slowest full day; the worst gap between two was 9.8 h"
+    deadline: "the next 100 artifacts, about 2 h at the worst rate; past it rec-6003 owns the loss"
+    measured:
+    - "420 selection-manifest-artifacts-api 2026-12-23"
+    - "20 convergence-health-runs-api-day-2026-12-22 2026-12-23"
+    - "2.1 hours-for-the-fastest-100-artifacts-api 2026-12-23"
+    - "9.8 worst-gap-hours-audits/background-pipeline-silent-loss-c2700fdf.yaml 2026-12-03"
+  denominator: >-
+    GitHub's listing of selection-manifest artifacts created in the window, every page, kept to those whose budget block reads breach
+    or forced_ceiling_breach. The step lists them itself; the ingest reads only the newest page.
+  reconcile_step: 6
+constraints:
+- "A resolved rec is never reopened or edited here. A new breach is a new rec, which is what check_rec_status_transition's refusal text asks for (src/common/ducklake_scd2_schema.py). The stored acceptance is what a close rests on (Decision 103), so a false clear is a false closure proof."
+- "Decision 235: no existing assertion changes. The drop tests pass as they stand because their artifact and their rec carry the same instant, and the comparison is strict."
+- "The reference is the last write, not a resolution time, because the row has none. A later edit of a resolved rec can therefore drop a breach that fell between the two. That is safe only because the probe counts the same edit: whenever a breach is dropped, a rec of its phase was written at or after it. rec-6805 wants the probe to stop counting edits that record no breach; it must change this reference in the same PR (to the Latest breach stamp or a true resolution time) or it reopens this defect."
+- "The probe, its one warehouse read and its stored acceptance text do not change, so catalog egress does not grow (Decision 88), and no GitHub read is added to it: a closure venue may hold no token."
+- "The new rec reports the whole scanned window (run count, worst run), as the update leg does on the next tick. Counting only the new runs would rewrite the rec one hour later."
+- "One rec per (branch, phase) that breaches again after its rec was closed, declined or superseded. The local filer already does this, since it looks at open recs only."
+- "Decision 298 cl.3, deferred by name: arrivals can outrun the one page of 100 artifacts, and this plan does not change that. The page design is rec-6003's, open before this plan and owned by Agents in GitHub, and its loss stands until that lands. Bundling it would make two outcomes of one plan. This plan makes the loss no larger: what it changes happens after an artifact is listed."
+- "Do not rename _build_ingest_context, _outcome_label or _build_ingest_rec_fields: tests/ops_portal/test_acceptance_closable.py patches them by name, and rec-6823's build edits that file."
+- "Left as they are, with owners: up to an hour between a breach and the tick; breaches past the newest 100 artifacts (rec-6003, Agents in GitHub); non_test_breach, which files no rec by design (Decision 182 cl.6); one unreadable artifact (rec-6829)."
+- "convergence-health.yml's header comment is not edited here. Its 'never re-files an episode whose rec has been resolved' narrows to the breaches that rec covered; the module docstring states the full rule, and the build report names the sentence so that the next edit of the workflow qualifies it."
+- No rescue agents or workaround loops (Decision 55); stop and report a plan defect.
+context:
+- "Decision-scout r1 (181bf519) and r2 (b4b70a4b): FLAGS_FOUND, all taken. r1: Decision 298 WARN (item ledger and step 6 added), Decision 131 NOTE (no import across test packages). r2: Decision 298 WARN (cl.3 deferral named, 9.8 h gap, step 6 counts each ending). Decisions triaged: 264 of 264. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Cite: 88, 103, 128, 182, 235, 298. Serves: NS.6 3/5 -- A budget_breach rec closes on a probe. This stops that probe reading clear over a breach the ingest has read, so the closure is proven rather than asserted."
+- "Step 6 was tried on 2026-12-22T00:00Z to 2026-12-23T00:00Z: 333 artifacts, 0 breaches, 0 unreadable, 0 unaccounted, 4 min 37 s."
+- "Reproduced on main 8dc511cc: a rec last written 33 days ago, a one-day-old breach artifact of the same branch and phase, and an old open rec of another branch: action drop, no portal call, probe exit 0."
+- "Approach: blind consult, /mnt/project-files/writer-acceptance/rec-6804/advisor-brief/BRIEF.md and ADVICE.md. Rejected: the probe reads CI artifacts (needs a token at closure, network); the repeat is written on the closed rec (a live breach nobody works); a new breach table (too large). Adapted: the new rec keeps window-wide figures, so that the next tick finds nothing to change."
+- "rec-6804's stored acceptance, read from the warehouse on 2026-12-23, is exactly the first node of VP 1."
+- "Missing or unparseable stamps file, the fail-closed direction of ci_rca_lifecycle.classify_closed_head. Live check: all 86 budget_breach recs have two stamps that parse, so the case is defensive."
+- "Several resolved recs per key is real: 15 of the (branch, phase) keys have two or more, up to 8."
+- "rec-6003 is live today, not theoretical: on 2026-12-23 100 artifacts arrived in about 2 h, and a run gap of 8 h fell on 2026-12-22/23 (9.8 h in the week to 2026-12-03). Its loss leaves the same false clear, so it should follow soon; Agents in GitHub owns it."
+- "First live effect: the newest 100 artifacts on 2026-12-23 hold no breach, so nothing files or updates at the merge. The new context sentence rewrites an open rec once, and only one with a breach in the window."
+- "Prototype: /mnt/project-files/writer-acceptance/rec-6804/prototype.patch on 8dc511cc, exactly this scope. The two suites pass, validate_test_coverage reads the module at 100%, 8 new cases fail with the source change taken out, taking the reference from the first match only fails 2, and the SLOC limits pass."
+- "A pytest run with --cov=scripts.convergence_health.budget_ingest fails test_rec_fields_pass_the_real_acceptance_linter_and_write_time_validators with a YAML ConstructorError on main too. The repository's own check uses --cov=scripts/convergence_health and passes; use that form."
+- "Same files: rec-6805 and rec-6807 (budget_quiet.py), rec-6003 and rec-4126 (budget_ingest.py), all unplanned. No unbuilt plan or open PR edits a scope file. rec-6322's planner (PR 3442) and rec-6823's plan share no file with this one; builds may land in any order."
+- "red_overlap 2026-12-23: blocked by rec-6518 and rec-6784 (both slo_breached, shared paths none). Both are telemetry reader faults this plan neither repairs nor touches, so the plan is deferred-with-reason past them; the build re-runs red_overlap before it starts."
+- "Size: budget_ingest.py is 466 of 500 SLOC on main and 496 in the prototype (docstring lines count). Measure at build start with plan_obligations; if it would pass 500, shorten this plan's own docstring text; if that is not enough, stop and report, since the default is then to decompose (Decision 128), never to raise the budget. No unbuilt plan adds lines to it."
+- "No deploy: neither module is packaged in a Lambda. The hourly workflow runs main."
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- The new tests in both files, run once to see them fail on the unchanged module.
+- scripts/convergence_health/budget_ingest.py as its scope row says.
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results and the actions of the live dry run'
+- After the merge, run step 6 on a closed window and open the proof PR (docs/plans/proof/new-breach-after-close-files.yaml), which carries the Resolves trailer for rec-6804; the build PR carries none
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:7d3f82768010a16a8941e0b330aae52f7ec05731fc20b6ca201b7b750698aea0'}  # pragma: allowlist secret
+- {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:57071d0b83bee567e4b5b61bd200f5cc999645d85713cbc7622e981c84c0a3a6'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159006441253"
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:verification_plan[6]", severity: blocking, origin: judgement, anchor: "verification_plan[6]", subject: "step 6 read private names no scope row creates; it now parses stamps itself and uses only names that are on main", disposition: fixed}
+  - {id: "5d:constraints[9]", severity: nit, origin: judgement, anchor: "constraints[9]", subject: "the workflow header sentence is stated as narrowed, and the build report names it", disposition: applied-wording}
+  - {id: "5d:verification_plan[6]-last-write", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "the dropped ending now counts resolved recs only, as the ledger row says", disposition: fixed}
+  - {id: "5d:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "context records that the stored acceptance is the first node of VP 1", disposition: applied-wording}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "kept empty; the phase text says it closes no criterion", disposition: applied-wording}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/159014739964"
+  blocking: 0
+  nits: 7
+  findings:
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "BUILD NOTE: closes_criteria stays empty; no T4.40 criterion is about the budget ingest", disposition: build-note}
+  - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "BUILD NOTE: this node asserts a drop, so it is green on main as stated; it turns red when the reference is the first match only (measured on the prototype)", disposition: build-note}
+  - {id: "5d:scope[2]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "BUILD NOTE: test_dropped_repeat_breach_is_not_clear also supplies an old open rec of the same phase on another branch", disposition: build-note}
+  - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0]", subject: "BUILD NOTE: the docstring edit keeps 'REDS pr-validate' and 'leaves no warehouse trace at all', which test_grouping.py asserts", disposition: build-note}
+  - {id: "5d:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "BUILD NOTE: stamp the filed rec's last_updated_timestamp after the artifact when a test closes it; the toy warehouse stamps 2026-08-26 only", disposition: build-note}
+  - {id: "5d:context[260]", severity: nit, origin: judgement, anchor: "context", subject: "BUILD NOTE: re-run plan_obligations at build start and confirm no unbuilt plan edits a scope file", disposition: build-note}
+  - {id: "5d:item_outcomes.drain.measured", severity: nit, origin: judgement, anchor: "item_outcomes.drain.measured", subject: "BUILD NOTE: the cited audit file is on main under audits/; rec-6003 states the same 9.8 h", disposition: build-note}

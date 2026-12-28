@@ -35,11 +35,15 @@ _MODEL_CALL_COLLAPSE = (
 )
 
 
-def dedupe_ctes(table: str) -> str:
-    """R5a (retire rows below or above V*) then R5b (event collapse per producer and event_id) for one telemetry table."""
+def dedupe_ctes(table: str, without: str = "") -> str:
+    """R5a (retire rows below or above V*) then R5b (event collapse per producer and event_id) for one telemetry table.
+
+    *without* names one column the CTEs leave out, so a caller can order and page rows before it reads that column.
+    """
     k = _KEY[table]
+    columns = f"x.* EXCLUDE ({without})" if without else "x.*"
     live = (
-        f"{k}_live AS (SELECT x.* FROM {{{_PLACEHOLDER[table]}}} x LEFT JOIN gen USING (producer, session_id) "
+        f"{k}_live AS (SELECT {columns} FROM {{{_PLACEHOLDER[table]}}} x LEFT JOIN gen USING (producer, session_id) "
         "WHERE {scope} AND (gen.v_star IS NULL OR x.parser_version = gen.v_star))"
     )
     collapse = (
@@ -73,9 +77,9 @@ def conflict_select(table: str) -> str:
     )
 
 
-def compose(tables: tuple[str, ...], body: str) -> str:
-    """WITH gen, each table's deduped CTEs, the conflict report and the per-session stamps, then *body*."""
-    parts = [GENERATIONS_CTE, *(dedupe_ctes(t) for t in tables)]
+def compose(tables: tuple[str, ...], body: str, without: str = "") -> str:
+    """WITH gen, each table's deduped CTEs (less the *without* column), the conflict report and the stamps, then *body*."""
+    parts = [GENERATIONS_CTE, *(dedupe_ctes(t, without) for t in tables)]
     parts.append("conflicts AS (" + " UNION ALL ".join(conflict_select(t) for t in tables) + ")")
     parts.append(
         "gens AS (SELECT session_id, list(struct_pack(producer := producer, parser_version := v_star) ORDER BY producer) "

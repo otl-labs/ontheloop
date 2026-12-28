@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from scripts.checks.structural._classify import effective_lines
+from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.retired_session_cli import RETIRED_SYMBOLS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,11 +55,12 @@ def test_observations_declares_the_status_rows() -> None:
         "reason is never stored",
         "192 characters is dropped and counted",
         "echoed or printed whole STATUS line",
-        "rec-4605",
         "reported_skip",
         "reported_failure",
     ):
         assert token in semantics, token
+    text = (CONTRACTS / "telemetry_observations.yaml").read_text(encoding="utf-8")
+    assert "rec-4605" in comment_above(text, "fields", "name", "semantics")
     entries = logged(name["amendment_log"])
     assert len(entries) == 1
     entry = entries[0]
@@ -95,13 +97,14 @@ def test_session_id_names_no_live_legacy_producer() -> None:
         text = flat(field[key])
         assert not any(symbol in text for symbol in RETIRED_SYMBOLS), key
         assert "live producer" not in text and "LIVE legacy" not in text, key
-    assert "rec-4589" in flat(field["semantics"])
+    raw = (CONTRACTS / "session-id.yaml").read_text(encoding="utf-8")
+    assert "rec-4589" in comment_above(raw, "fields", "session_id", "semantics")
     notes = flat(field["governance_notes"])
-    assert "live-producer" not in notes and "legacy UUID4" not in notes and "rec-4030" in notes
+    assert "live-producer" not in notes and "legacy UUID4" not in notes
+    assert "rec-4030 owns" in comment_above(raw, "fields", "session_id", "governance_notes")
     assert "planning_session_ref" not in notes
     entries = logged(field["amendment_log"])
     assert len(entries) == 1 and entries[0]["semantic_break"] is True
-    raw = (CONTRACTS / "session-id.yaml").read_text(encoding="utf-8")
     assert "legacy-producer migration" not in raw
 
 
@@ -110,7 +113,10 @@ def test_joins_names_no_live_legacy_minter() -> None:
     join = contract["joins"]["planning_session_id_join_execution_plans_to_sessions"]
     text = flat(join["description"])
     assert "legacy" not in text and "live UUID4" not in text
-    assert "executor's Claude CLI session id" in text and "rec-4030 owns" in text
+    assert "opaque session id" in text and "tolerates dangling references" in text
+    raw = (CONTRACTS / "_joins.yaml").read_text(encoding="utf-8")
+    note = comment_above(raw, "joins", "planning_session_id_join_execution_plans_to_sessions")
+    assert "rec-4030 owns" in note and "executor's Claude CLI session ids" in note
     entries = logged(contract["amendment_log"])
     assert len(entries) == 1 and entries[0]["semantic_break"] is False
 

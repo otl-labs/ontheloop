@@ -18,18 +18,19 @@ import logging
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from scripts.checks.verification import proof_file
 from scripts.history_scrub.commit_map import CommitMap
-from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority, preventive_deficiency
+from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority
 from scripts.ops_portal.closure_gate import changed_files, closure_stamps_applicable, confirmed_repair_track
 from scripts.ops_portal.closure_refusal import (
     ESCAPE_CLOSURE_REFUSAL_MARKER,
     mirror_refusal_to_step_summary,
     report_closure_refusal,
+    report_transport_error,
 )
+from scripts.ops_portal.inactivity_predicate import is_inactive  # noqa: F401 -- re-exported for the sweep and tests
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
 from scripts.paths import current
 
@@ -61,10 +62,6 @@ _CLASSIFY_REGRESSION = "regression"
 
 # Flake escalation: a chain reaching this length is a recurring flake, not a fresh incident.
 _FLAKE_CHAIN_LENGTH = 3
-
-# Timestamp-based inactivity-close bounds (purely deterministic; Decision 103 boundary).
-_INACTIVITY_WINDOW_DAYS = 30
-_INACTIVITY_MIN_AGE_DAYS = 14
 
 
 @dataclass(frozen=True)
@@ -307,7 +304,7 @@ def correct_rec_context(
     if context_updates.get("repair_track") == "test_defect" and ctx.get("repair_track") != "test_defect":
         raise RuntimeError(f"correct_rec_context: {rec_id} can only be re-tracked toward product_regression -- refusing.")
     merged = {**ctx, **context_updates}
-    deficiencies = _validate_ci_rca_context_v2(merged) + preventive_deficiency(merged)
+    deficiencies = _validate_ci_rca_context_v2(merged)
     if deficiencies:
         raise RuntimeError(f"correct_rec_context: merged context_v2_json for {rec_id} fails validation: {deficiencies}")
 
@@ -322,45 +319,6 @@ def check_flake_escalation(fingerprint: str, profile: Optional[str] = None) -> b
     """True when the fingerprint's chain has reached (or exceeds) the flake-escalation length --
     the caller should tag flaky + quarantine instead of filing another fresh critical."""
     return len(resolve_chain(fingerprint, profile=profile)) >= _FLAKE_CHAIN_LENGTH
-
-
-def is_inactive(
-    context_v2_json: dict,
-    created_timestamp: str,
-    *,
-    inactivity_window_days: int = _INACTIVITY_WINDOW_DAYS,
-    min_age_days: int = _INACTIVITY_MIN_AGE_DAYS,
-    now: Optional[datetime] = None,
-) -> bool:
-    """Purely TIMESTAMP-based deterministic inactivity predicate (Decision 103 boundary: a
-    recorded proof licenses a direct close, no run-history data source needed).
-
-    True iff BOTH: (a) last_seen (falling back to created_timestamp) is older than
-    `inactivity_window_days`, AND (b) the rec's created-age is >= `min_age_days`. Both bounds
-    must hold -- a rec that is merely old-since-last-seen but was only just created stays open
-    (the age floor guards against closing something that never had a chance to recur yet).
-    """
-    reference = now if now is not None else datetime.now(timezone.utc)
-    last_seen_raw = context_v2_json.get("last_seen") or created_timestamp
-    last_seen = _parse_ts(last_seen_raw)
-    created = _parse_ts(created_timestamp)
-    if last_seen is None or created is None:
-        return False
-    inactive_enough = (reference - last_seen) > timedelta(days=inactivity_window_days)
-    old_enough = (reference - created) >= timedelta(days=min_age_days)
-    return inactive_enough and old_enough
-
-
-def _parse_ts(raw: str) -> Optional[datetime]:
-    if not raw:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 # --- escape-attribution (Decision 135 selection-manifest diff) -----------------------------
@@ -506,7 +464,13 @@ def close_recs_from_trailer(
             print(f"rec-autoclose: closed {rec_id}")
         except ClosureArtifactRequired as exc:
             report_closure_refusal(
-                rec_id, exc, fix, verdicts.get(rec_id), existing, lambda r, s: stamp_fixed_by_sha(r, s, profile=profile)
+                rec_id,
+                exc,
+                fix,
+                verdicts.get(rec_id),
+                existing,
+                lambda r, s: stamp_fixed_by_sha(r, s, profile=profile),
+                run_url,
             )
             continue
         except AcceptanceVerdictRefused as exc:
@@ -518,7 +482,7 @@ def close_recs_from_trailer(
             print(f"rec-autoclose: WARN {rec_id} not found in portal ({exc}) -- skipping")
             continue
         except Exception as exc:  # noqa: BLE001 -- deliberately broad: any non-gate failure still exits 1
-            print(f"rec-autoclose: ERROR closing {rec_id}: {exc}", file=sys.stderr)
+            report_transport_error(rec_id, exc, fix, verdicts.get(rec_id), existing, run_url, commit_sha)
             exit_code = 1
             continue
 

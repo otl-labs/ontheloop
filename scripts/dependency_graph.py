@@ -3,7 +3,7 @@
 
 Compute-on-demand; no committed output file by default.
 Stable API: build_graph, clear_graph_cache, roots, reverse_deps, forward_closure,
-reachable_from_roots, to_export_dict, check_export_freshness, edges_of_kind, import_subgraph.
+reachable_from_roots, to_export_dict, export_is_committed, check_export_freshness, edges_of_kind, import_subgraph.
 CLI: --reverse-deps, --forward-closure, --reachable, --granularity, --export, --blind-spots.
 
 Every edge carries a `kind` attribute (see EDGE_KIND_*): a real `import`/`from ... import`
@@ -21,24 +21,25 @@ import ast
 import json
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import networkx as nx
 
+from scripts.checks._source_roots import SourceRoot, path_to_module, require_source_roots
+
 _REPO_ROOT = Path(__file__).parent.parent
-_SEARCH_DIRS: tuple[str, ...] = ("src", "scripts", "tests")
-_FIRST_PARTY_ROOTS: tuple[str, ...] = ("src", "scripts")
+_TESTS = SourceRoot("tests")
 _EXPORT_PATH = _REPO_ROOT / "docs" / "dependency-graph.json"
-_CLI_PATTERN = re.compile(r"-m\s+(scripts(?:\.\w+)+)")
+_CLI_PATTERN = re.compile(r"-m\s+([a-zA-Z_]\w*(?:\.\w+)+)")
 # Soundness patch (ii), Decision affected-set-selection: a string literal naming a first-party
 # module or module.attribute path (e.g. a mock.patch("scripts.checks._common.run") target).
 # Matched against the WHOLE string; the module edge itself resolves to the longest graph-node
 # prefix of the match (see _patch_string_module_targets), so both a bare module-path string and
 # a module.attribute string resolve to their owning module node.
-_PATCH_STRING_RE = re.compile(r"^(src|scripts)(\.\w+)+$")
+_PATCH_STRING_RE = re.compile(r"^([a-zA-Z_]\w*)(\.\w+)+$")
 
 # Edge-kind vocabulary (see the module docstring). An edge is tagged exactly once, at the pass
 # that first creates it, and a real import always WINS over a same-endpoint patch string -- the
@@ -65,17 +66,11 @@ KNOWN_UNSOUND: list[dict[str, str]] = [
 
 def _file_to_module(py_file: Path, repo_root: Path = _REPO_ROOT) -> str | None:
     """Convert a .py path to a dotted first-party module name, or None if outside search dirs."""
-    for search_dir in _SEARCH_DIRS:
-        base = repo_root / search_dir
-        try:
-            rel = py_file.relative_to(base)
-        except ValueError:
-            continue
-        parts = [search_dir] + list(rel.with_suffix("").parts)
-        if parts and parts[-1] == "__init__":
-            parts = parts[:-1]
-        return ".".join(parts) if parts else None
-    return None
+    try:
+        rel = py_file.relative_to(repo_root).as_posix()
+    except ValueError:
+        return None
+    return path_to_module(rel, (*require_source_roots(repo_root), _TESTS))
 
 
 def _has_entry_point(nodes: Iterable[ast.AST]) -> bool:
@@ -111,7 +106,7 @@ def _gather_roots(repo_root: Path, entry_point_modules: frozenset[str]) -> froze
     pytest test files, and -m scripts.X CLI surfaces in .github/workflows + .claude/.
     entry_point_modules is REQUIRED and supplies the __main__/main() set already computed from
     the caller's single parse of each file (_build_graph is the sole caller) -- this function
-    never re-walks src/ and scripts/ to re-derive it.
+    never re-walks the source roots to re-derive it.
     """
     found: set[str] = set()
 
@@ -158,12 +153,12 @@ def _gather_roots(repo_root: Path, entry_point_modules: frozenset[str]) -> froze
     return frozenset(found)
 
 
-def _imports_for_file(py_file: Path, repo_root: Path, nodes: list[ast.AST] | None = None) -> list[str]:
+def _imports_for_file(py_file: Path, repo_root: Path, nodes: list[ast.AST] | None, roots: tuple[str, ...]) -> list[str]:
     """Return first-party import names for py_file using scripts.extract_imports."""
     try:
         from scripts.extract_imports import extract_first_party_imports  # noqa: PLC0415
 
-        return extract_first_party_imports(py_file, roots=_FIRST_PARTY_ROOTS, _repo_root=repo_root, _nodes=nodes)
+        return extract_first_party_imports(py_file, roots=roots, _repo_root=repo_root, _nodes=nodes)
     except ImportError:
         return []
 
@@ -199,7 +194,7 @@ def _enrich_symbol_layer(graph: nx.DiGraph, py_file: Path, module: str) -> None:
                 graph.add_node(sym, kind="symbol")
 
 
-def _patch_string_module_targets(nodes: Iterable[ast.AST], graph: nx.DiGraph) -> list[str]:
+def _patch_string_module_targets(nodes: Iterable[ast.AST], graph: nx.DiGraph, names: Iterable[str]) -> list[str]:
     """Soundness patch (ii), Decision affected-set-selection: AST pass over ast.Constant string
     literals matching _PATCH_STRING_RE, resolved to the LONGEST existing graph-node module
     prefix of each match.
@@ -218,9 +213,9 @@ def _patch_string_module_targets(nodes: Iterable[ast.AST], graph: nx.DiGraph) ->
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
             continue
         value = node.value
-        if not _PATCH_STRING_RE.match(value):
-            continue
         parts = value.split(".")
+        if parts[0] not in names or not _PATCH_STRING_RE.match(value):
+            continue
         for end in range(len(parts), 1, -1):
             candidate = ".".join(parts[:end])
             if candidate in graph:
@@ -229,36 +224,83 @@ def _patch_string_module_targets(nodes: Iterable[ast.AST], graph: nx.DiGraph) ->
     return targets
 
 
+def _module_files(root: Path, source: tuple[SourceRoot, ...]) -> list[tuple[Path, str]]:
+    """Every (file, module) pair under the declared source roots and tests/, in graph-build order."""
+    found: list[tuple[Path, str]] = []
+    for source_root in (*source, _TESTS):
+        sdir = root / source_root.directory
+        if not sdir.is_dir():
+            continue
+        for py_file in sorted(sdir.rglob("*.py")):
+            mod = path_to_module(py_file.relative_to(root).as_posix(), (source_root,))
+            if mod:
+                found.append((py_file, mod))
+    return found
+
+
+def _import_targets(
+    py_file: Path, mod: str, root: Path, nodes: list[ast.AST], known: Iterable[str], source: tuple[SourceRoot, ...]
+) -> list[str]:
+    """The first-party imports of py_file that are known modules other than mod, in extraction order."""
+    return [m for m in _imports_for_file(py_file, root, nodes, tuple(r.directory for r in source)) if m in known and m != mod]
+
+
+def reachable_import_view(
+    repo_root: Path, seeds: Iterable[str], skip: Mapping[str, Iterable[str]] | None = None
+) -> nx.DiGraph:
+    """Import-kind edges only for the modules reachable from `seeds`; every module is still a node.
+
+    Parses only the reached files. An edge mod -> target listed in skip[mod] is kept but not walked past.
+    """
+    root = repo_root.resolve()
+    source = require_source_roots(root)
+    files = _module_files(root, source)
+    known = {mod for _f, mod in files}
+    paths = {mod: py_file for py_file, mod in files}
+    graph: nx.DiGraph = nx.DiGraph()
+    graph.add_nodes_from(sorted(known), kind="module")
+    seen: set[str] = set()
+    stack = [s for s in seeds if s in known]
+    while stack:
+        mod = stack.pop()
+        if mod in seen:
+            continue
+        seen.add(mod)
+        nodes = _walk_file(paths[mod])
+        if nodes is None:
+            continue
+        blocked = set((skip or {}).get(mod, ()))
+        for target in _import_targets(paths[mod], mod, root, nodes, known, source):
+            graph.add_edge(mod, target, kind=EDGE_KIND_IMPORT)
+            if target not in blocked:
+                stack.append(target)
+    return graph
+
+
 def _build_graph(root: Path, granularity: str) -> nx.DiGraph:
     """Construct the graph for an already-resolved repo root (see build_graph for semantics)."""
     graph: nx.DiGraph = nx.DiGraph()
 
-    py_files: list[tuple[Path, str]] = []
-    for search_dir in _SEARCH_DIRS:
-        sdir = root / search_dir
-        if not sdir.is_dir():
-            continue
-        for py_file in sorted(sdir.rglob("*.py")):
-            mod = _file_to_module(py_file, root)
-            if mod:
-                graph.add_node(mod, kind="module")
-                py_files.append((py_file, mod))
+    source = require_source_roots(root)
+    names = {r.name for r in source}
+    py_files = _module_files(root, source)
+    for _py_file, mod in py_files:
+        graph.add_node(mod, kind="module")
 
     entry_points: set[str] = set()
     for py_file, mod in py_files:
         nodes = _walk_file(py_file)
         if nodes is None:
             continue
-        for imported_mod in _imports_for_file(py_file, root, nodes):
-            if imported_mod in graph and imported_mod != mod:
-                graph.add_edge(mod, imported_mod, kind=EDGE_KIND_IMPORT)
+        for imported_mod in _import_targets(py_file, mod, root, nodes, graph, source):
+            graph.add_edge(mod, imported_mod, kind=EDGE_KIND_IMPORT)
         # Soundness patch (ii): union string-constant module edges (mock.patch targets etc.).
         # `not has_edge` keeps an already-tagged import edge as kind="import" -- a module that
         # both imports X and names "X.attr" in a string must not lose X from the import-only view.
-        for target in _patch_string_module_targets(nodes, graph):
+        for target in _patch_string_module_targets(nodes, graph, names):
             if target != mod and not graph.has_edge(mod, target):
                 graph.add_edge(mod, target, kind=EDGE_KIND_PATCH_STRING)
-        is_first_party = mod.partition(".")[0] in _FIRST_PARTY_ROOTS
+        is_first_party = mod.partition(".")[0] in names
         if is_first_party and py_file.name != "__init__.py" and _has_entry_point(nodes):
             entry_points.add(mod)
 
@@ -381,6 +423,10 @@ def to_export_dict(graph: nx.DiGraph) -> dict[str, Any]:
     }
 
 
+def export_is_committed() -> bool:
+    return _EXPORT_PATH.exists()
+
+
 def check_export_freshness(failed: list[str], repo_root: Path | None = None) -> None:
     """No-op when no committed export exists; fails if the committed export drifts from current.
 
@@ -388,7 +434,7 @@ def check_export_freshness(failed: list[str], repo_root: Path | None = None) -> 
     presubmit tier only (Decision 73 non-wedging).
     repo_root defaults to _REPO_ROOT when None (normal validate.py invocation).
     """
-    if not _EXPORT_PATH.exists():
+    if not export_is_committed():
         return
     try:
         committed = json.loads(_EXPORT_PATH.read_text(encoding="utf-8"))

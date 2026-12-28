@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,7 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.ops_governance._reconcile_base_sidecar import base_sidecar
+from scripts.contracts import ContractValidationError, _parse_ref
 from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
 
 _CONTRACTS_SUBDIR = Path("docs") / "contracts"
@@ -141,14 +144,21 @@ def _telemetry_hold_tables(sidecar: dict[str, Any]) -> list[str]:
     return sorted(held)
 
 
-def _stored_fields(doc: dict[str, Any] | None) -> set[str]:
+def _stored_fields(doc: dict[str, Any] | None, read_target: Callable[[str], dict[str, Any] | None]) -> set[str]:
     """Contract field names that are physical columns: a read-derived field (derivation.timing read) has none."""
     fields = (doc or {}).get("fields", {}) or {}
-    return {
-        name
-        for name, spec in fields.items()
-        if not isinstance((spec or {}).get("derivation"), dict) or spec["derivation"].get("timing") != "read"
-    }
+    return {name for name, spec in fields.items() if _derivation_timing(name, spec or {}, read_target) != "read"}
+
+
+def _derivation_timing(name: str, spec: dict[str, Any], read_target: Callable[[str], dict[str, Any] | None]) -> Any:
+    """A field's derivation.timing, read from its $ref target. Anything unreadable is None, so the field counts as stored."""
+    if isinstance(spec.get("$ref"), str):
+        ref, spec = spec["$ref"], {}
+        with suppress(ContractValidationError, OSError, yaml.YAMLError):
+            target_file, target_field = _parse_ref(name, ref)
+            spec = ((read_target(target_file) or {}).get("fields") or {}).get(target_field) or {}
+    derivation = spec.get("derivation")
+    return derivation.get("timing") if isinstance(derivation, dict) else None
 
 
 def _old_yaml(root: Path, rel_path: str) -> dict[str, Any] | None:
@@ -179,9 +189,11 @@ def _diff_added_columns(root: Path) -> dict[str, set[str]] | None:
     for contract_path in contract_paths:
         table_id = contract_path.stem
         new_doc = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
-        new_fields = _stored_fields(new_doc)
+        new_fields = _stored_fields(
+            new_doc, lambda name: yaml.safe_load((root / _CONTRACTS_SUBDIR / name).read_text(encoding="utf-8"))
+        )
         old_doc = _old_yaml(root, f"{_CONTRACTS_SUBDIR.as_posix()}/{contract_path.name}")
-        old_fields = _stored_fields(old_doc) if old_doc is not None else set()
+        old_fields = _stored_fields(old_doc, lambda name: _old_yaml(root, f"{_CONTRACTS_SUBDIR.as_posix()}/{name}"))
         newly_added = new_fields - old_fields
         if newly_added:
             added.setdefault(table_id, set()).update(newly_added)

@@ -9,6 +9,13 @@ import pytest
 import yaml
 
 from scripts.checks.ci_guards.validate_persona_github_agnosticism import validate_persona_github_agnosticism
+from tests.fixtures.declared_testpaths import declare_source_roots
+
+
+@pytest.fixture(autouse=True)
+def _declared_source_roots(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path)
+
 
 _MODULE = "scripts.checks.ci_guards.validate_persona_github_agnosticism"
 

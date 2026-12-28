@@ -43,6 +43,7 @@ from src.common import ducklake_maintenance_scope as scope
 from src.common import ducklake_runtime as rt
 from src.lambdas.ducklake_maintenance import (
     backlog_gate,
+    bounded_merge,
     catalog_actions,
     health_actions,
     index_actions,
@@ -341,16 +342,11 @@ def action_merge_ops(event: dict[str, Any], _con: Any) -> dict[str, Any]:
     convention.
 
     Connectionless: opens its own connection from the event's data_path + meta_schema (production).
-    Enumerates the catalog UNFILTERED via information_schema (no naming-convention predicate
-    anywhere in this path), classifies every discovered table against the field_semantics registry
-    (src.common.ducklake_maintenance_scope), and merges only the tables whose class's merge_ops
-    policy cell is apply=true. Unclassifiable tables are COLLECTED, never silently skipped: every
-    classified table is still merged (maint.merge_adjacent_files per table), and the invocation
-    raises an aggregate error after the loop naming both any unclassified tables and any per-table
-    merge failure. A single table's merge_adjacent_files failure isolates to that table -- it does
-    not prevent the remaining tables from merging -- but the pass still terminates
-    non-successfully (Decision 188 pt 3, extended by Decision 191). Non-destructive only -- no
-    expire/cleanup/orphan (those remain gated by rec-2113 / T2.26).
+    Classifies every table the catalog enumerates (no naming-convention predicate) and merges each one
+    whose class's merge_ops cell is apply=true, one table at a time (bounded_merge.merge_table). An
+    unclassified table and a table's own merge failure are collected, never skipped: the other tables
+    still merge and the pass raises after the loop naming both (Decision 188 pt 3, Decision 191).
+    Non-destructive only -- no expire/cleanup/orphan (those remain gated by rec-2113 / T2.26).
 
     Loud-fail if data_path is missing or not s3://, meta_schema is missing/invalid, or no tables at
     all are discovered in the catalog (misconfigured data_path / meta_schema guard).
@@ -419,7 +415,7 @@ def action_merge_ops(event: dict[str, Any], _con: Any) -> dict[str, Any]:
                 count_unavailable = True
 
             try:
-                maint.merge_adjacent_files(con, [table], catalog=catalog)
+                bounded_merge.merge_table(con, table, catalog=catalog)
             except Exception as exc:  # noqa: BLE001 -- one table's failure isolates to that table
                 # (recorded below + a metric emitted); the pass still raises after the loop
                 # (Decision 188 pt 3, extended by Decision 191) -- see the aggregate raise below.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,11 +20,33 @@ def _stub(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
+_STUB_ANSWER = 'if [ "$1" = "-c" ]; then exit 0; fi'
+_REPO = Path(__file__).resolve().parents[2]
+_LOADER_ANSWER = (
+    'if [ "$1" = "-c" ]; then case "$2" in *api_transport*) exec "{python}" -c "import sys; sys.path.insert(0, \'{repo}\'); '
+    "from pathlib import Path; from src.common.ops_verbs_transport import api_transport; "
+    "print(api_transport(env={{}}, root=Path('{project}')))\";; *) exit 0;; esac; fi"
+)
+_ENV_ANSWER = (
+    'if [ "$1" = "-c" ]; then case "$2" in *api_transport*) '
+    'if [ "${STUB_TRANSPORT:-}" = "execute_api" ]; then echo True; else echo False; fi;; esac; exit 0; fi'
+)
+
+
 def _run(
-    tmp_path: Path, helper_body: str, with_config: bool = True, transport: str | None = "execute_api"
+    tmp_path: Path,
+    helper_body: str,
+    with_config: bool = True,
+    transport: str | None = "execute_api",
+    project: Path | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     root = tmp_path / "repo"
     (root / "bin").mkdir(parents=True)
+    if project is not None:
+        answer = _LOADER_ANSWER.format(python=sys.executable, repo=_REPO, project=project)
+    else:
+        answer = _ENV_ANSWER
+    helper_body = helper_body.replace(_STUB_ANSWER, answer)
     _stub(root / "bin" / "venv-python", helper_body)
     home = tmp_path / "home"
     (home / ".aws").mkdir(parents=True)
@@ -40,6 +63,7 @@ def _run(
     }
     if transport is not None:
         env["OTL_OPS_VERBS_TRANSPORT"] = transport
+        env["STUB_TRANSPORT"] = transport
     result = subprocess.run(
         ["bash", str(HOOK)], capture_output=True, text=True, encoding="utf-8", env=env, timeout=30, check=False
     )
@@ -151,3 +175,32 @@ def test_skips_when_venv_not_ready(tmp_path: Path) -> None:
 def test_hook_never_calls_aws_sts() -> None:
     code = [line for line in HOOK.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#")]
     assert "aws sts" not in "\n".join(code)
+
+
+def test_transport_warning_reads_the_clone_file(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    (project / "ontheloop" / ".local").mkdir(parents=True)
+    (project / "ontheloop" / "project.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+    clone = project / "ontheloop" / ".local" / "config.yaml"
+    helper = f'if [ "$1" = "-c" ]; then exit 0; fi\necho "{_SESSION_ARN}"\n'
+    clone.write_text(
+        "schema_version: 1\nports:\n  ops_verbs:\n    function_url:\n      transport: execute_api\n", encoding="utf-8"
+    )
+    result, _ = _run(tmp_path / "a", helper, transport=None, project=project)
+    assert "OK: user/agent-platform-session" in result.stdout and "WARNING" not in result.stdout
+    clone.unlink()
+    result, _ = _run(tmp_path / "b", helper, transport=None, project=project)
+    assert "OTL_OPS_VERBS_TRANSPORT is not execute_api" in result.stdout
+
+
+def test_transport_warning_on_a_bad_clone_value(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    (project / "ontheloop" / ".local").mkdir(parents=True)
+    (project / "ontheloop" / "project.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+    (project / "ontheloop" / ".local" / "config.yaml").write_text(
+        "schema_version: 1\nports:\n  ops_verbs:\n    function_url:\n      transport: carrier_pigeon\n", encoding="utf-8"
+    )
+    helper = f'if [ "$1" = "-c" ]; then exit 0; fi\necho "{_SESSION_ARN}"\n'
+    result, _ = _run(tmp_path / "a", helper, transport=None, project=project)
+    assert result.returncode == 0
+    assert "OTL_OPS_VERBS_TRANSPORT is not execute_api" in result.stdout

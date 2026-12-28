@@ -72,3 +72,16 @@ def test_probe_job_installs_the_test_runner() -> None:
     for job_name in ("census", "escalate"):
         body = _activate_venv_body(jobs[job_name])
         assert "requirements-fast.txt" not in body, f"{job_name} job must not install the test runner"
+
+
+def test_only_the_job_that_reads_commits_checks_out_full_history() -> None:
+    """escalate splits already-passing recs by whether a commit touched their file since they were filed; a
+    shallow checkout would hold one commit and put every one of them in the vacuous class."""
+    jobs = yaml.safe_load(WORKFLOW_PATH.read_text())["jobs"]
+    depths = {
+        name: step.get("with", {}).get("fetch-depth")
+        for name, job in jobs.items()
+        for step in job["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    }
+    assert depths == {"census": None, "probe": None, "escalate": 0}

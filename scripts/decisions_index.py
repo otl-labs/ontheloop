@@ -37,6 +37,7 @@ from scripts.decisions_md import decision_header_numbers, derive_currency, extra
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXPORT_PATH = _REPO_ROOT / "docs" / "decisions-index.json"
 _LIVE_PATH = _REPO_ROOT / "docs" / "DECISIONS.md"
+_ARCHIVE_PATH = _REPO_ROOT / "docs" / "DECISIONS_ARCHIVE.md"
 
 _TRIAGE_EXCERPT_MAX_CHARS = 320
 
@@ -114,7 +115,7 @@ def build_index() -> dict[str, Any]:
     Sorted by number. Excludes every volatile parse_decisions_md field -- only
     number/title/status/decided_date/supersedes/superseded_by/amends survive the projection.
     """
-    rows = parse_decisions_md()
+    rows = parse_decisions_md(paths=[_LIVE_PATH, _ARCHIVE_PATH])
     by_number = {row["decision_id"]: row for row in rows}
     superseded_by_map = {n: _superseded_by_int(row.get("superseded_by", "")) for n, row in by_number.items()}
     live_numbers = decision_header_numbers(paths=[_LIVE_PATH])
@@ -199,7 +200,7 @@ def build_excerpts(numbers: list[int] | None) -> list[dict[str, Any]]:
     else:
         wanted = live_numbers
     out: list[dict[str, Any]] = []
-    for row in sorted(parse_decisions_md(), key=lambda r: r["decision_id"]):
+    for row in sorted(parse_decisions_md(paths=[_LIVE_PATH, _ARCHIVE_PATH]), key=lambda r: r["decision_id"]):
         if row["decision_id"] in wanted:
             excerpt, source, truncated = build_triage_excerpt(row)
             out.append(

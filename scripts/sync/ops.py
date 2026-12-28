@@ -5,6 +5,8 @@ Read path: the DuckLake closed reader, for every migrated table. It is the sole 
 (Decision 84 I-1); on reader failure the cache is left untouched with a loud warning.
 ops_recommendations has no local cache (Decision 215): it is never pulled, and any stale
 logs/.recommendations-log.jsonl is deleted by sync and warm_sync.
+Caches and reject logs live in the runtime root's logs/ (path role `logs`); only the retired recs cache is still looked
+for in the project root's logs/. A successful pull deletes the superseded project-root copy.
 
 Provides one CLI subcommand:
   sync   -- pull decisions, priority queue and execution plans from the reader; exits non-zero if any pull failed
@@ -36,16 +38,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
-from scripts.paths import current
+from scripts.aws_profile import resolve_aws_profile
+from scripts.paths import current, role
 
 logger = logging.getLogger(__name__)
 
 
 def _logs_dir() -> Path:
+    return role("logs")
+
+
+def _legacy_logs_dir() -> Path:
     return current().project_root / "logs"
 
 
-# Maps warehouse table name -> local JSONL file (relative to _logs_dir())
+# Maps warehouse table name -> local JSONL file, relative to logs/ (see cache_path)
 _TABLE_TO_LOCAL: dict[str, str] = {
     "ops_decisions": ".decisions-index.jsonl",
     "ops_priority_queue": "priority-queue/.priority-queue.jsonl",
@@ -54,7 +61,6 @@ _TABLE_TO_LOCAL: dict[str, str] = {
 
 # Retired recs cache (Decision 215): never written; any pre-existing copy is deleted on every sync.
 _RETIRED_RECS_CACHE = ".recommendations-log.jsonl"
-_SSO_PROFILE = "agent_platform"
 _REQUIRED_REC_FIELDS = ["title", "source", "effort", "priority"]
 
 
@@ -66,10 +72,22 @@ def _decisions_sync_rejects_log() -> Path:
     return _logs_dir() / "debug" / "decisions-sync-rejects.jsonl"
 
 
+def cache_path(table: str) -> Path:
+    return _logs_dir() / _TABLE_TO_LOCAL[table]
+
+
+def _delete_superseded_copy(table: str) -> None:
+    """Remove the copy an older sync left in the project root's logs/, once the runtime-root copy is written."""
+    try:
+        (_legacy_logs_dir() / _TABLE_TO_LOCAL[table]).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("sync_ops._delete_superseded_copy: could not delete the old %s cache: %s", table, exc)
+
+
 def _delete_retired_recs_cache() -> None:
     """Remove a stale full-looking recs cache copy left by a pre-Decision-215 sync."""
     try:
-        (_logs_dir() / _RETIRED_RECS_CACHE).unlink(missing_ok=True)
+        (_legacy_logs_dir() / _RETIRED_RECS_CACHE).unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("sync_ops._delete_retired_recs_cache: could not delete stale recs cache: %s", exc)
 
@@ -254,11 +272,12 @@ def _coerce_ops_execution_plans_row(row: dict) -> dict:
     return row
 
 
-def check_sso(profile: str = _SSO_PROFILE) -> bool:
-    """Return True if the given SSO profile has valid credentials."""
+def check_sso(profile: str | None = None) -> bool:
+    """Return True if the resolved profile (or the default chain when none resolves) has valid credentials."""
     try:
+        name = resolve_aws_profile(profile)
         result = subprocess.run(
-            ["aws", "sts", "get-caller-identity", "--profile", profile],
+            ["aws", "sts", "get-caller-identity", *(["--profile", name] if name else [])],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -271,7 +290,7 @@ def check_sso(profile: str = _SSO_PROFILE) -> bool:
         return False
 
 
-def _pull_single_table_with_rows(table: str, profile: str = _SSO_PROFILE) -> tuple[int, list[dict] | None]:
+def _pull_single_table_with_rows(table: str, profile: str | None = None) -> tuple[int, list[dict] | None]:
     """Pull a single ops table from the DuckLake reader; overwrite the local JSONL and return the rows.
 
     Returns (row_count, rows). On reader failure returns (0, None) -- the second element is None
@@ -287,7 +306,9 @@ def _pull_single_table_with_rows(table: str, profile: str = _SSO_PROFILE) -> tup
     reader_rows = _pull_via_reader(table)
     if reader_rows is not None:
         rows = _coerce_rows_list(table, reader_rows)
-        return _write_rows_to_local(table, rows, local_rel), rows
+        written = _write_rows_to_local(table, rows, cache_path(table))
+        _delete_superseded_copy(table)
+        return written, rows
 
     logger.warning(
         "sync_ops._pull_single_table_with_rows: DuckLake reader unreachable for %s -- it is the "
@@ -297,7 +318,7 @@ def _pull_single_table_with_rows(table: str, profile: str = _SSO_PROFILE) -> tup
     return 0, None
 
 
-def _pull_single_table(table: str, profile: str = _SSO_PROFILE) -> int:
+def _pull_single_table(table: str, profile: str | None = None) -> int:
     """Pull a single ops table from the DuckLake reader and overwrite the local JSONL file.
 
     The reader is the sole backend for every migrated table (Decision 84 I-1): on reader failure
@@ -320,8 +341,8 @@ def upsert_cache_row(table: str, row: dict, *, merge_key: str = "id", path: Path
     re-staged to the writer. The authoritative write already transited ducklake_writer; this
     only keeps the local projection current without a reader round-trip (neon-egress-reduction D4).
 
-    *path* overrides the cache-file location (defaults to _logs_dir()/_TABLE_TO_LOCAL[table]); the
-    portal passes its own RECS_JSONL/DECISIONS_JSONL symbol so a single cache path is authoritative.
+    *path* overrides the cache-file location (defaults to cache_path(table)); the
+    portal passes its own RECS_JSONL symbol or decisions_jsonl() so a single cache path is authoritative.
 
     Returns 0 (no-op) for an unknown table or a row missing the merge key.
     """
@@ -336,7 +357,7 @@ def upsert_cache_row(table: str, row: dict, *, merge_key: str = "id", path: Path
 
     # The guard above already returned 0 when `path` is None and `local_rel` is falsy, so this
     # arm is reached only with a non-empty _TABLE_TO_LOCAL entry.
-    local_path = path if path is not None else _logs_dir() / cast("str", local_rel)
+    local_path = path if path is not None else cache_path(table)
     # No-op for /dev/null sentinel or character devices -- real-path write errors still propagate (Decision 55).
     if str(local_path) == os.devnull:
         return 0
@@ -404,9 +425,8 @@ def _coerce_rows_list(table: str, raw_rows: list[dict]) -> list[dict]:
     return rows
 
 
-def _write_rows_to_local(table: str, rows: list[dict], local_rel: str) -> int:
+def _write_rows_to_local(table: str, rows: list[dict], local_path: Path) -> int:
     """Write *rows* to the local JSONL cache for *table*. Returns row count."""
-    local_path = _logs_dir() / local_rel
     local_path.parent.mkdir(parents=True, exist_ok=True)
     with local_path.open("w", encoding="utf-8", newline="\n") as fh:
         for row in rows:
@@ -415,7 +435,7 @@ def _write_rows_to_local(table: str, rows: list[dict], local_rel: str) -> int:
     return len(rows)
 
 
-def _rebuild_with_failures(profile: str = _SSO_PROFILE) -> tuple[dict[str, int], list[str]]:
+def _rebuild_with_failures(profile: str | None = None) -> tuple[dict[str, int], list[str]]:
     """Pull every migrated table once; return (counts, failed table names).
 
     A table is failed only when its reader pull returned None (reader unreachable) -- a
@@ -430,7 +450,7 @@ def _rebuild_with_failures(profile: str = _SSO_PROFILE) -> tuple[dict[str, int],
     return counts, failed
 
 
-def _rebuild_local_cache(profile: str = _SSO_PROFILE) -> dict[str, int]:
+def _rebuild_local_cache(profile: str | None = None) -> dict[str, int]:
     """Read current-state and overwrite local JSONL files with fresh data.
 
     DESTRUCTIVE: overwrites local JSONL files with warehouse state. Every migrated
@@ -442,7 +462,7 @@ def _rebuild_local_cache(profile: str = _SSO_PROFILE) -> dict[str, int]:
     return _rebuild_with_failures(profile)[0]
 
 
-def sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
+def sync(profile: str | None = None) -> dict[str, object]:
     """Rebuild the local read caches from the DuckLake reader.
 
     Returns:
@@ -454,7 +474,7 @@ def sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
     return {"pulled": counts, "failed": failed}
 
 
-def warm_sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
+def warm_sync(profile: str | None = None) -> dict[str, object]:
     """Single warm-up pass for preflight: pull every migrated table ONCE.
 
     This is the ONE serial reader touch that absorbs the Neon cold-resume before the preflight
@@ -485,7 +505,7 @@ def warm_sync(profile: str = _SSO_PROFILE) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync ops tables from the DuckLake reader to local JSONL cache")
     parser.add_argument("command", choices=["sync"], help="Subcommand to run")
-    parser.add_argument("--profile", default=_SSO_PROFILE, help=f"AWS SSO profile (default: {_SSO_PROFILE})")
+    parser.add_argument("--profile", default=None, help="AWS profile (default: AWS_PROFILE, then clouds.aws.profile)")
     args = parser.parse_args()
 
     if args.command == "sync":

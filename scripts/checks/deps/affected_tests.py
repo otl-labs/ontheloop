@@ -8,7 +8,7 @@ by a change it does not itself contain -- is caught pre-merge.
 Unions the channels named in CHANNEL_NAMES over the edited-set, STRICTLY ADDITIVELY (selection
 can only grow, never shrink):
   1. import-closure reverse-deps (a BFS over scripts.dependency_graph.build_graph() reversed) --
-     candidates are a changed non-test .py under src/|scripts/ OR a non-test, non-conftest .py
+     candidates are a changed non-test .py under a source root OR a non-test, non-conftest .py
      under tests/ (VTS-01: tests/fixtures/** shared helpers are graph nodes too, so their direct
      importers must be candidates, not silently invisible).
   2. data-edge PRECISE match (path or quoted-token reference, never a bare substring) over
@@ -16,9 +16,11 @@ can only grow, never shrink):
      generalises and retires scripts/validate.py's old select_roadmap_guard_tests special case --
      PLUS (VTS-02) a structural identifier-boundary dotted-module-token match for D-status .py,
      so a deleted module's importer is selected even when no test text mentions its path/basename
-     -- PLUS extra-tree .py candidates (a changed .py outside src/|scripts/|tests/).
+     -- PLUS extra-tree .py candidates (a changed .py outside every source and test root)
+     -- PLUS a test that calls role("x") or role_rel("x") for the path role of a changed file (affected_channels.roles_naming).
      The text channels scan test modules (tests/**/test_*.py) only (Decision 281 cl.2: edited-set floor unchanged).
-  3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use).
+  3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use). A changed registered check also maps to
+     its registry's mirror tests (affected_graph._registry_dispatching).
   4. conftest-subtree rule (a changed tests/**/conftest.py selects EVERY test_*.py under it,
      PROTECTED/uncapped) -- pytest imports a conftest for every test collected beneath it, a real
      structural dependency, not a heuristic, so this channel is unconditional (W2-D, amends
@@ -62,9 +64,10 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from scripts.checks import _common
+from scripts.checks._source_roots import SourceRoot, require_source_roots
 from scripts.checks._testpaths import (
     PYPROJECT_REL,
     TestRootsError,
@@ -72,7 +75,13 @@ from scripts.checks._testpaths import (
     declared_test_roots,
     roots_from_pyproject_text,
 )
-from scripts.checks.deps.affected_channels import is_extra_tree_py, new_file_reference_dirs, scan_reference_channels
+from scripts.checks.deps.affected_channels import (
+    distribution_dirs,
+    is_extra_tree_py,
+    new_file_reference_dirs,
+    roles_naming,
+    scan_reference_channels,
+)
 from scripts.checks.deps.affected_graph import (
     _import_closure_channel,
     _is_changed_source_py,
@@ -97,9 +106,10 @@ _UNRANKED_DISTANCE = 1 << 30
 # Channels that are NEVER capped, in provenance-precedence order (a test hit by several channels
 # is attributed to the first one here). Decision 135 permits deferring only the transitive
 # import-closure residue; every other channel is either the edited set itself or a precise,
-# bounded edge. mirror_map joins them because it is a curated exact source<->test mapping, not a
-# closure -- deferring it is what let `A <new source>.py` reach main with its own mirror test
-# unrun. conftest_subtree_structural joins them (W2-D): pytest importing a conftest for every
+# bounded edge. mirror_map joins them because it is a curated exact source<->test mapping, plus the
+# one registry that runs a manifest-named check (rec-6492), not a closure -- deferring it is what
+# let `A <new source>.py` reach main with its own mirror test unrun.
+# conftest_subtree_structural joins them (W2-D): pytest importing a conftest for every
 # test beneath it is a structural dependency, not a heuristic, so capping it silently drops real
 # coverage (tests/checks/conftest.py alone governs 176 test files). The cappable remainder is
 # just ("import_closure_transitive",).
@@ -125,24 +135,33 @@ CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",)
 # inline expression previously computed.
 
 
-def __getattr__(name: str) -> Path:
+DEBUG_MANIFEST_PATH: Path
+
+
+def _lazy_attr(name: str) -> Path:
     if name == "DEBUG_MANIFEST_PATH":
         return _common.ROOT / "logs" / "debug" / "selection-manifest.json"
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+if not TYPE_CHECKING:
+    __getattr__ = _lazy_attr
+
+
 _ADDED_OR_MODIFIED = ("A", "M", "??")
 
 
-def _data_edge_reference_candidates(entries: list[tuple[str, str]], roots: tuple[str, ...]) -> list[tuple[str, str]]:
+def _data_edge_reference_candidates(
+    entries: list[tuple[str, str]], roots: tuple[str, ...], source: tuple[SourceRoot, ...]
+) -> list[tuple[str, str]]:
     """(basename, relpath) candidates for the data-edge channel: any changed non-.py file
     (added/modified/untracked), any DELETED .py file (Incident B: a deleted test file's bytes are
     referenced, by basename, from a surviving meta-test), and any EXTRA-TREE .py file -- one
-    outside src/|scripts/|the declared test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
+    outside the declared source and test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
     no graph node and no mirror-map entry, so a text edge is its only edge to a test at all."""
     candidates: list[tuple[str, str]] = []
     for status, path in entries:
-        if path.endswith(".py") and status != "D" and not is_extra_tree_py(path, roots):
+        if path.endswith(".py") and status != "D" and not is_extra_tree_py(path, roots, source):
             continue
         candidates.append((Path(path).name, path))
     return candidates
@@ -193,20 +212,20 @@ _SEGMENT_BREAKERS = frozenset("'\"/")
 
 
 def _data_edge_channel(
-    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...]
+    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...], source: tuple[SourceRoot, ...]
 ) -> tuple[set[str], set[str], set[str]]:
     """Single-pass scan of tests/**/test_*.py yielding (precise, mention, directory_reference) hits.
 
     precise: the full candidate PATH appears literally in the text, the candidate's basename
     appears as a whole quoted token (never a bare substring, see _quoted_token_pattern), or --
     VTS-02 -- a deleted .py path's dotted module name appears as a structural identifier-boundary
-    token (see _dotted_token_pattern).
+    token (see _dotted_token_pattern), or a call names a changed file's path role.
     mention / directory_reference: see scripts/checks/deps/affected_channels.py.
     """
-    candidates = _data_edge_reference_candidates(entries, roots)
+    candidates = _data_edge_reference_candidates(entries, roots, source)
     dotted_patterns = _deleted_py_dotted_patterns(entries, repo_root)
     dotted_needles = _deleted_py_dotted_needles(entries, repo_root)
-    directory_paths = new_file_reference_dirs(entries)
+    directory_paths = new_file_reference_dirs(entries, distribution_dirs(repo_root, source))
     if not candidates and not dotted_patterns and not directory_paths:
         return set(), set(), set()
     segment_candidates = [(b, r) for b, r in candidates if not _SEGMENT_BREAKERS.intersection(b)]
@@ -220,6 +239,7 @@ def _data_edge_channel(
         directory_paths=directory_paths,
         quoted_needles=[basename for basename, _relpath in other_candidates] + dotted_needles,
         segment_patterns=[(basename, _quoted_token_pattern(basename)) for basename, _relpath in segment_candidates],
+        role_names=roles_naming(relpath for _basename, relpath in candidates),
     )
 
 
@@ -419,16 +439,17 @@ def derive_affected_tests(
     try:
         if roots is None:
             raise roots_error or TestRootsError("testpaths are not declared")
+        source = require_source_roots(root)
         changed_tests_helper_files = [
             path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_tests_helper_py(path, roots)
         ]
         changed_source_files = [
-            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_source_py(path, roots)
+            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_source_py(path, roots, source)
         ] + changed_tests_helper_files
 
         direct, transitive, residue_distance = _import_closure_channel(changed_source_files, root, roots)
         direct |= _tests_tree_import_closure_channel(changed_tests_helper_files, root, roots)
-        precise_hits, mention_hits, directory_hits = _data_edge_channel(entries, root, roots)
+        precise_hits, mention_hits, directory_hits = _data_edge_channel(entries, root, roots, source)
         mirror_hits = _mirror_map_channel(changed_source_files, root)
         conftest_forced_hits, conftest_structural_hits = _conftest_subtree_channel(entries, root, roots)
         full_suite_forced = any(status in _ADDED_OR_MODIFIED and _is_root_conftest(path, roots) for status, path in entries)
@@ -518,7 +539,7 @@ def _upload_manifest_best_effort(manifest: dict[str, Any]) -> None:
     try:
         from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
-        profile = resolve_aws_profile(default="agent_platform")
+        profile = resolve_aws_profile()
         session = boto3.Session(profile_name=profile) if profile else boto3.Session()
         client = session.client("s3", region_name="eu-west-2")
         sha = manifest.get("sha", "unknown")

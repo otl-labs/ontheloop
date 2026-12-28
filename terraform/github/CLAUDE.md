@@ -63,11 +63,7 @@ The required status checks are pinned to the LIVE check-run names (`pr-validate`
 `terraform-validate`) from `.github/workflows/ci.yml` jobs. Do not change these to the
 placeholder `validate (pre)`. A wrong name silently provides no gate or locks out all merges.
 
-## Fork pull request approval (manual step post-apply)
+## Fork pull request approval (set by hand)
 
-The `github_workflow_repository_permissions` resource sets the default workflow token to read-only
-and disables GitHub Actions PR self-approval. The strict "fork PR approval = all outside
-collaborators" policy is NOT exposed by the Terraform provider v6 and must be set manually
-after apply:
-- Repo Settings -> Actions -> General -> Fork pull request workflows from outside collaborators
-- Select: "Require approval for all outside collaborators"
+The provider cannot set it; keep "Require approval for all outside collaborators". Row `fork_pr_approval` of
+`config/change_surface/github/settings_coverage.yaml` holds its UI path and check, as every hand-set row does.

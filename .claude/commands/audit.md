@@ -29,8 +29,7 @@ another model, note it in the Step 5 presentation and the Step 9 message.*
 bin/venv-python -m scripts.session.preflight
 ```
 
-Read `logs/.preflight-report.json` (branch, creds, and cache freshness feed recon; the
-recommendations cache preflight refreshes feeds Step 4's dedup pointers). If preflight fails on
+Read `ontheloop/.local/logs/.preflight-report.json` (branch, creds, and cache freshness feed recon). If preflight fails on
 creds/egress, proceed anyway -- recon degrades to best-effort dedup pointers, and the generated
 prompt's mandatory SETUP section carries the pinned degraded-dedup escape hatch either way (see
 the skill's anatomy row 5).
@@ -132,7 +131,7 @@ the event-driven flow from `docs/contracts/git-ops.yaml`:
 4. `mcp__github__subscribe_pr_activity(...)` and end the turn -- CI completion arrives as a
    webhook event.
 5. On green wake: confirm check runs via `mcp__github__pull_request_read`, then
-   `mcp__github__merge_pull_request(..., merge_method="squash")` +
+   `bin/venv-python -m scripts.session.merge_pr --pr N --sha <head>` +
    `mcp__github__unsubscribe_pr_activity(...)`.
 
 ## Step 9: Confirm and Hand Off

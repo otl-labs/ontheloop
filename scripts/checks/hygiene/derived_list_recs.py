@@ -109,7 +109,9 @@ def load_result(path: str) -> dict[str, Any]:
 
 
 def acceptance_for(path: str) -> str:
-    return f"bin/venv-python -m scripts.checks.hygiene.derived_list_scan --assert-dispositioned {path}"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('code-smell', '--assert-dispositioned')} {path}"
 
 
 def rec_fields(entry: dict[str, Any]) -> dict[str, Any]:

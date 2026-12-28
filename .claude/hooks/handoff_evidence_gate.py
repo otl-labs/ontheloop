@@ -12,11 +12,11 @@ and decision logic lives in scripts/session/ -- this file never re-implements it
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
+_SHELL_TOOLS = ("Bash", "Monitor")
 _MCP_TOOLS = {
     "mcp__github__create_pull_request",
     "mcp__github__push_files",
@@ -27,6 +27,11 @@ _MCP_TOOLS = {
     "mcp__github-full__create_or_update_file",
     "mcp__github-full__delete_file",
 }
+
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
 
 
 def _print_warn(message: str) -> None:
@@ -63,13 +68,12 @@ def _handle_bash(tool_input: dict) -> int:
     return 0
 
 
-def _handle_mcp(tool_name: str, tool_input: dict) -> int:
-    from scripts.checks import _common
+def _handle_mcp(tool_name: str, tool_input: dict, root: Path) -> int:
     from scripts.session.handoff_evidence import decide_pr, decide_remote_write
 
     if tool_name.endswith("create_pull_request"):
         head = tool_input.get("head") or ""
-        verdict = decide_pr(Path.cwd(), head, _common.ROOT)
+        verdict = decide_pr(Path.cwd(), head, root)
     else:
         branch = tool_input.get("branch") or ""
         if tool_name.endswith("delete_file"):
@@ -79,7 +83,7 @@ def _handle_mcp(tool_name: str, tool_input: dict) -> int:
         else:  # push_files
             files = tool_input.get("files") or []
             paths = [f.get("path") or "" for f in files if isinstance(f, dict)]
-        verdict = decide_remote_write(_common.ROOT, branch, [p for p in paths if p])
+        verdict = decide_remote_write(root, branch, [p for p in paths if p])
 
     if verdict.kind == "deny":
         sys.stderr.write(f"handoff-evidence-gate: {verdict.rule}: {verdict.message}\n")
@@ -95,11 +99,17 @@ def main() -> int:
         tool_name = payload.get("tool_name", "")
         tool_input = payload.get("tool_input") or {}
 
-        if tool_name in ("Bash", "Monitor"):
+        if tool_name not in _SHELL_TOOLS and tool_name not in _MCP_TOOLS:
+            return 0
+        root = _project_dir()
+        if root is None:
+            sys.stderr.write("handoff-evidence-gate: unavailable: CLAUDE_PROJECT_DIR is unset or not an absolute path\n")
+            return 2
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        if tool_name in _SHELL_TOOLS:
             return _handle_bash(tool_input)
-        if tool_name in _MCP_TOOLS:
-            return _handle_mcp(tool_name, tool_input)
-        return 0
+        return _handle_mcp(tool_name, tool_input, root)
     except Exception as exc:  # noqa: BLE001 - main() wraps everything, fail closed
         sys.stderr.write(f"handoff gate error: {type(exc).__name__}\n")
         return 2

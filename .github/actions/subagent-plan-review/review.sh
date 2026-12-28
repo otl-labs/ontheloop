@@ -170,7 +170,9 @@ case "$VERDICT" in
     [ -n "${REASON// /}" ] || REASON="(no reason given)"
     echo "[SUBAGENT-REVIEW] REVISE reason: ${REASON}" >&2
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-      printf '\n## Subagent review REVISE\n\n`[SUBAGENT-REVIEW] REVISE reason: %s`\n' "$(printf '%s' "$REASON" | tr '`' "'")" >> "$GITHUB_STEP_SUMMARY"
+      BLOCK=$(python3 "${WORKSPACE_ROOT}/scripts/ci/review_verdict.py" --reason-block "$VERDICT_FILE" 2> /dev/null) || BLOCK=""
+      [ -n "$BLOCK" ] || BLOCK="\`[SUBAGENT-REVIEW] REVISE reason: $(printf '%s' "$REASON" | tr '`' "'")\`"
+      printf '\n## Subagent review REVISE\n\n%s\n' "$BLOCK" >> "$GITHUB_STEP_SUMMARY"
     fi
     echo "outcome=revise" >> "$GITHUB_OUTPUT"
     if [ "${REVISE_ROUTES:-}" = "true" ]; then

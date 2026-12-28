@@ -46,6 +46,10 @@ contract:
     re_ratification_owner: "human + plan-critique gate"
 
 amendment_log:
+  - {date: "2026-12-26", semantic_break: false, change_class: field_add, summary: "PLAN-new-paths-name-their-row (rec-5819): a trigger may carry uncovered_by; two rules name the release classification table."}
+  - {date: "2026-12-26", semantic_break: false, change_class: prose_improvement, summary: "PLAN-prefixed-code-paths-found (rec-7067): one finding says test files; no rule changes."}
+  - {date: "2026-12-21", semantic_break: false, change_class: field_add, summary: "PLAN-plan-lint-premerge-walk-shard (rec-6284): derived_findings gains the gating row premerge_walk_shard."}
+  - {date: "2026-12-21", semantic_break: false, change_class: field_add, summary: "PLAN-coverage-home-scope-lint (rec-6283): derived_findings gains the gating rows coverage_home_missing and coverage_home_unscoped."}
   - date: "2026-12-18"
     semantic_break: false
     change_class: field_add
@@ -177,6 +181,41 @@ registration_surfaces:
       - label: "ci_rca_taxonomy workflows map row"
         path_template: "ontheloop/ci_rca/taxonomy.yaml"
 
+  new_path_without_release_row:
+    purpose: >-
+      Every tracked path resolves to a row of docs/contracts/release-classification.yaml, or validate_release_classification fails the build.
+      A new contract, skill, command, root file or top-level folder has none until its own change adds it, so the table must be in scope.
+      uncovered_by makes a trigger count only for a path that a listing does not cover: listing is the file, entries the places in it that
+      hold paths (dotted keys, `*` for every value of a mapping; a mapping is read by its keys), and exact_only a place that lists folders
+      where only a path's own entry counts. An entry ending in / covers all below it. The listing is read from the checkout that holds
+      this map, never from the plan's own tree.
+    reason: "a new path that no row of that table covers"
+    trigger:
+      file_pattern: '.'
+      action: Create
+      uncovered_by:
+        listing: docs/contracts/release-classification.yaml
+        entries: [files, directories]
+        exact_only: exact_only
+    requires:
+      - label: "release classification row"
+        path_template: "docs/contracts/release-classification.yaml"
+
+  new_config_file_without_home:
+    purpose: >-
+      Every config/ file has one home in the same table's destinations ledger (Decision 301 cl.2). The count of entries outside the stays home
+      never rises, so a new file that is not this repository's own deployment or development file belongs outside config/.
+    reason: "a new config/ file with no entry in that table's destinations"
+    trigger:
+      file_pattern: '^config/'
+      action: Create
+      uncovered_by:
+        listing: docs/contracts/release-classification.yaml
+        entries: ["destinations.paths.*"]
+    requires:
+      - label: "destinations entry"
+        path_template: "docs/contracts/release-classification.yaml"
+
 derived_findings:
   purpose: >-
     Obligations and headroom derived from repo state rather than a path_template. scripts.roadmap.plan_lint computes
@@ -209,6 +248,28 @@ derived_findings:
       finding: >-
         A Modify or Delete row on a test file a graduated shard names requires that shard in scope (retired by git mv
         to entries/deprecated/; check_id is immutable) or its check_id named in the plan as kept (rec-4754).
+    premerge_walk_shard:
+      gating: true
+      reads: verification_plan[] steps (command, expected_literals, graduation, after_merge), scope[] Create rows, the registry's entries/ folder
+      finding: >-
+        A non-after_merge step naming a registry shard its own plan's graduate step declares (admitted: <id>, or
+        load_entries with <id> quoted) fails the build at its own gate, because only the graduation walk writes that
+        shard after every pre-merge step passes. Exits: the shard is already on the base, its path is a Create row in
+        scope, or the step is post-deploy with after_merge true and an after_merge_reason (rec-6284).
+    coverage_home_missing:
+      gating: true
+      reads: scope[] Modify and Create .py rows under src/ or scripts/, scripts.test_coverage_checker.map_source_to_test
+      finding: >-
+        A governed source whose coverage home (map_source_to_test) does not exist on disk and has no Create row in scope
+        fails the full tier's per-file coverage gate; put the home in scope as a Create row (rec-6283).
+    coverage_home_unscoped:
+      gating: true
+      reads: scope[], test_obligations[].source, test_selector and command, the plan text
+      finding: >-
+        A test obligation on a governed source whose selector or command names test files none of which is the
+        source's coverage home, while the home is neither in scope nor named as "<home> kept", gates on a pattern in the
+        plan's own fields that predicts a coverage shortfall, not on a certain failure. Discharge by putting the home in
+        scope or writing "<home> kept" when existing tests reach the new lines (rec-6283, rec-4989).
     size_headroom:
       gating: false
       reads: config/sloc_budgets.yaml, config/structural_size_budgets.yaml and its classes, config/prose_budgets.yaml

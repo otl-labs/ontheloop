@@ -14,6 +14,11 @@ from scripts.checks import _common, registry
 CONTRACT_PATH = Path("docs/contracts/github-actions-evidence.yaml")
 _REQUIRED_CLASSES = {"ephemeral_handoff", "ordinary_ci", "governed_deployment", "security_evidence"}
 _SAFE_IDENTIFIER = re.compile(r"^[A-Z][A-Z0-9_]{5,80}$")
+_LOCAL_ACTION = re.compile(r"^\./(?:\.dispatch-tooling/)?(\.github/actions/[^@]+?)/?$")
+_TERRAFORM_USES = ("hashicorp/setup-terraform@", ".github/actions/fetch-saved-plan", ".github/actions/materialise-tfvars")
+_TERRAFORM_RUN = re.compile(r"\bterraform\s+(?:-\S+\s+)*(?:init|plan|apply|show|state|output)\b")
+_SHARING_USES = ("actions/upload-", "actions/cache@", "actions/cache/save@")
+_OWN_FOLDER = re.compile(r"\$\{\{ runner\.temp \}\}/[a-z0-9-]+")
 _SECRET_SHAPES = re.compile(r"(?i)(?:aws|secret|token|password|credential)[_-]?[a-z0-9]{8,}|\d{12}|https?://[^/\s]+@")
 
 
@@ -180,13 +185,83 @@ def _validate_uploads(root: Path, contract: dict[str, Any]) -> int:
     return len(actual)
 
 
+def _expanded_steps(root: Path, steps: list[dict[str, Any]], seen: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """steps, each followed by the steps of the local composite action it uses, to any depth."""
+    expanded: list[dict[str, Any]] = []
+    for step in steps:
+        expanded.append(step)
+        local = _LOCAL_ACTION.match(str(step.get("uses", "")))
+        if local is None or local.group(1) in seen:
+            continue
+        manifests = [path for name in ("action.yml", "action.yaml") if (path := root / local.group(1) / name).is_file()]
+        if not manifests:
+            raise ValueError(f"local action has no manifest: {step['uses']}")
+        runs = _load_yaml(manifests[0]).get("runs", {})
+        expanded += _expanded_steps(root, _steps(runs), seen | {local.group(1)})
+    return expanded
+
+
+def _runs_terraform(step: dict[str, Any]) -> bool:
+    uses = str(step.get("uses", ""))
+    return any(name in uses for name in _TERRAFORM_USES) or bool(_TERRAFORM_RUN.search(str(step.get("run", ""))))
+
+
+def _shares_files(step: dict[str, Any]) -> bool:
+    uses = str(step.get("uses", ""))
+    return uses.startswith(_SHARING_USES) or ("/setup-" in uses and bool((step.get("with") or {}).get("cache")))
+
+
+def _is_named_upload(step: dict[str, Any], names: list[Any]) -> bool:
+    settings = step.get("with", {})
+    return (
+        str(step["uses"]).startswith("actions/upload-artifact@")
+        and settings.get("name") in names
+        and _OWN_FOLDER.fullmatch(str(settings.get("path"))) is not None
+    )
+
+
+def _validate_terraform_jobs(root: Path, contract: dict[str, Any]) -> None:
+    """A job that runs Terraform holds plan and state files: it saves no cache and uploads only what the contract names.
+
+    Known residual: a job whose steps, local actions included, name neither setup-terraform nor a terraform command is not
+    recognised, such as one whose script runs terraform itself.
+    """
+    names = contract.get("terraform_job_uploads")
+    if not isinstance(names, list):
+        raise ValueError("terraform_job_uploads must be a list of artifact names")
+    found = False
+    used: set[str] = set()
+    for path in sorted((root / ".github/workflows").glob("*.yml")):
+        for job_key, job in _load_yaml(path).get("jobs", {}).items():
+            steps = _expanded_steps(root, _steps(job))
+            if not any(_runs_terraform(step) for step in steps):
+                continue
+            found = True
+            for step in steps:
+                if not _shares_files(step):
+                    continue
+                if not _is_named_upload(step, names):
+                    raise ValueError(
+                        f"a job that runs Terraform shares files: {path.name}:{job_key} uses {step['uses']}. A plan file goes "
+                        "through the private bucket; any other artifact is named in terraform_job_uploads and comes from a "
+                        "folder of its own under runner.temp"
+                    )
+                used.add(step["with"]["name"])
+    if not found:
+        raise ValueError("no job that runs Terraform was found")
+    if used != set(names):
+        raise ValueError(f"terraform_job_uploads names no such upload: {sorted(set(names) - used)}")
+
+
 def validate_contract(root: Path) -> int:
     """Validate the evidence contract against root's workflows; return the number of governed jobs
     plus actual artifact-upload steps validated (the check's examined() count)."""
     contract = _load_yaml(root / CONTRACT_PATH)
     _validate_classes(contract)
     _validate_s1(root, contract)
-    return _validate_jobs(root, contract) + _validate_uploads(root, contract)
+    validated = _validate_jobs(root, contract) + _validate_uploads(root, contract)
+    _validate_terraform_jobs(root, contract)
+    return validated
 
 
 @registry.register("validate_actions_evidence", owner="platform")

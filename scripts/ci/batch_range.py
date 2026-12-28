@@ -16,7 +16,8 @@ import statistics
 import sys
 import time
 import urllib.parse
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -47,6 +48,7 @@ NOTICE_TITLE = "full-tier-range"
 RANGE_STEP = "Resolve batch range"
 ALARM_STEP = "File batch alarms"
 CLOSURE_JOB = "trailer-closure"
+READERS = 8
 _ABORTED = ("timed_out", "cancelled")
 _LIVE = ("in_progress", "completed")
 
@@ -79,7 +81,7 @@ def oldest_uncovered(git: Git, last_green: Optional[str], head: str, now: float)
 
 
 def resolve(api: Any, git: Git, head: str, now: float) -> dict[str, Any]:
-    rng = range_context.compute_range(api, git, head, range_context.CI_SLUG)
+    rng = range_context.compute_range(api, git, head, range_context.CI_SLUG, settled=True)
     record: dict[str, Any] = {
         **rng,
         "last_green": None,
@@ -148,29 +150,51 @@ def cmd_check(args: argparse.Namespace, api: Any = None, git: Optional[Git] = No
 
 def _pages(api: Any, path: str, key: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for page in range(1, 40):
+    for page in range(1, 11):
         batch = api.get(f"{path}&per_page=100&page={page}").get(key, [])
         out += batch
         if len(batch) < 100:
-            break
-    return out
+            return out
+    raise GateError(f"GitHub lists at most 1000 results a query, and this one is full: {path}")
 
 
 def _ts(value: Optional[str]) -> Optional[float]:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() if value else None
 
 
-def _attempt1_job(api: Any, run: dict[str, Any]) -> Optional[dict[str, Any]]:
-    if int(run.get("run_attempt") or 1) == 1:
-        path = f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
-    else:
-        path = f"actions/runs/{run['id']}/attempts/1/jobs?per_page=100"
-    jobs = api.get(path).get("jobs", [])
-    return next((j for j in jobs if j.get("name") == FULL_TIER_JOB), None)
+def _main_jobs(api: Any, run: dict[str, Any]) -> list[dict[str, Any]]:
+    """The run's main-validate jobs with their notices, oldest attempt first, without the finished copy a partial re-run
+    carries over."""
+    last = int(run.get("run_attempt") or 1)
+    found = []
+    for attempt in range(1, last + 1):
+        tail = "jobs?filter=latest" if last == 1 else f"attempts/{attempt}/jobs?"
+        jobs = api.get(f"actions/runs/{run['id']}/{tail}&per_page=100").get("jobs", [])
+        job = next((j for j in jobs if j.get("name") == FULL_TIER_JOB), None)
+        done, created = _ts((job or {}).get("completed_at")), _ts((job or {}).get("created_at"))
+        if job and not (done and created and done < created):
+            note = _notice(api, job["id"]) if _kind(job) == "started" else {}
+            found.append({**job, "run_attempt": attempt, "note": note})
+    return found
+
+
+def _first_attempt(jobs: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    return next((j for j in jobs if j["run_attempt"] == 1), None)
+
+
+def _settled(jobs: list[dict[str, Any]], when: float) -> bool:
+    """Whether a settled read at `when` counts the run: its newest attempt by then had finished the full tier, not aborted."""
+    seen = [j for j in jobs if (_ts(j.get("created_at")) or 0) <= when]
+    step = (lg._step(seen[-1], FULL_TIER_STEP) if seen else None) or {}
+    ended = _ts(step.get("completed_at"))
+    if ended is None or ended > when or step.get("conclusion") in (None, "skipped", *_ABORTED):
+        return False
+    closed = _ts(seen[-1].get("completed_at"))
+    return not (seen[-1].get("conclusion") in _ABORTED and closed is not None and closed <= when)
 
 
 def _kind(job: Optional[dict[str, Any]]) -> str:
-    """batched_out, plans_only, aborted, started or none for an attempt-1 main-validate job."""
+    """batched_out, plans_only, aborted, started or none for one attempt's main-validate job."""
     if job is None:
         return "none"
     step = lg._step(job, FULL_TIER_STEP)
@@ -208,83 +232,129 @@ def _minutes(start: Optional[str], end: Optional[str]) -> float:
 
 
 def _window_runs(api: Any, since: str, until: str) -> list[dict[str, Any]]:
-    query = urllib.parse.urlencode({"event": "push", "branch": "main", "created": f"{since}..{until}"})
-    runs = _pages(api, f"actions/workflows/ci.yml/runs?{query}", "workflow_runs")
-    return sorted(runs, key=lambda r: str(r.get("created_at", "")))
+    """ci.yml's push runs on main, oldest first, read a day at a time (GitHub lists at most 1000 runs a query)."""
+    start, end = _ts(since) or 0.0, _ts(until) or 0.0
+    found: dict[int, dict[str, Any]] = {}
+    while start < end:
+        stop = min(start + 86400, end)
+        span = "..".join(datetime.fromtimestamp(x, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for x in (start, stop))
+        query = urllib.parse.urlencode({"event": "push", "branch": "main", "created": span})
+        found.update({r["id"]: r for r in _pages(api, f"actions/workflows/ci.yml/runs?{query}", "workflow_runs")})
+        start = stop
+    return sorted(found.values(), key=lambda r: (str(r.get("created_at", "")), r["id"]))
 
 
 def cmd_observe(args: argparse.Namespace, api: Any = None, git: Optional[Git] = None) -> int:
     api = api or GithubApi()
-    until = args.until or datetime.now().astimezone().isoformat()
+    until = args.until or datetime.now(timezone.utc).isoformat()
     try:
-        if args.first:
-            return _observe_first(api, _window_runs(api, args.since, until))
-        return _observe_window(api, _window_runs(api, args.since, until), args)
+        runs = _window_runs(api, args.since, until)
+        return _observe_first(api, runs) if args.first else _observe_window(api, git or Git(), runs, args)
     except GateError as exc:
         print(f"observe=error {exc}")
         return 1
 
 
-def _observe_window(api: Any, runs: list[dict[str, Any]], args: argparse.Namespace) -> int:
+def _chain(runs: list[dict[str, Any]], jobs: dict[int, list[dict[str, Any]]], started: list[dict[str, Any]]) -> bool:
+    """Every started run recorded the prev a settled read saw while its range step ran: the nearest earlier run whose newest
+    attempt by then had finished its full tier. A link that attempt-1 order alone would not give is printed."""
+    at = {str(r.get("head_sha")): i for i, r in enumerate(runs)}
+    ok, before = True, None
+    for run in started:
+        prev = run["note"].get("prev")
+        reads = [t for t in (_ts(run["read"].get(k)) for k in ("started_at", "completed_at")) if t is not None]
+        earlier = runs[: at[run["head"]]][::-1]
+        seen = {next((str(r["head_sha"]) for r in earlier if _settled(jobs[r["id"]], t)), None) for t in reads}
+        if not (prev in seen if prev in at else prev and None in seen):
+            ok = False
+            print(f"chain_break run={run['run']} recorded_prev={prev} expected={sorted(map(str, seen))}")
+        elif before and prev != before:
+            print(f"chain_moved run={run['run']} recorded_prev={prev} attempt1_prev={before}")
+        before = run["head"]
+    return ok
+
+
+def _accounted(git: Git, tiers: list[dict[str, Any]]) -> int:
+    """Count main's own first-parent commits, from the first recorded prev to the last finished head, by the finished run
+    that holds each; returns how many no finished run holds."""
+    order = git.out("rev-list", "--first-parent", "--reverse", "origin/main").split()
+    pos = {sha: i for i, sha in enumerate(order)}
+    held: dict[int, str] = {}
+    low, high = len(order), -1
+    for tier in sorted((t for t in tiers if t["step"].get("completed_at")), key=lambda t: str(t["step"]["completed_at"])):
+        head, prev = pos.get(tier["head"]), pos.get(str(tier["note"].get("prev")))
+        if head is None:
+            raise GateError(f"{tier['head']} is not on origin/main here; git fetch origin main")
+        low, high = min(low, head if prev is None else prev + 1), max(high, head)
+        for i in range(head + 1 if prev is None else prev + 1, head + 1):
+            held.setdefault(i, str(tier["step"]["conclusion"]))
+    items = range(low, high + 1)
+    passed, lost = sum(held.get(i) == "success" for i in items), [i for i in items if i not in held]
+    print(f"items={len(items)} passed={passed} red={len(items) - passed - len(lost)} unaccounted={len(lost)}")
+    for i in lost:
+        print(f"unaccounted_merge commit={order[i]}")
+    return len(lost)
+
+
+def _observe_window(api: Any, git: Git, runs: list[dict[str, Any]], args: argparse.Namespace) -> int:
     counts = {"started": 0, "plans_only": 0, "aborted": 0, "batched_out": 0, "none": 0}
     spans: list[tuple[float, float]] = []
-    started: list[dict[str, Any]] = []
+    tiers: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(READERS) as pool:
+        jobs = dict(zip([r["id"] for r in runs], pool.map(lambda r: _main_jobs(api, r), runs)))
     runner_min = 0.0
     for run in runs:
-        job = _attempt1_job(api, run)
-        kind = _kind(job)
-        counts[kind] += 1
+        job = _first_attempt(jobs[run["id"]])
+        counts[_kind(job)] += 1
+        if _kind(job) == "aborted":
+            print(f"aborted_run run={run['id']} head={run.get('head_sha')}")
         if job and job.get("runner_id") and job.get("started_at"):
             end = _ts(job.get("completed_at")) or time.time()
             spans.append((_ts(job["started_at"]) or end, end))
             runner_min += _minutes(job.get("started_at"), job.get("completed_at"))
-        if kind == "started" and job:
-            note = _notice(api, job["id"])
-            step = lg._step(job, FULL_TIER_STEP) or {}
-            started.append(
-                {
-                    "run": run["id"],
-                    "head": run.get("head_sha"),
-                    "note": note,
-                    "commits": int(note.get("commits", 1)),
-                    "conclusion": step.get("conclusion"),
-                    "minutes": _minutes(step.get("started_at"), step.get("completed_at")),
-                }
-            )
-    chain_ok, overlap = True, _max_overlap(spans)
-    for prior, run in zip(started, started[1:]):
-        if run["note"].get("prev") != prior["head"] and not args.baseline:
-            chain_ok = False
-            print(f"chain_break run={run['run']} recorded_prev={run['note'].get('prev')} expected={prior['head']}")
-    merges = len(runs)
+        for each in jobs[run["id"]]:
+            if _kind(each) == "started":
+                tiers.append(
+                    {
+                        "run": run["id"],
+                        "head": str(run.get("head_sha")),
+                        "attempt": each["run_attempt"],
+                        "note": each["note"],
+                        "read": lg._step(each, RANGE_STEP) or {},
+                        "step": lg._step(each, FULL_TIER_STEP) or {},
+                    }
+                )
+    started = [t for t in tiers if t["attempt"] == 1]
+    overlap, merges = _max_overlap(spans), len(runs)
+    chain_ok = args.baseline or _chain(runs, jobs, started)
     print(f"window since={args.since} runs={merges} baseline={args.baseline}")
     print(f"started={counts['started']} plans_only_runs={counts['plans_only']} aborted_runs={counts['aborted']}")
     print(f"batched_out={counts['batched_out']} max_overlap={overlap} prev_chain_ok={chain_ok} merges={merges}")
-    sizes = [s["commits"] for s in started]
-    print(f"median_batch={statistics.median(sizes) if sizes else 0}")
+    sizes = [int(s["note"].get("commits", 1)) for s in started]
+    print(f"median_batch={statistics.median(sizes) if sizes else 0} largest_batch={max(sizes, default=0)}")
     print(f"runner_minutes_per_merge={runner_min / merges if merges else 0:.2f}")
-    for s in started:
-        if s["commits"] > 1:
-            print(f"multi_merge_run run={s['run']} commits={s['commits']} full_tier={s['conclusion']}")
-            if s["conclusion"] != "success":
-                print(f"multi_merge_non_success run={s['run']} full_tier={s['conclusion']}")
+    minutes = [_minutes(s["step"].get("started_at"), s["step"].get("completed_at")) for s in started]
+    for s, size in zip(started, sizes):
+        if size > 1:
+            print(f"multi_merge_run run={s['run']} commits={size} full_tier={s['step'].get('conclusion')}")
+            if s["step"].get("conclusion") != "success":
+                print(f"multi_merge_non_success run={s['run']} full_tier={s['step'].get('conclusion')}")
     for size in sorted(set(sizes)):
-        mins = sorted(s["minutes"] for s in started if s["commits"] == size)
+        mins = sorted(m for m, n in zip(minutes, sizes) if n == size)
         print(f"full_tier_minutes commits={size} n={len(mins)} p50={statistics.median(mins):.1f} max={mins[-1]:.1f}")
     if args.baseline:
         if counts["started"] < 50:
             print(f"SHORTFALL started={counts['started']} is under the 50 the baseline needs")
         return 0
-    return 0 if overlap <= 1 and chain_ok else 1
+    return 0 if _accounted(git, tiers) == 0 and overlap <= 1 and chain_ok else 1
 
 
 def _observe_first(api: Any, runs: list[dict[str, Any]]) -> int:
     for run in runs:
-        job = _attempt1_job(api, run)
+        job = _first_attempt(_main_jobs(api, run))
         if _kind(job) not in ("started", "aborted") or job is None:
             continue
         step = lg._step(job, RANGE_STEP) or {}
-        note = _notice(api, job["id"])
         arts = api.get(f"actions/runs/{run['id']}/artifacts?per_page=100").get("artifacts", [])
         listed = any(a.get("name") == RECORD_ARTIFACT for a in arts)
         jobs = api.get(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100").get("jobs", [])
@@ -292,7 +362,7 @@ def _observe_first(api: Any, runs: list[dict[str, Any]]) -> int:
         alarm = (lg._step(closure, ALARM_STEP) if closure else None) or {}
         done = alarm.get("status") == "completed"
         print(
-            f"first_run={run['id']} range_step={step.get('conclusion')} notice={note} "
+            f"first_run={run['id']} range_step={step.get('conclusion')} notice={job['note']} "
             f"artifact_listed={listed} alarm_step={alarm.get('conclusion')}"
         )
         return 0 if step.get("conclusion") == "success" and listed and done else 1

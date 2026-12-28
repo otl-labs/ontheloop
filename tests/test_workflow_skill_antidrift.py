@@ -124,11 +124,10 @@ def test_closure_obligation_requires_caller_disposition() -> None:
 
 
 def test_plan_workflow_invokes_obligations_once_at_alignment_sign_off() -> None:
-    """`plan_obligations` runs once author-side, at the alignment sign-off, against a draft written OUTSIDE the repo.
+    """`plan_obligations` runs once author-side, at the alignment sign-off, on the tracked draft.
 
-    The draft path must stay outside `docs/plans/`: `{slug}` is not derived until Step 7, and a
-    Write to the tracked plan path while on `main` is denied by `.claude/hooks/never_on_main.py`
-    two steps before Step 7's designed clean STOP.
+    Step 6 writes the draft into `docs/plans/` only after Step 7's branch check, so nothing tracked is
+    written on `main` (`.claude/hooks/never_on_main.py` would deny it) before that clean STOP.
     """
     workflow = _PLAN_CMD.read_text(encoding="utf-8")
     assert workflow.count("scripts.roadmap.plan_obligations") == 1
@@ -136,8 +135,7 @@ def test_plan_workflow_invokes_obligations_once_at_alignment_sign_off() -> None:
     assert "plan_obligations" not in step4
     step6 = workflow[workflow.index("## Step 6") : workflow.index("## Step 7")]
     assert "scripts.roadmap.plan_obligations" in step6
-    assert "a scratch path outside the repo" in step6
-    assert "--plan docs/plans/" not in step6
+    assert step6.index("run Step 7's branch check") < step6.index("docs/plans/")
 
 
 def test_plan_context_block_cap_is_declared_on_both_surfaces() -> None:

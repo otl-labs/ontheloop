@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -194,8 +195,14 @@ def test_enrich_sets_plan_cites_and_final_plan_text() -> None:
     def show(rev_: str, path: str) -> str | None:
         return texts.get(rev_) if path == PLAN_PATH else None
 
+    cited = int(REAL_PLAN["cites"][0].removeprefix("dec:").split("#")[0])
+    moved = dataclasses.replace(TREE, decision_hashes={**TREE.decision_hashes, cited: "moved"})
+
+    def trees(sha: str) -> plan_fingerprint.Tree:
+        return moved if sha == "h2" else TREE
+
     facts = pr(1, [head("h1", 100.0, [], []), head("h2", 200.0, [], [])])
-    plan_pairing.enrich(facts, SCOUT, "decision_scout", show, lambda _b: TREE, {})
+    plan_pairing.enrich(facts, SCOUT, "decision_scout", show, trees, {})
     expected = tuple(sorted({c.split("#")[0] for c in REAL_PLAN["cites"]}))
     assert facts.heads[0].plan_cites == expected
     assert facts.heads[1].skip_reason == "stale_scout" and facts.heads[1].plan_cites == ()

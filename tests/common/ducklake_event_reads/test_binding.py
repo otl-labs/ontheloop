@@ -208,3 +208,50 @@ def test_persona_binding_fails_closed_without_the_registry_list(monkeypatch: pyt
     with pytest.raises(rt.DuckLakeRuntimeError) as raised:
         ev.bind_values(_PERSONAS, {"persona": "all", **_PERSONA_WINDOW})
     assert not isinstance(raised.value, ev.EventReadInputError)
+
+
+def test_optional_params_may_be_omitted_and_bind_none() -> None:
+    entry = dataclasses.replace(_CONTENT, params=(*_CONTENT.params, "offset_tag"), optional_params=("offset_tag", "max_bytes"))
+    base = {k: v for k, v in _content_params().items() if k != "max_bytes"}
+    values = ev.bind_values(entry, base)
+    assert values["max_bytes"] is None and values["parser_version"] == 3 and "offset_tag" not in values
+    assert ev.bind_values(entry, {**base, "max_bytes": None})["max_bytes"] is None
+    assert ev.bind_values(entry, {**base, "max_bytes": 7})["max_bytes"] == 7
+    with pytest.raises(ev.EventReadInputError):
+        ev.bind_values(entry, {k: v for k, v in base.items() if k != "producer"})
+    with pytest.raises(ev.EventReadInputError):
+        ev.bind_values(entry, {**base, "stray": 1})
+    schema = ev._described_params(entry)
+    assert "max_bytes" not in schema["required"] and "producer" in schema["required"]
+
+
+def test_list_param_refuses_unknown_duplicate_and_empty_without_echo() -> None:
+    entry = dataclasses.replace(
+        _CONTENT, params=(*_CONTENT.params, "kinds"), optional_params=("kinds",), list_params={"kinds": ("a", "b")}
+    )
+    ok = ev.bind_values(entry, _content_params(kinds=["a", "b"]))
+    assert ok["kinds"] == ["a", "b"] and ev.bind_values(entry, _content_params())["kinds"] is None
+    for bad in ([], ["a", "a"], ["zzz"], "a", [1]):
+        with pytest.raises(ev.EventReadInputError) as caught:
+            ev.bind_values(entry, _content_params(kinds=bad))
+        assert "'kinds'" in str(caught.value) and "zzz" not in str(caught.value)
+    assert ev._described_params(entry)["properties"]["kinds"] == {
+        "type": "array",
+        "items": {"type": "string", "enum": ["a", "b"]},
+    }
+
+
+def test_existing_verbs_read_version_unchanged() -> None:
+    for verb, entry in verbs.EVENT_READS.items():
+        assert not entry.optional_params and not entry.list_params
+        assert ev.extra_definition(entry) == {}, verb
+    with_extra = dataclasses.replace(_CONTENT, optional_params=("max_bytes",))
+    assert ev.extra_definition(with_extra) == {"optional_params": ["max_bytes"]}
+    from src.common.ducklake_content_read_verbs import CONTENT_READS
+
+    sliced = CONTENT_READS["transcript_slice_masked"]
+    assert ev.extra_definition(sliced)["list_params"]["purposes"][0] == "prompt"
+    assert ev.bind_values(sliced, {"session_id": _SESSION, "around_event_id": _EVENT})["around_event_id"] == _EVENT
+    with pytest.raises(ev.EventReadInputError) as caught:
+        ev.bind_values(sliced, {"session_id": _SESSION, "around_event_id": "not-a-ulid"})
+    assert "'around_event_id'" in str(caught.value) and "not-a-ulid" not in str(caught.value)

@@ -11,7 +11,8 @@ import yaml
 
 from scripts.ci import batch_alarm as ba
 from scripts.ci import batch_range as br
-from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command, registered_probe
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
 
 URL = "https://github.com/o/r/actions/runs/9"
 CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "full-tier-range.yaml"
@@ -121,10 +122,12 @@ def test_plans_only_success_after_red_closes_nothing() -> None:
 
 
 def test_unreadable_alarm_fields_file_and_close_nothing(capsys: pytest.CaptureFixture) -> None:
-    p = Portal()
-    rec = record(alarm_fields="unreadable", aborted=["h1"], last_green=None)
-    assert run(rec, p, [open_rec("batch_aborted", "class=batch_aborted aborted=h1")], result="success") == "noop"
-    assert p.calls == [] and "unreadable" in capsys.readouterr().out
+    absent = record(aborted=["h1"], last_green=None)
+    del absent["alarm_fields"]
+    for rec in (absent, *(record(alarm_fields=v, aborted=["h1"], last_green=None) for v in ("unreadable", "partly"))):
+        p = Portal()
+        assert run(rec, p, [open_rec("batch_aborted", "class=batch_aborted aborted=h1")], result="success") == "noop"
+        assert p.calls == [] and "unreadable" in capsys.readouterr().out
 
 
 def test_rerun_attempt_neither_files_nor_closes() -> None:
@@ -155,8 +158,11 @@ def test_missing_record_is_a_noop(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 def test_build_fields_pass_the_portal_write_gate() -> None:
     from tests.fixtures.portal_gate import assert_portal_gate_clean
 
-    for cls in ba.batch_range.ALARM_CLASSES:
+    tokens = {"batch_aborted": "--assert-covered", "last_green_stale": "--assert-fresh"}
+    assert set(tokens) == set(ba.batch_range.ALARM_CLASSES)
+    for cls, token in tokens.items():
         accept = ba.acceptance_for(cls, "abc1234")
+        assert accept.startswith(registered_probe(ba.ALARM_SOURCE, token))
         ok, why = lint_acceptance_command(accept, require_discrimination=True)
         assert ok, why
         fields = ba._fields(cls, f"class={cls} run={URL} {ba._WHY[cls]}", "abc1234")
@@ -174,6 +180,29 @@ def test_alarm_source_literal_matches_contract() -> None:
 def test_write_failure_propagates() -> None:
     with pytest.raises(RuntimeError):
         run(record(aborted=["h1"]), Portal(fail=True))
+
+
+def test_refused_aborted_close_does_not_skip_the_stale_class() -> None:
+    aborted = open_rec("batch_aborted", "class=batch_aborted aborted=h1 run=u")
+    stale = {**open_rec("last_green_stale", "class=last_green_stale x"), "id": "rec-9002"}
+    seen: list[str] = []
+
+    def portal(verb: str, payload: dict[str, Any]) -> None:
+        seen.append(f"{verb} {payload['id']}")
+        if payload["id"] == "rec-9001":
+            raise AcceptanceVerdictRefused("rec-9001: refused")
+
+    with pytest.raises(AcceptanceVerdictRefused, match="batch_aborted: rec-9001"):
+        ba.act(
+            record(),
+            main_validate_result="success",
+            plans_only="false",
+            run_attempt=1,
+            run_url=URL,
+            portal=portal,
+            rows=[aborted, stale],
+        )
+    assert seen == ["close rec-9001", "close rec-9002"]
 
 
 def test_classes_are_separate_episodes() -> None:

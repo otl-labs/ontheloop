@@ -272,8 +272,9 @@ def test_ci_step_shape() -> None:
     assert step["env"] == {"GH_TOKEN": "${{ github.token }}", "BASE_SHA": "${{ github.event.pull_request.base.sha }}"}
     assert step["run"].strip() == 'python -m scripts.ci.persona_image_pin verify --base "$BASE_SHA"'
     assert "run_persona" not in step["run"] and "persona_compute_host" not in step["run"]
-    assert set(job["permissions"]) - {"attestations"} == {"contents", "actions"}
+    assert set(job["permissions"]) - {"attestations"} == {"contents", "actions", "checks", "pull-requests"}
     assert job["permissions"]["contents"] == "read" and job["permissions"]["actions"] == "read"
+    assert job["permissions"]["checks"] == "read" and job["permissions"]["pull-requests"] == "read"
 
 
 def test_capacity_ledger_has_the_publish_row() -> None:

@@ -82,8 +82,8 @@ def test_precedence_flag_over_env_over_file(fixture_project: Path) -> None:  # n
     _clone(fixture_project, "ports: {ops_verbs: {function_url: {transport: function_url}}}\n")
     assert load(env={}).get(key).layer == "clone_file"
     (fixture_project / "ontheloop" / ".local" / "config.yaml").unlink()
-    with pytest.raises(SettingsError, match="ports.ops_verbs.function_url.transport"):
-        load(env={}).get(key)
+    got = load(env={}).get(key)
+    assert (got.value, got.layer) == ("function_url", "built_in_default")
 
     advisory = "gates.plan_critic.advisory_runs"
     assert load(env={}).get(advisory).layer == "built_in_default"
@@ -184,6 +184,57 @@ def test_load_fails_without_a_version_or_with_a_secret_in_the_clone(fixture_proj
     _clone(fixture_project, "ports: {change_surface: {github: {token: GITHUB_TOKEN}}}\n")
     with pytest.raises(SettingsError, match="ports.change_surface.github.token: a secret setting is never set"):
         load(env={})
+
+
+@pytest.mark.parametrize("name", ["project.yaml", ".local/config.yaml"])
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [(b"# caf\xe9\n", "cannot be read \\(UnicodeDecodeError\\)"), (b"project: {ref: 2026-13-45}\n", "cannot parse \\(line 1")],
+)
+def test_an_unusable_file_is_a_settings_error_that_names_it(
+    fixture_project: Path,  # noqa: F811
+    name: str,
+    body: bytes,
+    reason: str,
+) -> None:
+    target = fixture_project / "ontheloop" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(body)
+    with pytest.raises(SettingsError, match=f"{target.name}: {reason}"):
+        load(env={})
+
+
+def test_a_file_the_system_will_not_open_is_a_settings_error(
+    fixture_project: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schema = _live()
+
+    def refuse(self: Path, *args: Any, **kwargs: Any) -> str:
+        raise PermissionError(13, "denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    with pytest.raises(SettingsError, match="project.yaml: cannot be read \\(PermissionError\\)"):
+        load(env={}, schema=schema)
+
+
+def test_env_snapshot_is_taken_at_load(fixture_project: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    schema = _fixture_schema(_row("fixture.setting", "string", "OTL_FIXTURE_SETTING", "built_in", "built_in"))
+    monkeypatch.setenv("OTL_FIXTURE_SETTING", "at_load")
+    settings = load(schema=schema)
+    monkeypatch.setenv("OTL_FIXTURE_SETTING", "later")
+    assert settings.get("fixture.setting").value == "at_load"
+    assert load(schema=schema).get("fixture.setting").value == "later"
+
+
+@pytest.mark.parametrize("applies_when", [{"region": "eu"}, {"port": "catalog"}, None])
+def test_missing_with_an_unexpected_applies_when_raises_settings_error(
+    fixture_project: Path,  # noqa: F811
+    applies_when: Any,
+) -> None:
+    row = replace(_row("fixture.setting", "string", None, None, None), applies_when=applies_when)
+    with pytest.raises(SettingsError, match="fixture.setting: no value; .* its registry row does not say when it is required"):
+        load(env={}, schema=_fixture_schema(row)).get("fixture.setting")
 
 
 def test_clone_file_unknown_key_warns(fixture_project: Path, caplog: pytest.LogCaptureFixture) -> None:  # noqa: F811

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -128,3 +130,13 @@ def test_cli_writes_content_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert cli.main(_argv(tmp_path, out=tmp_path / "out2")) == 0
     assert not (tmp_path / "out2" / "content.jsonl").exists()
     assert (tmp_path / "out2" / "content_status.txt").read_text() == "absent\n"
+
+
+def test_the_bare_module_refuses_and_names_the_delivering_wrapper(tmp_path: Path) -> None:
+    proc = subprocess.run(
+        [sys.executable, "-m", "src.persona_hosts.local_container.cli", *_argv(tmp_path)],
+        cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=60,
+    )  # fmt: skip
+    assert proc.returncode == 2 and "scripts.personas.local_run" in proc.stderr
+    assert not (tmp_path / "out").exists()

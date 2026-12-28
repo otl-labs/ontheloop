@@ -201,6 +201,17 @@ def _governance(base: Path) -> str:
     return yaml.safe_dump(picked, sort_keys=False, allow_unicode=True)
 
 
+def main_context(base: Path, plan: dict[str, Any]) -> dict[str, str]:
+    """The critic's context fields that depend on main and the plan alone (the plan_critic carry hashes them)."""
+    return {
+        "project_context": _base_read(base, PROJECT_CONTEXT),
+        "north_star": _base_read(base, NORTH_STAR),
+        "roadmap_items": _roadmap_items(base, plan),
+        "affected_artifacts": _affected(plan),
+        "governance_contracts": _governance(base),
+    }
+
+
 def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     base = ctx.get("base_root") or materialise.execute.ROOT
     plan_paths = list(ctx.get("plan_paths") or [])
@@ -217,13 +228,9 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
         "approved_text": sidecar or "",
         "approved_text_record": _record(sidecar),
         "scope_files": _scope_files(base, plan, plan_text),
-        "project_context": _base_read(base, PROJECT_CONTEXT),
-        "north_star": _base_read(base, NORTH_STAR),
         "decisions": _base_read(base, DECISIONS),
-        "roadmap_items": _roadmap_items(base, plan),
         "plan_obligations": _plan_obligations(root, plan_paths[0]),
-        "affected_artifacts": _affected(plan),
-        "governance_contracts": _governance(base),
+        **main_context(base, plan),
     }
 
 

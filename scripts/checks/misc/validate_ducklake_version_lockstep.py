@@ -12,8 +12,8 @@ def validate_ducklake_version_lockstep(failed: list[str]) -> None:
 
     Checks:
     (a) requirements.in duckdb FLOOR == ">=<duckdb_version>" (sync_ducklake_version --check is clean),
-        AND the compiled requirements.txt duckdb PIN satisfies that floor -- moving the floor without
-        recompiling leaves the two halves of the cascade out of step.
+        AND the compiled requirements.txt duckdb PIN is exactly that version -- moving the floor without
+        recompiling, or upgrading the pin alone, leaves the two halves of the cascade out of step.
     (b) No hardcoded duckdb version literal in src/common/ducklake_runtime.py or scripts/build_lambda.py
         (both must reach the pin only via the loader, not a literal).
 
@@ -86,8 +86,9 @@ def validate_ducklake_version_lockstep(failed: list[str]) -> None:
 
 
 def _check_compiled_pin_satisfies_floor(failed: list[str]) -> None:
-    """Assert the compiled requirements.txt duckdb pin satisfies the requirements.in floor."""
+    """Assert the compiled requirements.txt duckdb pin equals the version the requirements.in floor names."""
     from packaging.requirements import Requirement  # noqa: PLC0415
+    from packaging.specifiers import SpecifierSet  # noqa: PLC0415
     from packaging.version import Version  # noqa: PLC0415
 
     floor = _sole_duckdb_line(_common.ROOT / "requirements.in")
@@ -105,8 +106,15 @@ def _check_compiled_pin_satisfies_floor(failed: list[str]) -> None:
             "pip-compile --strip-extras --output-file=requirements.txt requirements.in"
         )
         print(f"  FAIL: compiled duckdb pin {pinned} does not satisfy the requirements.in floor {specifier}.")
+    elif specifier != SpecifierSet(f">={pinned}"):
+        failed.append(
+            f"ducklake-version-lockstep: compiled requirements.txt pins duckdb=={pinned}, above the "
+            f"requirements.in floor duckdb{specifier}; the pin must equal duckdb_version in "
+            "config/lambda/ducklake/version.yaml"
+        )
+        print(f"  FAIL: compiled duckdb pin {pinned} is above the requirements.in floor {specifier}.")
     else:
-        print(f"  PASS: compiled duckdb pin {pinned} satisfies the requirements.in floor {specifier}.")
+        print(f"  PASS: compiled duckdb pin {pinned} equals the requirements.in floor {specifier}.")
 
 
 def _sole_duckdb_line(path: Path) -> str | None:

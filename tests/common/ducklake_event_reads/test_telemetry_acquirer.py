@@ -95,3 +95,34 @@ def test_require_production_pin_refuses_smoke_ops_and_unset(monkeypatch: pytest.
     assert ev.require_production_pin() == (rt.TELEMETRY_PROD_META_SCHEMA, rt.TELEMETRY_PROD_DATA_PATH)
     monkeypatch.setenv("TELEMETRY_DATA_PATH", rt.TELEMETRY_PROD_DATA_PATH.rstrip("/"))
     assert ev.require_production_pin()[0] == rt.TELEMETRY_PROD_META_SCHEMA
+
+
+def test_acquirer_opens_with_the_callers_own_limit_and_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _spy(monkeypatch)
+    ev.telemetry_acquirer("m", "p", "/e", memory_limit="500MB", settings=("first=1", "second=2"))()
+    assert [sql for sql, _ in seen["con"].calls][:5] == [
+        "SET memory_limit='500MB'",
+        f"SET temp_directory='{ev.TELEMETRY_TEMP_DIRECTORY}'",
+        f"SET max_temp_directory_size='{ev.TELEMETRY_MAX_TEMP_SIZE}'",
+        "SET first=1",
+        "SET second=2",
+    ]
+
+
+@pytest.mark.parametrize(
+    "module, name, slots",
+    [
+        ("_duckdb", "OutOfMemoryException", [ev.TELEMETRY_SLOT]),
+        ("duckdb", "OutOfMemoryException", [ev.TELEMETRY_SLOT]),
+        ("elsewhere", "OutOfMemoryException", []),
+        ("_duckdb", "BinderException", []),
+    ],
+)
+def test_only_duckdbs_out_of_memory_error_drops_the_telemetry_connection(
+    monkeypatch: pytest.MonkeyPatch, module: str, name: str, slots: list[str]
+) -> None:
+    dropped: list[str] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(rt, "reset_warm_connection", dropped.append)
+        ev.drop_connection_after_out_of_memory(type(name, (Exception,), {"__module__": module})("failed to pin block"))
+    assert dropped == slots
