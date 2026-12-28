@@ -21,7 +21,8 @@ def caller_event(body: dict[str, Any] | str, role: str = "PlatformDev") -> dict[
     }
 
 
-_FIELDS = {"event", "role", "verb", "status", "session_id", "rows", "masked_bytes", "mask_counts", "request_id"}
+_FIELDS = {"event", "role", "verb", "status", "session_id", "day_from", "day_to", "rows", "masked_bytes", "mask_counts"}
+_FIELDS |= {"request_id"}
 
 
 def _line(capsys: pytest.CaptureFixture[str]) -> dict:
@@ -80,6 +81,18 @@ def test_mixed_absent_and_malformed_shapes_are_unknown(capsys: pytest.CaptureFix
     for event in (both, no_method, no_api, malformed, _rest_event(""), {"requestContext": "not-a-dict"}):
         access_log.write(event, "v", 400, 0, 0, {}, None, None)
         assert _line(capsys)["role"] == "unknown"
+
+
+def test_window_read_logs_its_days_and_no_session(capsys: pytest.CaptureFixture[str]) -> None:
+    access_log.write(
+        caller_event({}), "transcript_window_search_masked", 200, 2, 9, {}, "req-2", None, "2026-12-18", "2026-12-20"
+    )
+    line = _line(capsys)
+    assert set(line) == _FIELDS and line["session_id"] is None
+    assert (line["day_from"], line["day_to"]) == ("2026-12-18", "2026-12-20")
+    access_log.write(caller_event({}), "transcript_row_masked", 200, 1, 1, {}, None, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+    line = _line(capsys)
+    assert line["day_from"] is None and line["day_to"] is None
 
 
 def test_write_never_raises(capsys: pytest.CaptureFixture[str]) -> None:
