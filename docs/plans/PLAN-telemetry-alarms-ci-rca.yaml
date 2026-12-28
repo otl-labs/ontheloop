@@ -32,7 +32,7 @@ scope:
       "TELEMETRY-ALARM alarm=<name> action=<file|update|failed> times=<times> or class=<class>" per alarm it acted on, then
       "TELEMETRY-ALARMS status=<ok|failed> alarms=<n> fired=<n> failed=<n>", or "TELEMETRY-ALARMS status=unreadable read=<alarms|history|recs>
       class=<class>" alone; an error's class or AWS code, never its text. Build notes: the filed dict spells "source": "telemetry_verify" as a literal, the only form check_source_registry reads; no closed,
-      declined or superseded string in the module (closer census); the acceptance comes from registered_probe; Critical is the caller's, since the priority map is not in force.
+      declined or superseded string in the module (closer census), and none that holds both "-m scripts.ci.telemetry_alarm_recs" and --assert-settled (registered-probe-not-restated; a docstring may); the acceptance comes from registered_probe; Critical is the caller's, since the priority map is not in force.
   - file: .github/workflows/telemetry-arrival.yml
     action: Modify
     purpose: >-
@@ -46,15 +46,14 @@ scope:
       One read statement on the CI branch role: cloudwatch:DescribeAlarmHistory on the names those three prefixes cover. Nothing else.
   - file: config/agents/source_registry.yaml
     action: Modify
-    purpose: The telemetry_verify row names the metric alarms as a finding class of its own (Critical, tag telemetry-alarm) and gains a registered probe, scripts.ci.telemetry_alarm_recs --assert-settled, left out of monitor_closes (Decision 318). No new source value, so no schema or writer change.
+    purpose: The telemetry_verify row names the metric alarms as a finding class of its own (Critical, tag telemetry-alarm) and gains the registered probe "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ci.telemetry_alarm_recs --assert-settled", left out of monitor_closes (Decision 318). No new source value, so no schema or writer change.
   - file: scripts/checks/ops_governance/check_source_registry.py
     action: Modify
     purpose: SCANNED_PATHS gains the recorder.
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
-      The list of filers the check must scan gains the recorder, and a new node runs the check on a copy of the recorder, with its id registered and then not (tests/fixtures/source_registry.py write_registry).
-      The file is at 485 of 500 effective lines, so the edit stays within the 15 left (a tested draft lands at 497); measure with plan_obligations before the push, and shorten the node if main has grown the file. Shards actions-capacity-evaluator-and-steps,
+      The list of filers the check must scan gains the recorder: one line, and the file is at 485 of 500 effective lines. The node that runs the check on the recorder is in tests/ci/test_telemetry_alarm_recs.py for that reason. Shards actions-capacity-evaluator-and-steps,
       agent-ids-registry-references-resolve, backlog-health-package-suite, monitor-closes-list-shape, source-registry-guard-producer-scan, source-registry-probe-shape and source-registry-probe-token-unique are kept.
   - file: ontheloop/ci_rca/taxonomy.yaml
     action: Modify
@@ -64,7 +63,8 @@ scope:
     purpose: The new step body, at its size.
   - file: tests/ci/test_telemetry_alarm_recs.py
     action: Create
-    purpose: The nodes step 1 names, over a fake AWS and a fake rec store.
+    purpose: >-
+      The nodes step 1 names, over a fake AWS and a fake rec store. One runs check_source_registry on a copy of the recorder, with its id registered and then not (tests/fixtures/source_registry.py write_registry).
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: >-
@@ -126,7 +126,7 @@ verification_plan:
       tests/ci/test_telemetry_alarm_recs.py::test_a_rec_is_settled_by_a_day_of_ok_and_a_written_root_cause
       tests/ops_portal/test_acceptance_closable.py::test_no_machine_filer_is_pending
       tests/test_machine_closer_census.py::test_census_matches_pinned_closers
-      tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_the_telemetry_alarm_recorder_is_read
+      tests/ci/test_telemetry_alarm_recs.py::test_the_source_check_reads_the_recorder
       -q
     expected: exit 0 with every test passing; red before (the module and its test file are absent)
     fix_if: an alarm has no prefix or no grant, a firing is lost or filed twice, a planted ARN is printed, or a red case stays green
@@ -153,7 +153,7 @@ verification_plan:
       for line in $(gh api "$runs/workflows/telemetry-arrival.yml/runs?per_page=50&status=success" --jq '.workflow_runs[] | "\(.id):\(.head_sha)"'); do
         git merge-base --is-ancestor "$MERGE" "${line#*:}" || continue
         echo "run $line"
-        gh api "$runs/jobs/$(gh api "$runs/runs/${line%%:*}/jobs" --jq '.jobs[0].id')/logs" | grep -o 'TELEMETRY-ALARMS status=ok .*' && exit 0
+        gh api "$runs/jobs/$(gh api "$runs/runs/${line%%:*}/jobs" --jq '.jobs[0].id')/logs" | grep -oE 'TELEMETRY-ALARMS status=ok alarms=(2[1-9]|[3-9][0-9]|[0-9]{3,}) .*' && exit 0
       done
       echo "WAIT: no successful run on the merged code yet"; exit 1
     expected: "A run id and one line TELEMETRY-ALARMS status=ok with alarms at least 21 and failed=0, exit 0."
@@ -221,7 +221,7 @@ test_obligations:
   - {source: .github/workflows/telemetry-arrival.yml, behavior: "the step runs whenever the job is not cancelled and its prefixes cover every telemetry alarm in Terraform and nothing else", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_every_telemetry_alarm_is_recorded", red_green_expectation: "red before (no step), green after"}
   - {source: terraform/personal/oidc_ci_roles.tf, behavior: "the history grant names exactly the alarms the prefixes cover and one action", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_every_telemetry_alarm_is_recorded", red_green_expectation: "red before (no statement), green after"}
   - {source: config/agents/source_registry.yaml, behavior: "the source is registered and its probe is the filed acceptance", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_a_filed_rec_passes_the_portal_gate", red_green_expectation: "red before (no such probe), green after"}
-  - {source: scripts/checks/ops_governance/check_source_registry.py, behavior: "the check reads the recorder's source literal and fails when the registry lacks it", verification_step: 1, test_selector: "tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_the_telemetry_alarm_recorder_is_read", red_green_expectation: "red while SCANNED_PATHS lacks the recorder, green after: the node runs the check on a copy of the recorder and unregisters its source"}
+  - {source: scripts/checks/ops_governance/check_source_registry.py, behavior: "the check reads the recorder's source literal and fails when the registry lacks it", verification_step: 1, test_selector: "tests/ci/test_telemetry_alarm_recs.py::test_the_source_check_reads_the_recorder", red_green_expectation: "red while SCANNED_PATHS lacks the recorder, green after: the node runs the check on a copy of the recorder and unregisters its source"}
   - {source: ontheloop/ci_rca/taxonomy.yaml, behavior: "telemetry-arrival stays watched and no gate", verification_step: 2, command: "bin/venv-python -m scripts.validate", waiver_reason: "Only the rationale text changes; test_ci_rca_watches_the_workflow_by_name, which the full tier runs, holds the row's tier and watch."}
   - {source: config/composite_action_body_baseline.yaml, behavior: "each inline body is registered", verification_step: 2, command: "bin/venv-python -m scripts.validate", waiver_reason: "validate_composite_action_shell_bodies fails both tiers on an inline body with no entry, so an omission cannot pass step 2."}
 constraints:
@@ -354,6 +354,17 @@ gate_rounds:
       - {id: "6:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "the constraint names the three prefixes and drops the citation", disposition: fixed}
       - {id: "5d:scope:.github/workflows/telemetry-arrival.yml:comment", severity: nit, origin: judgement, anchor: "scope:.github/workflows/telemetry-arrival.yml", subject: "the row corrects that sentence", disposition: fixed}
       - {id: "5c:scope:config/agents/source_registry.yaml", severity: nit, origin: judgement, anchor: "scope:config/agents/source_registry.yaml", subject: "the row names the probe's module; the recorder's row already says that the acceptance comes from registered_probe", disposition: fixed}
+  - gate: plan-critique
+    round: 8
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/161633413325
+    findings:
+      - {id: "5d:scope:config/agents/source_registry.yaml", severity: blocking, origin: mechanical, anchor: "scope:config/agents/source_registry.yaml", subject: "the row gives the probe in full, in the form of the row's other probe; both probe tests pass with it", disposition: fixed}
+      - {id: "12n:scope:tests/checks/ops_governance/test_check_source_registry.py", severity: nit, origin: mechanical, anchor: "scope:tests/checks/ops_governance/test_check_source_registry.py", subject: "the node moves to the recorder's own test file and this one grows by one line", disposition: fixed}
+      - {id: "5d:scope:scripts/ci/telemetry_alarm_recs.py:restatement", severity: nit, origin: mechanical, anchor: "scope:scripts/ci/telemetry_alarm_recs.py", subject: "a build note in the row", disposition: fixed}
+      - {id: "5d:verification_plan[step 3]", severity: nit, origin: judgement, anchor: "verification_plan[step 3]", subject: "the command asserts at least 21 alarms", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
