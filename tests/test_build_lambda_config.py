@@ -263,3 +263,21 @@ class TestProfilelessArgv:
 
     def test_aws_profile_args_non_empty(self):
         assert bl_config._aws_profile_args("agent_platform") == ["--profile", "agent_platform"]
+
+
+def test_a_layer_key_names_its_engine_and_pins(monkeypatch, tmp_path) -> None:
+    import scripts.build_lambda_config as config
+
+    deps, extensions = (config.ducklake_layer_key(f"ducklake-{kind}-layer.zip") for kind in ("deps", "extensions"))
+    engine = config.PINNED_DUCKDB_VERSION.replace(".", "-")
+    assert deps.startswith(f"lambda-packages/ducklake-deps-{engine}-") and deps.endswith("-layer.zip")
+    assert config.ducklake_layer_key("ducklake-writer.zip") == "lambda-packages/ducklake-writer.zip"
+    rehearsed = tmp_path / "version.yaml"
+    rehearsed.write_text(f'duckdb_version: "{config.PINNED_DUCKDB_VERSION}"\nverified_engine_versions: ["9.9.9"]\n')
+    monkeypatch.setenv("DUCKLAKE_VERSION_CONFIG", str(rehearsed))
+    assert config.ducklake_layer_key("ducklake-deps-layer.zip") == deps
+    monkeypatch.setattr(config, "DUCKLAKE_DEPS", [*config.DUCKLAKE_DEPS, "extra==1"])
+    assert config.ducklake_layer_key("ducklake-deps-layer.zip") != deps
+    assert config.ducklake_layer_key("ducklake-extensions-layer.zip") == extensions
+    monkeypatch.setattr(config, "PINNED_DUCKDB_VERSION", "2.0.2")
+    assert config.ducklake_layer_key("ducklake-extensions-layer.zip").startswith("lambda-packages/ducklake-extensions-2-0-2-")

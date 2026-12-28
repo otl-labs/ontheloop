@@ -10,7 +10,7 @@ import pytest
 
 import scripts.build_lambda_deploy as bd
 import scripts.build_lambda_packaging as bm
-from scripts.build_lambda_config import PINNED_DUCKDB_VERSION, PINNED_PG_MAJOR
+from scripts.build_lambda_config import PINNED_DUCKDB_VERSION, PINNED_PG_MAJOR, ducklake_layer_key
 from src.common.ducklake_version import pinned_duckdb_version
 
 pytestmark = pytest.mark.unit
@@ -544,7 +544,7 @@ class TestContentAddressedKey:
         assert mock_run.call_count == 2
         dests = [c[0][0][4] for c in mock_run.call_args_list]
         assert dests == [
-            "s3://my-bucket/lambda-packages/ducklake-deps-layer.zip",
+            f"s3://my-bucket/{ducklake_layer_key('ducklake-deps-layer.zip')}",
             "s3://my-bucket/lambda-packages/sha123/ducklake-deps-layer.zip",
         ]
 

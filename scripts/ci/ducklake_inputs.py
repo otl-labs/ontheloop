@@ -110,11 +110,14 @@ def record_inputs(packages_dir: str | Path, names: list[str], root: str | Path) 
         entries = {entry_name: hashlib.sha256(entry_bytes).hexdigest() for entry_name, entry_bytes in raw_entries.items()}
 
         if name.endswith("-layer.zip"):
+            from scripts.build_lambda_config import ducklake_layer_key  # noqa: PLC0415 -- deferred: only layers need it
+
             layer = layer_input()
             inputs = {layer: tracked[layer]} if layer in tracked else {}
             artifacts[name] = {
                 "md5": hashlib.md5(data).hexdigest(),
                 "kind": "layer",
+                "publish_key": ducklake_layer_key(name),
                 "entries": entries,
                 "inputs": inputs,
                 "manifest_path": None,

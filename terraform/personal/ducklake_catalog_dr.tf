@@ -182,20 +182,10 @@ resource "aws_lambda_layer_version" "ducklake_pgclient" {
   s3_bucket = aws_s3_bucket.data_lake.id
   s3_key    = "lambda-packages/ducklake-pgclient-layer.zip"
 
-  # T2.42 c1 (rec-2646/rec-2654 pattern extended to layers, Decision 126 pt3/pt5, DEP-03): decouples
-  # routine rebuild churn from this IAM-gated apply path. No source_code_hash is set (Terraform reads no
-  # build artifact) and this block stays as the conformance marker and a backstop. Terraform never
-  # republishes a layer on content change (it did not before either; rec-4253). s3_key stays the
-  # fixed literal (unaffected by T2.42 c3's content-addressed upload path).
-  #
-  # SILENT-FREEZE GUARD: source_code_hash is not set, so Terraform only publishes a new layer
-  # version when `description` changes. This description is fully static (no interpolation) -- ANY
-  # content bump (e.g. a pg_dump/libpq version bump) leaves the description unchanged, so terraform
-  # publishes NO new layer version and the function silently keeps the OLD pgclient binaries. Any
-  # such bump MUST also bump the description/marker (or go via the deploy-verb publish path) to
-  # force republish.
+  # A changed bundle adds a row with its own s3_key beside this one (see the layer rows in ducklake_lambdas.tf).
   lifecycle {
-    ignore_changes = [source_code_hash]
+    prevent_destroy = true
+    ignore_changes  = [source_code_hash]
   }
 }
 
@@ -221,12 +211,13 @@ resource "aws_lambda_function" "ducklake_catalog_dr" {
     # ducklake-deps supplies PyYAML (+ boto3): catalog_dr.py imports src.common.ducklake_runtime
     # (for emit_metric / PINNED_DUCKDB_VERSION / fetch_dsn), whose module-level `import yaml` fails
     # without it. duckdb is imported lazily and never exercised by the DR path (no connection opened).
-    aws_lambda_layer_version.ducklake_deps.arn,
+    local.ducklake_deps_layer_arn,
   ]
 
   environment {
     variables = {
-      DUCKLAKE_DR_BUCKET = local.ducklake_dr_bucket_name
+      DUCKLAKE_ENGINE_VERSION = local.ducklake_engine_version
+      DUCKLAKE_DR_BUCKET      = local.ducklake_dr_bucket_name
     }
   }
 

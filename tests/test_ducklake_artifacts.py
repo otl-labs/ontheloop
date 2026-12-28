@@ -29,6 +29,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 import scripts.build_lambda_packaging as bm
+from scripts.build_lambda_config import ducklake_layer_key
 from scripts.ci.ducklake_artifacts import (
     DUCKLAKE_ARTIFACT_NAMES,
     DucklakeArtifactError,
@@ -127,7 +128,7 @@ def test_push_mismatch_stops_at_first_bad_name_not_partial_upload(tmp_path: Path
 @pytest.mark.parametrize("event_name", ["workflow_dispatch", "pull_request", "something_else"])
 def test_non_push_event_names_skip_assert_and_upload_directly(tmp_path: Path, event_name: str) -> None:
     names = ["ducklake-writer.zip"]
-    packages_dir = _write_packages(tmp_path, names, content=b"whatever-bytes")
+    packages_dir = _write_packages(tmp_path, names, content=_zip_bytes({"a.py": b"x"}))
     sha = "shaXYZ"
     # No pre-seeded objects at all -- if the assert ran, get_object would raise _NoSuchKeyError.
     client = _FakeS3Client(objects={})
@@ -150,7 +151,7 @@ def test_non_push_event_names_skip_assert_and_upload_directly(tmp_path: Path, ev
 
 def test_dual_write_targets_both_fixed_and_per_sha_keys_for_all_artifacts(tmp_path: Path) -> None:
     names = list(DUCKLAKE_ARTIFACT_NAMES)
-    packages_dir = _write_packages(tmp_path, names, content=b"content")
+    packages_dir = _write_packages(tmp_path, names, content=_zip_bytes({"a.py": b"x"}))
     sha = "fullrostersha"
     client = _FakeS3Client(objects={})
 
@@ -158,8 +159,11 @@ def test_dual_write_targets_both_fixed_and_per_sha_keys_for_all_artifacts(tmp_pa
 
     fixed_keys = {key for (_, _, key) in client.uploads if not key.startswith(f"lambda-packages/{sha}/")}
     per_sha_keys = {key for (_, _, key) in client.uploads if key.startswith(f"lambda-packages/{sha}/")}
-    assert fixed_keys == {f"lambda-packages/{n}" for n in names}
+    assert fixed_keys == {ducklake_layer_key(n) for n in names}
     assert per_sha_keys == {f"lambda-packages/{sha}/{n}" for n in names}
+    record = json.loads(client.objects[f"lambda-packages/{sha}/inputs.json"])["artifacts"]
+    layers = [n for n in names if n.endswith("-layer.zip")]
+    assert {n: record[n]["publish_key"] for n in layers} == {n: ducklake_layer_key(n) for n in layers}
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +178,7 @@ def test_md5_hex_matches_hashlib() -> None:
 
 def test_assert_and_upload_constructs_boto3_client_when_none_injected(tmp_path: Path) -> None:
     names = ["ducklake-writer.zip"]
-    packages_dir = _write_packages(tmp_path, names)
+    packages_dir = _write_packages(tmp_path, names, content=_zip_bytes({"a.py": b"x"}))
     fake_client = _FakeS3Client(objects={})
     fake_boto3 = MagicMock()
     fake_boto3.client.return_value = fake_client
@@ -315,6 +319,20 @@ def test_fetch_reviewed_copies_onto_fixed_key_without_rewriting_per_sha(tmp_path
             "Bucket": "bucket-x",
             "Key": f"lambda-packages/{sha}/{dest_key.removeprefix('lambda-packages/')}",
         }
+
+
+def test_fetch_reviewed_copies_a_layer_onto_the_key_its_own_build_recorded(tmp_path: Path) -> None:
+    name, recorded = "ducklake-deps-layer.zip", "lambda-packages/ducklake-deps-1.0.0-0badcafe-layer.zip"
+    record = {"schema": 1, "artifacts": {name: {"publish_key": recorded}}}
+    objects = {f"lambda-packages/sha/{name}": b"z", "lambda-packages/sha/inputs.json": json.dumps(record).encode()}
+    client = _FakeS3Client(objects=objects)
+    fetch_reviewed([name], "sha", "b", packages_dir=tmp_path, s3_client=client)
+    assert [c[-1] for c in client.copies] == [recorded]
+
+    client = _FakeS3Client(objects={f"lambda-packages/sha/{name}": b"z", "lambda-packages/sha/inputs.json": b"not json"})
+    with pytest.raises(DucklakeArtifactError, match="DUCKLAKE_FETCH_BAD_RECORD"):
+        fetch_reviewed([name], "sha", "b", packages_dir=tmp_path, s3_client=client)
+    assert client.copies == []
 
 
 def test_fetch_reviewed_downloads_into_packages_dir(tmp_path: Path) -> None:
