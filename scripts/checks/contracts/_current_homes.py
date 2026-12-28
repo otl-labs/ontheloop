@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks.contracts.validate_ports_contract import _resolves
 from scripts.paths import PathRoleError, ProjectRootNotFound, resolve
+from scripts.paths.roots import TABLES_REL
 from scripts.settings import SettingsError
 from scripts.settings.current_homes import load_current_homes
 
@@ -44,7 +45,7 @@ class _Row(Protocol):
 def read_homes(root: Path, ids: Collection[str]) -> tuple[dict[str, CurrentHome | None], list[str]]:
     """Every entry that loads, plus one finding per unreadable file, bad entry, orphan id and missing id."""
     try:
-        raw = load_current_homes(resolve(root, release_root=root))
+        raw = load_current_homes(resolve(root, tables=root / TABLES_REL))
     except (SettingsError, PathRoleError, ProjectRootNotFound) as exc:
         return {}, [f"current homes: {exc}"]
     out = [f"current home {i}: names no setting of the registry" for i in sorted(raw.keys() - set(ids))]

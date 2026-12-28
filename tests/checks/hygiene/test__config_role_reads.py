@@ -10,9 +10,9 @@ import pytest
 
 leg = importlib.import_module("scripts.checks.hygiene._config_role_reads")
 rp = importlib.import_module("scripts.checks.hygiene._repo_paths")
-ROLES_PATH = "docs/contracts/path-roles.yaml"
+ROLES_PATH = "scripts/paths/roles.yaml"
 CLS_PATH = "docs/contracts/release-classification.yaml"
-CONFIG_PATH = "docs/contracts/project-configuration.yaml"
+FILES_PATH = "scripts/paths/files.yaml"
 CLS = "directories:\n  scripts/: repository_only\n  src/: repository_only\n  config/: repository_only\nfiles: {}\n"
 ROOTS = "roots: {project: project_root, instance: instance_root, runtime: runtime_root, release: release_root}\n"
 ROLES = (
@@ -117,11 +117,23 @@ def test_unresolvable_root_with_instance_role_fails(tmp_path: Path) -> None:
 
 def test_instance_role_counts_under_its_root(tmp_path: Path) -> None:
     files = {
-        CONFIG_PATH: "files: {project_file: ontheloop/project.yaml, local_root: ontheloop/.local/}\n",
+        FILES_PATH: "files: {project_file: ontheloop/project.yaml, local_root: ontheloop/.local/}\n",
         "ontheloop/project.yaml": "schema_version: 1\n",
         "ontheloop/inst.yaml": "x: 1\n",
     }
     root = _repo(tmp_path, {**files, ROLES_PATH: INSTANCE_ROLES}, {"scripts/m.py": 'X = "ontheloop/inst.yaml"\n'})
+    failed, scanned = _run(root)
+    assert scanned == 1 and len(failed) == 1 and "ontheloop/inst.yaml" in failed[0]
+
+
+def test_role_of_the_projects_own_table_counts(tmp_path: Path) -> None:
+    files = {
+        FILES_PATH: "files: {project_file: ontheloop/project.yaml, local_root: ontheloop/.local/}\n",
+        "ontheloop/project.yaml": "schema_version: 1\n",
+        "ontheloop/paths/roles.yaml": "roles:\n  inst: {root: instance, path: inst.yaml, required: true}\n",
+        "ontheloop/inst.yaml": "x: 1\n",
+    }
+    root = _repo(tmp_path, files, {"scripts/m.py": 'X = "ontheloop/inst.yaml"\n'})
     failed, scanned = _run(root)
     assert scanned == 1 and len(failed) == 1 and "ontheloop/inst.yaml" in failed[0]
 

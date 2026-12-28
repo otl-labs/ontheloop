@@ -130,4 +130,4 @@ def test_hook_settings_path_equals_the_registry_project_file() -> None:
     body = HOOK.read_text(encoding="utf-8")
     match = re.search(r'"\$repo/([^"]+)" project\.ref', body)
     assert match
-    assert match.group(1) == roots._files(roots.release_root()).project_file
+    assert match.group(1) == roots.files().project_file

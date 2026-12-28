@@ -10,6 +10,7 @@ import pytest
 
 from scripts.checks.ops_governance import _reconcile_base_sidecar as mod
 from scripts.paths import role_rel as _role_rel
+from scripts.paths.at_ref import FORMER_TABLE
 from scripts.paths.roles import ROLES_REL
 
 _REAL = (Path(__file__).resolve().parents[3] / ROLES_REL).read_text(encoding="utf-8")
@@ -45,6 +46,11 @@ def _head_role():
 
 def test_base_sidecar_rel_reads_base_row(tmp_path: Path) -> None:
     repo = _repo(tmp_path, _REAL.replace(_CURRENT, _BASE))
+    assert mod.base_sidecar_rel(repo) == _BASE
+
+
+def test_base_from_before_the_table_moved_reads_its_own_row(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, None, {FORMER_TABLE: _REAL.replace(_CURRENT, _BASE)})
     assert mod.base_sidecar_rel(repo) == _BASE
 
 
