@@ -3855,6 +3855,8 @@ conditions:
 **Related:** Decisions 92, 94, 154 and 190 (superseded), 144, 238, 257 and 265 (parts restated), 55, 77, 83, 84,
 126, 142, 149, 158, 175, 181, 183, 205, 243, 276; rec-5265, rec-5373.
 
+> **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** Clause 1's apply role trusts the approval-gated environment subject only. The operator ruled on 2026-12-27 that every terraform/personal apply waits for that Environment's approval. One later entry carries that ruling together with the workflows' change: it ends clause 3's unattended apply and updates Decisions 77, 158 and 249, which stand as written until then.
+
 ---
 
 ## Decision 276: A Decision may delegate its values to a named contract key, and the per-entry cap stops charging the envelope, the reversal stanza and the options considered (amends Decision 167) (Decided)
@@ -4167,6 +4169,8 @@ conditions:
 **Related:** Decisions 92, 143, 144, 202, 223, 224, 230, 237, 239, 248, 252, 257, 258, 263, 267, 270, 271; T4.2, T4.32; rec-2827, rec-4624, rec-5271, rec-5363.
 
 > **Update (2026-11-20, PLAN-persona-verdict-app-grant, rec-5394):** Clause 4's by-path half moves to a sibling boundary statement, DenyParameterByPathRead, which refuses ssm:GetParametersByPath on every resource to every carrier, that role included; DenyVerdictAppKeyRead keeps the key's value reads. The IAM simulator matched no policy resource, "*" included, to the by-path request for "/", so no ancestor ARN could be shown to cover it. Clause 6's size becomes the boundary's minified PROD rendering with this split, as the build landing it measures it; SIT's fires on the same growth. The secret-scp condition moves DenyVerdictAppKeyRead only; the sibling stays in the boundary.
+
+> **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** The operator re-decided under Decision 258 clause 3: the boundary's IAM-write Denies reach every role outside agent-platform-*, the organization security roles and the apply role, and stay in the boundary. Clause 6's size becomes 5,962 bytes.
 
 ---
 
