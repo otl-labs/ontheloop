@@ -223,16 +223,14 @@ class TestCheckSourceRegistry:
         assert "Source registry CI guard" in failed
 
     def test_the_telemetry_alarm_recorder_is_read(self, tmp_path: Path) -> None:
-        # The real recorder's source literal passes with the real registry entry and fails once the registry lacks it.
+        # The real recorder's source literal passes while its id is registered and fails once the registry lacks it.
         root, module = make_fixture_project(tmp_path), "scripts/ci/telemetry_alarm_recs.py"
         (root / module).parent.mkdir(parents=True)
         (root / module).write_text((_common.ROOT / module).read_text(encoding="utf-8"), encoding="utf-8")
-        entry = next(e for e in source_registry.load_entries(_common.ROOT) if e["canonical_id"] == "telemetry_verify")
-        entry.pop("shipped_by")
 
         failed: list[str] = []
         with use_project(root):
-            write_registry(root, [entry])
+            write_registry(root, [_mk_entry("telemetry_verify")])
             check_source_registry(failed)
             assert failed == []
             write_registry(root, [_mk_entry("doc-freshness")])
