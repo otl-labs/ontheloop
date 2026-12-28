@@ -225,12 +225,11 @@ class TestCheckSourceRegistry:
     def test_the_telemetry_alarm_recorder_is_read(self, tmp_path: Path) -> None:
         """The real recorder's source literal passes with the real registry entry and fails once the registry lacks it."""
 
-        root = make_fixture_project(tmp_path)
-        recorder = root / "scripts/ci/telemetry_alarm_recs.py"
-        recorder.parent.mkdir(parents=True, exist_ok=True)
-        recorder.write_text((_common.ROOT / recorder.relative_to(root)).read_text(encoding="utf-8"), encoding="utf-8")
-        (entry,) = [e for e in source_registry.load_entries(_common.ROOT) if e["canonical_id"] == "telemetry_verify"]
-        entry = {k: v for k, v in entry.items() if k != "shipped_by"}
+        root, module = make_fixture_project(tmp_path), "scripts/ci/telemetry_alarm_recs.py"
+        (root / module).parent.mkdir(parents=True)
+        (root / module).write_text((_common.ROOT / module).read_text(encoding="utf-8"), encoding="utf-8")
+        entry = next(e for e in source_registry.load_entries(_common.ROOT) if e["canonical_id"] == "telemetry_verify")
+        entry.pop("shipped_by")
 
         failed: list[str] = []
         with use_project(root):
