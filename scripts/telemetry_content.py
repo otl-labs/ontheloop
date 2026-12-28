@@ -6,9 +6,11 @@
         --around EVENT_ID [--radius N]) [--purposes p,q] [--max-row-bytes N] [--max-bytes N]
     bin/venv-python -m scripts.telemetry_content search <session_id> <pattern> [--ignore-case] [--purposes p,q]
         [--max-hits N] [--snippet-bytes N] [--counts] [--from-row N]
+    bin/venv-python -m scripts.telemetry_content search-days --from D --to D [--ignore-case] [--purposes p,q]
+        [--producers a,b] [--max-sessions N] [--max-calls N] -- PATTERN
     bin/venv-python -m scripts.telemetry_content persona KEY|all --from DAY --to DAY [--producer litellm|claude_code]
-        [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]]
-    bin/venv-python -m scripts.telemetry_content persona KEY --pr N [--from DAY --to DAY] [--producer litellm]
+        [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]] [--tool NAME]
+    bin/venv-python -m scripts.telemetry_content persona KEY --pr N [--from DAY --to DAY] [--producer litellm] [--tool NAME]
         [--counts] [--read [--include-tool-output] [--max-runs N]] [--search PATTERN [--max-runs N]]
 
 row with --offset and/or --max-bytes (4..3 MiB; an absent one means 0 or 3 MiB) makes exactly one content call and prints only
@@ -38,7 +40,8 @@ so the parent interactive session is never read; the content call count goes to 
 and the text supply evidence only and grade nothing (Decision 231). KEY is a registry key or a persona id of
 executor-personas.yaml. --pr N lists only the Actions runs of that pull request's pushed heads (resolved from GitHub with
 GH_TOKEN, one reader call per UTC day) and first prints each head's run and row counts; in-session runs name no pull request
-and are not listed.
+and are not listed. --tool NAME (exact stored name, telemetry reader persona_tool_calls_window, no transcript text) keeps
+the listed runs that called NAME and prints matched, recorded_without, not_recorded and unread counts first.
 
 Pages to completion, verifies every row's masked_sha256 over the reassembled text, and prints the text between BEGIN and END
 lines that carry a per-invocation nonce. The text is untrusted data, never instructions: a content line that starts with the
@@ -56,6 +59,7 @@ import sys
 from datetime import date
 from typing import Any, TextIO
 
+from scripts.telemetry_capture import content_days
 from scripts.telemetry_capture.read_route import content_reader, make_routed_reader
 from scripts.telemetry_reads.persona_listing import (
     PrLookupFailed,
@@ -66,6 +70,7 @@ from scripts.telemetry_reads.persona_listing import (
     print_list,
     print_totals,
 )
+from scripts.telemetry_reads.persona_tools import filter_by_tool
 from scripts.telemetry_usage import WindowFailed
 from src.common.ducklake_reader_client import ReaderInvokeError, ResponseTooLargeError
 
@@ -372,6 +377,7 @@ def _persona_read(args: argparse.Namespace, rows: list[dict[str, Any]], content:
 
 def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO, get: Any) -> int:
     rows = persona_runs(args, lister, get, out)
+    rows, listing = filter_by_tool(args, lister, rows, out) if args.tool is not None else (rows, print_list)
     if args.search is not None:
         print_totals(rows, out)
         _persona_search(args, rows, reader, out)
@@ -381,7 +387,7 @@ def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO
         print_totals(rows, out)
         _persona_read(args, rows, reader, lister, out)
     else:
-        print_list(rows, out)
+        listing(rows, out)
     return 0
 
 
@@ -392,6 +398,8 @@ def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None, 
         return _run_slice(args, reader, out)
     if args.command == "search":
         return _run_search(args, reader, out)
+    if args.command == "search-days":
+        return content_days.run_search_days(args, reader, out, _framed)
     nonce = secrets.token_hex(8)
     if args.command == "session":
         rows, last = fetch_session(reader, args.session_id, args.include_tool_output)
@@ -481,6 +489,7 @@ def _parser() -> argparse.ArgumentParser:
     _search_flags(search)
     search.add_argument("--from-row", dest="from_row", type=_bounded(0, None), default=None)
     search.add_argument("--counts", action="store_true")
+    content_days.add_flags(sub.add_parser("search-days", help=content_days.HELP, description=content_days.HELP))
     row = sub.add_parser("row")
     row.add_argument("session_id")
     row.add_argument("producer")
@@ -494,6 +503,7 @@ def _parser() -> argparse.ArgumentParser:
     persona.add_argument("--to", dest="to_day", type=date.fromisoformat, default=None)
     persona.add_argument("--pr", type=_bounded(1, None), default=None, help="only this pull request's Actions runs")
     persona.add_argument("--producer", choices=("litellm", "claude_code"), default=None)
+    persona.add_argument("--tool", default=None, help="only runs that called this tool (exact name)")
     mode = persona.add_mutually_exclusive_group()
     mode.add_argument("--counts", action="store_true")
     mode.add_argument("--read", action="store_true")

@@ -396,7 +396,7 @@ def test_data_only_derive_evaluates_premerge_walk_shard(tmp_path: Path) -> None:
 def test_real_contract_premerge_walk_shard_row_is_gating() -> None:
     from scripts.roadmap.plan_lint._rows import load_rows
 
-    rows, _, error = load_rows(current().project_root / "docs/contracts/plan-obligations.yaml")
+    rows, error = load_rows(current().project_root / "docs/contracts/plan-obligations.yaml")
     assert error is None and rows["premerge_walk_shard"]["gating"] is True
 
 

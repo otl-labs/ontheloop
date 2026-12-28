@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from scripts.checks import registry
+from scripts.checks._enforces import enforces
 from scripts.decisions_index import check_index_freshness
 
 
 @registry.register("validate_decisions_index_freshness", owner="platform")
+@enforces(
+    why="The decisions index is generated from the decision record; a stale one makes every reader that "
+    "trusts it wrong, so regenerate it.",
+)
 def validate_decisions_index_freshness(failed: list[str]) -> None:
     """Fail if docs/decisions-index.json is missing or has drifted from the live corpus.
 

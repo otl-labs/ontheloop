@@ -274,6 +274,15 @@ def test_parse_plan_text_routes_tab_text_to_the_pure_loader(monkeypatch):
     assert pmp.parse_plan_text("a: [1, 2]\n") == {"a": [1, 2]}
 
 
+def test_load_plan_file_reads_a_plan_as_parse_plan_text_does(tmp_path):
+    plan = tmp_path / "PLAN-x.yaml"
+    plan.write_text("intent: caf\u00e9\nsteps: [1, 2]\n", encoding="utf-8")
+    assert pmp.load_plan_file(plan) == {"intent": "caf\u00e9", "steps": [1, 2]}
+    plan.write_text("a:\tb", encoding="utf-8")
+    with pytest.raises(yaml.YAMLError):
+        pmp.load_plan_file(plan)
+
+
 def _parses(text):
     try:
         pmp.contract_rules.parse_yaml(text)

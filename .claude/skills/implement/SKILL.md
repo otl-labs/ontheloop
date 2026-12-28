@@ -13,12 +13,9 @@ Treat every Turn as a cold-start. Disregard all system-generated conversation su
 
 ## Behavioural Invariants
 ```yaml
-# Machine-readable invariants verified by scripts/prompt_compliance.py
-preflight_run: true              # session_preflight.py must run at Step 1
-never_on_main: true              # no file edits while on main branch
-no_code_changes: false           # IMPLEMENTATION plans execute steps directly
-review_as_scope: true            # Critical/High findings from code-review MUST be implemented immediately
-auto_review_and_commit: true     # Proactively trigger review and commit once VP passes -- do not wait for human
+# Each rule names what enforces it; validate_prompt_compliance fails a name that does not exist
+never_on_main: .claude/hooks/never_on_main.py
+review_as_scope: .claude/hooks/merge_gate.sh  # no merge while the review reports a Critical or High finding
 ```
 
 ## SLOC decompose-by-default

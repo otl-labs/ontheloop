@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import yaml
@@ -50,3 +51,35 @@ def test_profile_row_is_a_project_setting() -> None:
     contract = yaml.safe_load((REPO / "docs" / "contracts" / "project-configuration.yaml").read_text(encoding="utf-8"))
     raw = next(r for r in contract["settings"] if r["id"] == KEY)
     assert raw["exports"] == ["AWS_PROFILE"]
+
+
+def _database_bindings(tree: ast.AST) -> set[int]:
+    """The ids of string constants bound to a Glue database name, which only happens to equal the profile name."""
+    exempt: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arguments):
+            positional = [*node.posonlyargs, *node.args]
+            pairs = [*zip(positional[::-1], node.defaults[::-1]), *zip(node.kwonlyargs, node.kw_defaults)]
+            exempt += [value for arg, value in pairs if arg.arg == "database" and value is not None]
+        elif isinstance(node, ast.keyword) and node.arg == "database":
+            exempt.append(node.value)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            if len(node.args) == 2 and isinstance(node.args[0], ast.Constant) and node.args[0].value == "database":
+                exempt.append(node.args[1])
+        elif isinstance(node, ast.BoolOp) and isinstance(node.values[0], ast.Name) and node.values[0].id == "database":
+            exempt += node.values[1:]
+    return {id(value) for value in exempt}
+
+
+def test_no_profile_literal_outside_the_setting() -> None:
+    name = _project_data()["clouds"]["aws"]["profile"]
+    found: list[str] = []
+    for path in sorted((REPO / "scripts").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        exempt = _database_bindings(tree)
+        found += [
+            f"{path.relative_to(REPO)}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and node.value == name and id(node) not in exempt
+        ]
+    assert not found, "read the profile through scripts.aws_profile.resolve_aws_profile:\n" + "\n".join(found)

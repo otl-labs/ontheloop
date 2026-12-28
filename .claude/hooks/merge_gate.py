@@ -30,11 +30,11 @@ import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote, urlparse
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from scripts.session import merge_checks  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.session import merge_checks
 
 _TOOL = re.compile(r"^mcp__github(-full)?__(merge_pull_request|enable_pr_auto_merge)$")
 _SHA = re.compile(r"^[0-9a-fA-F]{4,40}$")
@@ -45,7 +45,6 @@ _GIT_CAP = 25.0
 _GET_CAP = 4.0
 _BODY_CAP = 1 << 20
 _FULL_PAGE = 100
-_CONFIG = "docs/contracts/project-configuration.yaml"
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _clock = time.monotonic
 _urlopen = urllib.request.urlopen
@@ -94,9 +93,18 @@ def _cleanup(root: Path, number: int) -> None:
         pass
 
 
-def _project_root() -> Path:
-    env = os.environ.get("CLAUDE_PROJECT_DIR")
-    return Path(env) if env else Path(__file__).resolve().parents[2]
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
+
+
+def _engine_root() -> Path:
+    root = _project_dir()
+    if root is None:
+        raise _Unavailable("CLAUDE_PROJECT_DIR is unset or not an absolute path")
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    return root
 
 
 def parse_origin(url: str) -> tuple[str, str] | None:
@@ -217,6 +225,8 @@ def _checks_verdict(
     *,
     app: int | None | str = None,
 ) -> merge_checks.Verdict:
+    from scripts.session import merge_checks  # noqa: PLC0415
+
     try:
         api = _origin_api(root, owner, repo, dl)
         required = _required(_get_json(api, "rules/branches/main?per_page=100", "rules", dl))
@@ -269,12 +279,16 @@ _GATE_WAIT = (
 
 
 def _gate_waiting(reason: str) -> bool:
+    from scripts.session import merge_checks  # noqa: PLC0415
+
     return reason.startswith((f"{merge_checks.GATE_CHECK} has no run ", f"{merge_checks.GATE_CHECK} is "))
 
 
 def _checks_denial(
     root: Path, owner: str, repo: str, head: str, dl: _Deadline, extra: Sequence[str] = (), *, app: int | None | str = None
 ) -> int:
+    from scripts.session import merge_checks  # noqa: PLC0415
+
     verdict = _checks_verdict(root, owner, repo, head, dl, extra, app=app)
     if verdict.kind == merge_checks.CLEAR:
         return 0
@@ -294,8 +308,14 @@ def _checks_denial(
     return _deny(f"checks: UNAVAILABLE: {why}; retry the merge later, or the operator merges in the GitHub UI")
 
 
+def _config_rel() -> str:
+    from scripts.paths import contract_rel  # noqa: PLC0415
+
+    return contract_rel("project-configuration.yaml")
+
+
 def _show(root: Path, rev: str, dl: _Deadline) -> str | None:
-    out = _git(root, "show", f"{rev}:{_CONFIG}", dl=dl, step="persona config")
+    out = _git(root, "show", f"{rev}:{_config_rel()}", dl=dl, step="persona config")
     return out.stdout if out.returncode == 0 else None
 
 
@@ -306,25 +326,26 @@ def _persona_leg(root: Path, head: str, merge_base: str, dl: _Deadline) -> tuple
 
 
 def _app_row(text: str | None, missing: str) -> int | None | str:
+    from scripts.session import merge_checks  # noqa: PLC0415
+
     return merge_checks.verdict_app_id(text) if text is not None else missing
 
 
 def _persona_leg_app(root: Path, head: str, merge_base: str, dl: _Deadline) -> tuple[list[str], int | None | str, str | None]:
     """The persona checks an actions row adds, the verdict App id main names, or a denial reason."""
+    from scripts.session import merge_checks  # noqa: PLC0415
+
+    config = _config_rel()
     unavailable = "verdict-source: UNAVAILABLE: {}; retry later, or the operator merges in the GitHub UI"
     text = _show(root, "refs/remotes/origin/main", dl)
-    sources = (
-        merge_checks.verdict_sources(text)
-        if text is not None
-        else "docs/contracts/project-configuration.yaml is unreadable on origin/main"
-    )
+    sources = merge_checks.verdict_sources(text) if text is not None else f"{config} is unreadable on origin/main"
     if isinstance(sources, str):
         return [], None, unavailable.format(sources)
     diff = _git(root, "diff", "--name-only", "--no-renames", merge_base, head, dl=dl, step="persona diff")
     if diff.returncode != 0:
         return [], None, unavailable.format(f"the PR's changed files could not be read: {diff.stderr.strip()[:200]}")
     changed = [line for line in diff.stdout.splitlines() if line]
-    if _CONFIG in changed:
+    if config in changed:
         base_text, head_text = _show(root, merge_base, dl), _show(root, head, dl)
         base = (
             merge_checks.verdict_sources(base_text)
@@ -409,7 +430,7 @@ def _scout_inputs_denial(root: Path, ref: str, merge_base: str, dl: _Deadline) -
 
 
 def _judge(root: Path, call: _Call, dl: _Deadline) -> int:
-    from scripts.session import merge_overlap  # noqa: PLC0415
+    from scripts.session import merge_checks, merge_overlap  # noqa: PLC0415
 
     ref = f"refs/merge-overlap/pr/{call.number}"
     fetched = _fetch(root, call.number, dl)
@@ -477,10 +498,10 @@ def run(raw: str) -> int:
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return _deny("tool_input missing (unavailable)")
-    root = _project_root()
     dl = _Deadline()
     number: int | None = None
     try:
+        root = _engine_root()
         url = _git(root, "config", "--get", "remote.origin.url", dl=dl, step="origin")
         origin = parse_origin(url.stdout) if url.returncode == 0 else None
         if origin is None:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.build_lambda_config import _DUCKLAKE_FUNCTION_ZIP_KEYS
+from scripts.build_lambda_config import _build_ducklake_function_zip_keys
 from scripts.ci import ducklake_inputs
 from scripts.ci.ducklake_inputs import _FUNCTION_MANIFEST_SLUG, SCHEMA, attribute, record_inputs
 from scripts.paths import PathRoleError, role_rel
@@ -513,5 +513,5 @@ def test_live_proof_capture_matches_contract() -> None:
 
 def test_every_function_zip_has_a_tracked_manifest() -> None:
     root = Path(__file__).resolve().parents[1]
-    functions = {Path(key).name for key in _DUCKLAKE_FUNCTION_ZIP_KEYS.values()}
+    functions = {Path(key).name for key in _build_ducklake_function_zip_keys().values()}
     assert [n for n in functions if not (root / f"src/lambdas/{_FUNCTION_MANIFEST_SLUG.get(n)}/manifest.yaml").is_file()] == []

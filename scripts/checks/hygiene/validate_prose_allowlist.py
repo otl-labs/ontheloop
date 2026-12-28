@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import contract_rel
 
 _SEGMENT_TOKEN = re.compile(r"\*\*|\*|\?|[^*?]+")
 
@@ -107,7 +108,7 @@ def validate_prose_allowlist(failed: list[str], router_path: Path | None = None)
     router_path: override for test isolation (defaults to ROOT/docs/contracts/file-router.yaml).
     """
     print("\n=== Sanctioned-prose allowlist (Decision 127) ===")
-    path = router_path if router_path is not None else _common.ROOT / "docs" / "contracts" / "file-router.yaml"
+    path = router_path if router_path is not None else _common.ROOT / contract_rel("file-router.yaml")
 
     allowed, grandfathered, fail_open, error = _load_prose_allowlist(path)
     if fail_open:

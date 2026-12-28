@@ -47,10 +47,10 @@ def write_yaml(root: Path, rel: str, data: Any) -> Path:
 
 def write_contract(root: Path, gating: dict[str, bool] | None = None, frozen: list[dict[str, str]] | None = None) -> Path:
     rows = {name: {"gating": flag} for name, flag in {**ROWS, **(gating or {})}.items()}
-    data = {"derived_findings": {"rows": rows}, "frozen_companions": frozen or []}
+    write_yaml(root, role_rel("plan_obligation_rows"), {"registration_surfaces": {}, "frozen_companions": frozen or []})
     if not (root / "pyproject.toml").exists():
         declare_source_roots(root)
-    return write_yaml(root, "docs/contracts/plan-obligations.yaml", data)
+    return write_yaml(root, "docs/contracts/plan-obligations.yaml", {"derived_findings": {"rows": rows}})
 
 
 def make_plan(*rows: tuple[str, str, str], **extra: Any) -> dict[str, Any]:

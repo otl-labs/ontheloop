@@ -135,7 +135,7 @@ resource "aws_ssm_parameter" "ducklake_telemetry_reader_url" {
 
 resource "aws_cloudwatch_metric_alarm" "ducklake_telemetry_reader_errors" {
   alarm_name          = "ducklake-telemetry-reader-errors"
-  alarm_description   = "DuckLake telemetry reader: AWS/Lambda Errors plus Url5xxCount > 0 over 15m (loud-fail posture, Decision 55). An operator-run gate that elicits a typed 5xx on purpose pages too."
+  alarm_description   = "DuckLake telemetry reader: AWS/Lambda Errors, Url5xxCount or HandledFailures (its own 5xx answers, any route) > 0 over 15m (loud-fail posture, Decision 55). An operator-run gate that elicits a typed 5xx on purpose pages too."
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 1
   threshold           = 0
@@ -172,9 +172,24 @@ resource "aws_cloudwatch_metric_alarm" "ducklake_telemetry_reader_errors" {
   }
 
   metric_query {
+    id = "m3"
+
+    metric {
+      metric_name = "HandledFailures"
+      namespace   = "DuckLakeInvocation"
+      period      = 900
+      stat        = "Sum"
+
+      dimensions = {
+        FunctionName = aws_lambda_function.ducklake_telemetry_reader.function_name
+      }
+    }
+  }
+
+  metric_query {
     id          = "e1"
-    expression  = "FILL(m1, 0) + FILL(m2, 0)"
-    label       = "errors plus url 5xx"
+    expression  = "FILL(m1, 0) + FILL(m2, 0) + FILL(m3, 0)"
+    label       = "errors, url 5xx and handled failures"
     return_data = true
   }
 

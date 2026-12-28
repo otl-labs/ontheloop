@@ -493,7 +493,8 @@ def test_one_invocation_line_per_path(monkeypatch, capsys):
         capsys.readouterr()
         h.handler(event)
         lines = _invocation_lines(capsys.readouterr().out)
-        assert len(lines) == 1 and set(lines[0]) == fixed and lines[0]["function"] == "reader"
+        counted = {"_aws", "FunctionName", "HandledFailures"} if lines[0]["status"] >= 500 else set()
+        assert len(lines) == 1 and set(lines[0]) == fixed | counted and lines[0]["function"] == "reader"
         return lines[0]
 
     ok = one({"action": "read_current", "rec_id": "SECRET-PAYLOAD-VALUE"})

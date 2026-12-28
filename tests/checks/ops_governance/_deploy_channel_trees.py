@@ -123,6 +123,7 @@ _BUILD_HEAD = """lambda_runtime: python3.12
 deploy_targets:
   prod_functions:
     - agent-platform-workflow-dispatcher
+  prod_awaiting_wiring: {}
   ducklake_function_zip_keys:
     agent-platform-ducklake-writer: lambda-packages/ducklake-writer.zip
     agent-platform-ducklake-reader: lambda-packages/ducklake-reader.zip
