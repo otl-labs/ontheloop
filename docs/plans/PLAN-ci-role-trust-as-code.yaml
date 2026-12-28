@@ -99,10 +99,11 @@ infrastructure_dependencies:
 acceptance_criteria:
 - The apply role trusts the tf-gated-apply Environment subject alone, for every declared repository entry.
 - The drift-check role trusts terraform-drift.yml at refs/heads/main, and the deploy role exactly the three deploy workflows at refs/heads/main.
-- The boundary carries the three Denies and renders 5,962 bytes for PROD and under 6,144 for SIT.
+- The boundary carries DenyIAMEscalation, DenyBoundedWriteOnProtectedRoles and DenyWriteOnWatchedRoles as scoped, and renders
+  5,962 bytes for PROD and under 6,144 for SIT.
 - At the PR head, a plan of terraform/bootstrap shows no change for the apply role and the boundary, and a plan of terraform/personal none for
   the other two roles.
-- 'Covers: the four roles'' and policies'' jsonencode literals as written in this repository, with NotResource and Resource each read by its
+- 'Covers: the trusts of github_ci_apply, github_ci_planner and github_ci_deploy and the boundary policy, as jsonencode literals in this repository, with NotResource and Resource each read by its
   own name. Not covered: a trust or Deny built from a data source or a variable, and roles outside terraform/bootstrap and terraform/personal.'
 verification_plan:
 - step: 1
@@ -198,16 +199,17 @@ verification_plan:
   phase: pre-deploy
   action: The trusted plan of terraform/personal at the PR's head (terraform-plan-trusted, Decision 238) plans no change to either role, so no
     row of its change table names one. Only the table counts, since the comment's drift line compares AWS with the saved state, not with the code.
+    PLAN_COMMENT counts a comment only when its State line says a plan ran (NO_CHANGES or CHANGES), never a refusal or a failed run.
     The build session reads the plan comment that workflow posts for the head, with its read-only GitHub access; the command takes the PR and
     the head from the checkout and reads five pages of comments.
   command: ( export PR_HEAD_SHA=$(git rev-parse HEAD); N=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open"
     --jq '.[0].number'); for P in 1 2 3 4 5; do gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100&page=$P" --jq '.[] | select(.user.type
     == "Bot" and (.body | contains("terraform/personal speculative plan (trusted, Decision 238)")) and (.body | contains(env.PR_HEAD_SHA)))
-    | "@@PLAN", .body'; done | awk '/^@@PLAN$/{s=1; r=0} /^\| [^|]*github_ci_(planner|deploy)/{r=1} END{print "PLAN_COMMENT", s+0, "ROLE_ROWS", r+0}'
+    | "@@PLAN", .body'; done | awk '/^@@PLAN$/{s=0; r=0} $1=="State:" && $2~/^(NO_)?CHANGES$/{s=1} /^\| [^|]*github_ci_(planner|deploy)/{r=1} END{print "PLAN_COMMENT", s+0, "ROLE_ROWS", r+0}'
     )
   expected: PLAN_COMMENT 1 ROLE_ROWS 0
-  fix_if: 'PLAN_COMMENT 0: the workflow has not posted for this head yet. ROLE_ROWS 1: stop, do not merge, and compare the named trust with
-    the code.'
+  fix_if: 'PLAN_COMMENT 0: no plan has run for this head. Wait for the workflow''s comment, or, when its State line names a refusal or a
+    failure, stop, do not merge, and report that state. ROLE_ROWS 1: stop, do not merge, and compare the named trust with the code.'
   hermetic: false
   graduation: not-applicable
 test_obligations:
@@ -217,7 +219,7 @@ test_obligations:
   test_selector: tests/checks/iam_tf/test_oidc_trust_slug_invariants.py::TestApplyRoleSubject::test_apply_role_trusts_the_environment_subject_alone
   red_green_expectation: red before (a branch subject is listed beside it), green after
 - source: terraform/bootstrap/github_ci_apply_boundary.tf
-  behavior: A boundary carrier writes only agent-platform-* roles, never a watched one, and sets only the shared boundary.
+  behavior: A boundary carrier writes only agent-platform-* roles, never a watched one.
   verification_step: 2
   test_selector: tests/checks/iam_tf/test_bootstrap_ci_roles.py::test_boundary_denies_protected_role_writes
   red_green_expectation: red before (one Deny missing, the other a list of names), green after
@@ -253,6 +255,16 @@ test_obligations:
   command: bin/venv-python -m scripts.roadmap.approved_text verify --slug ci-role-trust-as-code --base origin/main
   waiver_reason: Approved words with no code reader. The rule itself is pinned by the obligation on github_ci_apply.tf, and step 4 binds the
     words.
+- source: terraform/bootstrap/github_ci_apply_boundary.tf
+  behavior: A boundary carrier sets only the shared boundary on a role.
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_bootstrap_ci_roles.py::test_a_boundary_carrier_sets_only_the_shared_boundary
+  red_green_expectation: red before (the Deny does not name iam:PutRolePermissionsBoundary), green after
+- source: docs/DECISIONS.md
+  behavior: The dated Updates on Decisions 273 and 277 carry the approved words.
+  verification_step: 4
+  command: bin/venv-python -m scripts.roadmap.approved_text verify --slug ci-role-trust-as-code --base origin/main
+  waiver_reason: Approved words with no code reader. Step 4 binds them, and the tests on the Terraform files pin the rules they describe.
 constraints:
 - Every rule is as it runs or tighter; no assertion, check or permission is loosened (Decision 235). A changed test pins the new rule and still
   goes red on a wider one.
@@ -275,7 +287,7 @@ context:
   The approved words pin the number, so a build that measures another figure stops and returns to planning. The sidecar''s Decision 273 note
   is the operator''s re-decision under Decision 258 clause 3.'
 - 'Later plan (rec-7548): the operator''s ruling of 2026-12-27 that every terraform/personal apply waits for approval. It covers every workflow
-  that signs in as the apply role: terraform-apply-sandbox.yml, reconcile.yml and terraform-provider-mirror-seed.yml (Decision 120). Their jobs
+  that signs in as the apply role outside the tf-gated-apply Environment: terraform-apply-sandbox.yml, reconcile.yml and terraform-provider-mirror-seed.yml (Decision 120). Their jobs
   use the role again from the approved job that plan gives them. Its numbered Decision updates Decisions 77, 158, 249, 283 and 277 clause 3
   with them, and settles SIT (Decision 252 clause 6), T2.48 c6 and a reversal condition. Nothing here changes a workflow or those Decisions,
   and no terraform/personal apply runs outside an approved job.'
@@ -303,10 +315,10 @@ context:
 weakening_dispositions:
 - candidate: '[assertion-changed] tests/checks/iam_tf/test_bootstrap_ci_roles.py::test_unprotected_new_role_without_deny_is_red'
   disposition: planned-change
-  cite: acceptance_criteria[2]
+  cite: test_obligations[1]
 - candidate: '[test-removed] tests/checks/iam_tf/test_bootstrap_ci_roles.py::test_dropped_boundary_protected_role_resource_is_red'
   disposition: planned-change
-  cite: acceptance_criteria[2]
+  cite: test_obligations[1]
 - candidate: '[test-removed] tests/checks/iam_tf/test_oidc_trust_slug_invariants.py::TestDecision94BothSubForms::test_apply_role_trusts_the_environment_sub_form'
   disposition: planned-change
   cite: acceptance_criteria[0]
@@ -561,6 +573,62 @@ gate_rounds:
     anchor: weakening_dispositions[0]
     subject: Same as round 3; cite test_obligations[1] beside acceptance_criteria[2] on the first two dispositions.
     disposition: build-note
+- gate: plan-critique
+  round: 5
+  verdict: REVISE
+  blocking: 1
+  nits: 7
+  category_consistency: []
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/161655842696
+  findings:
+  - id: 5c:verification_plan[6].command
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[6].command
+    subject: VP 7 counted the plan workflow's refusal or failure comment as a plan; it now needs the State line CHANGES or NO_CHANGES
+    disposition: fixed
+  - id: 5d:scope[1].purpose
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: A measured boundary size other than 5,962 bytes stops the build and returns to planning.
+    disposition: build-note
+  - id: 12n:scope[9].purpose
+    severity: nit
+    origin: mechanical
+    anchor: scope[9].purpose
+    subject: Run wc -c on iam-simulate-fixture.yaml after the edit; above 52,424 bytes, shorten that same note.
+    disposition: build-note
+  - id: 11:acceptance_criteria[4]
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[4]
+    subject: The criteria name the three roles and the three Denies
+    disposition: fixed
+  - id: 12c-1:test_obligations
+    severity: nit
+    origin: judgement
+    anchor: test_obligations
+    subject: docs/DECISIONS.md and the shared-boundary rule have rows of their own
+    disposition: fixed
+  - id: 5d:weakening_dispositions[0]
+    severity: nit
+    origin: judgement
+    anchor: weakening_dispositions[0]
+    subject: The first two dispositions cite test_obligations[1]
+    disposition: fixed
+  - id: 5d:scope[0].purpose
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: The PR body lists the two texts that rec-7548 updates
+    disposition: fixed
+  - id: 10:context[5]
+    severity: nit
+    origin: mechanical
+    anchor: context[5]
+    subject: The later-plan line speaks of workflows outside the tf-gated-apply Environment
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -573,6 +641,8 @@ execution_steps:
   shard, ontheloop/verification_registry/entries/apply-role-trusts-gated-environment-only.yaml (a sanctioned derived path); its differential
   fails on main because the node is new. Post: VP 1, 2 and 4 pass and terraform fmt -check passes on both roots.'
 - Commit, VP 3, push, open the PR, CI green, VP 7.
+- List two texts in the PR body as unchanged here and updated by rec-7548, the apply role's description in github_ci_apply.tf and the DeleteRole
+  comment in github_ci_apply_policy.tf.
 - Post VP 5 and VP 6 to the operator with the full head sha; ask for the owner review; merge once VP 6 matches.
 - 'Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55).'
 - 'Report: what was implemented, the validation_result --verify-head verdict, VP 6 and VP 7''s lines and the merge SHA.'
