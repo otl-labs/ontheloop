@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 import yaml
 
+from scripts.ops_portal.source_registry import part_rels
 from scripts.persona_contracts.render import render, sha256_hex
 from scripts.persona_contracts.schema import PersonaContract, load_index
 
@@ -21,7 +22,7 @@ PERSONA = "fixture_verdict"
 CONTRACT_REL = f"docs/contracts/personas/{PERSONA}.yaml"
 RENDERED_REL = f"docs/contracts/personas/rendered/{PERSONA}.txt"
 INDEX_REL = "docs/contracts/executor-personas.yaml"
-REGISTRY_REL = "config/agent/data_quality/source_registry.yaml"
+REGISTRY_REL, REGISTRY_INSTANCE_REL = part_rels()
 SKILL_REL = ".claude/skills/fixture-verdict/SKILL.md"
 VERDICT_LINE = "Verdict: PROCEED or REVISE"
 VERDICT_RULE = "Return REVISE when any blocking finding remains, else PROCEED."
@@ -54,6 +55,7 @@ _COPIED = (
     "config/agent/executor/capabilities.yaml",
     "src/common/ducklake_named_reads.py",
     REGISTRY_REL,
+    REGISTRY_INSTANCE_REL,
 )
 _ROADMAP = {
     "tier_items": [
@@ -499,8 +501,8 @@ EXPECTED: dict[str, str] = {
     "registry_key_unregistered": "is not a registered canonical_id",
     "registry_key_tether_mismatch": "differs from skill_tether.skill",
     "registry_key_duplicate": "is not unique",
-    "registry_unreadable": "source_registry.yaml is unreadable",
-    "registry_entry_not_mapping": "source_registry.yaml is unreadable",
+    "registry_unreadable": "the source registry is unreadable",
+    "registry_entry_not_mapping": "the source registry is unreadable",
     **{f"verdict_rule_malformed_{name}": "verdict_consistency is malformed" for name in MALFORMED_RULES},
     "verdict_rule_array": "is not an array of output_schema",
     "verdict_rule_field": "is not an enum property of",

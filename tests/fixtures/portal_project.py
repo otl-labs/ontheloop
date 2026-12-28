@@ -15,7 +15,7 @@ from tests.fixtures.project_root import make_fixture_project, project_file_rel
 _CHECKOUT = Path(__file__).resolve().parents[2]
 
 PORTAL_TARGETS = (
-    "config/agent/data_quality/source_registry.yaml",
+    "ontheloop/agents/source_registry.yaml",
     "config/agent/data_quality/ops.yaml",
     "config/agent/executor/capabilities.yaml",
     "config/feature_flags.yaml",

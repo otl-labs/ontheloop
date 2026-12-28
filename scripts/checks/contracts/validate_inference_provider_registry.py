@@ -17,7 +17,6 @@ import yaml
 
 from scripts.checks import registry
 from scripts.paths import contracts_dir as _contracts_dir
-from scripts.paths import role_rel
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -153,23 +152,18 @@ def _check_member_keys(failed: list[str], target_dir: Path, project_configuratio
     members = _member_keys(project_configuration)
     if not members:
         return
-    from scripts.ops_portal.rec_write_guidance import registry_ids  # noqa: PLC0415
+    from scripts.ops_portal.source_registry import load_entries, registry_ids  # noqa: PLC0415
 
     prefix = "Inference-provider registry: capability_class leg:"
-    path = target_dir.parent.parent / role_rel("source_registry")
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        failed.append(f"{prefix} {path} could not be read or parsed: {exc}")
-        return
-    entries = data.get("entries") if isinstance(data, dict) else None
-    if not isinstance(entries, list):
-        failed.append(f"{prefix} {path} has no entries list")
+        entries = load_entries(target_dir.parent.parent)
+    except ValueError as exc:
+        failed.append(f"{prefix} {exc}")
         return
     resolved = set(personas) | registry_ids(entries)[0]
     for member in members:
         if member not in resolved and member not in UNRESOLVED_MEMBERS:
-            failed.append(f"{prefix} member {member} is neither a persona id nor a live id in {path.name}")
+            failed.append(f"{prefix} member {member} is neither a persona id nor a live id in the source registry")
     for name in UNRESOLVED_MEMBERS:
         if name not in members or name in resolved:
             failed.append(f"{prefix} delete {name} from UNRESOLVED_MEMBERS: it is no longer an unresolved member key")

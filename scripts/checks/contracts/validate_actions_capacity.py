@@ -8,7 +8,7 @@ display name, so a job declaring name: other than its id fails too); an item id 
 in the roadmap or its archive; a slot_demand threshold at or above the cap, or a cap that is absent or invalid (the setting
 ports.verdict_plane.github_actions.concurrent_job_cap in ontheloop/project.yaml: an absent key, a non-integer, an unparseable
 file, an unreadable registry or a missing project root each yield the one finding); duplicate ledger ids; an alarm source not
-registered in config/agent/data_quality/source_registry.yaml.
+registered in the source registry (scripts/ops_portal/source_registry.py).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from scripts.ci.actions_capacity_contract import (
     concurrent_job_cap,
     load_contract,
 )
-from scripts.paths import role_rel
+from scripts.ops_portal import source_registry
 
 _CHECK_LABEL = "Actions capacity contract"
 _WORKFLOW_DIR = ".github/workflows/"
@@ -74,9 +74,8 @@ def _check_job(where: str, ref: JobRef, root: Path) -> list[str]:
 
 
 def _registered_sources(root: Path) -> set[str]:
-    path = root / role_rel("source_registry")
-    entries = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("entries", [])
-    return {str(e.get("canonical_id")) for e in entries if isinstance(e, dict)}
+    live, legacy = source_registry.registry_ids(source_registry.load_entries(root))
+    return live | legacy.keys()
 
 
 def _findings(contract: Contract, root: Path) -> list[str]:
@@ -106,7 +105,7 @@ def _findings(contract: Contract, root: Path) -> list[str]:
     for where, ref in _job_refs(contract):
         findings += _check_job(where, ref, root)
     if contract.alarm.source not in _registered_sources(root):
-        findings.append(f"alarm source {contract.alarm.source!r} is not registered in source_registry.yaml")
+        findings.append(f"alarm source {contract.alarm.source!r} is not registered in the source registry")
     return findings
 
 

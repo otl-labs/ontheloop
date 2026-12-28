@@ -4,11 +4,14 @@ PLAN-convergence-health-prod-drift-red / Decision 170)."""
 
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 from typing import Any, Iterator
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import release_table
+from scripts.ops_portal import source_registry
 from scripts.paths import contract_rel, role_rel
 
 _LIVE_ID = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
@@ -54,17 +57,12 @@ def _resolve_scanned_paths(root: Path) -> list[Path]:
     return resolved
 
 
-def _entry_findings(entries: Any) -> list[str]:
-    """One string per malformed, duplicate, misspelt or badly joined registry entry."""
-    where = role_rel("source_registry")
-    if not isinstance(entries, list):
-        return [f"{where} entries is not a list"]
-    from scripts.ops_portal.rec_write_guidance import registry_ids  # noqa: PLC0415
-
-    live, _ = registry_ids(entries)
+def _entry_findings(parts: dict[str, list[Any]]) -> list[str]:
+    """One string per malformed, duplicate, misspelt or badly joined registry entry, over both parts as one list."""
+    live, _ = source_registry.registry_ids([entry for entries in parts.values() for entry in entries])
     findings: list[str] = []
     seen: set[str] = set()
-    for index, entry in enumerate(entries):
+    for where, index, entry in ((rel, i, e) for rel, entries in parts.items() for i, e in enumerate(entries)):
         if not isinstance(entry, dict):
             findings.append(f"{where} entries[{index}] is not a mapping")
             continue
@@ -110,6 +108,85 @@ def _monitor_closes_findings(entries: list[dict[str, Any]]) -> list[str]:
                 monitor_closes_prefix(probes, cid, item)
             except ValueError as exc:
                 findings.append(f"{cid} monitor_closes: {exc}")
+    return findings
+
+
+def _release_rows(root: Path) -> release_table.Table | None:
+    """The release classification, or None when the file is absent (left to validate_release_classification)."""
+    path = root / release_table.CONTRACT_REL
+    return release_table.load(path) if path.exists() else None
+
+
+def _ships(rows: release_table.Table, rel: str, *, whole: bool = False) -> bool:
+    """True when the file ships: a shipping bucket or, unless `whole`, a split row, one half of which ships."""
+    row = rows.resolve(rel)
+    if row is None or row.kind == "candidate":
+        return False
+    return not whole if row.kind == "split" else row.bucket != release_table.REASONED
+
+
+def _names(text: str, cid: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(cid)}(?![\w-])", text) is not None
+
+
+def _partition_findings(root: Path, rows: release_table.Table | None, shipped: list[Any], instance: list[Any]) -> list[str]:
+    """Hold each row in its part: a shipped row is live and names, in shipped_by, a shipping file that names its id."""
+    shipped_rel, instance_rel = source_registry.part_rels()
+    findings = [
+        f"{instance_rel} '{e.get('canonical_id')}' has shipped_by; a row that shipped code names belongs in {shipped_rel}"
+        for e in instance
+        if isinstance(e, dict) and "shipped_by" in e
+    ]
+    for entry in (e for e in shipped if isinstance(e, dict)):
+        cid, where = entry.get("canonical_id"), entry.get("shipped_by")
+        problem = None
+        if entry.get("status") == "legacy":
+            problem = "is legacy"
+        elif not isinstance(where, str) or not (root / where).is_file():
+            problem = f"shipped_by {where!r} is not a file"
+        elif where != posixpath.normpath(where):
+            problem = f"shipped_by {where} is not a plain repository path"
+        elif where in source_registry.part_rels():
+            problem = f"shipped_by {where} is the registry itself"
+        elif rows is not None and not _ships(rows, where):
+            problem = f"shipped_by {where} does not ship"
+        elif isinstance(cid, str) and not _names((root / where).read_text(encoding="utf-8"), cid):
+            problem = f"shipped_by {where} does not name the id"
+        if problem:
+            findings.append(f"{shipped_rel} '{cid}' {problem}; a row no shipped file names belongs in {instance_rel}")
+    return findings
+
+
+def _persona_part_findings(root: Path, rows: release_table.Table | None, shipped: list[Any], instance: list[Any]) -> list[str]:
+    """Hold a persona's registry_key in the part its own contract decides.
+
+    executor-personas.yaml names every persona, so standing there is no proof that an adopter gets the id: the persona's
+    contract is. _reference_findings reports an index that cannot be read.
+    """
+    import yaml  # noqa: PLC0415
+
+    index = contract_rel("executor-personas.yaml")
+    try:
+        personas = yaml.safe_load((root / index).read_text(encoding="utf-8"))["personas"]
+        named = [(row["registry_key"], row.get("contract")) for row in personas if "registry_key" in row]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return []
+    own = {e.get("canonical_id") for e in instance if isinstance(e, dict)}
+    by_index = {e.get("canonical_id") for e in shipped if isinstance(e, dict) and e.get("shipped_by") == index}
+    shipped_rel, instance_rel = source_registry.part_rels()
+    findings = []
+    if rows is None:
+        return []
+    for cid, contract in named:
+        ships = isinstance(contract, str) and _ships(rows, contract)
+        if ships and cid in own:
+            findings.append(
+                f"{instance_rel} '{cid}' is a persona whose contract {contract} ships; its row belongs in {shipped_rel}"
+            )
+        elif not ships and cid in by_index:
+            findings.append(
+                f"{shipped_rel} '{cid}' is a persona whose contract {contract} does not ship; it belongs in {instance_rel}"
+            )
     return findings
 
 
@@ -186,27 +263,26 @@ def check_source_registry(failed: list[str]) -> None:
     (pre=True, pre_globs=None -- ungated, so no scanned path can skip the fast tier regardless of
     which file a PR touches).
 
-    Also checks the registry's own entries (_entry_findings) and the lists that name agents
-    (_reference_findings). examined() counts source literals only, not entries or references.
+    Also checks the registry's own entries (_entry_findings), which part each row stands in (_partition_findings) and the
+    lists that name agents (_reference_findings). examined() counts source literals only, not entries or references.
     """
-    import yaml as _yaml
-
-    from scripts.ops_portal.rec_write_guidance import registry_ids  # noqa: PLC0415
-
     print("\n=== Source registry CI guard ===")
 
-    registry_path = _common.ROOT / role_rel("source_registry")
-    if not registry_path.exists():
-        print(f"  FAIL: {registry_path} not found -- create source_registry.yaml first")
+    try:
+        shipped, instance = source_registry.load_parts(*source_registry.part_paths(_common.ROOT))
+        rows = _release_rows(_common.ROOT)
+    except ValueError as exc:
+        print(f"  FAIL: {exc}")
         failed.append("Source registry CI guard")
-        registry.skipped("source_registry.yaml not found")
+        registry.skipped("the source registry or the release classification is unreadable")
         return
 
-    registry_data = _yaml.safe_load(registry_path.read_text(encoding="utf-8"))
-    entries = registry_data.get("entries", []) if isinstance(registry_data, dict) else None
-    violations: list[str] = _entry_findings(entries)
-    entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
-    live, legacy = registry_ids(entries)
+    violations = _entry_findings(dict(zip(source_registry.part_rels(), (shipped, instance))))
+    violations += _partition_findings(_common.ROOT, rows, shipped, instance)
+    entries = [e for e in (*shipped, *instance) if isinstance(e, dict)]
+    violations += _persona_part_findings(_common.ROOT, rows, shipped, instance)
+    live, legacy = source_registry.registry_ids(entries)
+    shipped_ids = {e.get("canonical_id") for e in shipped if isinstance(e, dict)}
     valid_ids = live | legacy.keys()
     reference_violations, reference_counts = _reference_findings(_common.ROOT, live, legacy)
     violations += reference_violations
@@ -224,9 +300,12 @@ def check_source_registry(failed: list[str]) -> None:
                 continue
             literal_count += 1
             if literal not in valid_ids:
-                violations.append(f"{rel_label} hardcoded source '{literal}' not in source_registry.yaml")
+                violations.append(f"{rel_label} hardcoded source '{literal}' is not a registered id")
             elif literal in legacy:
                 violations.append(f"{rel_label} hardcoded source '{literal}' is a legacy id{_use_instead(legacy[literal])}")
+            elif literal not in shipped_ids and rows is not None and _ships(rows, rel_label, whole=True):
+                shipped_rel = source_registry.part_rels()[0]
+                violations.append(f"{rel_label} ships and names source '{literal}'; its row belongs in {shipped_rel}")
 
     registry.examined(literal_count, unit="source_literals")
 
