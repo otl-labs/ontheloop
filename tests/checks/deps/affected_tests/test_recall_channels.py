@@ -153,7 +153,7 @@ class TestMentionChannel:
         """tests/ops_data_portal/test_rec_write_guidance.py names source_registry.yaml only in a docstring."""
         victim = "tests/ops_data_portal/test_rec_write_guidance.py"
         assert "source_registry.yaml" in Path(victim).read_text(encoding="utf-8"), "premise: the mention still exists"
-        result = at.derive_affected_tests([("M", "config/agent/data_quality/source_registry.yaml")])
+        result = at.derive_affected_tests([("M", "ontheloop/agents/source_registry.yaml")])
         assert victim in result["selected"]
 
 

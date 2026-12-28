@@ -16,6 +16,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 from scripts.checks import registry
 from scripts.checks.ci_guards import _manifest
 from scripts.checks.ci_guards.validate_workflow_dependency_install import (
@@ -314,6 +316,15 @@ def test_every_live_job_that_runs_moving_code_installs_the_package() -> None:
     failed: list[str] = []
     validate_workflow_dependency_install(failed)
     assert failed == []
+
+
+def test_the_telemetry_content_record_job_installs_the_package() -> None:
+    """rec-7469: two merges crossed and this job lacked the install; its script reaches the package through imports."""
+    path = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "deploy-telemetry-content.yml"
+    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["record"]["steps"]
+    installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
+
+    assert any("-e packages/ontheloop-py" in run for run in installs)
 
 
 def test_every_pull_request_runs_the_check() -> None:

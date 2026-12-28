@@ -19,7 +19,7 @@ from scripts.checks.contracts.validate_inference_provider_registry import (
     validate_inference_provider_registry,
 )
 from scripts.llm import model_registry
-from scripts.paths import role_rel
+from scripts.ops_portal.source_registry import part_rels
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -186,9 +186,9 @@ def _copy_real_contracts(target: Path) -> Path:
     contracts.mkdir(parents=True)
     for name in (_CONTRACT_NAME, _PROJECT_CONFIG_NAME, "executor-personas.yaml"):
         shutil.copy(_REAL_CONTRACTS / name, contracts / name)
-    registry_rel = role_rel("source_registry")
-    (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
+    for registry_rel in part_rels():
+        (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
     return contracts
 
 
@@ -480,7 +480,7 @@ class TestMemberKeysResolve:
 
     @staticmethod
     def _registry_path(contracts: Path) -> Path:
-        return contracts.parent.parent / role_rel("source_registry")
+        return contracts.parent.parent / part_rels()[0]
 
     def _register(self, contracts: Path, entry: dict) -> None:
         path = self._registry_path(contracts)
@@ -494,7 +494,7 @@ class TestMemberKeysResolve:
 
         failed = self._run(contracts)
 
-        assert any("member ghost-agent is neither a persona id nor a live id in source_registry.yaml" in f for f in failed)
+        assert any("member ghost-agent is neither a persona id nor a live id in the source registry" in f for f in failed)
 
     def test_legacy_member_key_fails(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)

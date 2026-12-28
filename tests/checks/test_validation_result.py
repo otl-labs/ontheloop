@@ -582,3 +582,30 @@ def test_clear_resets_the_injected_wrapper_and_its_cache() -> None:
     validation_result.enable_range_legs(wrap)
     validation_result.clear()
     assert resets == [1] and validation_result._RANGE_WRAP is None
+
+
+def test_a_failing_check_prints_its_declared_why_and_a_passing_or_undeclared_one_does_not(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.checks._enforces import enforces
+
+    monkeypatch.setattr(validation_result, "_RANGE_WRAP", lambda name, fn: lambda failed: fn(failed))
+
+    @enforces("otl-167#c3", why="Keep it short.")
+    def fails(failed: list[str]) -> None:
+        registry.examined(1, unit="things")
+        failed.append("too long")
+
+    @enforces("otl-167#c3", why="Keep it short.")
+    def passes(failed: list[str]) -> None:
+        registry.examined(1, unit="things")
+
+    def undeclared(failed: list[str]) -> None:
+        registry.examined(1, unit="things")
+        failed.append("bad")
+
+    validation_result.dispatch_recording("fails", [], fails)
+    assert "WHY fails (otl-167#c3): Keep it short." in capsys.readouterr().out
+    validation_result.dispatch_recording("passes", [], passes)
+    validation_result.dispatch_recording("undeclared", [], undeclared)
+    assert "WHY" not in capsys.readouterr().out

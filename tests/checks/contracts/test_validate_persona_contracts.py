@@ -151,7 +151,7 @@ def test_registry_is_not_read_when_the_index_has_no_rows(tree: Path) -> None:
     assert sep
     index.write_text(head + "\npersonas: []\n", encoding="utf-8")
     (tree / REGISTRY_REL).unlink()
-    assert not any("source_registry" in f or "registry_key" in f for f in _run(tree))
+    assert not any("source registry" in f or "registry_key" in f for f in _run(tree))
 
 
 def test_array_only_rule_is_accepted(tree: Path) -> None:

@@ -14,6 +14,7 @@ from scripts.checks.contracts.validate_persona_contract_binding import validate_
 from scripts.checks.contracts.validate_persona_contracts import validate_persona_contracts
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
 from scripts.llm import tier_selection
+from scripts.ops_portal import source_registry
 from scripts.persona_contracts.schema import load_contract
 from scripts.personas import route
 from scripts.session import merge_checks
@@ -22,7 +23,6 @@ from src.persona_backends.contract import load
 ROOT = Path(__file__).resolve().parents[2]
 INDEX = ROOT / "docs/contracts/executor-personas.yaml"
 CONTRACT = ROOT / "docs/contracts/personas/canary_persona.yaml"
-REGISTRY = ROOT / "config/agent/data_quality/source_registry.yaml"
 CONFIG = ROOT / "docs/contracts/project-configuration.yaml"
 PERSONA = "canary_persona"
 
@@ -38,8 +38,7 @@ def test_canary_persona_is_registered_and_never_routed_on_real_prs(tmp_path: Pat
     assert row["implementation"] == {"status": "implemented", "location": "scripts/personas/execute.py"}
     assert PERSONA in index["fixture_kind"]["personas"]
     assert "machinery" in index["fixture_kind"]["purpose"]
-    entries = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))["entries"]
-    ids = [e["canonical_id"] for e in entries]
+    ids = [e["canonical_id"] for e in source_registry.load_entries(ROOT)]
     assert row["registry_key"] in ids and ids.count(row["registry_key"]) == 1
 
     for check in (validate_persona_contracts, validate_persona_contract_binding, validate_project_configuration):
@@ -125,6 +124,8 @@ def test_canary_persona_binding_follows_met_c3(tmp_path: Path) -> None:
     for rel in (
         "docs/contracts",
         "config/agent",
+        "config/agents",
+        "ontheloop/agents",
         ".claude/skills",
         "src/common",
         "scripts/personas",

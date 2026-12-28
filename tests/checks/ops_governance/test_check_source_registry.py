@@ -8,11 +8,15 @@ import pytest
 import yaml
 
 from scripts.checks import _common
+from scripts.checks.contracts import release_table
 from scripts.checks.ops_governance.check_source_registry import SCANNED_PATHS, _reference_findings, check_source_registry
+from scripts.ops_portal import source_registry
 from scripts.ops_portal.rec_write_guidance import load_source_registry, registry_ids
+from scripts.ops_portal.source_registry import part_paths
 from scripts.paths import contract_rel, role_rel, use_project
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
+from tests.fixtures.source_registry import write_registry
 
 
 def _mk_entry(cid: str) -> dict:
@@ -69,11 +73,7 @@ class TestCheckSourceRegistry:
     def test_source_registry_ci_guard_accepts_registered(self, tmp_path: Path) -> None:
         """check_source_registry() passes when the portal surface hardcodes only registered sources."""
 
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("doc-freshness"), _mk_entry("orphan-code")]}),
-            encoding="utf-8",
-        )
+        write_registry(tmp_path, [_mk_entry("doc-freshness"), _mk_entry("orphan-code")])
         (tmp_path / "scripts").mkdir(parents=True)
         (tmp_path / "scripts" / "ops_data_portal.py").write_text(
             'ROW = {"source": "doc-freshness"}\nOTHER = {"source": "orphan-code"}\n', encoding="utf-8"
@@ -87,11 +87,7 @@ class TestCheckSourceRegistry:
     def test_source_registry_ci_guard_rejects_unregistered(self, tmp_path: Path) -> None:
         """check_source_registry() fails when the portal surface hardcodes an unregistered source."""
 
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("doc-freshness")]}),
-            encoding="utf-8",
-        )
+        write_registry(tmp_path, [_mk_entry("doc-freshness")])
         (tmp_path / "scripts").mkdir(parents=True)
         (tmp_path / "scripts" / "ops_data_portal.py").write_text(
             'ROW = {"source": "unregistered-agent-xyz"}\n', encoding="utf-8"
@@ -107,7 +103,6 @@ class TestCheckSourceRegistry:
         fail the check and are named."""
 
         root = fixture_project
-        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
         entry = _mk_entry("doc-freshness") | {
             "acceptance_probes": ["bin/venv-python -m a --check", "x --assert-a && y --assert-b", 7, ""]
         }
@@ -116,9 +111,7 @@ class TestCheckSourceRegistry:
             _mk_entry("orphan-code") | {"acceptance_probes": "not-a-list"},
             _mk_entry("brainstorm") | {"acceptance_probes": None},
         ]
-        (root / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": entries}), encoding="utf-8"
-        )
+        write_registry(root, entries)
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
 
@@ -138,25 +131,21 @@ class TestCheckSourceRegistry:
         check_source_registry(failed)
         assert failed == []
         checked = int(re.search(r"(\d+) acceptance probe\(s\) checked", capsys.readouterr().out).group(1))  # type: ignore[union-attr]
-        raw = Path(__file__).resolve().parents[3] / "config" / "agent" / "data_quality" / "source_registry.yaml"
-        assert checked == _raw_probe_count(raw.read_text(encoding="utf-8"))
+        parts = part_paths(Path(__file__).resolve().parents[3])
+        assert checked == sum(_raw_probe_count(part.read_text(encoding="utf-8")) for part in parts)
         assert checked >= 28
 
     def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
         """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""
 
         root = fixture_project
-        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
-        registry = root / "config" / "agent" / "data_quality" / "source_registry.yaml"
         for probes, ok in (
             (["bin/venv-python -m a --assert-x", "bin/venv-python -m b --assert-x"], False),
             (["bin/venv-python -m a --assert-x", "bin/venv-python -m b --assert-y"], True),
         ):
-            registry.write_text(
-                yaml.dump({"entries": [_mk_entry("doc-freshness") | {"acceptance_probes": probes}]}), encoding="utf-8"
-            )
+            write_registry(root, [_mk_entry("doc-freshness") | {"acceptance_probes": probes}])
             failed: list[str] = []
             check_source_registry(failed)
             out = capsys.readouterr().out
@@ -164,15 +153,44 @@ class TestCheckSourceRegistry:
             if not ok:
                 assert "doc-freshness" in out and "--assert-x" in out
 
+    @pytest.mark.parametrize(
+        "closes, needle",
+        [
+            (["--assert-x"], None),
+            (["--assert-x one"], None),
+            (["--assert-x", "--assert-x"], "repeats item '--assert-x'"),
+            (["--assert-y"], "0 registered probe(s) carrying '--assert-y'"),
+            ([""], "is not a non-empty string"),
+            ([7], "is not a non-empty string"),
+            ([], "value is not a non-empty list"),
+            ("--assert-x", "value is not a non-empty list"),
+            (None, "value is not a non-empty list"),
+        ],
+    )
+    def test_monitor_closes_names_a_registered_probe(
+        self, fixture_project: Path, capsys, closes: object, needle: str | None
+    ) -> None:
+        """Every monitor_closes item names one probe of its own entry, once; anything else fails and is named."""
+
+        root = fixture_project
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+        entry = _mk_entry("doc-freshness") | {
+            "acceptance_probes": ["bin/venv-python -m a --assert-x"],
+            "monitor_closes": closes,
+        }
+        write_registry(root, [entry])
+        failed: list[str] = []
+        check_source_registry(failed)
+        assert (failed == []) is (needle is None)
+        if needle:
+            assert "doc-freshness monitor_closes: " in (out := capsys.readouterr().out) and needle in out
+
     def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
         """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""
 
         root = fixture_project
-        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (root / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("doc-freshness")]}),
-            encoding="utf-8",
-        )
+        write_registry(root, [_mk_entry("doc-freshness")])
         (root / ".github" / "agents").mkdir(parents=True)
         (root / ".github" / "agents" / "schedule.yaml").write_text(
             yaml.dump({"agents": [{"name": "doc-freshness"}, {"name": "unregistered-agent-xyz"}]}),
@@ -190,11 +208,7 @@ class TestCheckSourceRegistry:
         surface) hardcodes an unregistered source literal -- the widened-scan defect this plan
         closes (Defect C: the old guard scanned only schedule.yaml and the portal files)."""
 
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("ducklake_code_drift")]}),
-            encoding="utf-8",
-        )
+        write_registry(tmp_path, [_mk_entry("ducklake_code_drift")])
         (tmp_path / "scripts" / "ops_data_portal.py").parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
         (tmp_path / "scripts" / "convergence_health").mkdir(parents=True)
@@ -209,21 +223,21 @@ class TestCheckSourceRegistry:
         assert "Source registry CI guard" in failed
 
     def test_the_telemetry_alarm_recorder_is_read(self, tmp_path: Path) -> None:
-        """The real recorder's source literal passes the real registry and fails once the registry lacks it."""
+        """The real recorder's source literal passes with the real registry entry and fails once the registry lacks it."""
 
         root = make_fixture_project(tmp_path)
-        registry = root / role_rel("source_registry")
-        for path in (registry, root / "scripts/ci/telemetry_alarm_recs.py"):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text((_common.ROOT / path.relative_to(root)).read_text(encoding="utf-8"), encoding="utf-8")
+        recorder = root / "scripts/ci/telemetry_alarm_recs.py"
+        recorder.parent.mkdir(parents=True, exist_ok=True)
+        recorder.write_text((_common.ROOT / recorder.relative_to(root)).read_text(encoding="utf-8"), encoding="utf-8")
+        (entry,) = [e for e in source_registry.load_entries(_common.ROOT) if e["canonical_id"] == "telemetry_verify"]
+        entry = {k: v for k, v in entry.items() if k != "shipped_by"}
 
         failed: list[str] = []
         with use_project(root):
+            write_registry(root, [entry])
             check_source_registry(failed)
             assert failed == []
-            data = yaml.safe_load(registry.read_text(encoding="utf-8"))
-            data["entries"] = [e for e in data["entries"] if e["canonical_id"] != "telemetry_verify"]
-            registry.write_text(yaml.dump(data), encoding="utf-8")
+            write_registry(root, [_mk_entry("doc-freshness")])
             check_source_registry(failed)
         assert failed == ["Source registry CI guard"]
 
@@ -231,11 +245,7 @@ class TestCheckSourceRegistry:
         """The mirror-image positive case: a producer module hardcoding an ALREADY-registered
         source literal does not fail the widened scan."""
 
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("ducklake_code_drift")]}),
-            encoding="utf-8",
-        )
+        write_registry(tmp_path, [_mk_entry("ducklake_code_drift")])
         (tmp_path / "scripts" / "ops_data_portal.py").parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
         (tmp_path / "scripts" / "convergence_health").mkdir(parents=True)
@@ -258,16 +268,14 @@ class TestCheckSourceRegistry:
             real.read_text(encoding="utf-8"), encoding="utf-8"
         )
         (tmp_path / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        registry = tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml"
 
-        registry.write_text(yaml.dump({"entries": [_mk_entry("manual")]}), encoding="utf-8")
+        write_registry(tmp_path, [_mk_entry("manual")])
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             check_source_registry(failed)
         assert "Source registry CI guard" in failed
 
-        registry.write_text(yaml.dump({"entries": [_mk_entry("manual"), _mk_entry("feedback_loop")]}), encoding="utf-8")
+        write_registry(tmp_path, [_mk_entry("manual"), _mk_entry("feedback_loop")])
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed = []
             check_source_registry(failed)
@@ -276,7 +284,7 @@ class TestCheckSourceRegistry:
     def test_real_repo_backlog_health_literals_are_registered(self) -> None:
         """Integration check against the real repo (no tmp_path fixture): the four
         backlog_health source literals escalate.py writes are all registered in
-        config/agent/data_quality/source_registry.yaml, so the widened scan set passes clean."""
+        the source registry, so the widened scan set passes clean."""
         failed: list[str] = []
         check_source_registry(failed)
         assert failed == [], f"Expected no failures but got: {failed}"
@@ -285,11 +293,7 @@ class TestCheckSourceRegistry:
         """Decision 170: the check declares examined() so it can shed its
         config/check_accounting_baseline.yaml grandfather entry."""
 
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("manual")]}),
-            encoding="utf-8",
-        )
+        write_registry(tmp_path, [_mk_entry("manual")])
         (tmp_path / "scripts").mkdir(parents=True)
         (tmp_path / "scripts" / "ops_data_portal.py").write_text('X = {"source": "manual"}\n', encoding="utf-8")
 
@@ -323,11 +327,7 @@ class TestCheckSourceRegistry:
         registered value) is skipped rather than flagged as an unregistered violation or counted
         toward examined()."""
 
-        (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-        (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
-            yaml.dump({"entries": [_mk_entry("manual")]}),
-            encoding="utf-8",
-        )
+        write_registry(tmp_path, [_mk_entry("manual")])
         (tmp_path / "scripts" / "ops_data_portal.py").parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "scripts" / "ops_data_portal.py").write_text(
             'X = {"source": "{dynamic_source}", "source": "manual"}\n', encoding="utf-8"
@@ -344,6 +344,126 @@ class TestCheckSourceRegistry:
         assert mock_examined.call_args.args[0] == 1
 
 
+class TestRegistryParts:
+    """A row stands in the shipped part exactly when a shipping file names its id (rec-6311)."""
+
+    CLASSES = {
+        "directories": {"scripts/ops_portal/": "core_engine"},
+        "files": {
+            "scripts/split.py": {"split": ["core_engine", "repository_only"], "rec": "rec-1"},
+            "scripts/ours.py": "repository_only",
+            "scripts/maybe.py": {"candidate": "core_engine", "rec": "rec-1"},
+            "scripts/ci_rca/probe_health.py": "repository_only",
+        },
+    }
+
+    def _run(self, root: Path, capsys, shipped: tuple, instance: list, *, classes: bool = True) -> str:
+        write_registry(root, instance, shipped=shipped)
+        files = {
+            "scripts/ops_portal/writer.py": "NAMES = 'code-review'\n",
+            "scripts/split.py": "NAMES = 'code-review'\n",
+            "scripts/ours.py": "NAMES = 'code-review'\n",
+            "scripts/maybe.py": "NAMES = 'code-review'\n",
+            "scripts/ops_portal/near.py": "NAMES = 'code-review-old'\n",
+        }
+        if classes:
+            files[release_table.CONTRACT_REL] = yaml.safe_dump(self.CLASSES)
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        failed: list[str] = []
+        check_source_registry(failed)
+        out = capsys.readouterr().out
+        assert bool(failed) == ("FAIL:" in out)
+        return out
+
+    @pytest.mark.parametrize("where", ["scripts/ops_portal/writer.py", "scripts/split.py"])
+    def test_row_named_by_a_shipping_file_passes(self, fixture_project: Path, capsys, where: str) -> None:
+        row = {**_mk_entry("code-review"), "shipped_by": where}
+        assert "PASS:" in self._run(fixture_project, capsys, (row,), [_mk_entry("own")])
+
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            ({}, "'code-review' shipped_by None is not a file"),
+            ({"shipped_by": "scripts/absent.py"}, "shipped_by 'scripts/absent.py' is not a file"),
+            ({"shipped_by": "scripts/ours.py"}, "shipped_by scripts/ours.py does not ship"),
+            ({"shipped_by": "scripts/maybe.py"}, "shipped_by scripts/maybe.py does not ship"),
+            ({"shipped_by": "scripts/ops_portal/near.py"}, "near.py does not name the id"),
+            ({"shipped_by": "scripts/ops_portal/writer.py", "status": "legacy"}, "'code-review' is legacy"),
+            ({"shipped_by": "scripts/ops_portal/../ours.py"}, "ops_portal/../ours.py is not a plain repository path"),
+            ({"shipped_by": "config/agents/source_registry.yaml"}, "source_registry.yaml is the registry itself"),
+        ],
+    )
+    def test_row_with_no_shipping_file_fails(self, fixture_project: Path, capsys, change: dict, expected: str) -> None:
+        out = self._run(fixture_project, capsys, ({**_mk_entry("code-review"), **change},), [])
+        assert expected in out and "belongs in ontheloop/agents/source_registry.yaml" in out
+
+    def test_instance_row_with_shipped_by_fails(self, fixture_project: Path, capsys) -> None:
+        row = {**_mk_entry("code-review"), "shipped_by": "scripts/ops_portal/writer.py"}
+        out = self._run(fixture_project, capsys, (), [row])
+        assert "'code-review' has shipped_by; a row that shipped code names belongs in config/agents/" in out
+
+    @pytest.mark.parametrize(
+        ("rel", "misplaced"), [("scripts/ops_portal/filer.py", True), ("scripts/ci_rca/probe_health.py", False)]
+    )
+    def test_id_a_shipping_producer_writes_must_ship(self, fixture_project: Path, capsys, rel: str, misplaced: bool) -> None:
+        path = fixture_project / rel
+        path.parent.mkdir(parents=True)
+        path.write_text('ROW = {"source": "own"}\n', encoding="utf-8")
+        out = self._run(fixture_project, capsys, (), [_mk_entry("own")])
+        assert (f"{rel} ships and names source 'own'; its row belongs in config/agents/" in out) is misplaced
+
+    PERSONAS = "docs/contracts/executor-personas.yaml"
+
+    @pytest.mark.parametrize(
+        ("contract", "in_shipped", "expected"),
+        [
+            ("scripts/split.py", True, None),
+            ("scripts/ours.py", False, None),
+            ("scripts/split.py", False, "contract scripts/split.py ships; its row belongs in config/agents/"),
+            ("scripts/ours.py", True, "contract scripts/ours.py does not ship; it belongs in ontheloop/agents/"),
+            (None, True, "contract None does not ship; it belongs in ontheloop/agents/"),
+        ],
+    )
+    def test_a_persona_row_stands_where_its_contract_does(
+        self, fixture_project: Path, capsys, monkeypatch, contract: str | None, in_shipped: bool, expected: str | None
+    ) -> None:
+        classes = {
+            **self.CLASSES,
+            "files": {**self.CLASSES["files"], self.PERSONAS: self.CLASSES["files"]["scripts/split.py"]},
+        }
+        monkeypatch.setattr(self.__class__, "CLASSES", classes)
+        path = fixture_project / self.PERSONAS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            yaml.safe_dump({"personas": [{"registry_key": "code-review", "contract": contract}]}), encoding="utf-8"
+        )
+        row = _mk_entry("code-review")
+        shipped, instance = (({**row, "shipped_by": self.PERSONAS},), []) if in_shipped else ((), [row])
+        out = self._run(fixture_project, capsys, shipped, instance)
+        assert "PASS:" in out if expected is None else f"'code-review' is a persona whose {expected}" in out
+
+    @pytest.mark.parametrize("part", [0, 1])
+    def test_an_unreadable_part_is_one_finding_and_no_traceback(self, fixture_project: Path, capsys, part: int) -> None:
+        write_registry(fixture_project, [_mk_entry("own")])
+        path = source_registry.part_paths(fixture_project)[part]
+        path.write_text("entries: nope\n", encoding="utf-8")
+        failed: list[str] = []
+        check_source_registry(failed)
+        assert failed == ["Source registry CI guard"]
+        assert capsys.readouterr().out.count("FAIL:") == 1
+
+    def test_without_a_classification_only_the_file_itself_is_checked(self, fixture_project: Path, capsys) -> None:
+        row = {**_mk_entry("code-review"), "shipped_by": "scripts/ours.py"}
+        assert "PASS:" in self._run(fixture_project, capsys, (row,), [], classes=False)
+
+    def test_one_id_in_both_parts_fails(self, fixture_project: Path, capsys) -> None:
+        row = {**_mk_entry("code-review"), "shipped_by": "scripts/ops_portal/writer.py"}
+        out = self._run(fixture_project, capsys, (row,), [_mk_entry("code-review")])
+        assert "ontheloop/agents/source_registry.yaml canonical_id 'code-review' is registered more than once" in out
+
+
 class TestAgentIdReferences:
     """The registry's entries are well formed and the lists naming agents name live ids (rec-6111)."""
 
@@ -355,8 +475,8 @@ class TestAgentIdReferences:
 
     @staticmethod
     def _run(root: Path, capsys, entries: object, files: dict[str, object] | None = None) -> str:
-        written = {role_rel("source_registry"): {"entries": entries}, **(files or {})}
-        for rel, content in written.items():
+        write_registry(root, entries)
+        for rel, content in (files or {}).items():
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content if isinstance(content, str) else yaml.safe_dump(content), encoding="utf-8")
@@ -388,7 +508,7 @@ class TestAgentIdReferences:
         assert expected in out and "source_registry.yaml" in out
 
     def test_entries_not_a_list_fails(self, fixture_project: Path, capsys) -> None:
-        assert "source_registry.yaml entries is not a list" in self._run(fixture_project, capsys, "nope")
+        assert "source_registry.yaml has no entries list" in self._run(fixture_project, capsys, "entries: nope\n")
 
     @pytest.mark.parametrize(
         ("rel", "content", "expected"),

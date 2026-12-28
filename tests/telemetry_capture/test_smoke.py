@@ -6,6 +6,8 @@ import ast
 import hashlib
 import importlib.util
 import json
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -104,6 +106,14 @@ class Writer:
                     inserted += 1
             tables[batch["table"]] = {"submitted": len(batch["rows"]), "collapsed": 0, "inserted": inserted}
         return 200, {"ok": True, "tables": tables}
+
+
+@pytest.fixture(autouse=True)
+def _project_dir_is_this_checkout() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("CLAUDE_PROJECT_DIR", str(smoke.REPO_ROOT))
+        patched.setattr(sys, "path", list(sys.path))
+        yield
 
 
 def fake_time() -> tuple[Any, Any]:
@@ -231,9 +241,11 @@ def test_a_stop_pass_that_writes_no_cursor_fails_after_the_poll(tmp_path: Path) 
 
 def test_hook_entry_runs_the_script_with_the_given_stdin_and_env(tmp_path: Path) -> None:
     script = tmp_path / "echo.py"
-    script.write_text("import os, sys\nsys.stdout.write(sys.stdin.read() + os.environ['MARK'])\n")
+    script.write_text(
+        "import os, sys\nsys.stdout.write(sys.stdin.read() + os.environ['MARK'] + os.environ['CLAUDE_PROJECT_DIR'])\n"
+    )
     result = smoke.hook_entry(script)("in", {"MARK": "env", "PATH": "/usr/bin:/bin"})
-    assert result.returncode == 0 and result.stdout == "inenv"
+    assert result.returncode == 0 and result.stdout == f"inenv{smoke.REPO_ROOT}"
 
 
 def test_main_prints_one_pass_or_fail_line(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

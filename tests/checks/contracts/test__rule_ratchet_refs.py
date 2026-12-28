@@ -10,7 +10,9 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import _rule_ratchet as ratchet
+from scripts.ops_portal import source_registry
 from scripts.paths import current
+from tests.fixtures.source_registry import write_registry
 
 _REF = "sibling.yaml#/contract/fields/status"
 _ROW = {
@@ -32,6 +34,9 @@ def _materialise(root: Path, values: list[str], log: list[dict[str, Any]], ref: 
     }
     (contracts / "ops_demo.yaml").write_text(yaml.safe_dump(table), encoding="utf-8")
     (contracts / "sibling.yaml").write_text(yaml.safe_dump(target), encoding="utf-8")
+    lineage = {"allowed_values": {"registry_roles": list(source_registry.ROLES), "key": "canonical_id"}}
+    (contracts / "source-lineage.yaml").write_text(yaml.safe_dump(lineage), encoding="utf-8")
+    write_registry(root, [{"canonical_id": "alpha"}])
     fs = root / ratchet.field_semantics_rel()
     fs.parent.mkdir(parents=True)
     fs.write_text(yaml.safe_dump({"ops_tables": {"ops_demo": {}}}), encoding="utf-8")
@@ -94,7 +99,7 @@ def test_only_an_unchanged_table_shares_one_view(
     both sides; a change to any one of them is still read and judged."""
     roots = [_materialise(tmp_path / side, ["open", "closed"], []) for side in ("base", "head")]
     for root in roots:
-        registry = root / ratchet.registry_rel()
+        registry = root / source_registry.part_rels()[0]
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text(
             yaml.safe_dump({"entries": [{"canonical_id": "kept"}, {"canonical_id": "gone"}]}), encoding="utf-8"
@@ -107,7 +112,7 @@ def test_only_an_unchanged_table_shares_one_view(
         (head_contracts / "ops_demo.yaml").write_text(yaml.safe_dump({"fields": {"status": {}}}), encoding="utf-8")
     elif changed == "registry":
         kept = yaml.safe_dump({"entries": [{"canonical_id": "kept"}]})
-        (roots[1] / ratchet.registry_rel()).write_text(kept, encoding="utf-8")
+        (roots[1] / source_registry.part_rels()[0]).write_text(kept, encoding="utf-8")
     seen: list[Path] = []
     real = ratchet.view_of
     monkeypatch.setattr(ratchet, "view_of", lambda root, table: seen.append(root) or real(root, table))
@@ -126,7 +131,6 @@ def test_a_view_is_not_shared_past_the_registry_the_target_names_or_an_unreadabl
     lineage = {"allowed_values": {"registry": named, "key": "canonical_id"}, "fields": {"registry_key": {}}}
     for root, key in zip(roots, ("kept", "renamed"), strict=True):
         for rel, doc in {
-            ratchet.registry_rel(): {"entries": []},
             named: {"entries": [{"canonical_id": key}]},
             "docs/contracts/source-lineage.yaml": lineage,
             "docs/contracts/ops_demo.yaml": {"fields": {"source": {"$ref": "source-lineage.yaml#/fields/registry_key"}}},
@@ -162,7 +166,7 @@ def _reads(head: Path, table: str, monkeypatch: pytest.MonkeyPatch) -> set[str]:
 
 def _uncompared(head: Path, base: Path, table: str, reads: set[str]) -> set[str]:
     """The reads that can differ between the two trees while _same_inputs still calls them the same."""
-    for rel in filter(lambda rel: (head / rel).is_file(), {*reads, ratchet.registry_rel()}):
+    for rel in filter(lambda rel: (head / rel).is_file(), {*reads, *source_registry.part_rels()}):
         (base / rel).parent.mkdir(parents=True, exist_ok=True)
         (base / rel).write_bytes((head / rel).read_bytes())
     assert ratchet._same_inputs(base, head, table), f"{table}: identical trees must share one view"
@@ -184,7 +188,7 @@ def test_shared_view_compares_every_file_the_view_reads(tmp_path: Path, monkeypa
     root = current().project_root
     reads = {table: _reads(root, table, monkeypatch) for table in ratchet.in_scope_tables(root)}
 
-    assert {ratchet.registry_rel(), "docs/contracts/source-lineage.yaml"} < set().union(*reads.values())
+    assert {*source_registry.part_rels(), "docs/contracts/source-lineage.yaml"} < set().union(*reads.values())
     assert {table: missed for table in reads if (missed := _uncompared(root, tmp_path, table, reads[table]))} == {}
 
 

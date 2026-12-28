@@ -38,6 +38,7 @@ from typing import Optional
 import yaml
 
 from scripts.checks import registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import envelope_rules
 from scripts.checks.decisions._baseline import BaselineReaderFn, decision_rels
 from scripts.checks.decisions._baseline import baseline_decision_numbers as _default_baseline_decision_numbers
@@ -411,6 +412,17 @@ def _new_entry_conformance_issues(
 
 
 @registry.register("validate_decision_entry_conformance", owner="platform")
+@enforces(
+    "otl-134#c3",
+    "otl-149#c1",
+    "otl-167#c1",
+    "otl-167#c2",
+    "otl-217#c5",
+    "otl-243#c8",
+    "otl-276#c1",
+    why="A new decision entry carries the fields its readers and tools need, so fill the envelope and "
+    "markers the contract names.",
+)
 def validate_decision_entry_conformance(
     failed: list[str],
     root: Path | None = None,

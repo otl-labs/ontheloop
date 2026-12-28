@@ -34,7 +34,10 @@ _PRUNED_EDGES additions are themselves change-controlled (rec-3558): a brand-new
 existing row's target count growing, requires a `# pruned-edge-approved: dec-NNN <reason>` marker
 on the row's own line span, checked by `_marker_guard.check_diff` against a `RegistrySpec` declared
 in THIS module (never `_marker_guard.py` itself -- a new binding needs no edit there). Removing a
-row, or shrinking one, is always free -- only WIDENING the auditor's blind spot is gated.
+row, or shrinking one, is always free -- only WIDENING the auditor's blind spot is gated. A target may
+be a PATTERN: a segment that is exactly `*` stands for any one dotted segment, and nothing else is a
+wildcard. It covers modules that do not exist yet, so the gate weighs each `*` above any count of names
+(`_WILDCARD_WEIGHT`): names giving way to a pattern, and a pattern gaining a `*`, are widenings.
 """
 
 from __future__ import annotations
@@ -65,30 +68,17 @@ if TYPE_CHECKING:  # networkx is imported only by the deferred scripts.dependenc
 # a `# pruned-edge-approved: dec-NNN <reason>` marker on the row's own line span (rec-3558) --
 # removing a row, or shrinking one, stays free.
 _PRUNED_EDGES: dict[str, tuple[str, ...]] = {
-    # 16 _manifest targets: Decision 169 registration fan-out -- registry imports each only to assemble _ALL_ENTRIES.
+    # The _manifest target is a RULE for every check domain, present and future: registry imports each manifest only to
+    # assemble _ALL_ENTRIES (Decision 169 registration fan-out). Two guards stand in for a look at each new manifest:
+    # validate_check_manifests keeps a manifest to its _schema imports and Entry literals, so nothing hides behind the edge,
+    # and TestRowRationaleIsStructural fails a gated check that reads the table itself without globs for each one on disk.
     # The _schema target is a DISTINCT argument: a pure declaration module (Entry, SEGMENT_TOKENS) with no first-party
-    # imports, so it drops one path and nothing behind it; 0 of the 45 checks that lose it import it directly.
-    # REMOVE this row if a check is shown to need _schema or a manifest in its closure, or at the wave-4c flip.
-    # COUPLING: the mirror test pins 16 targets EXACTLY, so a PR adding a 17th check domain must extend this row too.
+    # imports, so it drops one path and nothing behind it. The gate counts each * segment of a target as 1000 names.
+    # REMOVE this row if a check is shown to need _schema or a manifest in its closure.
     "scripts.checks.registry": (
         "scripts.checks._schema",
-        "scripts.checks.ci_guards._manifest",
-        "scripts.checks.contracts._manifest",
-        "scripts.checks.decisions._manifest",
-        "scripts.checks.deps._manifest",
-        "scripts.checks.executor._manifest",
-        "scripts.checks.hygiene._manifest",
-        "scripts.checks.iam_tf._manifest",
-        "scripts.checks.lambda_pkg._manifest",
-        "scripts.checks.misc._manifest",
-        "scripts.checks.ops_governance._manifest",
-        "scripts.checks.prose._manifest",
-        "scripts.checks.roadmap._manifest",
-        "scripts.checks.sloc._manifest",
-        "scripts.checks.structural._manifest",
-        "scripts.checks.typing._manifest",
-        "scripts.checks.verification._manifest",
-    ),
+        "scripts.checks.*._manifest",
+    ),  # pruned-edge-approved: dec-169 one rule for new check domains too, approved by the operator 2026-12-27 (rec-6959)
     # A deferred, PLC0415-exempt function-scope import in _common.load_plan. Safe by COVERAGE, not reachability:
     # 3 of its 5 callers declare no globs at all and so always run; the other 2 glob plan_document's whole closure themselves.
     "scripts.checks._common": ("scripts.roadmap.plan_document",),
@@ -119,6 +109,20 @@ _UNRESOLVABLE_TEMPLATE = "<module not in the import graph: {module}>"
 _PRUNED_EDGE_TOKEN = "pruned-edge-approved"
 _PRUNED_EDGE_MARKER_RE = re.compile(rf"#\s*{re.escape(_PRUNED_EDGE_TOKEN)}:\s*dec-(\d+)\s*(.*)$")
 _SELF_REL_PATH = "scripts/checks/deps/validate_pre_glob_closure.py"
+_WILDCARD_WEIGHT = 1000
+
+
+def _is_pruned(module: str, target: str) -> bool:
+    """True iff `module`'s _PRUNED_EDGES row names `target`, segment by segment, `*` standing for any one."""
+    parts = target.split(".")
+    return any(
+        len(parts) == len(names := declared.split(".")) and all(name in ("*", part) for name, part in zip(names, parts))
+        for declared in _PRUNED_EDGES.get(module, ())
+    )
+
+
+def _target_weight(target: str) -> int:
+    return _WILDCARD_WEIGHT * target.split(".").count("*") or 1
 
 
 def _glob_match(path: str, glob: str) -> bool:
@@ -203,9 +207,8 @@ def _closure_modules(view: nx.DiGraph, module: str) -> set[str]:
     stack = [module]
     while stack:
         current = stack.pop()
-        pruned = _PRUNED_EDGES.get(current, ())
         for successor in view.successors(current):
-            if successor in pruned or successor in seen:
+            if successor in seen or _is_pruned(current, successor):
                 continue
             seen.add(successor)
             stack.append(successor)
@@ -321,13 +324,14 @@ def _pruned_edge_marker_on_span(lines: list[str], start: int, end: int) -> tuple
 
 
 def _pruned_edges_entries(text: str) -> dict[str, _marker_guard.MarkerEntry]:
-    """spec.extractor for the _PRUNED_EDGES row-addition gate (rec-3558): one MarkerEntry per row
-    of the `_PRUNED_EDGES` dict literal found in `text` (this module's own source, at either base
-    or head), keyed by the row's key string and valued by its TARGET COUNT. A brand-new row, or an
-    existing row's target count growing, is what `_marker_guard.check_diff`'s gated_direction="up"
-    comparison catches; a row or a target REMOVED shrinks the count (or removes the key entirely,
-    which check_diff never even visits) and is never gated. Never raises: an unparseable `text`
-    (base ref content that predates this module, or a malformed fixture) yields an empty map."""
+    """spec.extractor for the _PRUNED_EDGES row-addition gate (rec-3558): one MarkerEntry per row of
+    the `_PRUNED_EDGES` dict literal found in `text` (this module's own source, at either base or
+    head), keyed by the row's key string and valued by its TARGET COUNT, a pattern target counting
+    as _WILDCARD_WEIGHT names for each `*` segment. A brand-new row, or an existing row's target
+    count growing, is what `_marker_guard.check_diff`'s gated_direction="up" comparison catches; a
+    row or a target REMOVED shrinks the count (or removes the key entirely, which check_diff never
+    even visits) and is never gated. Never raises: an unparseable `text` (base ref content that
+    predates this module, or a malformed fixture) yields an empty map."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -340,10 +344,11 @@ def _pruned_edges_entries(text: str) -> dict[str, _marker_guard.MarkerEntry]:
     for key_node, value_node in zip(node.value.keys, node.value.values):
         if not (isinstance(key_node, ast.Constant) and isinstance(key_node.value, str)):
             continue
-        target_count = len(value_node.elts) if isinstance(value_node, ast.Tuple) else 0
+        targets = value_node.elts if isinstance(value_node, ast.Tuple) else []
+        weight = sum(_target_weight(str(t.value)) if isinstance(t, ast.Constant) else 1 for t in targets)
         end = getattr(value_node, "end_lineno", None) or key_node.lineno
         marker, reason = _pruned_edge_marker_on_span(lines, key_node.lineno, end)
-        entries[key_node.value] = _marker_guard.MarkerEntry(float(target_count), marker, reason)
+        entries[key_node.value] = _marker_guard.MarkerEntry(float(weight), marker, reason)
     return entries
 
 

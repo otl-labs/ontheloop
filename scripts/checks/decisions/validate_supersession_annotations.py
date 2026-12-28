@@ -43,6 +43,7 @@ from typing import Optional
 import yaml
 
 from scripts.checks import registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import consolidation
 from scripts.checks.decisions._baseline import decision_rels
 from scripts.decisions_md import _extract_title_relation_targets, _iter_decision_sections, extract_entry_envelope
@@ -226,6 +227,10 @@ def _check_warehouse_id_conformance(root: Path, issues: list[str]) -> bool:
 
 
 @registry.register("validate_supersession_annotations", owner="platform")
+@enforces(
+    "otl-278#c2",
+    why="A replaced or amended decision must say so where it is read, so add the forward pointer to the older entry.",
+)
 def validate_supersession_annotations(failed: list[str], root: Path | None = None) -> None:
     """Enforce the supersession-annotation, duplicate-number, and Warehouse-ID invariants.
 

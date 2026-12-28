@@ -29,9 +29,13 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
 fi
 
 ROOT="${CLAUDE_PROJECT_DIR:-}"
-if [ -z "$ROOT" ]; then
-    ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-fi
+case "$ROOT" in
+    /*) ;;
+    *)
+        echo "handoff gate unavailable (CLAUDE_PROJECT_DIR unset)" >&2
+        exit 2
+        ;;
+esac
 
 OUTPUT="$(printf '%s' "$PAYLOAD" | timeout -k 5 45 "$ROOT/bin/venv-python" "$ROOT/.claude/hooks/handoff_evidence_gate.py" 2>/tmp/.handoff_gate_stderr.$$)"
 RC=$?

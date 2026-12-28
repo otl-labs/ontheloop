@@ -10,16 +10,20 @@ marker and maps a failure of this file to a refusal for full-tier-looking payloa
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
-
-sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 _TOOLS = ("Bash", "Monitor")
 REMEDY = (
     "Launch the full tier as its own Bash call with run_in_background: true and timeout: 7200000 from the top-level "
     "session, with no &, nohup, setsid or disown; say it started and end the turn (AGENTS.md, tracked-launch rule)."
 )
+
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
 
 
 def main() -> int:
@@ -32,6 +36,12 @@ def main() -> int:
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return 0
+    root = _project_dir()
+    if root is None:
+        sys.stderr.write("validate-launch-guard: unavailable: CLAUDE_PROJECT_DIR is unset or not an absolute path\n")
+        return 1
+    if str(root) not in sys.path:
+        sys.path.append(str(root))
     from scripts.session.validate_launch_match import decide
 
     hit = decide(payload["tool_name"], tool_input, bool(payload.get("agent_id")))

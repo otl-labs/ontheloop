@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.session import protected_action_match
 
 # The hook lives outside the normal package tree; import by path.
@@ -31,7 +33,16 @@ _PATH_KEY = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path"
 # ---------------------------------------------------------------------------
 
 
-def _run_main(payload: dict, *, env_plan: str | None = None, marker: Path | None = None) -> tuple[int, str]:
+@pytest.fixture(autouse=True)
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "project"
+    (root / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    return root
+
+
+def _run_main(payload: dict, *, env_plan: str | None = None) -> tuple[int, str]:
     """Invoke main() with the given payload dict; return (exit_code, stderr)."""
     stdin_text = json.dumps(payload)
     stderr_buf = io.StringIO()
@@ -41,13 +52,10 @@ def _run_main(payload: dict, *, env_plan: str | None = None, marker: Path | None
     if env_plan is None:
         env_patch["CLAUDE_ACTIVE_PLAN"] = ""
 
-    marker_path = marker if marker is not None else Path("/nonexistent/__marker__")
-
     with (
         patch("sys.stdin", io.StringIO(stdin_text)),
         patch("sys.stderr", stderr_buf),
         patch.dict("os.environ", env_patch),
-        patch.object(_MOD, "_MARKER_FILE", marker_path),
     ):
         code = main()
 
@@ -65,7 +73,6 @@ class TestMainMalformedJson:
         with (
             patch("sys.stdin", io.StringIO("not-json!!!")),
             patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": ""}),
-            patch.object(_MOD, "_MARKER_FILE", Path("/nonexistent/__marker__")),
         ):
             code = main()
         assert code == 0
@@ -292,18 +299,17 @@ class TestActivePlanSelfEditExempt:
         assert code == 0
         assert "BLOCKED" not in stderr
 
-    def test_allow_write_to_active_plans_own_relative_path(self, tmp_path: Path) -> None:
+    def test_allow_write_to_active_plans_own_relative_path(self, project: Path) -> None:
         """The exemption applies regardless of whether the tool call names the plan absolutely
         or (after root-prefix stripping) relatively -- both normalise to the same rel_path."""
-        plan = tmp_path / "docs" / "plans" / "PLAN-self-edit-rel.yaml"
+        plan = project / "docs" / "plans" / "PLAN-self-edit-rel.yaml"
         plan.parent.mkdir(parents=True)
         plan.write_text("scope:\n  - scripts/validate.py\n", encoding="utf-8")
-        with patch.object(_MOD, "_ROOT", tmp_path):
-            payload = {
-                "tool_name": "Write",
-                "tool_input": {"file_path": "docs/plans/PLAN-self-edit-rel.yaml"},
-            }
-            code, _ = _run_main(payload, env_plan="docs/plans/PLAN-self-edit-rel.yaml")
+        payload = {
+            "tool_name": "Write",
+            "tool_input": {"file_path": "docs/plans/PLAN-self-edit-rel.yaml"},
+        }
+        code, _ = _run_main(payload, env_plan="docs/plans/PLAN-self-edit-rel.yaml")
         assert code == 0
 
     def test_still_denies_a_file_outside_scope_and_not_the_active_plan(self, tmp_path: Path) -> None:
@@ -336,31 +342,31 @@ class TestActivePlanSelfEditExempt:
 
 
 class TestMainMarkerFile:
-    def test_marker_file_activates_plan(self, tmp_path: Path) -> None:
+    def test_marker_file_activates_plan(self, tmp_path: Path, project: Path) -> None:
         """Active plan path read from .claude/active_plan marker file."""
         plan = tmp_path / "PLAN.yaml"
         plan.write_text("scope:\n  - scripts/validate.py\n", encoding="utf-8")
-        marker = tmp_path / "active_plan"
+        marker = project / ".claude" / "active_plan"
         marker.write_text(str(plan), encoding="utf-8")
 
         payload = {
             "tool_name": "Edit",
             "tool_input": {"file_path": "scripts/execute_recommendation.py"},
         }
-        code, stderr = _run_main(payload, marker=marker)
+        code, stderr = _run_main(payload)
         assert code == 2
         assert "BLOCKED" in stderr
 
-    def test_empty_marker_file_means_no_plan(self, tmp_path: Path) -> None:
+    def test_empty_marker_file_means_no_plan(self, project: Path) -> None:
         """Empty marker file content -> treated as no active plan."""
-        marker = tmp_path / "active_plan"
+        marker = project / ".claude" / "active_plan"
         marker.write_text("   \n", encoding="utf-8")  # whitespace only
 
         payload = {
             "tool_name": "Edit",
             "tool_input": {"file_path": "scripts/validate.py"},
         }
-        code, _ = _run_main(payload, marker=marker)
+        code, _ = _run_main(payload)
         assert code == 0
 
 
@@ -370,37 +376,27 @@ class TestMainMarkerFile:
 
 
 class TestActivePlanPath:
-    def test_returns_none_when_neither_env_nor_marker(self, tmp_path: Path) -> None:
-        with (
-            patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": ""}),
-            patch.object(_MOD, "_MARKER_FILE", tmp_path / "nonexistent_marker"),
-        ):
-            assert _active_plan_path() is None
+    def test_returns_none_when_neither_env_nor_marker(self, project: Path) -> None:
+        with patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": ""}):
+            assert _active_plan_path(project) is None
 
-    def test_env_absolute_path_returned_as_is(self, tmp_path: Path) -> None:
+    def test_env_absolute_path_returned_as_is(self, tmp_path: Path, project: Path) -> None:
         abs_path = str(tmp_path / "PLAN.yaml")
         with patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": abs_path}):
-            result = _active_plan_path()
+            result = _active_plan_path(project)
         assert result == Path(abs_path)
 
-    def test_env_relative_path_resolved_from_root(self, tmp_path: Path) -> None:
-        with (
-            patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": "docs/plans/PLAN-foo.yaml"}),
-            patch.object(_MOD, "_ROOT", tmp_path),
-        ):
-            result = _active_plan_path()
-        assert result == tmp_path / "docs" / "plans" / "PLAN-foo.yaml"
+    def test_env_relative_path_resolved_from_root(self, project: Path) -> None:
+        with patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": "docs/plans/PLAN-foo.yaml"}):
+            result = _active_plan_path(project)
+        assert result == project / "docs" / "plans" / "PLAN-foo.yaml"
 
-    def test_marker_file_relative_resolved_from_root(self, tmp_path: Path) -> None:
-        marker = tmp_path / "active_plan"
+    def test_marker_file_relative_resolved_from_root(self, project: Path) -> None:
+        marker = project / ".claude" / "active_plan"
         marker.write_text("docs/plans/PLAN-bar.yaml", encoding="utf-8")
-        with (
-            patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": ""}),
-            patch.object(_MOD, "_MARKER_FILE", marker),
-            patch.object(_MOD, "_ROOT", tmp_path),
-        ):
-            result = _active_plan_path()
-        assert result == tmp_path / "docs" / "plans" / "PLAN-bar.yaml"
+        with patch.dict("os.environ", {"CLAUDE_ACTIVE_PLAN": ""}):
+            result = _active_plan_path(project)
+        assert result == project / "docs" / "plans" / "PLAN-bar.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -493,16 +489,15 @@ class TestFileIsInScope:
 
 
 class TestEditToolsHome:
-    def test_edit_tools_come_from_the_one_home(self) -> None:
-        assert getattr(_MOD, "EDIT_TOOLS", None) is protected_action_match.EDIT_TOOLS
+    def test_edit_tools_come_from_the_one_home(self, project: Path) -> None:
+        assert _MOD._edit_tools(project) is protected_action_match.EDIT_TOOLS
 
-    def test_degraded_import_still_gates_edits(self, tmp_path: Path, monkeypatch) -> None:
+    def test_degraded_import_still_gates_edits(self, tmp_path: Path, project: Path, monkeypatch) -> None:
         monkeypatch.setitem(sys.modules, "scripts.session.protected_action_match", None)
         spec = importlib.util.spec_from_file_location("edit_scope_guard_degraded", _HOOK_PATH)
         fresh = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
         spec.loader.exec_module(fresh)  # type: ignore[union-attr]
-        assert fresh.EDIT_TOOLS is None
-        monkeypatch.setattr(fresh, "_MARKER_FILE", Path("/nonexistent/__marker__"))
+        assert fresh._edit_tools(project) is None
         monkeypatch.delenv("CLAUDE_ACTIVE_PLAN", raising=False)
 
         def call(payload: dict) -> int:
