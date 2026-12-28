@@ -37,6 +37,7 @@ scope:
   purpose: >-
     resolve() and tier_field_violations() take the caller's reading of roles (rel_of) and expand each string through
     it; an unexpandable one is Unresolvable. The default knows no role, so a caller that gives none refuses the form.
+    The docstring's claim that no first-party module is imported becomes: only scripts.paths.
   new_imports: [scripts.paths.role_globs, scripts.paths.roles]
 - file: scripts/checks/registry.py
   action: Modify
@@ -53,7 +54,9 @@ scope:
 - file: scripts/checks/deps/validate_pre_glob_closure.py
   action: Modify
   purpose: >-
-    Its two glob reads go through registry.entry_globs(); an Entry that has none is ungated and has nothing to cover.
+    Both reads that match paths (_uncovered_and_suppressed and uncovered_after_edges) go through
+    registry.entry_globs(); an Entry that has none is ungated and has nothing to cover. _gated_entries only asks
+    whether pre_globs is None and stays.
 - file: scripts/checks/deps/validate_check_manifests.py
   action: Modify
   purpose: >-
@@ -72,7 +75,8 @@ scope:
   purpose: >-
     A role: pattern counts as asking for its role in legs (a) and (b). New leg (c): a pre_globs string of a manifest,
     or of a shared tuple in _schema.py, that equals a file role's path or lies under a directory role's fails and
-    prints the role form. A shipping file is compared with the shipped table only.
+    prints the role form; a runtime or release role has no path in the tree and is left out. A shipping file is
+    compared with the shipped table only.
   new_imports: [scripts.checks._manifest_globs, scripts.paths.role_globs]
 - file: scripts/checks/ci_guards/_manifest.py
   action: Modify
@@ -93,12 +97,14 @@ scope:
   action: Modify
   purpose: >-
     Every pre_globs string that is, or lies under, a role's path takes the role form (rewrite.py in the handoff
-    folder). validate_check_manifests also gains ontheloop/paths/roles.yaml, which it now reads. Nothing else changes.
+    folder). validate_check_manifests and validate_pre_glob_closure also gain ontheloop/paths/roles.yaml, which both
+    now read. Nothing else changes.
 - file: scripts/checks/executor/_manifest.py
   action: Modify
   purpose: >-
     Every pre_globs string that is, or lies under, a role's path takes the role form (rewrite.py in the handoff
-    folder). Nothing else changes.
+    folder). logs/.recommendations-log.jsonl stays: logs is a runtime role, which has no path in the project tree.
+    Nothing else changes.
 - file: scripts/checks/hygiene/_manifest.py
   action: Modify
   purpose: >-
@@ -108,7 +114,8 @@ scope:
   action: Modify
   purpose: >-
     Every pre_globs string that is, or lies under, a role's path takes the role form (rewrite.py in the handoff
-    folder). Nothing else changes.
+    folder). logs/.recommendations-log.jsonl stays: logs is a runtime role, which has no path in the project tree.
+    Nothing else changes.
 - file: scripts/checks/roadmap/_manifest.py
   action: Modify
   purpose: >-
@@ -123,9 +130,9 @@ scope:
 - file: docs/contracts/check-manifest.yaml
   action: Modify
   purpose: >-
-    entry_grammar.role_pattern_rule (the form, the ban on a copy, its one exception, what happens when a role has no
-    path), evaluator_obligations.role_pattern_check, the description's exceptions (this evaluator does not refuse a
-    copied path), and one amendment_log row, change_class field_add. The contract ships and
+    entry_grammar.role_pattern_rule (the form, the ban on a copy, its exception, the roles with no form, what happens
+    when a role has no path), evaluator_obligations.role_pattern_check, the description's exceptions (this evaluator
+    does not refuse a copied path), and one amendment_log row, change_class field_add. The contract ships and
     validate_file_location_roots does not, so a comment beside the rule names it, never a value.
 - file: tests/test_paths_role_globs.py
   action: Create
@@ -135,8 +142,9 @@ scope:
 - file: tests/checks/registry/test_entry_globs.py
   action: Create
   purpose: >-
-    entry_globs resolves, an unresolvable role runs the check on every change, the closure audit uses it, and no other
-    module under scripts/ reads raw pre_globs.
+    entry_globs resolves, an unresolvable role runs the check on every change (3 cases), the closure audit uses it,
+    the two checks that resolve roles run when either role table changes, and no other module under scripts/ reads raw
+    pre_globs.
 - file: tests/checks/verification/test_validate_tier_demotion_markers_roles.py
   action: Create
   purpose: >-
@@ -149,7 +157,8 @@ scope:
 - file: tests/checks/hygiene/test__role_homes.py
   action: Modify
   purpose: >-
-    New nodes for leg (c), its exemption and role patterns in legs (a) and (b).
+    New nodes for leg (c) (four copied patterns, each in a manifest and in _schema.py: 8 cases), its two exemptions,
+    and role patterns in legs (a) and (b).
 - file: tests/checks/deps/test_validate_check_manifests.py
   action: Modify
   purpose: >-
@@ -225,9 +234,12 @@ followon_recs:
 infrastructure_dependencies: []
 acceptance_criteria:
 - >-
-  registry.pre_sequence() gives every check the same path globs as the base commit, except that validate_check_manifests gains
-  ontheloop/paths/roles.yaml, and no role: string reaches a Step.
-- No pre_globs string in a manifest or in _schema.py's shared tuples copies a role's path, except the two that rec-7578 holds.
+  registry.pre_sequence() gives every check the same path globs as the base commit, except that validate_check_manifests and
+  validate_pre_glob_closure gain ontheloop/paths/roles.yaml, and no role: string reaches a Step.
+- >-
+  No pre_globs string in a manifest or in _schema.py's shared tuples copies the path of a role that has one in the project tree,
+  except the two that rec-7578 holds. A runtime or release role has none, so a string under its path stays as written and is not
+  flagged: logs/.recommendations-log.jsonl, in the executor and ops_governance manifests.
 - An unknown role, a role with no path in the project, a tail on a file role and a directory role without a tail fail the grammar check.
 - >-
   Repointing a role so that an Entry matches fewer of head's files fails the tier-demotion gate, although no manifest changed.
@@ -237,7 +249,7 @@ acceptance_criteria:
   Covers: role:<name> for a file role and role:<name>/<tail> for a glob under a directory role, written as a string literal in an
   Entry's pre_globs or in a tuple of scripts/checks/_schema.py that schema_glob_tuples reads; a copy that equals a file role's path
   or starts with a directory role's path. Not covered: a wildcard pattern that happens to match a role's file (docs/contracts/*.yaml),
-  a role whose path is not in the project tree, a copy of a project-only role's path in a manifest that ships (rec-7578), and a copy
+  a runtime or release role's path (not in the project tree), a copy of a project-only role's path in a manifest that ships (rec-7578), and a copy
   outside check manifests.
 verification_plan:
 - step: 1
@@ -341,8 +353,8 @@ verification_plan:
 - step: 6
   phase: pre-deploy
   action: >-
-    Every check keeps the globs it had on the base commit, with one named addition. It compares a branch with its base
-    once, so it can't stand as a registry record.
+    Every check keeps the globs it had on the base commit, with two named additions. It compares a branch with its
+    base once, so it can't stand as a registry record.
   command: >-
     t=$(mktemp -d); py=$PWD/bin/venv-python; git fetch -q origin main; git worktree add -q --detach "$t" "$(git
     merge-base origin/main HEAD)"; trap 'git worktree remove --force "$t"' EXIT; dump() { (cd "$1" && PYTHONPATH=.
@@ -350,7 +362,7 @@ verification_plan:
     [print(e.name, e.module, e.pre, e.full_segment, x) for e in r._ALL_ENTRIES.values() for x in (g(e) or ("every
     change",))]'); }; dump "$t" > "$t/base.txt"; dump . > "$t/head.txt"; test -s "$t/base.txt" && ! grep "role:"
     "$t/head.txt"; diff "$t/base.txt" "$t/head.txt" | grep "^[<>]"
-  expected: one line, validate_check_manifests gaining ontheloop/paths/roles.yaml; no line that starts with < and none that holds role
+  expected: two lines, validate_check_manifests and validate_pre_glob_closure each gaining ontheloop/paths/roles.yaml; no line that starts with < and none that holds role
   fix_if: a line names the Entry and glob that changed; correct that manifest's token
   hermetic: false
   after_merge: false
@@ -455,6 +467,11 @@ test_obligations:
   verification_step: 5
   test_selector: tests/checks/hygiene/test__role_homes.py::test_live_tables_pass
   red_green_expectation: red once leg (c) lands and the manifest is not yet rewritten, green after
+- source: scripts/checks/deps/_manifest.py
+  behavior: the two checks that resolve roles run when the project's role table changes
+  verification_step: 5
+  test_selector: tests/checks/registry/test_entry_globs.py::test_a_check_that_resolves_roles_runs_when_either_role_table_changes
+  red_green_expectation: red before (neither Entry names the table), green after
 - source: docs/contracts/check-manifest.yaml
   behavior: the contract states the rule the two checks enforce
   verification_step: 2
@@ -489,8 +506,8 @@ constraints:
 - "scripts/CLAUDE.md and its AGENTS.md copy stay as they are: every CLAUDE.md is approval-gated wording, and nothing in them becomes wrong."
 - No rescue agents or workaround loops (Decision 55)
 context:
-- "Prototype, tested: /mnt/project-files/config-layout/rec-6234/prototype.patch, on main b907c1ed (PR 3920 included): step 6 prints its one line and the named checks report nothing. The whole suite passed on it before that last rebase (add36e99 with PR 3920 merged in), but for nodes that need a PostgreSQL server, live AWS or a .venv in the worktree. rewrite.py beside it redoes the manifests on any later main."
-- "Census, main add36e99: 927 pre_globs strings; 61 equal a file role's path, 26 lie under a directory role's, 85 of the 87 take the role form. The other two name roles that only ontheloop/paths/roles.yaml holds, in manifests that ship, where Decision 322 cl.2 forbids the name: rec-7578."
+- "Prototype, tested: /mnt/project-files/config-layout/rec-6234/prototype.patch, on main b907c1ed (PR 3920 included): step 6 prints its two lines and the named checks report nothing. The whole suite passed on it before that last rebase and critique round 1's additions (add36e99 with PR 3920 merged in), but for nodes that need a PostgreSQL server, live AWS or a .venv in the worktree. rewrite.py beside it redoes the manifests on any later main."
+- "Census, main add36e99: 927 pre_globs strings; 61 equal a file role's path, 26 lie under a directory role's, 85 of the 87 take the role form. The other two (misc and roadmap manifests) name roles that only ontheloop/paths/roles.yaml holds, in manifests that ship, where Decision 322 cl.2 forbids the name: rec-7578. Not in the 87: two copies of a path under the runtime role logs, which has no path in the tree. ci_guards does not ship, so it names project-only roles."
 - "Blind consult 2026-12-28 (advisor-brief/ADVICE.md in that folder) settled five forks. Resolve in the registry at call time, not when an Entry is built: _schema.py imports nothing first-party, and a registry import must not raise or freeze one project's paths. An unresolvable role runs the check and is refused by the grammar check, since raising in the tier builder would stop every check. The contract is the rule's only home; no Decision needs a note."
 - "The rec says the contract is gated wording. It is not on main today: docs/contracts/approval-routing.yaml gated.files and gated.yaml_keys do not name docs/contracts/check-manifest.yaml (rec-6913 and rec-6914 changed it with no approval run), so this plan carries no approved-text sidecar."
 - "Order: nothing has to land first; PR 3920 is on main. rec-6817 (check-engine-into-package) edits registry.py, _schema.py and every manifest: whichever lands second merges main and re-runs rewrite.py; its REGISTRY_GLOBS holds no role path. rec-5818 moves owner and product_coupled out of Entry and touches no glob."
@@ -502,6 +519,18 @@ context:
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:35e591127d2df4cce42e4bf9d0198e69040c0fe56e9d1e67b2afec915b2cf8c2"}
 - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ad744270e1c0f82632d9940adcc9885532e6b4ac4dbe90d3a84aa16687ca5a48"}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  gate_run_id: 'https://github.com/otl-labs/ontheloop/runs/161725132072'
+  findings:
+  - {id: "5d:acceptance_criteria", severity: blocking, origin: mechanical, anchor: "acceptance_criteria", subject: "a path under the runtime role logs has no role form, and no text said so (now said; recounted: two such strings, outside the 87)", disposition: fixed}
+  - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "8 passed and 4 passed were not explained (the test rows now give the case counts)", disposition: fixed}
+  - {id: "5d:scope[4].purpose", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "which reads of pre_globs move (both that match paths, named; the third only tests for None)", disposition: fixed}
+  - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the docstring of _manifest_globs.py denies first-party imports (the row now corrects it)", disposition: fixed}
+  - {id: "10:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "a change to the project's role table alone skipped the closure audit (its Entry now names the table, with a test)", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -513,7 +542,8 @@ execution_steps:
 - Write role_globs.py and its test; then the reader, registry and gate changes with their tests, and see steps 1 to 4 fail before and pass after.
 - >-
   Add leg (c) to _role_homes.py and see test_live_tables_pass fail on each manifest; run rewrite.py and
-  see it pass (it leaves the two paths that rec-7578 holds). Make no other manifest edit but the one glob that deps gains.
+  see it pass (it leaves the two paths that rec-7578 holds and the two
+  under logs/). Make no other manifest edit but the glob that two deps Entries gain.
 - Move the listed tests to registry.entry_globs(); change no asserted path.
 - Change the contract and its amendment_log.
 - >-
