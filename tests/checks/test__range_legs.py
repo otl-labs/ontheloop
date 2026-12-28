@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import threading
 from pathlib import Path
 
 import pytest
@@ -395,6 +396,23 @@ def test_run_is_cached_deadline_marks_legs_and_reset_clears(tmp_path: Path, monk
     assert _range_legs._ensure_run(repo, pairs, ["chk"]) is run
     _range_legs.reset()
     assert _range_legs._RUN is None
+
+
+def test_legs_run_three_at_once_and_keep_each_commits_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    meet = threading.Barrier(3, timeout=10)
+
+    def leg(_root: Path, parent: str, commit: str, _names: list[str], _timeout: float) -> dict[str, str]:
+        meet.wait()
+        if commit == "c4":
+            raise _range_legs.LegSetupError("no tree")
+        return {"chk": f"{parent}->{commit}"}
+
+    monkeypatch.setattr(_range_legs, "_run_leg", leg)
+    monkeypatch.setattr(_range_legs, "_RUN", None)
+    pairs = [(f"c{i}", f"c{i + 1}") for i in range(6)]
+    run = _range_legs._ensure_run(tmp_path, pairs, ["chk"])
+    assert run.pairs == pairs and list(run.results) == [commit for _parent, commit in pairs]
+    assert run.results == {c: "no tree" if c == "c4" else {"chk": f"{p}->{c}"} for p, c in pairs}
 
 
 def test_wrap_fails_closed_on_unreadable_range_and_passes_unlisted_names(

@@ -385,7 +385,8 @@ def test_unusable_registry_is_loud_and_files_nothing(tmp_path: Path, capsys: pyt
         validate_source(fields["source"])
         return env.filer(fields, context_v2_json)
 
-    with patch("scripts.ops_portal.rec_write_guidance._default_registry", return_value=path):
+    parts = (path, tmp_path / "no-instance-part.yaml")
+    with patch("scripts.ops_portal.source_registry.part_paths", return_value=parts):
         marked, code = env.run(filer=filer)
     assert (marked, code) == (False, 1)
     assert env.filed == []

@@ -191,6 +191,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_decision_chain.py",
             "docs/plans/**",
             "docs/contracts/plan-obligations.yaml",
+            "docs/contracts/path-roles.yaml",
+            "ontheloop/roadmap/plan_obligations.yaml",
             "scripts/contract_rules.py",
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
