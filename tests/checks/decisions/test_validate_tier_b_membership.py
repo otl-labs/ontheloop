@@ -203,3 +203,9 @@ def test_the_id_pattern_check_runs_in_both_tiers() -> None:
 )
 def test_an_f_string_and_bytes_are_read_and_a_docstring_is_not(source: str, lines: list[int]) -> None:
     assert module.id_patterns(source) == lines
+
+
+@pytest.mark.parametrize("body", [b'X = r"[Dd]ec-\\d+"\n', b'X = r"DEC-\\d+"\n', b'X = r"(?i)Dec-\\d+"\n'])
+def test_a_pattern_in_another_case_is_found_in_a_module(shipped, body: bytes) -> None:
+    failed, _ = shipped({"scripts/a.py": body})
+    assert [line.split(" spells")[0] for line in failed] == ["Decision id patterns: scripts/a.py:1"]

@@ -135,7 +135,7 @@ def validate_decision_id_patterns(failed: list[str]) -> None:
     for path in modules:
         try:
             text = (_common.ROOT / path).read_text(encoding="utf-8")
-            lines = id_patterns(text) if "dec" in text else []
+            lines = id_patterns(text)
         except (OSError, SyntaxError, ValueError) as exc:
             problems.append(f"{path} cannot be read ({type(exc).__name__}); {FIX_THE_SOURCE}")
             continue
