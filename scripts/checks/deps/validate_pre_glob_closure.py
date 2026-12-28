@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Iterable, Mapping
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._schema import Entry
 from scripts.checks._source_roots import SourceRoot, require_source_roots, resolve_module
+from scripts.decisions.ids import DEC_ID_TEXT
 
 if TYPE_CHECKING:  # networkx is imported only by the deferred scripts.dependency_graph import
     import networkx as nx
@@ -107,7 +108,7 @@ _UNRESOLVABLE_TEMPLATE = "<module not in the import graph: {module}>"
 # The marker token this module's own _PRUNED_EDGES row-addition gate binds to (rec-3558) --
 # field semantics live in docs/contracts/marker-grammar.yaml, not restated here.
 _PRUNED_EDGE_TOKEN = "pruned-edge-approved"
-_PRUNED_EDGE_MARKER_RE = re.compile(rf"#\s*{re.escape(_PRUNED_EDGE_TOKEN)}:\s*dec-(\d+)\s*(.*)$")
+_PRUNED_EDGE_MARKER_RE = re.compile(rf"#\s*{re.escape(_PRUNED_EDGE_TOKEN)}:\s*({DEC_ID_TEXT})\s*(.*)$")
 _SELF_REL_PATH = "scripts/checks/deps/validate_pre_glob_closure.py"
 _WILDCARD_WEIGHT = 1000
 
@@ -319,7 +320,7 @@ def _pruned_edge_marker_on_span(lines: list[str], start: int, end: int) -> tuple
         reason = match.group(2).strip()
         if not reason:
             continue
-        return f"dec-{match.group(1)}", reason
+        return match.group(1), reason
     return None, None
 
 

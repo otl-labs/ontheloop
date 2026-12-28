@@ -113,6 +113,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/verifiers/**",
             "src/common/**",
             "docs/contracts/presubmit-tool-pin-escalation.yaml",
+            "scripts/decisions/ids.py",
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),
