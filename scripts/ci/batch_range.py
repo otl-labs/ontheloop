@@ -201,7 +201,8 @@ def _kind(job: Optional[dict[str, Any]]) -> str:
     if job.get("conclusion") == "cancelled" and not job.get("runner_id"):
         return "batched_out"
     if step is None:
-        return "none"
+        # Seven days after GitHub kills a job at its limit, it lists no steps for it.
+        return "aborted" if job.get("conclusion") in _ABORTED and not job.get("steps") else "none"
     if step.get("conclusion") == "skipped":
         return "plans_only"
     if step.get("status") not in _LIVE:

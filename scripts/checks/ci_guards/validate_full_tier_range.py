@@ -14,6 +14,7 @@ from scripts.checks import _common, registry
 from scripts.ci import batch_range, last_green, trailer_range
 from scripts.ci_rca import fingerprint, vacuous_pass
 from scripts.ci_rca.evidence._bundle_core import _slugify_workflow
+from scripts.ops_portal import source_registry
 from scripts.paths import role_rel
 
 _CONTRACT_BASENAME = "full-tier-range.yaml"
@@ -63,14 +64,13 @@ def _vehicle_errors(contract: dict) -> tuple[list[str], int]:
     elif hours * 3600 != batch_range.STALE_AFTER_S:
         errors.append(f"vehicle.alarms.stale_after_hours drift: {hours!r} hours is not {batch_range.STALE_AFTER_S} s")
     try:
-        rows = _load(tuple(role_rel("source_registry").split("/"))).get("entries")
-        ids = {r.get("canonical_id") for r in rows or [] if isinstance(r, dict)}
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        errors.append(f"could not read source_registry.yaml: {type(exc).__name__}: {exc}")
+        ids, _ = source_registry.registry_ids(source_registry.load_entries(_common.ROOT))
+    except ValueError as exc:
+        errors.append(f"could not read the source registry: {exc}")
         return errors, 7
     source = alarms.get("source")
     if batch_range.ALARM_SOURCE not in ids or not isinstance(source, str) or source not in ids:
-        errors.append(f"vehicle.alarms.source {alarms.get('source')!r} is not a canonical_id in source_registry.yaml")
+        errors.append(f"vehicle.alarms.source {source!r} is not a live id in the source registry")
     return errors, 7
 
 

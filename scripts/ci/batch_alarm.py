@@ -119,6 +119,13 @@ def _episode(
     return str(result["action"])
 
 
+def _stale(record: dict[str, Any], covered_now: bool) -> bool:
+    age = record.get("oldest_uncovered_age_s")
+    aged = age is not None and age > batch_range.STALE_AFTER_S
+    no_green = record.get("last_green") is None and record.get("range_status") != "unresolved"
+    return not covered_now and (aged or no_green)
+
+
 def act(
     record: Optional[dict[str, Any]],
     *,
@@ -147,14 +154,10 @@ def act(
         rows = find_recs(ALARM_SOURCE, status="open")
     over_aborted = bool(aborted) and not covered_now
     actions = ["none"]
-    age = record.get("oldest_uncovered_age_s")
-    stale = not covered_now and (
-        (age is not None and age > batch_range.STALE_AFTER_S)
-        or (record.get("last_green") is None and record.get("range_status") != "unresolved")
-    )
+    stale = _stale(record, covered_now)
     stale_context = (
         f"class=last_green_stale last_green={record.get('last_green')} oldest_uncovered={record.get('oldest_uncovered')} "
-        f"age_s={age} run={run_url} {_WHY['last_green_stale']}"
+        f"age_s={record.get('oldest_uncovered_age_s')} run={run_url} {_WHY['last_green_stale']}"
     )
     with past_refused_closes() as step:
         if over_aborted or covered_now:
@@ -164,7 +167,7 @@ def act(
                     "batch_aborted", over_aborted, aborted, context, run_url, portal, rows, head, covered_now
                 )
         with step("last_green_stale"):
-            if record.get("range_status") == "unresolved":
+            if record.get("range_status") == "unresolved" and not stale:
                 return "/".join(actions)
             actions.append(_episode("last_green_stale", stale, [], stale_context, run_url, portal, rows, head, covered_now))
     return "/".join(actions)

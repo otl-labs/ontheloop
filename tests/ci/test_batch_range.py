@@ -364,6 +364,24 @@ def test_observe_ignores_rerun_attempts_in_the_chain(tmp_path: Path, capsys: pyt
     assert rc == 1 and f"chain_break run=3 recorded_prev={c[1]} expected=['{c[2]}']" in out
 
 
+def test_observe_reads_a_cut_off_job_without_steps_as_aborted(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    c = make_chain(tmp_path, [SRC] * 3)
+    api = FakeApi()
+    api.add(c[1], 1, "frozen", start=0, end=600)["jobs"][1]["steps"] = []
+    api.add(c[2], 2, "success", start=700, end=1300)
+    api.notes[21] = _note(c[0], 2)
+    rc, out = _observe(api, tmp_path, capsys)
+    assert rc == 0 and f"aborted_run run=1 head={c[1]}" in out and "started=1 plans_only_runs=0 aborted_runs=1" in out
+
+
+def test_a_carried_over_copy_is_not_an_attempt() -> None:
+    api = FakeApi()
+    run = api.add("a1", 1, "success", start=0, end=600)
+    run["run_attempt"] = 2
+    run["jobs"][2] = {**run["jobs"][1], "id": 12, "created_at": "2026-12-01T00:20:00Z"}
+    assert [(j["id"], j["run_attempt"]) for j in br._main_jobs(api, run)] == [(11, 1)]
+
+
 def test_observe_counts_merges_no_finished_run_holds(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     c = make_chain(tmp_path, [SRC] * 6)
     api = FakeApi()

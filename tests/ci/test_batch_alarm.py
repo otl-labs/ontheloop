@@ -116,6 +116,9 @@ def test_stale_files_then_closes_when_clear() -> None:
         [open_rec("last_green_stale", ctx)],
     )
     assert held.calls == []
+    known_age = Portal()
+    run(record(range_status="unresolved", oldest_uncovered="h1", oldest_uncovered_age_s=br.STALE_AFTER_S + 1), known_age)
+    assert verbs(known_age) == ["file"]
 
 
 def test_plans_only_success_after_red_closes_nothing() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fnmatch import fnmatch
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,12 +11,13 @@ import pytest
 import scripts.checks._common as _common
 from scripts.checks import registry
 from scripts.checks.ci_guards import validate_full_tier_range as v
+from scripts.ops_portal import source_registry
 from scripts.paths import role_rel
 
 REAL_ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = Path("docs/contracts/full-tier-range.yaml")
 TAXONOMY = Path(role_rel("ci_rca_taxonomy_instance"))
-SOURCES = Path(role_rel("source_registry"))
+SHIPPED_SOURCES, SOURCES = map(Path, source_registry.part_rels())
 LABEL = "Full-tier range contract"
 
 
@@ -24,7 +26,7 @@ def _tree(
     contract_edit: tuple[str, str] | None = None,
     taxonomy_edit: tuple[str, str] | None = None,
 ) -> Path:
-    for rel, edit in ((CONTRACT, contract_edit), (TAXONOMY, taxonomy_edit), (SOURCES, None)):
+    for rel, edit in ((CONTRACT, contract_edit), (TAXONOMY, taxonomy_edit), (SHIPPED_SOURCES, None), (SOURCES, None)):
         text = (REAL_ROOT / rel).read_text(encoding="utf-8")
         if edit:
             assert edit[0] in text
@@ -161,3 +163,9 @@ def test_pre_globs_name_the_instance_role() -> None:
     entry = registry._ALL_ENTRIES["validate_full_tier_range"]
     assert role_rel("ci_rca_taxonomy_instance") in entry.pre_globs
     assert not any("ci_rca_taxonomy" in g for g in entry.pre_globs)
+
+
+def test_pre_globs_wake_on_the_source_registry() -> None:
+    globs = registry._ALL_ENTRIES["validate_full_tier_range"].pre_globs
+    for path in (*source_registry.part_rels(), "scripts/ops_portal/source_registry.py"):
+        assert any(fnmatch(path, glob) for glob in globs), path
