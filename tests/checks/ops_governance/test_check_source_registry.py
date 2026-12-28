@@ -223,8 +223,7 @@ class TestCheckSourceRegistry:
         assert "Source registry CI guard" in failed
 
     def test_the_telemetry_alarm_recorder_is_read(self, tmp_path: Path) -> None:
-        """The real recorder's source literal passes with the real registry entry and fails once the registry lacks it."""
-
+        # The real recorder's source literal passes with the real registry entry and fails once the registry lacks it.
         root, module = make_fixture_project(tmp_path), "scripts/ci/telemetry_alarm_recs.py"
         (root / module).parent.mkdir(parents=True)
         (root / module).write_text((_common.ROOT / module).read_text(encoding="utf-8"), encoding="utf-8")
