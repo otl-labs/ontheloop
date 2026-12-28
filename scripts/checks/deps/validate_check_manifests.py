@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Container, Iterable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
 from scripts.checks import _common, _manifest_globs, registry
 from scripts.checks._schema import SEGMENT_TOKENS
 from scripts.paths import contract_rel
+from scripts.paths.at_ref import tree_reader, tree_rel
+from scripts.paths.roots import files
 
 _MANIFEST_GLOB = "scripts/checks/*/_manifest.py"
 _SCHEMA_REL = "scripts/checks/_schema.py"
@@ -185,6 +187,8 @@ def validate_check_manifests(failed: list[str]) -> None:
 
     graph = build_graph(repo_root=_common.ROOT)
     schema_tuples = _head_schema_tuples()
+    instance_rel = PurePosixPath(files().project_file).parent.as_posix()
+    to_glob = registry.expander(tree_rel(tree_reader(_common.ROOT), instance_rel, "head"))
     entries_examined = 0
     homes: dict[str, str] = {}
 
@@ -203,7 +207,7 @@ def validate_check_manifests(failed: list[str]) -> None:
         for call in _entry_calls(ast.walk(tree)):
             entries_examined += 1
             entry_name = _entry_display_name(call)
-            for message in _manifest_globs.tier_field_violations(call, bindings, schema_tuples):
+            for message in _manifest_globs.tier_field_violations(call, bindings, schema_tuples, to_glob):
                 failed.append(f"Check-manifest grammar: {rel}: Entry {entry_name!r}: {message}.")
             for message in (
                 *_callable_field_violations(call, entry_name, graph),

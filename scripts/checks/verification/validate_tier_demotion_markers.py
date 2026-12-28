@@ -28,7 +28,9 @@ across two PRs (demote-with-marker, merge, then delete the now-unsequenced entry
 
 A `pre_globs` value is read through scripts/checks/_manifest_globs.py: string literals plus starred names of
 single-binding all-string tuples in scripts/checks/_schema.py (splats), resolved against each side's own
-_schema blob so a narrowed shared tuple narrows every Entry that splats it. An unresolvable head view, any other
+_schema blob so a narrowed shared tuple narrows every Entry that splats it. A role: pattern resolves the same way,
+through each side's own path role tables, so repointing a role narrows every Entry that names it, unless the old path's
+files are gone at head; a role that left the table is unresolvable. An unresolvable head view, any other
 tier-field form the helper rejects or code beside the ENTRIES tuple fails in a head pass with no marker escape; an
 unresolvable base view reads as narrowed (fail-closed).
 
@@ -43,11 +45,14 @@ import ast
 import re
 from dataclasses import dataclass
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, cast
 
 from scripts.checks import _common, _manifest_globs, _marker_guard, registry
 from scripts.decisions.ids import DEC_ID_TEXT
+from scripts.paths.at_ref import rel_or, tree_reader, tree_rel
+from scripts.paths.roles import FORMER_TABLE, ROLES_REL, project_roles_rel
+from scripts.paths.roots import files
 
 # The marker token this gate binds to (docs/contracts/marker-grammar.yaml). A plain module-level
 # string constant, never a check-name roster -- and the ONE thing scanned for at derivation time
@@ -63,6 +68,7 @@ _MARKER_RE = re.compile(rf"#\s*{re.escape(TOKEN)}:\s*({DEC_ID_TEXT})\s*(.*)$")
 
 
 GlobSet = tuple[str, ...] | None
+RelOf = Callable[[str], str]
 
 
 @dataclass(frozen=True)
@@ -188,6 +194,8 @@ def _make_weakened(
     head_files: list[str],
     base_tuples: dict[str, tuple[str, ...]] | None = None,
     head_tuples: dict[str, tuple[str, ...]] | None = None,
+    base_glob: Callable[[str], str] = _manifest_globs.no_roles,
+    head_glob: Callable[[str], str] = _manifest_globs.no_roles,
 ) -> Callable[[object, object], bool]:
     def weakened(base: object, head: object) -> bool:
         if not (isinstance(base, TierState) and isinstance(head, TierState)):
@@ -196,8 +204,8 @@ def _make_weakened(
             return True
         if base.full_segment is not None and head.full_segment is None:
             return True
-        base_globs = _manifest_globs.resolve(base.pre_globs, base_tuples or {})
-        head_globs = _manifest_globs.resolve(head.pre_globs, head_tuples or {})
+        base_globs = _manifest_globs.resolve(base.pre_globs, base_tuples or {}, base_glob)
+        head_globs = _manifest_globs.resolve(head.pre_globs, head_tuples or {}, head_glob)
         base_bad, head_bad = (isinstance(g, _manifest_globs.Unresolvable) for g in (base_globs, head_globs))
         resolved = (cast(GlobSet, base_globs), cast(GlobSet, head_globs), head_files)
         return (base_bad and not head_bad) if (base_bad or head_bad) else _globs_narrowed(*resolved)
@@ -205,7 +213,33 @@ def _make_weakened(
     return weakened
 
 
-def _head_tier_field_violations(rel_path: str, text: str, tuples: dict[str, tuple[str, ...]]) -> list[str]:
+def _role_tables() -> list[str]:
+    instance_rel = PurePosixPath(files().project_file).parent.as_posix()
+    return [ROLES_REL, project_roles_rel(instance_rel), FORMER_TABLE]
+
+
+def _role_readings(root: Path, read_base: Callable[[str], str]) -> tuple[RelOf, RelOf]:
+    """How each side turns a role into a path, base then head; read_base must cover _role_tables()."""
+    instance_rel = PurePosixPath(files().project_file).parent.as_posix()
+    base = tree_rel(lambda rel: read_base(rel) or None, instance_rel, "base")
+    return base, tree_rel(tree_reader(root), instance_rel, "head")
+
+
+def _repointed_roles(texts: list[str], base_rel: RelOf, head_rel: RelOf) -> list[str]:
+    """One line per role named in a manifest that has another path at head: what an Entry nobody edited was narrowed by."""
+
+    held = {
+        node.value
+        for text in texts
+        for node in ast.walk(_manifest_globs.parse_module(text))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    names = sorted({name for glob in held if (name := registry.role_name(glob))})
+    pairs = ((name, rel_or(base_rel, name, "no path"), rel_or(head_rel, name, "no path")) for name in names)
+    return [f"role {name}: {old} at the base, {new} now" for name, old, new in pairs if old != new]
+
+
+def _head_tier_field_violations(rel_path: str, text: str, tuples: dict[str, tuple[str, ...]], rel_of: RelOf) -> list[str]:
     tree = _manifest_globs.parse_module(text)
     bindings = _manifest_globs.schema_bindings(tree)
     found = [
@@ -216,7 +250,7 @@ def _head_tier_field_violations(rel_path: str, text: str, tuples: dict[str, tupl
         if not (isinstance(node, ast.Call) and _is_entry_call(node.func)):
             continue
         name = next((kw.value.value for kw in node.keywords if kw.arg == "name" and isinstance(kw.value, ast.Constant)), None)
-        for message in _manifest_globs.tier_field_violations(node, bindings, tuples):
+        for message in _manifest_globs.tier_field_violations(node, bindings, tuples, registry.expander(rel_of)):
             found.append(f"{rel_path}: Entry {name!r}: {message} -- no marker escape (state invariant).")
     return found
 
@@ -304,7 +338,7 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
         return
 
     all_paths = sorted(set(_head_manifest_paths(target_root)) | set(_base_manifest_paths(target_root)))
-    base_reader = _batched_base_reader(target_root, [*all_paths, _SCHEMA_REL])
+    base_reader = _batched_base_reader(target_root, [*all_paths, _SCHEMA_REL, *_role_tables()])
     if base_reader is None:
         print("  SKIP: `git cat-file --batch` failed -- no base blob was read (advisory locally, authoritative in CI).")
         registry.skipped("git cat-file --batch failed")
@@ -321,9 +355,10 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
     head_tuples = _manifest_globs.schema_glob_tuples(
         head_schema.read_text(encoding="utf-8", errors="replace") if head_schema.exists() else ""
     )
-    weakened = _make_weakened(
-        ls_files.stdout.splitlines(), _manifest_globs.schema_glob_tuples(base_reader(_SCHEMA_REL)), head_tuples
-    )
+    base_rel, head_rel = _role_readings(target_root, base_reader)
+    base_tuples = _manifest_globs.schema_glob_tuples(base_reader(_SCHEMA_REL))
+    readings = (registry.expander(base_rel), registry.expander(head_rel))
+    weakened = _make_weakened(ls_files.stdout.splitlines(), base_tuples, head_tuples, *readings)
 
     violations: list[str] = []
     union_of_keys: set[str] = set()
@@ -334,7 +369,7 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
         base_text = base_reader(rel_path)
         union_of_keys |= set(extract_tier_states(current_text)) | set(extract_tier_states(base_text))
         if current_path.exists():
-            violations.extend(_head_tier_field_violations(rel_path, current_text, head_tuples))
+            violations.extend(_head_tier_field_violations(rel_path, current_text, head_tuples, head_rel))
 
         spec = _marker_guard.RegistrySpec(
             rel_path=rel_path,
@@ -353,7 +388,8 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
 
     if violations:
         print("Tier-demotion violations:")
-        for v in violations:
+        texts = [base_reader(rel) for rel in (*all_paths, _SCHEMA_REL)]
+        for v in [*violations, *_repointed_roles(texts, base_rel, head_rel)]:
             print(f"  - {v}")
         failed.append("Check-fleet tier-demotion gate")
     else:

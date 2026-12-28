@@ -7,25 +7,35 @@ role_rel() (positional or name=), role_table()[...] or role_table().get(...), un
 UnknownRole. (b) A shipped row other than a release role fails when no shipping module that uses the accessors holds its
 name as a string. (b) reads any string so that a name passed through a variable counts as a use; (a) misses that spelling,
 which the project table's reader sees only when an adopter's tree runs it.
+A check manifest and scripts/checks/_schema.py ask for a role with a role: pattern in pre_globs (rec-6234), which counts
+in (a) and (b). (c) A plain pattern there that is a file role's path, or lies under a directory role's, fails: the
+pattern names the role, so that moving the file edits one row. Not in (c): a role only the project table holds, in a
+manifest that ships, because (a) forbids the name there; and a runtime or release role, which has no path in the project tree.
 """
 
 from __future__ import annotations
 
 import ast
+import re
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import yaml
 
+from scripts.checks import _manifest_globs
 from scripts.checks.contracts import release_table
 from scripts.checks.contracts._path_roles import instance_rel
 from scripts.checks.hygiene import _repo_paths
-from scripts.paths.at_ref import tree_reader
-from scripts.paths.roles import ROLES_REL, parse_project_roles, parse_roles, project_roles_rel
+from scripts.checks.registry import ROLE_PREFIX, role_name
+from scripts.paths.at_ref import rel_in_table, tree_reader
+from scripts.paths.roles import ROLES_REL, RoleTable, parse_project_roles, parse_roles, project_roles_rel
 
 _LABEL = "role homes"
 _CALLS = frozenset({"role", "role_rel"})
 _ACCESSORS = _CALLS | {"role_table"}
 _RESOLVER = "scripts/paths/"
+_SCHEMA = "scripts/checks/_schema.py"
+_MANIFEST = re.compile(r"scripts/checks/[^/]+/_manifest\.py")
 
 
 def _name(node: ast.AST) -> str:
@@ -72,6 +82,28 @@ def asked(text: str) -> tuple[set[str], set[str]]:
     return literal, held
 
 
+def patterns(rel: str, text: str) -> set[str]:
+    """Every pre_globs string a check manifest writes, or every string of _schema.py's shared tuples; nothing elsewhere."""
+    if rel == _SCHEMA:
+        return {glob for globs in _manifest_globs.schema_glob_tuples(text).values() for glob in globs}
+    if not _MANIFEST.fullmatch(rel):
+        return set()
+    values = [n.value for n in ast.walk(ast.parse(text)) if isinstance(n, ast.keyword) and n.arg == "pre_globs"]
+    return {n.value for v in values for n in ast.walk(v) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+def _rels(table: RoleTable, names: Iterable[str], instance: str) -> dict[str, str]:
+    return {rel: name for name in names if (rel := rel_in_table(table, name, instance)) is not None}
+
+
+def role_form(glob: str, rels: Mapping[str, str]) -> str | None:
+    """The role: spelling of a plain pattern that copies a role's path (rels maps a path to its role), else None."""
+    if glob in rels:
+        return f"{ROLE_PREFIX}{rels[glob]}" + ("/**" if glob.endswith("/") else "")
+    above = max((rel for rel in rels if rel.endswith("/") and glob.startswith(rel) and glob != rel), key=len, default=None)
+    return f"{ROLE_PREFIX}{rels[above]}/{glob.removeprefix(above)}" if above else None
+
+
 def check_role_homes(root: Path, failed: list[str]) -> None:
     """Add a finding per row in the wrong table; silent in a tree without a shipped role table."""
     own_rel = project_roles_rel(instance_rel())
@@ -88,15 +120,28 @@ def check_role_homes(root: Path, failed: list[str]) -> None:
         failed.append(f"{_LABEL}: cannot read the tables: {exc}")
         return
     own_names = set(table.roles) - set(shipped.roles)
+    all_rels = _rels(table, table.roles, instance_rel())
+    shipped_rels = _rels(table, shipped.roles, instance_rel())
     askers: dict[str, str] = {}
     held: set[str] = set()
     for rel in tracked:
-        if rel.startswith(_RESOLVER) or not _repo_paths._shipping_module(release, rel) or not (root / rel).is_file():
+        ships = _repo_paths._shipping_module(release, rel)
+        manifest = rel == _SCHEMA or _MANIFEST.fullmatch(rel) is not None
+        if rel.startswith(_RESOLVER) or not (ships or manifest) or not (root / rel).is_file():
             continue
         try:
-            literal, strings = asked(_repo_paths._read(root, rel))
+            text = _repo_paths._read(root, rel)
+            globs = patterns(rel, text)
+            literal, strings = asked(text)
         except (SyntaxError, ValueError, RecursionError):
             continue
+        for glob in sorted(globs):
+            if form := role_form(glob, shipped_rels if ships else all_rels):
+                failed.append(f"{_LABEL}: {rel} copies a role's path in pre_globs: write {form!r}, not {glob!r}")
+        if not ships:
+            continue
+        named = {name for glob in globs if (name := role_name(glob))}
+        literal, strings = literal | named, strings | named
         held |= strings
         for name in literal & own_names:
             askers.setdefault(name, rel)
