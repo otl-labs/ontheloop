@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from scripts.decisions_md import decision_paths
+from scripts.ops_portal import source_registry
 from scripts.preflight import reversal_reviews as rr
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -181,5 +181,4 @@ def test_every_filed_title_matches_its_owner_sweep(tmp_path: Path) -> None:
 
 
 def test_source_is_registered() -> None:
-    data = yaml.safe_load((ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8"))
-    assert "reversal_review" in {e["canonical_id"] for e in data["entries"]}
+    assert "reversal_review" in {e["canonical_id"] for e in source_registry.load_entries(ROOT)}

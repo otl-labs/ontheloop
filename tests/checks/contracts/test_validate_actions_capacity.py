@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts.validate_actions_capacity import validate_actions_capacity
+from scripts.ops_portal import source_registry
 
 LABEL = "Actions capacity contract"
 REAL = Path(__file__).resolve().parents[3]
@@ -28,7 +29,7 @@ def _tree(tmp_path: Path, edit: Callable[[dict[str, Any]], None] | None = None, 
     for rel in (
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-        "config/agent/data_quality/source_registry.yaml",
+        *source_registry.part_rels(),
     ):
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
