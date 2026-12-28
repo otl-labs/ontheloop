@@ -19,23 +19,24 @@ amends: []
 introduces: []
 closes_criteria: []
 scope:
-- file: src/schemas/decision_id.py
+- file: src/decision_id.py
   action: Create
   purpose: >-
     DEC_ID_TEXT, the spelling of a dec id in text (dec-\d+, no group), and a docstring that says what an id is comes from
     scripts.decisions.ids. Stdlib only. It lives under src/ because src/ may not import scripts/ and src/schemas/decision.py
-    needs it.
+    needs it; not inside src/schemas/, whose package import loads pydantic, which scripts/ci_rca/smoke.py (through the
+    marker guard) must run without; not in src/common/, which src.schemas may not import.
 - file: src/schemas/decision.py
   action: Modify
   purpose: _DECISION_ID_RE, both refusal messages and the id field's description are built from DEC_ID_TEXT; every text stays the same.
-  new_imports: [src.schemas.decision_id]
+  new_imports: [src.decision_id]
 - file: scripts/decisions/ids.py
   action: Modify
   purpose: >-
     Re-exports DEC_ID_TEXT. New dec_number(text) returns the number of a dec id in any legacy form, or None; it uses the
     module's legacy pattern, reads no grammar file and never raises. The docstring tells a reader that finds ids inside its
     own grammar to use the two.
-  new_imports: [src.schemas.decision_id]
+  new_imports: [src.decision_id]
 - file: scripts/checks/_marker_guard.py
   action: Modify
   purpose: >-
@@ -79,27 +80,35 @@ scope:
 - file: scripts/checks/decisions/_manifest.py
   action: Modify
   purpose: One entry for validate_decision_id_patterns, pre=True with no globs (1.2 s), full_segment full_after_lint.
+- file: docs/contracts/full-tier-range.yaml
+  action: Modify
+  purpose: >-
+    range_legs.union gains validate_decision_id_patterns, and one terse amendment_log row. The check judges the head alone;
+    validate_range_legs counts it as diff-aware because its file also holds validate_tier_b_membership.
 - file: ontheloop/ci_rca/taxonomy.yaml
   action: Modify
   purpose: "One row, validate_decision_id_patterns: code_regression."
 - file: scripts/checks/ci_guards/_manifest.py
   action: Modify
-  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/schemas/decision_id.py or both; no glob goes.
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
 - file: scripts/checks/contracts/_manifest.py
   action: Modify
-  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/schemas/decision_id.py or both; no glob goes.
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
 - file: scripts/checks/deps/_manifest.py
   action: Modify
-  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/schemas/decision_id.py or both; no glob goes.
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
 - file: scripts/checks/hygiene/_manifest.py
   action: Modify
-  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/schemas/decision_id.py or both; no glob goes.
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
+- file: scripts/checks/ops_governance/_manifest.py
+  action: Modify
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
 - file: scripts/checks/roadmap/_manifest.py
   action: Modify
-  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/schemas/decision_id.py or both; no glob goes.
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
 - file: scripts/checks/verification/_manifest.py
   action: Modify
-  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/schemas/decision_id.py or both; no glob goes.
+  purpose: The entries validate_pre_glob_closure names gain scripts/decisions/ids.py, src/decision_id.py or both; no glob goes.
 - file: tests/decisions/test_ids_one_reader.py
   action: Create
   purpose: >-
@@ -110,7 +119,7 @@ scope:
     here because tests/checks/test__marker_guard.py is at 499 of 500 lines.
 - file: tests/test_decision_id.py
   action: Create
-  purpose: The mirror test of src/schemas/decision_id.py - widths that match, forms that do not, no group.
+  purpose: The mirror test of src/decision_id.py - widths that match, forms that do not, no group.
 - file: tests/test_decision.py
   action: Modify
   purpose: Adds a pin on the refusal message of both models and on the field description.
@@ -143,7 +152,7 @@ verification_plan:
   graduation_check_id: shipping-modules-hold-no-decision-id-pattern
 - step: 2
   phase: pre-deploy
-  action: The forms, numbers and messages stay as main has them.
+  action: The forms, numbers and messages stay as main has them, and the marker guard still loads without pydantic.
   command: >-
     bin/venv-python -m pytest -q
     tests/decisions/test_ids_one_reader.py::test_a_marker_reads_the_ids_it_always_read
@@ -154,6 +163,7 @@ verification_plan:
     tests/decisions/test_ids_one_reader.py::test_what_is_not_a_dec_id_pattern_is_left_alone
     tests/checks/decisions/test_validate_tier_b_membership.py::test_a_shipping_modules_own_id_pattern_fails_by_line
     tests/checks/decisions/test_validate_tier_b_membership.py::test_the_id_pattern_check_runs_in_both_tiers
+    tests/test_ci_rca_smoke.py::test_select_imports_only_the_declared_third_party_set
   expected: exit 0; the first three nodes' cases hold on main's modules too, so nothing they read has changed
   expected_literals: []
   fix_if: a case fails; correct the module, never the case
@@ -179,19 +189,20 @@ verification_plan:
   graduation_waiver_reason: compares with the merge base, so it says nothing once merged
 - step: 4
   phase: pre-deploy
-  action: The checks on manifests, globs, markers and the taxonomy pass on the changed tree.
+  action: The checks on manifests, globs, markers, the taxonomy and the range legs pass on the changed tree.
   command: >-
     bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as a;
     from scripts.checks.deps.validate_check_manifests import validate_check_manifests as b;
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   expected: exit 0 and "CHECKS CLEAN"
   fix_if: a check lacks a glob; add the path it names to that entry
   hermetic: false
   graduation: waive
-  graduation_waiver_reason: all five run in the fast tier on every change to their inputs
+  graduation_waiver_reason: all six run in the fast tier on every change to their inputs
 - step: 5
   phase: pre-deploy
   action: No existing test line is removed or edited.
@@ -215,7 +226,7 @@ verification_plan:
   graduation: waive
   graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
 test_obligations:
-- source: src/schemas/decision_id.py
+- source: src/decision_id.py
   behavior: the spelling matches a dec id of any width and brings no group
   verification_step: 2
   test_selector: tests/decisions/test_ids_one_reader.py::test_the_shared_spelling_stands_for_every_id_the_parser_numbers
@@ -275,6 +286,18 @@ test_obligations:
   verification_step: 2
   test_selector: tests/checks/decisions/test_validate_tier_b_membership.py::test_the_id_pattern_check_runs_in_both_tiers
   red_green_expectation: red before (no entry), green after
+- source: docs/contracts/full-tier-range.yaml
+  behavior: a batched main run judges the new check once, over the union
+  verification_step: 4
+  command: >-
+    bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as a;
+    from scripts.checks.deps.validate_check_manifests import validate_check_manifests as b;
+    from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
+    from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
+    from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
+  red_green_expectation: red with the entry and without the row, green with both
 - source: ontheloop/ci_rca/taxonomy.yaml
   behavior: a failure of the new check is classed as a code regression
   verification_step: 4
@@ -284,7 +307,8 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the entry and without the row, green with both
 - source: scripts/checks/ci_guards/_manifest.py
   behavior: a change to the parser or the spelling re-runs this domain's checks that import it
@@ -295,7 +319,8 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the new imports and without the globs, green with both
 - source: scripts/checks/contracts/_manifest.py
   behavior: a change to the parser or the spelling re-runs this domain's checks that import it
@@ -306,7 +331,8 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the new imports and without the globs, green with both
 - source: scripts/checks/deps/_manifest.py
   behavior: a change to the parser or the spelling re-runs this domain's checks that import it
@@ -317,7 +343,8 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the new imports and without the globs, green with both
 - source: scripts/checks/hygiene/_manifest.py
   behavior: a change to the parser or the spelling re-runs this domain's checks that import it
@@ -328,7 +355,20 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
+  red_green_expectation: red with the new imports and without the globs, green with both
+- source: scripts/checks/ops_governance/_manifest.py
+  behavior: a change to the parser or the spelling re-runs this domain's checks that import it
+  verification_step: 4
+  command: >-
+    bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as a;
+    from scripts.checks.deps.validate_check_manifests import validate_check_manifests as b;
+    from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
+    from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
+    from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the new imports and without the globs, green with both
 - source: scripts/checks/roadmap/_manifest.py
   behavior: a change to the parser or the spelling re-runs this domain's checks that import it
@@ -339,7 +379,8 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the new imports and without the globs, green with both
 - source: scripts/checks/verification/_manifest.py
   behavior: a change to the parser or the spelling re-runs this domain's checks that import it
@@ -350,7 +391,8 @@ test_obligations:
     from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as c;
     from scripts.checks.decisions.validate_tier_b_membership import validate_tier_b_membership as d;
     from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy as e;
-    f = []; [check(f) for check in (a, b, c, d, e)]; assert not f, f; print('CHECKS', 'CLEAN')"
+    from scripts.checks.deps.validate_range_legs import validate_range_legs as g;
+    f = []; [check(f) for check in (a, b, c, d, e, g)]; assert not f, f; print('CHECKS', 'CLEAN')"
   red_green_expectation: red with the new imports and without the globs, green with both
 constraints:
 - No accepted form, refused form or message of the changed modules changes; no check is loosened (Decisions 181, 235).
@@ -367,13 +409,14 @@ context:
 - 'Decision 181 cl.2 - rec-7558 owns dec:N and the hand strips. No shipping file joins a pattern with + or holds one outside Python today (scan of 2026-12-28), so those two forms need no rec.'
 - 'Census on main 71a2e268 - eight files; the rec''s list misses scripts/session/decision_renumber.py, which the new check found. Modules that do not ship keep their patterns (validate_schedule_removal_markers.py, validate_candidate_decision_ratification.py and others).'
 - 'One strictness gain - \d also takes digits of other scripts, which int() read; dec_number takes 0-9 only, so such a marker no longer authorizes. None exists in the repository.'
-- 'LAMBDA-DEPLOY DEFERRED (CD.16; a reasoned departure from Decision 79''s literal V3 trigger) - compute_affected_artifacts names data-pipeline because it packages src/. No handler imports src.schemas (checked by importing them), and src/schemas is not in PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py), so the merge starts no deploy and a later one carries unused text.'
+- 'LAMBDA-DEPLOY DEFERRED (CD.16; a reasoned departure from Decision 79''s literal V3 trigger) - compute_affected_artifacts names data-pipeline because it packages src/. No handler imports src.schemas or src.decision_id (checked by importing them), and neither path is in PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py), so the merge starts no deploy and a later one carries unused text.'
 - 'Overlap with unbuilt plans, none in the same lines - PLAN-resolver-tables-ship (rec-6813: _current_homes.py resolve() call, contracts/_manifest.py) and PLAN-check-engine-into-package (rec-6817: the registry.py glob in every _manifest.py). Eight more unbuilt plans add rows to a _manifest.py or to taxonomy.yaml (plan_obligations lists them). Whoever lands second rebases and re-runs VP 4.'
-- 'Selection breadth, declared - the scope selects 376 test modules, predicted test half 327-1247s against 1110s, printed breach from the worst case; any one manifest entry brings about 170 of them, so no split clears it but one that leaves the check unregistered. PR 3905 selected 502 modules (730-2764s predicted) and its job 161447343687 measured 496.1s of tests and 159.8s of the 270s non-test half.'
+- 'Selection breadth, declared - the scope selects 377 test modules, predicted test half 328-1252s against 1110s, printed breach from the worst case; any one manifest entry brings about 170 of them, so no split clears it but one that leaves the check unregistered. PR 3905 selected 502 modules (730-2764s predicted) and its job 161447343687 measured 496.1s of tests and 159.8s of the 270s non-test half.'
 - 'Existing tests that already reach the changed lines, unchanged - tests/decisions/test_ids.py kept, tests/checks/deps/validate_pre_glob_closure kept, tests/checks/verification/test_validate_tier_demotion_markers.py kept, tests/checks/contracts/test__amendment_terse.py kept, tests/checks/contracts/test__current_homes.py kept, tests/test_session_decision_renumber.py kept, tests/checks/test__marker_guard.py kept.'
 - 'Sizes after the change, of 500 - contracts/_manifest.py 474 lines, ci_guards/_manifest.py 466. Re-measure on main; at 500 stop and report, never a raise.'
 - 'Decision-scout r2 FLAGS_FOUND, NOTE only (294, 79, 104, each answered here; r1 had 294 and 79 as WARN); CITE 79, 165, 170, 181, 294. Decisions triaged: 269 of 269. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5 -- Reading ids in one place helps adopters'' own dec ids stay distinct from shipped otl ids; this is an internal enabling step, with dec:N and hand strips still outside.'
 - 'red_overlap 2026-12-28 at 71a2e268 - clear, no open red.'
+- 'Prototype run, 2026-12-28 on 71a2e268 - all of tests/, 35823 passed and 2 failed; both failures were the prototype''s (a spelling module inside src/schemas/ loaded pydantic; the range_legs row was missing) and pass after the fix, with every test file it touches.'
 - 'Prototype to start from: /mnt/project-files/decision-growth/rec-6743/prototype.patch.'
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0a23798670caf6695e5ac040a4843f95ff5635d9d2c3fbe36cb6d803a0893906"}
@@ -386,7 +429,7 @@ pre_implementation_checklist:
 - Acceptance criteria understood and verifiable
 execution_steps:
 - '1. Add the message pin and the marker-form cases first and see them pass on the unchanged modules (VP 2, first three nodes; the imports of the new names come with step 2).'
-- '2. src/schemas/decision_id.py, scripts/decisions/ids.py, then the check, its entry and its taxonomy row; see it name lines in eight files.'
+- '2. src/decision_id.py, scripts/decisions/ids.py, then the check, its entry, its taxonomy row and its range_legs row; see it name lines in eight files.'
 - '3. Move the eight files, as their scope rows say; then the globs validate_pre_glob_closure names.'
 - '4. Execute the Verification Plan; loop until every step passes; on an unrecoverable failure stop and report (Decision 55).'
 - '5. Graduate step 1; set implementation_declared true in this plan in the build PR.'
