@@ -164,6 +164,8 @@ def act(
                     "batch_aborted", over_aborted, aborted, context, run_url, portal, rows, head, covered_now
                 )
         with step("last_green_stale"):
+            if record.get("range_status") == "unresolved":
+                return "/".join(actions)
             actions.append(_episode("last_green_stale", stale, [], stale_context, run_url, portal, rows, head, covered_now))
     return "/".join(actions)
 

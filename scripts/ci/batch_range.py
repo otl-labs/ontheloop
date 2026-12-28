@@ -168,8 +168,8 @@ def _main_jobs(api: Any, run: dict[str, Any]) -> list[dict[str, Any]]:
     last = int(run.get("run_attempt") or 1)
     found = []
     for attempt in range(1, last + 1):
-        tail = "jobs?filter=latest" if last == 1 else f"attempts/{attempt}/jobs?"
-        jobs = api.get(f"actions/runs/{run['id']}/{tail}&per_page=100").get("jobs", [])
+        tail = "jobs?filter=latest&per_page=100" if last == 1 else f"attempts/{attempt}/jobs?per_page=100"
+        jobs = api.get(f"actions/runs/{run['id']}/{tail}").get("jobs", [])
         job = next((j for j in jobs if j.get("name") == FULL_TIER_JOB), None)
         done, created = _ts((job or {}).get("completed_at")), _ts((job or {}).get("created_at"))
         if job and not (done and created and done < created):

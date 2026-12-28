@@ -109,6 +109,13 @@ def test_stale_files_then_closes_when_clear() -> None:
     unresolved = Portal()
     run(record(last_green=None, range_status="unresolved"), unresolved)
     assert unresolved.calls == []
+    held = Portal()
+    run(
+        record(range_status="unresolved", oldest_uncovered="h1", oldest_uncovered_age_s=60),
+        held,
+        [open_rec("last_green_stale", ctx)],
+    )
+    assert held.calls == []
 
 
 def test_plans_only_success_after_red_closes_nothing() -> None:
