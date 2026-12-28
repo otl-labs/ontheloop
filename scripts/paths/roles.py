@@ -16,7 +16,7 @@ from __future__ import annotations
 import functools
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
@@ -24,9 +24,11 @@ from typing import Any
 
 import yaml
 
-from scripts.paths.roots import TABLES_REL, ProjectPaths, current, table_source
+from scripts.paths.roots import CONTRACTS_REL, TABLES_REL, ProjectPaths, current, table_source
 
 ROLES_REL = PurePosixPath(TABLES_REL, "roles.yaml").as_posix()
+# Where the one table sat before it was split; goes once no ref a caller reads predates rec-6813.
+FORMER_TABLE = PurePosixPath(CONTRACTS_REL, "path-roles.yaml").as_posix()
 PROJECT_ROLES = "paths/roles.yaml"
 _ROOT_ATTR = {
     "release_root": "release_root",
@@ -213,6 +215,21 @@ def _lookup(name: str, active: ProjectPaths) -> tuple[RoleTable, Role]:
             f"{', '.join(sorted(table.roles))}"
         )
     return table, found
+
+
+def table_from(read: Callable[[str], str | None], instance_rel: str, label: str) -> RoleTable | None:
+    """One tree's role table through read(project-relative path) -> text or None; None when it holds no table.
+
+    The shipped table merged with the project's own, or the one table a tree from before the split held.
+    """
+    text = read(ROLES_REL)
+    if text is None:
+        former = read(FORMER_TABLE)
+        return parse_roles(former, f"{label}:{FORMER_TABLE}") if former is not None else None
+    shipped = parse_roles(text, f"{label}:{ROLES_REL}")
+    own_rel = project_roles_rel(instance_rel)
+    own = read(own_rel)
+    return parse_project_roles(own, f"{label}:{own_rel}", shipped) if own is not None else shipped
 
 
 def role(name: str, paths: ProjectPaths | None = None) -> Path:

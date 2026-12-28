@@ -18,7 +18,7 @@ import yaml
 
 from scripts.decisions_md import extract_entry_envelope, iter_decision_sections
 from scripts.paths import PathRoleError, contract_rel, role_rel
-from scripts.paths.at_ref import table_from
+from scripts.paths.roles import table_from
 from scripts.paths.roots import files
 
 if TYPE_CHECKING:
@@ -47,8 +47,9 @@ def base_role_rel(name: str, reader: Callable[[str], str | None]) -> str:
         table = table_from(lambda rel: reader(rel) or None, instance_rel, "base")
     except (PathRoleError, TypeError):
         return role_rel(name)
-    row = table.roles.get(name) if table is not None else None
-    return row.path if row is not None and table.roots[row.root] == "project_root" else role_rel(name)
+    if table is None or (row := table.roles.get(name)) is None or table.roots[row.root] != "project_root":
+        return role_rel(name)
+    return row.path
 
 
 def base_registry_rel(spec: RegistrySpec, reader: Callable[[str], str | None]) -> str:

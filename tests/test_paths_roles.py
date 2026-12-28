@@ -13,6 +13,7 @@ import yaml
 from scripts.paths import PathRoleError, UnknownRole, resolve, role, role_rel, role_table
 from scripts.paths.roles import (
     DIRECTORY_ROOTS,
+    FORMER_TABLE,
     PROJECT_ROLES,
     ROLES_REL,
     load_roles,
@@ -21,6 +22,7 @@ from scripts.paths.roles import (
     project_roles_rel,
     reset_cache,
     shipped_roles,
+    table_from,
 )
 from scripts.paths.roots import FILES_REL
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
@@ -323,3 +325,15 @@ def test_unreadable_project_table_fails_loudly(tmp_path: Path) -> None:
     (tmp_path / PROJECT_ROLES).mkdir(parents=True)
     with pytest.raises(PathRoleError, match="cannot read the project role table"):
         load_roles(None, tmp_path)
+
+
+def test_table_from_reads_the_split_tables_the_former_one_or_none() -> None:
+    own = "roles:\n  b: {root: project, path: docs/b.md, required: true}\n"
+    texts = {ROLES_REL: _VALID, "ontheloop/paths/roles.yaml": own}
+    merged = table_from(texts.get, "ontheloop", "r")
+    assert merged is not None and set(merged.roles) == {"a", "b"}
+    shipped_only = table_from({ROLES_REL: _VALID}.get, "ontheloop", "r")
+    assert shipped_only is not None and set(shipped_only.roles) == {"a"}
+    former = table_from({FORMER_TABLE: _VALID}.get, "ontheloop", "r")
+    assert former is not None and set(former.roles) == {"a"}
+    assert table_from({}.get, "ontheloop", "r") is None
