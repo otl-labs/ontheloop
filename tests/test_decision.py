@@ -179,3 +179,10 @@ class TestDecisionRecord:
     def test_decisions_jsonl_constant(self, fixture_project: Path) -> None:  # noqa: F811
         """decisions_jsonl() names the runtime root's copy of the cache."""
         assert decisions_jsonl() == fixture_project / "ontheloop" / ".local" / "logs" / ".decisions-index.jsonl"
+
+
+@pytest.mark.parametrize("model", [DecisionPayload, DecisionRecord])
+def test_the_id_rule_and_its_message_are_unchanged(model: type) -> None:
+    with pytest.raises(ValidationError, match=r"Decision ID must match \^dec-\\d\+\$: 'decision-027'"):
+        model(**dict(_KNOWN_GOOD_DECISION, id="decision-027"))
+    assert DecisionRecord.model_fields["id"].description == "Decision ID matching dec-\\d+"
