@@ -11,6 +11,8 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import _rule_ratchet as ratchet
+from scripts.ops_portal import source_registry
+from tests.fixtures.source_registry import write_registry
 
 _CENSUS = "census: 0 violators (2026-10-15)"
 _TEMP = {"class": "temporary", "reason": "staged", "owner": "rec-1", "review_by": "2026-12-31"}
@@ -82,9 +84,10 @@ def _materialise(root: Path, spec: dict[str, Any]) -> Path:
     fs = root / ratchet.field_semantics_rel()
     fs.parent.mkdir(parents=True)
     fs.write_text(yaml.safe_dump({"ops_tables": {name: {} for name in spec["tables"]}}), encoding="utf-8")
-    registry = root / ratchet.registry_rel()
-    registry.parent.mkdir(parents=True)
-    registry.write_text(yaml.safe_dump({"entries": [{"canonical_id": i} for i in spec["registry"]]}), encoding="utf-8")
+    lineage = {"allowed_values": {"registry_roles": list(source_registry.ROLES), "key": "canonical_id"}}
+    if "source-lineage" not in spec["tables"]:
+        (contracts / "source-lineage.yaml").write_text(yaml.safe_dump(lineage), encoding="utf-8")
+    write_registry(root, [{"canonical_id": i} for i in spec["registry"]])
     return root
 
 
@@ -400,22 +403,54 @@ def test_legacy_spelled_base_contracts_read_alike(tmp_path: Path) -> None:
     assert any("ops_demo.status.not_null was removed" in e for e in errors), errors
 
 
-def test_registry_sourced_value_sets_follow_the_registry_arm(tmp_path: Path) -> None:
-    def sourced(spec: dict[str, Any]) -> None:
-        spec["tables"]["ops_demo"]["fields"]["src"] = {"$ref": "source-lineage.yaml#/fields/registry_key"}
-        spec["tables"]["source-lineage"] = {
-            "governance": {"table_class": "SCD2"},
-            "fields": {"registry_key": _field()},
-            "allowed_values": {"registry": ratchet.registry_rel(), "key": "canonical_id"},
-        }
+def _sourced(spec: dict[str, Any]) -> None:
+    spec["tables"]["ops_demo"]["fields"]["src"] = {"$ref": "source-lineage.yaml#/fields/registry_key"}
+    spec["tables"]["source-lineage"] = {
+        "governance": {"table_class": "SCD2"},
+        "fields": {"registry_key": _field()},
+        "allowed_values": {"registry_roles": list(source_registry.ROLES), "key": "canonical_id"},
+    }
 
-    errors = _run(tmp_path, lambda s: s["registry"].remove("beta"), sourced)
+
+def test_a_registry_sourced_view_is_shared_only_while_the_project_markers_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = _base_spec()
+    _sourced(spec)
+    roots = [_materialise(tmp_path / side, spec) for side in ("base", "head")]
+    assert ratchet._same_inputs(*roots, "ops_demo")
+
+    settings, _ = ratchet._project_markers()
+    marker = roots[1] / settings
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("project: {}\n", encoding="utf-8")
+    assert not ratchet._same_inputs(*roots, "ops_demo")
+
+    (roots[0] / settings).parent.mkdir(parents=True, exist_ok=True)
+    (roots[0] / settings).write_bytes(marker.read_bytes())
+    assert ratchet._same_inputs(*roots, "ops_demo")
+
+    real = Path.read_bytes
+
+    def refused(path: Path) -> bytes:
+        if path == marker:
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refused)
+    assert not ratchet._same_inputs(*roots, "ops_demo")
+
+
+def test_registry_sourced_value_sets_follow_the_registry_arm(tmp_path: Path) -> None:
+    errors = _run(tmp_path, lambda s: s["registry"].remove("beta"), _sourced)
     assert any("removed from the source registry" in e for e in errors)
     assert not any("lost value" in e for e in errors)  # the registry arm owns a sourced field's values
 
 
 def test_missing_trees_have_no_scope(tmp_path: Path) -> None:
-    assert ratchet.in_scope_tables(tmp_path) == [] and ratchet.registry_ids(tmp_path) == set()
+    assert ratchet.in_scope_tables(tmp_path) == []
+    with pytest.raises(ValueError, match="cannot read contract file"):
+        ratchet.registry_ids(tmp_path)
 
 
 _V1 = {"required": {"schema_version": "integer"}}
