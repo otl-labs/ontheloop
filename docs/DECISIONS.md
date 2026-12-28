@@ -2,12 +2,12 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 321: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
+## Decision 322: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
 
 ```yaml
-number: 321
+number: 322
 status: Decided
-decided_date: "2026-12-27"
+decided_date: "2026-12-28"
 kind:
   value: direction
   justification: >-
@@ -24,8 +24,8 @@ significance:
 ```
 
 **Status:** Decided
-**Date:** 2026-12-27
-**Warehouse ID:** dec-321 (per Decision 84 backfill)
+**Date:** 2026-12-28
+**Warehouse ID:** dec-322 (per Decision 84 backfill)
 
 **Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
 engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
@@ -65,7 +65,7 @@ back could not name it. Layer rows generated from `version.yaml`: rejected, an e
 layer in use.
 
 ```yaml reversal-conditions
-decision: 321
+decision: 322
 review_by: 2027-06-25
 on_trigger: "re-decide via /plan"
 conditions:
@@ -81,6 +81,85 @@ conditions:
 
 ---
 
+
+## Decision 321: Agents may search masked transcripts across sessions for up to seven days in one call -- rows are pruned before they are masked, and the answer equals masking every row first (amends Decision 239 clauses 1, 2 and 4) (Decided)
+
+```yaml
+number: 321
+status: Decided
+decided_date: "2026-12-26"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 widens what transcript text one call serves to agents, from one row or one session tree to matches
+    from every session of up to seven days; undone, that data stops being served.
+amends: [239]
+serves: [NS.5]
+plan: cross-day-transcript-search
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it changes three ratified clauses of Decision 239. A dated note on 239 (amendment_forms, considered) cannot
+    widen a ratified clause, and ducklake_telemetry_content_reader.yaml (considered) holds the verb's fields and caps,
+    not which transcript text agents may be served.
+```
+
+**Status:** Decided
+**Date:** 2026-12-26
+**Warehouse ID:** dec-321 (per Decision 84 backfill)
+
+**Problem:** To learn which agent runs show the same mistake, an agent must search transcripts one session at a time.
+Decision 239 cl.1 allows one row or one session tree per read, and masking every row of a week does not fit in one call.
+
+**Intent:** The feedback loop can see where an agent mistake recurs, without anyone being served, or able to work out, a
+value the mask hides.
+
+**Decision:**
+1. **Window search (amends 239 cl.1).** The content reader also serves a search for one literal phrase across the
+   sessions started on up to seven UTC days, all inside cl.4's 90 days. It returns matching sessions with short masked
+   snippets, never whole rows. It stays a closed verb: no caller SQL, no pattern language.
+2. **Same answer as masking everything.** The result is what masking every searched row and then matching would give. A
+   row may be matched unmasked inside the function only when a detector derived from the mask's own class rows shows that
+   masking would leave it unchanged. Every other row is masked first, whatever the phrase, so neither the answer nor the
+   masking work depends on whether a phrase matches a hidden value. Every served snippet still comes from masked text
+   (239 cl.2 stands): each served row is masked whole, and the call fails if masking changes a row the detector cleared.
+   Cleared rows that are not served are not masked again; the tests that hold the detector to the mask cover those.
+3. **Hashes (amends 239 cl.2).** A window search result carries the masked text's hash and never the raw content_sha256:
+   beside masked text, a raw hash lets a caller confirm a guessed short value (rec-6482 owns the other verbs).
+4. **Access log (amends 239 cl.4).** A window search logs its first and last day in place of a session, never the phrase.
+5. **Incomplete says so.** Text stored as a separate object is not searched. A search that skipped such a row, stopped
+   early or cut its results never reports itself complete.
+6. **No second copy.** The search keeps no masked or raw copy of transcript text (operator, 2026-12-22).
+
+**Options considered:** A stored pre-masked copy: rejected by the operator, a second store of the same text to govern.
+Finding the phrase in raw text first and masking only those rows: rejected, the time taken would show whether a guess
+matches a hidden value. Masking every row: rejected, a week does not fit in one call.
+
+**Coverage (Decision 181 cl.2):** cl.1 -- test_window_search_values_defaults_and_refusals
+and test_day_outside_the_read_window_is_404_before_any_connection; cl.2 --
+test_window_search_equals_mask_everything_then_match, test_gate_never_misses_a_text_the_mask_changes,
+test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase and test_changed_unflagged_row_fails_the_call_closed;
+cl.3 -- test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash; cl.4 --
+test_window_read_logs_its_days_and_no_session; cl.5 -- test_skipped_object_rows_make_the_answer_incomplete,
+test_day_budget_stops_before_a_new_day_and_names_the_next and test_three_hits_per_session_and_max_sessions_truncate;
+cl.6 -- none, held by review.
+
+```yaml reversal-conditions
+decision: 321
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: detector-miss
+    kind: manual
+    description: "The detector clears a row the mask would change, in a test or a live call: stop serving the search and re-decide clause 2."
+  - id: day-too-slow
+    kind: manual
+    description: "One day of transcripts cannot be searched inside one call: re-decide clauses 2 and 6."
+```
+
+**Related:** Decisions 84, 181, 239 (amended), 255, 270, 272, 279; rec-6276, rec-6272, rec-6482.
+
+---
 
 ## Decision 320: A release ships a decision when a shipped mechanism declares a typed enforces edge to it or a reviewed include row names it -- a citation in prose is never an edge (amends Decision 196 clause 5) (Decided)
 
@@ -6502,6 +6581,8 @@ conditions:
 **Related:** Decisions 236, 230, 126, 81, 91 (amended), 143, 154, 181, 199, 213, 235, 238, 101.
 
 > **Amended by Decision 270 (2026-11-17):** Clause 1's reader is reached on the DuckLake API's telemetry/content route by agent-platform-session, with no Function URL; clause 4's line names the caller from the delivering path; clause 5's lock is DenyTelemetryContentChange with a boundary-free deploy role; clause 7's fence exception is the execution role telemetry-content-reader.
+
+> **Amended by Decision 321 (2026-12-26):** Clause 1 also allows a masked search for one phrase across the sessions of up to seven days; clause 2's raw content_sha256 is left out of that search's results; clause 4's line names that search's first and last day in place of a session.
 ---
 
 ## Decision 238: No agent-controlled identity reads Terraform state or saved plans -- the speculative plan runs from main's workflow on pull_request_target under a dedicated environment- and workflow-bound role and shows names only (amends Decisions 92 and 144) (Decided)
@@ -15067,7 +15148,7 @@ as the cascade proof: one edit to `version.yaml`, then `sync_ducklake_version` t
 > addition fails presubmit until the config catches up. See the reversal-conditions stanza below
 > for the monitored retirement criteria this accepted cost is held against.
 
-> **Amended by Decision 321 (2026-12-27):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 321 cl.1-5).
+> **Amended by Decision 322 (2026-12-28):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 322 cl.1-5).
 
 ```yaml reversal-conditions
 decision: 99
