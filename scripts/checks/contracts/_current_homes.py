@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks.contracts.validate_ports_contract import _resolves
+from scripts.decisions.ids import DEC_ID_TEXT
 from scripts.paths import PathRoleError, ProjectRootNotFound, resolve
 from scripts.paths.roots import TABLES_REL
 from scripts.settings import SettingsError
@@ -32,7 +33,7 @@ class CurrentHome(BaseModel):
     def _shape(self) -> "CurrentHome":
         if self.current_home is None and not (self.note and self.note.strip()):
             raise ValueError("current_home null needs a non-empty note")
-        if self.status == "accepted" and not re.match(r"^dec-\d+$", self.owning_item):
+        if self.status == "accepted" and not re.match(rf"^{DEC_ID_TEXT}$", self.owning_item):
             raise ValueError("accepted status needs a dec-NNN owning_item")
         return self
 
