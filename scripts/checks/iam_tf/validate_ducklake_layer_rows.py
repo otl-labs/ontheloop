@@ -123,7 +123,10 @@ def _function_problems(functions: dict[str, str]) -> list[str]:
         others = [entry.strip() for entry in entries if entry.strip() and entry.strip() not in _LAYER_CHOICES]
         if others and (name.startswith("ducklake_") or "ducklake" in str(others)):
             problems.append(f"function {name} takes layers {others}: use the ducklake_*_layer_arn locals or the pgclient row")
-        if re.search(r"local\.ducklake_(deps|extensions)_layer_arn", body) and not _ENGINE_ENV_RE.search(body):
+        engine_layer = re.search(r"local\.ducklake_(deps|extensions)_layer_arn", body)
+        if name.startswith("ducklake_") and not engine_layer:
+            problems.append(f"function {name} has no engine layer: list a ducklake_*_layer_arn local in its layers")
+        if engine_layer and not _ENGINE_ENV_RE.search(body):
             problems.append(
                 f"function {name} has an engine layer but does not set DUCKLAKE_ENGINE_VERSION = local.ducklake_engine_version"
             )

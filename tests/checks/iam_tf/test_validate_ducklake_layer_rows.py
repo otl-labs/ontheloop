@@ -143,6 +143,9 @@ def test_a_function_with_an_engine_layer_states_its_engine() -> None:
     for stated in ('"1.5.4"', '""', "var.engine"):
         wrong = _tree().replace("= local.ducklake_engine_version", f"= {stated}")
         assert [p for p in _problems(wrong) if "does not set" in p], stated
+    listed = "  layers = [\n    local.ducklake_deps_layer_arn,\n  ]\n"
+    for empty in ("  layers = []\n", ""):
+        assert [p for p in _problems(_tree().replace(listed, empty)) if "no engine layer" in p], empty
     for layer in ("aws_lambda_layer_version.ducklake_deps.arn", "var.ducklake_layer", '"arn:planted"'):
         direct = _tree().replace("    local.ducklake_deps_layer_arn,", f"    {layer},")
         assert [p for p in _problems(direct) if "takes layers" in p], layer

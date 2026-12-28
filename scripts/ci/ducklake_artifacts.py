@@ -327,9 +327,9 @@ def assert_and_upload(
     object when event_name == "push" (see module docstring for the event_name convention); a
     mismatch message's later lines name the differing zip entries (_zip_entry_diff) then, last,
     why the mismatch was not attributed to a moved input (rec-4372).
-    Upload always dual-writes BOTH the fixed key (lambda-packages/<name>, keeps terraform's
-    static s3_key genuine-republish read fed) AND the per-sha key -- artifact_sha's when every
-    zip matched, merge_sha's (resolved from GITHUB_SHA when not passed explicitly) when every
+    Upload always dual-writes BOTH the publish key terraform's s3_key names (_publish_key: an engine
+    layer's names its engine and pins, every other zip's is lambda-packages/<name>) AND the per-sha
+    key -- artifact_sha's when every zip matched, merge_sha's (resolved from GITHUB_SHA when not passed explicitly) when every
     mismatch traced to a moved input, leaving a superseded-by.json pointer under artifact_sha's key.
     The reference is the pull request's own upload under lambda-packages/pr/, never written here.
 
@@ -406,7 +406,7 @@ def fetch_reviewed(
     packages_dir: str | Path = "lambda-packages",
     s3_client: Any = None,
 ) -> None:
-    """Download the reviewed per-sha artifacts and server-side copy each onto its fixed key.
+    """Download the reviewed per-sha artifacts and server-side copy each onto its publish key.
 
     For a human-gated apply consuming an already-reviewed plan (gated-apply, apply-reconcile,
     gated-apply-reconcile), the artifact that must land is the one a reviewer looked at, not a
@@ -419,7 +419,8 @@ def fetch_reviewed(
     input that moved on main. A malformed, unreadable or self-referencing pointer raises
     DucklakeArtifactError before any copy, same as a missing artifact (Decision 77 no-TOCTOU).
     Once every object is confirmed present, each per-sha object is server-side copy_object'd onto
-    its fixed key (lambda-packages/<name>) -- the key terraform's static s3_key reads.
+    the publish key its own build recorded in inputs.json, or lambda-packages/<name> when the prefix
+    has no record or the zip has none -- the key terraform's static s3_key reads.
     Deliberately does NOT re-upload to the per-sha key: that key IS the immutable reviewed
     reference, and rewriting it would be a self-copy moving ~183 MB for no gain. Prints
     DUCKLAKE_FETCH_OK on success so a green convergence record can be attributed to this route.

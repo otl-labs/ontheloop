@@ -67,13 +67,6 @@ _EXT_FETCH_HEADERS = {"User-Agent": "Mozilla/5.0"}
 DUCKLAKE_PGCLIENT_S3_PREFIX = "ducklake-pgclient"
 PINNED_PG_MAJOR = "16"
 
-# The three DuckLake Lambda layers (deps + extensions + pgclient). Used by publish_canary_layers.
-DUCKLAKE_LAYER_NAMES = (
-    "ducklake-deps-layer",
-    "ducklake-extensions-layer",
-    "ducklake-pgclient-layer",
-)
-
 
 def ducklake_layer_key(zip_name: str) -> str:
     """The S3 key Terraform publishes *zip_name* from.
