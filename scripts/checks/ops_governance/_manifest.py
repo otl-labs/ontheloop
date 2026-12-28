@@ -92,7 +92,7 @@ ENTRIES: tuple[Entry, ...] = (
         # into an examined()/skipped() adoption -- a separate change.
         pre=True,
         pre_globs=(
-            "config/agent/data_quality/ops.yaml",
+            "role:data_quality_ops",
             "src/schemas/**",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
@@ -106,7 +106,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ops_governance.validate_dq_manifest_gate",
         pre=True,
         pre_globs=(
-            "config/agent/data_quality/**",
+            "role:data_quality/**",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -140,7 +140,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/row_rules/**",
             "scripts/field_semantics_rule_projection.py",
             "docs/contracts/**",
-            "config/ops_verbs/field_semantics.static.yaml",
+            "role:field_semantics_static",
             "src/schemas/**",
             "scripts/schema_to_field_semantics.py",
             "scripts/field_semantics_event_projection.py",

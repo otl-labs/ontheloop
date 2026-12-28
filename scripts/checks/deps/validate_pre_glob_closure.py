@@ -240,10 +240,10 @@ def _uncovered_and_suppressed(entry: Entry, view: nx.DiGraph, root: Path) -> tup
     """
     if entry.module not in view:
         return [_UNRESOLVABLE_TEMPLATE.format(module=entry.module)], []
-    globs = entry.pre_globs or ()
+    globs = registry.entry_globs(entry)
     sources = require_source_roots(root)
     paths = sorted(filter(None, (_module_to_repo_path(m, root, sources) for m in _closure_modules(view, entry.module))))
-    uncovered = [path for path in paths if not any(_glob_match(path, glob) for glob in globs)]
+    uncovered = [path for path in paths if globs is not None and not any(_glob_match(path, glob) for glob in globs)]
     reported = [path for path in uncovered if not _module_body_is_trivial(path, root)]
     suppressed = [path for path in uncovered if _module_body_is_trivial(path, root)]
     return reported, suppressed
@@ -276,7 +276,7 @@ def uncovered_after_edges(edges: Iterable[tuple[str, str]], new_paths: Mapping[s
         if entry.module not in view:
             continue
         known = set(_unmatched_paths(entry, base, root))
-        globs = entry.pre_globs or ()
+        globs = registry.entry_globs(entry)
         paths = sorted(
             {
                 p
@@ -287,7 +287,10 @@ def uncovered_after_edges(edges: Iterable[tuple[str, str]], new_paths: Mapping[s
         new = [
             p
             for p in paths
-            if p not in known and not any(_glob_match(p, g) for g in globs) and not _module_body_is_trivial(p, root)
+            if globs is not None
+            and p not in known
+            and not any(_glob_match(p, g) for g in globs)
+            and not _module_body_is_trivial(p, root)
         ]
         if new:
             found[entry.name] = new

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.paths.at_ref import FORMER, FORMER_TABLE, candidates_at, rel_in_table, table_from, tree_reader
-from scripts.paths.roles import ROLES_REL, PathRoleError, parse_roles
+from scripts.paths.at_ref import FORMER, FORMER_TABLE, candidates_at, rel_in_table, rel_or, table_from, tree_reader, tree_rel
+from scripts.paths.roles import ROLES_REL, PathRoleError, UnknownRole, parse_roles
 
 _HDR = "roots: {project: project_root, instance: instance_root}\nroles:\n"
 _OLD = _HDR + "  verification_registry: {root: project, path: config/agent/verification_registry/, required: true}\n"
@@ -80,3 +80,38 @@ def test_a_working_tree_reads_like_a_ref(tmp_path: Path) -> None:
     (tmp_path / ROLES_REL).write_text(_NEW, encoding="utf-8")
     table = table_from(read, "ontheloop", "tree")
     assert table is not None and set(table.roles) == {"verification_registry"}
+
+
+_TROOTS = "roots: {project: project_root, instance: instance_root, runtime: runtime_root}\nroles:\n"
+_TSHIPPED = _TROOTS + (
+    "  log: {root: project, path: docs/LOG.md, required: true}\n"
+    "  plans: {root: project, path: docs/plans/, required: true}\n"
+    "  cache: {root: runtime, path: cache/, required: false}\n"
+)
+_TOWN = "roles:\n  mine: {root: instance, path: mine.yaml, required: true}\n"
+
+
+def test_rel_or_gives_the_default_for_a_role_without_a_path() -> None:
+    rel_of = tree_rel({ROLES_REL: _TSHIPPED}.get, "inst", "base")
+    assert rel_or(rel_of, "log", "none") == "docs/LOG.md"
+    assert rel_or(rel_of, "cache", "none") == "none"
+
+
+def test_tree_rel_reads_both_tables_of_one_tree() -> None:
+    rel_of = tree_rel({ROLES_REL: _TSHIPPED, "inst/paths/roles.yaml": _TOWN}.get, "inst", "base")
+    assert (rel_of("log"), rel_of("plans"), rel_of("mine")) == ("docs/LOG.md", "docs/plans/", "inst/mine.yaml")
+    with pytest.raises(UnknownRole, match="base: unknown role 'gone'"):
+        rel_of("gone")
+    with pytest.raises(PathRoleError, match="'cache' has no path in the project"):
+        rel_of("cache")
+
+
+def test_tree_rel_reads_a_tree_from_before_the_tables_split() -> None:
+    assert tree_rel({FORMER_TABLE: _TSHIPPED}.get, "inst", "base")("log") == "docs/LOG.md"
+
+
+@pytest.mark.parametrize("tables", [{}, {ROLES_REL: "roots: ["}])
+def test_a_tree_without_a_readable_table_fails_only_when_a_role_is_asked_for(tables: dict[str, str]) -> None:
+    rel_of = tree_rel(tables.get, "inst", "base")
+    with pytest.raises(PathRoleError, match="base"):
+        rel_of("log")

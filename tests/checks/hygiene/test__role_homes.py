@@ -131,3 +131,73 @@ def test_file_location_check_runs_this_leg_and_selects_on_both_tables(monkeypatc
     assert seen == [_REPO]
     globs = next(e for e in _manifest.ENTRIES if e.name == "validate_file_location_roots").pre_globs or ()
     assert {SHIPPED, OWN} <= set(globs)
+
+
+_MANIFEST = "scripts/checks/a/_manifest.py"
+
+
+def _entry(*globs: str) -> str:
+    return "ENTRIES = (Entry(name='n', pre_globs=(" + "".join(f"{g!r}, " for g in globs) + ")),)\n"
+
+
+@pytest.mark.parametrize(
+    ("glob", "form"),
+    [
+        ("docs/LOG.md", "role:log"),
+        ("docs/plans/**", "role:plans/**"),
+        ("docs/plans/PLAN-*.yaml", "role:plans/PLAN-*.yaml"),
+        ("docs/plans/deep/x/**", "role:deep/x/**"),
+    ],
+)
+@pytest.mark.parametrize("rel", [_MANIFEST, "scripts/checks/_schema.py"])
+def test_a_pattern_that_copies_a_role_path_fails_and_names_the_form(tmp_path: Path, rel: str, glob: str, form: str) -> None:
+    rows = BASE[SHIPPED] + (
+        "  log: {root: project, path: docs/LOG.md, required: true}\n"
+        "  deep: {root: project, path: docs/plans/deep/, required: true}\n"
+    )
+    text = _entry(glob) if rel == _MANIFEST else f"X_GLOBS: tuple[str, ...] = ({glob!r},)\n"
+    failed = _run(tmp_path, {SHIPPED: rows, "scripts/ship.py": SHIP_ALL, rel: text})
+    assert len(failed) == 1 and f"{rel} copies a role's path" in failed[0] and f"write {form!r}, not {glob!r}" in failed[0]
+
+
+SHIP_ALL = 'from scripts.paths import role\nX = [role("plans"), role("log"), role("deep")]\n'
+
+
+def test_a_directory_role_path_written_without_a_tail_fails_and_names_the_form(tmp_path: Path) -> None:
+    failed = _run(tmp_path, {_MANIFEST: _entry("docs/plans/")})
+    assert len(failed) == 1 and "write 'role:plans/**', not 'docs/plans/'" in failed[0]
+
+
+@pytest.mark.parametrize("glob", ["docs/**", "docs/plansX/a.md", "**/plans/**"])
+def test_a_pattern_that_no_role_path_covers_passes(tmp_path: Path, glob: str) -> None:
+    assert _run(tmp_path, {_MANIFEST: _entry(glob)}) == []
+
+
+@pytest.mark.parametrize("root", ["runtime", "release"])
+def test_a_pattern_under_a_role_outside_the_project_tree_stays_as_written(tmp_path: Path, root: str) -> None:
+    roots = ROOTS.replace("roots: {", "roots: {runtime: runtime_root, ")
+    rows = BASE[SHIPPED].replace(ROOTS, roots) + f"  out: {{root: {root}, path: logs/, required: false}}\n"
+    ship = 'from scripts.paths import role\nX = [role("plans"), role("out")]\n'
+    assert _run(tmp_path, {SHIPPED: rows, "scripts/ship.py": ship, _MANIFEST: _entry("logs/a.jsonl")}) == []
+
+
+def test_a_shipping_manifest_keeps_the_path_of_a_project_role(tmp_path: Path) -> None:
+    assert _run(tmp_path, {_MANIFEST: _entry("ontheloop/mine.yaml")}) == []
+    (tmp_path / "second").mkdir()
+    failed = _run(tmp_path / "second", {_MANIFEST: _entry("role:mine")})
+    assert len(failed) == 1 and f"{_MANIFEST} ships and asks for mine" in failed[0]
+
+
+def test_a_manifest_that_does_not_ship_names_a_project_role(tmp_path: Path) -> None:
+    release = BASE["docs/contracts/release-classification.yaml"].replace(
+        "  scripts/own/", "  scripts/checks/a/: repository_only\n  scripts/own/"
+    )
+    rows = {"docs/contracts/release-classification.yaml": release}
+    failed = _run(tmp_path, {**rows, _MANIFEST: _entry("ontheloop/mine.yaml")})
+    assert len(failed) == 1 and "write 'role:mine'" in failed[0]
+    (tmp_path / "second").mkdir()
+    assert _run(tmp_path / "second", {**rows, _MANIFEST: _entry("role:mine")}) == []
+
+
+def test_a_role_pattern_in_a_shipping_manifest_keeps_the_shipped_row(tmp_path: Path) -> None:
+    assert _run(tmp_path, {"scripts/ship.py": "X = 1\n", _MANIFEST: _entry("role:plans/**")}) == []

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import networkx as nx
 
-from scripts.checks import _common, _marker_guard
+from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._manifest_globs import Unresolvable, resolve, schema_glob_tuples
 from scripts.checks.deps import validate_pre_glob_closure as vpgc
 from scripts.checks.verification.validate_tier_demotion_markers import (
@@ -20,6 +20,8 @@ from scripts.checks.verification.validate_tier_demotion_markers import (
     _base_manifest_paths,
     _batched_base_reader,
     _head_manifest_paths,
+    _role_readings,
+    _role_tables,
     extract_tier_states,
 )
 
@@ -466,8 +468,9 @@ class TestPaydownDirection:
         root = _common.ROOT
         all_paths = sorted(set(_head_manifest_paths(root)) | set(_base_manifest_paths(root)))
         schema_rel = "scripts/checks/_schema.py"
-        base_reader = _batched_base_reader(root, [*all_paths, schema_rel])
+        base_reader = _batched_base_reader(root, [*all_paths, schema_rel, *_role_tables()])
         assert base_reader is not None, "git cat-file --batch failed -- cannot measure the paydown direction bound"
+        base_glob, head_glob = map(registry.expander, _role_readings(root, base_reader))
         base_tuples = schema_glob_tuples(base_reader(schema_rel))
         head_tuples = schema_glob_tuples((root / schema_rel).read_text(encoding="utf-8"))
 
@@ -484,8 +487,12 @@ class TestPaydownDirection:
             if name == self._SELF_NAME:
                 continue
             base_state = base_states.get(name)
-            base_globs = resolve(cast(TierState, base_state.state).pre_globs, base_tuples) if base_state is not None else None
-            head_globs = resolve(cast(TierState, head_state.state).pre_globs, head_tuples)
+            base_globs = (
+                resolve(cast(TierState, base_state.state).pre_globs, base_tuples, base_glob)
+                if base_state is not None
+                else None
+            )
+            head_globs = resolve(cast(TierState, head_state.state).pre_globs, head_tuples, head_glob)
             assert not isinstance(base_globs, Unresolvable) and not isinstance(head_globs, Unresolvable), name
             gained = self._newly_gained(base_globs, head_globs, self._FORBIDDEN)
             if gained:
