@@ -2,6 +2,8 @@
 
 A NEW module rather than an addition to tests/validate/test_terraform_checks.py -- that file is
 at 474 SLOC and stays untouched (Decision 128 decompose-never-raise; out of scope, Decision 59).
+
+TestCommittedInitsAreReadonly holds the committed CI and hand-run init commands to the same rule (rec-7540).
 """
 
 from __future__ import annotations
@@ -220,7 +222,7 @@ class TestTrackedLockDiscovery:
 _INIT = re.compile(r"\bterraform(?:\s+-chdir=\S+)?\s+init\b")
 _QUOTED_OR_COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*')|(?<![^\s;&|()])#.*""")
 _SEPARATOR = re.compile(r"\|\||&&|[;|]|(?<![<>])&(?!>)")
-_TEXT = re.compile(r"""(?:echo|printf)\s|\w+=["']""")
+_TEXT = re.compile(r"""(?:echo|printf)\s|\w+=(?:"[^"]*|'[^']*)""" + _INIT.pattern)
 _SUBSTITUTED = re.compile(r"(?:\$\(|`)[^)`]*" + _INIT.pattern)
 _ACTION = ".github/actions/terraform-init-retry/action.yml"
 
@@ -277,6 +279,8 @@ class TestCommittedInitsAreReadonly:
             ('msg="terraform init failed"', 0),
             ('printf "%s" "terraform init failed"', 0),
             ('echo "a # b"; terraform init', 1),
+            ('TF_LOG="debug" terraform init', 1),
+            ("A='b c' terraform init", 1),
         ],
     )
     def test_init_command_forms(self, script: str, expected: int) -> None:
