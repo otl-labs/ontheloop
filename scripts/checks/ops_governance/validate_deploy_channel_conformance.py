@@ -339,8 +339,9 @@ def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
     declared as awaiting it."""
     targets = _section(contract, "deploy_targets")
     declared, awaiting = targets.get("prod_functions"), targets.get("prod_awaiting_wiring")
-    listed = isinstance(declared, list) and declared and all(isinstance(n, str) for n in declared)
-    if not listed or not isinstance(awaiting, dict):
+    if not (isinstance(declared, list) and declared and all(isinstance(n, str) for n in declared)) or not isinstance(
+        awaiting, dict
+    ):
         failed.append(
             "Deploy-channel conformance: build-lambda.yaml deploy_targets.prod_functions is not a non-empty list of strings, "
             "or prod_awaiting_wiring is not a mapping ({} when nothing waits)."
