@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts.validate_actions_capacity import validate_actions_capacity
+from scripts.ops_portal import source_registry
 
 LABEL = "Actions capacity contract"
 REAL = Path(__file__).resolve().parents[3]
@@ -28,7 +29,7 @@ def _tree(tmp_path: Path, edit: Callable[[dict[str, Any]], None] | None = None, 
     for rel in (
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-        "config/agent/data_quality/source_registry.yaml",
+        *source_registry.part_rels(),
     ):
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +73,7 @@ def test_rejects_unknown_unit(tmp_path: Path) -> None:
 
 
 def test_rejects_missing_analog_job(tmp_path: Path) -> None:
-    assert _run(_tree(tmp_path, lambda r: r["ledger"]["rows"][1].__setitem__("analog", []))) == [LABEL]
+    assert _run(_tree(tmp_path, lambda r: r["ledger"]["rows"][2].__setitem__("analog", []))) == [LABEL]
     assert _run(_tree(tmp_path / "b", lambda r: r["ledger"]["rows"][0].__setitem__("job_minutes_per_unit", None))) == [LABEL]
 
 
@@ -84,7 +85,7 @@ def test_rejects_missing_workflow_or_job(tmp_path: Path, capsys: pytest.CaptureF
     root = _tree(tmp_path / "c")
     ci = root / ".github/workflows/ci.yml"
     doc = yaml.safe_load(ci.read_text(encoding="utf-8"))
-    doc["jobs"]["main-validate"]["name"] = "Main validate"
+    doc["jobs"]["pr-validate"]["name"] = "PR validate"
     ci.write_text(yaml.safe_dump(doc), encoding="utf-8")
     capsys.readouterr()
     assert _run(root) == [LABEL] and "display name" in capsys.readouterr().out

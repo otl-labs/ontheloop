@@ -201,7 +201,7 @@ class TestProseSurfacesPointAtTheCheck:
                 assert phrase not in text, (rel, phrase)
 
     def test_source_registry_no_longer_blocks_new_feature_work(self) -> None:
-        text = _read("config/agent/data_quality/source_registry.yaml")
+        text = _read("config/agents/source_registry.yaml")
         assert "block new feature work until reviewed" not in text
         assert "scripts.ci_rca.red_overlap" in text
 

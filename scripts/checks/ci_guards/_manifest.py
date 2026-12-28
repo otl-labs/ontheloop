@@ -21,6 +21,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/ci/**",
             "scripts/ci_rca/**",
             "ontheloop/ci_rca/taxonomy.yaml",
+            "*/agents/source_registry.yaml",
+            "scripts/ops_portal/**",
         ),
         full_segment="full_after_lint",
     ),

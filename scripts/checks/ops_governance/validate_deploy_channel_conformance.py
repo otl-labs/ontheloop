@@ -24,8 +24,9 @@ Three further legs hold copies that cannot read the contract equal to it (Decisi
 the Lambda runtime in every terraform/**/*.tf against build-lambda.yaml lambda_runtime; the
 prod function names (data-pipeline manifest, deploy-prod-lambdas.yml, prod Terraform function_name)
 against deploy_targets.prod_functions, as equal sets; and the ducklake*.tf function names against
-deploy_targets.ducklake_function_zip_keys plus ducklake_awaiting_wiring, the functions Terraform
-declares before the deploy map can name them (a listed function that does not exist fails its deploy).
+deploy_targets.ducklake_function_zip_keys. Each class's Terraform may also declare the functions in its
+<class>_awaiting_wiring, which exist before the deploy list can name them (a listed function that does
+not exist fails its deploy); the manifest and the workflow may not name those.
 The ducklake names come from terraform/personal only: the telemetry content reader (terraform/bootstrap)
 ships through its own operator-gated channel (Decision 272) and is deliberately absent from the map.
 """
@@ -334,23 +335,32 @@ def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> 
 
 
 def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
-    """prod_functions equals the manifest copy, the workflow copies and the prod Terraform names."""
-    declared = _section(contract, "deploy_targets").get("prod_functions")
-    if not isinstance(declared, list) or not declared or not all(isinstance(n, str) for n in declared):
+    """prod_functions equals the manifest copy, the workflow copies and the prod Terraform names, less the functions
+    declared as awaiting it."""
+    targets = _section(contract, "deploy_targets")
+    declared, awaiting = targets.get("prod_functions"), targets.get("prod_awaiting_wiring")
+    if not (isinstance(declared, list) and declared and all(isinstance(n, str) for n in declared)) or not isinstance(
+        awaiting, dict
+    ):
         failed.append(
-            "Deploy-channel conformance: build-lambda.yaml deploy_targets.prod_functions is not a non-empty list of strings."
+            "Deploy-channel conformance: build-lambda.yaml deploy_targets.prod_functions is not a non-empty list of strings, "
+            "or prod_awaiting_wiring is not a mapping ({} when nothing waits)."
         )
         return
     want = set(declared)
     _check_manifest_names(failed, want)
     _check_workflow_names(failed, contract, want)
     tf_names = _tf_names(failed, "prod")
-    if tf_names is not None and set(tf_names) != want:
-        stray = "".join(f" {name} is in {tf_names[name]}." for name in sorted(set(tf_names) - want))
+    compared = set(tf_names or {}) - (set(awaiting) - want)
+    if tf_names is not None and compared != want:
+        stray = "".join(f" {name} is in {tf_names[name]}." for name in sorted(compared - want))
         failed.append(
-            f"Deploy-channel conformance: prod Terraform function_names {sorted(tf_names)} differ from "
+            f"Deploy-channel conformance: prod Terraform function_names {sorted(compared)} differ from "
             f"prod_functions {sorted(want)}.{stray}"
         )
+    _check_awaiting(
+        failed, "prod", awaiting, tf_names, ("prod_functions", want), "terraform/personal file outside ducklake*.tf"
+    )
 
 
 def _is_awaiting_entry(entry: object) -> bool:
@@ -365,6 +375,31 @@ def _is_awaiting_entry(entry: object) -> bool:
     return True
 
 
+def _check_awaiting(
+    failed: list[str], label: str, awaiting: dict, names: dict[str, str] | None, listed: tuple[str, set[str]], where: str
+) -> None:
+    """Every <label>_awaiting_wiring entry holds a rec and a date, is declared in Terraform and is not yet in the deploy
+    list. names is _tf_names' answer; listed is the deploy list's key and its function names."""
+    key, (listed_key, listed_names) = f"{label}_awaiting_wiring", listed
+    declared_in = {name: f" ({file_name})" for name, file_name in (names or {}).items()}
+    failed.extend(
+        f"Deploy-channel conformance: {key} {name}{declared_in.get(name, '')} must hold exactly rec "
+        "(rec-NNNN) and declared (YYYY-MM-DD)."
+        for name, entry in awaiting.items()
+        if not _is_awaiting_entry(entry)
+    )
+    if names is None:
+        return
+    for problem, wrong in (
+        (f"in {key} but declared in no {where}", set(awaiting) - set(names)),
+        (f"in {listed_key}, so remove it from {key}", listed_names & set(awaiting)),
+    ):
+        failed.extend(
+            f"Deploy-channel conformance: {label} function {name}{declared_in.get(name, '')} is {problem}."
+            for name in sorted(wrong)
+        )
+
+
 def _check_ducklake_names(failed: list[str], contract: dict) -> None:
     """The ducklake*.tf function names equal the deploy map's keys plus the functions declared as awaiting it."""
     targets = _section(contract, "deploy_targets")
@@ -376,13 +411,7 @@ def _check_ducklake_names(failed: list[str], contract: dict) -> None:
         )
         return
     names = _tf_names(failed, "ducklake")
-    declared_in = {name: f" ({file_name})" for name, file_name in (names or {}).items()}
-    failed.extend(
-        f"Deploy-channel conformance: ducklake_awaiting_wiring {name}{declared_in.get(name, '')} must hold exactly rec "
-        "(rec-NNNN) and declared (YYYY-MM-DD)."
-        for name, entry in awaiting.items()
-        if not _is_awaiting_entry(entry)
-    )
+    _check_awaiting(failed, "ducklake", awaiting, names, ("ducklake_function_zip_keys", set(mapped)), "ducklake*.tf")
     if names is None:
         return
     for problem, wrong in (
@@ -391,11 +420,9 @@ def _check_ducklake_names(failed: list[str], contract: dict) -> None:
             set(names) - {*mapped, *awaiting},
         ),
         ("in ducklake_function_zip_keys but declared in no ducklake*.tf", set(mapped) - set(names)),
-        ("in ducklake_awaiting_wiring but declared in no ducklake*.tf", set(awaiting) - set(names)),
-        ("in ducklake_function_zip_keys, so remove it from ducklake_awaiting_wiring", set(mapped) & set(awaiting)),
     ):
         failed.extend(
-            f"Deploy-channel conformance: ducklake function {name}{declared_in.get(name, '')} is {problem}."
+            f"Deploy-channel conformance: ducklake function {name}{f' ({names[name]})' if name in names else ''} is {problem}."
             for name in sorted(wrong)
         )
 

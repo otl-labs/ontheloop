@@ -76,7 +76,7 @@ def test_contract_names_are_byte_identical() -> None:
     assert validate_north_star._REL == "docs/contracts/north-star.yaml"
     assert validate_persona_contracts._INDEX_REL == "docs/contracts/executor-personas.yaml"
     assert validate_telemetry_metadata_keys._REGISTRY_REL == "docs/contracts/telemetry-metadata-keys.yaml"
-    assert _rule_ratchet.registry_rel() == "config/agent/data_quality/source_registry.yaml"
+    assert _rule_ratchet.LINEAGE_REL == "docs/contracts/source-lineage.yaml"
     assert _rule_ratchet.field_semantics_rel() == "config/ops_verbs/field_semantics.yaml"
 
 
