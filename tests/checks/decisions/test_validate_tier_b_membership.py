@@ -8,6 +8,7 @@ import pytest
 
 from scripts.checks import _common, registry
 from scripts.checks.decisions import tier_b_membership as membership
+from scripts.checks.decisions import validate_tier_b_membership as module
 from scripts.checks.decisions.validate_tier_b_membership import FIX_THE_SOURCE, validate_tier_b_membership
 from scripts.decisions.ids import load_id_grammar
 
@@ -101,6 +102,110 @@ def test_an_unreadable_source_fails_by_name_and_declares_a_skip(tmp_path, monkey
     assert len(skips) == 1
 
 
+@pytest.fixture
+def shipped(tmp_path, monkeypatch):
+    """A tree of modules: scripts/a*.py ships whole, scripts/s*.py ships in part, the rest stays home."""
+
+    class _Row:
+        def __init__(self, bucket: str, parts: frozenset[str] = frozenset()) -> None:
+            self.bucket, self.parts = bucket, parts
+
+    class _Table:
+        def resolve(self, path: str) -> _Row | None:
+            name = path.rpartition("/")[2]
+            rows = {"a": _Row("ships"), "s": _Row("split", frozenset({"ships"})), "h": _Row("home")}
+            return rows.get(name[0])
+
+    monkeypatch.setattr(_common, "ROOT", tmp_path)
+    monkeypatch.setattr(membership.release_table, "load", _Table)
+    monkeypatch.setattr(membership, "shipping_buckets", lambda table: {"ships"})
+    examined: list[int] = []
+    monkeypatch.setattr(registry, "examined", lambda count, unit: examined.append(count))
+
+    def run(files: dict[str, bytes | None]) -> tuple[list[str], int]:
+        for rel, body in files.items():
+            if body is not None:
+                (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+                (tmp_path / rel).write_bytes(body)
+        monkeypatch.setattr(membership.release_table, "tracked_paths", lambda: list(files))
+        failed: list[str] = []
+        module.validate_decision_id_patterns(failed)
+        return failed, examined.pop()
+
+    return run
+
+
+_PATTERN = b'import re\nX = re.compile(r"dec-(\\d+)")\n'
+
+
+def test_a_shipping_modules_own_id_pattern_fails_by_line(shipped) -> None:
+    failed, count = shipped(
+        {
+            "scripts/a.py": _PATTERN,
+            "scripts/s.py": _PATTERN,
+            "scripts/h.py": _PATTERN,
+            "scripts/unlisted.py": _PATTERN,
+            "scripts/a.md": _PATTERN,
+            "scripts/a_deleted.py": None,
+            "scripts/decisions/ids.py": _PATTERN,
+        }
+    )
+    assert failed == [
+        f"Decision id patterns: scripts/{name}.py:2 spells a dec id pattern; {module.READ_IT_THROUGH_THE_PARSER}"
+        for name in "as"
+    ]
+    assert count == 2
+
+
+def test_modules_without_a_pattern_pass(shipped, capsys) -> None:
+    assert shipped({"scripts/a.py": b'X = "dec-162"\n', "scripts/a_plain.py": b"x = 1\n"}) == ([], 2)
+    assert "PASS: 2 shipping modules" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"), [(b"dec = (\n", "SyntaxError"), (b"dec\xff\n", "UnicodeDecodeError"), (b"dec\0\n", "SyntaxError")]
+)
+def test_a_module_that_cannot_be_read_fails_by_name(shipped, body: bytes, reason: str) -> None:
+    [failure], count = shipped({"scripts/a.py": body})
+    assert failure == f"Decision id patterns: scripts/a.py cannot be read ({reason}); {FIX_THE_SOURCE}" and count == 1
+
+
+def test_an_unreadable_release_table_fails_and_declares_a_skip(monkeypatch) -> None:
+    def broken() -> None:
+        raise ValueError("no rows")
+
+    monkeypatch.setattr(membership.release_table, "load", broken)
+    skips: list[str] = []
+    monkeypatch.setattr(registry, "skipped", skips.append)
+    failed: list[str] = []
+    module.validate_decision_id_patterns(failed)
+    assert skips == ["the shipping modules cannot be listed (ValueError: no rows)"]
+    assert failed == [f"Decision id patterns: {skips[0]}; {FIX_THE_SOURCE}"]
+
+
 def test_it_runs_in_both_tiers() -> None:
     for sequence in (registry.pre_sequence(), registry.full_sequence()):
         assert "validate_tier_b_membership" in {step.name for step in sequence if step.kind == "check"}
+
+
+def test_the_id_pattern_check_runs_in_both_tiers() -> None:
+    for sequence in (registry.pre_sequence(), registry.full_sequence()):
+        assert "validate_decision_id_patterns" in {step.name for step in sequence if step.kind == "check"}
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        ('X = rf"dec-{zeros}(\\d+)"\n', [1]),
+        ('"""dec-\\\\d+"""\n', []),
+        ('X = rb"dec-\\d+"\n', [1]),
+    ],
+)
+def test_an_f_string_and_bytes_are_read_and_a_docstring_is_not(source: str, lines: list[int]) -> None:
+    assert module.id_patterns(source) == lines
+
+
+@pytest.mark.parametrize("body", [b'X = r"[Dd]ec-\\d+"\n', b'X = r"DEC-\\d+"\n', b'X = r"(?i)Dec-\\d+"\n'])
+def test_a_pattern_in_another_case_is_found_in_a_module(shipped, body: bytes) -> None:
+    failed, _ = shipped({"scripts/a.py": body})
+    assert [line.split(" spells")[0] for line in failed] == ["Decision id patterns: scripts/a.py:1"]

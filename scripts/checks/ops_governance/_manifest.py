@@ -97,6 +97,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),

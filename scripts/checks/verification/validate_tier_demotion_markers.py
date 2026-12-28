@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Callable, cast
 
 from scripts.checks import _common, _manifest_globs, _marker_guard, registry
+from scripts.decisions.ids import DEC_ID_TEXT
 
 # The marker token this gate binds to (docs/contracts/marker-grammar.yaml). A plain module-level
 # string constant, never a check-name roster -- and the ONE thing scanned for at derivation time
@@ -58,7 +59,7 @@ TOKEN = "tier-demotion-approved"
 _SCHEMA_REL = "scripts/checks/_schema.py"
 _MANIFEST_GLOB = "*/_manifest.py"
 _MANIFEST_PATH_RE = re.compile(r"^scripts/checks/[^/]+/_manifest\.py$")
-_MARKER_RE = re.compile(rf"#\s*{re.escape(TOKEN)}:\s*dec-(\d+)\s*(.*)$")
+_MARKER_RE = re.compile(rf"#\s*{re.escape(TOKEN)}:\s*({DEC_ID_TEXT})\s*(.*)$")
 
 
 GlobSet = tuple[str, ...] | None
@@ -102,7 +103,7 @@ def _marker_on_span(lines: list[str], start: int, end: int) -> tuple[str | None,
         reason = match.group(2).strip()
         if not reason:
             continue
-        return f"dec-{match.group(1)}", reason
+        return match.group(1), reason
     return None, None
 
 

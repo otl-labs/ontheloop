@@ -216,6 +216,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/dependency_graph.py",
             "scripts/extract_imports.py",
             "scripts/lambda_manifest.py",
+            "scripts/decisions/ids.py",
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),
