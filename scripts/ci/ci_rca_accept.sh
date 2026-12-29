@@ -13,7 +13,7 @@ read_run() {
   local attempt fields
   for attempt in 1 2 3; do
     if fields=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
-      --jq '[.event, .head_branch, .head_sha, .repository.full_name, .head_repository.full_name][] // ""'); then
+      --jq '[.event, .head_branch, .head_sha, .repository.full_name, .head_repository.full_name] | map(. // "") + ["end"] | .[]'); then
       { read -r RUN_EVENT && read -r RUN_BRANCH && read -r RUN_SHA && read -r RUN_REPOSITORY && read -r RUN_HEAD_REPOSITORY; } \
         <<< "$fields" || return 1
       return 0

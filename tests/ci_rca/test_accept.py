@@ -104,18 +104,18 @@ def test_decision_table(
     f: dict[str, str | None] = {"event": "push", "branch": "main", "sha": "tip", "repository": REPO, "head_repository": REPO}
     f.update(change)
     sha = shas.get(f["sha"] or "", f["sha"])
-    if start == "automatic":
-        env = {
-            "GITHUB_EVENT_NAME": "workflow_run",
-            "RUN_EVENT": f["event"] or "",
-            "RUN_BRANCH": f["branch"] or "",
-            "RUN_SHA": sha or "",
-            "RUN_REPOSITORY": f["repository"] or "",
-            "RUN_HEAD_REPOSITORY": f["head_repository"] or "",
-        }
-        code, out, calls = _run(repo, env)
-        assert calls == 0
-    else:
+    env = {
+        "GITHUB_EVENT_NAME": "workflow_run",
+        "RUN_EVENT": f["event"] or "",
+        "RUN_BRANCH": f["branch"] or "",
+        "RUN_SHA": sha or "",
+        "RUN_REPOSITORY": f["repository"] or "",
+        "RUN_HEAD_REPOSITORY": f["head_repository"] or "",
+    }
+    code, out, calls = _run(repo, env)
+    assert calls == 0
+    if start == "manual":
+        automatic = out
         run = {
             "event": f["event"],
             "head_branch": f["branch"],
@@ -126,6 +126,7 @@ def test_decision_table(
         env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "RUN_ID": "7"}
         code, out, calls = _run(repo, env, run)
         assert calls == 1
+        assert out == automatic
     assert code == (0 if accepted else 1), out
     assert ("::error::" in out) is not accepted
 
