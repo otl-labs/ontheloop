@@ -191,8 +191,9 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - an unexpected failure denies exactly what the fast path would not have passed
         try:
             coarse = _coarse(payload)
-        except Exception:  # noqa: BLE001
-            coarse = False
+        except Exception as broken:  # noqa: BLE001 - no keyword list to judge by, so the shim's own list decides
+            _err(f"protected-action-gate: unavailable: its modules do not load ({type(broken).__name__})")
+            return 1
         if coarse:
             _err(f"protected-action-gate: internal error ({type(exc).__name__}); protected-looking command refused.")
             return 2
