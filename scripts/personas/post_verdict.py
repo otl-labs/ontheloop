@@ -8,7 +8,6 @@ for a probe route (Decision 264). A POST that still fails after retries is a she
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -30,9 +29,10 @@ from scripts.personas import (
     rescout,
     resolve_pr,
     shown_text,
+    verdict_inputs,
 )
 
-BINDING_PREFIX = "<!-- persona-verdict-binding v1 "
+BINDING_PREFIX = verdict_inputs.BINDING_PREFIX
 SUCCESS_VERDICTS = frozenset({"NO_FLAGS", "FLAGS_FOUND", "PROCEED"})
 FAILURE_VERDICTS = frozenset({"BLOCK", "REVISE"})
 TEXT_LIMIT = 60000
@@ -444,16 +444,11 @@ def _blocked_bodies(resolution: dict[str, Any], routes_doc: dict[str, Any]) -> l
     return [b for b in bodies if b is not None]
 
 
-def with_binding(root: Path, work: Path, route_id: str, binding: Any, result: Any, text: str | None) -> str | None:
-    """The text with its machine line first, clear of the length cap: the hand-over's binding, input hashes, what judged."""
-    if not binding:
-        return text
-    body = json.loads((work / "prepared" / f"input-{route_id}.json").read_text(encoding="utf-8"))
-    hashes = {k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in body.items() if isinstance(v, str) and v}
-    contract = execute._contract(root, route_id) or {}  # noqa: SLF001 -- the one loader
-    judged = {"contract_version": contract.get("contract_version"), "image_digest": result.get("image_digest")}
-    line = BINDING_PREFIX + shown_text.machine_json({**binding, "input_sha256": hashes, **judged}, sort_keys=True) + " -->"
-    return rescout.with_input(text, line)
+def _usable(root: Path, work: Path, routes_doc: dict[str, Any], route_id: str, result: Any) -> Any:
+    """The result, or None for a returned verdict whose hand-over could not be read again."""
+    if verdict_inputs.refused(work, routes_doc, route_id) and success_output(root, route_id, result) is not None:
+        return None
+    return result
 
 
 def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[dict[str, Any]]:
@@ -461,7 +456,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
     resolution = _read(work / "prepared" / "resolution.json")
     routes_doc = _read(work / "prepared" / "routes.json")
     if not isinstance(resolution, dict) or not isinstance(routes_doc, dict):
-        raise RuntimeError("the prepared artifact is missing: no resolution to post against")
+        raise RuntimeError("no inputs were worked out: no resolution to post against")
     if not resolution.get("resolved"):
         return []
     if resolution.get("override"):
@@ -473,6 +468,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
         fallback = _read(work / "results-fallback" / f"{route_id}.json")
         result = fallback if fallback is not None else _read(work / "results" / f"{route_id}.json")
         marker = _fallback_marker(fallback, route_id, fallback_set, bool(routes_doc.get("trusted_plan")))
+        result = _usable(root, work, routes_doc, route_id, result)
         allowlisted = bool(resolution.get("allowlisted"))
         conclusion, title, summary = judge(root, route_id, result, allowlisted)
         text: str | None = None
@@ -485,7 +481,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
             head, run_id = resolution["head_sha"], os.environ.get("GITHUB_RUN_ID", "0")
             line = plan_critic_carry.input_line(root, work, routes_doc, route_id, head, fresh, run_id)
             text = rescout.with_input(text, line) if line else text
-            text = with_binding(root, work, route_id, routes_doc.get("binding"), result, text)
+            text = verdict_inputs.with_binding(root, work, route_id, routes_doc.get("binding"), text)
         if allowlisted and route_id in findings.LISTS:
             outcome = outcome_of(root, route_id, result)
             line = findings_line(root, route_id, result, resolution["head_sha"], outcome)
@@ -553,7 +549,9 @@ def post_all(
 
 def main(argv: list[str]) -> int:
     try:
-        posted = post_all(execute.ROOT, Path.cwd(), os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN"))
+        repo, read_token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
+        verdict_inputs.work_out(execute.ROOT, repo, read_token)
+        posted = post_all(execute.ROOT, Path.cwd(), repo, read_token)
     except app_token.AppTokenError:
         return 1
     except Exception as exc:  # noqa: BLE001 - reported by class only

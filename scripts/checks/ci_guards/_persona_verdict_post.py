@@ -36,7 +36,7 @@ APP_ROLE = "agent-platform-github-ci-persona-verdict-app"
 W = f"{VERDICT}: post job"
 CONDITION = "!cancelled()"
 NEEDS = ["prepare", "run", "run-fallback", "keyprep"]
-PERMISSIONS = {"checks": "read", "contents": "read", "actions": "read", "id-token": "write"}
+PERMISSIONS = {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"}
 VERBS = ["egress-floor", "egress-self-check", "post", "egress-self-check"]
 SEQUENCE = (
     "filter",
@@ -47,7 +47,6 @@ SEQUENCE = (
     "setup-python",
     "wheels",
     "install",
-    "prepared",
     "results",
     "results-fallback",
     "post",
@@ -56,8 +55,9 @@ SEQUENCE = (
 # The attempt that last ran the uploading job; empty when it did not run, so the name matches no artifact (rec-6362).
 RUN_RESULTS = "persona-verdict-results-${{ needs.run.outputs.results_attempt }}"
 FALLBACK_RESULTS = "persona-verdict-results-fallback-${{ needs.run-fallback.outputs.results_attempt }}"
-ARTIFACTS = {"persona-verdict-prepared", RUN_RESULTS, FALLBACK_RESULTS, WHEELS}
-OPTIONAL = {"persona-verdict-prepared", RUN_RESULTS, FALLBACK_RESULTS}
+ARTIFACTS = {RUN_RESULTS, FALLBACK_RESULTS, WHEELS}
+OPTIONAL = {RUN_RESULTS, FALLBACK_RESULTS}
+DOWNLOAD_INPUTS = {"name", "path"}
 POST_ENV = {
     "GH_TOKEN": "${{ github.token }}",
     "AWS_ACCOUNT_ID": ACCOUNT_ENV,
@@ -79,7 +79,6 @@ def _kind(step: dict[str, Any]) -> str:
         name = _map(step.get("with")).get("name")
         kinds = {
             WHEELS: "wheels",
-            "persona-verdict-prepared": "prepared",
             RUN_RESULTS: "results",
             FALLBACK_RESULTS: "results-fallback",
         }
@@ -113,6 +112,24 @@ def _job_problems(job: dict[str, Any]) -> list[str]:
     return out
 
 
+def _artifact_problems(step: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    action, artifact = str(step.get("uses", "")).split("@", 1)[0], _map(step.get("with")).get("name")
+    if action == "actions/upload-artifact":
+        out.append(f"{W} uploads {artifact!r}")
+    if action == "actions/download-artifact":
+        if artifact not in ARTIFACTS:
+            out.append(f"{W} downloads {artifact!r}")
+        if set(_map(step.get("with"))) != DOWNLOAD_INPUTS:
+            out.append(f"{W} download of {artifact} does not take exactly name and path")
+    coe = "continue-on-error" in step
+    if coe and not (action == "actions/download-artifact" and artifact in OPTIONAL and step["continue-on-error"] is True):
+        out.append(f"{W} has a step with continue-on-error other than the results and fallback results downloads")
+    if not coe and artifact in OPTIONAL:
+        out.append(f"{W} download of {artifact} lacks continue-on-error: true")
+    return out
+
+
 def _step_problems(job: dict[str, Any]) -> list[str]:
     out: list[str] = []
     steps = _steps(job)
@@ -129,18 +146,7 @@ def _step_problems(job: dict[str, Any]) -> list[str]:
             out.append(f"{W} has a run: step without an id")
         if any(DOCKER_TOKEN.search(line) for line in _logical_lines(str(step.get("run", "")))):
             out.append(f"{W} runs a docker command")
-        action, artifact = uses.split("@", 1)[0], _map(step.get("with")).get("name")
-        if action == "actions/upload-artifact":
-            out.append(f"{W} uploads {artifact!r}")
-        if action == "actions/download-artifact" and artifact not in ARTIFACTS:
-            out.append(f"{W} downloads {artifact!r}")
-        coe = "continue-on-error" in step
-        if coe and not (action == "actions/download-artifact" and artifact in OPTIONAL and step["continue-on-error"] is True):
-            out.append(
-                f"{W} has a step with continue-on-error other than the prepared, results and fallback results downloads"
-            )
-        if not coe and artifact in OPTIONAL:
-            out.append(f"{W} download of {artifact} lacks continue-on-error: true")
+        out.extend(_artifact_problems(step))
     pips = [_run(s) for s in steps if "pip " in str(s.get("run", ""))]
     if pips != [PIP_INSTALL]:
         out.append(f"{W} pip lines are not exactly the keyed offline install")

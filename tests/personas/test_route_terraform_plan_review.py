@@ -15,8 +15,19 @@ from typing import Any
 
 import pytest
 
-from scripts.personas import app_token, gate_check, keyed_run, override, post_verdict, resolve_pr, route, transcript_stage
+from scripts.personas import (
+    app_token,
+    gate_check,
+    keyed_run,
+    override,
+    post_verdict,
+    resolve_pr,
+    route,
+    transcript_stage,
+    verdict_inputs,
+)
 from scripts.personas.terraform_review import builder, handover
+from src.persona_hosts import image_pin
 from src.telemetry import staging
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -311,9 +322,9 @@ def test_the_check_names_the_plan_code_and_purpose_it_judged(tmp_path: Path, mon
     (body,) = [b for b in bodies if b and b.get("name") == f"persona-verdict/{PERSONA}"]
     assert body["conclusion"] == "failure" and body["output"]["title"] == "verdict REVISE"
     assert body["output"]["summary"].startswith("Verdict: REVISE. `The queue") and "is open.`" in body["output"]["summary"]
-    (line,) = [ln for ln in body["output"]["text"].split("\n") if ln.startswith(post_verdict.BINDING_PREFIX)]
+    (line,) = [ln for ln in body["output"]["text"].split("\n") if ln.startswith(verdict_inputs.BINDING_PREFIX)]
     assert line in body["output"]["text"].split("\n")[:2]
-    record = json.loads(line.removeprefix(post_verdict.BINDING_PREFIX).removesuffix(" -->"))
+    record = json.loads(line.removeprefix(verdict_inputs.BINDING_PREFIX).removesuffix(" -->"))
     assert record == {
         **BINDING,
         "input_sha256": {
@@ -322,5 +333,5 @@ def test_the_check_names_the_plan_code_and_purpose_it_judged(tmp_path: Path, mon
             "plan_purpose": hashlib.sha256(b"why").hexdigest(),
         },
         "contract_version": 2,
-        "image_digest": "sha256:" + "e" * 64,
+        "image_digest": image_pin.load_pin(ROOT).digest,
     }

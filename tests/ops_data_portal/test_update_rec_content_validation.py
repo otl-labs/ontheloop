@@ -207,7 +207,7 @@ def test_update_rec_acceptance_requires_discrimination(tmp_path: Path) -> None:
             )
     mock_write2.assert_not_called()
 
-    # A chained second assertion -- genuinely discriminating -- must still be accepted.
+    # A command that names a test node must still be accepted.
     with (
         patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=dict(_EXISTING)),
         patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as mock_write3,
@@ -219,9 +219,7 @@ def test_update_rec_acceptance_requires_discrimination(tmp_path: Path) -> None:
         result = update_rec(
             "rec-4001",
             {
-                "acceptance": (
-                    "grep -q ops_data_portal scripts/ops_data_portal.py && grep -q update_rec scripts/ops_data_portal.py"
-                )
+                "acceptance": "bin/venv-python -m pytest tests/ops_data_portal/test_cli.py::TestCLI -q",
             },
         )
     assert result is True
