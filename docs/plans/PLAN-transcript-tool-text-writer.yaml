@@ -123,7 +123,8 @@ scope:
     action: Modify
     purpose: >-
       test_row_rules_projected_from_contracts pins the projected table_rules by equality; its payload gains
-      inline_alt_when, edited in place (the file is at 486 of 500 SLOC; no line is added).
+      inline_alt_when, edited in place -- a net addition of at most 3 lines at line length 127 (the file is at 486 of
+      500 SLOC). If it would pass 500, stop and tell the planning thread.
   - file: tests/common/test_content_tool_text_column.py
     action: Modify
     purpose: >-
@@ -151,7 +152,7 @@ acceptance_criteria:
   - No producer, parser version or golden output changes, and no stored row is rewritten.
   - content_tool is credited to the write boundary in the contract and has no row in the owners file.
   - >-
-    Live, after the deploy -- every telemetry merge of the following day finishes with no table failing, masked
+    Live, after the deploy -- every telemetry merge of the 24 hours that follow finishes with no table failing, masked
     reads of a session written after the deploy return text for its tool rows, and the pre-registered slice figure
     is at least 20 percent lower than the baseline PLAN-transcript-tool-text-column's step 8 recorded.
 verification_plan:
@@ -233,8 +234,8 @@ verification_plan:
       tests/telemetry/test_golden_normalisation_source.py -q &&
       bin/venv-python -m scripts.schema_to_field_semantics --check &&
       bin/venv-python -m scripts.checks.ops_governance.validate_reconcile_pending_gate --deploy-gate &&
-      bin/venv-python -m scripts.checks.ops_governance.validate_reconcile_pending_gate --telemetry-hold
-    expected: exit 0; the telemetry hold reports no pending column
+      bin/venv-python -m scripts.checks.ops_governance.validate_reconcile_pending_gate --telemetry-hold | grep -qx 'held=false'
+    expected: exit 0, which the last command gives only when the hold prints held=false
     fix_if: a golden digest or parser version moved (no producer changes here), or the projection is stale
     hermetic: false
     graduation: waive
@@ -262,12 +263,13 @@ verification_plan:
         job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
         missing=; for name in deploy-maintenance maintenance-smoke deploy-serving smoke deploy-telemetry-twin telemetry-twin-smoke telemetry-smoke; do echo "$jobs" | grep -q "^$name " || missing="$missing $name"; done
         test -z "$missing" || { echo "run $id lacks$missing"; continue; }
-        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        smoke=$(echo "$jobs" | sed -n 's/^telemetry-smoke //p')
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$smoke/logs" | grep -oE 'deploy record fresh: [0-9a-f]{40}' | head -1 | cut -d' ' -f4)
         echo "run $id deployed $deployed"
         git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
       done
       test -n "$ok"
-    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure. The job names are deploy-ducklake-lambdas.yml''s on main at build time; if they differ, use the jobs that deploy and smoke each function and say so in the proof row.'
+    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure. The sha is the telemetry-smoke job''s "deploy record fresh" line (scripts/ci/deploy_gate.py; read on run 52594925689 on 2026-12-29, where the deploy-telemetry job''s log also shows it as LAMBDA_ARTIFACT_SHA). The job names are deploy-ducklake-lambdas.yml''s on main at build time; if they differ, use the jobs that deploy and smoke each function and say so in the proof row.'
     fix_if: the deploy or its smoke failed on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55), never a manual deploy
     hermetic: false
     graduation: not-applicable
@@ -278,14 +280,14 @@ verification_plan:
     phase: post-deploy
     action: >-
       Every telemetry merge since the deploy finished, with no table failing -- the day of the deploy holds files
-      written before and after the placement, which was measured locally only. Run at least 4 hours after step 6's
-      deploy.
+      written before and after the placement, which was measured locally only. Run 24 hours after step 6's deploy,
+      so the window is the day that follows it.
     command: |
-      stat() { aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace DuckLakeMaintenance --metric-name "$1" --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "$(date -u -d '-3 hours' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 10800 --statistics "$2" --output json | jq "[.Datapoints[].$2] | add // 0"; }
+      stat() { aws cloudwatch get-metric-statistics --profile agent_platform --region eu-west-2 --namespace DuckLakeMaintenance --metric-name "$1" --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "$(date -u -d '-24 hours' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 86400 --statistics "$2" --output json | jq "[.Datapoints[].$2] | add // 0"; }
       started=$(stat MergeOpsGateTriggered SampleCount); passes=$(stat MergeOpsTablesCount SampleCount); failed=$(stat MergeOpsPassFailed Sum); longest=$(stat MergeOpsDurationMs Maximum)
       echo "started $started passes $passes failed $failed longest_ms $longest"
       jq -en "$passes >= 3 and $failed == 0 and $started <= $passes + 1"
-    expected: '"started <n> passes <n> failed 0 longest_ms <n>", then true, exit 0 (the same guard PLAN-transcript-file-compression step 5 uses).'
+    expected: '"started <n> passes <n> failed 0 longest_ms <n>", then true, exit 0 (PLAN-transcript-file-compression step 5''s guard, over 24 hours).'
     fix_if: 'failed above 0 or started above passes + 1: read the pass''s error in the function''s log and RCA (Decision 55); never invoke the function by hand'
     hermetic: false
     graduation: not-applicable
@@ -302,8 +304,8 @@ verification_plan:
       compare their median with the median of the baseline's slice_seconds. Each timing is the wall time of one
       bin/venv-python -m scripts.telemetry_content slice command, the way PLAN-transcript-tool-text-column's step 8
       took the baseline ($BASELINE, in the project folder); say in the proof row that both medians were taken that
-      way. The same run reads tool_result rows of the last 30 steps of those sessions and requires that some come
-      back and that each carries text or an omission reason. Run after step 9, after 07:00 UTC, in the background;
+      way. A day with fewer than 12 persona runs is passed over. The same run reads tool_result rows of the last 30
+      steps of those sessions and requires that some come back and that each carries text or an omission reason. Run after step 9, after 07:00 UTC, in the background;
       every read is agent-platform-session over the signed route.
     command: |
       test -s "$BASELINE" && test -n "$DEPLOYED" || { echo "export BASELINE=<step 8 file of PLAN-transcript-tool-text-column> and DEPLOYED=<UTC date of step 6's deploy> first"; exit 1; }
@@ -324,18 +326,18 @@ verification_plan:
           if day >= today:
               sys.exit("WAIT: no closed day after the deploy matches the baseline day yet")
           calls = sum(r["call_count"] for r in lists.named("tool_use_rollup", **span(day)))
-          if abs(calls - want) <= want / 4:
+          ids = sorted(r["session_id"] for r in lists.named("persona_runs_window", persona="all", **span(day)) if r["transcript_row_count"])
+          if abs(calls - want) <= want / 4 and len(ids) >= 12:
               break
       else:
           sys.exit("NO MATCH in seven days: tell the planner")
-      ids = sorted(r["session_id"] for r in lists.named("persona_runs_window", persona="all", **span(day)) if r["transcript_row_count"])
       runs = [ids[(2 * i + 1) * len(ids) // 12] for i in range(6)]
       took = []
       for session in runs:
           start = time.monotonic()
-          subprocess.run([sys.executable, "-m", "scripts.telemetry_content", "slice", session, "--last", "6", "--purposes", "response,tool_input", "--profile", "agent_platform"], check=True, stdout=subprocess.DEVNULL)
+          subprocess.run([sys.executable, "-m", "scripts.telemetry_content", "--profile", "agent_platform", "slice", session, "--last", "6", "--purposes", "response,tool_input"], check=True, stdout=subprocess.DEVNULL)
           took.append(time.monotonic() - start)
-      tool = [r for s in runs for r in text.named("transcript_slice_masked", session_id=s, last_steps=30, purposes=["tool_result"])]
+      tool = [row for s in runs for env in text.named("transcript_slice_masked", session_id=s, last_steps=30, purposes=["tool_result"]) for row in env["rows"]]
       bare = [r["event_id"] for r in tool if not (r.get("text") or r.get("omitted_reason"))]
       before, after = statistics.median(base["slice_seconds"]), statistics.median(took)
       print(f"day {day} calls {calls} baseline_calls {want} before_s {before:.2f} after_s {after:.2f} ratio {after / before:.2f} tool_rows {len(tool)} without_text {len(bare)}")
@@ -345,7 +347,7 @@ verification_plan:
           sys.exit("TOOL ROW WITHOUT TEXT")
       print("SLICES_FASTER") if after <= 0.8 * before else sys.exit(1)
       PY
-    expected: 'one line with a ratio of 0.80 or less, a tool row count above 0 and without_text 0, then SLICES_FASTER, exit 0. The row keys (text, omitted_reason) and parameters are the content reader''s on main today; if the baseline file holds no slice_seconds taken by the CLI, re-take nothing and tell the planning thread.'
+    expected: 'one line with a ratio of 0.80 or less, a tool row count above 0 and without_text 0, then SLICES_FASTER, exit 0. Control run on 2026-12-29 with DEPLOYED=2026-12-24, a made-up baseline of 3.00 s and 36,000 calls and no anchor check, nothing deployed: day 2026-12-26, 36,319 calls, after_s 4.42, ratio 1.47, tool_rows 73, without_text 0, exit 1. If the baseline file holds no slice_seconds taken by the CLI, re-take nothing and tell the planning thread.'
     fix_if: >-
       BASELINE_NOT_ANCHORED: never edit or re-take the baseline; tell the planning thread. WAIT and NO TOOL ROWS are
       waits. A 5xx is the one-call-at-a-time reader being busy: run it again later. TOOL
@@ -478,6 +480,13 @@ gate_rounds:
       - {id: '5d:scope[tests/common/test_ducklake_telemetry_ingest.py]', severity: nit, origin: judgement, anchor: 'scope[tests/common/test_ducklake_telemetry_ingest.py]', subject: 'the staged test asserts on prepare_batch of the chunks', disposition: fixed}
       - {id: '5d:verification_plan[step=8]', severity: nit, origin: judgement, anchor: 'verification_plan[step=8]', subject: 'the timing is taken the way the baseline was', disposition: fixed}
       - {id: '5d:verification_plan[step=9]', severity: nit, origin: judgement, anchor: 'verification_plan[step=9]', subject: 'the zip bundles the generated yaml, not the generator', disposition: fixed}
+  - {gate: plan-critique, round: 2, verdict: REVISE, gate_run_id: 'https://github.com/otl-labs/ontheloop/runs/162792910180', blocking: 2, nits: 4, findings: [
+      {id: '5d:verification_plan[step=8].command', severity: blocking, origin: judgement, anchor: 'verification_plan[step=8].command', subject: 'step 8 flattens the slice envelope; the whole command was then run live as a control', disposition: fixed},
+      {id: '5d:verification_plan[step=6].command', severity: blocking, origin: judgement, anchor: 'verification_plan[step=6].command', subject: 'step 6 reads the sha from the telemetry-smoke deploy record line (both lines exist on run 52594925689)', disposition: fixed},
+      {id: '5d:scope[tests/test_field_semantics_event_projection.py]', severity: nit, origin: judgement, anchor: 'scope[tests/test_field_semantics_event_projection.py]', subject: 'net addition of at most 3 lines, stop at 500', disposition: fixed},
+      {id: '5d:verification_plan[step=8]', severity: nit, origin: judgement, anchor: 'verification_plan[step=8]', subject: 'a day with fewer than 12 persona runs is passed over', disposition: fixed},
+      {id: '5d:verification_plan[step=7]', severity: nit, origin: judgement, anchor: 'verification_plan[step=7]', subject: 'step 7 covers the 24 hours after the deploy', disposition: fixed},
+      {id: '5d:verification_plan[step=4]', severity: nit, origin: judgement, anchor: 'verification_plan[step=4]', subject: 'step 4 greps held=false', disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
