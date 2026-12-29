@@ -435,3 +435,45 @@ class TestRoleReferences:
             role_names=frozenset({"some_role"}),
         )
         assert found == ({"tests/test_a.py"} if hit else set(), set(), set())
+
+
+class TestRunByPathHits:
+    """A test that starts a changed .py file by its path, or loads a hook by its module name, is found by its text."""
+
+    TOOL, HOOK = "scripts/ci/tool.py", ".claude/hooks/gate_hook.py"
+
+    def _hits(self, tmp_path: Path, status: str, changed: str, text: str) -> set[str]:
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests/test_x.py").write_text(text + "\n", encoding="utf-8")
+        return ac.run_by_path_hits(tmp_path, ("tests",), [(status, changed)], SOURCE)
+
+    @pytest.mark.parametrize(
+        ("changed", "text"),
+        [
+            (TOOL, 'P = "/app/scripts/ci/tool.py"'),
+            (TOOL, 'P = ROOT / "ci" / "tool.py"'),
+            (HOOK, 'P = ".claude/hooks/gate_hook.py"'),
+            (HOOK, "    from gate_hook import main"),
+            (HOOK, "NAME = 'gate_hook'"),
+            (HOOK, "import os, gate_hook"),
+            (HOOK, "import os; import gate_hook"),
+            (HOOK, "from hooks import gate_hook"),
+        ],
+    )
+    def test_each_form_is_a_hit(self, tmp_path: Path, changed: str, text: str) -> None:
+        assert self._hits(tmp_path, "M", changed, text) == {"tests/test_x.py"}
+
+    @pytest.mark.parametrize(
+        ("status", "changed", "text"),
+        [
+            ("M", TOOL, 'P = "tool.py"'),
+            ("M", TOOL, 'P = ROOT / "ci" / "my_tool.py"'),
+            ("M", HOOK, "import gate_hooks"),
+            ("D", TOOL, 'P = "scripts/ci/tool.py"'),
+            ("M", "scripts/ci/__init__.py", 'P = "scripts/ci/__init__.py"'),
+            ("M", "tests/helper.py", 'P = "tests/helper.py"'),
+            ("M", "scripts/ci/tool.sh", 'P = "scripts/ci/tool.sh"'),
+        ],
+    )
+    def test_what_is_not_covered_is_no_hit(self, tmp_path: Path, status: str, changed: str, text: str) -> None:
+        assert self._hits(tmp_path, status, changed, text) == set()

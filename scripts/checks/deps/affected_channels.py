@@ -31,7 +31,10 @@ follow at all) and 0 were `capped`, so the gap is in the channels, never the bud
   * ROLE REFERENCES (roles_naming) -- a test that names a file by its path role (role("x"), role_rel("x")) holds neither
     its path nor its basename, so the call itself is the edge (rec-7152); reported with the precise data-edge hits.
 
-All four feed the protected (never-capped) set: Decision 135 permits capping only the
+  * RUN-BY-PATH EDGES (run_by_path_hits) -- a test that starts a script by its path, or loads a hook by its module name, holds
+    that path or name and no import (rec-7609).
+
+All five feed the protected (never-capped) set: Decision 135 permits capping only the
 transitive import-closure residue, and none of these is transitive residue.
 """
 
@@ -99,6 +102,37 @@ def is_extra_tree_py(path: str, roots: tuple[str, ...], source: tuple[SourceRoot
     """A .py file outside the declared source and test roots -- no graph node, no mirror-map entry, no
     conftest channel; its only edge to a test is textual."""
     return path.endswith(".py") and not path.startswith(prefixes(source) + tuple(root + "/" for root in roots))
+
+
+def run_by_path_hits(
+    repo_root: Path, roots: tuple[str, ...], entries: Iterable[tuple[str, str]], source: tuple[SourceRoot, ...]
+) -> set[str]:
+    """Test modules that start or load a changed .py file without an import the graph can see.
+
+    A source file counts when a test holds its path, or its quoted basename beside its folder's name (a path built from
+    parts, for a subprocess or spec_from_file_location). An extra-tree file (a hook) also counts by its bare module name,
+    imported after a sys.path insert or quoted.
+    """
+    patterns: list[tuple[str, str, re.Pattern[str]]] = []
+    for status, path in entries:
+        if status == "D" or not path.endswith(".py") or path.endswith("/__init__.py"):
+            continue
+        name = PurePosixPath(path)
+        folder, stem = re.escape(name.parent.name), re.escape(name.stem)
+        if path.startswith(prefixes(source)):
+            by_parts = rf"(?=[\s\S]*['\"/]{folder}['\"/])[\s\S]*['\"/]{re.escape(name.name)}['\"]"
+            patterns.append((name.name, path, re.compile(rf"\A{by_parts}")))
+        elif is_extra_tree_py(path, roots, source):
+            listed = r"(?:import|from[ \t]+[\w.]+[ \t]+import)[ \t]+(?:\w+(?:[ \t]+as[ \t]+\w+)?[ \t]*,[ \t]*)*"
+            by_name = rf"(?:^|;)[ \t]*(?:{listed}|from[ \t]+){stem}\b|(['\"]){stem}\1"
+            patterns.append((name.stem, path, re.compile(by_name, re.MULTILINE)))
+    if not patterns:
+        return set()
+    return {
+        rel_test
+        for rel_test, text in scan_test_texts(repo_root, roots)
+        if any(needle in text and (path in text or pattern.search(text)) for needle, path, pattern in patterns)
+    }
 
 
 def mention_pattern(basename: str) -> re.Pattern[str]:

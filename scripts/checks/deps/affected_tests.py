@@ -32,6 +32,8 @@ can only grow, never shrink):
      longer the only path to protection.
   5. prose-mention and newly-added-file directory-reference edges -- see the roster and the
      escape evidence in scripts/checks/deps/affected_channels.py.
+  6. run-by-path (affected_channels.run_by_path_hits): a test that starts or loads a changed .py file by its path or name.
+     Joined to the finished selection (_POST_CAP_CHANNELS), so its hits never move the cap's cut.
 
 A ~35-module CAP protects against the import-closure channel's combinatorial blow-up. Every
 channel in _PROTECTED_CHANNELS is NEVER deferred (the additive-only invariant); only the
@@ -80,6 +82,7 @@ from scripts.checks.deps.affected_channels import (
     is_extra_tree_py,
     new_file_reference_dirs,
     roles_naming,
+    run_by_path_hits,
     scan_reference_channels,
 )
 from scripts.checks.deps.affected_graph import (
@@ -120,7 +123,11 @@ _PROTECTED_CHANNELS = (
     "conftest_subtree_structural",
 )
 
-CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",)
+# Joined to the finished selection, never counted in the protected set: _residue_keep_set's floor reads that set's size, so a
+# hit counted there would defer another test (Decision 281 cl.2).
+_POST_CAP_CHANNELS = ("run_by_path",)
+
+CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",) + _POST_CAP_CHANNELS
 
 # VTS-06: emit_manifest's write target when repo_root is None (production default). A
 # module-level constant (rather than an inline expression in emit_manifest) so an autouse test
@@ -429,13 +436,15 @@ def derive_affected_tests(
             "conftest_subtree_forced": conftest_forced_hits,
             "conftest_subtree_structural": conftest_structural_hits,
             "import_closure_transitive": transitive,
+            "run_by_path": run_by_path_hits(root, roots, entries, source),
         }
         protected = set().union(*(channel_sets[name] for name in _PROTECTED_CHANNELS))
+        post_cap = set().union(*(channel_sets[name] for name in _POST_CAP_CHANNELS))
         residue_pool = transitive - protected
 
         kept_set, kept_depth = _residue_keep_set(residue_pool, residue_distance, len(protected), cap)
         kept_residue = sorted(kept_set)
-        deferred_residue = sorted(residue_pool - kept_set)
+        deferred_residue = sorted(residue_pool - kept_set - post_cap)
 
         provenance: dict[str, str] = {}
         for name in _PROTECTED_CHANNELS:
@@ -443,8 +452,10 @@ def derive_affected_tests(
                 provenance.setdefault(p, name)
         for p in kept_residue:
             provenance.setdefault(p, "import_closure_transitive")
+        for p in sorted(post_cap):
+            provenance.setdefault(p, "run_by_path")
 
-        selected = sorted(protected | kept_set)
+        selected = sorted(protected | kept_set | post_cap)
         capped = bool(deferred_residue)
 
         if capped:
