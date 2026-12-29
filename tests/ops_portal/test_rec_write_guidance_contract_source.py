@@ -76,8 +76,8 @@ def test_source_guidance_names_the_explicit_rule() -> None:
 def test_acceptance_guidance_recommends_no_refused_shape() -> None:
     semantics = get_rec_write_guidance()["acceptance"]["semantics"]
     assert "::node_id" in semantics
-    assert "-L" in semantics
-    for banned in ("assert a negation", "not-yet-created", "step_runner"):
+    assert "acceptance_probes" in semantics
+    for banned in ("assert a negation", "negation flag", "count assertion", "not-yet-created", "step_runner"):
         assert banned not in semantics, banned
 
 

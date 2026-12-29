@@ -79,13 +79,10 @@ class TestFileRecRefusesNonDiscriminating:
         mock_write.assert_not_called()
 
     def test_discriminating_acceptance_still_files(self, tmp_path: Path) -> None:
-        """A chained second assertion (genuinely discriminating) files cleanly -- the arm only
-        rejects the two non-discriminating shapes, never a well-formed probe."""
+        """A command that names a test node files cleanly: the arm rejects the refused shapes, never a well-formed probe."""
         fields = {
             **_BASE_FIELDS,
-            "acceptance": (
-                "grep -q ops_data_portal scripts/ops_data_portal.py && grep -q file_rec scripts/ops_data_portal.py"
-            ),
+            "acceptance": "bin/venv-python -m pytest tests/ops_data_portal/test_cli.py::TestCLI::test_cli_file_rec_success -q",
         }
         recs_file = tmp_path / "recs.jsonl"
         with (
@@ -104,11 +101,10 @@ class TestFileRecRefusesNonDiscriminating:
         assert entry["id"] == "rec-8001"
 
     def test_pytest_path_that_does_not_exist_still_files(self, tmp_path: Path) -> None:
-        """The carve-out: a bare pytest path against a not-yet-created test file is legitimately
-        discriminating (collection error before, pass after) and must not be refused."""
+        """A node in a test file that does not exist yet still files: it errors before the fix and passes after it."""
         fields = {
             **_BASE_FIELDS,
-            "acceptance": "bin/venv-python -m pytest tests/test_nonexistent_xyz_probe_discrimination.py -q",
+            "acceptance": "bin/venv-python -m pytest tests/test_nonexistent_xyz_probe_discrimination.py::test_x -q",
         }
         recs_file = tmp_path / "recs.jsonl"
         with (

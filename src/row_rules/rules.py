@@ -50,7 +50,7 @@ _DATEABLE_KINDS = frozenset(
     {"not_null", "accepted_values", "min_length", "pattern", "array_element_format", "json_object", "not_before", "at_most"}
 )
 _TWO_COLUMN_KINDS = frozenset({"not_before", "at_most"})
-PRODUCER_SIDE_KINDS = frozenset({"acceptance_lint", "array_element_reference", "glossary_lint"})
+PRODUCER_SIDE_KINDS = frozenset({"acceptance_closable", "acceptance_lint", "array_element_reference", "glossary_lint"})
 WRITER_REFERENCE_KINDS = frozenset({"array_element_reference"})
 WRITER_SHAPE_KINDS = frozenset({"json_object"})
 _TABLE_KEYS = frozenset({"exactly_one_of", "payload"})
