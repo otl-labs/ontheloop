@@ -31,15 +31,19 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.verification import _graduated_rerun_nodes as nodes
 from scripts.checks.verification.validate_known_red_shrinks import known_red_rel
-from scripts.paths import ENV_VAR, release_root
+from scripts.paths import ENV_VAR, current
 from scripts.verification_graduation import GraduationError, load_entries, materialize_check_in_tree
 
 RECORD_TIMEOUT_S = 300
-HEAD_ROOT = release_root()
 _CHILD_SLOTS = frozenset({"command_exit_zero", "command_output_matches", "metric_under_threshold", "test_selector"})
 _MODULE = "scripts.checks.verification.validate_graduated_rerun"
 _PYTEST_HEADS = ("bin/venv-python", "python")
 _RG_STUB = '#!/bin/sh\necho "rg: command not found (stubbed: the CI runner has no ripgrep)" >&2\nexit 127\n'
+
+
+def head_root() -> Path:
+    """The checkout under test, where the child finds the scripts package; --root names the tree it judges."""
+    return current().project_root
 
 
 @dataclass(frozen=True)
@@ -118,7 +122,7 @@ def _run_child_with_stub(row: dict, root: Path, stub_dir: str) -> tuple[bool, st
     cmd = [sys.executable, "-m", _MODULE, "--check-id", str(row["check_id"]), "--root", str(root)]
     proc = subprocess.Popen(
         cmd,
-        cwd=str(HEAD_ROOT),
+        cwd=str(head_root()),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

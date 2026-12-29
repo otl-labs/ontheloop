@@ -45,19 +45,12 @@ def changed_files(
 
     A list that reaches COMPARE_LIMIT is re-read from the git trees when a merge base is known (move_listing)."""
     spec = f"{urllib.parse.quote(base_ref, safe='/')}...{head_sha}"
-    files: list[dict[str, Any]] = []
-    merge_base = ""
-    page = 1
-    while True:
-        data = resolve_pr.get_json(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}", token)
-        batch = data.get("files")
-        if not isinstance(batch, list):
-            return files, True, merge_base
-        merge_base = merge_base or str((data.get("merge_base_commit") or {}).get("sha") or "")
-        files.extend(f for f in batch if isinstance(f, dict))
-        if len(batch) < 100 or len(files) >= COMPARE_LIMIT:
-            break
-        page += 1
+    data = resolve_pr.get_json(f"/repos/{repo}/compare/{spec}?per_page=100&page=1", token)
+    batch = data.get("files")
+    if not isinstance(batch, list):
+        return [], True, ""
+    merge_base = str((data.get("merge_base_commit") or {}).get("sha") or "")
+    files: list[dict[str, Any]] = [f for f in batch if isinstance(f, dict)]
     if len(files) >= COMPARE_LIMIT and merge_base:
         known, unknown = move_listing.listing(
             repo, files, merge_base, head_sha, token, ROOT, COMPARE_LIMIT, _fetch_text, parse_plan, PLAN_PATH, patches

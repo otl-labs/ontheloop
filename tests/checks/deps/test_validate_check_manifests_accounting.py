@@ -54,7 +54,8 @@ class TestCheckManifestsAccountingDeclaration:
             (manifest_dir / "_manifest.py").write_text(body, encoding="utf-8")
         contracts_dir = root / "docs" / "contracts"
         contracts_dir.mkdir(parents=True, exist_ok=True)
-        (contracts_dir / "check-manifest.yaml").write_text(_CONTRACT, encoding="utf-8")
+        table = "".join(f"  {domain}: A subject.\n" for domain in domains)
+        (contracts_dir / "check-manifest.yaml").write_text(f"domains:\n{table}{_CONTRACT}", encoding="utf-8")
 
     def test_real_tree_declares_every_manifest_entry(self) -> None:
         expected = sum(

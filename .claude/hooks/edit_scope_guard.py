@@ -11,10 +11,12 @@ Behaviour:
     File in the plan's Scope -> exit 0 ALLOW
     File NOT in scope        -> exit 2 DENY  (fail-closed)
     Plan unreadable/invalid  -> exit 2 DENY  (fail-closed)
+    Call cannot be judged    -> exit 2 DENY  (fail-closed; any other exit code would let the call through)
 
 Applies to: the file-editing tools in protected_action_match.EDIT_TOOLS only (see Tool set below).
 Bash is NOT gated -- the hook is for file mutations, not shell commands.
-The target is read from file_path, then notebook_path (NotebookEdit's key), then path.
+The target is read from file_path, then notebook_path (NotebookEdit's key), then path. It is judged by the file it
+reaches: `..` and symlinks are resolved first, and a file outside the project root is never in scope.
 
 Failure-mode: malformed input JSON -> exit 0 ALLOW (defensive, per never_on_main precedent).
 
@@ -113,6 +115,12 @@ def _file_is_in_scope(file_path: str, scope: list[str]) -> bool:
     return False
 
 
+def _reached_from_root(path: str, root: Path) -> str:
+    """The file `path` reaches, relative to the real `root`; it starts with ../ when that file is outside."""
+    real_root = os.path.realpath(root)
+    return os.path.relpath(os.path.realpath(os.path.join(real_root, path)), real_root)
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -131,6 +139,18 @@ def main() -> int:
         )
         return 2
 
+    try:
+        return _judge(payload.get("tool_input") or {}, root)
+    except Exception as exc:
+        sys.stderr.write(
+            f"BLOCKED by .claude/hooks/edit_scope_guard.py: "
+            f"this {tool_name} call could not be judged against the active plan (fail-closed): {exc!r}\n"
+            "HOOK-BLOCK v1 hook=edit_scope_guard\n"
+        )
+        return 2
+
+
+def _judge(tool_input: dict, root: Path) -> int:
     active = _active_plan_path(root)
     if active is None:
         return 0  # no active plan -- allow all edits
@@ -146,27 +166,18 @@ def main() -> int:
         )
         return 2
 
-    tool_input = payload.get("tool_input") or {}
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or ""
     if not file_path:
         return 0  # no file path to check -- allow (e.g. Bash commands)
 
-    # Normalise: strip root prefix so both absolute and relative paths compare cleanly.
-    rel_path = file_path
-    root_str = str(root)
-    if rel_path.startswith(root_str):
-        rel_path = rel_path[len(root_str) :].lstrip("/")
-
-    if _file_is_in_scope(rel_path, scope):
+    rel_path = _reached_from_root(file_path, root)
+    if not rel_path.startswith("../") and _file_is_in_scope(rel_path, scope):
         return 0
 
     # Exempt the active plan's own path: the implement flow edits the plan file itself (to set
     # implementation_declared after the graduation bookkeeping walk), and that edit must not
     # require every plan to list its own path in its own Scope as boilerplate.
-    active_rel = str(active)
-    if active_rel.startswith(root_str):
-        active_rel = active_rel[len(root_str) :].lstrip("/")
-    if rel_path == active_rel:
+    if rel_path == _reached_from_root(str(active), root):
         return 0
 
     sys.stderr.write(

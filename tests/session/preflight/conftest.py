@@ -42,9 +42,9 @@ def _fixture_project_root(request: pytest.FixtureRequest, tmp_path: Path, monkey
         (root / lexicon).write_bytes((_CHECKOUT / lexicon).read_bytes())
     if module_name.endswith("test_budget_quiet"):
         # budget_ingest reads the probe registry of the resolved project.
-        registry = Path("config/agent/data_quality/source_registry.yaml")
-        (root / registry).parent.mkdir(parents=True, exist_ok=True)
-        (root / registry).write_bytes((_CHECKOUT / registry).read_bytes())
+        for registry in ("config/agents/source_registry.yaml", "ontheloop/agents/source_registry.yaml"):
+            (root / registry).parent.mkdir(parents=True, exist_ok=True)
+            (root / registry).write_bytes((_CHECKOUT / registry).read_bytes())
     monkeypatch.setenv("OTL_PROJECT_ROOT", str(root))
     with use_project(root):
         yield

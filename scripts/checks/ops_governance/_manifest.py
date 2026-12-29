@@ -19,7 +19,7 @@ consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -37,7 +37,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/s3_log_store.py",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
             "scripts/aws_profile.py",
             "scripts/llm/**",
@@ -92,11 +92,12 @@ ENTRIES: tuple[Entry, ...] = (
         # into an examined()/skipped() adoption -- a separate change.
         pre=True,
         pre_globs=(
-            "config/agent/data_quality/ops.yaml",
+            "role:data_quality_ops",
             "src/schemas/**",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),
@@ -105,10 +106,10 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ops_governance.validate_dq_manifest_gate",
         pre=True,
         pre_globs=(
-            "config/agent/data_quality/**",
+            "role:data_quality/**",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -121,7 +122,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_relevance.py",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -139,18 +140,20 @@ ENTRIES: tuple[Entry, ...] = (
             "src/row_rules/**",
             "scripts/field_semantics_rule_projection.py",
             "docs/contracts/**",
-            "config/ops_verbs/field_semantics.static.yaml",
+            "role:field_semantics_static",
             "src/schemas/**",
             "scripts/schema_to_field_semantics.py",
             "scripts/field_semantics_event_projection.py",
             "scripts/contract_rules.py",
+            "scripts/checks/contracts/_exemption_owners.py",
+            "role:exemption_owners",
             "src/telemetry/**",
             "scripts/contracts.py",
             "scripts/contracts_schema.py",
             "src/common/ducklake_partition_spec.py",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),

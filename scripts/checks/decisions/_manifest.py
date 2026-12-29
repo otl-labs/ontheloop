@@ -15,7 +15,7 @@ red before any gate is consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -41,8 +41,8 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.decisions.validate_decision_entry_conformance",
         pre=True,
         pre_globs=(
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions",
+            "role:decisions_archive",
             "docs/contracts/decision-entry.yaml",
             "docs/contracts/decision-compaction.yaml",
             "docs/contracts/decision-kind.yaml",
@@ -51,7 +51,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/north_star_models.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -60,8 +60,8 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.decisions.append_only_rule",
         pre=True,
         pre_globs=(
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions",
+            "role:decisions_archive",
             "scripts/decisions_md.py",
             "scripts/preflight/decision_conditions.py",
             "scripts/preflight/corpus_measures.py",
@@ -72,7 +72,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/roadmap_archive.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
     ),
     Entry(
@@ -82,13 +82,13 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "scripts/checks/_decision_chain.py",
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
-            "config/decision_supersession_waivers.yaml",
+            "role:decisions",
+            "role:decisions_archive",
+            "role:decision_supersession_waivers",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -97,15 +97,15 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.decisions.validate_decision_currency",
         pre=True,
         pre_globs=(
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
-            "docs/decisions-index.json",
+            "role:decisions",
+            "role:decisions_archive",
+            "role:decisions_index",
             "docs/contracts/decision-entry.yaml",
             ".claude/skills/decision-scout/SKILL.md",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/validate_decision_currency.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -118,8 +118,20 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/**/*.py",
             "scripts/checks/decisions/decision_reads_through_fixture.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_tier_b_membership",
+        module="scripts.checks.decisions.validate_tier_b_membership",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_decision_id_patterns",
+        module="scripts.checks.decisions.validate_tier_b_membership",
+        pre=True,
         full_segment="full_after_lint",
     ),
 )

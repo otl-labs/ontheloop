@@ -5,10 +5,11 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from scripts import dead_code_detector, test_coverage_checker
+from scripts import dead_code_detector, test_coverage_checker, validate
 from scripts.checks import _common, _scaffolding, registry
 from scripts.checks._schema import PACKAGE_GLOBS
 from scripts.checks.ci_guards import (
@@ -86,7 +87,7 @@ def test_scanners_list_the_package_module(tree: Path) -> None:
 
 
 def test_a_package_import_name_resolves_to_its_file(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(validate_workflow_dependency_install, "release_root", lambda: tree)
+    monkeypatch.setattr(validate_workflow_dependency_install, "current", lambda: SimpleNamespace(project_root=tree))
     assert validate_persona_github_agnosticism._module_file(tree, MODULE) == tree / PROBE
     assert validate_workflow_dependency_install._module_to_path(MODULE, tree) == tree / PROBE
     assert validate_table_registration._module_dotted_to_path(tree, MODULE) == tree / PROBE
@@ -164,3 +165,11 @@ def test_lint_and_the_coverage_floor_name_the_package() -> None:
 )
 def test_a_package_change_runs_the_scanner_on_a_pull_request(name: str) -> None:
     assert set(PACKAGE_GLOBS) <= set(registry._ALL_ENTRIES[name].pre_globs)
+
+
+@pytest.mark.parametrize("name", ["validate_persona_github_agnosticism", "validate_trusted_plan_environment"])
+@pytest.mark.parametrize("changed", [PROBE, "pyproject.toml"])
+def test_a_package_change_runs_the_closure_guards_on_a_pull_request(name: str, changed: str) -> None:
+    globs = registry._ALL_ENTRIES[name].pre_globs
+    assert globs is not None and validate._should_run_in_pre(globs, [changed], True)
+    assert not validate._should_run_in_pre(globs, ["docs/PROJECT_CONTEXT.md"], True)

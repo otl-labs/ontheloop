@@ -1,13 +1,14 @@
 """The resolver's role list (rec-5908; release-boundary audit RB-01's role-keyed accessors).
 
 Shipping code names repository content by role (role("plans")) instead of quoting a repository path. A role is a
-root (which resolver root it sits under) and a default relative path, declared in docs/contracts/path-roles.yaml and
-read only here. An adopter's override of a role path is a settings row (rec-5581), never an edit to the table.
+root (which resolver root it sits under) and a default relative path. roles.yaml beside this module holds the roles
+shipping code asks for, as package data; a project's own roles, which only its own code asks for, sit in its optional
+table at PROJECT_ROLES under the instance root. That table adds names and never redefines a shipped one: an override of a
+shipped role's path is a settings row (rec-5581).
 Nothing here raises at import; role() fails loudly on an unknown name. Stdlib, PyYAML and scripts.paths.roots only: this
 package moves into ontheloop unchanged (Decision 292 cl.5).
 
-Move-time change: in a wheel the table is package data read through importlib.resources (Decision 292 cl.7), and a
-release role becomes an importlib.resources read too, never release_root / path (no release role is seeded today).
+Move-time change: a release role becomes an importlib.resources read too, never release_root / path (Decision 292 cl.7).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from __future__ import annotations
 import functools
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
@@ -23,9 +24,12 @@ from typing import Any
 
 import yaml
 
-from scripts.paths.roots import CONTRACTS_REL, ProjectPaths, current
+from scripts.paths.roots import CONTRACTS_REL, TABLES_REL, ProjectPaths, current, table_source
 
-ROLES_REL = PurePosixPath(CONTRACTS_REL, "path-roles.yaml").as_posix()
+ROLES_REL = PurePosixPath(TABLES_REL, "roles.yaml").as_posix()
+# Where the one table sat before it was split; goes once no ref a caller reads predates rec-6813.
+FORMER_TABLE = PurePosixPath(CONTRACTS_REL, "path-roles.yaml").as_posix()
+PROJECT_ROLES = "paths/roles.yaml"
 _ROOT_ATTR = {
     "release_root": "release_root",
     "project_root": "project_root",
@@ -122,51 +126,110 @@ def _row(label: str, name: Any, row: Any, roots: Mapping[str, str]) -> Role:
     return Role(name, row["root"], row["path"], row["required"])
 
 
-def parse_roles(text: str, label: str) -> RoleTable:
+def _body(text: str, label: str, keys: tuple[str, ...]) -> dict[Any, Any]:
     try:
         body = yaml.load(text, Loader=_LOADER)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as exc:
         raise PathRoleError(f"{label}: {exc}") from exc
     if not isinstance(body, dict):
         raise PathRoleError(f"{label}: not a YAML mapping")
-    for key in ("roots", "roles"):
+    for key in keys:
         if key not in body:
             raise PathRoleError(f"{label}: missing key {key}")
-    roots = _roots(label, body["roots"])
     if not isinstance(body["roles"], dict):
         raise PathRoleError(f"{label}: roles must be a mapping")
-    roles = {name: _row(label, name, row, roots) for name, row in body["roles"].items()}
+    return body
+
+
+def _refuse_shared_target(label: str, roots: Mapping[str, str], roles: Mapping[str, Role]) -> None:
     seen: dict[tuple[str, str], str] = {}
     for found in roles.values():
         target = (roots[found.root], found.path.rstrip("/").casefold())
         if target in seen:
             raise PathRoleError(f"{label}: roles {seen[target]} and {found.name} name one target ({found.root} {found.path})")
         seen[target] = found.name
+
+
+def parse_roles(text: str, label: str) -> RoleTable:
+    body = _body(text, label, ("roots", "roles"))
+    roots = _roots(label, body["roots"])
+    roles = {name: _row(label, name, row, roots) for name, row in body["roles"].items()}
+    _refuse_shared_target(label, roots, roles)
     return RoleTable(MappingProxyType(body), MappingProxyType(roots), MappingProxyType(roles))
 
 
+def parse_project_roles(text: str, label: str, shipped: RoleTable) -> RoleTable:
+    """The shipped table plus a project's own rows, written on the shipped table's root names, release_root excepted."""
+    body = _body(text, label, ("roles",))
+    if extra := sorted(map(str, set(body) - {"roles"})):
+        raise PathRoleError(f"{label}: a project role table holds only roles, not {', '.join(extra)}")
+    if again := sorted(set(body["roles"]) & set(shipped.roles)):
+        raise PathRoleError(f"{label}: redefines the shipped roles {', '.join(again)}; override a role path in the settings")
+    roots = {name: field for name, field in shipped.roots.items() if field != "release_root"}
+    own = {name: _row(label, name, row, roots) for name, row in body["roles"].items()}
+    roles = {**shipped.roles, **own}
+    _refuse_shared_target(label, shipped.roots, roles)
+    return RoleTable(shipped.body, shipped.roots, MappingProxyType(roles))
+
+
 @functools.cache
-def load_roles(release_root: Path) -> RoleTable:
-    path = release_root / ROLES_REL
+def shipped_roles(tables: Path | None = None) -> RoleTable:
+    source = table_source("roles.yaml", tables)
+    try:
+        text = source.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PathRoleError(f"cannot read the role table {source}: {exc}") from exc
+    return parse_roles(text, str(source))
+
+
+@functools.cache
+def load_roles(tables: Path | None, instance_root: Path) -> RoleTable:
+    """The shipped roles and the project's own, in one table."""
+    shipped = shipped_roles(tables)
+    path = instance_root / PROJECT_ROLES
     try:
         text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return shipped
     except OSError as exc:
-        raise PathRoleError(f"cannot read the role table {path}: {exc}") from exc
-    return parse_roles(text, str(path))
+        raise PathRoleError(f"cannot read the project role table {path}: {exc}") from exc
+    return parse_project_roles(text, str(path), shipped)
+
+
+def project_roles_rel(instance_rel: str) -> str:
+    """The project role table's path relative to the project root, for git arguments and tree checks."""
+    return PurePosixPath(instance_rel, PROJECT_ROLES).as_posix()
 
 
 def reset_cache() -> None:
+    shipped_roles.cache_clear()
     load_roles.cache_clear()
 
 
 def _lookup(name: str, active: ProjectPaths) -> tuple[RoleTable, Role]:
-    table = load_roles(active.release_root)
+    table = load_roles(active.tables, active.instance_root)
     found = table.roles.get(name)
     if found is None:
         raise UnknownRole(
-            f"unknown role {name!r} in {active.release_root / ROLES_REL}; known roles: {', '.join(sorted(table.roles))}"
+            f"unknown role {name!r} in {ROLES_REL} and {active.instance_root / PROJECT_ROLES}; known roles: "
+            f"{', '.join(sorted(table.roles))}"
         )
     return table, found
+
+
+def table_from(read: Callable[[str], str | None], instance_rel: str, label: str) -> RoleTable | None:
+    """One tree's role table through read(project-relative path) -> text or None; None when it holds no table.
+
+    The shipped table merged with the project's own, or the one table a tree from before the split held.
+    """
+    text = read(ROLES_REL)
+    if text is None:
+        former = read(FORMER_TABLE)
+        return parse_roles(former, f"{label}:{FORMER_TABLE}") if former is not None else None
+    shipped = parse_roles(text, f"{label}:{ROLES_REL}")
+    own_rel = project_roles_rel(instance_rel)
+    own = read(own_rel)
+    return parse_project_roles(own, f"{label}:{own_rel}", shipped) if own is not None else shipped
 
 
 def role(name: str, paths: ProjectPaths | None = None) -> Path:
@@ -206,4 +269,4 @@ def role_rel(name: str, paths: ProjectPaths | None = None) -> str:
 
 def role_table(paths: ProjectPaths | None = None) -> Mapping[str, Role]:
     active = paths if paths is not None else current()
-    return load_roles(active.release_root).roles
+    return load_roles(active.tables, active.instance_root).roles

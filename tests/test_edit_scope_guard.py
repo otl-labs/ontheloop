@@ -526,3 +526,50 @@ class TestEveryEditToolIsGatedByItsOwnPathKey:
             assert (code, "'notebooks/out.ipynb' is outside" in stderr) == (2, True), tool
             code, stderr = _run_main({"tool_name": tool, "tool_input": {key: "notebooks/in.ipynb"}}, env_plan=str(plan))
             assert (code, stderr) == (0, ""), tool
+
+
+def _project(tmp_path: Path) -> tuple[Path, Path]:
+    """A project whose plan scopes tests/, reached by its real path and through a symlink. `.` and `..` open nothing."""
+    root = tmp_path / "project"
+    (root / "tests").mkdir(parents=True)
+    (root / "docs").mkdir()
+    (root / "AGENTS.md").write_text("", encoding="utf-8")
+    (root / "docs" / "PLAN.yaml").write_text("scope:\n  - file: tests/\n  - file: .\n  - file: ..\n", encoding="utf-8")
+    (root / "tests" / "link.md").symlink_to(root / "AGENTS.md")
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    return root, alias
+
+
+def test_dot_dot_path_is_judged_by_the_file_it_reaches(tmp_path: Path) -> None:
+    root, alias = _project(tmp_path)
+    refused = [
+        f"{root}/tests/../AGENTS.md",
+        "tests/../AGENTS.md",
+        f"{root}/tests/link.md",
+        f"{root}/tests/../../tests/x.py",
+        "/tests/x.py",
+        f"{root}X/tests/x.py",
+    ]
+    allowed = [f"{root}/tests/x.py", f"{alias}/tests/x.py", f"{root}/docs/../tests/x.py", f"{root}/tests/../docs/PLAN.yaml"]
+    for base in (root, alias):
+        with patch.dict("os.environ", {"CLAUDE_PROJECT_DIR": str(base)}):
+            for key in ("file_path", "notebook_path"):
+                for expected, targets in ((2, refused), (0, allowed)):
+                    for target in targets:
+                        payload = {"tool_name": "Edit", "tool_input": {key: target}}
+                        assert _run_main(payload, env_plan="docs/PLAN.yaml")[0] == expected, (base.name, key, target)
+
+
+def test_a_call_that_cannot_be_judged_is_refused_under_a_plan(tmp_path: Path) -> None:
+    root, _ = _project(tmp_path)
+    inputs = [{"file_path": ["tests/x.py"]}, {"file_path": 7}, {"file_path": "tests/a\0b"}, ["tests/x.py"]]
+    with patch.dict("os.environ", {"CLAUDE_PROJECT_DIR": str(root)}):
+        for tool_input in inputs:
+            payload = {"tool_name": "Edit", "tool_input": tool_input}
+            code, stderr = _run_main(payload, env_plan="docs/PLAN.yaml")
+            assert (code, stderr.splitlines()[-1]) == (2, "HOOK-BLOCK v1 hook=edit_scope_guard"), tool_input
+            assert _run_main(payload) == (0, ""), tool_input
+        payload = {"tool_name": "Edit", "tool_input": {"file_path": "tests/x.py"}}
+        (root / ".claude" / "active_plan").mkdir(parents=True)
+        assert _run_main(payload)[0] == 2

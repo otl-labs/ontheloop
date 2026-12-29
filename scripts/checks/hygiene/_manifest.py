@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -29,7 +29,7 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/**",
             "scripts/checks/hygiene/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -43,7 +43,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_testpaths.py",
             "scripts/checks/hygiene/validate_no_cross_test_imports.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -78,8 +78,9 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             *CHECKS_TREE_GLOBS,
-            "config/check_accounting_baseline.yaml",
+            "role:check_accounting_baseline",
             "docs/contracts/path-roles.yaml",
+            "ontheloop/paths/roles.yaml",
             "scripts/decisions_md.py",
         ),
         full_segment="full_after_lint",
@@ -110,7 +111,7 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/**",
             "scripts/checks/hygiene/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -128,7 +129,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/hygiene/validate_test_skip_citations.py",
             "scripts/checks/_weakening_ast.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -155,6 +156,8 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/*.py",
             "docs/contracts/release-classification.yaml",
             "docs/contracts/structural-assumptions.yaml",
+            "scripts/paths/roles.yaml",
+            "ontheloop/paths/roles.yaml",
         ),
         full_segment="full_after_lint",
     ),

@@ -341,3 +341,27 @@ def test_handler_non_object_body_is_400():
     for raw in ("[1]", '"text"', "[" * 100000):
         r = h.handler({"body": raw})
         assert r["statusCode"] == 400 and json.loads(r["body"])["error_type"] == "bad_request"
+
+
+def test_partition_probe_reads_the_merge_result_before_it_measures(monkeypatch):
+    """DuckDB 2.x streams results: a table function whose result is not read may not have finished its work."""
+    monkeypatch.setattr(rt, "create_scd2_tables", lambda con, force_recreate=False: None)
+    monkeypatch.setattr(rt, "write_scd2", lambda *a, **k: None)
+    monkeypatch.setattr(
+        smoke_actions, "_partition_layout", lambda *a: {"value_tuples": {1: (2026,)}, "path_prefixes": {1: "p"}, "total": 1}
+    )
+
+    class Con:
+        unread = ""
+
+        def execute(self, sql, params=None):
+            self.unread = sql
+            return self
+
+        def fetchall(self):
+            self.unread = ""
+            return []
+
+    con = Con()
+    smoke_actions.action_partition_probe({}, con)
+    assert con.unread == ""

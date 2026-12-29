@@ -46,7 +46,7 @@ def test_preflight_refuses_the_retired_flags() -> None:
 
 
 def test_postflight_refuses_the_retired_flags() -> None:
-    closed, outcome, changed = RETIRED_POSTFLIGHT_FLAGS
+    closed, outcome, changed, _ = RETIRED_POSTFLIGHT_FLAGS
     result = _run("scripts.session.postflight", closed, outcome, "success", changed, "1")
     assert result.returncode == 2
     assert "outcome=" not in result.stdout

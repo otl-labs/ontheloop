@@ -115,3 +115,15 @@ def test_a_path_outside_the_source_roots_skips_with_both_reasons() -> None:
         True,
         "skipped: outside the source roots, or no test home is mapped",
     )
+
+
+def test_tree_env_puts_only_the_tree_s_own_package_folders_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTHONPATH", "/own")
+    assert sr.tree_env(tmp_path)["PYTHONPATH"] == "/own"
+    (tmp_path / "packages/x/src/x").mkdir(parents=True)
+    (tmp_path / "scripts").mkdir()
+    declare_source_roots(tmp_path, "scripts", "packages/x/src/x")
+    assert sr.tree_env(tmp_path)["PYTHONPATH"].split(os.pathsep) == [str(tmp_path / "packages/x/src"), "/own"]
+    (tmp_path / "pyproject.toml").write_text("[tool.mypy\n", encoding="utf-8")
+    assert sr.declared_source_roots(tmp_path).state == "invalid"
+    assert sr.tree_env(tmp_path)["PYTHONPATH"] == "/own"

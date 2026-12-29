@@ -14,10 +14,12 @@ _PACKAGE = Path(__file__).resolve().parent
 _GATE = "validate_contract_drift"
 _FIXTURE = "real_tree_run"
 
-# Functions that may run the gate over the real tree themselves, with the condition the shared run cannot show.
+# Functions that may call the gate with no contracts_dir: over the real tree, with the condition the shared run cannot show,
+# or with a fixture project made current.
 _OWN_RUN = {
     ("conftest.py", "shared_real_tree_run"): "the shared run",
     ("test_provisional_and_clean.py", "test_real_live_contracts_pass"): "the baseline is unreachable (fake git)",
+    ("test_ratchet.py", "test_the_gate_compares_the_rows_file_it_finds_itself"): "a fixture project is current (use_project)",
 }
 
 
