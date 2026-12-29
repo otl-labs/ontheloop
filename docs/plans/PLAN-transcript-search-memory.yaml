@@ -13,7 +13,7 @@ plan_path: docs/plans/PLAN-transcript-search-memory.yaml
 phase: >-
   T2.36 (telemetry on DuckLake): rec-7497 and rec-7598, defects in the masked transcript content reader; closes no criterion.
 closes_criteria: []
-cites: [dec:207, dec:239, dec:244, dec:272]
+cites: [dec:207, dec:235, dec:239, dec:244, dec:272, dec:321]
 amends: []
 introduces: []
 scope:
@@ -43,3 +43,236 @@ scope:
     action: Modify
     purpose: The opening statement's limit reads from CONTENT_MEMORY_LIMIT's new value; the node name stays.
 bundled_recommendations: [rec-7497, rec-7598]
+followon_recs: [rec-7611]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The reader answers one request at a time and takes no items from a source; the change sets how much memory a read may use and
+    how one day's rows of a search are fetched and folded.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A seven-day search of a day whose flagged text is larger than the reader's limit finishes inside that limit (rec-7598's node).
+  - Session, slice and search reads of a day of 45 KB hard-to-compress rows finish inside the reader's limit (rec-7497's node).
+  - The seven-day search still equals mask-everything-then-match, masks every flagged row whatever the phrase, masks every served row, and its response, error and access-log fields are unchanged.
+  - The function's 1,024 MB, timeout and concurrency are unchanged; no Terraform file changes.
+  - In production, the session of 27 December that failed every slice and search is served, and single-day searches of 22 and 27 December over every kind of text answer.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The day is read as a stream and folded as it arrives, the mask calls do not depend on the phrase, and the reader opens with the new limit.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_the_day_is_fetched_in_batches_and_folded_as_it_arrives"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_three_hits_per_session_and_max_sessions_truncate"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_changed_unflagged_row_fails_the_call_closed"
+      "tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_the_connection_opens_with_the_content_readers_own_limit" -q
+    expected: exit 0 with every test passing; red before (the first node is absent and the connection node expects 500MB)
+    fix_if: the cursor is read with fetchall, a flagged row is kept after it failed to match, or the opening statement names another limit
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: transcript-window-search-streams
+  - step: 2
+    phase: pre-deploy
+    action: On real DuckDB the two new memory nodes pass at the reader's limit and every window-search and memory node still passes.
+    command: |
+      out=$(bin/venv-python -m pytest tests/common/test_content_window_search.py tests/common/test_ducklake_content_read_memory.py tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py -q -rs) || { echo "$out"; exit 1; }
+      echo "$out"
+      if echo "$out" | grep -q SKIPPED; then exit 1; fi
+    expected: >-
+      exit 0, none skipped. Red before: test_window_scan_fits_the_reader_memory_limit_on_a_large_day and
+      test_reads_of_a_day_of_large_rows_fit_the_limit are absent. Measured on the prototype and on main: main's window statement
+      runs out of memory on the first node's day even at 800MB, and main's 500MB fails all three reads of the second node's day.
+    fix_if: >-
+      a read runs out of memory, or the equality node differs: fix the code, never shrink a fixture below the size that is red on
+      main (re-measure the red with main's statement and with 500MB before changing a size)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Needs duckdb, which the fast tier does not install; the full tier runs these files on every main commit, and step 1 carries
+      the durable regression on the streamed fetch and the limit.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The content reader's suites and the graduated records on the edited files still pass, and each edited source is fully covered
+      from its own coverage home.
+    command: |
+      bin/venv-python -m pytest tests/lambdas/ducklake_telemetry_content_reader tests/common/test_ducklake_content_read_verbs.py tests/telemetry_fact_index/test_verb_outputs.py tests/test_telemetry_content.py -q || exit 1
+      for c in transcript-window-search-unit transcript-reader-memory-and-reset telemetry-content-session-reassembly transcript-slice-unit transcript-search-unit; do
+        bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id "$c" --root . | grep -q '"passed": true' || { echo "$c"; exit 1; }
+      done
+      bin/venv-python - <<'PY' || exit 1
+      import sys
+      from scripts import test_coverage_checker as checker
+      sources = [checker.ROOT / "src" / rel for rel in ("common/ducklake_content_read_verbs.py", "lambdas/ducklake_telemetry_content_reader/window_search.py")]
+      errors = checker.check_per_file_coverage(sources)
+      print(errors or "coverage_full")
+      sys.exit(bool(errors))
+      PY
+    expected: the suites exit 0, every graduated rerun prints passed true, then coverage_full, exit 0
+    fix_if: >-
+      an existing node fails: fix the code. The only planned edits to existing nodes are named in context (pin edits); any other
+      assertion change is a plan defect to report, never a loosening. A coverage line: add the case in that file's own home
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The suites and records already run in the fast and full tiers; step 4's full tier repeats the coverage leg.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 5
+    phase: post-deploy
+    action: >-
+      deploy-telemetry-content.yml deploys the newest green main commit, which must contain the merge (Decision 249 cl.2), after
+      Benjamin approves its telemetry-content-deploy Environment (an admin step that needs their words naming it); its job reads
+      back the live CodeSha256 (export MERGE_SHA and RUN_ID, the run they approved).
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" > /tmp/content-run.zip && unzip -p /tmp/content-run.zip >
+      /tmp/content-run.log && DEPLOYED_SHA=$(grep -oE 'GATE_SHA: [0-9a-f]{40}' /tmp/content-run.log | head -1 | cut -c11-) &&
+      test -n "$DEPLOYED_SHA" && git merge-base --is-ancestor "$MERGE_SHA" "$DEPLOYED_SHA" && test -z "$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name | test("^(deploy|record)"))
+      | select(.conclusion != "success") | .name')" && grep -q 'OK readback: live CodeSha256 equals the built digest'
+      /tmp/content-run.log && echo readback_ok
+    expected: readback_ok prints
+    fix_if: >-
+      the run waits for approval: ask Benjamin by name through the coordinator, sharing one approval with any other content
+      reader change that waits (PR 3911's faster masking should be in the same or an earlier deploy); no GATE_SHA in the log: read
+      "Gate commit" in the run's step summary; a readback mismatch: stop and find the cause, never redeploy by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy of this merge.
+    after_merge: true
+    after_merge_reason: The content channel deploys only main commits, after the operator approves the run (Decision 272).
+    after_merge_due_days: 14
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Live, one read after another: the 27 December session that failed every slice and search is sliced, searched and read; then
+      a random phrase is searched over 22 December and over 27 December alone, every kind of text. Only counts and wall times are
+      printed, never text.
+    command: |
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY' || exit 1
+      from scripts.telemetry_capture.read_route import content_reader
+      reader = content_reader("agent_platform")
+      sid = "01MAW00XMMFHN5YNWG1YVXVE3C"
+      (env,) = reader.named("transcript_slice_masked", session_id=sid, last_steps=1)
+      assert env["rows"], "slice"
+      print("slice rows", len(env["rows"]), "steps", env["total_steps"])
+      (env,) = reader.named("transcript_search_masked", session_id=sid, pattern="the", max_hits=0)
+      assert env["rows_scanned"], "search"
+      print("search scanned", env["rows_scanned"], "complete", env["complete"])
+      (env,) = reader.named("session_transcript_masked", session_id=sid, offset=0, max_rows=150)
+      assert len(env["rows"]) == 150, "session"
+      print("session rows", len(env["rows"]), "of", env["total_rows"])
+      print("OLD_DAY_SESSION_READ")
+      PY
+      export OTL_OPS_VERBS_TRANSPORT=execute_api; O=$(mktemp -d)
+      for d in 2026-12-22 2026-12-27; do
+        s=$(date +%s); bin/venv-python -m scripts.telemetry_content search-days --from "$d" --to "$d" -- "$(openssl rand -hex 20)" > "$O/$d" || exit 1
+        echo "$d $(( $(date +%s) - s ))s $(grep -h content_calls= "$O/$d")"
+        grep -qE 'sessions=0 .*days_searched=1' "$O/$d" || exit 1
+      done
+      echo OLD_DAYS_SEARCHED
+    expected: >-
+      three count lines and OLD_DAY_SESSION_READ, then a line per day with its wall time and machine line, then
+      OLD_DAYS_SEARCHED, exit 0. Red before, 2026-12-27 and 2026-12-29: that session failed all six slices and searches tried and
+      its session read failed from 80 rows up; both single-day searches answered 500.
+    fix_if: >-
+      an out-of-memory 500: stop, record which read and day, and RCA (Decision 55); never raise a limit by hand. A day's search
+      that ends in the typed 504: record the wall times; if PR 3911 is not yet live, wait for its deploy and run the step again,
+      otherwise file a rec for the time a day's masking takes. An outside_read_window answer: the 90 days have passed, so the
+      step is run too late; report it
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed content reader (step 5).
+    after_merge_due_days: 14
+test_obligations:
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: the window statement reads a day whose flagged text is larger than the limit without running out of memory
+    verification_step: 2
+    test_selector: tests/common/test_content_window_search.py::test_window_scan_fits_the_reader_memory_limit_on_a_large_day
+    red_green_expectation: red before (the node is absent; main's statement runs out of memory on that day even at 800MB), green after
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: session, slice and search reads of a day of large hard-to-compress rows fit the reader's limit
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_content_read_memory.py::test_reads_of_a_day_of_large_rows_fit_the_limit
+    red_green_expectation: red before (the node is absent; all three reads run out of memory at 500MB), green after
+  - source: src/common/ducklake_content_read_verbs.py
+    behavior: the streamed statement still equals mask-everything-then-match
+    verification_step: 2
+    test_selector: tests/common/test_content_window_search.py::test_window_search_equals_mask_everything_then_match
+    red_green_expectation: a guard on the new statement; green before and after, red on a statement that drops or repeats a row
+  - source: src/lambdas/ducklake_telemetry_content_reader/window_search.py
+    behavior: a day's rows are fetched in batches and folded as they arrive, never fetched whole
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_the_day_is_fetched_in_batches_and_folded_as_it_arrives
+    red_green_expectation: red before (the node is absent; run_day calls fetchall), green after
+  - source: src/lambdas/ducklake_telemetry_content_reader/window_search.py
+    behavior: every flagged row is masked whatever the phrase, and a clean row only when served
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase
+    red_green_expectation: a guard kept through the rewrite; green before and after, red when a flagged row is skipped
+  - source: docs/contracts/ducklake_telemetry_content_reader.yaml
+    behavior: the contract states the reader's memory limit
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_connection.py::test_the_connection_opens_with_the_content_readers_own_limit
+    waiver_reason: >-
+      A descriptive invariant and an amendment row; the limit it names is asserted by the connection node in step 1.
+constraints:
+  - The function's 1,024 MB, timeout, concurrency, layers, environment and IAM stay as they are; no Terraform file and no deploy_config.json edit.
+  - Still one statement per UTC day, no caller SQL, and the phrase reaches SQL only as a bound value and is never logged (Decision 239).
+  - Every flagged row is masked whatever the phrase and every served row is masked inside the function (Decisions 239 cl.2 and 321 cl.2); no response field, count, error or log field is added or changed.
+  - The slice, search and session statements are not edited.
+  - The storage layout is not changed here (rec-7439 owns it).
+  - Nobody dispatches a deploy by hand; the content reader ships only on the operator's approval (Decision 272).
+  - This repository is public; no transcript text in tests, logs, evidence or comments.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Cause (local; production layout INFERRED, a session cannot list the lake's files): a read needs about the compressed text of the largest file it touches plus three unpacked 100 MB pages, so the need follows the stored files, 400 to 800 MB with today's, 250 to 400 MB with rec-7439's 40 MB zstd files. The window statement also aggregates every flagged row's text, so its need grows with the day. Numbers: rec-7497, rec-7598 and, in the project folder, transcript-search-memory-rec-7497/MEASUREMENTS.md."
+  - "Operator, 2026-12-29 (planning thread): raising the limit alone treats the symptom; chosen: rec-7439's smaller files fix the cause for days stored after its deploy, and the limit goes to 800MB for now for older days. rec-7611 sets it back to 500MB."
+  - "Reading text last in slice and search (rec-7497's first idea) is not built: it does not lower the limit a read needs (measured the same or 50 MB more), and the session read, which already does it, fails on the same session. rec-7497's acceptance was re-pointed on 2026-12-29 (read back)."
+  - "Process peaks at an 800MB limit, local, today's statements: 494 to 731 MB on every made-up day but one; a day of 64 KB hard-to-compress rows, which no stored day is known to resemble, peaked at 1,181 MB, past the function's 1,024 MB. Such a read fails today too, by DuckDB's own error; at 800MB the function may be stopped instead and the next read starts cold. Accepted for the months the raise lasts."
+  - "prototype: transcript-search-memory-rec-7497/window-stream-prototype.patch in the project folder, applies to main 470fdadd. On it tests/common/test_content_window_search.py passes whole (5 nodes), a 405 MB all-flagged day reads at 800MB where main's statement runs out, and a 1,230 MB all-flagged day reads at 800MB. Its three red unit nodes are the pin edits below. It folds the day outside the deadline wrapper; the build folds inside it (second execution step)."
+  - "Fixtures, measured: rec-7598's day is 9,000 rows of 45 KB, each carrying one 12-digit number the gate flags (405 MB flagged); its node replaces mask with an identity, because masking 405 MB takes minutes, and counts rows. rec-7497's day is 9,000 rows of 45 KB base64 text (one row group, 388 MB file), the root session every 30th row; main at 500MB fails its slice, search and 200-row session read, 800MB passes each in under 1 s. Scripts: scripts/allflag.py, need97.py, page.py in that folder."
+  - "Pin edits to existing nodes, planned and declared (Decision 244): test_connection.py's limit literal 500MB to 800MB; in the lambdas test_window_search.py the row helper drops clean_matches, rows for a session are every matched row (not the first three), and the fake connection serves fetchmany. Node names stay, and no assertion on the response, the mask calls or the gate defect is loosened."
+  - "Kept graduated shards on the edited files: transcript-window-search-unit (guard_symbol serve_window_search stays), transcript-reader-memory-and-reset, telemetry-content-session-reassembly, transcript-slice-unit, transcript-search-unit."
+  - "Time is the next limit and is not solved here: a search has 120 s; all of 27 December is estimated at 25 to 60 s with PR 3911's faster masking (rec-6638) and 80 s or more without, INFERRED from partial live searches. PR 3911 should be live with or before this deploy; step 6 records the wall times."
+  - "Only the content reader bundles the two edited src modules (compute_affected_artifacts, read 2026-12-29); its manifest already lists both. It ships through its own channel (step 5). Coverage homes: tests/common/test_ducklake_content_read_verbs.py kept (the edited lines are module-level and its import reaches them); tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py is edited."
+  - "Data-Model Assessment: no table, column, grain, key, partition or write path changes. selection_budget on the scope: breadth_waived, declared here."
+  - "rec-7439's step 6 compares two days in one two-minute run; do not deploy the content reader during that run (its thread, 2026-12-27)."
+  - "Decision 321 cl.2, cl.5 and cl.6 govern the rewrite: the equality node, the mask-call node, the conflicted-key and real-projects nodes and the complete flag are kept as they are; the fold keeps no text beyond a session's first three matching rows for the length of one call. Its reversal condition day-too-slow is the time line above: this plan stops the day running out of memory and step 6 measures whether it finishes inside one call."
+  - "Decision 235 cl.1: the limit is a loosened bound the operator chose by name on 2026-12-29 (card: Also raise limit for now); weakening_dispositions records it as planned-change, and the build adds the entries for the pin edits above with the same disposition, citing acceptance_criteria. rec-7611 is the return to 500MB."
+  - "Decision-scout r2: NO_FLAGS; CITE 207, 235, 239, 244, 272, 321. Decisions triaged: 271 of 271. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.5 3/5 -- keeps a named, closed verb answering instead of failing out of memory. r1 (the first, narrower draft): FLAGS_FOUND, folded."
+  - "red_overlap 2026-12-29 15:30Z: clear, no reds."
+weakening_dispositions:
+  - candidate: "[constant-changed] src/common/ducklake_content_read_verbs.py::CONTENT_MEMORY_LIMIT"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a83fc309eb67fbd11bcccc45a14f96e3c35c51e643bf43f73111d310722951d8"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:641ba5a0dfd11664bdc222871ae30395d02d42380610a2da3bdecc1e7c3df697"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The four test files -- add the three new nodes and make the pin edits context names; see steps 1 and 2 fail for the stated reasons (the new nodes red on main's statement and on 500MB).
+  - src/lambdas/ducklake_telemetry_content_reader/window_search.py -- run_day yields the cursor's rows in batches (fetchmany); the day's fold (mask a flagged row at once, keep it only if it matches, per session a match count and the first three matching rows in _order, one row per grain key) runs inside the deadline-wrapped query of read_window, so a slow day still ends in the typed 504; a clean row is masked only when served and fails the call closed if masking changes it or it lacks the phrase.
+  - src/common/ducklake_content_read_verbs.py -- the window statement returns the totals and every flagged or matched row with its text from one join of the key rows to the table, without the flags, ranked, chosen and page steps; CONTENT_MEMORY_LIMIT 800MB, its comment naming rec-7611.
+  - docs/contracts/ducklake_telemetry_content_reader.yaml -- the memory invariant and one amendment_log row.
+  - Record weakening_dispositions for every candidate validate_weakening_candidates lists, as context directs.
+  - Verification Graduation walk -- write ontheloop/verification_registry/entries/transcript-window-search-streams.yaml.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 5 and 6 and the proof PR (docs/plans/proof/transcript-search-memory.yaml).
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit; the next operator-approved content deploy restores the reader. No data or schema change.
